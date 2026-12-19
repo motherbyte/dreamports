@@ -7,6 +7,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 #include "egg_wrecker.h"
 
 void VramFree(void *addr);
@@ -101,8 +102,22 @@ void EggWreckerDrawAndFlash(void) {
   struct Sprite *s = &boss->s;
   struct Sprite *s2 = &boss->s2;
 
+#ifndef MATCHING
+  TIME(0x080343B0, 0x080343CC, boss->invulnTimer != 0 ? 0x080343CFu : 0x08034415u, IW, IW, IW, IW);
+#endif
   if (boss->invulnTimer != 0) {
     boss->invulnTimer--;
+#ifndef MATCHING
+    TIME(0x080343CE, 0x080343D8, boss->invulnTimer > 16 ? 0x080343DBu : 0x08034415u, IW);
+    if (boss->invulnTimer > 16) {
+      TIME(0x080343DA, 0x080343E0, (boss->invulnTimer & 2) == 0 ? 0x080343E3u : 0x08034415u);
+      if ((boss->invulnTimer & 2) == 0) {
+        TIME(0x080343E2, 0x080343EC, !(gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x080343EFu : 0x08034415u, IW);
+        if (!(gStagePlayer.moveState & MOVESTATE_DEAD))
+          TIME(0x080343EE, 0x08034412, 0x08034415u, IW, IW, IW, IW, IW, IW, IW);
+      }
+    }
+#endif
     if (boss->invulnTimer > 16 && (boss->invulnTimer & 2) == 0 && !(gStagePlayer.moveState & MOVESTATE_DEAD)) {
       s->frameFlags |= 0x100;
       gDispCnt |= 0x8000;
@@ -112,8 +127,17 @@ void EggWreckerDrawAndFlash(void) {
     }
   }
 
+#ifndef MATCHING
+  TIME(0x08034414, 0x08034418, 0x08004159u);
+#endif
   DisplaySprite(s);
+#ifndef MATCHING
+  TIME(0x0803441A, 0x0803441E, 0x08004159u);
+#endif
   DisplaySprite(s2);
+#ifndef MATCHING
+  TIME(0x08034420, 0x08034424, BACK);
+#endif
 }
 
 /** CreateEntity_EggWrecker, 0x08034448: spawns the Egg Wrecker boss task in single-player mode and sets up its ship
@@ -260,51 +284,122 @@ void Task_EggWreckerIntro(void) {
 
   EggWreckerSyncMainPos(x, y);
 
+#ifndef MATCHING
+  TIME(0x080346E8, 0x08034768, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+#endif
   UpdateSpriteAnimation(s);
+#ifndef MATCHING
+  TIME(0x0803476A, 0x0803476E, 0x080034CDu);
+#endif
   UpdateSpriteAnimation(s2);
 
   EggWreckerSyncCockpitPos();
+#ifndef MATCHING
+  TIME(0x08034770, 0x0803478C, s2->graphics.anim == 0x2B6 ? 0x0803478Fu : 0x08034793u, IW, IW, IW, IW, IW, IW, IW);
+  if (s2->graphics.anim == 0x2B6) TIME(0x0803478E, 0x08034794, 0x080343B1u, IW);
+  else TIME(0x08034792, 0x08034794, 0x080343B1u);
+#endif
 
   EggWreckerDrawAndFlash();
 
   switch (boss->state) {
     case 0:
+#ifndef MATCHING
+      TIME(0x08034796, 0x080347A6, 0x080347D7u, IW);
+      TIME(0x080347D6, 0x080347DC, boss->qOffsetY > 0x1FFF ? 0x080347DFu : 0x080348CDu, IW);
+#endif
       if (boss->qOffsetY > 0x1FFF) {
+#ifndef MATCHING
+        TIME(0x080347DE, 0x080347EA, 0x0803480Bu, IW, IW, IW);
+#endif
         boss->qOffsetY = 0x2000;
         boss->qSpeedX = -0x100;
         boss->qSpeedY = -0x10;
         boss->state++;
+#ifndef MATCHING
+        TIME(0x0803480A, 0x08034810, 0x080348CDu, IW, IW);
+#endif
       }
       break;
     case 1:
+#ifndef MATCHING
+      TIME(0x08034796, 0x0803479E, 0x080347F5u, IW);
+      TIME(0x080347F4, 0x080347F8, boss->qOffsetX <= 0 ? 0x080347FBu : 0x080348CDu, IW);
+#endif
       if (boss->qOffsetX <= 0) {
+#ifndef MATCHING
+        TIME(0x080347FA, 0x08034808, 0x0803480Bu, IW, IW, IW, IW);
+#endif
         boss->qOffsetX = 0;
         boss->qSpeedX = 0;
         boss->qSpeedY = 0;
         boss->timer = 4;
         boss->state++;
+#ifndef MATCHING
+        TIME(0x0803480A, 0x08034810, 0x080348CDu, IW, IW);
+#endif
       }
       break;
     case 2:
+#ifndef MATCHING
+      TIME(0x08034796, 0x080347A2, 0x080347CDu, IW);
+      TIME(0x080347CC, 0x080347CE, 0x08034819u);
+#endif
       if (--boss->timer == 0) {
+#ifndef MATCHING
+        TIME(0x08034818, 0x08034826, 0x08034829u, IW, IW);
+#endif
         boss->s2.variant = 1;
         boss->s2.prevVariant = 0xFF;
         boss->swingPhase = 256;
         boss->ballAngle = 256;
+#ifndef MATCHING
+        TIME(0x08034828, 0x08034846, 0x08034849u, IW, IW, IW, IW);
+#endif
         boss->timer = 64;
         boss->state++;
+#ifndef MATCHING
+        TIME(0x08034848, 0x08034854, 0x08034FE1u, IW, IW, IW);
+#endif
         EggWreckerCreateParts();
+#ifndef MATCHING
+        TIME(0x08034856, 0x08034856, 0x080348CDu);
+#endif
       }
+#ifndef MATCHING
+      else TIME(0x08034818, 0x08034826, 0x080348CDu, IW, IW);
+#endif
       break;
     case 3:
+#ifndef MATCHING
+      TIME(0x08034796, 0x080347A2, 0x080347CDu, IW);
+      TIME(0x080347CC, 0x080347D2, 0x08034869u);
+      TIME(0x08034868, 0x08034870, boss->timer != 0 ? 0x08034873u : 0x08034877u, IW);
+#endif
       if (boss->timer != 0) {
+#ifndef MATCHING
+        TIME(0x08034872, 0x08034874, 0x08034877u, IW);
+#endif
         boss->timer--;
       }
+#ifndef MATCHING
+      TIME(0x08034876, 0x08034886, (s2->frameFlags & 0x4000) ? 0x08034889u : 0x08034895u, IW);
+#endif
       if (s2->frameFlags & 0x4000) {
+#ifndef MATCHING
+        TIME(0x08034888, 0x08034892, 0x08034895u, IW, IW);
+#endif
         boss->s2.variant = 0;
         boss->s2.prevVariant = 0xFF;
       }
+#ifndef MATCHING
+      TIME(0x08034894, 0x08034898, boss->s2.variant == 0 ? 0x0803489Bu : 0x080348CDu, IW);
+      if (boss->s2.variant == 0) TIME(0x0803489A, 0x0803489E, boss->timer == 0 ? 0x080348A1u : 0x080348CDu, IW);
+#endif
       if (boss->s2.variant == 0 && boss->timer == 0) {
+#ifndef MATCHING
+        TIME(0x080348A0, 0x080348CA, 0x08017491u, IW, IW, IW, IW, IW, IW, IW);
+#endif
         boss->qSpeedX = -0x30;
         boss->unk8C = 0xFF;
         boss->state = 0;
@@ -312,7 +407,16 @@ void Task_EggWreckerIntro(void) {
         CreatePreBossCameraPan(gStageCamera.minY - 80, gStageCamera.maxY);
       }
       break;
+#ifndef MATCHING
+    default:
+      TIME(0x08034796, 0x080347A2, 0x080347CDu, IW);
+      TIME(0x080347CC, 0x080347D4, 0x080348CDu);
+      break;
+#endif
   }
+#ifndef MATCHING
+  TIME(0x080348CC, 0x080348D8, BACK);
+#endif
 }
 
 /** Task_EggWreckerFight, 0x080348EC: patrols back and forth while oscillating vertically and updating the pendulum

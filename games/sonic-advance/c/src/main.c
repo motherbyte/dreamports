@@ -184,6 +184,7 @@ void Task_LoadGameLogo(void);
 void TaskDestructor_TitleScreen(struct Task *t);
 void Task_800D7EC(void);
 void sub_800D878(void);
+void sub_803DF24(void);
 void CreateMainMenu(u32 param0);
 void Task_MainMenuInit(void);
 void Task_SwitchToMainMenu(void);
@@ -510,11 +511,14 @@ void StageBgUpdate_Zone2Act1(s32 x, s32 y);
 
 // A start point's progress, for the proof's recordings that play the menus in both (tools/README.md, Start points):
 // `?unlocked=N&given=F` gives the character `character` (Sonic unless said) the level after the last one cleared, N, as
-// the recording's frame F starts, where its `sets` give the original the same value. The game's own code reads it
-// from there, so the character select, the course select and the save go as the original's do from that frame on.
+// the recording's frame F starts, where its `sets` give the original the same value. The other characters' progress,
+// `?sonic=N&tails=N&knuckles=N&amy=N`, and the chaos emeralds, `?emeralds=N`, are the JavaScript game's own start
+// point, given at the same frame. The game's own code reads them from there, so the character select, the course
+// select and the save go as the original's do from that frame on.
 // `?put=F&put-x=X&put-y=Y&put-camera-x=CX&put-camera-y=CY` puts the player and camera there as frame F starts, matching
 // the recording's `sets` (for example placing Amy above Neo Green Hill act 1's special spring).
 static int start_unlocked = -1, start_given = -1, start_character = 0;
+static int start_levels[4] = {-1, -1, -1, -1}, start_emeralds = -1;
 static int start_put = -1, start_put_x = 0, start_put_y = 0, start_put_cam_x = 0, start_put_cam_y = 0;
 static int steps;
 
@@ -524,6 +528,11 @@ void game_start(void) {
   start_unlocked = (int)gba_start_number("unlocked", -1);
   start_given = (int)gba_start_number("given", -1);
   start_character = (int)gba_start_number("character", 0) & 3;
+  start_levels[0] = (int)gba_start_number("sonic", -1);
+  start_levels[1] = (int)gba_start_number("tails", -1);
+  start_levels[2] = (int)gba_start_number("knuckles", -1);
+  start_levels[3] = (int)gba_start_number("amy", -1);
+  start_emeralds = (int)gba_start_number("emeralds", -1);
   start_put = (int)gba_start_number("put", -1);
   start_put_x = (int)gba_start_number("put-x", 0);
   start_put_y = (int)gba_start_number("put-y", 0);
@@ -537,7 +546,11 @@ void game_start(void) {
 void game_step(uint16_t keys) {
   uint16_t raw_keys = keys;
   sa_extras_before_step(&keys);
-  if (start_unlocked >= 0 && steps == start_given) gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
+  if (steps == start_given) {
+    for (int i = 0; i < 4; i++) if (start_levels[i] >= 0) gLoadedSaveGame.unlockedLevels[i] = (u16)(start_levels[i] & 0xFFFF);
+    if (start_unlocked >= 0) gLoadedSaveGame.unlockedLevels[start_character] = (u16)(start_unlocked & 0xFFFF);
+    if (start_emeralds >= 0) gLoadedSaveGame.btnConfig = (u8)(start_emeralds & 0x7F);
+  }
   if (start_put >= 0 && steps == start_put) {
     gStagePlayer.x = start_put_x << 8;
     gStagePlayer.y = start_put_y << 8;

@@ -3,6 +3,7 @@
 #include "core.h"
 #include "sprite.h"
 #include "stage_init.h"
+#include "time.h"
 #include "x_zone_common.h"
 #ifdef MATCHING
 u16 Sqrt(u32 n) __attribute__((naked));
@@ -74,6 +75,11 @@ u32 sub_800C2B8(struct Sprite *s, s16 sx, s16 sy, struct StagePlayer *p) {
   return HIT_NONE;
 }
 
+/** sub_803DF24, 0x0803DF24: starts song 24. */
+void sub_803DF24(void) {
+  m4aSongNumStart(24);
+}
+
 /** sub_803DF30, 0x0803DF30: starts song 26. */
 void sub_803DF30(void) {
   m4aSongNumStart(26);
@@ -90,8 +96,20 @@ void StageBgUpdate_Zone7(s32 x, s32 y) {
 
   col = gRefCollision;
 
+  TIME(0x0803F774, 0x0803F7A0, 0x080997E5u, IW, IW, IW, (u32)col + 28u);
+#ifndef MATCHING
+  if (gba_clock_swi(0x080997E4, 6, (u32)((x << 6) - (x << 3)), (u32)(col->pxWidth - 240), 0, NULL) == 0)
+    TIME(0x080997E6, 0x080997E6, BACK);
+#endif
   gBgScrollRegs[3][0] = cam->unk28 = Div((x << 6) - (x << 3), col->pxWidth - 240);
+
+  TIME(0x0803F7A2, 0x0803F7B6, 0x080997E5u, IW, IW, (u32)col + 30u);
+#ifndef MATCHING
+  if (gba_clock_swi(0x080997E4, 6, (u32)((y << 4) + (y << 3)), (u32)(col->pxHeight - 160), 0, NULL) == 0)
+    TIME(0x080997E6, 0x080997E6, BACK);
+#endif
   gBgScrollRegs[3][1] = cam->unk2A = Div((y << 4) + (y << 3), col->pxHeight - 160);
+  TIME(0x0803F7B8, 0x0803F7C4, BACK, IW, IW);
 }
 
 /** CreateStageBg_Zone7, 0x0803F7D4: clears background 2's tiles and tilemap in video memory and sets its control

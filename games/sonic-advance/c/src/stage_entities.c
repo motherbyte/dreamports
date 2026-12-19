@@ -343,7 +343,10 @@ void Task_EntitiesManager(void) {
       TIME(0x08008F28, 0x08008F36, 0x08008F3Bu, IW, IW);
       TIME(0x08008F3A, 0x08008F4A, 0x08008F4Fu, IW, IW);
       regionY = across[1] >> 8;
-      TIME(0x08008F4E, 0x08008F60, MAP_POS(0, regionY) < across[3] ? 0x08008F65u : 0x0800926Du, IW);
+      TIME(0x08008F4E, 0x08008F60, MAP_POS(0, regionY) < across[3] ? 0x08008F65u : 0x08008F63u, IW);
+#ifndef MATCHING
+      if (!(MAP_POS(0, regionY) < across[3])) TIME(0x08008F62, 0x08008F62, 0x0800926Du);
+#endif
       while (MAP_POS(0, regionY) < across[3] && regionY < rows) {
 #ifndef MATCHING
         if (regionY == (across[1] >> 8))
@@ -510,28 +513,27 @@ void Task_EntitiesManager(void) {
         regionY++;
 #ifndef MATCHING
         TIME(0x08009250, 0x08009262, MAP_POS(0, regionY) < across[3] ? 0x08009265u : 0x0800926Du, IW);
-        if (MAP_POS(0, regionY) < across[3] && regionY < rows)
-          TIME(0x08009264, 0x0800926A, 0x08008F6Du);
+        if (MAP_POS(0, regionY) < across[3]) {
+          TIME(0x08009264, 0x08009268, regionY < rows ? 0x0800926Bu : 0x0800926Du);
+          if (regionY < rows) TIME(0x0800926A, 0x0800926A, 0x08008F6Du);
+        }
 #endif
       }
     }
 #ifndef MATCHING
     else if (gStageCamera.x == em->prevCamX) {
-      TIME(0x08008F18, 0x08008F24, 0x0800926Du, IW, IW);
+      TIME(0x08008F18, 0x08008F26, 0x0800926Du, IW, IW);
     } else if (across[0] == across[2]) {
       TIME(0x08008F18, 0x08008F24, 0x08008F29u, IW, IW);
-      TIME(0x08008F28, 0x08008F36, 0x0800926Du, IW, IW);
+      TIME(0x08008F28, 0x08008F38, 0x0800926Du, IW, IW);
     } else {
       TIME(0x08008F18, 0x08008F24, 0x08008F29u, IW, IW);
       TIME(0x08008F28, 0x08008F36, 0x08008F3Bu, IW, IW);
-      TIME(0x08008F3A, 0x08008F4A, 0x0800926Du, IW, IW);
+      TIME(0x08008F3A, 0x08008F4C, 0x0800926Du, IW, IW);
     }
 #endif
 
     if (gStageCamera.y != em->prevCamY && down[1] != down[3] && down[0] != down[2]) {
-      TIME(0x0800926C, 0x0800927A, 0x0800927Fu, IW, IW);
-      TIME(0x0800927E, 0x0800928E, 0x08009293u, IW, IW);
-      TIME(0x08009292, 0x0800929C, 0x080092A1u, IW, IW);
       regionY = down[1] >> 8;
       TIME(0x080092A0, 0x080092B0, MAP_POS(0, regionY) < down[3] ? 0x080092B5u : 0x080095A9u, IW);
       // the region's top worked out in a block of its own, as the original's compiler kept it apart
@@ -700,14 +702,14 @@ void Task_EntitiesManager(void) {
     }
 #ifndef MATCHING
     else if (gStageCamera.y == em->prevCamY) {
-      TIME(0x0800926C, 0x0800927A, 0x080095A9u, IW, IW);
+      TIME(0x0800926C, 0x0800927C, 0x080095A9u, IW, IW);
     } else if (down[1] == down[3]) {
       TIME(0x0800926C, 0x0800927A, 0x0800927Fu, IW, IW);
-      TIME(0x0800927E, 0x0800928E, 0x080095A9u, IW, IW);
+      TIME(0x0800927E, 0x08009290, 0x080095A9u, IW, IW);
     } else {
       TIME(0x0800926C, 0x0800927A, 0x0800927Fu, IW, IW);
       TIME(0x0800927E, 0x0800928E, 0x08009293u, IW, IW);
-      TIME(0x08009292, 0x0800929C, 0x080095A9u, IW, IW);
+      TIME(0x08009292, 0x0800929E, 0x080095A9u, IW, IW);
     }
 #endif
 
