@@ -129,7 +129,9 @@ void TaskDestructor_BrakingDust(struct Task *t) {
 }
 
 /** Task_BrakingDustDummy, 0x08040610: idle task body for braking dust. */
-void Task_BrakingDustDummy(void) {}
+void Task_BrakingDustDummy(void) {
+  TIME(0x08040610, 0x08040610, BACK);
+}
 
 /** PlayerCollisionDispatch, 0x08041FAC: dispatches stage player collision update based on stage flag bit 7. */
 void PlayerCollisionDispatch(void) {

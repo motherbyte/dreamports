@@ -102,6 +102,9 @@ void PlayerCollisionHelperB(void) {
     }
 
     RING_MOVE(ring, floorX, ringX, ringY);
+#ifndef MATCHING
+    TIME(0x0804119C, 0x080411C4, gCurrentLevel == 13 ? 0x080411C7u : 0x080411EDu, IW, IW, IW, IW, IW, IW, IW);
+#endif
 
     // the extra stage scrolls on its own, and its floor is a strip that repeats every 2,688 pixels
     if (gCurrentLevel == 13) {
@@ -118,6 +121,25 @@ void PlayerCollisionHelperB(void) {
 
     p = &gStagePlayer;
     hb = &p->bodySprite->s.hitboxes[0];
+#ifndef MATCHING
+    if (ring->timer <= catchable && (s8)p->unk40 != 15 && (s8)p->unk40 != 40 && !(p->moveState & 0x80)) {
+      struct HitboxSides *sides = (struct HitboxSides *)&hb->left;
+      s32 px = p->x >> 8;
+      s32 xLeft = px + sides->left;
+      s32 xRight = xLeft + (sides->right - sides->left);
+      TIME(0x080411EC, 0x0804120C, 0x08041211u, IW, IW, IW, IW);
+      TIME(0x08041210, 0x0804121A, 0x08041227u, IW);
+      TIME(0x08041226, 0x08041228, 0x0804122Du);
+      TIME(0x0804122C, 0x08041234, 0x08041237u, IW);
+      TIME(0x08041236, 0x0804124A, ringX - 8 > xLeft ? 0x08041259u : 0x0804124Du, IW, IW);
+      if (ringX - 8 <= xLeft) {
+        TIME(0x0804124C, 0x08041252, ringX + 8 >= xLeft ? 0x08041265u : 0x08041255u);
+        if (ringX + 8 < xLeft) TIME(0x08041254, 0x08041256, 0x08041325u);
+      } else {
+        TIME(0x08041258, 0x08041262, xRight < ringX - 8 ? 0x08041325u : 0x08041265u, IW);
+      }
+    }
+#endif
     if (ring->timer <= catchable && ((s8)p->unk40 != 15 || (s16)p->unk1C == 0) && (s8)p->unk40 != 40
         && !(p->moveState & 0x80)) {
       struct HitboxSides *sides = (struct HitboxSides *)&hb->left;
@@ -141,6 +163,10 @@ void PlayerCollisionHelperB(void) {
       }
     }
 
+#ifndef MATCHING
+    TIME(0x08041324, 0x0804132E, (s8)gUnknown_03005088 == 2 ? 0x08041333u : 0x08041331u, IW);
+    if ((s8)gUnknown_03005088 != 2) TIME(0x08041330, 0x08041330, 0x08041439u);
+#endif
     if ((s8)gUnknown_03005088 == 2) {
       p = &gStagePartner;
       hb = &p->bodySprite->s.hitboxes[0];
@@ -168,14 +194,26 @@ void PlayerCollisionHelperB(void) {
       }
     }
 
+#ifndef MATCHING
+    TIME(0x08041438, 0x0804143E, ring->velY > 0 ? 0x08041441u : 0x08041469u, IW);
+#endif
     if (ring->velY > 0) {
+#ifndef MATCHING
+      TIME(0x08041440, 0x0804144E, 0x080401E9u, IW);
+#endif
       s32 res = sa2__sub_801F100(ringY, floorX, ring->layer, 8, CODE(sa2__sub_801EC3C));
+#ifndef MATCHING
+      TIME(0x08041452, 0x08041454, res > 0 ? 0x08041469u : 0x08041457u);
+#endif
       if (res <= 0) {
         ring->y += res << 8;
         ring->velY = (ring->velY >> 2) - ring->velY;
       }
     }
 
+#ifndef MATCHING
+    TIME(0x08041468, 0x08041476, (rs->flags & 1) ? 0x08041479u : 0x080414ADu, IW);
+#endif
     if ((rs->flags & 1) && ring->velY < 0) {
       s32 res = sa2__sub_801F100(ringY - 16, floorX, ring->layer, -8, CODE(sa2__sub_801EC3C));
       if (res <= 0) {
@@ -185,6 +223,11 @@ void PlayerCollisionHelperB(void) {
     }
 
     ring->velY += gravity;
+#ifndef MATCHING
+    if ((u32)(screenX + 7) > 254) {
+      TIME(0x080414AC, 0x080414BA, 0x08041587u, IW, IW);
+    }
+#endif
 
     if (screenX + 8 > 0 && screenX + 8 < 256 && screenY > -8 && screenY < 168) {
       if (ring->timer > 31 || !(gUnknown_03005120 & 2)) {
@@ -210,6 +253,10 @@ void PlayerCollisionHelperB(void) {
     }
 
     ring->timer--;
+#ifndef MATCHING
+    TIME(0x08041586, 0x08041596, i > 0 ? 0x08041599u : 0x0804159Bu, IW, IW);
+    if (i > 0) TIME(0x08041598, 0x08041598, 0x08041195u);
+#endif
   }
   TIME(0x0804159A, 0x080415A8, BACK);
 }
@@ -425,15 +472,23 @@ void Task_CollectRingEffect(void) {
   s->x = x - gStageCamera.x;
   s->y = s->y - gStageCamera.y;
 
+  TIME(0x0801E56C, 0x0801E59C, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   if (UpdateSpriteAnimation(s) == 0) {
+    TIME(0x0801E59E, 0x0801E5A0, 0x0801E5A3u);
+    TIME(0x0801E5A2, 0x0801E5A6, 0x08004159u);
     DisplaySprite(s);
     gUnknown_03004FFC--;
+    TIME(0x0801E5A8, 0x0801E5B6, 0x08001621u, IW, IW, IW);
     TaskDestroy(gCurTask);
+  } else {
+    TIME(0x0801E59E, 0x0801E5A0, 0x0801E5B9u);
   }
 
+  TIME(0x0801E5B8, 0x0801E5BC, 0x08004159u);
   DisplaySprite(s);
   s->x = x;
   s->y = y;
+  TIME(0x0801E5BE, 0x0801E5CA, BACK, IW, IW);
 }
 
 // the most rings a hit scatters, and the most in a multiplayer game

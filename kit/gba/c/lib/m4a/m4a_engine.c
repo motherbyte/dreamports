@@ -194,8 +194,21 @@ void m4aSongNumStop(u16 n)
     const struct Song *song = &songTable[n];
     const struct MusicPlayer *mplay = &mplayTable[song->ms];
 
-    if (mplay->info->songHeader == song->header)
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStop)
+    M4A_TIME_WHEN(mplay->info->songHeader != song->header, m4aSongNumStop, 0x0, 0x1E,
+                  M4A_AT(m4aSongNumStop, 0x26), M4A_ROM, M4A_ROM, M4A_REACH(mplay->info), M4A_ROM);
+    M4A_TIME_WHEN(mplay->info->songHeader == song->header, m4aSongNumStop, 0x0, 0x1E,
+                  M4A_AT(m4aSongNumStop, 0x20), M4A_ROM, M4A_ROM, M4A_REACH(mplay->info), M4A_ROM);
+#endif
+    if (mplay->info->songHeader == song->header) {
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStop)
+        M4A_TIME(m4aSongNumStop, 0x20, 0x24, M4A_AT(MPlayStop, 0));
+#endif
         MPlayStop(mplay->info);
+    }
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStop)
+    M4A_TIME(m4aSongNumStop, 0x26, 0x28, M4A_BACK);
+#endif
 }
 
 void m4aSongNumContinue(u16 n)
