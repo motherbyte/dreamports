@@ -27,6 +27,17 @@ export async function openGame(url, bytes, { save = null, query = globalThis.loc
   // which starts from the save it carries
   const kept = save ? cartridgeSave(save, proof ? proofStorage() : undefined) : null;
   let memory = null;
+  // A game writes its save as the original's cartridge takes it, as often as a byte at a time, as Sonic Advance's
+  // flash does, and keeping all of it in the browser each time stopped the game for seconds in Firefox. A player's
+  // browser keeps it once the frames the page runs now are over, the last of what was written, as the native host
+  // keeps it once after each frame (kit/c/host.c host_save_write). The proof tools, which read it after each frame,
+  // have it as it's written.
+  let unsaved = null;
+  const keepSave = () => {
+    const { at, size } = unsaved;
+    unsaved = null;
+    kept.write(new Uint8Array(memory.buffer, at, size).slice());
+  };
   const imports = {
     // a function of the original a game made a function at a time calls and has no C for yet: the game stops there,
     // naming it, or naming its address when it was called through one kept in memory (kit_no_twin, lib/c.mjs)
@@ -40,7 +51,12 @@ export async function openGame(url, bytes, { save = null, query = globalThis.loc
         const saved = kept?.read();
         if (saved) new Uint8Array(memory.buffer, at, size).set(saved.subarray(0, size));
       },
-      save_write(at, size) { kept?.write(new Uint8Array(memory.buffer, at, size).slice()); },
+      save_write(at, size) {
+        if (!kept) return;
+        if (proof) { kept.write(new Uint8Array(memory.buffer, at, size).slice()); return; }
+        if (!unsaved) queueMicrotask(keepSave);
+        unsaved = { at, size };
+      },
       optional_size(slot) {
         const buf = optionals?.[slot];
         return buf ? buf.byteLength >>> 0 : 0;
