@@ -1,8 +1,8 @@
 // The console's compiler's own helpers, as the Game Boy Advance's compiler links them from its libgcc: the calls it
 // makes through a register for a call through a pointer, the division of two numbers with a sign, the remainder of two
-// without one, and the routines that work out sums and comparisons of floats and doubles. They're Thumb assembly,
-// written here as the routines are, so the console's compiler gives them back byte for byte, which is their proof
-// (match). Each is written by hand from the console's instructions as npm run dp -- read prints them.
+// with a sign and of two without one, and the routines that work out sums and comparisons of floats and doubles.
+// They're Thumb assembly, written here as the routines are, so the console's compiler gives them back byte for byte,
+// which is their proof (match). Each is written by hand from the console's instructions as npm run dp -- read prints them.
 //
 // In a Dreamport, the C the game is written in does that work itself: a call through a pointer is C's own, and a
 // division or a float is the processor's. So a twin's C there is the routine's work, for the function check (twin),
@@ -26,6 +26,7 @@ unsigned int _call_via_sp(void) __attribute__((naked));
 unsigned int _call_via_lr(void) __attribute__((naked));
 int __divsi3(int numerator, int denominator) __attribute__((naked));
 void __div0(void) __attribute__((naked));
+int __modsi3(int numerator, int denominator) __attribute__((naked));
 unsigned int __umodsi3(unsigned int numerator, unsigned int denominator) __attribute__((naked));
 #endif
 
@@ -307,6 +308,145 @@ void __div0(void)
 {
 #ifdef MATCHING
     asm("mov pc, lr");
+#endif
+}
+
+/**
+ * __modsi3: what is left of `numerator` once divided by `denominator`, with the numerator's sign: the two numbers made
+ * positive, the denominator lined up with the numerator, a bit and then four bits at a time, what was taken off too far
+ * added back at the end, and the remainder made negative when the numerator was. By 0 it calls __div0 and gives back 0.
+ */
+int __modsi3(int numerator, int denominator)
+{
+#ifdef MATCHING
+    asm("mov r3, #1\n\t"
+        "cmp r1, #0\n\t"
+        "beq .Lmodsi3_by_0\n\t"
+        "bpl .Lmodsi3_denominator\n\t"
+        "neg r1, r1\n"
+        ".Lmodsi3_denominator:\n\t"
+        "push {r4}\n\t"
+        "push {r0}\n\t"
+        "cmp r0, #0\n\t"
+        "bpl .Lmodsi3_numerator\n\t"
+        "neg r0, r0\n"
+        ".Lmodsi3_numerator:\n\t"
+        "cmp r0, r1\n\t"
+        "bcc .Lmodsi3_got\n\t"
+        "mov r4, #1\n\t"
+        "lsl r4, r4, #28\n"
+        ".Lmodsi3_by_16:\n\t"
+        "cmp r1, r4\n\t"
+        "bcs .Lmodsi3_lined_16\n\t"
+        "cmp r1, r0\n\t"
+        "bcs .Lmodsi3_lined_16\n\t"
+        "lsl r1, r1, #4\n\t"
+        "lsl r3, r3, #4\n\t"
+        "b .Lmodsi3_by_16\n"
+        ".Lmodsi3_lined_16:\n\t"
+        "lsl r4, r4, #3\n"
+        ".Lmodsi3_by_2:\n\t"
+        "cmp r1, r4\n\t"
+        "bcs .Lmodsi3_turn\n\t"
+        "cmp r1, r0\n\t"
+        "bcs .Lmodsi3_turn\n\t"
+        "lsl r1, r1, #1\n\t"
+        "lsl r3, r3, #1\n\t"
+        "b .Lmodsi3_by_2\n"
+        ".Lmodsi3_turn:\n\t"
+        "mov r2, #0\n\t"
+        "cmp r0, r1\n\t"
+        "bcc .Lmodsi3_bit_1\n\t"
+        "sub r0, r0, r1\n"
+        ".Lmodsi3_bit_1:\n\t"
+        "lsr r4, r1, #1\n\t"
+        "cmp r0, r4\n\t"
+        "bcc .Lmodsi3_bit_2\n\t"
+        "sub r0, r0, r4\n\t"
+        "mov r12, r3\n\t"
+        "mov r4, #1\n\t"
+        "ror r3, r4\n\t"
+        "orr r2, r3\n\t"
+        "mov r3, r12\n"
+        ".Lmodsi3_bit_2:\n\t"
+        "lsr r4, r1, #2\n\t"
+        "cmp r0, r4\n\t"
+        "bcc .Lmodsi3_bit_3\n\t"
+        "sub r0, r0, r4\n\t"
+        "mov r12, r3\n\t"
+        "mov r4, #2\n\t"
+        "ror r3, r4\n\t"
+        "orr r2, r3\n\t"
+        "mov r3, r12\n"
+        ".Lmodsi3_bit_3:\n\t"
+        "lsr r4, r1, #3\n\t"
+        "cmp r0, r4\n\t"
+        "bcc .Lmodsi3_next\n\t"
+        "sub r0, r0, r4\n\t"
+        "mov r12, r3\n\t"
+        "mov r4, #3\n\t"
+        "ror r3, r4\n\t"
+        "orr r2, r3\n\t"
+        "mov r3, r12\n"
+        ".Lmodsi3_next:\n\t"
+        "mov r12, r3\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lmodsi3_add_back\n\t"
+        "lsr r3, r3, #4\n\t"
+        "beq .Lmodsi3_add_back\n\t"
+        "lsr r1, r1, #4\n\t"
+        "b .Lmodsi3_turn\n"
+        ".Lmodsi3_add_back:\n\t"
+        "mov r4, #14\n\t"
+        "lsl r4, r4, #28\n\t"
+        "and r2, r4\n\t"
+        "beq .Lmodsi3_got\n\t"
+        "mov r3, r12\n\t"
+        "mov r4, #3\n\t"
+        "ror r3, r4\n\t"
+        "tst r2, r3\n\t"
+        "beq .Lmodsi3_add_2\n\t"
+        "lsr r4, r1, #3\n\t"
+        "add r0, r0, r4\n"
+        ".Lmodsi3_add_2:\n\t"
+        "mov r3, r12\n\t"
+        "mov r4, #2\n\t"
+        "ror r3, r4\n\t"
+        "tst r2, r3\n\t"
+        "beq .Lmodsi3_add_1\n\t"
+        "lsr r4, r1, #2\n\t"
+        "add r0, r0, r4\n"
+        ".Lmodsi3_add_1:\n\t"
+        "mov r3, r12\n\t"
+        "mov r4, #1\n\t"
+        "ror r3, r4\n\t"
+        "tst r2, r3\n\t"
+        "beq .Lmodsi3_got\n\t"
+        "lsr r4, r1, #1\n\t"
+        "add r0, r0, r4\n"
+        ".Lmodsi3_got:\n\t"
+        "pop {r4}\n\t"
+        "cmp r4, #0\n\t"
+        "bpl .Lmodsi3_signed\n\t"
+        "neg r0, r0\n"
+        ".Lmodsi3_signed:\n\t"
+        "pop {r4}\n\t"
+        "mov pc, lr\n"
+        ".Lmodsi3_by_0:\n\t"
+        "push {lr}\n\t"
+        "bl __div0\n\t"
+        "mov r0, #0\n\t"
+        "pop {pc}");
+#else
+    unsigned n = numerator < 0 ? -(unsigned)numerator : (unsigned)numerator;
+    unsigned d = denominator < 0 ? -(unsigned)denominator : (unsigned)denominator;
+    unsigned r;
+    if (denominator == 0) {
+        __div0();
+        return 0;
+    }
+    r = n % d;
+    return (int)(numerator < 0 ? -r : r);
 #endif
 }
 

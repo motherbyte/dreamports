@@ -1,5 +1,5 @@
 {
-  "about": "The console's compiler's own helpers, as its libgcc links them: the calls through a register it makes for a call through a pointer, the division with a sign and the remainder without one, and its float and double routines, Thumb assembly the console's compiler gives back byte for byte",
+  "about": "The console's compiler's own helpers, as its libgcc links them: the calls through a register it makes for a call through a pointer, the division with a sign and the remainder with a sign and without one, and its float and double routines, Thumb assembly the console's compiler gives back byte for byte",
   "compilers": {
     "gba": {
       "name": "agbcc",
@@ -27,6 +27,7 @@
     ["_call_via_lr",2,"libgcc.c"],
     ["__divsi3",146,"libgcc.c"],
     ["__div0",2,"libgcc.c"],
+    ["__modsi3",206,"libgcc.c"],
     ["__umodsi3",192,"libgcc.c"],
     ["__pack_d",328,"libgcc.c"],
     ["__unpack_d",216,"libgcc.c"],
