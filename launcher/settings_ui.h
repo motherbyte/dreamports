@@ -147,6 +147,10 @@ typedef struct dp_settings_ui {
   uint32_t *underlay_pixels;
   int underlay_w;
   int underlay_h;
+  /* the menu as it was drawn, with no labels behind it, so the labels fade on their own clock (.labels) */
+  uint32_t *bare_pixels;
+  /* how strongly the labels showed as the view began to go, for the menu to bring them back from */
+  double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
 } dp_settings_ui;
@@ -177,6 +181,10 @@ void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion);
 
 /** Drops the cached menu underlay (used when theme changed so closing does not flash the old theme). */
 void dp_settings_ui_drop_underlay(dp_settings_ui *ui);
+
+/** Gives the view the menu it opened over with no labels behind it (`w x h`, as the menu given to it to open over),
+    so the labels fade on their own clock as the site's `.labels` do; without it they fade with the menu. */
+void dp_settings_ui_set_bare_underlay(dp_settings_ui *ui, const uint32_t *bare, int w, int h);
 
 /** Advances Settings view, switch-knob, and logo animations by `dt_ms` milliseconds. */
 void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms);

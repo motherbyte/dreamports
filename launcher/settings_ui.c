@@ -479,6 +479,8 @@ void dp_settings_ui_free(dp_settings_ui *ui) {
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
   free(ui->underlay_pixels);
   ui->underlay_pixels = NULL;
   ui->underlay_w = 0;
@@ -518,9 +520,20 @@ void dp_settings_ui_begin_open(
   }
 }
 
+void dp_settings_ui_set_bare_underlay(dp_settings_ui *ui, const uint32_t *bare, int w, int h) {
+  if (!ui) return;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
+  if (!bare || w <= 0 || h <= 0 || w != ui->underlay_w || h != ui->underlay_h) return;
+  size_t n = (size_t)w * (size_t)h;
+  ui->bare_pixels = (uint32_t *)malloc(n * sizeof(uint32_t));
+  if (ui->bare_pixels) memcpy(ui->bare_pixels, bare, n * sizeof(uint32_t));
+}
+
 void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   if (ui->view_phase == 2 || ui->view_phase == 3) return;
+  ui->labels_from = (ui->view_phase == 1) ? dp_ui_labels_open_level(ui->view_ms) : 0.0;
   ui->open_ms = (ui->view_phase == 1) ? ui->view_ms : VIEW_OPEN_TOTAL_MS;
   ui->view_phase = 2;
   ui->view_ms = 0u;
@@ -529,6 +542,8 @@ void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion) {
 
 void dp_settings_ui_drop_underlay(dp_settings_ui *ui) {
   if (!ui) return;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
   free(ui->underlay_pixels);
   ui->underlay_pixels = NULL;
   ui->underlay_w = 0;
@@ -1267,16 +1282,32 @@ void dp_settings_ui_render(
       u_alpha = 1.0;
     }
     int ua = (int)(u_alpha * 255.0 + 0.5);
-    if (ua > 0) {
+    /* the labels behind the menu go over 0.3 s and come back once the menu does, as the site's .labels do, in
+       place while the row drops */
+    const uint32_t *bare = ui->bare_pixels;
+    double labels = ui->view_phase == 1 ? dp_ui_labels_open_level(ui->view_ms)
+      : dp_ui_labels_close_level(ui->view_ms, ui->anim_motion, ui->labels_from);
+    int la = bare ? (int)(labels * 255.0 + 0.5) : 0;
+    if (ua > 0 || la > 0) {
       for (int y = 0; y < H; y++) {
+        uint32_t *drow = fb + (size_t)y * (size_t)W;
         int src_y = y;
+        int menu_row = 1;
         if (u_drop != 0 && y >= lay.band_y && y < lay.band_y + lay.band_h) {
           src_y = y - u_drop;
-          if (src_y < lay.band_y) continue;
+          if (src_y < lay.band_y) menu_row = 0;
         }
-        const uint32_t *urow = ui->underlay_pixels + (size_t)src_y * (size_t)W;
-        uint32_t *drow = fb + (size_t)y * (size_t)W;
-        for (int x = 0; x < W; x++) drow[x] = blend_rgba(drow[x], urow[x], ua);
+        if (ua > 0 && menu_row) {
+          const uint32_t *urow = (bare ? bare : ui->underlay_pixels) + (size_t)src_y * (size_t)W;
+          for (int x = 0; x < W; x++) drow[x] = blend_rgba(drow[x], urow[x], ua);
+        }
+        if (la > 0) {
+          const uint32_t *frow = ui->underlay_pixels + (size_t)y * (size_t)W;
+          const uint32_t *brow = bare + (size_t)y * (size_t)W;
+          for (int x = 0; x < W; x++) {
+            if (frow[x] != brow[x]) drow[x] = blend_rgba(drow[x], frow[x], la);
+          }
+        }
       }
     }
   }

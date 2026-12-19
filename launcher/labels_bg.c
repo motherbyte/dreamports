@@ -526,9 +526,27 @@ void dp_labels_bg_draw(
   int show_rows,
   dp_ui_bg_cache *bg_cache
 ) {
+  dp_labels_bg_draw_level(bg, fb, w, h, card_w, row_y, pal, mode, motion, anim_ms, show_rows ? 256 : 0, bg_cache);
+}
+
+void dp_labels_bg_draw_level(
+  dp_labels_bg *bg,
+  uint32_t *fb,
+  int w,
+  int h,
+  int card_w,
+  int row_y,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_motion_pref motion,
+  uint64_t anim_ms,
+  int level,
+  dp_ui_bg_cache *bg_cache
+) {
   if (!fb || w <= 0 || h <= 0 || !pal) return;
   dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
-  if (!show_rows || !bg) return;
+  if (level <= 0 || !bg) return;
+  if (level > 256) level = 256;
 
   /* the mask follows the window, the game and the theme at once, as the site's styles do */
   if (!bg->valid || bg->w != w || bg->h != h || bg->card_w != card_w || bg->row_y != row_y || bg->mode != mode) {
@@ -581,6 +599,7 @@ void dp_labels_bg_draw(
           uint32_t sp = srow[sx];
           uint32_t sa = (sp >> 24) & 0xFFu;
           if (sa < 255u) a = (a * sa + 127u) / 255u;
+          if (level < 256) a = (a * (uint32_t)level) >> 8;
           if (a > 0u) {
             uint32_t dp = drow[x];
             uint32_t inv = 256u - a;

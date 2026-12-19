@@ -49,17 +49,16 @@ struct DrisameIceBlock {
 struct Task *CreateIceBlock(u16 x, u16 y) {
   s8 offsets[4][2];
   struct Task *t;
-  struct DrisameIceBlock *block;
   struct Sprite *large, *small, *whole;
   s16 sx, sy;
-  s16 *pieceVX;
+  struct DrisameIceBlock *block;
   u8 i;
 
   memcpy(offsets, (const void *)0x086C8C18, sizeof(offsets));
 
   t = TaskCreate(CODE(Task_DrisameIceBlock), sizeof(struct DrisameIceBlock), 0x3000, 0, CODE(TaskDestructor_IceBlock));
-  block = TASK_DATA(t);
-  large = &block->large;
+  // kept on one line so stack.mjs pairs r7's writer (block = TASK_DATA(t)) with large for VramMalloc's pushed r7
+  block = TASK_DATA(t); large = &block->large;
   small = &block->small;
   whole = &block->whole;
 
@@ -70,11 +69,14 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
 
   sx = (s16)x;
   sy = (s16)y;
-  pieceVX = block->pieceVX;
 
   for (i = 0; i < 2; i++) {
     block->pieceVY[i] = PIECE_THROW_UP_FIRST;
-    pieceVX[i] = (i & 1) ? -2 : 3;
+    if (i & 1) {
+      block->pieceVX[i] = -2;
+    } else {
+      block->pieceVX[i] = 3;
+    }
     block->pieceQX[i] = ((sx + offsets[i][0]) << 2);
     block->pieceX[i] = sx + offsets[i][0];
     block->pieceY[i] = sy + offsets[i][1];
@@ -82,14 +84,18 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
 
   for (; i < 4; i++) {
     block->pieceVY[i] = PIECE_THROW_UP_SECOND;
-    block->pieceVX[i] = (i & 1) ? 2 : -3;
+    if (i & 1) {
+      block->pieceVX[i] = 2;
+    } else {
+      block->pieceVX[i] = -3;
+    }
     block->pieceQX[i] = ((sx + offsets[i][0]) << 2);
     block->pieceX[i] = sx + offsets[i][0];
     block->pieceY[i] = sy + offsets[i][1];
   }
 
-  large->x = x;
   large->y = y;
+  large->x = x;
   large->graphics.dest = VramMalloc(TILES_DRISAME_ICE_LARGE);
   large->oamFlags = SPRITE_OAM_ORDER(10);
   large->graphics.size = 0;
@@ -103,8 +109,8 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   large->hitboxes[0].index = -1;
   large->frameFlags = SPRITE_PRIORITY(1);
 
-  small->x = x;
   small->y = y;
+  small->x = x;
   small->graphics.dest = VramMalloc(TILES_DRISAME_ICE_SMALL);
   small->oamFlags = SPRITE_OAM_ORDER(10);
   small->graphics.size = 0;
@@ -118,8 +124,8 @@ struct Task *CreateIceBlock(u16 x, u16 y) {
   small->hitboxes[0].index = -1;
   small->frameFlags = SPRITE_PRIORITY(1);
 
-  whole->x = x;
   whole->y = y;
+  whole->x = x;
   whole->graphics.dest = VramMalloc(TILES_DRISAME_ICE_WHOLE);
   whole->oamFlags = SPRITE_OAM_ORDER(10);
   whole->graphics.size = 0;
@@ -144,8 +150,8 @@ void Task_DrisameIceBlock(void) {
   s16 spawnX = block->spawnX;
   s16 spawnY = block->spawnY;
 
-  s->x = spawnX - gStageCamera.x;
-  s->y = spawnY - gStageCamera.y;
+  s->x = (u16)spawnX - gStageCamera.x;
+  s->y = block->spawnY - gStageCamera.y;
 
   if (IS_OUT_OF_DISPLAY_RANGE(spawnX, spawnY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     TaskDestroy(gCurTask);

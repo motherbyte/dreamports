@@ -48,7 +48,7 @@ typedef struct ach_layout {
   int group_gap;
   int head_h;
   int row_pad;
-  int row_h;
+  int date_below; /* 560 wide or less: the day it was earned goes under the words (.pf-ach on a narrow screen) */
   int corner_y, corner_h, back_x, back_w;
   dp_ui_status_box status;
 } ach_layout;
@@ -120,7 +120,7 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   lay->group_gap = compact ? 14 : 22;
   lay->row_pad = compact ? 8 : ((w >= 700 && h <= 820) ? 10 : 14);
   lay->head_h = lay->row_pad * 2 + LABEL_LINE;
-  lay->row_h = lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE;
+  lay->date_below = w <= DP_TOK_BP_NARROW_W;
 
   lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
@@ -189,7 +189,64 @@ static int build_order(
   return earned_n + locked_n;
 }
 
-static int compute_content_height(const ach_layout *lay, int earned_n, int locked_n) {
+/* How high a run of words stands in lines `line` high, as the site wraps it in a box `max_w` wide. */
+static int words_h(dp_font_style style, int line, int max_w, const char *words) {
+  if (!words || !words[0]) return 0;
+  int gap = line - dp_font_line_height(style);
+  if (gap < 0) gap = 0;
+  int h = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, gap, style, 0, words);
+  return h > 0 ? h + gap : 0;
+}
+
+/* One trophy's row, as the site's grid lays it out (.pf-ach): its trophy 24 wide, 18 to its words, and the day it
+   was earned in a column of its own 18 after them, or on a narrow screen under the description, 4 below it. The
+   name and what it asks for wrap in what that leaves, and the row is as high as its words. */
+typedef struct ach_row {
+  int text_x, text_w;
+  int label_h, desc_h;
+  int words_h; /* the name and description, without a day under them */
+  int date_w;
+  char date[24];
+  int h;
+} ach_row;
+
+static void measure_row(const ach_layout *lay, const dp_catalog_achievement *a, const ach_entry *e, ach_row *r) {
+  memset(r, 0, sizeof *r);
+  if (e->earned && e->ts > 0) {
+    dp_achievements_format_date(e->ts, r->date, sizeof r->date);
+    r->date_w = dp_font_measure(DP_FONT_13_5, r->date);
+  }
+  r->text_x = lay->list_x + 16 + DP_UI_TROPHY_W * 2 + 18;
+  /* the grid keeps its third column, and the gap before it, even on a row with no day to show */
+  r->text_w = (lay->list_x + lay->list_w - 16) - r->text_x - (lay->date_below ? 0 : 18 + r->date_w);
+  if (r->text_w < 40) r->text_w = 40;
+  r->label_h = words_h(DP_FONT_15, LABEL_LINE, r->text_w, a->title);
+  if (r->label_h < LABEL_LINE) r->label_h = LABEL_LINE;
+  r->desc_h = words_h(DP_FONT_13_5, DESC_LINE, r->text_w, a->description);
+  r->words_h = r->label_h + (r->desc_h > 0 ? DESC_GAP + r->desc_h : 0);
+  int inner = r->words_h;
+  if (lay->date_below && r->date_w > 0) inner += 4 + DESC_LINE;
+  if (inner < DP_UI_TROPHY_H * 2) inner = DP_UI_TROPHY_H * 2;
+  r->h = lay->row_pad * 2 + inner;
+}
+
+/* Every row's height, in the order shown. */
+static void measure_rows(const ach_layout *lay, const dp_catalog_game *game, const ach_entry *order, int total,
+                         int *heights) {
+  for (int i = 0; i < total; i++) {
+    ach_row r;
+    measure_row(lay, &game->achievements[order[i].orig_idx], &order[i], &r);
+    heights[i] = r.h;
+  }
+}
+
+static int rows_h(const int *heights, int from, int count) {
+  int y = 0;
+  for (int i = 0; i < count; i++) y += heights[from + i] + (i > 0 ? 2 : 0);
+  return y;
+}
+
+static int compute_content_height(const ach_layout *lay, const int *heights, int earned_n, int locked_n) {
   int y = 0;
   if (earned_n == 0 && locked_n == 0) {
     y = lay->group_gap + lay->head_h + 24;
@@ -197,32 +254,33 @@ static int compute_content_height(const ach_layout *lay, int earned_n, int locke
   }
   if (earned_n > 0) {
     y += lay->group_gap;
-    y += lay->head_h + 2 + earned_n * lay->row_h + (earned_n - 1) * 2;
+    y += lay->head_h + 2 + rows_h(heights, 0, earned_n);
   }
   if (locked_n > 0) {
     y += lay->group_gap;
-    y += lay->head_h + 2 + locked_n * lay->row_h + (locked_n - 1) * 2;
+    y += lay->head_h + 2 + rows_h(heights, earned_n, locked_n);
   }
   y += 28;
   return y;
 }
 
-static int row_y_for_index(const ach_layout *lay, int earned_n, int idx) {
+static int row_y_for_index(const ach_layout *lay, const int *heights, int earned_n, int idx) {
   if (earned_n > 0 && idx < earned_n) {
     int group_y = lay->group_gap;
-    return group_y + lay->head_h + 2 + idx * (lay->row_h + 2);
+    return group_y + lay->head_h + 2 + rows_h(heights, 0, idx) + (idx > 0 ? 2 : 0);
   }
   int li = idx - earned_n;
   int group_y = lay->group_gap;
   if (earned_n > 0) {
-    group_y += lay->head_h + 2 + earned_n * lay->row_h + (earned_n - 1) * 2 + lay->group_gap;
+    group_y += lay->head_h + 2 + rows_h(heights, 0, earned_n) + lay->group_gap;
   }
-  return group_y + lay->head_h + 2 + li * (lay->row_h + 2);
+  return group_y + lay->head_h + 2 + rows_h(heights, earned_n, li) + (li > 0 ? 2 : 0);
 }
 
-static void clamp_state(dp_achievements_ui *ui, const ach_layout *lay, int total, int earned_n, int locked_n) {
+static void clamp_state(dp_achievements_ui *ui, const ach_layout *lay, const int *heights, int total, int earned_n,
+                        int locked_n) {
   if (!ui) return;
-  int content_h = compute_content_height(lay, earned_n, locked_n);
+  int content_h = compute_content_height(lay, heights, earned_n, locked_n);
   int max_scroll = content_h - lay->list_band_h;
   if (max_scroll < 0) max_scroll = 0;
   ui->max_scroll = max_scroll;
@@ -237,15 +295,16 @@ static void clamp_state(dp_achievements_ui *ui, const ach_layout *lay, int total
   if (ui->scroll > max_scroll) ui->scroll = max_scroll;
 }
 
-static void ensure_selected_visible(dp_achievements_ui *ui, const ach_layout *lay, int total, int earned_n) {
+static void ensure_selected_visible(dp_achievements_ui *ui, const ach_layout *lay, const int *heights, int total,
+                                    int earned_n) {
   if (!ui || total <= 0 || ui->focus_back) return;
   if (ui->selected == 0) {
     ui->scroll = 0;
     return;
   }
-  int ry = row_y_for_index(lay, earned_n, ui->selected);
+  int ry = row_y_for_index(lay, heights, earned_n, ui->selected);
   int top = ry - 8;
-  int bot = ry + lay->row_h + 12;
+  int bot = ry + heights[ui->selected] + 12;
   if (top < ui->scroll) ui->scroll = top;
   if (bot > ui->scroll + lay->list_band_h) ui->scroll = bot - lay->list_band_h;
   if (ui->scroll < 0) ui->scroll = 0;
@@ -290,7 +349,9 @@ int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_gam
   ach_entry order[MAX_ORDERED];
   int earned_n = 0, locked_n = 0;
   int total = build_order(game, NULL, order, MAX_ORDERED, &earned_n, &locked_n);
-  clamp_state(ui, &lay, total, earned_n, locked_n);
+  int heights[MAX_ORDERED];
+  measure_rows(&lay, game, order, total, heights);
+  clamp_state(ui, &lay, heights, total, earned_n, locked_n);
   if (ui->max_scroll <= 0) return 0;
   int next = ui->scroll + (wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
   if (next < 0) next = 0;
@@ -382,6 +443,7 @@ static void draw_group(
   const dp_achievements_ui *ui,
   const dp_catalog_game *game,
   const ach_entry *entries,
+  const int *heights,
   int count,
   int flat_offset,
   const char *heading,
@@ -392,7 +454,7 @@ static void draw_group(
   const dp_theme_palette *pal
 ) {
   if (count <= 0) return;
-  int box_h = lay->head_h + 2 + count * lay->row_h + (count - 1) * 2;
+  int box_h = lay->head_h + 2 + rows_h(heights, 0, count);
   dp_ui_draw_notched_box(lband, W, LH, lay->list_x, group_y + oy, lay->list_w, box_h, pal->paper, pal->line, 2);
 
   /* Group header row (.pf-game-head) */
@@ -412,48 +474,52 @@ static void draw_group(
   dp_ui_fill_rect(lband, W, LH, lay->list_x, y + oy, lay->list_w, 2, pal->line);
   y += 2;
 
+  int ry = y;
   for (int i = 0; i < count; i++) {
-    int ry = y + i * (lay->row_h + 2);
-    if (i > 0) dp_ui_fill_rect(lband, W, LH, lay->list_x, ry - 2 + oy, lay->list_w, 2, pal->line);
-    if (ry + lay->row_h + oy < 0 || ry + oy >= LH) continue;
+    if (i > 0) {
+      dp_ui_fill_rect(lband, W, LH, lay->list_x, ry + oy, lay->list_w, 2, pal->line);
+      ry += 2;
+    }
+    int row_h = heights[i];
+    int at = ry;
+    ry += row_h;
+    if (at + row_h + oy < 0 || at + oy >= LH) continue;
 
     const ach_entry *e = &entries[i];
     const dp_catalog_achievement *a = &game->achievements[e->orig_idx];
+    ach_row r;
+    measure_row(lay, a, e, &r);
     int flat_idx = flat_offset + i;
     int is_sel = (!ui->focus_back && flat_idx == ui->selected);
-    int hov = point_in_box(hx, hy, lay->list_x, ry, lay->list_w, lay->row_h);
+    int hov = point_in_box(hx, hy, lay->list_x, at, lay->list_w, row_h);
 
     if (hov) {
-      dp_ui_fill_rect(lband, W, LH, lay->list_x, ry + oy, lay->list_w, lay->row_h, pal->hover);
+      dp_ui_fill_rect(lband, W, LH, lay->list_x, at + oy, lay->list_w, row_h, pal->hover);
     }
     if (ui->keyed && is_sel) {
-      dp_ui_draw_outline(lband, W, LH, lay->list_x + 2, ry + oy + 2, lay->list_w - 4, lay->row_h - 4, 0, 2, pal->blue);
+      dp_ui_draw_outline(lband, W, LH, lay->list_x + 2, at + oy + 2, lay->list_w - 4, row_h - 4, 0, 2, pal->blue);
     }
 
-    dp_ui_draw_trophy(lband, W, LH, lay->list_x + 16, ry + oy + (lay->row_h - DP_UI_TROPHY_H * 2) / 2, 2, e->earned);
+    /* the trophy stands in the middle of the words beside it, and on a narrow screen the day goes in a line of its
+       own under them, so the trophy stays beside the name and description */
+    int top = at + lay->row_pad;
+    int beside = lay->date_below ? r.words_h : row_h - lay->row_pad * 2;
+    dp_ui_draw_trophy(lband, W, LH, lay->list_x + 16, top + oy + (beside - DP_UI_TROPHY_H * 2) / 2, 2, e->earned);
 
-    int date_w = 0;
-    char dbuf[24];
-    dbuf[0] = '\0';
-    if (e->earned && e->ts > 0) {
-      dp_achievements_format_date(e->ts, dbuf, sizeof dbuf);
-      date_w = dp_font_measure(DP_FONT_13_5, dbuf);
+    int words_top = top + (lay->date_below ? 0 : (beside - r.words_h) / 2);
+    int lgap = LABEL_LINE - dp_font_line_height(DP_FONT_15);
+    int dgap = DESC_LINE - dp_font_line_height(DP_FONT_13_5);
+    dp_font_draw_wrapped(lband, W, LH, r.text_x, text_y(words_top + oy, LABEL_LINE, DP_FONT_15), r.text_w, 0,
+                         lgap > 0 ? lgap : 0, DP_FONT_15, e->earned ? pal->ink : pal->dim, a->title);
+    if (r.desc_h > 0) {
+      dp_font_draw_wrapped(lband, W, LH, r.text_x, text_y(words_top + r.label_h + DESC_GAP + oy, DESC_LINE, DP_FONT_13_5),
+                           r.text_w, 0, dgap > 0 ? dgap : 0, DP_FONT_13_5, pal->dim, a->description);
     }
 
-    int tx = lay->list_x + 16 + DP_UI_TROPHY_W * 2 + 14;
-    int max_aw = (lay->list_x + lay->list_w - 16) - tx - (date_w > 0 ? date_w + 14 : 0);
-    if (max_aw < 80) max_aw = 80;
-
-    int ty = ry + lay->row_pad + oy;
-    dp_font_draw_clipped(lband, W, LH, tx, text_y(ty, LABEL_LINE, DP_FONT_15),
-                         max_aw, DP_FONT_15, e->earned ? pal->ink : pal->dim, a->title);
-    dp_font_draw_clipped(lband, W, LH, tx, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
-                         max_aw, DP_FONT_13_5, pal->dim, a->description);
-
-    if (date_w > 0) {
-      int dy = ry + (lay->row_h - DESC_LINE) / 2 + oy;
-      dp_font_draw(lband, W, LH, lay->list_x + lay->list_w - 16 - date_w,
-                   text_y(dy, DESC_LINE, DP_FONT_13_5), DP_FONT_13_5, pal->dim, dbuf);
+    if (r.date_w > 0) {
+      int dx = lay->date_below ? r.text_x : lay->list_x + lay->list_w - 16 - r.date_w;
+      int dy = lay->date_below ? top + r.words_h + 4 : top + (beside - DESC_LINE) / 2;
+      dp_font_draw(lband, W, LH, dx, text_y(dy + oy, DESC_LINE, DP_FONT_13_5), DP_FONT_13_5, pal->dim, r.date);
     }
   }
 }
@@ -473,7 +539,9 @@ void dp_achievements_ui_render(
   ach_entry order[MAX_ORDERED];
   int earned_n = 0, locked_n = 0;
   int total = build_order(game, store, order, MAX_ORDERED, &earned_n, &locked_n);
-  clamp_state(ui, &lay, total, earned_n, locked_n);
+  int heights[MAX_ORDERED];
+  measure_rows(&lay, game, order, total, heights);
+  clamp_state(ui, &lay, heights, total, earned_n, locked_n);
 
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   if (ui->labels_bg && ui->labels_draw) {
@@ -559,11 +627,12 @@ void dp_achievements_ui_render(
     } else {
       int gy = lay.group_gap;
       if (earned_n > 0) {
-        draw_group(lband, W, LH, &lay, ui, game, order, earned_n, 0, "Earned", gy, oy, hx, hy, pal);
-        gy += lay.head_h + 2 + earned_n * lay.row_h + (earned_n - 1) * 2 + lay.group_gap;
+        draw_group(lband, W, LH, &lay, ui, game, order, heights, earned_n, 0, "Earned", gy, oy, hx, hy, pal);
+        gy += lay.head_h + 2 + rows_h(heights, 0, earned_n) + lay.group_gap;
       }
       if (locked_n > 0) {
-        draw_group(lband, W, LH, &lay, ui, game, order + earned_n, locked_n, earned_n, "Locked", gy, oy, hx, hy, pal);
+        draw_group(lband, W, LH, &lay, ui, game, order + earned_n, heights + earned_n, locked_n, earned_n, "Locked", gy,
+                   oy, hx, hy, pal);
       }
     }
     if (use_fade) dp_ui_fade_apply(&ui->fade_buf, dst, W, H, fade_x, lay.list_band_y, fade_w, LH,
@@ -618,7 +687,9 @@ int dp_achievements_ui_step_input(
   ach_entry order[MAX_ORDERED];
   int earned_n = 0, locked_n = 0;
   int total = build_order(game, NULL, order, MAX_ORDERED, &earned_n, &locked_n);
-  clamp_state(ui, &lay, total, earned_n, locked_n);
+  int heights[MAX_ORDERED];
+  measure_rows(&lay, game, order, total, heights);
+  clamp_state(ui, &lay, heights, total, earned_n, locked_n);
 
   int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
   ui->prev_mouse_x = mouse_x;
@@ -637,8 +708,8 @@ int dp_achievements_ui_step_input(
     } else if (total > 0 && mouse_y >= lay.list_band_y && mouse_y < lay.list_band_y + lay.list_band_h) {
       int py = mouse_y - lay.list_band_y + ui->scroll;
       for (int i = 0; i < total; i++) {
-        int ry = row_y_for_index(&lay, earned_n, i);
-        if (point_in_box(mouse_x, py, lay.list_x, ry, lay.list_w, lay.row_h)) {
+        int ry = row_y_for_index(&lay, heights, earned_n, i);
+        if (point_in_box(mouse_x, py, lay.list_x, ry, lay.list_w, heights[i])) {
           ui->focus_back = 0;
           ui->selected = i;
           break;
@@ -655,7 +726,7 @@ int dp_achievements_ui_step_input(
     } else {
       ui->focus_back = 1;
     }
-    ensure_selected_visible(ui, &lay, total, earned_n);
+    ensure_selected_visible(ui, &lay, heights, total, earned_n);
   } else if (ui_keys & DP_UI_DOWN) {
     if (ui->focus_back) {
       ui->focus_back = 0;
@@ -665,7 +736,7 @@ int dp_achievements_ui_step_input(
     } else {
       ui->focus_back = 1;
     }
-    ensure_selected_visible(ui, &lay, total, earned_n);
+    ensure_selected_visible(ui, &lay, heights, total, earned_n);
   } else if (ui_keys & DP_UI_HOME) {
     ui->focus_back = 0;
     ui->selected = 0;
@@ -674,7 +745,7 @@ int dp_achievements_ui_step_input(
     if (total > 0) {
       ui->focus_back = 0;
       ui->selected = total - 1;
-      ensure_selected_visible(ui, &lay, total, earned_n);
+      ensure_selected_visible(ui, &lay, heights, total, earned_n);
     }
   } else if (ui_keys & DP_UI_ACTIVATE) {
     if (ui->focus_back) return DP_ACHIEVEMENTS_ACT_BACK;

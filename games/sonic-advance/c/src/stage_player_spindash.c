@@ -2,6 +2,7 @@
 #include "stage_init.h"
 #include "sprite.h"
 #include "malloc.h"
+#include "time.h"
 
 struct MP2KPlayerState;
 void m4aMPlayImmInit(struct MP2KPlayerState *mplayInfo);
@@ -154,8 +155,14 @@ void TaskDestructor_SpindashDust(struct Task *t) {
  *  higher and the rev falls slowly away; let go, the player rolls off at the speed it reached. Then the edges of the
  *  level and the floor. */
 s32 PlayerCheckJump(struct StagePlayer *p) {
+  TIME(0x08044070, 0x08044080, (p->moveState & 0x400) ? 0x080440CDu : 0x08044083u, IW);
   if (!(p->moveState & 0x400)) {
+    TIME(0x08044082, 0x0804408C, (s8)p->unk40 != 2 ? 0x0804409Bu : 0x0804408Fu, IW);
+    if ((s8)p->unk40 == 2)
+      TIME(0x0804408E, 0x08044098, !(p->unk3A & gUnknown_030060E0[0]) ? 0x0804409Bu : 0x080440A5u, IW, IW);
     if ((s8)p->unk40 != 2 || !(p->unk3A & gUnknown_030060E0[0])) {
+      TIME(0x0804409A, 0x0804409C, 0x080441FFu);
+      TIME(0x080441FE, 0x08044202, BACK);
       return 0;
     }
 
@@ -242,19 +249,42 @@ s32 PlayerCheckJump(struct StagePlayer *p) {
 
 /** PlayerUpdateAirInput, 0x08047238: the main player keeps the camera from looking up or down a while. */
 void PlayerUpdateAirInput(struct StagePlayer *p) {
+  TIME(0x08047238, 0x08047244, p->playerId == 0 ? 0x08047247u : 0x0804724Bu, IW);
   if (p->playerId == 0) {
     p->unk15 = 120;
+    TIME(0x08047246, 0x0804724A, BACK, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0804724A, 0x0804724A, BACK);
+  }
+#endif
 }
 
 /** PlayerUpdateAirTimer, 0x0804724C: for the main player, the camera's look up or down eases back to the middle, two
  *  pixels a frame. */
 void PlayerUpdateAirTimer(struct StagePlayer *p) {
+  TIME(0x0804724C, 0x08047256, p->playerId == 0 ? 0x08047259u : 0x08047275u, IW);
   if (p->playerId == 0) {
+    TIME(0x08047258, 0x08047262, gStageCamera.unk22 > 0 ? 0x08047265u : 0x0804726Du, IW, IW);
     if (gStageCamera.unk22 > 0) {
       gStageCamera.unk22 -= 2;
+      TIME(0x08047264, 0x08047266, 0x08047273u);
+      TIME(0x08047272, 0x08047274, BACK, IW);
     } else if (gStageCamera.unk22 < 0) {
       gStageCamera.unk22 += 2;
+      TIME(0x0804726C, 0x08047274, BACK, IW);
     }
+#ifndef MATCHING
+    else {
+      TIME(0x0804726C, 0x0804726E, 0x08047275u);
+      TIME(0x08047274, 0x08047274, BACK);
+    }
+#endif
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08047274, 0x08047274, BACK);
+  }
+#endif
 }

@@ -408,7 +408,50 @@ typedef struct dp_ui_view_anim {
   int underlay_h;
   uint32_t *layer;
   int layer_cap;
+  int replacing;      /* it took another view's place: the bars stay, and the body comes in at once */
 } dp_ui_view_anim;
+
+/**
+ * Where part `part` of a full-screen view stands and how strongly it shows, as the site's viewIn() and viewOut() move
+ * a view's parts (src/scripts/launcher.ts): opening, each rises min(W,H) * 0.04 px (12 to 32) and fades in over
+ * 480 ms, the first 60 ms in and each next one 60 ms later; a view taking another's place (`replacing`) starts its
+ * first part at once and 32 ms along. Closing, every part sinks min(W,H) * 0.02 px (6 to 16) and fades out over
+ * 160 ms from wherever its opening had brought it (`open_ms`). Calm motion fades the whole view in over 160 ms and
+ * out over 120 ms, in place. `phase` is 1 opening and 2 closing; any other shows the part at rest.
+ */
+void dp_ui_view_part_pose(int phase, uint32_t ms, uint32_t open_ms, dp_motion_pref motion, int replacing, int part,
+                          int w, int h, int *out_dy, double *out_alpha);
+
+/** How long a full-screen view with `parts` parts takes to come in, as dp_ui_view_part_pose() moves them. */
+uint32_t dp_ui_view_parts_in_ms(int parts, dp_motion_pref motion, int replacing);
+
+/**
+ * Lays one part of a view over `fb`: the pixels of rows `y0` to `y1` where `layer` differs from `base` (the screen
+ * before any part was drawn), moved down `dy` px and at `alpha`, so each part comes in by itself whatever was laid
+ * before it.
+ */
+void dp_ui_view_part_over(uint32_t *fb, const uint32_t *layer, const uint32_t *base, int w, int h, int y0, int y1,
+                          int dy, double alpha);
+
+/**
+ * How strongly the labels behind the menu show under a full-screen view, as the site's `.labels` do
+ * (src/styles/global.css): opening, they go over 0.3 s (`ease`), `ms` after the view began to open; closing, they
+ * come back from `from` over 0.6 s once the menu returns, 110 ms into the view's going (60 ms under Calm motion), `ms`
+ * after it began to go.
+ */
+double dp_ui_labels_open_level(uint32_t ms);
+double dp_ui_labels_close_level(uint32_t ms, dp_motion_pref motion, double from);
+
+/** How long the labels take to come back from the moment a full-screen view begins to go. */
+uint32_t dp_ui_labels_close_ms(dp_motion_pref motion);
+
+/**
+ * Lays the menu a full-screen view stands over onto `fb`, its `n` pixels at `menu` strength, with the labels behind it
+ * at `labels` strength of their own: `full` is the menu as it was drawn, `bare` the same with no labels. Without
+ * `bare`, the labels go with the menu.
+ */
+void dp_ui_view_underlay_mix(uint32_t *fb, const uint32_t *full, const uint32_t *bare, size_t n, double menu,
+                             double labels);
 
 /** Frees any underlay and layer scratch buffers owned by `a`. */
 void dp_ui_view_anim_free(dp_ui_view_anim *a);
@@ -424,6 +467,12 @@ void dp_ui_view_anim_begin_open(
 
 /** Starts a close transition returning to the underlay. */
 void dp_ui_view_anim_begin_close(dp_ui_view_anim *a, dp_motion_pref motion);
+
+/**
+ * Starts an open transition for a view taking another's place, which went at once, as the site's viewIn() does when
+ * replacing: no menu fades under it, its bars stand where they are, and its body comes in with no wait, 32 ms along.
+ */
+void dp_ui_view_anim_begin_replace(dp_ui_view_anim *a, dp_motion_pref motion);
 
 /** Advances the transition clock by `dt_ms` milliseconds. */
 void dp_ui_view_anim_tick(dp_ui_view_anim *a, uint32_t dt_ms);

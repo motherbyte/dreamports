@@ -52,38 +52,44 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
     cmd = ReadInstruction(script, s->animCursor);
     tblAt = (u32)gRefSpriteTablesFull;
     TIME(0x0800352C, 0x08003552, *cmd < 0 ? 0x08003555 : 0x0800359D, IW, sAt, tblAt, ROM, sAt, ROM, sAt, ROM);
-    while (*cmd < 0) {
+    {
 #ifndef MATCHING
-      // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
-      if (gAnimCmdTable[~*cmd] == CODE(animCmd_GetTiles)) {
-        TIME(0x08003554, 0x08003564, 0x0809984D, ROM);
-        TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable[~*cmd]);
-      } else {
-        TIME(0x08003554, 0x08003560, 0x08003567, ROM);
-      }
+      u32 loopAt = 0x08003554;
 #endif
-      ret = CALL(gAnimCmdTable[~*cmd])((void *)cmd, s);
-      TIME(0x08003566, 0x0800356A, ret == 1 ? 0x08003591 : 0x0800356D);
-      if (ret != 1) {
-#ifdef MATCHING
-        register const s32 *newScript asm("r2");
-#else
-        const s32 *newScript;
-#endif
-        TIME(0x0800356C, 0x08003572, ret != -1 ? 0x080035E1 : 0x08003575);
-        if (ret != -1) {
-          TIME(0x080035E0, 0x080035E2, 0x080035EF);
-          TIME(0x080035EE, 0x080035F2, BACK);
-          return ret;
+      while (*cmd < 0) {
+#ifndef MATCHING
+        // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
+        if (gAnimCmdTable[~*cmd] == CODE(animCmd_GetTiles)) {
+          TIME(loopAt, 0x08003564, 0x0809984D, ROM);
+          TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable[~*cmd]);
+        } else {
+          TIME(loopAt, 0x08003560, 0x08003567, ROM);
         }
-        variants = gRefSpriteTablesFull->animations[s->graphics.anim];
-        newScript = variants[s->variant];
-        s->animCursor = 0;
-        script = newScript;
-        TIME(0x08003574, 0x0800358E, 0x08003591, IW, sAt, tblAt, ROM, sAt, ROM, sAt);
+        loopAt = 0x08003556;
+#endif
+        ret = CALL(gAnimCmdTable[~*cmd])((void *)cmd, s);
+        TIME(0x08003566, 0x0800356A, ret == 1 ? 0x08003591 : 0x0800356D);
+        if (ret != 1) {
+#ifdef MATCHING
+          register const s32 *newScript asm("r2");
+#else
+          const s32 *newScript;
+#endif
+          TIME(0x0800356C, 0x08003572, ret != -1 ? 0x080035E1 : 0x08003575);
+          if (ret != -1) {
+            TIME(0x080035E0, 0x080035E2, 0x080035EF);
+            TIME(0x080035EE, 0x080035F2, BACK);
+            return ret;
+          }
+          variants = gRefSpriteTablesFull->animations[s->graphics.anim];
+          newScript = variants[s->variant];
+          s->animCursor = 0;
+          script = newScript;
+          TIME(0x08003574, 0x0800358E, 0x08003591, IW, sAt, tblAt, ROM, sAt, ROM, sAt);
+        }
+        cmd = ReadInstruction(script, s->animCursor);
+        TIME(0x08003590, 0x0800359A, *cmd < 0 ? 0x08003557 : 0x0800359D, sAt, ROM);
       }
-      cmd = ReadInstruction(script, s->animCursor);
-      TIME(0x08003590, 0x0800359A, *cmd < 0 ? 0x08003557 : 0x0800359D, sAt, ROM);
     }
 
     s->qAnimDelay += ((const struct ACmd_ShowFrame *)cmd)->delay << 8;

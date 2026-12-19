@@ -131,6 +131,21 @@ typedef struct dp_pause_ui {
   int morph_anim;
   uint32_t morph_ms;
   uint32_t morph_dur;
+  /* the first twelve rows coming up one after another (sheet.js, `.sheet-rise > *`): 1 as the sheet opens, 2 as one
+     page hands over to another, 0 at rest */
+  int rows_kind;
+  uint32_t rows_ms;
+  uint32_t *rows_full;
+  int rows_full_cap;
+  /* the page's colour coming up over everything as the game is left (`.sheet-cover`) */
+  int cover_anim;
+  uint32_t cover_ms;
+  uint32_t cover_dur;
+  uint32_t *cover_buf;
+  int cover_cap;
+  int cover_w;
+  int cover_h;
+  int cover_mode;
 } dp_pause_ui;
 
 /** Initializes in-game Settings sheet state cleanly. */
@@ -171,6 +186,15 @@ void dp_pause_ui_begin_close(dp_pause_ui *ui, dp_motion_pref motion);
 
 /** Returns 1 once the close transition has finished (or closing without animation). */
 int dp_pause_ui_close_done(const dp_pause_ui *ui);
+
+/**
+ * Starts the page's colour coming up over everything as the game is left, over 280 ms (120 ms with Calm motion), as
+ * the kit's quit() does for a game not opened by the launcher's menu (sheet.js, `.sheet-cover`).
+ */
+void dp_pause_ui_begin_quit(dp_pause_ui *ui, dp_motion_pref motion);
+
+/** Returns 1 once the cover started by dp_pause_ui_begin_quit() is whole. */
+int dp_pause_ui_quit_done(const dp_pause_ui *ui);
 
 /** Advances note, pause-bar blink, and open/close/morph transitions by `dt_ms` milliseconds. */
 void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms);

@@ -254,6 +254,12 @@ typedef struct dp_catalog_ui {
   int np_from_w, np_from_h, np_shown_w, np_shown_h;
   dp_ui_bg_cache bg_cache;
   dp_labels_bg *labels_bg;
+  /* the labels coming back as a full-screen view goes, over 0.6 s once the menu returns (.labels); off at rest */
+  int labels_back_on;
+  uint32_t labels_back_ms;
+  double labels_back_from;
+  dp_motion_pref labels_back_motion;
+  int labels_hidden;                /* drawing the menu with no labels, for a view to fade them on their own */
   /* recordings: the one on the chosen screen, the one fading out, and the row's carried onto a game's page as its
      picture flies there, until the page's own has woken over it */
   dp_ui_clip clip_now, clip_old, clip_held;
@@ -299,6 +305,19 @@ void dp_catalog_ui_set_look(
 
 /** Stops every recording at once, as the menu goes under a game being played; the chosen card wakes again after. */
 void dp_catalog_ui_clips_off(dp_catalog_ui *ui);
+
+/**
+ * Draws the screen as dp_catalog_ui_render() last did, with no labels behind it, into `dst` (`w x h`, the size of the
+ * menu's own picture), for a full-screen view to fade the labels on their own clock. Returns 0, drawing nothing,
+ * when the sizes differ or a game's page is on its way.
+ */
+int dp_catalog_ui_render_bare(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *dst, int w, int h);
+
+/**
+ * Brings the labels back as a full-screen view goes, as the site's `.labels` return once the view has: `ms` after it
+ * began to go, from `from` of their strength (dp_ui_labels_close_level()).
+ */
+void dp_catalog_ui_labels_back(dp_catalog_ui *ui, dp_motion_pref motion, double from, uint32_t ms);
 
 /** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);

@@ -96,7 +96,59 @@ typedef struct setup_metrics {
   int base_y;
   int card_y, card_h;
   int note_y;
+  /* each copy's and each extra's row, as high as its words once they wrap */
+  int slot_hs[6];
+  int slot_text_w[6];
+  int extra_hs[8];
 } setup_metrics;
+
+/* How high a run of words stands in lines `line` high, wrapped to `max_w`. */
+static int words_h(dp_font_style style, int line, int max_w, const char *words) {
+  if (!words || !words[0]) return 0;
+  int gap = line - dp_font_line_height(style);
+  if (gap < 0) gap = 0;
+  int h = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, gap, style, 0, words);
+  return h > 0 ? h + gap : 0;
+}
+
+static void draw_words(uint32_t *band, int W, int BH, int x, int line_y, int line, int max_w, dp_font_style style,
+                       uint32_t rgba, const char *words) {
+  int gap = line - dp_font_line_height(style);
+  if (gap < 0) gap = 0;
+  dp_font_draw_wrapped(band, W, BH, x, text_y(line_y, line, style), max_w, 0, gap, style, rgba, words);
+}
+
+/* What the line under a copy's name says. */
+static void slot_detail(const dp_copy_slot_state *s, char *out, size_t size) {
+  if (s->ready) {
+    char sh[9];
+    snprintf(sh, sizeof sh, "%.8s", s->sha1);
+    snprintf(out, size, "%s  SHA-1 %s", s->version_name, sh);
+  } else if (s->status_is_error && s->status[0]) {
+    snprintf(out, size, "! %s", s->status);
+  } else if (!s->required && s->disabled_extras[0]) {
+    snprintf(out, size, "Optional - Off: %s", s->disabled_extras);
+  } else {
+    snprintf(out, size, "%s", s->required ? "Required - click Add or drop file" : "Optional");
+  }
+}
+
+/* An extra's name, and the copy it needs while it can't be switched on. */
+static void extra_line(const dp_copies_state *copies, uint32_t i, char *out, size_t size) {
+  const dp_extra_desc *ex = &copies->info->extras[i];
+  if (!dp_copies_extra_available(copies, i) && ex->needs_copy && ex->needs_copy[0]) {
+    int sidx = dp_copies_find_slot(copies, ex->needs_copy);
+    const char *need_lbl = sidx >= 0 ? copies->slots[sidx].label : ex->needs_copy;
+    snprintf(out, size, "%s (needs %s)", ex->name ? ex->name : ex->id, need_lbl);
+  } else {
+    snprintf(out, size, "%s", ex->name ? ex->name : ex->id);
+  }
+}
+
+/* The left of a copy's words: after its ready mark when it has one. */
+static int slot_text_x(const setup_metrics *m, const dp_copy_slot_state *s) {
+  return m->list_x + 16 + (s->ready ? 22 : 0);
+}
 
 static void compute_metrics(const dp_setup_ui *ui, const dp_copies_state *copies, setup_metrics *m) {
   int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_SETUP_WIDTH;
@@ -141,10 +193,37 @@ static void compute_metrics(const dp_setup_ui *ui, const dp_copies_state *copies
   uint32_t shown_extras = (copies && copies->extra_count > 0u) ? copies->extra_count : 0u;
   if (shown_extras > 8u) shown_extras = 8u;
 
-  int slots_h = (shown_slots > 0u) ? ((int)shown_slots * m->slot_h + (int)(shown_slots - 1u) * 2) : 0;
+  /* a copy's name and the line under it wrap beside its buttons, and an extra's name beside its switch, so each row is
+     as high as its words, and never lower than it was: the room over and under the words stays as it is */
+  int slots_h = 0;
+  for (uint32_t i = 0u; i < shown_slots; i++) {
+    const dp_copy_slot_state *s = &copies->slots[i];
+    int tx = slot_text_x(m, s);
+    int max_lw = (m->list_x + m->list_w - (s->ready ? 188 : 112)) - tx;
+    if (max_lw < 80) max_lw = 80;
+    m->slot_text_w[i] = max_lw;
+    char detail[320];
+    slot_detail(s, detail, sizeof detail);
+    int lh = words_h(DP_FONT_15, LABEL_LINE, max_lw, s->label);
+    if (lh < LABEL_LINE) lh = LABEL_LINE;
+    int dh = words_h(DP_FONT_13_5, DESC_LINE, max_lw, detail);
+    if (dh < DESC_LINE) dh = DESC_LINE;
+    int pad = (m->slot_h - (LABEL_LINE + 4 + DESC_LINE)) / 2;
+    int rh = pad * 2 + lh + 4 + dh;
+    m->slot_hs[i] = rh > m->slot_h ? rh : m->slot_h;
+    slots_h += m->slot_hs[i] + (i > 0u ? 2 : 0);
+  }
   int extras_h = 0;
   if (shown_extras > 0u) {
-    extras_h = (shown_slots > 0u ? 2 : 0) + 32 + (int)shown_extras * m->extra_h + 6;
+    extras_h = (shown_slots > 0u ? 2 : 0) + 32 + 6;
+    for (uint32_t i = 0u; i < shown_extras; i++) {
+      char eline[320];
+      extra_line(copies, i, eline, sizeof eline);
+      int pad = (m->extra_h - LABEL_LINE) / 2;
+      int rh = pad * 2 + words_h(DP_FONT_15, LABEL_LINE, m->list_w - 84, eline);
+      m->extra_hs[i] = rh > m->extra_h ? rh : m->extra_h;
+      extras_h += m->extra_hs[i];
+    }
   }
   m->card_h = slots_h + extras_h;
   if (m->card_h < 48 && shown_slots == 0u) m->card_h = 48;
@@ -180,7 +259,7 @@ static void build_layout(dp_setup_ui *ui, const dp_copies_state *copies, setup_m
     footer_x += widths[i] + 10;
   }
   int footer_h = footer_rows * m.action_btn_h + (footer_rows - 1) * 8;
-  int note_h = ui->note[0] ? (12 + NOTE_LINE) : 0;
+  int note_h = ui->note[0] ? (12 + words_h(DP_FONT_13_5, NOTE_LINE, m.list_w, ui->note)) : 0;
   int pad_bottom = (m.w >= 700) ? 16 : 24;
   int content_h = m.card_y + m.card_h + 16 + m.play_h + 14 + footer_h + note_h + pad_bottom;
   ui->max_scroll = (content_h > m.band_h) ? (content_h - m.band_h) : 0;
@@ -192,22 +271,22 @@ static void build_layout(dp_setup_ui *ui, const dp_copies_state *copies, setup_m
   for (uint32_t i = 0u; i < shown_slots; i++) {
     const dp_copy_slot_state *s = &copies->slots[i];
     if (i > 0u) y += 2;
-    int by = screen_oy + y + (m.slot_h - m.btn_h) / 2;
+    int by = screen_oy + y + (m.slot_hs[i] - m.btn_h) / 2;
     if (s->ready) {
       add_item(ui, m.list_x + m.list_w - 172, by, 76, m.btn_h, ITEM_PICK_SLOT, (int)i);
       add_item(ui, m.list_x + m.list_w - 88, by, 72, m.btn_h, ITEM_REMOVE_SLOT, (int)i);
     } else {
       add_item(ui, m.list_x + m.list_w - 96, by, 80, m.btn_h, ITEM_PICK_SLOT, (int)i);
     }
-    y += m.slot_h;
+    y += m.slot_hs[i];
   }
 
   if (shown_extras > 0u) {
     if (shown_slots > 0u) y += 2;
     y += 32;
     for (uint32_t i = 0u; i < shown_extras; i++) {
-      add_item(ui, m.list_x + 10, screen_oy + y, m.list_w - 20, m.extra_h - 2, ITEM_TOGGLE_EXTRA, (int)i);
-      y += m.extra_h;
+      add_item(ui, m.list_x + 10, screen_oy + y, m.list_w - 20, m.extra_hs[i] - 2, ITEM_TOGGLE_EXTRA, (int)i);
+      y += m.extra_hs[i];
     }
     y += 6;
   }
@@ -345,6 +424,11 @@ void dp_setup_ui_begin_open(
   dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
 }
 
+void dp_setup_ui_begin_replace(dp_setup_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_replace(&ui->view_anim, motion);
+}
+
 void dp_setup_ui_begin_close(dp_setup_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   dp_ui_view_anim_begin_close(&ui->view_anim, motion);
@@ -437,38 +521,27 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
         y += 2;
       }
 
-      int row_hov = in_band && point_in_box(ui->hover_x, ui->hover_y - m.band_y, m.list_x, y + oy, m.list_w, m.slot_h);
+      int slot_h = m.slot_hs[i];
+      int row_hov = in_band && point_in_box(ui->hover_x, ui->hover_y - m.band_y, m.list_x, y + oy, m.list_w, slot_h);
       if (row_hov) {
-        dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, m.slot_h, pal->hover);
+        dp_ui_fill_rect(band, W, BH, m.list_x, y + oy, m.list_w, slot_h, pal->hover);
       }
 
-      int tx = m.list_x + 16;
+      int tx = slot_text_x(&m, s);
       if (s->ready) {
-        dp_ui_draw_notched_box(band, W, BH, tx, y + oy + (m.slot_h - 12) / 2, 12, 12, pal->blue, pal->blue, 1);
-        tx += 22;
+        dp_ui_draw_notched_box(band, W, BH, m.list_x + 16, y + oy + (slot_h - 12) / 2, 12, 12, pal->blue, pal->blue, 1);
       }
-      int right_reserve = s->ready ? 188 : 112;
-      int max_lw = (m.list_x + m.list_w - right_reserve) - tx;
-      if (max_lw < 80) max_lw = 80;
+      int max_lw = m.slot_text_w[i];
 
       int text_top = y + (m.slot_h - (LABEL_LINE + 4 + DESC_LINE)) / 2 + oy;
-      dp_font_draw_clipped(band, W, BH, tx, text_y(text_top, LABEL_LINE, DP_FONT_15),
-                           max_lw, DP_FONT_15, pal->ink, s->label);
+      int lh = words_h(DP_FONT_15, LABEL_LINE, max_lw, s->label);
+      if (lh < LABEL_LINE) lh = LABEL_LINE;
+      draw_words(band, W, BH, tx, text_top, LABEL_LINE, max_lw, DP_FONT_15, pal->ink, s->label);
 
-      char detail[256];
-      if (s->ready) {
-        char sh[9];
-        snprintf(sh, sizeof sh, "%.8s", s->sha1);
-        snprintf(detail, sizeof detail, "%s  SHA-1 %s", s->version_name, sh);
-      } else if (s->status_is_error && s->status[0]) {
-        snprintf(detail, sizeof detail, "! %s", s->status);
-      } else if (!s->required && s->disabled_extras[0]) {
-        snprintf(detail, sizeof detail, "Optional - Off: %s", s->disabled_extras);
-      } else {
-        snprintf(detail, sizeof detail, "%s", s->required ? "Required - click Add or drop file" : "Optional");
-      }
-      dp_font_draw_clipped(band, W, BH, tx, text_y(text_top + LABEL_LINE + 4, DESC_LINE, DP_FONT_13_5),
-                           max_lw, DP_FONT_13_5, s->status_is_error ? pal->err : pal->dim, detail);
+      char detail[320];
+      slot_detail(s, detail, sizeof detail);
+      draw_words(band, W, BH, tx, text_top + lh + 4, DESC_LINE, max_lw, DP_FONT_13_5,
+                 s->status_is_error ? pal->err : pal->dim, detail);
 
       if (s->ready) {
         const dp_setup_rect *r1 = &ui->items[item_cursor];
@@ -486,7 +559,7 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
         uint32_t afg = s->required ? 0xFF38170Au : pal->ink;
         draw_band_btn(ui, band, W, BH, m.band_y, pal, r1, foc1, abg, abd, afg, "Add", DP_FONT_13_5);
       }
-      y += m.slot_h;
+      y += slot_h;
     }
 
     if (shown_extras > 0u) {
@@ -498,7 +571,6 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
                    DP_FONT_13_5, pal->dim, "Extras");
       y += 32;
       for (uint32_t i = 0u; i < shown_extras; i++) {
-        const dp_extra_desc *ex = &info->extras[i];
         int avail = dp_copies_extra_available(copies, i);
         int on = avail && copies->extra_enabled[i];
         const dp_setup_rect *r = &ui->items[item_cursor];
@@ -508,25 +580,20 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
         if (hov) dp_ui_fill_rect(band, W, BH, r->x, ry, r->w, r->h, pal->hover);
         if (ui->keyed && foc) dp_ui_draw_outline(band, W, BH, r->x, ry, r->w, r->h, 0, 2, pal->blue);
 
-        char eline[160];
-        if (!avail && ex->needs_copy && ex->needs_copy[0]) {
-          int sidx = dp_copies_find_slot(copies, ex->needs_copy);
-          const char *need_lbl = sidx >= 0 ? copies->slots[sidx].label : ex->needs_copy;
-          snprintf(eline, sizeof eline, "%s (needs %s)", ex->name ? ex->name : ex->id, need_lbl);
-        } else {
-          snprintf(eline, sizeof eline, "%s", ex->name ? ex->name : ex->id);
-        }
-        dp_font_draw_clipped(band, W, BH, m.list_x + 16, text_y(y + oy, m.extra_h, DP_FONT_15),
-                             m.list_w - 84, DP_FONT_15, avail ? pal->ink : pal->dim, eline);
+        char eline[320];
+        extra_line(copies, i, eline, sizeof eline);
+        int extra_h = m.extra_hs[i];
+        draw_words(band, W, BH, m.list_x + 16, y + oy + (m.extra_h - LABEL_LINE) / 2, LABEL_LINE, m.list_w - 84,
+                   DP_FONT_15, avail ? pal->ink : pal->dim, eline);
 
         int sw_x = m.list_x + m.list_w - 16 - 36;
-        int sw_y = y + oy + (m.extra_h - 20) / 2;
+        int sw_y = y + oy + (extra_h - 20) / 2;
         if (!avail) {
           dp_ui_draw_pixel_icon(band, W, BH, sw_x + 12, sw_y + 3, 2, DP_ICON_LOCK, pal->warn);
         } else {
           dp_ui_draw_switch(band, W, BH, sw_x, sw_y, on, pal);
         }
-        y += m.extra_h;
+        y += extra_h;
       }
     } else if (shown_slots == 0u) {
       dp_font_draw(band, W, BH, m.list_x + 16, text_y(m.card_y + oy, m.card_h, DP_FONT_15),
@@ -583,8 +650,8 @@ void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag
     }
 
     if (ui->note[0]) {
-      dp_font_draw_clipped(band, W, BH, m.list_x, text_y(m.note_y + oy, NOTE_LINE, DP_FONT_13_5),
-                           m.list_w, DP_FONT_13_5, ui->note_is_error ? pal->err : pal->dim, ui->note);
+      draw_words(band, W, BH, m.list_x, m.note_y + oy, NOTE_LINE, m.list_w, DP_FONT_13_5,
+                 ui->note_is_error ? pal->err : pal->dim, ui->note);
     }
 
     dp_ui_fade_apply(&ui->fade_buf, dst, W, H, m.x0 - 4, m.band_y, m.cw + 8, BH, fade_top, fade_bot);

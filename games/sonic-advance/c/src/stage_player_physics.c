@@ -1,6 +1,7 @@
 // Player slope/movement physics, special move dispatch, and wall collision in C.
 #include "stage_init.h"
 #include "extra_hooks.h"
+#include "time.h"
 
 extern const s16 gSineTable[];
 
@@ -26,12 +27,16 @@ void PlayerAirSpecialAction(struct StagePlayer *p);
 /** PlayerApplySlopeForce, 0x08046F78: adds slope gravity to ground speed when standing on an incline. */
 void PlayerApplySlopeForce(struct StagePlayer *p) {
   u8 rot = p->unk14;
+  TIME(0x08046F78, 0x08046F88, ((rot + 96) & 0xFF) > 191 ? 0x08046FABu : 0x08046F8Bu, IW);
   if (((rot + 96) & 0xFF) <= 191) {
     s32 force = ((gSineTable[rot * 4] >> 6) * 3) >> 5;
+    TIME(0x08046F8A, 0x08046FA4, p->speedGroundX == 0 ? 0x08046FABu : 0x08046FA7u, ROM, IW, IW);
     if (p->speedGroundX != 0) {
       p->speedGroundX += force;
+      TIME(0x08046FA6, 0x08046FA8, 0x08046FABu, IW);
     }
   }
+  TIME(0x08046FAA, 0x08046FAE, BACK);
 }
 
 /** PlayerRollSlopeForce, 0x08046FE4: a rolling player on a slope that isn't too steep, and moving, speeds up by 60
@@ -67,46 +72,81 @@ void PlayerSetSpeedFromGround(struct StagePlayer *p) {
 /** PlayerUpdatePosition, 0x080470B4: integrates air velocity into player coordinates, inverting Y on gravity flip. */
 void PlayerUpdatePosition(struct StagePlayer *p) {
   p->x += p->speedAirX;
+  TIME(0x080470B4, 0x080470D0, !((gStageFlags ^ gUnknown_0300502C) & 0x80) ? 0x080470D9u : 0x080470D3u, IW, IW, IW,
+       IW, IW);
   if ((gStageFlags ^ gUnknown_0300502C) & 0x80) {
     p->speedAirY = -p->speedAirY;
+    TIME(0x080470D2, 0x080470D6, 0x080470D9u, IW, IW);
   }
+  TIME(0x080470D8, 0x080470E0, (gStageFlags & 0x80) ? 0x080470E3u : 0x080470F5u, IW);
   if (gStageFlags & 0x80) {
     p->y -= p->speedAirY;
+    TIME(0x080470E2, 0x080470EA, 0x080470FDu, IW, IW);
   } else {
     p->y += p->speedAirY;
+    TIME(0x080470F4, 0x080470FA, 0x080470FDu, IW, IW);
   }
+  TIME(0x080470FC, 0x080470FE, BACK, IW);
 }
 
 /** PlayerCheckSlopeFall, 0x080471A0: decrements control lock or detaches the player from steep slopes when too slow. */
 void PlayerCheckSlopeFall(struct StagePlayer *p) {
+  TIME(0x080471A0, 0x080471AE, (p->moveState & 0x800) ? 0x080471E7u : 0x080471B1u, IW);
   if (!(p->moveState & 0x800)) {
+    TIME(0x080471B0, 0x080471B8, (s16)p->unk1A == 0 ? 0x080471BFu : 0x080471BBu, IW, IW);
     if ((s16)p->unk1A != 0) {
       p->unk1A--;
-    } else if ((p->unk14 + 32) & 0xC0) {
-      s32 spd = p->speedGroundX;
-      if (spd < 0) spd = -spd;
-      if (spd <= 0x1DF) {
-        p->speedGroundX = 0;
-        p->moveState |= 2;
-        p->unk1A = 30;
+      TIME(0x080471BA, 0x080471BC, 0x080471E5u);
+      TIME(0x080471E4, 0x080471E4, 0x080471E7u, IW);
+    } else {
+      TIME(0x080471BE, 0x080471C8, ((p->unk14 + 32) & 0xC0) == 0 ? 0x080471E7u : 0x080471CBu, IW);
+      if ((p->unk14 + 32) & 0xC0) {
+        s32 spd = p->speedGroundX;
+        TIME(0x080471CA, 0x080471D0, spd >= 0 ? 0x080471D5u : 0x080471D3u, IW);
+        if (spd < 0) {
+          spd = -spd;
+          TIME(0x080471D2, 0x080471D2, 0x080471D5u);
+        }
+        TIME(0x080471D4, 0x080471D8, spd > 0x1DF ? 0x080471E7u : 0x080471DBu);
+        if (spd <= 0x1DF) {
+          p->speedGroundX = 0;
+          p->moveState |= 2;
+          p->unk1A = 30;
+          TIME(0x080471DA, 0x080471E4, 0x080471E7u, IW, IW, IW);
+        }
       }
     }
   }
+  TIME(0x080471E6, 0x080471EA, BACK);
 }
 
 /** PlayerTrySpindash, 0x080474D4: initiates a ground special attack when the action button is pressed on flat ground. */
 void PlayerTrySpindash(struct StagePlayer *p) {
+  TIME(0x080474D4, 0x080474E2, (p->moveState & 0x400) ? 0x08047535u : 0x080474E5u, IW);
+  if (!(p->moveState & 0x400)) {
+    TIME(0x080474E4, 0x080474EC, (s8)(p->unk14 + 64) <= 0 ? 0x08047535u : 0x080474EFu, IW);
+    if ((s8)(p->unk14 + 64) > 0) {
+      TIME(0x080474EE, 0x080474F4, (p->moveState & 0x20) ? 0x08047535u : 0x080474F7u);
+      if (!(p->moveState & 0x20))
+        TIME(0x080474F6, 0x08047500, !(p->unk3A & gUnknown_030060E0[1]) ? 0x08047535u : 0x08047503u, IW, IW);
+    }
+  }
   if (!(p->moveState & 0x400) && (s8)(p->unk14 + 64) > 0 && !(p->moveState & 0x20) && (p->unk3A & gUnknown_030060E0[1])) {
+    TIME(0x08047502, 0x08047508, (p->moveState & 1) ? 0x0804750Bu : 0x08047515u);
     if (p->moveState & 1) {
       p->speedGroundX = -0x200;
+      TIME(0x0804750A, 0x0804750E, 0x08047519u);
     } else {
       p->speedGroundX = 0x200;
+      TIME(0x08047514, 0x08047516, 0x08047519u);
     }
     p->speedAirX = 0;
     p->unk3E++;
     p->unk40 = 45;
+    TIME(0x08047518, 0x0804752E, 0x08047535u, IW, IW, IW, IW, IW);
     m4aSongNumStart(109);
   }
+  TIME(0x08047534, 0x08047536, BACK);
 }
 
 // how much a roll slows each frame, in 256ths of a pixel a frame, and how fast the somersault sends the player
@@ -205,9 +245,18 @@ void PlayerSpecialMove2(struct StagePlayer *p) {
 
 /** PlayerSpecialMoveDispatch, 0x08047634: steps the player's ground attack state machine. */
 s32 PlayerSpecialMoveDispatch(struct StagePlayer *p) {
+  TIME(0x08047634, 0x08047642, (u8)p->unk3E > 4 ? 0x080476D7u : 0x08047645u, IW);
+  if ((u8)p->unk3E <= 4) {
+    static const u32 targets_[5] = { 0x08047669u, 0x08047671u, 0x08047679u, 0x08047681u, 0x080476CBu };
+    TIME(0x08047644, 0x0804764C, targets_[(u8)p->unk3E], ROM);
+  }
   switch ((s8)p->unk3E) {
     case 0:
+      TIME(0x08047668, 0x0804766C, 0x080474D5u);
       PlayerTrySpindash(p);
+      TIME(0x0804766E, 0x0804766E, 0x080476CBu);
+      TIME(0x080476CA, 0x080476D4, 0x080476D9u, IW);
+      TIME(0x080476D8, 0x080476DC, BACK);
       return (s8)p->unk3E;
     case 1:
       PlayerSpecialMove1(p);
@@ -235,8 +284,11 @@ s32 PlayerSpecialMoveDispatch(struct StagePlayer *p) {
       return (s8)p->unk3E;
     }
     case 4:
+      TIME(0x080476CA, 0x080476D4, 0x080476D9u, IW);
+      TIME(0x080476D8, 0x080476DC, BACK);
       return (s8)p->unk3E;
     default:
+      TIME(0x080476D6, 0x080476DC, BACK);
       return 0;
   }
 }
@@ -307,42 +359,92 @@ void PlayerSpecialState(struct StagePlayer *p) {
 
 /** PlayerUpdateMovementState, 0x08047378: dispatches ground, airborne, rolling, and jumping player physics. */
 void PlayerUpdateMovementState(struct StagePlayer *p) {
+  TIME(0x08047378, 0x08047384, (p->moveState & 6) == 2 ? 0x08047411u : 0x08047387u, IW);
+  if ((p->moveState & 6) == 0) {
+    TIME(0x08047386, 0x0804738C, 0x0804739Bu);
+  } else if ((p->moveState & 6) == 4) {
+    TIME(0x08047386, 0x08047388, 0x08047391u);
+    TIME(0x08047390, 0x08047392, 0x08047449u);
+  } else if ((p->moveState & 6) == 6) {
+    TIME(0x08047386, 0x08047388, 0x08047391u);
+    TIME(0x08047390, 0x08047396, 0x08047485u);
+  }
   switch (p->moveState & 6) {
     case 0:
+      TIME(0x0804739A, 0x080473A2, (p->moveState & 0x1000000) ? 0x080473A5u : 0x080473ADu);
       if (p->moveState & 0x1000000) {
+        TIME(0x080473A4, 0x080473A4, 0x080473ABu);
         PlayerSpecialState(p);
-      } else if ((s8)p->unk3E == 0) {
-#ifndef MATCHING
-        {
-          int boosting = sa_rush_ground(p);
-          if (boosting == 2) break;
-          if (boosting == 1) goto ground_move;
-        }
-#endif
-        if (gGameMode != 6 && PlayerSpecialMoveDispatch(p) != 0) break;
-        if (PlayerCheckJump(p) != 0) break;
-        if (PlayerCheckCrouchOrRoll(p) != 0) break;
-        PlayerApplySlopeForce(p);
-        PlayerGroundAccel(p);
-        goto ground_move;
+        TIME(0x080473AA, 0x080473AA, 0x080474C9u);
       } else {
-        PlayerApplySlopeForce(p);
-        if (gGameMode != 6) {
-          PlayerSpecialMoveDispatch(p);
+        TIME(0x080473AC, 0x080473B8, (s8)p->unk3E != 0 ? 0x080473F5u : 0x080473BBu, IW);
+        if ((s8)p->unk3E == 0) {
+#ifndef MATCHING
+          {
+            int boosting = sa_rush_ground(p);
+            if (boosting == 2) break;
+            if (boosting == 1) goto ground_move;
+          }
+#endif
+          TIME(0x080473BA, 0x080473C0, gGameMode == 6 ? 0x080473CFu : 0x080473C3u, IW);
+          if (gGameMode != 6) {
+            TIME(0x080473C2, 0x080473C6, 0x08047635u);
+            if (PlayerSpecialMoveDispatch(p) != 0) {
+              TIME(0x080473C8, 0x080473CA, 0x080473CDu);
+              TIME(0x080473CC, 0x080473CC, 0x080474C9u);
+              break;
+            }
+            TIME(0x080473C8, 0x080473CA, 0x080473CFu);
+          }
+          TIME(0x080473CE, 0x080473D2, 0x08044071u);
+          if (PlayerCheckJump(p) != 0) {
+            TIME(0x080473D4, 0x080473D6, 0x080474C9u);
+            break;
+          }
+          TIME(0x080473D4, 0x080473DC, 0x0804421Du);
+          if (PlayerCheckCrouchOrRoll(p) != 0) {
+            TIME(0x080473DE, 0x080473E0, 0x080474C9u);
+            break;
+          }
+          TIME(0x080473DE, 0x080473E6, 0x08046F79u);
+          PlayerApplySlopeForce(p);
+          TIME(0x080473E8, 0x080473EC, 0x08044F49u);
+          PlayerGroundAccel(p);
+          TIME(0x080473EE, 0x080473EE, 0x0804746Bu);
+          goto ground_move;
+        } else {
+          TIME(0x080473F4, 0x080473F8, 0x08046F79u);
+          PlayerApplySlopeForce(p);
+          TIME(0x080473FA, 0x08047400, gGameMode == 6 ? 0x0804746Bu : 0x08047403u, IW);
+          if (gGameMode != 6) {
+            TIME(0x08047402, 0x08047406, 0x08047635u);
+            PlayerSpecialMoveDispatch(p);
+            TIME(0x08047408, 0x08047408, 0x0804746Bu);
+          }
+          goto ground_move;
         }
-        goto ground_move;
       }
       break;
     case 2:
+      TIME(0x08047410, 0x08047412, 0x08047239u);
       PlayerUpdateAirInput(p);
+      TIME(0x08047416, 0x08047418, 0x0804724Du);
       PlayerUpdateAirTimer(p);
+      TIME(0x0804741C, 0x0804741E, 0x0804463Du);
       PlayerAirControl(p);
+      TIME(0x08047422, 0x08047424, 0x0804456Du);
       PlayerAirGravity(p);
+      TIME(0x08047428, 0x0804742A, 0x08043E8Du);
       PlayerClampToStageBounds(p);
+      TIME(0x0804742E, 0x08047430, 0x080470B5u);
       PlayerUpdatePosition(p);
+      TIME(0x08047434, 0x08047436, 0x08047101u);
       PlayerApplyGravity(p);
+      TIME(0x0804743A, 0x0804743C, 0x080471F1u);
       PlayerUpdateAirRotation(p);
+      TIME(0x08047440, 0x08047442, 0x08042E09u);
       PlayerAirCollision(p);
+      TIME(0x08047446, 0x08047446, 0x080474C9u);
       break;
     case 4:
       PlayerUpdateAirInput(p);
@@ -351,10 +453,15 @@ void PlayerUpdateMovementState(struct StagePlayer *p) {
       PlayerRollSlopeForce(p);
       PlayerRollDecel(p);
     ground_move:
+      TIME(0x0804746A, 0x0804746E, 0x08043E8Du);
       PlayerClampToStageBounds(p);
+      TIME(0x08047470, 0x08047474, 0x080470B5u);
       PlayerUpdatePosition(p);
+      TIME(0x08047476, 0x0804747A, 0x0804386Du);
       PlayerFloorCollision(p);
+      TIME(0x0804747C, 0x08047480, 0x080471A1u);
       PlayerCheckSlopeFall(p);
+      TIME(0x08047482, 0x08047482, 0x080474C9u);
       break;
     case 6:
       PlayerUpdateAirInput(p);
@@ -371,6 +478,7 @@ void PlayerUpdateMovementState(struct StagePlayer *p) {
       PlayerAirCollision(p);
       break;
   }
+  TIME(0x080474C8, 0x080474CC, BACK);
 }
 
 /** PlayerWallCollision, 0x08043C64: casts a forward wall sensor and halts the player against solid surfaces. */
@@ -378,44 +486,76 @@ void PlayerWallCollision(struct StagePlayer *p) {
   u8 angle;
   s32 dist;
 
-  if (p->speedGroundX == 0) return;
+  TIME(0x08043C64, 0x08043C6E, p->speedGroundX == 0 ? 0x08043D07u : 0x08043C71u, IW);
+  if (p->speedGroundX == 0) {
+    TIME(0x08043D06, 0x08043D0A, BACK);
+    return;
+  }
 
   {
     u8 offset = 64;
-    if (p->speedGroundX >= 0) offset = 192;
+    TIME(0x08043C70, 0x08043C74, p->speedGroundX < 0 ? 0x08043C79u : 0x08043C77u);
+    if (p->speedGroundX >= 0) {
+      offset = 192;
+      TIME(0x08043C76, 0x08043C76, 0x08043C79u);
+    }
     angle = p->unk14;
     angle += offset;
   }
+  TIME(0x08043C78, 0x08043C86, 0x08043B75u, IW);
   dist = PlayerCastWallSensor(angle, p) << 8;
-  if (dist > 0) return;
+  TIME(0x08043C88, 0x08043C8C, dist > 0 ? 0x08043D07u : 0x08043C8Fu);
+  if (dist > 0) {
+    TIME(0x08043D06, 0x08043D0A, BACK);
+    return;
+  }
 
+#ifndef MATCHING
+  TIME(0x08043C8E, 0x08043C9A, ((angle + 32) & 0xC0) == 64 ? 0x08043CBBu : 0x08043C9Du);
+  if (((angle + 32) & 0xC0) == 0) {
+    TIME(0x08043C9C, 0x08043CA2, 0x08043CB1u);
+  } else if (((angle + 32) & 0xC0) == 128) {
+    TIME(0x08043C9C, 0x08043C9E, 0x08043CA7u);
+    TIME(0x08043CA6, 0x08043CA8, 0x08043CC1u);
+  } else if (((angle + 32) & 0xC0) == 192) {
+    TIME(0x08043C9C, 0x08043C9E, 0x08043CA7u);
+    TIME(0x08043CA6, 0x08043CAC, 0x08043CD3u);
+  }
+#endif
   switch ((s32)((angle + 32) & 0xC0) >> 6) {
     case 0:
       p->y += dist;
       p->speedAirY = 0;
+      TIME(0x08043CB0, 0x08043CB8, 0x08043CFBu, IW, IW, IW);
       break;
     case 1:
       p->x -= dist;
+      TIME(0x08043CBA, 0x08043CBE, 0x08043CD7u, IW);
       goto hit_wall;
     case 2:
       p->y -= dist;
       p->speedAirY = 0;
       p->moveState |= 2;
+      TIME(0x08043CC0, 0x08043CD0, 0x08043CFBu, IW, IW, IW, IW, IW);
       break;
     case 3:
       p->x += dist;
+      TIME(0x08043CD2, 0x08043CD4, 0x08043CD7u, IW);
     hit_wall:
       p->speedAirX = 0;
       p->moveState = (p->moveState | 0x20) & ~4;
+      TIME(0x08043CD6, 0x08043CEA, 0x08043CF1u, IW, IW, IW, IW);
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
       p->speedGroundX = 0;
+      TIME(0x08043CF0, 0x08043CF8, 0x08043CFBu, IW, IW, IW);
       break;
   }
 
   p->unk3E = 0;
   p->unk3F = 0;
+  TIME(0x08043CFA, 0x08043D0A, BACK, IW, IW);
 }
 
 /** PlayerGroundCollisionWall, 0x08043D0C: a player moving along the ground in a special move casts the wall sensor the
@@ -567,6 +707,7 @@ s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p) {
   p->unk19 = angle;
   turn = (s8)angle;
   p->unk18 = ((u32)angle << 24) >> 24;
+  TIME(0x08043B74, 0x08043B98, (s8)(angle + 0x20) <= 0 ? 0x08043BA1u : 0x08043B9Bu, IW, IW, IW, IW);
 
   // to the nearest quarter of a turn, an eighth either way of it
   if (((angle + 0x20) << 24) > 0) {
@@ -576,38 +717,64 @@ s32 PlayerCastWallSensor(u8 angle, struct StagePlayer *p) {
       asm("");
 #endif
       angle += 0x20;
+      TIME(0x08043B9A, 0x08043B9E, 0x08043BABu);
     } else {
       angle += 0x1F;
+      TIME(0x08043B9A, 0x08043B9C, 0x08043BA5u);
+      TIME(0x08043BA4, 0x08043BA8, 0x08043BABu);
     }
   } else {
     if (turn <= 0) {
       angle += 0x1F;
+      TIME(0x08043BA0, 0x08043BA2, 0x08043BA5u);
+      TIME(0x08043BA4, 0x08043BA8, 0x08043BABu);
     } else {
       angle += 0x20;
+      TIME(0x08043BA0, 0x08043BA2, 0x08043BABu);
     }
   }
 
+  TIME(0x08043BAA, 0x08043BB0, (angle >> 6) == 1 ? 0x08043C0Du : 0x08043BB3u);
+  if ((angle >> 6) == 0) {
+    TIME(0x08043BB2, 0x08043BB8, 0x08043BC7u);
+  } else if ((angle >> 6) == 2) {
+    TIME(0x08043BB2, 0x08043BB4, 0x08043BBDu);
+    TIME(0x08043BBC, 0x08043BBE, 0x08043BE5u);
+  } else if ((angle >> 6) == 3) {
+    TIME(0x08043BB2, 0x08043BB4, 0x08043BBDu);
+    TIME(0x08043BBC, 0x08043BC2, 0x08043C35u);
+  }
   switch (angle >> 6) {
     case 0: {
       s32 at = y + 2;
+      TIME(0x08043BC6, 0x08043BDC, 0x08043C4Du, IW, IW);
+      TIME(0x08043C4C, 0x08043C50, 0x0803FA41u);
       result = PlayerSensorCast(at + p->unkE, x, p->unk27, 8, NULL, CODE(GetTileHeightAndRotation));
+      TIME(0x08043C52, 0x08043C52, 0x08043C5Bu);
     } break;
     case 2: {
       s32 at = y - 2;
+      TIME(0x08043BE4, 0x08043C02, 0x0803FA41u, IW, IW);
       result = PlayerSensorCast(at - p->unkE, x, p->unk27, -8, NULL, CODE(GetTileHeightAndRotation));
+      TIME(0x08043C04, 0x08043C04, 0x08043C5Bu);
     } break;
     case 1: {
       s32 at = x - 2;
+      TIME(0x08043C0C, 0x08043C2A, 0x0803FA41u, IW, IW);
       result = PlayerSensorCast(at - p->unkE, y, p->unk27, -8, NULL, CODE(GetTileWidthAndRotation));
+      TIME(0x08043C2C, 0x08043C2C, 0x08043C5Bu);
     } break;
     case 3: {
       s32 at = x + 2;
+      TIME(0x08043C34, 0x08043C50, 0x0803FA41u, IW, IW);
       result = PlayerSensorCast(at + p->unkE, y, p->unk27, 8, NULL, CODE(GetTileWidthAndRotation));
+      TIME(0x08043C52, 0x08043C52, 0x08043C5Bu);
     } break;
     default:
       result = 0;
   }
 
+  TIME(0x08043C5A, 0x08043C60, BACK);
   return result;
 }
 
@@ -645,27 +812,39 @@ void PlayerAirGravity(struct StagePlayer *p) {
   s32 accel = p->unk30 * 2;
   s32 top = p->unk2C;
 
-  if ((s8)p->unk40 == 15) return;
+  TIME(0x0804456C, 0x08044580, (s8)p->unk40 == 15 ? 0x08044637u : 0x08044583u, IW, IW, IW);
+  if ((s8)p->unk40 == 15) {
+    TIME(0x08044636, 0x0804463A, BACK);
+    return;
+  }
 #ifndef MATCHING
   if (sa_rush_air(p)) return;
 #endif
 
+  TIME(0x08044582, 0x08044590, (p->moveState & 0x10) ? 0x08044601u : 0x08044593u, IW);
   if (!(p->moveState & 0x10)) {
     // the speed as the original's compiler kept it: a halfword, and the signed number it reads as
     s16 signedSpeed;
     u16 speed = p->speedAirX;
 
+    TIME(0x08044592, 0x0804459C, (p->unk38 & 0x20) ? 0x0804459Fu : 0x080445CBu, IW, IW);
     if (p->unk38 & 0x20) {
 #ifdef MATCHING
       signedSpeed = speed;
 #endif
-      if ((s8)p->unk40 != 23) p->moveState |= 1;
+      TIME(0x0804459E, 0x080445A0, (s8)p->unk40 == 23 ? 0x080445A9u : 0x080445A3u);
+      if ((s8)p->unk40 != 23) {
+        p->moveState |= 1;
+        TIME(0x080445A2, 0x080445A6, 0x080445A9u, IW);
+      }
       signedSpeed = speed;
       speed = signedSpeed - accel;
       signedSpeed = speed;
+      TIME(0x080445A8, 0x080445B8, signedSpeed >= -top ? 0x080445FFu : 0x080445BBu);
       if (signedSpeed < -top) {
         speed = signedSpeed + accel;
         signedSpeed = speed;
+        TIME(0x080445BA, 0x080445C6, signedSpeed <= -top ? 0x080445FFu : 0x080445C9u);
         if (signedSpeed > -top) speed = -top;
       }
     } else if (p->unk38 & 0x10) {
@@ -684,22 +863,43 @@ void PlayerAirGravity(struct StagePlayer *p) {
 #else
     p->speedAirX = speed;
 #endif
+    TIME(0x080445FE, 0x080445FE, 0x08044601u, IW);
   }
 
   // the air's drag, a thirty-second of the speed, while rising
+  TIME(0x08044600, 0x08044606, (u16)p->speedAirY > 0xBCFF ? 0x08044609u : 0x08044637u, IW);
   if ((u16)p->speedAirY > 0xBCFF) {
     s16 speed = p->speedAirX;
     s16 drag = p->speedAirX >> 5;
+    TIME(0x08044608, 0x08044612, drag < 0 ? 0x08044615u : 0x08044625u, IW);
     if (drag < 0) {
       speed -= drag;
-      if (speed > 0) speed = 0;
+      TIME(0x08044614, 0x0804461C, speed > 0 ? 0x0804461Fu : 0x08044635u);
+      if (speed > 0) {
+        speed = 0;
+        TIME(0x0804461E, 0x0804461E, 0x08044633u);
+        TIME(0x08044632, 0x08044632, 0x08044635u);
+      }
       p->speedAirX = speed;
+      TIME(0x08044634, 0x08044634, 0x08044637u, IW);
     } else if (drag > 0) {
+      TIME(0x08044624, 0x08044626, 0x08044629u);
       speed -= drag;
-      if (speed < 0) speed = 0;
+      TIME(0x08044628, 0x08044630, speed < 0 ? 0x08044633u : 0x08044635u);
+      if (speed < 0) {
+        speed = 0;
+        TIME(0x08044632, 0x08044632, 0x08044635u);
+      }
       p->speedAirX = speed;
+      TIME(0x08044634, 0x08044634, 0x08044637u, IW);
     }
+#ifndef MATCHING
+    else {
+      TIME(0x08044624, 0x08044626, 0x08044637u);
+    }
+#endif
   }
+  TIME(0x08044636, 0x0804463A, BACK);
 }
 
 /** PlayerAirControl, 0x0804463C: a jump cut short when its button is let go, the character's own move when it's
@@ -709,7 +909,12 @@ void PlayerAirControl(struct StagePlayer *p) {
   u32 underwater = state & 0x40;
   s16 cap = -0x180;
 
-  if (!underwater) cap = -0x300;
+  TIME(0x0804463C, 0x0804464A, underwater ? 0x08044651u : 0x0804464Du, IW);
+  if (!underwater) {
+    cap = -0x300;
+    TIME(0x0804464C, 0x0804464E, 0x08044651u);
+  }
+  TIME(0x08044650, 0x08044658, (state & 0x100) ? 0x0804465Bu : 0x080446FBu);
 
   if (state & 0x100) {
     if (p->speedAirY < cap) {
@@ -729,18 +934,30 @@ void PlayerAirControl(struct StagePlayer *p) {
           break;
       }
     }
-  } else if (!(state & 0x200)) {
-    if (p->speedAirY < -0xBD0) p->speedAirY = -0xBD0;
+  } else {
+    TIME(0x080446FA, 0x08044702, (state & 0x200) ? 0x08044711u : 0x08044705u);
+    if (!(state & 0x200)) {
+      TIME(0x08044704, 0x0804470C, p->speedAirY < -0xBD0 ? 0x0804470Fu : 0x08044711u, IW);
+      if (p->speedAirY < -0xBD0) {
+        p->speedAirY = -0xBD0;
+        TIME(0x0804470E, 0x0804470E, 0x08044711u, IW);
+      }
+    }
   }
+  TIME(0x08044710, 0x08044714, BACK);
 }
 
 /** PlayerApplyGravity, 0x08047100: the fall a frame faster, less under water. */
 void PlayerApplyGravity(struct StagePlayer *p) {
+  TIME(0x08047100, 0x0804710A, (p->moveState & 0x40) ? 0x08047113u : 0x0804710Du, IW);
   if (!(p->moveState & 0x40)) {
     p->speedAirY += 42;
+    TIME(0x0804710C, 0x08047110, 0x08047117u, IW);
   } else {
     p->speedAirY += 12;
+    TIME(0x08047112, 0x08047114, 0x08047117u, IW);
   }
+  TIME(0x08047116, 0x08047118, BACK, IW);
 }
 
 /** PlayerUpdateAirRotation, 0x080471F0: in the air the player turns back upright two steps a frame, or spins four
@@ -748,6 +965,7 @@ void PlayerApplyGravity(struct StagePlayer *p) {
 void PlayerUpdateAirRotation(struct StagePlayer *p) {
   s32 rot = (s8)p->unk14;
 
+  TIME(0x080471F0, 0x08047200, (s8)p->unk40 == 23 ? 0x08047203u : 0x0804721Du, IW, IW);
   if ((s8)p->unk40 == 23) {
     if (p->moveState & 1) {
       p->unk14 -= 4;
@@ -757,14 +975,30 @@ void PlayerUpdateAirRotation(struct StagePlayer *p) {
     return;
   }
 
+  TIME(0x0804721C, 0x0804721E, rot < 0 ? 0x08047221u : 0x08047229u);
   if (rot < 0) {
     rot += 2;
-    if (rot > 0) rot = 0;
+    TIME(0x08047220, 0x08047224, rot > 0 ? 0x08047227u : 0x08047235u);
+    if (rot > 0) {
+      rot = 0;
+      TIME(0x08047226, 0x08047226, 0x08047233u);
+      TIME(0x08047232, 0x08047232, 0x08047235u);
+    }
   } else if (rot > 0) {
     rot -= 2;
-    if (rot < 0) rot = 0;
+    TIME(0x08047228, 0x08047230, rot < 0 ? 0x08047233u : 0x08047235u);
+    if (rot < 0) {
+      rot = 0;
+      TIME(0x08047232, 0x08047232, 0x08047235u);
+    }
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08047228, 0x0804722A, 0x08047235u);
+  }
+#endif
   p->unk14 = rot;
+  TIME(0x08047234, 0x08047236, BACK, IW);
 }
 
 u16 ArcTan2(s32 x, s32 y);
@@ -863,33 +1097,50 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
   playerX = (p->x >> 8) - (3 + p->unkE);
   playerY = p->y >> 8;
   mask = mask2;
+  TIME(0x08042A34, 0x08042A60, p->speedAirY < 0x300 ? 0x08042A63u : 0x08042A67u, IW, IW, IW, IW, IW, IW);
   if (p->speedAirY < 0x300) {
     mask = 0x80;
     mask |= mask2;
+    TIME(0x08042A62, 0x08042A64, 0x08042A67u);
   }
+  TIME(0x08042A66, 0x08042A76, 0x0803FA41u);
   result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
+  TIME(0x08042A7A, 0x08042A7E, result <= 0 ? 0x08042A81u : 0x08042A8Bu);
   if (result <= 0) {
     p->x -= result << 8;
     p->speedAirX = 0;
+    TIME(0x08042A80, 0x08042A88, 0x08042A8Bu, IW, IW, IW);
   }
 
   playerX2 = (p->x >> 8) + (3 + p->unkE);
   playerY2 = p->y >> 8;
   mask = mask2;
-  if (p->speedAirY < 0x300) mask |= 0x80;
+  TIME(0x08042A8A, 0x08042AA2, p->speedAirY < 0x300 ? 0x08042AA5u : 0x08042AA9u, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) {
+    mask |= 0x80;
+    TIME(0x08042AA4, 0x08042AA6, 0x08042AA9u);
+  }
+  TIME(0x08042AA8, 0x08042AB2, 0x0803FA41u);
   result = PlayerSensorCast(playerX2, playerY2, mask, 8, NULL, CODE(GetTileWidthAndRotation));
+  TIME(0x08042AB6, 0x08042ABA, result <= 0 ? 0x08042ABDu : 0x08042AC7u);
   if (result <= 0) {
     p->x += result << 8;
     p->speedAirX = 0;
+    TIME(0x08042ABC, 0x08042AC4, 0x08042AC7u, IW, IW, IW);
   }
 
   ptr = &fnOut;
+  TIME(0x08042AC6, 0x08042AD2, (gStageFlags & 0x80) ? 0x08042AD5u : 0x08042AEDu, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x08042AD4, 0x08042AD8, 0x08046E01u);
     result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+    TIME(0x08042ADC, 0x08042ADC, 0x08042AF5u);
   } else {
+    TIME(0x08042AEC, 0x08042AF0, 0x08046DB5u);
     result = PlayerSensorPairUpTurned(p, &rotation, ptr);
   }
 
+  TIME(0x08042AF4, 0x08042AF8, result <= 0 ? 0x08042AFBu : 0x08042B4Du);
   if (result <= 0) {
     if (gStageFlags & 0x80) result = -result;
     p->y -= result << 8;
@@ -908,6 +1159,7 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
     }
     p->speedAirY = 0;
   }
+  TIME(0x08042B4C, 0x08042B58, BACK);
 }
 
 /** PlayerAirCollideLeft, 0x08042B5C: going left, a wall there stops the player, keeping the fall as its run; a
@@ -1032,15 +1284,39 @@ void PlayerAirCollision(struct StagePlayer *p) {
   u8 arcResult = (gStageFlags & 0x80) ? 0x80 : 0;
   s16 airX = p->speedAirX;
 
-  if (airX || airY) arcResult = ArcTan2(airX, airY) >> 8;
+  TIME(0x08042E08, 0x08042E2A, (airX || airY) ? 0x08042E31u : 0x08042E2Du, IW, IW, IW);
+  if (airX || airY) {
+    TIME(0x08042E30, 0x08042E36, 0x080997D9u);
+    arcResult = ArcTan2(airX, airY) >> 8;
+    TIME(0x08042E3A, 0x08042E3C, 0x08042E3Fu);
+  }
+#ifndef MATCHING
+  else {
+    TIME(0x08042E2C, 0x08042E2E, 0x08042E3Fu);
+  }
+#endif
   arcResult = (arcResult - 0x20) & 0xC0;
 
+  TIME(0x08042E3E, 0x08042E4E, (arcResult >> 6) == 1 ? 0x08042E7Bu : 0x08042E51u);
+#ifndef MATCHING
+  if ((arcResult >> 6) == 2) {
+    TIME(0x08042E50, 0x08042E52, 0x08042E61u);
+    TIME(0x08042E60, 0x08042E62, 0x08042E73u);
+  } else if ((arcResult >> 6) == 3) {
+    TIME(0x08042E50, 0x08042E52, 0x08042E61u);
+    TIME(0x08042E60, 0x08042E66, 0x08042E83u);
+  } else if ((arcResult >> 6) == 0) {
+    TIME(0x08042E50, 0x08042E56, 0x08042E6Bu);
+  }
+#endif
   switch (arcResult >> 6) {
     case 0:
       PlayerAirCollideDown(p);
       break;
     case 2:
+      TIME(0x08042E72, 0x08042E74, 0x08042A35u);
       PlayerAirCollideUp(p);
+      TIME(0x08042E78, 0x08042E78, 0x08042E89u);
       break;
     case 1:
       PlayerAirCollideLeft(p);
@@ -1049,4 +1325,5 @@ void PlayerAirCollision(struct StagePlayer *p) {
       PlayerAirCollideRight(p);
       break;
   }
+  TIME(0x08042E88, 0x08042E8C, BACK);
 }

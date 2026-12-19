@@ -130,6 +130,18 @@ static double ease_grow(double t) { return ease_bezier(0.65, 0.0, 0.2, 1.0, t); 
 static double ease_out_css(double t) { return ease_bezier(0.0, 0.0, 0.58, 1.0, t); }
 static double ease_in_css(double t) { return ease_bezier(0.42, 0.0, 1.0, 1.0, t); }
 static double ease_css(double t) { return ease_bezier(0.25, 0.1, 0.25, 1.0, t); }
+static double ease_in_out_css(double t) { return ease_bezier(0.42, 0.0, 0.58, 1.0, t); }
+/* the rows' own rise (sheet.js) */
+static double ease_row(double t) { return ease_bezier(0.2, 0.8, 0.2, 1.0, t); }
+
+/* the rows' rise, as the sheet opens (90 ms, then 28 ms a row, over 320 ms, from 8 px) and as a page hands over
+   (half the hand-over, then 22 ms a row, over 300 ms, from 10 px); the twelfth row's end bounds each */
+#define ROWS_OPEN_WAIT 90u
+#define ROWS_OPEN_STEP 28u
+#define ROWS_OPEN_MS 320u
+#define ROWS_PAGE_STEP 22u
+#define ROWS_PAGE_MS 300u
+#define ROWS_MAX 12
 
 static uint32_t *ensure_buf(uint32_t **buf, int *cap, int need) {
   if (need <= 0) return NULL;
@@ -163,6 +175,35 @@ static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
   *out_w = w;
   *out_h = h;
   return ui->dyn_pixels;
+}
+
+/* An extra's row: its name, the line under it, and how many lines each takes in the room beside the switch, which
+   ends 14 px in with 10 px before it (.row-text and .row-end) */
+#define EXTRA_LINE 20
+
+static int extra_text_w(int row_w) {
+  return row_w - 14 - SHEET_SWITCH_W - 14 - 10;
+}
+
+static const char *extra_sub(const dp_pause_ui *ui, const dp_pause_extra_item *ex) {
+  if (!ui->extras_implemented) return "Not yet in C port";
+  if (!ex->available) return "Requires optional copy";
+  return ex->description[0] ? ex->description : NULL;
+}
+
+static int wrap_lines(dp_font_style style, int max_w, const char *words) {
+  if (!words || !words[0] || max_w <= 0) return 1;
+  int lh = dp_font_line_height(style);
+  int h = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, 0, style, 0, words);
+  int n = lh > 0 ? h / lh : 1;
+  return n > 0 ? n : 1;
+}
+
+static void extra_lines(const dp_pause_ui *ui, uint32_t i, int row_w, int *name_lines, int *sub_lines) {
+  const dp_pause_extra_item *ex = &ui->extras[i];
+  int tw = extra_text_w(row_w);
+  *name_lines = wrap_lines(DP_FONT_15, tw, ex->name);
+  *sub_lines = wrap_lines(DP_FONT_13_5, tw, extra_sub(ui, ex));
 }
 
 static void add_stop(
@@ -282,7 +323,10 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
       L->extra_grp_y = ry;
       for (uint32_t i = 0u; i < ui->extra_count; i++) {
         int has_sub = (!ui->extras_implemented || !ui->extras[i].available || ui->extras[i].description[0]) ? 1 : 0;
-        int eh = has_sub ? 54 : 46;
+        /* a long name or description wraps beside the switch (.row-text), each line after the first 20 px more */
+        int name_lines = 1, sub_lines = 1;
+        extra_lines(ui, i, L->right_w, &name_lines, &sub_lines);
+        int eh = (has_sub ? 54 : 46) + (name_lines - 1) * EXTRA_LINE + (has_sub ? (sub_lines - 1) * EXTRA_LINE : 0);
         add_stop(L, STOP_EXTRA, (int)i, COL_RIGHT, L->right_x, ry, L->right_w, eh, 2, i == 0u, i + 1u == ui->extra_count);
         ry += eh;
         if (i + 1u < ui->extra_count) ry += 2;
@@ -596,6 +640,12 @@ void dp_pause_ui_free(dp_pause_ui *ui) {
   free(ui->bg_blurred);
   free(ui->sheet_buf);
   free(ui->sheet_old);
+  free(ui->rows_full);
+  ui->rows_full = NULL;
+  ui->rows_full_cap = 0;
+  free(ui->cover_buf);
+  ui->cover_buf = NULL;
+  ui->cover_cap = 0;
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
   ui->game_bg = NULL;
@@ -709,6 +759,9 @@ void dp_pause_ui_begin_open(dp_pause_ui *ui, dp_motion_pref motion) {
   ui->open_anim = 1;
   ui->open_ms = 0u;
   ui->open_dur = (motion == DP_MOTION_CALM) ? 120u : 450u;
+  ui->rows_kind = (motion == DP_MOTION_CALM) ? 0 : 1;
+  ui->rows_ms = 0u;
+  ui->cover_anim = 0;
 }
 
 void dp_pause_ui_begin_close(dp_pause_ui *ui, dp_motion_pref motion) {
@@ -716,6 +769,7 @@ void dp_pause_ui_begin_close(dp_pause_ui *ui, dp_motion_pref motion) {
   ui->motion = motion;
   ui->open_anim = 0;
   ui->morph_anim = 0;
+  ui->rows_kind = 0;
   ui->close_anim = 1;
   ui->close_finished = 0;
   ui->close_ms = 0u;
@@ -725,6 +779,19 @@ void dp_pause_ui_begin_close(dp_pause_ui *ui, dp_motion_pref motion) {
 int dp_pause_ui_close_done(const dp_pause_ui *ui) {
   if (!ui) return 1;
   return !ui->close_anim || ui->close_finished;
+}
+
+void dp_pause_ui_begin_quit(dp_pause_ui *ui, dp_motion_pref motion) {
+  if (!ui || ui->cover_anim) return;
+  ui->motion = motion;
+  ui->cover_anim = 1;
+  ui->cover_ms = 0u;
+  ui->cover_dur = (motion == DP_MOTION_CALM) ? 120u : 280u;
+}
+
+int dp_pause_ui_quit_done(const dp_pause_ui *ui) {
+  if (!ui) return 1;
+  return !ui->cover_anim || ui->cover_ms >= ui->cover_dur;
 }
 
 void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms) {
@@ -758,6 +825,17 @@ void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms) {
       ui->close_ms = ui->close_dur;
       ui->close_finished = 1;
     }
+  }
+  if (ui->rows_kind) {
+    ui->rows_ms += dt_ms;
+    uint32_t end = (ui->rows_kind == 1)
+      ? ROWS_OPEN_WAIT + (ROWS_MAX - 1) * ROWS_OPEN_STEP + ROWS_OPEN_MS
+      : ui->morph_dur / 2u + (ROWS_MAX - 1) * ROWS_PAGE_STEP + ROWS_PAGE_MS;
+    if (ui->rows_ms >= end) ui->rows_kind = 0;
+  }
+  if (ui->cover_anim && ui->cover_ms < ui->cover_dur) {
+    ui->cover_ms += dt_ms;
+    if (ui->cover_ms > ui->cover_dur) ui->cover_ms = ui->cover_dur;
   }
 }
 
@@ -1150,16 +1228,23 @@ static void render_sheet_contents(
       int sw_x = sx + s->w - 14 - SHEET_SWITCH_W;
       int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, usable && ex->enabled, pal);
-      int tw_max = sw_x - (sx + 14) - 10;
-      const char *sub = !ui->extras_implemented ? "Not yet in C port"
-        : (!ex->available ? "Requires optional copy" : (ex->description[0] ? ex->description : NULL));
+      int tw_max = extra_text_w(s->w);
+      const char *sub = extra_sub(ui, ex);
       uint32_t name_col = usable ? pal->ink : pal->faint;
       uint32_t sub_col = usable ? pal->dim : pal->faint;
+      int name_lines = 1, sub_lines = 1;
+      extra_lines(ui, (uint32_t)s->extra_idx, s->w, &name_lines, &sub_lines);
+      int ngap = EXTRA_LINE - dp_font_line_height(DP_FONT_15);
+      int sgap = EXTRA_LINE - dp_font_line_height(DP_FONT_13_5);
       if (sub) {
-        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, name_col, ex->name);
-        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, sub_col, sub);
-      } else {
+        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + 8, tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
+        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + 29 + (name_lines - 1) * EXTRA_LINE, tw_max, 0, sgap > 0 ? sgap : 0,
+                             DP_FONT_13_5, sub_col, sub);
+      } else if (name_lines == 1) {
         dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + dp_font_line_top(DP_FONT_15, s->h), tw_max, DP_FONT_15, name_col, ex->name);
+      } else {
+        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + (46 - EXTRA_LINE) / 2 + dp_font_line_top(DP_FONT_15, EXTRA_LINE),
+                             tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
       }
     } else if (s->kind == STOP_SOUND) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + 2, s->w - 4, s->h - 2, pal->hover);
@@ -1314,6 +1399,140 @@ static void blit_buf_scaled(
   (void)pad;
 }
 
+/* a view's pixels inside its frame, `inset` from its edges, with the view's (0, 0) at (x0, y0) and scaled about its
+   middle, cut to the clip box: the kit pins each view to the sheet's top left, which cuts what is past its edges */
+static void blit_buf_clipped(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  const uint32_t *src,
+  int sw,
+  int sh,
+  int inset,
+  float x0,
+  float y0,
+  float scale,
+  float alpha,
+  int cx0,
+  int cy0,
+  int cx1,
+  int cy1
+) {
+  if (!src || sw <= 0 || sh <= 0 || alpha <= 0.01f) return;
+  float dw = (float)sw * scale;
+  float dh = (float)sh * scale;
+  float rx = x0 + ((float)sw - dw) * 0.5f;
+  float ry = y0 + ((float)sh - dh) * 0.5f;
+  int bx0 = clamp_int((int)rx, 0, fw), by0 = clamp_int((int)ry, 0, fh);
+  int bx1 = clamp_int((int)(rx + dw + 0.99f), 0, fw), by1 = clamp_int((int)(ry + dh + 0.99f), 0, fh);
+  if (bx0 < cx0) bx0 = cx0;
+  if (by0 < cy0) by0 = cy0;
+  if (bx1 > cx1) bx1 = cx1;
+  if (by1 > cy1) by1 = cy1;
+  int one = (scale > 0.999f && scale < 1.001f);
+  int ix = (int)(rx + 0.5f), iy = (int)(ry + 0.5f);
+  for (int y = by0; y < by1; y++) {
+    int sy = one ? (y - iy) : (int)(((float)y - ry) * (float)sh / dh);
+    if (sy < inset || sy >= sh - inset) continue;
+    const uint32_t *srow = src + (size_t)sy * (size_t)sw;
+    uint32_t *drow = fb + (size_t)y * (size_t)fw;
+    for (int x = bx0; x < bx1; x++) {
+      int sx = one ? (x - ix) : (int)(((float)x - rx) * (float)sw / dw);
+      if (sx < inset || sx >= sw - inset) continue;
+      uint32_t sp = srow[sx];
+      uint32_t sa = (sp >> 24) & 0xFFu;
+      if (sa == 0u) continue;
+      uint32_t a = (uint32_t)((float)sa * alpha + 0.5f);
+      if (a > 255u) a = 255u;
+      drow[x] = blend_px(drow[x], sp, a);
+    }
+  }
+}
+
+/* the rows that come up one after another, as the kit's `.sheet-rise > *` are: each button, the achievements card,
+   each group of rows and the Extras label; on the quit page the warning and its two buttons. In the body's own
+   measure, at most `max` */
+static int rise_parts(const dp_pause_ui *ui, const pause_layout *L, int *px, int *py, int *pw, int *ph, int max) {
+  int n = 0;
+#define RISE_PART(X, Y, W, H) do { if (n < max && (W) > 0 && (H) > 0) { px[n] = (X); py[n] = (Y); pw[n] = (W); ph[n] = (H); n++; } } while (0)
+  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+    RISE_PART(L->body_x, L->warn_y, L->body_w, L->warn_h);
+    for (int i = 0; i < L->stop_count; i++) RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
+  } else {
+    for (int i = 0; i < L->stop_count; i++) {
+      int k = L->stops[i].kind;
+      if (k == STOP_RESUME || k == STOP_OPEN_QUIT || k == STOP_ACHIEVEMENTS) {
+        RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
+      }
+    }
+    RISE_PART(L->left_x, L->left_grp_y, L->left_w, L->left_grp_h);
+    if (ui->extra_count > 0u) {
+      RISE_PART(L->right_x, L->extras_lbl_y, L->right_w, dp_font_line_height(DP_FONT_13_5));
+      RISE_PART(L->right_x, L->extra_grp_y, L->right_w, L->extra_grp_h);
+    }
+    RISE_PART(L->right_x, L->pref_grp_y, L->right_w, L->pref_grp_h);
+  }
+#undef RISE_PART
+  return n;
+}
+
+/* Brings the rows of the sheet drawn in `buf` (its frame's top left at ox, oy) up one after another: each fades in
+   as it rises the last few pixels into place, within the body, from the sheet's paper */
+static void rise_rows(dp_pause_ui *ui, const pause_layout *L, uint32_t *buf, int bw, int bh, int ox, int oy,
+                      const dp_theme_palette *pal) {
+  if (!ui->rows_kind || ui->motion == DP_MOTION_CALM) return;
+  int px[ROWS_MAX], py[ROWS_MAX], pw[ROWS_MAX], ph[ROWS_MAX];
+  int n = rise_parts(ui, L, px, py, pw, ph, ROWS_MAX);
+  uint32_t wait = ui->rows_kind == 1 ? ROWS_OPEN_WAIT : ui->morph_dur / 2u;
+  uint32_t step = ui->rows_kind == 1 ? ROWS_OPEN_STEP : ROWS_PAGE_STEP;
+  uint32_t dur = ui->rows_kind == 1 ? ROWS_OPEN_MS : ROWS_PAGE_MS;
+  double lift = ui->rows_kind == 1 ? 8.0 : 10.0;
+  double e[ROWS_MAX];
+  int moving = 0;
+  for (int i = 0; i < n; i++) {
+    uint32_t at = wait + (uint32_t)i * step;
+    double t = ui->rows_ms <= at ? 0.0 : (double)(ui->rows_ms - at) / (double)dur;
+    e[i] = t >= 1.0 ? 1.0 : ease_row(t);
+    if (e[i] < 1.0) moving = 1;
+  }
+  if (!moving) return;
+  uint32_t *full = ensure_buf(&ui->rows_full, &ui->rows_full_cap, bw * bh);
+  if (!full) return;
+  memcpy(full, buf, (size_t)bw * (size_t)bh * sizeof(uint32_t));
+  /* the body, inside the sheet's frame, between its head and its foot */
+  int cx0 = clamp_int(ox + 2, 0, bw), cx1 = clamp_int(ox + L->sheet_w - 2, 0, bw);
+  int cy0 = clamp_int(oy + L->head_h, 0, bh), cy1 = clamp_int(oy + L->head_h + L->body_h, 0, bh);
+  uint32_t paper = pal->paper;
+  int rx0[ROWS_MAX], ry0[ROWS_MAX], rx1[ROWS_MAX], ry1[ROWS_MAX];
+  for (int i = 0; i < n; i++) {
+    /* with the 4 px around it, where its focus ring is drawn */
+    rx0[i] = clamp_int(ox + px[i] - 4, cx0, cx1);
+    rx1[i] = clamp_int(ox + px[i] + pw[i] + 4, cx0, cx1);
+    ry0[i] = clamp_int(oy + L->head_h + py[i] - ui->scroll_top - 4, cy0, cy1);
+    ry1[i] = clamp_int(oy + L->head_h + py[i] + ph[i] - ui->scroll_top + 4, cy0, cy1);
+    if (e[i] >= 1.0) continue;
+    for (int y = ry0[i]; y < ry1[i]; y++) {
+      uint32_t *row = buf + (size_t)y * (size_t)bw;
+      for (int x = rx0[i]; x < rx1[i]; x++) row[x] = paper;
+    }
+  }
+  for (int i = 0; i < n; i++) {
+    if (e[i] >= 1.0) continue;
+    uint32_t a = (uint32_t)(e[i] * 255.0 + 0.5);
+    if (a == 0u) continue;
+    int dy = (int)(lift * (1.0 - e[i]) + 0.5);
+    for (int y = ry0[i]; y < ry1[i]; y++) {
+      int ty = y + dy;
+      if (ty < cy0 || ty >= cy1) continue;
+      const uint32_t *srow = full + (size_t)y * (size_t)bw;
+      uint32_t *drow = buf + (size_t)ty * (size_t)bw;
+      for (int x = rx0[i]; x < rx1[i]; x++) {
+        if (srow[x] != paper) drow[x] = blend_px(drow[x], srow[x], a);
+      }
+    }
+  }
+}
+
 static void start_view_morph(dp_pause_ui *ui, dp_pause_view next_view, int next_focus) {
   pause_layout old_L;
   compute_layout(ui, &old_L);
@@ -1330,6 +1549,8 @@ static void start_view_morph(dp_pause_ui *ui, dp_pause_view next_view, int next_
       ui->morph_anim = 1;
       ui->morph_ms = 0u;
       ui->morph_dur = (ui->motion == DP_MOTION_CALM) ? 240u : 520u;
+      ui->rows_kind = (ui->motion == DP_MOTION_CALM) ? 0 : 2;
+      ui->rows_ms = 0u;
     }
   }
   ui->view = next_view;
@@ -1388,7 +1609,7 @@ int dp_pause_ui_step_input(
 ) {
   if (out_extra_idx) *out_extra_idx = -1;
   if (!ui) return DP_PAUSE_ACT_NONE;
-  if (ui->close_anim) return DP_PAUSE_ACT_NONE;
+  if (ui->close_anim || ui->cover_anim) return DP_PAUSE_ACT_NONE;
 
   if (sheet_toggle) return DP_PAUSE_ACT_RESUME;
 
@@ -1544,13 +1765,17 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
   if (sbuf) {
     memset(sbuf, 0, (size_t)(buf_w * buf_h) * sizeof(uint32_t));
     render_sheet_contents(ui, &L, sbuf, buf_w, buf_h, 2, 2, ui->hover_x, ui->hover_y, pal);
+    rise_rows(ui, &L, sbuf, buf_w, buf_h, 2, 2, pal);
   }
 
   int dark = (ui->theme_mode == DP_THEME_MODE_DARK);
 
   if (ui->morph_anim && ui->morph_dur > 0u && ui->sheet_old && sbuf) {
+    /* the sheet grows from one page's size to the other's, each page pinned to its top left and cut by its edges;
+       with Calm motion the size changes at once and only the two pages' fades run (sheet.js, go()) */
+    int calm = (ui->motion == DP_MOTION_CALM);
     double p = (double)ui->morph_ms / (double)ui->morph_dur;
-    double g = (ui->motion == DP_MOTION_CALM) ? p : ease_grow(p);
+    double g = calm ? 1.0 : ease_grow(p);
     int old_in_w = ui->sheet_old_w - 4;
     int old_in_h = ui->sheet_old_h - 4;
     int cur_w = (int)((double)old_in_w + (double)(L.sheet_w - old_in_w) * g + 0.5);
@@ -1559,22 +1784,20 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
     int cur_y = (h - cur_h) / 2;
     draw_sheet_shadow(fb, w, h, cur_x, cur_y, cur_w, cur_h, dark, 1.0f);
     dp_ui_draw_notched_box(fb, w, h, cur_x, cur_y, cur_w, cur_h, pal->paper, pal->line, 2);
+    int kx0 = cur_x + 2, ky0 = cur_y + 2, kx1 = cur_x + cur_w - 2, ky1 = cur_y + cur_h - 2;
 
     if (p < 0.30) {
-      double tp = p / 0.30;
-      float oa = (float)(1.0 - ease_in_css(tp));
-      float os = (ui->motion == DP_MOTION_CALM) ? 1.0f : (float)(1.0 - 0.015 * tp);
-      blit_buf_scaled(fb, w, h, ui->sheet_old, ui->sheet_old_w, ui->sheet_old_h, 2,
-                      (float)cur_x + (float)cur_w * 0.5f, (float)cur_y + (float)cur_h * 0.5f, os, oa);
+      double e = ease_in_css(p / 0.30);
+      float oa = (float)(1.0 - e);
+      float os = calm ? 1.0f : (float)(1.0 - 0.015 * e);
+      blit_buf_clipped(fb, w, h, ui->sheet_old, ui->sheet_old_w, ui->sheet_old_h, 4,
+                       (float)(cur_x - 2), (float)(cur_y - 2), os, oa, kx0, ky0, kx1, ky1);
     }
     if (p >= 0.45) {
-      double tp = (p - 0.45) / 0.55;
-      double r = ease_rise(tp);
-      float dy = (ui->motion == DP_MOTION_CALM) ? 0.0f : (float)((1.0 - r) * 10.0);
-      blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
-                      (float)L.sheet_x + (float)L.sheet_w * 0.5f,
-                      (float)L.sheet_y + (float)L.sheet_h * 0.5f + dy,
-                      1.0f, (float)r);
+      double r = ease_rise((p - 0.45) / 0.55);
+      float dy = calm ? 0.0f : (float)((1.0 - r) * 10.0);
+      blit_buf_clipped(fb, w, h, sbuf, buf_w, buf_h, 4,
+                       (float)(cur_x - 2), (float)(cur_y - 2) + dy, 1.0f, (float)r, kx0, ky0, kx1, ky1);
     }
   } else if (ui->open_anim && ui->open_dur > 0u && sbuf) {
     uint32_t rise_dur = (ui->motion == DP_MOTION_CALM) ? 120u : 380u;
@@ -1610,6 +1833,26 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
                     1.0f, 1.0f);
   } else {
     render_sheet_contents(ui, &L, fb, w, h, L.sheet_x, L.sheet_y, ui->hover_x, ui->hover_y, pal);
+  }
+
+  /* leaving: the page's colour, with its glow, comes up over everything (.sheet-cover) */
+  if (ui->cover_anim && ui->cover_dur > 0u) {
+    uint32_t *cover = ensure_buf(&ui->cover_buf, &ui->cover_cap, w * h);
+    if (cover) {
+      if (ui->cover_w != w || ui->cover_h != h || ui->cover_mode != (int)ui->theme_mode) {
+        dp_ui_draw_page_bg(cover, w, h, pal, ui->theme_mode, NULL);
+        ui->cover_w = w;
+        ui->cover_h = h;
+        ui->cover_mode = (int)ui->theme_mode;
+      }
+      double e = ease_in_out_css((double)ui->cover_ms / (double)ui->cover_dur);
+      uint32_t a = (uint32_t)(e * 255.0 + 0.5);
+      if (a >= 255u) {
+        memcpy(fb, cover, (size_t)w * (size_t)h * sizeof(uint32_t));
+      } else if (a > 0u) {
+        for (int i = 0; i < w * h; i++) fb[i] = blend_px(fb[i], cover[i], a);
+      }
+    }
   }
 
   out_frame->pixels = fb;

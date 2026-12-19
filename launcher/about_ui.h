@@ -80,8 +80,15 @@ typedef struct dp_about_ui {
   uint32_t *underlay_pixels;
   int underlay_w;
   int underlay_h;
+  /* the menu as it was drawn, with no labels behind it, so the labels fade on their own clock (.labels) */
+  uint32_t *bare_pixels;
+  /* how strongly the labels showed as the view began to go, for the menu to bring them back from */
+  double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  /* the screen before any of its parts is laid, so each part comes in by itself */
+  uint32_t *base_pixels;
+  int base_cap;
 } dp_about_ui;
 
 /** Initializes the About screen cleanly. */
@@ -125,6 +132,10 @@ void dp_about_ui_begin_open(
 
 /** Starts the site-matching close transition. */
 void dp_about_ui_begin_close(dp_about_ui *ui, dp_motion_pref motion);
+
+/** Gives the view the menu it opened over with no labels behind it (`w x h`, as the menu given to it to open over),
+    so the labels fade on their own clock as the site's `.labels` do; without it they fade with the menu. */
+void dp_about_ui_set_bare_underlay(dp_about_ui *ui, const uint32_t *bare, int w, int h);
 
 /** Advances the open/close transition by `dt_ms` milliseconds. */
 void dp_about_ui_tick(dp_about_ui *ui, uint32_t dt_ms);

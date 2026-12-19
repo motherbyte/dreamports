@@ -298,6 +298,11 @@ void dp_controls_ui_begin_open(
   dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
 }
 
+void dp_controls_ui_begin_replace(dp_controls_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_replace(&ui->view_anim, motion);
+}
+
 void dp_controls_ui_begin_close(dp_controls_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   dp_ui_view_anim_begin_close(&ui->view_anim, motion);

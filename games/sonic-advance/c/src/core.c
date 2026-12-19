@@ -191,6 +191,9 @@ void EngineMainLoop(void) {
     }
 
     gFlagsPreVBlank = gFlags;
+#ifndef MATCHING
+    TIME(0x080008E0, 0x080008EA, 0x0809981Du, IW, IW);
+#endif
     VBlankIntrWait();
     // (from the wait's way back, the blank lines' work is timed where the screen goes up by DMA)
     TIME(0x08099820, 0x08099820, 0x080008ED);

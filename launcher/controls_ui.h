@@ -104,6 +104,9 @@ void dp_controls_ui_begin_open(
   dp_motion_pref motion
 );
 
+/** Starts the open transition for this view taking another's place (dp_ui_view_anim_begin_replace()). */
+void dp_controls_ui_begin_replace(dp_controls_ui *ui, dp_motion_pref motion);
+
 /** Starts the site-matching close transition. */
 void dp_controls_ui_begin_close(dp_controls_ui *ui, dp_motion_pref motion);
 

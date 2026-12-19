@@ -1,6 +1,7 @@
 // What the screen shows of a background line by line: each line's scroll, copied to the background's registers at the
 // end of the line before it (gHBlankCopyTarget), which is how the logos open and close as through a blind.
 #include "core.h"
+#include "time.h"
 #include "bg_triangles.h"
 #ifndef MATCHING
 #include "wide_front.h"
@@ -522,6 +523,24 @@ void sub_8007738(u8 bg, u8 first, u8 last, u16 angle1, u8 amp1, u8 step1, u16 an
   gHBlankCopyTarget = (void *)&REG_BG0HOFS_BYTES[bg * 4];
   gHBlankCopySize = 4;
   cursor = &((u16 *)gBgOffsetsHBlankPrimary)[first * 2];
+#ifndef MATCHING
+  TIME(0x08006680, 0x08006704, first < last ? 0x08006707u : 0x0800676Fu, IW, IW, IW, IW, IW);
+  if (first < last) {
+    TIME(0x08006706, 0x0800671A, 0x0800671Du);
+  }
+  while (first < last) {
+    s32 s1 = gSineTable[angle1 & 0x3FF];
+    s32 s2 = gSineTable[angle2 & 0x3FF];
+    *cursor++ = ((s1 * amp1 >> 14) + bgX) & 0x1FF;
+    *cursor++ = ((s2 * amp2 >> 14) + bgY) & 0x1FF;
+    angle1 += step1;
+    angle2 += step2;
+    first++;
+    TIME(0x0800671C, 0x0800676C, first < last ? 0x0800671Du : 0x0800676Fu,
+         ROM, (u32)s1, IW, ROM, (u32)s2, IW);
+  }
+  TIME(0x0800676E, 0x0800677C, BACK);
+#else
   while (first < last) {
     *cursor++ = ((gSineTable[angle1 & 0x3FF] * amp1 >> 14) + bgX) & 0x1FF;
     *cursor++ = ((gSineTable[angle2 & 0x3FF] * amp2 >> 14) + bgY) & 0x1FF;
@@ -529,4 +548,5 @@ void sub_8007738(u8 bg, u8 first, u8 last, u16 angle1, u8 amp1, u8 step1, u16 an
     angle2 += step2;
     first++;
   }
+#endif
 }

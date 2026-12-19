@@ -200,6 +200,7 @@ void TasksExec(void) {
         if (gExecSoundMain == 0) {
           TIME(0x080016F0, 0x080016FA, 0x08001705, IW, IW, IW);
           if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
+          else TIME(0x08001704, 0x0800170E, 0x08001765, IW);
         }
       } else {
         if (gCurTask == gTaskPtrs[0]) TIME(0x080016AC, 0x080016E8, 0x080016F1, IW, IW, IW, IW, IW, IW, IW);
@@ -208,6 +209,7 @@ void TasksExec(void) {
         if (gExecSoundMain == 0) {
           TIME(0x080016F0, 0x080016FA, 0x08001705, IW, IW, IW);
           if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
+          else TIME(0x08001704, 0x0800170E, 0x08001765, IW);
         }
       }
       if (gExecSoundMain != 0) {
@@ -216,6 +218,9 @@ void TasksExec(void) {
       }
 #endif
     }
+#ifndef MATCHING
+    TIME(0x08001764, 0x08001776, BACK, IW, IW);
+#endif
   } else {
     while (gCurTask != TASK_AT(0)) {
       gNextTask = TASK_AT(gCurTask->next);

@@ -162,31 +162,6 @@ static int pt_in(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
 
-static uint32_t blend_px(uint32_t bg, uint32_t fg, uint8_t a) {
-  if (a == 0u) return bg;
-  if (a == 255u) return fg;
-  uint32_t inv = 255u - (uint32_t)a;
-  uint32_t r = (((fg & 0xFFu) * a) + ((bg & 0xFFu) * inv)) / 255u;
-  uint32_t g = ((((fg >> 8) & 0xFFu) * a) + (((bg >> 8) & 0xFFu) * inv)) / 255u;
-  uint32_t b = ((((fg >> 16) & 0xFFu) * a) + (((bg >> 16) & 0xFFu) * inv)) / 255u;
-  return 0xFF000000u | (b << 16) | (g << 8) | r;
-}
-
-static double about_bezier(double x1, double y1, double x2, double y2, double x) {
-  if (x <= 0.0) return 0.0;
-  if (x >= 1.0) return 1.0;
-  double lo = 0.0, hi = 1.0, t = x;
-  for (int i = 0; i < 14; i++) {
-    double u = 1.0 - t;
-    double bx = 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t;
-    if (bx < x) lo = t;
-    else hi = t;
-    t = 0.5 * (lo + hi);
-  }
-  double u = 1.0 - t;
-  return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
-}
-
 static int about_measure_n(dp_font_style style, const char *s, int len) {
   char tmp[256];
   if (len <= 0) return 0;
@@ -611,6 +586,13 @@ static void about_draw_nav(
   }
 }
 
+static void about_draw_back(const dp_about_ui *ui, const about_layout *L, const dp_theme_palette *pal, uint32_t *fb) {
+  int back_hov = pt_in(ui->hover_x, ui->hover_y, L->back_x, L->corner_y, L->back_w, L->corner_h);
+  int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
+  dp_ui_draw_corner_for(fb, L->w, L->h, L->back_x, L->corner_y + bdy, L->back_w, L->corner_h,
+                        DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+}
+
 static void about_draw_bars(
   const dp_about_ui *ui,
   const about_layout *L,
@@ -619,17 +601,12 @@ static void about_draw_bars(
   int draw_back
 ) {
   int W = L->w, H = L->h;
-  dp_mark_draw(fb, W, H, 18, (L->top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+  dp_mark_draw(fb, W, H, 20, (L->top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
   dp_ui_status_box st = L->status;
   int snd_hov = pt_in(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
   if (snd_hov && ui->mouse_down) st.y += 2;
   dp_ui_draw_status_for(fb, W, H, &st, L->top_h, ui->menu_sounds, snd_hov, ui->input_mode, pal);
-  if (draw_back) {
-    int back_hov = pt_in(ui->hover_x, ui->hover_y, L->back_x, L->corner_y, L->back_w, L->corner_h);
-    int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
-    dp_ui_draw_corner_for(fb, W, H, L->back_x, L->corner_y + bdy, L->back_w, L->corner_h,
-                          DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
-  }
+  if (draw_back) about_draw_back(ui, L, pal, fb);
 }
 
 void dp_about_ui_init(dp_about_ui *ui) {
@@ -649,9 +626,14 @@ void dp_about_ui_free(dp_about_ui *ui) {
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
   free(ui->underlay_pixels);
   ui->underlay_pixels = NULL;
   ui->underlay_w = ui->underlay_h = 0;
+  free(ui->base_pixels);
+  ui->base_pixels = NULL;
+  ui->base_cap = 0;
   free(ui->layer_pixels);
   ui->layer_pixels = NULL;
   ui->layer_cap = 0;
@@ -728,9 +710,20 @@ void dp_about_ui_begin_open(
   }
 }
 
+void dp_about_ui_set_bare_underlay(dp_about_ui *ui, const uint32_t *bare, int w, int h) {
+  if (!ui) return;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
+  if (!bare || w <= 0 || h <= 0 || w != ui->underlay_w || h != ui->underlay_h) return;
+  size_t n = (size_t)w * (size_t)h;
+  ui->bare_pixels = (uint32_t *)malloc(n * sizeof(uint32_t));
+  if (ui->bare_pixels) memcpy(ui->bare_pixels, bare, n * sizeof(uint32_t));
+}
+
 void dp_about_ui_begin_close(dp_about_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   ui->anim_motion = motion;
+  ui->labels_from = (ui->view_phase == 1) ? dp_ui_labels_open_level(ui->view_ms) : 0.0;
   ui->open_ms = (ui->view_phase == 1) ? ui->view_ms : VIEW_OPEN_ALL_MS;
   ui->view_phase = 2;
   ui->view_ms = 0u;
@@ -740,7 +733,7 @@ void dp_about_ui_tick(dp_about_ui *ui, uint32_t dt_ms) {
   if (!ui || ui->view_phase == 0 || ui->view_phase == 3) return;
   ui->view_ms += dt_ms;
   int calm = (ui->anim_motion == DP_MOTION_CALM);
-  if (ui->view_phase == 1 && ui->view_ms >= (calm ? VIEW_CALM_IN_MS : VIEW_OPEN_ALL_MS)) {
+  if (ui->view_phase == 1 && ui->view_ms >= dp_ui_view_parts_in_ms(3, ui->anim_motion, 0)) {
     ui->view_phase = 0;
   } else if (ui->view_phase == 2 && ui->view_ms >= (calm ? VIEW_CALM_OUT_MS : VIEW_PART_OUT_MS)) {
     ui->view_phase = 3;
@@ -816,51 +809,40 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
         if (p > 1.0) p = 1.0;
         m_alpha = p;
       }
-      uint8_t a = (uint8_t)(m_alpha * 255.0 + 0.5);
-      if (a > 0u) {
-        for (int i = 0; i < need; i++) fb[i] = blend_px(fb[i], ui->underlay_pixels[i], a);
-      }
+      /* the labels behind the menu go over 0.3 s and come back once the menu does, as the site's .labels do */
+      double labels = ui->view_phase == 1 ? dp_ui_labels_open_level(ui->view_ms)
+        : dp_ui_labels_close_level(ui->view_ms, ui->anim_motion, ui->labels_from);
+      dp_ui_view_underlay_mix(fb, ui->underlay_pixels, ui->bare_pixels, (size_t)need, m_alpha, labels);
     }
-    if (ui->layer_pixels && ui->view_phase != 3) {
-      double t = 0.0;
-      int dy = 0;
-      if (ui->view_phase == 1) {
-        if (calm) {
-          t = (double)ui->view_ms / (double)VIEW_CALM_IN_MS;
-          if (t > 1.0) t = 1.0;
+    /* its parts come in one after another, as the site's viewIn() brings .about-nav, .about-text and .view-bar,
+       and leave together; the logo and the sound's button stay where they stand */
+    if (ui->base_cap < need) {
+      uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
+      if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
+    }
+    if (ui->layer_pixels && ui->base_pixels && ui->base_cap >= need && ui->view_phase != 3) {
+      memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
+      for (int part = 0; part < 3; part++) {
+        int dy = 0;
+        double alpha = 1.0;
+        dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, 0, part, L.w, L.h, &dy, &alpha);
+        if (alpha <= 0.004) continue;
+        memcpy(ui->layer_pixels, ui->base_pixels, (size_t)need * sizeof(uint32_t));
+        if (part == 0) {
+          about_draw_nav(ui, &L, pal, ui->layer_pixels);
+        } else if (part == 1) {
+          dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
+                             DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
+          about_draw_prose(ui, &L, pal, ui->layer_pixels);
+          dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
+                           DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
         } else {
-          double u = (ui->view_ms > VIEW_PART_WAIT_MS)
-            ? (double)(ui->view_ms - VIEW_PART_WAIT_MS) / (double)VIEW_PART_IN_MS : 0.0;
-          if (u > 1.0) u = 1.0;
-          t = about_bezier(0.2, 0.9, 0.25, 1.0, u);
-          dy = (int)floor((1.0 - t) * 18.0 + 0.5);
+          about_draw_back(ui, &L, pal, ui->layer_pixels);
         }
-      } else {
-        double dur = calm ? (double)VIEW_CALM_OUT_MS : (double)VIEW_PART_OUT_MS;
-        double u = (double)ui->view_ms / dur;
-        if (u > 1.0) u = 1.0;
-        t = 1.0 - (calm ? u : about_bezier(0.4, 0.0, 1.0, 1.0, u));
-        dy = calm ? 0 : (int)floor(u * 10.0 + 0.5);
-      }
-      uint8_t a = (uint8_t)(t * 255.0 + 0.5);
-      memcpy(ui->layer_pixels, fb, (size_t)need * sizeof(uint32_t));
-      about_draw_nav(ui, &L, pal, ui->layer_pixels);
-      dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
-                         DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
-      about_draw_prose(ui, &L, pal, ui->layer_pixels);
-      dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h, L.prose_x, L.band_y, L.prose_w, L.band_h,
-                       DP_TOK_FADE_PROSE_TOP_PX, DP_TOK_FADE_PROSE_BOT_PX);
-      about_draw_bars(ui, &L, pal, ui->layer_pixels, 1);
-      for (int y = 0; y < L.h; y++) {
-        int sy = y - dy;
-        if (sy < 0 || sy >= L.h) continue;
-        const uint32_t *src = ui->layer_pixels + (size_t)sy * (size_t)L.w;
-        uint32_t *dst = fb + (size_t)y * (size_t)L.w;
-        for (int x = 0; x < L.w; x++) {
-          if (src[x] != dst[x]) dst[x] = blend_px(dst[x], src[x], a);
-        }
+        dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, L.w, L.h, 0, L.h, dy, alpha);
       }
     }
+    about_draw_bars(ui, &L, pal, fb, 0);
   }
 
   if (out_frame) {

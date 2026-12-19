@@ -1,5 +1,6 @@
 // Player jump initiation, look-up/crouch handling, and underwater physics in C.
 #include "stage_init.h"
+#include "time.h"
 
 void m4aSongNumStop(u16 n);
 
@@ -23,7 +24,12 @@ s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
   u8 rot = p->unk14;
   s32 jumpForce = 0;
 
-  if (!(p->unk3A & gUnknown_030060E0[0])) return 0;
+  TIME(0x0804421C, 0x0804422E, !(p->unk3A & gUnknown_030060E0[0]) ? 0x08044263u : 0x08044231u, IW, IW, IW);
+  if (!(p->unk3A & gUnknown_030060E0[0])) {
+    TIME(0x08044262, 0x08044264, 0x080443F9u);
+    TIME(0x080443F8, 0x080443FC, BACK);
+    return 0;
+  }
 
   if (gStageFlags & 0x80) {
     rot += 64;
@@ -267,174 +273,303 @@ void PlayerCrouchOrRoll(struct StagePlayer *p) {
 
 /** PlayerLookUpDown, 0x0804489C: handles standing look-up, crouching, and vertical camera shift return. */
 void PlayerLookUpDown(struct StagePlayer *p) {
+  TIME(0x0804489C, 0x080448AE, (u8)(p->unk40 - 12) <= 1 ? 0x080448B1u : 0x080448DDu, IW);
   if ((u8)(p->unk40 - 12) <= 1) {
+    TIME(0x080448B0, 0x080448BA, p->playerId != 0 ? 0x0804499Du : 0x080448BDu, IW);
     if (p->playerId == 0) {
       p->unk15 = 120;
+      TIME(0x080448BC, 0x080448C6, 0x080448C9u, IW, IW);
       if (p->playerId == 0) {
+        TIME(0x080448C8, 0x080448D2, gStageCamera.unk22 > 0 ? 0x08044981u : 0x080448D5u, IW, IW);
         if (gStageCamera.unk22 > 0) {
           gStageCamera.unk22 -= 2;
-        } else if (gStageCamera.unk22 < 0) {
-          gStageCamera.unk22 += 2;
-        }
-      }
-    }
-    return;
-  }
-
-  switch (p->unk38 & 0xC0) {
-    case 0:
-      if (p->playerId == 0) {
-        p->unk15 = 120;
-        if (p->playerId == 0) {
-          if (gStageCamera.unk22 > 0) {
-            gStageCamera.unk22 -= 2;
-          } else if (gStageCamera.unk22 < 0) {
+          TIME(0x08044980, 0x08044984, 0x0804499Du, IW);
+        } else {
+          TIME(0x080448D4, 0x080448D4, 0x0804498Du);
+          TIME(0x0804498C, 0x0804498E, gStageCamera.unk22 < 0 ? 0x08044991u : 0x0804499Du);
+          if (gStageCamera.unk22 < 0) {
             gStageCamera.unk22 += 2;
+            TIME(0x08044990, 0x08044994, 0x0804499Du, IW);
           }
         }
       }
+    }
+    TIME(0x0804499C, 0x080449A0, BACK);
+    return;
+  }
+
+  TIME(0x080448DC, 0x080448E4, (p->unk38 & 0xC0) == 64 ? 0x08044949u : 0x080448E7u, IW);
+  if ((p->unk38 & 0xC0) == 0) {
+    TIME(0x080448E6, 0x080448EC, 0x080448F7u);
+  } else if ((p->unk38 & 0xC0) == 128) {
+    TIME(0x080448E6, 0x080448E8, 0x080448F1u);
+    TIME(0x080448F0, 0x080448F2, 0x08044997u);
+  } else if ((p->unk38 & 0xC0) != 64) {
+    TIME(0x080448E6, 0x080448E8, 0x080448F1u);
+    TIME(0x080448F0, 0x080448F4, 0x0804499Du);
+  }
+  switch (p->unk38 & 0xC0) {
+    case 0:
+      TIME(0x080448F6, 0x08044900, p->playerId != 0 ? 0x0804492Du : 0x08044903u, IW);
+      if (p->playerId == 0) {
+        p->unk15 = 120;
+        TIME(0x08044902, 0x0804490C, 0x0804490Fu, IW, IW);
+        if (p->playerId == 0) {
+          TIME(0x0804490E, 0x08044918, gStageCamera.unk22 > 0 ? 0x0804491Bu : 0x08044925u, IW, IW);
+          if (gStageCamera.unk22 > 0) {
+            gStageCamera.unk22 -= 2;
+            TIME(0x0804491A, 0x0804491C, 0x0804492Bu);
+            TIME(0x0804492A, 0x0804492A, 0x0804492Du, IW);
+          } else {
+            TIME(0x08044924, 0x08044926, gStageCamera.unk22 < 0 ? 0x08044929u : 0x0804492Du);
+            if (gStageCamera.unk22 < 0) {
+              gStageCamera.unk22 += 2;
+              TIME(0x08044928, 0x0804492A, 0x0804492Du, IW);
+            }
+          }
+        }
+      }
+      TIME(0x0804492C, 0x08044936, (s8)p->unk40 == 2 ? 0x08044939u : 0x0804493Fu, IW);
       if ((s8)p->unk40 == 2) {
         p->unk40 = 3;
-      } else if ((s8)p->unk40 == 10) {
-        p->unk40 = 11;
+        TIME(0x08044938, 0x0804493C, 0x0804499Du, IW);
+      } else {
+        TIME(0x0804493E, 0x08044940, (s8)p->unk40 == 10 ? 0x08044943u : 0x0804499Du);
+        if ((s8)p->unk40 == 10) {
+          p->unk40 = 11;
+          TIME(0x08044942, 0x08044946, 0x0804499Du, IW);
+        }
       }
       break;
     case 0x40:
+      TIME(0x08044948, 0x0804494E, p->speedGroundX == 0 ? 0x08044951u : 0x0804495Du, IW);
       if (p->speedGroundX == 0) {
         p->unk40 = 10;
+        TIME(0x08044950, 0x08044954, 0x0804495Bu, IW);
         PlayerLookUp(p);
-      } else if (p->playerId == 0) {
-        p->unk15 = 120;
+        TIME(0x0804495A, 0x0804495A, 0x0804499Du);
+      } else {
+        TIME(0x0804495C, 0x08044966, p->playerId != 0 ? 0x0804499Du : 0x08044969u, IW);
         if (p->playerId == 0) {
-          if (gStageCamera.unk22 > 0) {
-            gStageCamera.unk22 -= 2;
-          } else if (gStageCamera.unk22 < 0) {
-            gStageCamera.unk22 += 2;
+          p->unk15 = 120;
+          TIME(0x08044968, 0x08044972, 0x08044975u, IW, IW);
+          if (p->playerId == 0) {
+            TIME(0x08044974, 0x0804497E, gStageCamera.unk22 > 0 ? 0x08044981u : 0x0804498Du, IW, IW);
+            if (gStageCamera.unk22 > 0) {
+              gStageCamera.unk22 -= 2;
+              TIME(0x08044980, 0x08044984, 0x0804499Du, IW);
+            } else {
+              TIME(0x0804498C, 0x0804498E, gStageCamera.unk22 < 0 ? 0x08044991u : 0x0804499Du);
+              if (gStageCamera.unk22 < 0) {
+                gStageCamera.unk22 += 2;
+                TIME(0x08044990, 0x08044994, 0x0804499Du, IW);
+              }
+            }
           }
         }
       }
       break;
     case 0x80:
+      TIME(0x08044996, 0x08044996, 0x0804499Du);
       PlayerCrouchOrRoll(p);
       break;
   }
+  TIME(0x0804499C, 0x080449A0, BACK);
 }
 
 /** PlayerWaterUpdate, 0x08044A38: updates player underwater state, physics constants, drowning countdown, and bubbles. */
 void PlayerWaterUpdate(struct StagePlayer *p) {
   p->moveState &= ~0x1000;
 
+  TIME(0x08044A38, 0x08044A4E, gStageWater.currentWaterLevel >= 0 ? 0x08044A53u : 0x08044A51u, IW, IW, IW);
+  if (gStageWater.currentWaterLevel >= 0) {
+    TIME(0x08044A52, 0x08044A5E, (p->y >> 8) - 4 >= gStageWater.currentWaterLevel ? 0x08044A63u : 0x08044A61u, IW, IW);
+    if ((p->y >> 8) - 4 < gStageWater.currentWaterLevel) TIME(0x08044A60, 0x08044A60, 0x08044C45u);
+  } else {
+    TIME(0x08044A50, 0x08044A50, 0x08044C45u);
+  }
   if (gStageWater.currentWaterLevel >= 0 && (p->y >> 8) - 4 >= gStageWater.currentWaterLevel) {
+    TIME(0x08044A62, 0x08044A6E, (p->moveState & 0x40) ? 0x08044ACBu : 0x08044A71u);
     if (!(p->moveState & 0x40)) {
       p->moveState |= 0x40;
       p->moveState |= 0x1000;
       p->speedAirX >>= 1;
       p->speedAirY >>= 2;
-      if ((p->character != 2 || (s8)p->unk3D != 9) && (s8)p->unk5C <= 0) {
-        p->unk5C = 10;
-        CreateWaterSplash(p->x >> 8, gStageWater.currentWaterLevel);
-        m4aSongNumStart(190);
+      TIME(0x08044A70, 0x08044A96, p->character != 2 ? 0x08044AA7u : 0x08044A99u, IW, IW, IW, IW, IW, IW);
+      if (p->character == 2)
+        TIME(0x08044A98, 0x08044AA4, (s8)p->unk3D == 9 ? 0x08044ACBu : 0x08044AA7u, IW);
+      if (p->character != 2 || (s8)p->unk3D != 9) {
+        TIME(0x08044AA6, 0x08044AB2, (s8)p->unk5C > 0 ? 0x08044ACBu : 0x08044AB5u, IW);
+        if ((s8)p->unk5C <= 0) {
+          p->unk5C = 10;
+          TIME(0x08044AB4, 0x08044ABE, 0x08044AC5u, IW, IW, IW);
+          CreateWaterSplash(p->x >> 8, gStageWater.currentWaterLevel);
+          TIME(0x08044AC4, 0x08044AC4, 0x08044ACBu);
+          m4aSongNumStart(190);
+        }
       }
     }
 
+    TIME(0x08044ACA, 0x08044AD4, (p->moveState & 0x2000) ? 0x08044AEDu : 0x08044AD7u, IW);
     if (!(p->moveState & 0x2000)) {
       p->unk2C = 0x240;
       p->unk30 = 4;
       p->unk34 = 48;
+      TIME(0x08044AD6, 0x08044AE2, 0x08044AF9u, IW, IW);
     } else {
       p->unk2C = 0x3C0;
       p->unk30 = 18;
       p->unk34 = 96;
+      TIME(0x08044AEC, 0x08044AF6, 0x08044AF9u, IW, IW);
     }
 
     p->unk5B--;
+    TIME(0x08044AF8, 0x08044B0A, (s8)p->unk5B > 0 ? 0x08044BE1u : 0x08044B0Du, IW, IW, IW);
     if ((s8)p->unk5B <= 0) {
       u8 air = p->unk5A;
       p->unk5A = air - 1;
+      TIME(0x08044B0C, 0x08044B20, (u8)(air - 2) > 10 ? 0x08044BB3u : 0x08044B23u, IW, IW);
+      if ((u8)(air - 2) <= 10) {
+        static const u32 airTargets_[11] = {
+          0x08044BABu, 0x08044BB3u, 0x08044BA1u, 0x08044BB3u, 0x08044B97u, 0x08044BB3u,
+          0x08044B8Du, 0x08044BB3u, 0x08044B83u, 0x08044B5Du, 0x08044B79u
+        };
+        TIME(0x08044B22, 0x08044B2A, airTargets_[(u8)(air - 2)], ROM);
+      }
       switch ((s8)(air - 2)) {
         case 9:
+          TIME(0x08044B5C, 0x08044B68, p->playerId != 0 ? 0x08044BB3u : 0x08044B6Bu, IW);
           if (p->playerId == 0) {
             gUnknown_03005040[4] = 16;
+            TIME(0x08044B6A, 0x08044B70, 0x08044BB3u, IW);
           }
           break;
         case 10:
+          TIME(0x08044B78, 0x08044B7A, 0x08044B81u);
           CreateDrowningCountdown(p, 5);
+          TIME(0x08044B80, 0x08044B80, 0x08044BB3u);
           break;
         case 8:
+          TIME(0x08044B82, 0x08044B84, 0x08044B8Bu);
           CreateDrowningCountdown(p, 4);
+          TIME(0x08044B8A, 0x08044B8A, 0x08044BB3u);
           break;
         case 6:
+          TIME(0x08044B8C, 0x08044B8E, 0x08044B95u);
           CreateDrowningCountdown(p, 3);
+          TIME(0x08044B94, 0x08044B94, 0x08044BB3u);
           break;
         case 4:
+          TIME(0x08044B96, 0x08044B98, 0x08044B9Fu);
           CreateDrowningCountdown(p, 2);
+          TIME(0x08044B9E, 0x08044B9E, 0x08044BB3u);
           break;
         case 2:
+          TIME(0x08044BA0, 0x08044BA2, 0x08044BA9u);
           CreateDrowningCountdown(p, 1);
+          TIME(0x08044BA8, 0x08044BA8, 0x08044BB3u);
           break;
         case 0:
+          TIME(0x08044BAA, 0x08044BAC, 0x08044BB3u);
           CreateDrowningCountdown(p, 0);
           break;
       }
 
+      TIME(0x08044BB2, 0x08044BB8, (s8)p->unk5A >= 0 ? 0x08044BDDu : 0x08044BBBu, IW);
       if ((s8)p->unk5A < 0) {
         p->moveState |= 0x80;
         p->speedAirY = 0;
+        TIME(0x08044BBA, 0x08044BD0, 0x08044BD7u, IW, IW, IW, IW, IW);
         CreateAirBubble(p->x, p->y - 0xC00, 0, 1);
+        TIME(0x08044BD6, 0x08044BD6, 0x08044BDDu);
         PlayerDrown(p);
       }
       p->unk5B = 60;
+      TIME(0x08044BDC, 0x08044BDE, 0x08044BE1u, IW);
     }
 
-    if ((gUnknown_03005120 & 0xF) == 0) {
+    TIME(0x08044BE0, 0x08044BEA, (gUnknown_03005120 & 0xF) == 0 ? 0x08044BEFu : 0x08044BEDu, IW);
+    if ((gUnknown_03005120 & 0xF) != 0) {
+      TIME(0x08044BEC, 0x08044BEC, 0x08044CF1u);
+    } else {
+      u32 oldRng = gPseudoRandom;
       gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F;
+      TIME(0x08044BEE, 0x08044C04, (gPseudoRandom & 0x300) != 0 ? 0x08044CF1u : 0x08044C07u, IW, oldRng, IW);
       if ((gPseudoRandom & 0x300) == 0) {
         s32 bx = (p->moveState & 1) ? -0x400 : 0x400;
+        TIME(0x08044C06, 0x08044C12, (p->moveState & 1) ? 0x08044C15u : 0x08044C17u, IW);
+        if (p->moveState & 1) TIME(0x08044C14, 0x08044C14, 0x08044C17u);
+        TIME(0x08044C16, 0x08044C22, 0x08044C29u, IW, IW);
         CreateAirBubble(p->x + bx, p->y - 0x400, 0, 0);
+        TIME(0x08044C28, 0x08044C28, 0x08044CF1u);
       }
     }
   } else {
+    TIME(0x08044C44, 0x08044C50, (p->moveState & 0x40) ? 0x08044C53u : 0x08044CA7u, IW);
     if (p->moveState & 0x40) {
       p->moveState &= ~0x40;
       p->moveState |= 0x1000;
       p->speedAirY <<= 1;
-      if ((p->character != 2 || (s8)p->unk3D != 9) && (s8)p->unk5C <= 0) {
-        p->unk5C = 10;
-        CreateWaterSplash(p->x >> 8, gStageWater.currentWaterLevel);
-        m4aSongNumStart(190);
+      TIME(0x08044C52, 0x08044C72, p->character != 2 ? 0x08044C83u : 0x08044C75u, IW, IW, IW, IW);
+      if (p->character == 2)
+        TIME(0x08044C74, 0x08044C80, (s8)p->unk3D == 9 ? 0x08044CA7u : 0x08044C83u, IW);
+      if (p->character != 2 || (s8)p->unk3D != 9) {
+        TIME(0x08044C82, 0x08044C8E, (s8)p->unk5C > 0 ? 0x08044CA7u : 0x08044C91u, IW);
+        if ((s8)p->unk5C <= 0) {
+          p->unk5C = 10;
+          TIME(0x08044C90, 0x08044C9A, 0x08044CA1u, IW, IW, IW);
+          CreateWaterSplash(p->x >> 8, gStageWater.currentWaterLevel);
+          TIME(0x08044CA0, 0x08044CA0, 0x08044CA7u);
+          m4aSongNumStart(190);
+        }
       }
     }
 
+    TIME(0x08044CA6, 0x08044CB0, (p->moveState & 0x2000) ? 0x08044CC1u : 0x08044CB3u, IW);
     if (!(p->moveState & 0x2000)) {
       p->unk2C = 0x480;
       p->unk30 = 8;
       p->unk34 = 96;
+      TIME(0x08044CB2, 0x08044CBE, 0x08044CCDu, IW, IW);
     } else {
       p->unk2C = 0x780;
       p->unk30 = 36;
       p->unk34 = 192;
+      TIME(0x08044CC0, 0x08044CCA, 0x08044CCDu, IW, IW);
     }
 
     p->unk5B = 60;
     p->unk5A = 30;
+    TIME(0x08044CCC, 0x08044CE8, p->playerId != 0 ? 0x08044CF1u : 0x08044CEBu, IW, IW, IW, IW);
     if (p->playerId == 0) {
+      TIME(0x08044CEA, 0x08044CEE, 0x080978B1u);
       m4aSongNumStop(27);
     }
   }
 
+  TIME(0x08044CF0, 0x08044CFC, (p->itemEffect & 4) ? 0x08044CFFu : 0x08044D11u, IW);
   if (p->itemEffect & 4) {
     p->unk2C <<= 1;
     p->unk30 <<= 1;
     p->unk34 <<= 1;
-  } else if (p->itemEffect & 0x10) {
-    p->unk2C >>= 2;
-    p->unk30 >>= 2;
-    p->unk34 >>= 2;
+    TIME(0x08044CFE, 0x08044D0E, 0x08044D29u, IW, IW, IW, IW, IW);
+    TIME(0x08044D28, 0x08044D28, 0x08044D2Bu, IW);
+  } else {
+    TIME(0x08044D10, 0x08044D16, (p->itemEffect & 0x10) ? 0x08044D19u : 0x08044D2Bu);
+    if (p->itemEffect & 0x10) {
+      p->unk2C >>= 2;
+      p->unk30 >>= 2;
+      p->unk34 >>= 2;
+      TIME(0x08044D18, 0x08044D28, 0x08044D2Bu, IW, IW, IW, IW, IW, IW);
+    }
   }
 
+  TIME(0x08044D2A, 0x08044D32, (s8)p->unk5C == 0 ? 0x08044D39u : 0x08044D35u, IW, IW);
   if ((s8)p->unk5C != 0) {
     p->unk5C--;
+    TIME(0x08044D34, 0x08044D36, 0x08044D39u, IW);
   }
+  TIME(0x08044D38, 0x08044D3C, BACK);
 }
 
 
@@ -524,28 +659,50 @@ s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out) {
   s32 first, second;
   s32 result;
 
-  if (rot == NULL) rot = &rotLocal;
-  if (out == NULL) out = &outLocal;
+  TIME(0x0804273C, 0x08042750, rot == NULL ? 0x08042753u : 0x08042755u);
+  if (rot == NULL) {
+    rot = &rotLocal;
+    TIME(0x08042752, 0x08042752, 0x08042755u);
+  }
+  TIME(0x08042754, 0x08042756, out == NULL ? 0x08042759u : 0x0804275Bu);
+  if (out == NULL) {
+    out = &outLocal;
+    TIME(0x08042758, 0x08042758, 0x0804275Bu);
+  }
 
   pos = (p->y >> 8) - p->unkF;
   other = (p->x >> 8) - (2 + p->unkE);
   layer = p->unk27;
-  if (p->speedAirY < 0x300) layer |= 0x80;
+  TIME(0x0804275A, 0x08042780, p->speedAirY < 0x300 ? 0x08042783u : 0x08042787u, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) {
+    layer |= 0x80;
+    TIME(0x08042782, 0x08042784, 0x08042787u);
+  }
+  TIME(0x08042786, 0x0804279A, 0x0803FA41u);
   first = PlayerSensorCast(pos, other, layer, -8, &firstRot, CODE(GetTileHeightAndRotation));
   pos2 = (p->y >> 8) - p->unkF;
   other2 = (p->x >> 8) + (2 + p->unkE);
   layer = p->unk27;
-  if (p->speedAirY < 0x300) layer |= 0x80;
+  TIME(0x0804279E, 0x080427C4, p->speedAirY < 0x300 ? 0x080427C7u : 0x080427CBu, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) {
+    layer |= 0x80;
+    TIME(0x080427C6, 0x080427C8, 0x080427CBu);
+  }
+  TIME(0x080427CA, 0x080427DA, 0x0803FA41u);
   second = PlayerSensorCast(pos2, other2, layer, -8, &secondRot, CODE(GetTileHeightAndRotation));
+  TIME(0x080427DE, 0x080427E2, first < second ? 0x080427E5u : 0x080427F9u);
   if (first < second) {
     result = first;
     *rot = firstRot;
     *out = second;
+    TIME(0x080427E4, 0x080427EE, 0x08042801u, IW, (u32)rot, (u32)out);
   } else {
     result = second;
     *rot = secondRot;
     *out = first;
+    TIME(0x080427F8, 0x080427FE, 0x08042801u, IW, (u32)rot, (u32)out);
   }
+  TIME(0x08042800, 0x08042810, BACK);
   return result;
 }
 
@@ -683,18 +840,35 @@ s32 PlayerSensorPairUpTurned(struct StagePlayer *p, u8 *rot, s32 *out) {
   s32 outLocal;
   s32 turn;
 
-  if (rot == NULL) rot = &rotLocal;
-  if (out == NULL) out = &outLocal;
+  TIME(0x08046DB4, 0x08046DBC, rot == NULL ? 0x08046DBFu : 0x08046DC1u);
+  if (rot == NULL) {
+    rot = &rotLocal;
+    TIME(0x08046DBE, 0x08046DBE, 0x08046DC1u);
+  }
+  TIME(0x08046DC0, 0x08046DC2, out == NULL ? 0x08046DC5u : 0x08046DC7u);
+  if (out == NULL) {
+    out = &outLocal;
+    TIME(0x08046DC4, 0x08046DC4, 0x08046DC7u);
+  }
 
+  TIME(0x08046DC6, 0x08046DC8, 0x0804273Du);
   result = PlayerSensorPairUp(p, rot, out);
   turn = *rot;
+  TIME(0x08046DCC, 0x08046DD6, (turn & 1) ? 0x08046DD9u : 0x08046DDDu, IW);
   if (turn & 1) {
     *rot = 0;
-  } else if (gStageFlags & 0x80) {
-    s32 upside = -0x80;
-    upside -= turn;
-    *rot = upside;
+    TIME(0x08046DD8, 0x08046DDA, 0x08046DEBu);
+    TIME(0x08046DEE, 0x08046DEE, 0x08046DF1u, IW);
+  } else {
+    TIME(0x08046DDC, 0x08046DE6, (gStageFlags & 0x80) ? 0x08046DE9u : 0x08046DF1u, IW);
+    if (gStageFlags & 0x80) {
+      s32 upside = -0x80;
+      upside -= turn;
+      *rot = upside;
+      TIME(0x08046DE8, 0x08046DEE, 0x08046DF1u, IW);
+    }
   }
+  TIME(0x08046DF0, 0x08046DF8, BACK);
   return result;
 }
 

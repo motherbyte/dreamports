@@ -124,8 +124,21 @@ typedef struct dp_profile_ui {
   uint32_t *underlay_pixels;
   int underlay_w;
   int underlay_h;
+  /* the menu as it was drawn, with no labels behind it, so the labels fade on their own clock (.labels) */
+  uint32_t *bare_pixels;
+  /* how strongly the labels showed as the view began to go, for the menu to bring them back from */
+  double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  /* the screen before any of its parts is laid, so each part comes in by itself */
+  uint32_t *base_pixels;
+  int base_cap;
+  int replacing;           /* it took another view's place (Profile and a player's page): Back stays, no menu fades */
+  int title_top, title_bot; /* the title's rows among the words, to bring it in as a part of its own (.card-title) */
+  /* the way in giving way to a sign-in's waiting words, or back, comes in softly over 0.2 s (pf-soft) */
+  int soft_flow;           /* the sign-in state last drawn, -1 before the first frame */
+  uint32_t soft_ms;        /* since it changed, plus one; 0 at rest */
+  int soft_top, soft_bot;  /* the rows it stands in among the words */
   /* cached hit-boxes from latest layout */
   int stop_count;
   int stop_act[96];
@@ -171,6 +184,14 @@ void dp_profile_ui_begin_open(
 
 /** Starts the site-matching close transition. */
 void dp_profile_ui_begin_close(dp_profile_ui *ui, dp_motion_pref motion);
+
+/** Gives the view the menu it opened over with no labels behind it (`w x h`, as the menu given to it to open over),
+    so the labels fade on their own clock as the site's `.labels` do; without it they fade with the menu. */
+void dp_profile_ui_set_bare_underlay(dp_profile_ui *ui, const uint32_t *bare, int w, int h);
+
+/** Brings the view in as it takes another's place, as between Profile and a player's page: Back stays where it is,
+    and the title and the rest come in at once (the site's viewIn() replacing). */
+void dp_profile_ui_begin_replace(dp_profile_ui *ui, dp_motion_pref motion);
 
 /** Advances the open/close transition by `dt_ms` milliseconds. */
 void dp_profile_ui_tick(dp_profile_ui *ui, uint32_t dt_ms);

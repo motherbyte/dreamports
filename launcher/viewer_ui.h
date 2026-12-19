@@ -112,6 +112,9 @@ void dp_viewer_ui_begin_open(
   dp_motion_pref motion
 );
 
+/** Starts the open transition for this view taking another's place (dp_ui_view_anim_begin_replace()). */
+void dp_viewer_ui_begin_replace(dp_viewer_ui *ui, dp_motion_pref motion);
+
 /** Starts the site-matching close transition. */
 void dp_viewer_ui_begin_close(dp_viewer_ui *ui, dp_motion_pref motion);
 

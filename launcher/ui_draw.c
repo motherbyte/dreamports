@@ -1179,6 +1179,132 @@ static double ui_bezier(double x1, double y1, double x2, double y2, double x) {
   return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
 }
 
+static int ui_clamp_round(double v, int lo, int hi) {
+  if (v < (double)lo) v = (double)lo;
+  if (v > (double)hi) v = (double)hi;
+  return (int)floor(v + 0.5);
+}
+
+static void view_part_open(uint32_t ms, dp_motion_pref motion, int replacing, int part, int w, int h, int *out_dy,
+                           double *out_alpha) {
+  uint32_t at = ms + (replacing ? 32u : 0u);
+  if (motion == DP_MOTION_CALM) {
+    double t = (double)at / (double)DP_VIEW_CALM_IN_MS;
+    *out_dy = 0;
+    *out_alpha = t > 1.0 ? 1.0 : t;
+    return;
+  }
+  int d = ui_clamp_round((double)(w < h ? w : h) * 0.04, 12, 32);
+  uint32_t delay = (replacing ? 0u : DP_VIEW_PART_WAIT_MS) + (uint32_t)part * DP_VIEW_PART_WAIT_MS;
+  if (at <= delay) {
+    *out_dy = d;
+    *out_alpha = 0.0;
+    return;
+  }
+  double t = (double)(at - delay) / (double)DP_VIEW_PART_IN_MS;
+  if (t >= 1.0) {
+    *out_dy = 0;
+    *out_alpha = 1.0;
+    return;
+  }
+  double e = ui_bezier(0.2, 0.9, 0.25, 1.0, t);
+  *out_dy = (int)floor((double)d * (1.0 - e) + 0.5);
+  *out_alpha = e;
+}
+
+void dp_ui_view_part_pose(int phase, uint32_t ms, uint32_t open_ms, dp_motion_pref motion, int replacing, int part,
+                          int w, int h, int *out_dy, double *out_alpha) {
+  if (phase == 1) {
+    view_part_open(ms, motion, replacing, part, w, h, out_dy, out_alpha);
+    return;
+  }
+  if (phase != 2) {
+    *out_dy = 0;
+    *out_alpha = 1.0;
+    return;
+  }
+  int from_dy = 0;
+  double from_a = 1.0;
+  view_part_open(open_ms, motion, replacing, part, w, h, &from_dy, &from_a);
+  if (motion == DP_MOTION_CALM) {
+    double t = (double)ms / (double)DP_VIEW_CALM_OUT_MS;
+    if (t > 1.0) t = 1.0;
+    *out_dy = from_dy;
+    *out_alpha = from_a * (1.0 - t);
+    return;
+  }
+  int to = ui_clamp_round((double)(w < h ? w : h) * 0.02, 6, 16);
+  double t = (double)ms / (double)DP_VIEW_PART_OUT_MS;
+  if (t > 1.0) t = 1.0;
+  double e = ui_bezier(0.4, 0.0, 1.0, 1.0, t);
+  *out_dy = (int)floor((double)from_dy + ((double)to - (double)from_dy) * e + 0.5);
+  *out_alpha = from_a * (1.0 - e);
+}
+
+uint32_t dp_ui_view_parts_in_ms(int parts, dp_motion_pref motion, int replacing) {
+  if (motion == DP_MOTION_CALM) return DP_VIEW_CALM_IN_MS - (replacing ? 32u : 0u);
+  if (parts < 1) parts = 1;
+  uint32_t last = (replacing ? 0u : DP_VIEW_PART_WAIT_MS) + (uint32_t)(parts - 1) * DP_VIEW_PART_WAIT_MS;
+  return last + DP_VIEW_PART_IN_MS - (replacing ? 32u : 0u);
+}
+
+void dp_ui_view_part_over(uint32_t *fb, const uint32_t *layer, const uint32_t *base, int w, int h, int y0, int y1,
+                          int dy, double alpha) {
+  if (!fb || !layer || !base || w <= 0 || h <= 0 || alpha <= 0.0) return;
+  uint8_t a = (uint8_t)((alpha > 1.0 ? 1.0 : alpha) * 255.0 + 0.5);
+  if (a == 0u) return;
+  if (y0 < 0) y0 = 0;
+  if (y1 > h) y1 = h;
+  for (int y = 0; y < h; y++) {
+    int sy = y - dy;
+    if (sy < y0 || sy >= y1) continue;
+    const uint32_t *src = layer + (size_t)sy * (size_t)w;
+    const uint32_t *ref = base + (size_t)sy * (size_t)w;
+    uint32_t *dst = fb + (size_t)y * (size_t)w;
+    for (int x = 0; x < w; x++) {
+      if (src[x] != ref[x]) dst[x] = ui_blend_opaque(dst[x], src[x], a);
+    }
+  }
+}
+
+#define DP_LABELS_OUT_MS 300u
+#define DP_LABELS_IN_MS 600u
+#define DP_LABELS_BACK_MS 110u
+#define DP_LABELS_BACK_CALM_MS 60u
+
+double dp_ui_labels_open_level(uint32_t ms) {
+  double t = (double)ms / (double)DP_LABELS_OUT_MS;
+  return 1.0 - ui_bezier(0.25, 0.1, 0.25, 1.0, t > 1.0 ? 1.0 : t);
+}
+
+double dp_ui_labels_close_level(uint32_t ms, dp_motion_pref motion, double from) {
+  uint32_t back = motion == DP_MOTION_CALM ? DP_LABELS_BACK_CALM_MS : DP_LABELS_BACK_MS;
+  if (ms <= back) return from;
+  double t = (double)(ms - back) / (double)DP_LABELS_IN_MS;
+  return from + (1.0 - from) * ui_bezier(0.25, 0.1, 0.25, 1.0, t > 1.0 ? 1.0 : t);
+}
+
+uint32_t dp_ui_labels_close_ms(dp_motion_pref motion) {
+  return (motion == DP_MOTION_CALM ? DP_LABELS_BACK_CALM_MS : DP_LABELS_BACK_MS) + DP_LABELS_IN_MS;
+}
+
+void dp_ui_view_underlay_mix(uint32_t *fb, const uint32_t *full, const uint32_t *bare, size_t n, double menu,
+                             double labels) {
+  if (!fb || !full) return;
+  uint8_t m = (uint8_t)((menu < 0.0 ? 0.0 : menu > 1.0 ? 1.0 : menu) * 255.0 + 0.5);
+  if (!bare) {
+    if (m == 0u) return;
+    for (size_t i = 0; i < n; i++) fb[i] = ui_blend_opaque(fb[i], full[i], m);
+    return;
+  }
+  uint8_t l = (uint8_t)((labels < 0.0 ? 0.0 : labels > 1.0 ? 1.0 : labels) * 255.0 + 0.5);
+  for (size_t i = 0; i < n; i++) {
+    uint32_t px = m ? ui_blend_opaque(fb[i], bare[i], m) : fb[i];
+    if (l && full[i] != bare[i]) px = ui_blend_opaque(px, full[i], l);
+    fb[i] = px;
+  }
+}
+
 void dp_ui_view_anim_free(dp_ui_view_anim *a) {
   if (!a) return;
   free(a->underlay);
@@ -1205,6 +1331,7 @@ void dp_ui_view_anim_begin_open(
   a->ms = 0u;
   a->open_ms = 0u;
   a->motion = motion;
+  a->replacing = 0;
   free(a->underlay);
   a->underlay = NULL;
   a->underlay_w = 0;
@@ -1229,6 +1356,12 @@ void dp_ui_view_anim_begin_close(dp_ui_view_anim *a, dp_motion_pref motion) {
   a->motion = motion;
 }
 
+void dp_ui_view_anim_begin_replace(dp_ui_view_anim *a, dp_motion_pref motion) {
+  if (!a) return;
+  dp_ui_view_anim_begin_open(a, NULL, 0, 0, motion);
+  a->replacing = 1;
+}
+
 void dp_ui_view_anim_tick(dp_ui_view_anim *a, uint32_t dt_ms) {
   if (!a || (a->phase != 1 && a->phase != 2)) return;
   a->ms += dt_ms;
@@ -1236,6 +1369,7 @@ void dp_ui_view_anim_tick(dp_ui_view_anim *a, uint32_t dt_ms) {
     uint32_t done = (a->motion == DP_MOTION_CALM)
       ? DP_VIEW_CALM_IN_MS
       : (DP_VIEW_PART_WAIT_MS + DP_VIEW_PART_IN_MS);
+    if (a->replacing) done = (a->motion == DP_MOTION_CALM ? DP_VIEW_CALM_IN_MS : DP_VIEW_PART_IN_MS) - 32u;
     if (a->ms >= done) {
       a->phase = 0;
       a->ms = done;
@@ -1315,7 +1449,19 @@ void dp_ui_view_anim_end_frame(
   double t_bar = 0.0;
   int dy = 0;
 
-  if (a->phase == 1) {
+  if (a->phase == 1 && a->replacing) {
+    uint32_t at = a->ms + 32u;
+    t_bar = 1.0;
+    if (calm) {
+      t_body = (double)at / (double)DP_VIEW_CALM_IN_MS;
+      if (t_body > 1.0) t_body = 1.0;
+    } else {
+      double u = (double)at / (double)DP_VIEW_PART_IN_MS;
+      if (u > 1.0) u = 1.0;
+      t_body = ui_bezier(0.2, 0.9, 0.25, 1.0, u);
+      dy = (int)floor((1.0 - t_body) * 18.0 + 0.5);
+    }
+  } else if (a->phase == 1) {
     if (calm) {
       t_body = (double)a->ms / (double)DP_VIEW_CALM_IN_MS;
       if (t_body > 1.0) t_body = 1.0;

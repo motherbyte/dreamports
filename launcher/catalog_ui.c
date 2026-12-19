@@ -4336,9 +4336,34 @@ void dp_catalog_ui_clips_off(dp_catalog_ui *ui) {
   ui->clip_want_game = -1;
 }
 
+static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, int W, int H, int parts, int hide_game);
+
+int dp_catalog_ui_render_bare(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *dst, int w, int h) {
+  if (!ui || !dst || !ui->managed_allocs || ui->page_phase != 0) return 0;
+  int W = 0, H = 0;
+  canvas_dims(ui, NULL, &W, &H);
+  if (W != w || H != h) return 0;
+  ui->labels_hidden = 1;
+  render_scene(ui, cat, dst, W, H, PAGE_ALL, -1);
+  ui->labels_hidden = 0;
+  return 1;
+}
+
+void dp_catalog_ui_labels_back(dp_catalog_ui *ui, dp_motion_pref motion, double from, uint32_t ms) {
+  if (!ui) return;
+  ui->labels_back_motion = motion;
+  ui->labels_back_from = from;
+  ui->labels_back_ms = ms;
+  ui->labels_back_on = ms < dp_ui_labels_close_ms(motion);
+}
+
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms) {
   if (!ui) return;
   ui->anim_ms += (uint64_t)dt_ms;
+  if (ui->labels_back_on) {
+    ui->labels_back_ms += dt_ms;
+    if (ui->labels_back_ms >= dp_ui_labels_close_ms(ui->labels_back_motion)) ui->labels_back_on = 0;
+  }
   if (ui->ins_copied_ms > 0u) {
     ui->ins_copied_ms = (dt_ms >= ui->ins_copied_ms) ? 0u : (ui->ins_copied_ms - dt_ms);
   }
@@ -4646,8 +4671,14 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     ui->labels_bg = dp_labels_bg_create();
   }
   if (ui->managed_allocs) {
-    dp_labels_bg_draw(ui->labels_bg, fb, W, H, lay.card_w, lay.row_y, pal, ui->theme_mode,
-                      ui->motion, ui->anim_ms, 1, &ui->bg_cache);
+    int level = 256;
+    if (ui->labels_hidden) {
+      level = 0;
+    } else if (ui->labels_back_on) {
+      level = (int)(dp_ui_labels_close_level(ui->labels_back_ms, ui->labels_back_motion, ui->labels_back_from) * 256.0 + 0.5);
+    }
+    dp_labels_bg_draw_level(ui->labels_bg, fb, W, H, lay.card_w, lay.row_y, pal, ui->theme_mode,
+                            ui->motion, ui->anim_ms, level, &ui->bg_cache);
   } else {
     dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, NULL);
   }

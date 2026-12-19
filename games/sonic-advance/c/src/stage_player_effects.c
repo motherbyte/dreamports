@@ -227,27 +227,54 @@ void Task_DrowningCountdown(void) {
   tf->x = c->x >> 8;
   tf->y = c->y >> 8;
   scale = (c->timer + 1) << 3;
-  if (scale > 256) scale = 256;
+  TIME(0x0804BE48, 0x0804BE78, scale <= 256 ? 0x0804BE7Du : 0x0804BE7Bu, IW, IW, IW, IW, IW, IW, IW);
+  if (scale > 256) {
+    scale = 256;
+    TIME(0x0804BE7A, 0x0804BE7A, 0x0804BE7Du);
+  }
   tf->scaleX = scale;
   tf->scaleY = scale;
-  if (c->flags & 1) tf->scaleX = -tf->scaleX;
-  if (c->flags & 2) tf->scaleY = -tf->scaleY;
+  TIME(0x0804BE7C, 0x0804BE88, (c->flags & 1) ? 0x0804BE8Bu : 0x0804BE8Fu, IW, IW, IW);
+  if (c->flags & 1) {
+    tf->scaleX = -tf->scaleX;
+    TIME(0x0804BE8A, 0x0804BE8C, 0x0804BE8Fu, IW);
+  }
+  TIME(0x0804BE8E, 0x0804BE96, (c->flags & 2) ? 0x0804BE99u : 0x0804BE9Fu, IW);
+  if (c->flags & 2) {
+    tf->scaleY = -tf->scaleY;
+    TIME(0x0804BE98, 0x0804BE9C, 0x0804BE9Fu, IW, IW);
+  }
 
+  TIME(0x0804BE9E, 0x0804BEAA, (u16)(tf->x + 32) > 304 ? 0x0804BEC3u : 0x0804BEADu, IW);
+#ifndef MATCHING
+  if ((u16)(tf->x + 32) <= 304) {
+    TIME(0x0804BEAC, 0x0804BEB6, (u16)(tf->y + 32) > 224 ? 0x0804BEC3u : 0x0804BEB9u, IW);
+    if ((u16)(tf->y + 32) <= 224) {
+      TIME(0x0804BEB8, 0x0804BEC0, c->timer > 128 ? 0x0804BEC3u : 0x0804BED1u, IW, IW);
+    }
+  }
+#endif
   if ((u16)(tf->x + 32) > 304 || (u16)(tf->y + 32) > 224 || c->timer > 128) {
     TaskDestroy(gCurTask);
     return;
   }
 
+  TIME(0x0804BED0, 0x0804BED2, c->timer <= 64 ? 0x0804BED5u : 0x0804BEF9u);
   if (c->timer <= 64) {
     c->y += (-(gSineTable[(c->timer * 4) + 256] >> 6) * c->unkA) >> 8;
+    TIME(0x0804BED4, 0x0804BEF6, 0x0804BEF9u, IW, ROM, IW, IW, IW);
   }
   c->timer++;
 
   s->frameFlags = SPRITE_PRIORITY(2);
   s->frameFlags |= gOamMatrixIndex++ | 0x20;
+  TIME(0x0804BEF8, 0x0804BF1A, 0x080034CDu, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x0804BF1E, 0x0804BF22, 0x080037D1u);
   TransformSprite(s, tf);
+  TIME(0x0804BF26, 0x0804BF28, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0804BF2C, 0x0804BF30, BACK);
 }
 
 #define ANIM_DROWNING_COUNTDOWN 0x30D

@@ -664,7 +664,15 @@ static int arm_time(uint32_t pc, uint32_t op, uint32_t next, int next_thumb, uin
   uint32_t pc_register = pc + 8;
   if (!condition_holds(cpsr, (int)(op >> 28))) return time;
   if ((op & 0x0FFFFFF0) == 0x012FFF10) return time + jump_time(next, next_thumb);                         // bx
-  if ((op & 0x0FC000F0) == 0x00000090) return time + multiply_time(pc_register, value) + first_over_sequential + (int)((op >> 21) & 1);
+  if ((op & 0x0F0000F0) == 0x00000090 && !(op & 0x00400000)) {
+    int extra = (int)((op >> 23) & 1) + (int)((op >> 21) & 1);
+    int c = (op & 0x00C00000) == 0x00800000
+      ? (!(value & 0xFFFFFF00u) ? 1 : !(value & 0xFFFF0000u) ? 2 : !(value & 0xFF000000u) ? 3 : 4)
+      : ((value & 0xFFFFFF00u) == 0xFFFFFF00u || !(value & 0xFFFFFF00u) ? 1
+         : (value & 0xFFFF0000u) == 0xFFFF0000u || !(value & 0xFFFF0000u) ? 2
+         : (value & 0xFF000000u) == 0xFF000000u || !(value & 0xFF000000u) ? 3 : 4);
+    return time + stall(pc_register, c + extra) + first_over_sequential;
+  }
   if (((op & 0x0E000090) == 0x00000090 && (op & 0x60)) || (op & 0x0C000000) == 0x04000000) {
     for (int i = 0; i < count; i++) time += access_time(pc_register, access[i].address, (int)access[i].bytes, (int)access[i].writes) + first_over_sequential;
     if ((op & 0x00100000) && ((op >> 12) & 15) == 15) time += jump_time(next, next_thumb);                 // a load of pc
@@ -1291,17 +1299,23 @@ static uint32_t code32(uint32_t at) { return (uint32_t)code16(at) | (uint32_t)co
 
 void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t *at, int count) {
   if (!running) return;
+  if ((code32(to) & 0x0FFFFFF0) == 0x012FFF10 && (code32(to) & 15) == 14) {
+    if (next == GBA_CLOCK_BACK) next = depth ? calls[--depth % CALLS] : 0x08000001u;
+    else if (depth && (calls[(depth - 1) % CALLS] & ~1u) == (next & ~1u)) depth--;
+  }
   int k = 0;
   for (uint32_t pc = from; pc <= to; pc += 4) {
     uint32_t op = code32(pc);
     gba_access a[1] = { { 0, 0, 0, 0 } };
     int n = 0;
-    if ((op & 0x0C000000) == 0x04000000) {
+    uint32_t value = 0;
+    int taken = condition_holds(0, (int)(op >> 28));
+    if (taken && (op & 0x0C000000) == 0x04000000) {
       int writes = !(op & 0x00100000), bytes = op & 0x00400000 ? 1 : 4;
       uint32_t address = ((op >> 16) & 15) == 15 ? pc + 8 + ((op & 0x00800000) ? 1 : -1) * (op & 0xFFF) : (k < count ? at[k++] : 0);
       a[0] = (gba_access){ address, (uint32_t)bytes, (uint32_t)writes, 0 };
       n = 1;
-    } else if ((op & 0x0E000090) == 0x00000090 && (op & 0x60)) {
+    } else if (taken && (op & 0x0E000090) == 0x00000090 && (op & 0x60)) {
       // a halfword's or a signed byte's load or store: strh, ldrh, ldrsb, ldrsh, its offset immediate or a register's
       int writes = !(op & 0x00100000), bytes = (op & 0x60) == 0x40 ? 1 : 2;
       uint32_t offset = (op >> 4 & 0xF0) | (op & 0xF);
@@ -1309,21 +1323,36 @@ void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t
                                                                          : (k < count ? at[k++] : 0);
       a[0] = (gba_access){ address, (uint32_t)bytes, (uint32_t)writes, 0 };
       n = 1;
+    } else if (taken && (op & 0x0E000000) == 0x08000000) {
+      int writes = !(op & 0x00100000);
+      a[0] = (gba_access){ k < count ? at[k++] : 0, 0x100u | (uint32_t)__builtin_popcount(op & 0xFFFF), (uint32_t)writes, 0 };
+      n = 1;
+    } else if (taken && (op & 0x0F0000F0) == 0x00000090 && !(op & 0x00400000)) {
+      value = k < count ? at[k++] : 0;
     }
-    // a branch whose condition fails goes on to the next instruction, and takes the time of any that doesn't run
+    // a branch goes where its next says: forced taken when next isn't the instruction after, skipped otherwise
     uint32_t after = pc == to ? next : pc + 4;
-    if ((op & 0x0E000000) == 0x0A000000 && (op >> 28) != 14 && after == pc + 4) op = 0xE1A00000;
+    if ((op & 0x0E000000) == 0x0A000000 && (op >> 28) != 14)
+      op = after == pc + 4 ? 0xE1A00000u : (op & 0x0FFFFFFFu) | 0xE0000000u;
     // a store to the registers takes what the game wrote there as it runs, WAITCNT's within the instruction, as in
     // Thumb code
     int registers = n && a[0].writes && (a[0].address >> 24) == 4;
+    uint32_t reach = a[0].bytes & 0x100 ? 4 * (a[0].bytes & 0xFF) : a[0].bytes;
     if (registers) {
-      int waitcnt = take_written(a[0].address, a[0].bytes, 1);
+      int waitcnt = take_written(a[0].address, reach, 1);
       if (waitcnt >= 0) a[0].value = (uint32_t)waitcnt;
     }
-    gba_clock_arm(pc, op, after, 0, 0, a, n);
-    if (registers) take_written(a[0].address, a[0].bytes, 0);
+    gba_clock_arm(pc, op, after, 0, value, a, n);
+    if (registers) take_written(a[0].address, reach, 0);
     if (frame_ended) frames_owed++;
   }
+  pay_frames();
+}
+
+void gba_clock_arm_skip(uint32_t pc) {
+  if (!running) return;
+  gba_clock_arm(pc, 0xE1A00000u, pc + 4, 0, 0, NULL, 0);
+  if (frame_ended) frames_owed++;
   pay_frames();
 }
 

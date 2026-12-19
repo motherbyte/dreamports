@@ -58,6 +58,25 @@ void dp_labels_bg_draw(
   dp_ui_bg_cache *bg_cache
 );
 
+/**
+ * As dp_labels_bg_draw(), with the rows at `level` of 256: the site's `.labels` fading as a full-screen view comes
+ * and goes. 256 draws them as dp_labels_bg_draw() does, 0 not at all.
+ */
+void dp_labels_bg_draw_level(
+  dp_labels_bg *bg,
+  uint32_t *fb,
+  int w,
+  int h,
+  int card_w,
+  int row_y,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_motion_pref motion,
+  uint64_t anim_ms,
+  int level,
+  dp_ui_bg_cache *bg_cache
+);
+
 #ifdef __cplusplus
 }
 #endif

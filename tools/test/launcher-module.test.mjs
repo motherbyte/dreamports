@@ -1926,6 +1926,29 @@ test('portable profile export and import exclude copy paths, back up differing s
     assert.equal(rCat.status, 0, rCat.stderr);
     assert.ok(statSync(catDump).size >= 8 + 640 * 400 * 4);
     assert.ok(statSync(setCatDump).size >= 8 + 640 * 400 * 4);
+
+    // 7. Profile measures its page before it has colours: a player's status line and the signed-in note draw
+    // without reading one then (#2596). The made-up sign-in points at a local port nothing listens on.
+    const playerDump = join(work, 'player.bin');
+    const rPlayer = spawnSync(launcher, [
+      '--headless', '--player', 'nobody', '--profile', join(work, 'player-profile'),
+      '--dump-profile', playerDump, '--ui-keys', '..B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rPlayer.status, 0, rPlayer.stderr);
+    assert.ok(statSync(playerDump).size >= 8 + 640 * 400 * 4);
+
+    const signedProf = join(work, 'signed-profile');
+    mkdirSync(signedProf, { recursive: true });
+    writeFileSync(join(signedProf, 'settings.tsv'), 'server_url\thttp://127.0.0.1:9\n');
+    writeFileSync(join(signedProf, 'auth.tsv'),
+      'dp-auth-v1\nserver_url\thttp://127.0.0.1:9\nplayer_name\ttester\ntoken\tdpa_MADE_UP_FOR_A_LOCAL_TEST_0000\n');
+    const noteDump = join(work, 'signed-note.bin');
+    const rNote = spawnSync(launcher, [
+      '--headless', '--show-profile', '--profile', signedProf, '--drop', join(work, 'missing.dpprofile'),
+      '--dump-profile', noteDump, '--ui-keys', '..B',
+    ], { encoding: 'utf8', env: envDummy });
+    assert.equal(rNote.status, 0, rNote.stderr);
+    assert.ok(statSync(noteDump).size >= 8 + 640 * 400 * 4);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

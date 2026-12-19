@@ -151,14 +151,19 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
  *  stepping horizontally by the slot's tile width and vertically by its height. */
 void UiDrawTextFade(const char *text, struct GameOverB *box) {
   struct Strc0 *slot;
-  struct OamData base;
+  u16 base[4];
   struct OamData *oam;
   s32 stepX;
   s32 stepY;
   s32 col;
   s32 row;
+#ifndef MATCHING
+  u32 textAt = (u32)text;
+  u32 boxAt = IW;
+#endif
 
-  slot = &((struct Task_3006240 *)TASK_DATA(gTask_03006240))->unk0[box->unk10];
+  slot = &*(struct Strc0 *)((u8 *)TASK_DATA(gTask_03006240) + 0);
+  slot = &slot[box->unk10];
 #ifndef MATCHING
   // (which of the UI's pictures these entries of the list are of, for the widescreen view: wide.h)
   gWideSprites.ui_now = (uint8_t)(box->unk10 + 1);
@@ -166,41 +171,67 @@ void UiDrawTextFade(const char *text, struct GameOverB *box) {
   stepX = slot->unkA * 8;
   stepY = slot->unkB * 8;
 
-  base.attr0 = (slot->unk9 << 14) + (u8)box->unkC;
-  base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
-  base.attr2 = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
+  base[0] = (slot->unk9 << 14) + (box->unkC & 0xFF);
+  base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+  base[2] = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
 
+  TIME(0x08053098, 0x080530FA, box->unk16 != 0 ? 0x080530FDu : 0x08053159u, IW, IW, boxAt, IW, IW, IW, boxAt, IW, IW,
+       boxAt, IW, boxAt, IW, IW, boxAt);
   if (box->unk16 != 0) {
+    TIME(0x080530FC, 0x08053100, 0x08053133u);
     for (col = 0; col < box->unkE; col++) {
+      TIME(0x08053132, 0x08053144, 0x080047FDu, boxAt, boxAt);
       oam = OamMalloc(box->unk8 >> 3);
-      if (iwram_end == oam) break;
+      TIME(0x08053146, 0x0805314E, iwram_end == oam ? 0x08053151u : 0x08053111u, IW);
+      if (iwram_end == oam) {
+        TIME(0x08053150, 0x08053150, 0x080531D5u);
+        break;
+      }
 #ifndef MATCHING
       WideSpriteAt(box->qUnkA + stepX * col, box->unkC);
 #endif
 
-      oam->attr0 = base.attr0;
-      oam->attr1 = base.attr1;
-      base.attr1 += stepX;
-      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+      oam->attr0 = base[0];
+      oam->attr1 = base[1];
+      base[1] += stepX;
+      oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
+      TIME(0x08053110, 0x08053130, 0x08053133u, IW, IW, IW, IW, IW, IW, textAt, IW, (u32)slot->unk4, IW, IW);
+    }
+    if (col >= box->unkE) {
+      TIME(0x08053132, 0x08053138, 0x080531D5u, boxAt);
     }
   } else {
+    TIME(0x08053158, 0x0805315E, box->unk14 <= 0 ? 0x080531D5u : 0x08053161u, boxAt);
+    if (box->unk14 > 0) TIME(0x08053160, 0x08053162, 0x08053165u);
     for (row = 0; row < box->unk14; row++) {
-      base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      TIME(0x08053164, 0x08053180, 0x080531A5u, IW, boxAt, IW, boxAt);
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
+        TIME(0x080531A4, 0x080531B8, 0x080047FDu, boxAt, boxAt);
         oam = OamMalloc(box->unk8 >> 3);
+        TIME(0x080531BA, 0x080531C4, iwram_end == oam ? 0x080531C7u : 0x08053183u, IW);
         if (iwram_end == oam) break;
 #ifndef MATCHING
         WideSpriteAt(box->qUnkA + stepX * (col - (((-box->qUnkA) & 0x1FF) >> 7)), box->unkC + stepY * row);
 #endif
 
-        oam->attr0 = base.attr0;
-        oam->attr1 = base.attr1;
-        base.attr1 += stepX;
-        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base.attr2;
+        oam->attr0 = base[0];
+        oam->attr1 = base[1];
+        base[1] += stepX;
+        oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
+        TIME(0x08053182, 0x080531A2, 0x080531A5u, IW, IW, IW, IW, IW, IW, textAt, IW, (u32)slot->unk4, IW, IW);
       }
-      base.attr0 += stepY;
+      if (col >= box->unkE) {
+        TIME(0x080531A4, 0x080531AA, 0x080531C7u, boxAt);
+      }
+      {
+        s32 attr0 = base[0];
+        base[0] = stepY + attr0;
+      }
+      TIME(0x080531C6, 0x080531D2, row + 1 < box->unk14 ? 0x08053165u : 0x080531D5u, IW, IW, boxAt);
     }
   }
+  TIME(0x080531D4, 0x080531E2, BACK);
 #ifndef MATCHING
   gWideSprites.ui_now = 0;
 #endif

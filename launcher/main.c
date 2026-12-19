@@ -162,6 +162,7 @@ typedef struct launcher_opts {
   dp_system_theme sys_theme;
   int sys_theme_set;
   int headless;
+  int view_motion; /* --view-motion: full-screen views move in a scripted or headless run too */
   dp_gpu_mode gpu_mode;
   dp_touch_mode touch_mode;
   int touch_opacity;
@@ -190,7 +191,46 @@ static dp_logo_colour s_logo_colour = DP_LOGO_COLOUR_DEEP;
 static dp_profile *s_ui_profile;
 static int s_ui_use_profile;
 static const launcher_opts *s_ui_opts;
+
+/* Whether a full-screen view moves as it opens, closes and hands over. A scripted or headless run checks where things
+   end up, so they don't, unless --view-motion asks for it, to look at the motion frame by frame. */
+static int views_move(const launcher_opts *opts, int scripted) {
+  if (opts && opts->view_motion) return 1;
+  return !scripted && !(opts && opts->headless);
+}
 static const dp_frame *s_next_underlay;
+/* the next view takes the place of the one that just went, as Setup, Controls and Assets do: no menu fades under it,
+   and its body comes in at once */
+static int s_next_replace;
+/* the menu with no labels behind it, for About, Profile or Settings opening over it to fade the labels on their own
+   clock (.labels), and how far the labels had come back as that view went, for the menu to finish bringing them */
+static uint32_t *s_bare_pixels;
+static size_t s_bare_cap;
+static const uint32_t *s_next_bare;
+static int s_labels_back;
+static double s_labels_back_from;
+static uint32_t s_labels_back_ms;
+static dp_motion_pref s_labels_back_motion;
+
+static void take_bare_menu(dp_catalog_ui *ui, const dp_catalog *cat, const dp_frame *frame) {
+  s_next_bare = NULL;
+  if (!ui || !frame || frame->width <= 0 || frame->height <= 0) return;
+  size_t n = (size_t)frame->width * (size_t)frame->height;
+  if (s_bare_cap < n) {
+    uint32_t *p = (uint32_t *)realloc(s_bare_pixels, n * sizeof(uint32_t));
+    if (!p) return;
+    s_bare_pixels = p;
+    s_bare_cap = n;
+  }
+  if (dp_catalog_ui_render_bare(ui, cat, s_bare_pixels, frame->width, frame->height)) s_next_bare = s_bare_pixels;
+}
+
+static void labels_going_back(double from, uint32_t ms, dp_motion_pref motion) {
+  s_labels_back = 1;
+  s_labels_back_from = from;
+  s_labels_back_ms = ms;
+  s_labels_back_motion = motion;
+}
 static dp_catalog_ui *s_next_labels_ui;
 static dp_catalog_ui *s_trace_cat_ui;
 static const dp_catalog *s_trace_cat;
@@ -658,7 +698,7 @@ static void usage(const char *prog) {
     "          [--source <url-or-folder>]... [--releases-url <url>] [--dump-downloads <path>]\n"
     "          [--allow-unsigned] [--trust-pubkey <64-hex>]\n"
     "          [--save-report <reason> <path>] [--send-report <reason>]\n"
-    "          [--drop <path>] [--ui-keys <seq>] [--ui-script <path>] [--trace-ui <path>]\n"
+    "          [--drop <path>] [--ui-keys <seq>] [--ui-script <path>] [--trace-ui <path>] [--view-motion]\n"
     "          [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
     "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-pause <path>]\n"
@@ -784,9 +824,14 @@ static int run_setup_screen(
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
 
-  int animate_view = (underlay && underlay->pixels && !ui_keys_script && (!s_ui_opts || !s_ui_opts->headless)) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(s_ui_opts, ui_keys_script != NULL)) ? 1 : 0;
   if (animate_view) {
     dp_setup_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+  int replace = s_next_replace;
+  s_next_replace = 0;
+  if (!animate_view && replace && views_move(s_ui_opts, ui_keys_script != NULL)) {
+    dp_setup_ui_begin_replace(ui, current_ui_motion());
   }
 
   char missing_note[256];
@@ -1053,9 +1098,14 @@ static int run_controls_screen(
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
 
-  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts->ui_keys_script != NULL)) ? 1 : 0;
   if (animate_view) {
     dp_controls_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+  int replace = s_next_replace;
+  s_next_replace = 0;
+  if (!animate_view && replace && views_move(opts, opts->ui_keys_script != NULL)) {
+    dp_controls_ui_begin_replace(ui, current_ui_motion());
   }
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
@@ -1230,7 +1280,7 @@ static int run_achievements_screen(
       labels_ui->card_rect_w, labels_ui->card_rect_y + labels_ui->card_rect_h / 2
     );
   }
-  int animate_view = (underlay && underlay->pixels && !opts_script_active(opts) && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts_script_active(opts))) ? 1 : 0;
   if (animate_view) {
     dp_achievements_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
   }
@@ -1405,9 +1455,14 @@ static int run_viewer_screen(
   if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
   if (verr[0]) dp_viewer_ui_set_note(ui, verr, 1);
 
-  int animate_view = (underlay && underlay->pixels && (!opts || (!opts->ui_keys_script && !opts->headless))) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts && opts->ui_keys_script)) ? 1 : 0;
   if (animate_view) {
     dp_viewer_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
+  }
+  int replace = s_next_replace;
+  s_next_replace = 0;
+  if (!animate_view && replace && views_move(opts, opts && opts->ui_keys_script)) {
+    dp_viewer_ui_begin_replace(ui, current_ui_motion());
   }
 
   size_t script_len = opts && opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
@@ -1656,7 +1711,7 @@ static int run_report_screen(
   dp_report_ui_init(ui, in_session);
   if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
 
-  int animate_view = (underlay && underlay->pixels && !opts->ui_keys_script && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts->ui_keys_script != NULL)) ? 1 : 0;
   if (animate_view) {
     dp_report_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
   }
@@ -2158,9 +2213,10 @@ static int run_settings_screen(
 
   settings_look_state look;
   settings_look_sync(&look, profile, use_profile);
-  int animate_view = (underlay && underlay->pixels && !opts_script_active(opts) && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts_script_active(opts))) ? 1 : 0;
   if (animate_view) {
     dp_settings_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, look.motion);
+    if (s_next_bare) dp_settings_ui_set_bare_underlay(ui, s_next_bare, underlay->width, underlay->height);
   }
 
   if (use_profile && opts->drop_count > 0) {
@@ -2679,6 +2735,7 @@ static int run_settings_screen(
     if (act != DP_SETTINGS_ACT_BACK) emit_ui_trace(host, theme, "settings", NULL, ui, NULL);
 
     if ((!animate_view && act == DP_SETTINGS_ACT_BACK) || dp_settings_ui_close_done(ui)) {
+      if (animate_view && ui->bare_pixels) labels_going_back(ui->labels_from, ui->view_ms, ui->anim_motion);
       result = 0;
       break;
     }
@@ -2874,6 +2931,7 @@ static int run_pause_sheet(
   dp_catalog_game *sync_game,
   size_t *io_script_pos,
   FILE *dump_pause_file,
+  int hosted,
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
@@ -3010,6 +3068,16 @@ static int run_pause_sheet(
     }
     if (act == DP_PAUSE_ACT_QUIT) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      /* a game the menu opened goes back through its own night; one started by itself is covered by the page's
+         colour first, as the kit's quit() does for a page opened by its address */
+      if (animate && !hosted) {
+        dp_pause_ui_begin_quit(ui, pause_motion);
+      } else {
+        result = 1;
+        break;
+      }
+    }
+    if (ui->cover_anim && dp_pause_ui_quit_done(ui)) {
       result = 1;
       break;
     }
@@ -3406,6 +3474,7 @@ static int run_game_module(
       }
       if ((setup_res == 2 || setup_res == 3) && !setup_closed) {
         int sub_res = 0;
+        s_next_replace = 1;
         if (setup_res == 2) {
           sub_res = run_controls_screen(
             host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
@@ -3431,6 +3500,7 @@ static int run_game_module(
           setup_res = -1;
           break;
         }
+        s_next_replace = 1;
         continue;
       }
       break;
@@ -3655,7 +3725,7 @@ static int run_game_module(
       int pause_closed = 0;
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, opts, profile, auth, use_profile,
-        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, &pause_closed
+        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, catalog_mode, &pause_closed
       );
       if (pause_closed && out_window_closed) *out_window_closed = 1;
       if (pres < 0) {
@@ -4045,6 +4115,7 @@ static int run_catalog_game_setup(
     if ((setup_res == 2 || setup_res == 3) && (!out_window_closed || !*out_window_closed)) {
       int closed = 0;
       int sub_res = 0;
+      s_next_replace = 1;
       if (setup_res == 2) {
         sub_res = run_controls_screen(
           host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
@@ -4070,6 +4141,7 @@ static int run_catalog_game_setup(
         setup_res = -1;
         break;
       }
+      s_next_replace = 1;
       continue;
     }
     break;
@@ -4602,7 +4674,7 @@ static int run_downloads_screen(
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
 
-  int animate_view = (underlay && underlay->pixels && !opts_script_active(opts) && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts_script_active(opts))) ? 1 : 0;
   if (animate_view) {
     dp_downloads_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, current_ui_motion());
   }
@@ -4968,9 +5040,10 @@ static int run_about_screen(
 
   settings_look_state look;
   settings_look_sync(&look, profile, use_profile);
-  int animate_view = (underlay && underlay->pixels && !opts_script_active(opts) && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts_script_active(opts))) ? 1 : 0;
   if (animate_view) {
     dp_about_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, look.motion);
+    if (s_next_bare) dp_about_ui_set_bare_underlay(ui, s_next_bare, underlay->width, underlay->height);
   }
 
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
@@ -5051,6 +5124,7 @@ static int run_about_screen(
     }
 
     if ((!animate_view && act == DP_ABOUT_ACT_BACK) || dp_about_ui_close_done(ui)) {
+      if (animate_view && ui->bare_pixels) labels_going_back(ui->labels_from, ui->view_ms, ui->anim_motion);
       result = 0;
       break;
     }
@@ -5270,9 +5344,10 @@ static int run_profile_screen(
 
   settings_look_state look;
   settings_look_sync(&look, profile, use_profile);
-  int animate_view = (underlay && underlay->pixels && !opts_script_active(opts) && !opts->headless) ? 1 : 0;
+  int animate_view = (underlay && underlay->pixels && views_move(opts, opts_script_active(opts))) ? 1 : 0;
   if (animate_view) {
     dp_profile_ui_begin_open(ui, underlay->pixels, underlay->width, underlay->height, look.motion);
+    if (s_next_bare) dp_profile_ui_set_bare_underlay(ui, s_next_bare, underlay->width, underlay->height);
   }
 
   if (use_profile && opts->drop_count > 0 && !opened_as_player) {
@@ -5608,12 +5683,15 @@ static int run_profile_screen(
       const char *srv = (use_profile && profile) ? profile->settings.server_url : DP_PROFILE_DEFAULT_SERVER;
       fetch_player_profile(srv, ui->player_query, cat, opts->headless, pview);
       dp_profile_ui_set_player_mode(ui, 1);
+      /* the player's page takes Profile's place, as the site's card does, and Profile takes it back */
+      if (views_move(opts, opts_script_active(opts))) dp_profile_ui_begin_replace(ui, look.motion);
     } else if (act == DP_PROFILE_ACT_OPEN_URL && ui->open_url[0]) {
       if (!opts->headless) (void)dp_host_open_url(host, ui->open_url);
       ui->open_url[0] = '\0';
     } else if (act == DP_PROFILE_ACT_BACK) {
       if (ui->is_player && !opened_as_player) {
         dp_profile_ui_set_player_mode(ui, 0);
+        if (views_move(opts, opts_script_active(opts))) dp_profile_ui_begin_replace(ui, look.motion);
         act = DP_PROFILE_ACT_NONE;
       } else if (animate_view) {
         dp_profile_ui_begin_close(ui, look.motion);
@@ -5634,6 +5712,7 @@ static int run_profile_screen(
     }
 
     if ((!animate_view && act == DP_PROFILE_ACT_BACK) || dp_profile_ui_close_done(ui)) {
+      if (animate_view && ui->bare_pixels) labels_going_back(ui->labels_from, ui->view_ms, ui->anim_motion);
       result = 0;
       break;
     }
@@ -6048,6 +6127,10 @@ static int run_catalog_mode(
       dp_host_set_text_input(host, ui->search_active);
       prev_search_active = ui->search_active;
     }
+    if (s_labels_back) {
+      dp_catalog_ui_labels_back(ui, s_labels_back_motion, s_labels_back_from, s_labels_back_ms);
+      s_labels_back = 0;
+    }
     dp_catalog_ui_tick(ui, &cat, (opts->headless || opts_script_active(opts)) ? 16u : dt_ms);
     if (act == DP_CATALOG_ACT_TOGGLE_SOUND) {
       if (local_menu_sounds) {
@@ -6163,10 +6246,12 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_SETTINGS) {
       int closed = 0;
+      take_bare_menu(ui, &cat, &frame);
       int sres = run_settings_screen(
         host, opts, profile, auth, use_profile, controls, achievements, ach_store_path, &cat,
         theme, &script_pos, cap_steps, cap_count, &cap_pos, settings_dump, ctrl_dump, &frame, &closed
       );
+      s_next_bare = NULL;
       if (closed || sres < 0) {
         if (sres < 0) exit_code = 1;
         break;
@@ -6188,10 +6273,12 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_ABOUT) {
       int closed = 0, open_prof = 0;
+      take_bare_menu(ui, &cat, &frame);
       int ares = run_about_screen(
         host, opts, profile, use_profile, theme, &script_pos, about_dump, &frame,
         DP_ABOUT_SEC_DREAMPORT, &open_prof, &closed
       );
+      s_next_bare = NULL;
       if (closed || ares < 0) {
         if (ares < 0) exit_code = 1;
         break;
@@ -6229,10 +6316,12 @@ static int run_catalog_mode(
 
     if (act == DP_CATALOG_ACT_PROFILE) {
       int closed = 0, inst = 0;
+      take_bare_menu(ui, &cat, &frame);
       int pres = run_profile_screen(
         host, opts, profile, auth, use_profile, controls, achievements, ach_store_path, &cat,
         theme, &script_pos, profile_dump, ach_dump, dl_dump, &frame, NULL, &inst, &closed
       );
+      s_next_bare = NULL;
       if (closed || pres < 0) {
         if (pres < 0) exit_code = 1;
         break;
@@ -6612,6 +6701,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->ui_script_path = argv[++i];
     } else if (strcmp(argv[i], "--trace-ui") == 0 && i + 1 < argc) {
       opts->trace_ui_path = argv[++i];
+    } else if (strcmp(argv[i], "--view-motion") == 0) {
+      opts->view_motion = 1;
     } else if (strcmp(argv[i], "--capture-keys") == 0 && i + 1 < argc) {
       opts->capture_keys_script = argv[++i];
     } else if (strcmp(argv[i], "--dump-setup") == 0 && i + 1 < argc) {

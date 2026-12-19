@@ -27,6 +27,8 @@
 #define VIEW_PART_OUT_MS DP_TOK_MS_VIEW_PART_OUT
 #define VIEW_CALM_IN_MS DP_TOK_MS_VIEW_CALM_IN
 #define VIEW_CALM_OUT_MS DP_TOK_MS_VIEW_CALM_OUT
+/* pf-soft: 0.2 s, ease-out */
+#define PF_SOFT_MS 200u
 
 static int pf_pt_in(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -332,6 +334,8 @@ static int pf_content_pass(
   if (ui->is_player) {
     /* Public PlayerCard.astro view */
     const char *title = (player && player->name[0]) ? player->name : "Player";
+    ui->title_top = cy;
+    ui->title_bot = cy + 32;
     if (cb && pal) {
       dp_font_draw(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_24, 32), DP_FONT_24, pal->ink, title);
     }
@@ -339,7 +343,7 @@ static int pf_content_pass(
 
     if (player && player->status[0]) {
       int n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 22, DP_FONT_14,
-                              player->status_is_error ? pal->err : pal->dim, player->status);
+                              pal ? (player->status_is_error ? pal->err : pal->dim) : 0u, player->status);
       cy += (n > 0 ? n : 1) * 22 + 10;
     }
     if (player && player->since[0]) {
@@ -542,6 +546,8 @@ static int pf_own_pass(
 
     const char *title = "Profile";
     int tw = dp_font_measure(DP_FONT_24, title);
+    ui->title_top = cy;
+    ui->title_bot = cy + 32;
     if (cb && pal) {
       dp_font_draw(cb, W, CH, door_x + (door_w - tw) / 2,
                    cy + sy_off + dp_font_line_top(DP_FONT_24, 32), DP_FONT_24, pal->ink, title);
@@ -559,6 +565,7 @@ static int pf_own_pass(
                                       pal ? pal->dim : 0, lead);
     cy += (ln > 0 ? ln : 1) * 24 + 26;
 
+    ui->soft_top = cy;
     if (view && view->flow_kind != 0) {
       pf_row_spec flow_row;
       char fdesc[256];
@@ -599,6 +606,7 @@ static int pf_own_pass(
         cy += bh + (i == 0 ? 12 : 0);
       }
     }
+    ui->soft_bot = cy;
 
     cy += 18;
     const char *priv = "Dreamports keeps only an id from the account you pick: never its email, password or friends. Your profile is private until you make it public.";
@@ -649,6 +657,8 @@ static int pf_own_pass(
   /* Signed-in view (#pf-in, 760px column) */
   int cy = 30;
   const char *title = (view->player_name && view->player_name[0]) ? view->player_name : "Profile";
+  ui->title_top = cy;
+  ui->title_bot = cy + 32;
   if (cb && pal) {
     dp_font_draw(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_24, 32), DP_FONT_24, pal->ink, title);
   }
@@ -665,7 +675,7 @@ static int pf_own_pass(
 
   if (ui->note[0]) {
     int n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 20, DP_FONT_13_5,
-                            ui->note_is_error ? pal->err : pal->blue, ui->note);
+                            pal ? (ui->note_is_error ? pal->err : pal->blue) : 0u, ui->note);
     cy += (n > 0 ? n : 1) * 20 + 12;
   }
 
@@ -814,6 +824,30 @@ static int pf_own_pass(
   return cy + 36;
 }
 
+static void pf_draw_back(const dp_profile_ui *ui, const dp_profile_view *view, int W, int H,
+                         const dp_theme_palette *pal, uint32_t *fb) {
+  dp_ui_input_mode mode = view ? view->input_mode : DP_UI_INPUT_KEYS;
+  int back_hov = pf_pt_in(ui->hover_x, ui->hover_y, ui->last_back_x, ui->last_back_y,
+                          ui->last_back_w, ui->last_back_h);
+  int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
+  dp_ui_draw_corner_for(fb, W, H, ui->last_back_x, ui->last_back_y + bdy, ui->last_back_w, ui->last_back_h,
+                        DP_HINT_BACK, mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+}
+
+/* the logo and the sound's button, which stay where they stand while the view comes and goes */
+static void pf_draw_corners(const dp_profile_ui *ui, const dp_profile_view *view, int W, int H, int top_h,
+                            const dp_theme_palette *pal, uint32_t *fb) {
+  dp_logo_pose pose = view ? view->logo_pose : DP_LOGO_POSE_LEAP;
+  dp_logo_colour colour = view ? view->logo_colour : DP_LOGO_COLOUR_DEEP;
+  int snd = view ? view->menu_sounds : 0;
+  dp_ui_input_mode mode = view ? view->input_mode : DP_UI_INPUT_KEYS;
+  dp_mark_draw(fb, W, H, 20, (top_h - 26) / 2, 26, pose, colour, ui->theme_mode, 1);
+  dp_ui_status_box st = ui->last_status;
+  int snd_hov = pf_pt_in(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+  if (snd_hov && ui->mouse_down) st.y += 2;
+  dp_ui_draw_status_for(fb, W, H, &st, top_h, snd, snd_hov, mode, pal);
+}
+
 static void pf_draw_bars(
   const dp_profile_ui *ui,
   const dp_profile_view *view,
@@ -821,20 +855,8 @@ static void pf_draw_bars(
   const dp_theme_palette *pal,
   uint32_t *fb
 ) {
-  dp_logo_pose pose = view ? view->logo_pose : DP_LOGO_POSE_LEAP;
-  dp_logo_colour colour = view ? view->logo_colour : DP_LOGO_COLOUR_DEEP;
-  int snd = view ? view->menu_sounds : 0;
-  dp_ui_input_mode mode = view ? view->input_mode : DP_UI_INPUT_KEYS;
-  dp_mark_draw(fb, W, H, 18, (top_h - 26) / 2, 26, pose, colour, ui->theme_mode, 1);
-  dp_ui_status_box st = ui->last_status;
-  int snd_hov = pf_pt_in(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
-  if (snd_hov && ui->mouse_down) st.y += 2;
-  dp_ui_draw_status_for(fb, W, H, &st, top_h, snd, snd_hov, mode, pal);
-  int back_hov = pf_pt_in(ui->hover_x, ui->hover_y, ui->last_back_x, ui->last_back_y,
-                          ui->last_back_w, ui->last_back_h);
-  int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
-  dp_ui_draw_corner_for(fb, W, H, ui->last_back_x, ui->last_back_y + bdy, ui->last_back_w, ui->last_back_h,
-                        DP_HINT_BACK, mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+  pf_draw_corners(ui, view, W, H, top_h, pal, fb);
+  pf_draw_back(ui, view, W, H, pal, fb);
   (void)bot_h;
 }
 
@@ -847,6 +869,7 @@ void dp_profile_ui_init(dp_profile_ui *ui) {
   ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
+  ui->soft_flow = -1;
 }
 
 void dp_profile_ui_free(dp_profile_ui *ui) {
@@ -854,12 +877,17 @@ void dp_profile_ui_free(dp_profile_ui *ui) {
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
   free(ui->underlay_pixels);
   ui->underlay_pixels = NULL;
   ui->underlay_w = ui->underlay_h = 0;
   free(ui->layer_pixels);
   ui->layer_pixels = NULL;
   ui->layer_cap = 0;
+  free(ui->base_pixels);
+  ui->base_pixels = NULL;
+  ui->base_cap = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
 }
 
@@ -906,6 +934,7 @@ void dp_profile_ui_begin_open(
   ui->view_phase = 1;
   ui->view_ms = 0u;
   ui->open_ms = 0u;
+  ui->replacing = 0;
   if (underlay && w > 0 && h > 0) {
     size_t n = (size_t)w * (size_t)h;
     uint32_t *cp = (uint32_t *)realloc(ui->underlay_pixels, n * sizeof(uint32_t));
@@ -918,19 +947,45 @@ void dp_profile_ui_begin_open(
   }
 }
 
+void dp_profile_ui_set_bare_underlay(dp_profile_ui *ui, const uint32_t *bare, int w, int h) {
+  if (!ui) return;
+  free(ui->bare_pixels);
+  ui->bare_pixels = NULL;
+  if (!bare || w <= 0 || h <= 0 || w != ui->underlay_w || h != ui->underlay_h) return;
+  size_t n = (size_t)w * (size_t)h;
+  ui->bare_pixels = (uint32_t *)malloc(n * sizeof(uint32_t));
+  if (ui->bare_pixels) memcpy(ui->bare_pixels, bare, n * sizeof(uint32_t));
+}
+
 void dp_profile_ui_begin_close(dp_profile_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   ui->anim_motion = motion;
+  ui->labels_from = (ui->view_phase == 1 && !ui->replacing) ? dp_ui_labels_open_level(ui->view_ms) : 0.0;
   ui->open_ms = (ui->view_phase == 1) ? ui->view_ms : VIEW_OPEN_ALL_MS;
   ui->view_phase = 2;
   ui->view_ms = 0u;
 }
 
+void dp_profile_ui_begin_replace(dp_profile_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  ui->anim_motion = motion;
+  ui->view_phase = 1;
+  ui->view_ms = 0u;
+  ui->open_ms = 0u;
+  ui->replacing = 1;
+}
+
 void dp_profile_ui_tick(dp_profile_ui *ui, uint32_t dt_ms) {
-  if (!ui || ui->view_phase == 0 || ui->view_phase == 3) return;
+  if (!ui) return;
+  if (ui->soft_ms > 0u) {
+    ui->soft_ms += dt_ms;
+    if (ui->soft_ms > PF_SOFT_MS) ui->soft_ms = 0u;
+  }
+  if (ui->view_phase == 0 || ui->view_phase == 3) return;
   ui->view_ms += dt_ms;
   int calm = (ui->anim_motion == DP_MOTION_CALM);
-  if (ui->view_phase == 1 && ui->view_ms >= (calm ? VIEW_CALM_IN_MS : VIEW_OPEN_ALL_MS)) {
+  if (ui->view_phase == 1 &&
+      ui->view_ms >= dp_ui_view_parts_in_ms(ui->replacing ? 2 : 3, ui->anim_motion, ui->replacing)) {
     ui->view_phase = 0;
   } else if (ui->view_phase == 2 && ui->view_ms >= (calm ? VIEW_CALM_OUT_MS : VIEW_PART_OUT_MS)) {
     ui->view_phase = 3;
@@ -1039,61 +1094,97 @@ void dp_profile_ui_render(
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, &ui->bg_cache);
 
+  /* the way in giving way to a sign-in's waiting words, or those words to the way in, comes in softly
+     (.card-profile[data-state='wait'] .pf-status and pf-soft); the first frame shows what is there at once */
+  int signed_in = view && view->signed_in;
+  int flow_now = (!ui->is_player && view && !signed_in) ? view->flow_kind : -2;
+  if (ui->soft_flow != -1 && flow_now != ui->soft_flow && flow_now != -2 && ui->soft_flow != -2) ui->soft_ms = 1u;
+  ui->soft_flow = flow_now;
+
+  int need = W * H;
+  if (ui->base_cap < need) {
+    uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
+    if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
+  }
   int animating = (ui->view_phase == 1 || ui->view_phase == 2 || ui->view_phase == 3);
   if (!animating) {
+    int soft = ui->soft_ms > 0u && ui->base_pixels && ui->base_cap >= need;
+    if (soft) memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
     pf_render_content_into(ui, view, player, fb, W, H, top_h, bot_h, col_x, col_w, pal);
+    if (soft) {
+      double t = (double)(ui->soft_ms - 1u) / (double)PF_SOFT_MS;
+      double e = pf_bezier(0.0, 0.0, 0.58, 1.0, t > 1.0 ? 1.0 : t);
+      uint8_t a = (uint8_t)(e * 255.0 + 0.5);
+      /* with the 4 px around them, as the boxes' borders reach past their rows; nothing else stands that close */
+      int y0 = top_h + ui->soft_top - 4 - ui->scroll_px, y1 = top_h + ui->soft_bot + 4 - ui->scroll_px;
+      if (y0 < top_h) y0 = top_h;
+      if (y1 > top_h + ui->last_band_h) y1 = top_h + ui->last_band_h;
+      for (int y = y0; y < y1; y++) {
+        uint32_t *row = fb + (size_t)y * (size_t)W;
+        const uint32_t *under = ui->base_pixels + (size_t)y * (size_t)W;
+        for (int x = 0; x < W; x++) {
+          if (row[x] != under[x]) row[x] = pf_blend(under[x], row[x], a);
+        }
+      }
+    }
   } else {
     int calm = (ui->anim_motion == DP_MOTION_CALM);
-    int need = W * H;
     if (ui->layer_cap < need) {
       uint32_t *lp = (uint32_t *)realloc(ui->layer_pixels, (size_t)need * sizeof(uint32_t));
       if (lp) { ui->layer_pixels = lp; ui->layer_cap = need; }
     }
-    if (ui->underlay_pixels && ui->underlay_w == W && ui->underlay_h == H) {
+    /* the menu fades under it, except while it takes another view's place, which went at once */
+    if (ui->underlay_pixels && ui->underlay_w == W && ui->underlay_h == H && !(ui->replacing && ui->view_phase == 1)) {
       double p = (ui->view_phase == 1)
         ? (double)ui->view_ms / (double)(calm ? VIEW_CALM_IN_MS : VIEW_MENU_FADE_MS)
         : (double)ui->view_ms / (double)(calm ? VIEW_CALM_OUT_MS : VIEW_PART_OUT_MS);
       if (p > 1.0) p = 1.0;
       double m_alpha = (ui->view_phase == 1) ? (1.0 - p) : p;
-      uint8_t a = (uint8_t)(m_alpha * 255.0 + 0.5);
-      if (a > 0u) {
-        for (int i = 0; i < need; i++) fb[i] = pf_blend(fb[i], ui->underlay_pixels[i], a);
-      }
+      /* the labels behind the menu go over 0.3 s and come back once the menu does, as the site's .labels do */
+      double labels = ui->view_phase == 1 ? dp_ui_labels_open_level(ui->view_ms)
+        : dp_ui_labels_close_level(ui->view_ms, ui->anim_motion, ui->labels_from);
+      dp_ui_view_underlay_mix(fb, ui->underlay_pixels, ui->bare_pixels, (size_t)need, m_alpha, labels);
     }
-    if (ui->layer_pixels && ui->view_phase != 3) {
-      double t = 0.0;
-      int dy = 0;
-      if (ui->view_phase == 1) {
-        if (calm) {
-          t = (double)ui->view_ms / (double)VIEW_CALM_IN_MS;
-          if (t > 1.0) t = 1.0;
-        } else {
-          double u = (ui->view_ms > VIEW_PART_WAIT_MS)
-            ? (double)(ui->view_ms - VIEW_PART_WAIT_MS) / (double)VIEW_PART_IN_MS : 0.0;
-          if (u > 1.0) u = 1.0;
-          t = pf_bezier(0.2, 0.9, 0.25, 1.0, u);
-          dy = (int)floor((1.0 - t) * 18.0 + 0.5);
-        }
-      } else {
-        double dur = calm ? (double)VIEW_CALM_OUT_MS : (double)VIEW_PART_OUT_MS;
-        double u = (double)ui->view_ms / dur;
-        if (u > 1.0) u = 1.0;
-        t = 1.0 - (calm ? u : pf_bezier(0.4, 0.0, 1.0, 1.0, u));
-        dy = calm ? 0 : (int)floor(u * 10.0 + 0.5);
-      }
-      uint8_t a = (uint8_t)(t * 255.0 + 0.5);
+    /* its parts come in one after another, as the site's viewIn() brings .card-title, .pf-body and .view-bar, and
+       leave together; the logo and the sound's button stay where they stand */
+    if (ui->layer_pixels && ui->base_pixels && ui->base_cap >= need && ui->view_phase != 3) {
+      memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
       memcpy(ui->layer_pixels, fb, (size_t)need * sizeof(uint32_t));
-      pf_render_content_into(ui, view, player, ui->layer_pixels, W, H, top_h, bot_h, col_x, col_w, pal);
-      for (int y = 0; y < H; y++) {
-        int sy = y - dy;
-        if (sy < 0 || sy >= H) continue;
-        const uint32_t *src = ui->layer_pixels + (size_t)sy * (size_t)W;
-        uint32_t *dst = fb + (size_t)y * (size_t)W;
-        for (int x = 0; x < W; x++) {
-          if (src[x] != dst[x]) dst[x] = pf_blend(dst[x], src[x], a);
-        }
+      int CH = ui->last_band_h;
+      uint32_t *cb = ui->layer_pixels + (size_t)top_h * (size_t)W;
+      (void)pf_content_pass(ui, view, player, cb, W, CH, col_x, col_w, -ui->scroll_px, pal, 0);
+      if (ui->keyed && ui->focus >= 0 && ui->focus < ui->stop_count) {
+        dp_ui_draw_outline(cb, W, CH, ui->stop_x[ui->focus], ui->stop_y[ui->focus] - ui->scroll_px,
+                           ui->stop_w[ui->focus], ui->stop_h[ui->focus], 4, 2, pal->blue);
+      }
+      int band0 = top_h, band1 = top_h + CH;
+      int ty0 = top_h + ui->title_top - ui->scroll_px, ty1 = top_h + ui->title_bot - ui->scroll_px;
+      if (ty0 < band0) ty0 = band0;
+      if (ty1 > band1) ty1 = band1;
+      if (ty1 < ty0) ty1 = ty0;
+      int dy = 0;
+      double alpha = 1.0;
+      dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, ui->replacing, 0, W, H, &dy, &alpha);
+      dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, W, H, ty0, ty1, dy, alpha);
+      dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, ui->replacing, 1, W, H, &dy, &alpha);
+      dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, W, H, band0, ty0, dy, alpha);
+      dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, W, H, ty1, band1, dy, alpha);
+      /* Back: the third part, or, as the view takes another's place, where it already stood */
+      if (ui->replacing && ui->view_phase == 1) {
+        dy = 0;
+        alpha = 1.0;
+      } else if (ui->replacing) {
+        dp_ui_view_part_pose(2, ui->view_ms, VIEW_OPEN_ALL_MS, ui->anim_motion, 0, 2, W, H, &dy, &alpha);
+      } else {
+        dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, 0, 2, W, H, &dy, &alpha);
+      }
+      if (alpha > 0.004) {
+        memcpy(ui->layer_pixels, ui->base_pixels, (size_t)need * sizeof(uint32_t));
+        pf_draw_back(ui, view, W, H, pal, ui->layer_pixels);
+        dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, W, H, band1, H, dy, alpha);
       }
     }
+    pf_draw_corners(ui, view, W, H, top_h, pal, fb);
   }
 
   if (out_frame) {

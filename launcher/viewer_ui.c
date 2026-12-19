@@ -9,6 +9,7 @@
 
 #include "viewer_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,7 @@ typedef struct viewer_layout {
   int rail_x, rail_w;
   int part_row_h, vis_parts;
   int det_x, det_w;
-  int fact_row_h, vis_facts;
+  int fact_row_h;
   int snd_row_h, vis_sounds;
   int zoom_x, zoom_y, zoom_w, zoom_h;
   int pal_x, pal_w;
@@ -37,6 +38,14 @@ typedef struct viewer_layout {
   int note_y;
   int corner_y, corner_h, back_x, back_w;
   dp_ui_status_box status;
+  /* on a phone the list of parts stands above the details, each panel with its own top and height */
+  int stacked;
+  int rail_y, rail_h;
+  int det_y, det_h;
+  /* a fact's name over its value at 520 px or less (.assets-facts) */
+  int facts_one_col;
+  /* the picture's buttons on a line of their own, under its name, when the name doesn't fit beside them */
+  int pic_row2;
 } viewer_layout;
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
@@ -45,6 +54,34 @@ static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
 
 static int text_y(int line_y, int line_h, dp_font_style style) {
   return line_y + dp_font_line_top(style, line_h);
+}
+
+/* How high a run of words stands in lines `line` high, wrapped to `max_w`; one long word breaks where it must. */
+static int words_h(dp_font_style style, int line, int max_w, const char *words) {
+  if (!words || !words[0] || max_w <= 0) return 0;
+  int gap = line - dp_font_line_height(style);
+  if (gap < 0) gap = 0;
+  int h = dp_font_draw_wrapped(NULL, 0, 0, 0, 0, max_w, 0, gap, style, 0, words);
+  return h > 0 ? h + gap : 0;
+}
+
+static int draw_words(uint32_t *fb, int W, int H, int x, int line_y, int line, int max_w, dp_font_style style,
+                      uint32_t rgba, const char *words) {
+  int gap = line - dp_font_line_height(style);
+  if (gap < 0) gap = 0;
+  int h = dp_font_draw_wrapped(fb, W, H, x, text_y(line_y, line, style), max_w, 0, gap, style, rgba, words);
+  return h > 0 ? h + gap : 0;
+}
+
+static const dp_viewer_picture *current_picture(const dp_viewer_ui *ui, const dp_viewer_doc *doc) {
+  if (!ui || !doc || ui->part_idx < 0 || (uint32_t)ui->part_idx >= doc->part_count) return NULL;
+  const dp_viewer_part *cur = &doc->parts[ui->part_idx];
+  if (cur->kind != DP_VIEWER_PART_PICTURE || cur->pic_index >= doc->picture_count) return NULL;
+  return &doc->pictures[cur->pic_index];
+}
+
+static void picture_info(const dp_viewer_picture *pic, char *out, size_t size) {
+  snprintf(out, size, "%s (%dx%d)", pic->title, pic->width, pic->height);
 }
 
 static uint32_t *viewer_fb(dp_viewer_ui *ui, int *out_w, int *out_h) {
@@ -72,7 +109,7 @@ static uint32_t *viewer_fb(dp_viewer_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
-static void compute_layout(const dp_viewer_ui *ui, viewer_layout *lay) {
+static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, viewer_layout *lay) {
   int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_VIEWER_UI_WIDTH;
   int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_VIEWER_UI_HEIGHT;
   memset(lay, 0, sizeof *lay);
@@ -107,22 +144,42 @@ static void compute_layout(const dp_viewer_ui *ui, viewer_layout *lay) {
   lay->rail_x = lay->col_x + 2;
   lay->rail_w = (w >= 900) ? 216 : 156;
   lay->part_row_h = compact ? 34 : 42;
-  lay->vis_parts = (lay->body_h - 16) / lay->part_row_h;
-  if (lay->vis_parts < 3) lay->vis_parts = 3;
-
-  lay->det_x = lay->rail_x + lay->rail_w + 16;
-  lay->det_w = (lay->col_x + lay->col_w - 2) - lay->det_x;
-  if (lay->det_w < 180) lay->det_w = 180;
+  lay->stacked = w < DP_TOK_BP_NARROW_W;
+  if (lay->stacked) {
+    /* the list takes the column's width and as many rows as it has parts, keeping 200 px for the details under
+       it, and scrolls past what fits */
+    int parts = (doc && doc->part_count > 0u) ? (int)doc->part_count : 1;
+    int fit = (lay->body_h - 16 - 200 - 10) / lay->part_row_h;
+    if (fit < 2) fit = 2;
+    lay->rail_w = lay->col_w - 4;
+    lay->vis_parts = parts < fit ? parts : fit;
+    lay->rail_y = lay->body_y;
+    lay->rail_h = lay->vis_parts * lay->part_row_h + 10;
+    lay->det_x = lay->rail_x;
+    lay->det_w = lay->rail_w;
+    lay->det_y = lay->rail_y + lay->rail_h + 16;
+    lay->det_h = lay->body_y + lay->body_h - lay->det_y;
+    if (lay->det_h < 120) lay->det_h = 120;
+  } else {
+    lay->vis_parts = (lay->body_h - 16) / lay->part_row_h;
+    if (lay->vis_parts < 3) lay->vis_parts = 3;
+    lay->rail_y = lay->body_y;
+    lay->rail_h = lay->body_h;
+    lay->det_x = lay->rail_x + lay->rail_w + 16;
+    lay->det_w = (lay->col_x + lay->col_w - 2) - lay->det_x;
+    if (lay->det_w < 180) lay->det_w = 180;
+    lay->det_y = lay->body_y;
+    lay->det_h = lay->body_h;
+  }
 
   lay->fact_row_h = compact ? 30 : 40;
-  lay->vis_facts = (lay->body_h - 46) / lay->fact_row_h;
-  if (lay->vis_facts < 3) lay->vis_facts = 3;
+  lay->facts_one_col = w <= 520;
 
   lay->snd_row_h = compact ? 44 : 54;
-  lay->vis_sounds = (lay->body_h - 46) / lay->snd_row_h;
+  lay->vis_sounds = (lay->det_h - 46) / lay->snd_row_h;
   if (lay->vis_sounds < 2) lay->vis_sounds = 2;
 
-  lay->zoom_y = lay->body_y + 12;
+  lay->zoom_y = lay->det_y + 12;
   lay->zoom_h = 28;
   lay->zoom_w = 102;
   lay->pg_btn_w = 26;
@@ -131,17 +188,69 @@ static void compute_layout(const dp_viewer_ui *ui, viewer_layout *lay) {
   lay->pal_w = 116;
   lay->pal_x = lay->pg_prev_x - 8 - lay->pal_w;
   lay->zoom_x = lay->pal_x - 8 - lay->zoom_w;
+  const dp_viewer_picture *pic = current_picture(ui, doc);
+  char info[80] = "";
+  if (pic) picture_info(pic, info, sizeof info);
+  int beside = lay->zoom_x - (lay->det_x + 22);
+  lay->pic_row2 = beside < 160 || dp_font_measure(DP_FONT_13_5, info) > beside;
+  if (lay->pic_row2) {
+    /* the name wraps across the panel, and the zoom starts the line under it, the palette after it and the pages
+       at its end, the palette giving up width before anything leaves the panel */
+    int title_h = LABEL_LINE;
+    int th = words_h(DP_FONT_13_5, LABEL_LINE, lay->det_w - 32, info);
+    if (th > title_h) title_h = th;
+    lay->zoom_y = lay->det_y + 12 + title_h + 8;
+    lay->zoom_x = lay->det_x + 16;
+    lay->pal_x = lay->zoom_x + lay->zoom_w + 8;
+    if (lay->pal_x + lay->pal_w > lay->pg_prev_x - 8) lay->pal_w = lay->pg_prev_x - 8 - lay->pal_x;
+    if (lay->pal_w < 0) lay->pal_w = 0;
+  }
 
   lay->canvas_x = lay->det_x + 14;
   lay->canvas_y = lay->zoom_y + lay->zoom_h + 12;
   lay->canvas_w = lay->det_w - 28;
-  lay->canvas_h = lay->body_y + lay->body_h - 14 - lay->canvas_y;
+  lay->canvas_h = lay->det_y + lay->det_h - 14 - lay->canvas_y;
   if (lay->canvas_h < 60) lay->canvas_h = 60;
 
   lay->pick_w = 188;
   lay->pick_h = compact ? 34 : 40;
   lay->pick_x = lay->col_x + 24;
   lay->pick_y = lay->body_y + (compact ? 86 : 108);
+}
+
+/* A fact's name and value side by side, or its name over its value at 520 px or less; the value wraps, a long one
+   breaking anywhere (.assets-facts dd), and the row grows 20 px for each line after the first. */
+static int fact_key_w(const viewer_layout *lay) {
+  return (lay->det_w > 460) ? 156 : 112;
+}
+
+static int fact_val_x(const viewer_layout *lay) {
+  return lay->facts_one_col ? lay->det_x + 16 : lay->det_x + 24 + fact_key_w(lay);
+}
+
+static int fact_val_w(const viewer_layout *lay) {
+  return lay->facts_one_col ? lay->det_w - 32 : lay->det_w - fact_key_w(lay) - 40;
+}
+
+static int fact_h(const viewer_layout *lay, const dp_viewer_fact *f) {
+  int vh = words_h(DP_FONT_13_5, LABEL_LINE, fact_val_w(lay), f->value);
+  if (vh < LABEL_LINE) vh = LABEL_LINE;
+  return (lay->fact_row_h - LABEL_LINE) + (lay->facts_one_col ? LABEL_LINE : 0) + vh;
+}
+
+/* the facts stand from 36 px under the panel's top to 8 px above its bottom */
+static int facts_room(const viewer_layout *lay) {
+  return lay->det_h - 36 - 8;
+}
+
+/* the furthest the facts scroll: the first fact from which every one after it fits */
+static int fact_scroll_max(const dp_viewer_doc *doc, const viewer_layout *lay) {
+  int used = 0;
+  for (int i = (int)doc->fact_count - 1; i >= 0; i--) {
+    used += fact_h(lay, &doc->facts[i]);
+    if (used > facts_room(lay)) return (i + 1 < (int)doc->fact_count) ? i + 1 : i;
+  }
+  return 0;
 }
 
 static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer_layout *lay) {
@@ -162,7 +271,7 @@ static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer
   if (ui->part_idx >= ui->part_scroll + lay->vis_parts) ui->part_scroll = ui->part_idx - lay->vis_parts + 1;
   if (ui->part_scroll < 0) ui->part_scroll = 0;
 
-  int max_facts = (int)doc->fact_count > lay->vis_facts ? (int)doc->fact_count - lay->vis_facts : 0;
+  int max_facts = fact_scroll_max(doc, lay);
   if (ui->fact_scroll < 0) ui->fact_scroll = 0;
   if (ui->fact_scroll > max_facts) ui->fact_scroll = max_facts;
 
@@ -196,7 +305,7 @@ void dp_viewer_ui_init(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
   ui->logo_pose = DP_LOGO_POSE_LEAP;
   ui->logo_colour = DP_LOGO_COLOUR_DEEP;
   viewer_layout lay;
-  compute_layout(ui, &lay);
+  compute_layout(ui, doc, &lay);
   clamp_state(ui, doc, &lay);
 }
 
@@ -269,6 +378,11 @@ void dp_viewer_ui_begin_open(
   dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
 }
 
+void dp_viewer_ui_begin_replace(dp_viewer_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  dp_ui_view_anim_begin_replace(&ui->view_anim, motion);
+}
+
 void dp_viewer_ui_begin_close(dp_viewer_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   dp_ui_view_anim_begin_close(&ui->view_anim, motion);
@@ -335,7 +449,7 @@ void dp_viewer_ui_render(
   int W = 0, H = 0;
   uint32_t *fb = viewer_fb(ui, &W, &H);
   viewer_layout lay;
-  compute_layout(ui, &lay);
+  compute_layout(ui, doc, &lay);
   clamp_state(ui, doc, &lay);
 
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
@@ -373,12 +487,12 @@ void dp_viewer_ui_render(
                    text_y(lay.pick_y + pdy, lay.pick_h, DP_FONT_15),
                    DP_FONT_15, phov ? pal->on_act : 0xFF38170Au, plbl);
     } else {
-      dp_ui_draw_notched_box(dst, W, H, lay.rail_x, lay.body_y, lay.rail_w, lay.body_h,
+      dp_ui_draw_notched_box(dst, W, H, lay.rail_x, lay.rail_y, lay.rail_w, lay.rail_h,
                              pal->paper, pal->line, 2);
       for (int row = 0; row < lay.vis_parts; row++) {
         int idx = ui->part_scroll + row;
         if (idx >= (int)doc->part_count) break;
-        int ry = lay.body_y + 8 + row * lay.part_row_h;
+        int ry = lay.rail_y + 8 + row * lay.part_row_h;
         int rh = lay.part_row_h - 6;
         int active = (idx == ui->part_idx);
         int hov = point_in_box(ui->hover_x, ui->hover_y, lay.rail_x + 8, ry, lay.rail_w - 16, rh);
@@ -391,34 +505,39 @@ void dp_viewer_ui_render(
                              lay.rail_w - 36, DP_FONT_13_5, pfg, doc->parts[idx].title);
       }
 
-      dp_ui_draw_notched_box(dst, W, H, lay.det_x, lay.body_y, lay.det_w, lay.body_h,
+      dp_ui_draw_notched_box(dst, W, H, lay.det_x, lay.det_y, lay.det_w, lay.det_h,
                              pal->paper, pal->line, 2);
 
       const dp_viewer_part *cur = (ui->part_idx >= 0 && (uint32_t)ui->part_idx < doc->part_count)
         ? &doc->parts[ui->part_idx] : NULL;
       if (cur && cur->kind == DP_VIEWER_PART_FACTS) {
-        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 10, SUB_LINE, DP_FONT_13_5),
+        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.det_y + 10, SUB_LINE, DP_FONT_13_5),
                              lay.det_w - 32, DP_FONT_13_5, pal->dim, "Decoded in memory from your copy");
-        int fy0 = lay.body_y + 36;
-        for (int r = 0; r < lay.vis_facts; r++) {
-          uint32_t fi = (uint32_t)(ui->fact_scroll + r);
-          if (fi >= doc->fact_count) break;
-          int fy = fy0 + r * lay.fact_row_h;
-          if (r > 0) dp_ui_fill_rect(dst, W, H, lay.det_x + 14, fy, lay.det_w - 28, 2, pal->line);
-          int kw = (lay.det_w > 460) ? 156 : 112;
-          dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(fy, lay.fact_row_h, DP_FONT_13_5),
+        int fy = lay.det_y + 36;
+        int fbot = fy + facts_room(&lay);
+        int kw = lay.facts_one_col ? lay.det_w - 32 : fact_key_w(&lay);
+        for (uint32_t fi = (uint32_t)ui->fact_scroll; fi < doc->fact_count; fi++) {
+          int fh = fact_h(&lay, &doc->facts[fi]);
+          int first = (fi == (uint32_t)ui->fact_scroll);
+          if (!first && fy + fh > fbot) break;
+          if (!first) dp_ui_fill_rect(dst, W, H, lay.det_x + 14, fy, lay.det_w - 28, 2, pal->line);
+          int ly = fy + (lay.fact_row_h - LABEL_LINE) / 2;
+          dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(ly, LABEL_LINE, DP_FONT_13_5),
                                kw, DP_FONT_13_5, pal->dim, doc->facts[fi].label);
-          dp_font_draw_clipped(dst, W, H, lay.det_x + 24 + kw, text_y(fy, lay.fact_row_h, DP_FONT_13_5),
-                               lay.det_w - kw - 40, DP_FONT_13_5, pal->ink, doc->facts[fi].value);
+          draw_words(dst, W, H, fact_val_x(&lay), ly + (lay.facts_one_col ? LABEL_LINE : 0), LABEL_LINE,
+                     fact_val_w(&lay), DP_FONT_13_5, pal->ink, doc->facts[fi].value);
+          fy += fh;
         }
       } else if (cur && cur->kind == DP_VIEWER_PART_PICTURE && cur->pic_index < doc->picture_count) {
         const dp_viewer_picture *pic = &doc->pictures[cur->pic_index];
         char pinfo[80];
-        snprintf(pinfo, sizeof pinfo, "%s (%dx%d)", pic->title, pic->width, pic->height);
-        int max_pw = lay.zoom_x - (lay.det_x + 22);
-        if (max_pw < 80) max_pw = 80;
-        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.zoom_y, lay.zoom_h, DP_FONT_13_5),
-                             max_pw, DP_FONT_13_5, pal->ink, pinfo);
+        picture_info(pic, pinfo, sizeof pinfo);
+        if (lay.pic_row2) {
+          draw_words(dst, W, H, lay.det_x + 16, lay.det_y + 12, LABEL_LINE, lay.det_w - 32, DP_FONT_13_5, pal->ink, pinfo);
+        } else {
+          dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.zoom_y, lay.zoom_h, DP_FONT_13_5),
+                               lay.zoom_x - (lay.det_x + 22), DP_FONT_13_5, pal->ink, pinfo);
+        }
 
         static const char *const ZOOM_LABS[3] = { "1x", "2x", "4x" };
         int zi = (ui->zoom == 4) ? 2 : ((ui->zoom == 2) ? 1 : 0);
@@ -457,13 +576,13 @@ void dp_viewer_ui_render(
 
         render_picture_canvas(ui, &lay, pic, pal, dst);
       } else if (cur && cur->kind == DP_VIEWER_PART_SOUNDS) {
-        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 10, SUB_LINE, DP_FONT_13_5),
+        dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.det_y + 10, SUB_LINE, DP_FONT_13_5),
                              lay.det_w - 32, DP_FONT_13_5, pal->dim, "Playable sounds decoded in memory");
         if (doc->sound_count == 0u) {
-          dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(lay.body_y + 42, LABEL_LINE, DP_FONT_15),
-                               lay.det_w - 32, DP_FONT_15, pal->dim, "No sound banks or audio tracks found in this copy window.");
+          draw_words(dst, W, H, lay.det_x + 16, lay.det_y + 42, LABEL_LINE, lay.det_w - 32, DP_FONT_15, pal->dim,
+                     "No sound banks or audio tracks found in this copy window.");
         } else {
-          int sy0 = lay.body_y + 36;
+          int sy0 = lay.det_y + 36;
           for (int r = 0; r < lay.vis_sounds; r++) {
             int si = ui->sound_scroll + r;
             if (si >= (int)doc->sound_count) break;
@@ -568,7 +687,7 @@ int dp_viewer_ui_step_input(
   if (mouse_clicked) ui->keyed = 0;
 
   viewer_layout lay;
-  compute_layout(ui, &lay);
+  compute_layout(ui, doc, &lay);
   clamp_state(ui, doc, &lay);
 
   int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
@@ -599,7 +718,7 @@ int dp_viewer_ui_step_input(
     for (int row = 0; row < lay.vis_parts; row++) {
       int idx = ui->part_scroll + row;
       if (idx >= (int)doc->part_count) break;
-      int ry = lay.body_y + 8 + row * lay.part_row_h;
+      int ry = lay.rail_y + 8 + row * lay.part_row_h;
       if (point_in_box(mouse_x, mouse_y, lay.rail_x + 8, ry, lay.rail_w - 16, lay.part_row_h - 6)) {
         ui->part_idx = idx;
         ui->pic_scroll_x = 0;
@@ -684,7 +803,7 @@ int dp_viewer_ui_step_input(
 
   if (cur && cur->kind == DP_VIEWER_PART_SOUNDS && doc->sound_count > 0u) {
     if (mouse_moved || mouse_clicked) {
-      int sy0 = lay.body_y + 36;
+      int sy0 = lay.det_y + 36;
       for (int r = 0; r < lay.vis_sounds; r++) {
         int si = ui->sound_scroll + r;
         if (si >= (int)doc->sound_count) break;
