@@ -356,7 +356,7 @@ void Task_SpStageTitleCardStripe(void) {
         piece->box.unkE--;
       }
       piece->box.qUnkA += 32;
-      piece->scroll = (piece->scroll + 1) % 7u;
+      piece->scroll = Mod(piece->scroll + 1, 7);
     }
     sub_8052F78(&text[piece->scroll], &piece->box);
   } else if (piece->frame > 45) {
@@ -364,7 +364,7 @@ void Task_SpStageTitleCardStripe(void) {
     piece->box.qUnkA -= 2;
     if (piece->box.qUnkA < -31) {
       piece->box.qUnkA += 32;
-      piece->scroll = (piece->scroll + 1) % 7u;
+      piece->scroll = Mod(piece->scroll + 1, 7);
     }
     sub_8052F78(&text[piece->scroll], &piece->box);
   } else if (piece->frame > 33) {
@@ -372,7 +372,7 @@ void Task_SpStageTitleCardStripe(void) {
     piece->box.qUnkA -= 2;
     if (piece->box.qUnkA < -31) {
       piece->box.qUnkA += 32;
-      piece->scroll = (piece->scroll + 1) % 7u;
+      piece->scroll = Mod(piece->scroll + 1, 7);
     }
     sub_8052F78(&text[piece->scroll], &piece->box);
   } else if (piece->frame > 25) {
@@ -380,7 +380,7 @@ void Task_SpStageTitleCardStripe(void) {
     piece->box.unkE = 9;
     if (piece->box.qUnkA < -31) {
       piece->box.qUnkA += 32;
-      piece->scroll = (piece->scroll + 1) % 7u;
+      piece->scroll = Mod(piece->scroll + 1, 7);
     }
     sub_8052F78(&text[piece->scroll], &piece->box);
   } else if (piece->frame > 15) {
@@ -389,7 +389,7 @@ void Task_SpStageTitleCardStripe(void) {
       piece->box.unkE = 9 - (piece->box.qUnkA >> 5);
       if (piece->box.qUnkA < -31) {
         piece->box.qUnkA += 32;
-        piece->scroll = (piece->scroll + 1) % 7u;
+        piece->scroll = Mod(piece->scroll + 1, 7);
       }
       sub_8052F78(&text[piece->scroll], &piece->box);
     }

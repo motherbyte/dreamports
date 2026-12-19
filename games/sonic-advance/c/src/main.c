@@ -122,6 +122,9 @@
 #include "egg_drillster.h"
 #include "egg_x.h"
 #include "super_egg_robo.h"
+#include "egg_spider.h"
+#include "kuraa.h"
+#include "underwater_lava_platform.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
