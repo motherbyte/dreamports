@@ -212,11 +212,11 @@ void Task_SmallAirBubble(void) {
 
   s->frameFlags = SPRITE_PRIORITY(2);
   s->frameFlags |= gOamMatrixIndex++ | 0x20;
-  TIME(0x0804C258, 0x0804C298, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x0804C258, 0x0804C29A, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
-  TIME(0x0804C29C, 0x0804C2A0, 0x080037D1u);
+  TIME(0x0804C29C, 0x0804C2A2, 0x080037D1u);
   TransformSprite(s, tf);
-  TIME(0x0804C2A4, 0x0804C2A6, 0x08004159u);
+  TIME(0x0804C2A4, 0x0804C2A8, 0x08004159u);
   DisplaySprite(s);
   TIME(0x0804C2AA, 0x0804C2AE, BACK);
 }
@@ -771,7 +771,7 @@ void Task_StageMusicManager(void) {
     m4aSongNumStop(gUnknown_084A6A08[gUnknown_03005040[1]]);
     TIME(0x0803CA8C, 0x0803CA96, 0x0803CA9Du, IW, ROM);
     m4aSongNumStart(gUnknown_084A69E4[gCurrentLevel]);
-    TIME(0x0803CA9C, 0x0803CA9C, 0x0803CAA1u);
+    TIME(0x0803CA9C, 0x0803CA9E, 0x0803CAA1u);
     StageMusicResume();
     if ((u8)(gUnknown_03005040[1] - 4) > 1) {
       gUnknown_03005040[0] = 0xFF;
@@ -804,7 +804,7 @@ void Task_StageMusicManager(void) {
         TIME(0x0803CACE, 0x0803CAD0, 0x0803CAF1u);
         TIME(0x0803CAF0, 0x0803CAFE, 0x0803CB01u, IW, ROM);
         m4aSongNumStart(gUnknown_084A69E4[gCurrentLevel]);
-        TIME(0x0803CB00, 0x0803CB00, 0x0803CB05u);
+        TIME(0x0803CB00, 0x0803CB02, 0x0803CB05u);
         StageMusicResume();
       }
     }

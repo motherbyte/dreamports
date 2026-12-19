@@ -585,28 +585,50 @@ s32 PlayerSensorPairDown(struct StagePlayer *p, u8 *rot, s32 *out) {
   s32 first, second;
   s32 result;
 
-  if (rot == NULL) rot = &rotLocal;
-  if (out == NULL) out = &outLocal;
+  TIME(0x08046EAC, 0x08046EC0, rot == NULL ? 0x08046EC3u : 0x08046EC5u);
+  if (rot == NULL) {
+    rot = &rotLocal;
+    TIME(0x08046EC2, 0x08046EC2, 0x08046EC5u);
+  }
+  TIME(0x08046EC4, 0x08046EC6, out == NULL ? 0x08046EC9u : 0x08046ECBu);
+  if (out == NULL) {
+    out = &outLocal;
+    TIME(0x08046EC8, 0x08046EC8, 0x08046ECBu);
+  }
 
   pos = (p->y >> 8) + p->unkF;
   other = (p->x >> 8) - (2 + p->unkE);
   layer = p->unk27;
-  if (p->speedAirY < 0) layer |= 0x80;
+  TIME(0x08046ECA, 0x08046EEE, p->speedAirY < 0 ? 0x08046EF1u : 0x08046EF5u, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0) {
+    layer |= 0x80;
+    TIME(0x08046EF0, 0x08046EF2, 0x08046EF5u);
+  }
+  TIME(0x08046EF4, 0x08046F08, 0x0803FA41u);
   first = PlayerSensorCast(pos, other, layer, 8, &firstRot, CODE(GetTileHeightAndRotation));
   pos2 = (p->y >> 8) + p->unkF;
   other2 = (p->x >> 8) + (2 + p->unkE);
   layer = p->unk27;
-  if (p->speedAirY < 0) layer |= 0x80;
+  TIME(0x08046F0A, 0x08046F2E, p->speedAirY < 0 ? 0x08046F31u : 0x08046F35u, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0) {
+    layer |= 0x80;
+    TIME(0x08046F30, 0x08046F32, 0x08046F35u);
+  }
+  TIME(0x08046F34, 0x08046F44, 0x0803FA41u);
   second = PlayerSensorCast(pos2, other2, layer, 8, &secondRot, CODE(GetTileHeightAndRotation));
+  TIME(0x08046F46, 0x08046F4A, first < second ? 0x08046F4Du : 0x08046F5Du);
   if (first < second) {
     result = first;
     *rot = firstRot;
     *out = second;
+    TIME(0x08046F4C, 0x08046F56, 0x08046F65u, IW, (u32)rot, (u32)out);
   } else {
     result = second;
     *rot = secondRot;
     *out = first;
+    TIME(0x08046F5C, 0x08046F62, 0x08046F65u, IW, (u32)rot, (u32)out);
   }
+  TIME(0x08046F64, 0x08046F74, BACK);
   return result;
 }
 
@@ -678,7 +700,7 @@ s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out) {
     layer |= 0x80;
     TIME(0x08042782, 0x08042784, 0x08042787u);
   }
-  TIME(0x08042786, 0x0804279A, 0x0803FA41u);
+  TIME(0x08042786, 0x0804279C, 0x0803FA41u);
   first = PlayerSensorCast(pos, other, layer, -8, &firstRot, CODE(GetTileHeightAndRotation));
   pos2 = (p->y >> 8) - p->unkF;
   other2 = (p->x >> 8) + (2 + p->unkE);
@@ -688,7 +710,7 @@ s32 PlayerSensorPairUp(struct StagePlayer *p, u8 *rot, s32 *out) {
     layer |= 0x80;
     TIME(0x080427C6, 0x080427C8, 0x080427CBu);
   }
-  TIME(0x080427CA, 0x080427DA, 0x0803FA41u);
+  TIME(0x080427CA, 0x080427DC, 0x0803FA41u);
   second = PlayerSensorCast(pos2, other2, layer, -8, &secondRot, CODE(GetTileHeightAndRotation));
   TIME(0x080427DE, 0x080427E2, first < second ? 0x080427E5u : 0x080427F9u);
   if (first < second) {
@@ -851,13 +873,13 @@ s32 PlayerSensorPairUpTurned(struct StagePlayer *p, u8 *rot, s32 *out) {
     TIME(0x08046DC4, 0x08046DC4, 0x08046DC7u);
   }
 
-  TIME(0x08046DC6, 0x08046DC8, 0x0804273Du);
+  TIME(0x08046DC6, 0x08046DCA, 0x0804273Du);
   result = PlayerSensorPairUp(p, rot, out);
   turn = *rot;
   TIME(0x08046DCC, 0x08046DD6, (turn & 1) ? 0x08046DD9u : 0x08046DDDu, IW);
   if (turn & 1) {
     *rot = 0;
-    TIME(0x08046DD8, 0x08046DDA, 0x08046DEBu);
+    TIME(0x08046DD8, 0x08046DDA, 0x08046DEFu);
     TIME(0x08046DEE, 0x08046DEE, 0x08046DF1u, IW);
   } else {
     TIME(0x08046DDC, 0x08046DE6, (gStageFlags & 0x80) ? 0x08046DE9u : 0x08046DF1u, IW);
@@ -880,32 +902,57 @@ s32 PlayerSensorPairDownTurned(struct StagePlayer *p, u8 *rot, s32 *out) {
   s32 outLocal;
   s32 turn;
 
-  if (rot == NULL) rot = &rotLocal;
-  if (out == NULL) out = &outLocal;
+  TIME(0x08046E00, 0x08046E08, rot == NULL ? 0x08046E0Bu : 0x08046E0Du);
+  if (rot == NULL) {
+    rot = &rotLocal;
+    TIME(0x08046E0A, 0x08046E0A, 0x08046E0Du);
+  }
+  TIME(0x08046E0C, 0x08046E0E, out == NULL ? 0x08046E11u : 0x08046E13u);
+  if (out == NULL) {
+    out = &outLocal;
+    TIME(0x08046E10, 0x08046E10, 0x08046E13u);
+  }
 
+  TIME(0x08046E12, 0x08046E16, 0x08046EADu);
   result = PlayerSensorPairDown(p, rot, out);
   turn = *rot;
+  TIME(0x08046E18, 0x08046E22, (turn & 1) ? 0x08046E25u : 0x08046E29u, IW);
   if (turn & 1) {
     *rot = 0;
-  } else if (gStageFlags & 0x80) {
-    s32 upside = -0x80;
-    upside -= turn;
-    *rot = upside;
+    TIME(0x08046E24, 0x08046E26, 0x08046E3Bu);
+    TIME(0x08046E3A, 0x08046E3A, 0x08046E3Du, IW);
+  } else {
+    TIME(0x08046E28, 0x08046E32, (gStageFlags & 0x80) ? 0x08046E35u : 0x08046E3Du, IW);
+    if (gStageFlags & 0x80) {
+      s32 upside = -0x80;
+      upside -= turn;
+      *rot = upside;
+      TIME(0x08046E34, 0x08046E3A, 0x08046E3Du, IW);
+    }
   }
+  TIME(0x08046E3C, 0x08046E44, BACK);
   return result;
 }
 
 /** PlayerLand, 0x08042814: the player touches the ground: its standing pose and height unless it's on a spring's
  *  run, out of its roll, and the jump's, the air dash's and the characters' own air moves over. */
 void PlayerLand(struct StagePlayer *p) {
+  TIME(0x08042814, 0x08042822, (p->moveState & 0x200) ? 0x08042859u : 0x08042825u, IW);
   if (!(p->moveState & 0x200)) {
-    if (!(p->moveState & 0x800000)) p->unk40 = 4;
+    TIME(0x08042824, 0x0804282C, (p->moveState & 0x800000) ? 0x08042837u : 0x0804282Fu);
+    if (!(p->moveState & 0x800000)) {
+      p->unk40 = 4;
+      TIME(0x0804282E, 0x08042834, 0x08042837u, IW);
+    }
+    TIME(0x08042836, 0x0804283E, (p->moveState & 4) ? 0x08042841u : 0x08042851u, IW);
     if (p->moveState & 4) {
       p->moveState &= ~4;
+      TIME(0x08042840, 0x0804284E, 0x08045139u, IW);
       PlayerSetHeight(p, 14);
     }
     p->unkE = 6;
     p->unkF = 14;
+    TIME(0x08042850, 0x08042856, 0x08042859u, IW, IW);
   }
 
   p->moveState &= ~0x20;
@@ -916,10 +963,20 @@ void PlayerLand(struct StagePlayer *p) {
   p->unk3F = 0;
   p->moveState &= ~0x8000;
 
-  if (p->character == 1) m4aSongNumStop(120);
-  if (p->character == 3) p->moveState &= ~0x6000000;
+  TIME(0x08042858, 0x0804288C, p->character == 1 ? 0x0804288Fu : 0x08042895u, IW, IW, IW, IW, IW, IW, IW, IW);
+  if (p->character == 1) {
+    TIME(0x0804288E, 0x08042892, 0x080978B1u);
+    m4aSongNumStop(120);
+  }
+  TIME(0x08042894, 0x0804289A, p->character == 3 ? 0x0804289Du : 0x080428A5u, IW);
+  if (p->character == 3) {
+    p->moveState &= ~0x6000000;
+    TIME(0x0804289C, 0x080428A2, 0x080428A5u, IW, IW);
+  }
 
   p->unk58 = 0;
+  TIME(0x080428A4, 0x080428AE, 0x08047239u, IW);
   PlayerUpdateAirInput(p);
   p->moveState &= ~0x12;
+  TIME(0x080428B0, 0x080428BE, BACK, IW, IW);
 }

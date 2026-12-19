@@ -326,12 +326,12 @@ void StageHudDrawCounters(void) {
     TIME(0x08053B78, 0x08053BBC, 0x08053BBFu, IW, IW, IW, IW);
     if (gUnknown_03004FEC == 0) {
       u8 next = blink + 1;
-      TIME(0x08053BBE, 0x08053BDA, 0x08053099u);
+      TIME(0x08053BBE, 0x08053BDE, 0x08053099u, IW, IW);
       UiDrawTextFade(&gUnknown_08658070[blink >> 3], &box);
       ((struct StageHud *)TASK_DATA(gCurTask))->noRingsBlink = next % 32u;
-      TIME(0x08053BDC, 0x08053BEC, 0x08053C39u, IW, IW, IW);
+      TIME(0x08053BE0, 0x08053BEE, 0x08053C39u, IW, IW, IW);
     } else {
-      TIME(0x08053BBE, 0x08053BC8, 0x08053C01u);
+      TIME(0x08053BBE, 0x08053BCC, 0x08053C01u, IW, IW);
       TIME(0x08053C00, 0x08053C02, 0x08053C1Bu);
       TIME(0x08053C1A, 0x08053C20, 0x08053099u);
       UiDrawTextFade((const char *)&hud->rings[2], &box);
@@ -349,7 +349,7 @@ void StageHudDrawCounters(void) {
     box.unkE = 3;
     TIME(0x08053B78, 0x08053BC0, 0x08053C09u, IW, IW, IW, IW);
     TIME(0x08053C08, 0x08053C0A, 0x08053C29u);
-    TIME(0x08053C28, 0x08053C36, 0x08053099u);
+    TIME(0x08053C28, 0x08053C36, 0x08053099u, IW, IW);
     UiDrawTextFade((const char *)&hud->rings[0], &box);
   }
 

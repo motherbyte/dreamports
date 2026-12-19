@@ -426,23 +426,23 @@ void PlayerUpdateMovementState(struct StagePlayer *p) {
       }
       break;
     case 2:
-      TIME(0x08047410, 0x08047412, 0x08047239u);
+      TIME(0x08047410, 0x08047414, 0x08047239u);
       PlayerUpdateAirInput(p);
-      TIME(0x08047416, 0x08047418, 0x0804724Du);
+      TIME(0x08047416, 0x0804741A, 0x0804724Du);
       PlayerUpdateAirTimer(p);
-      TIME(0x0804741C, 0x0804741E, 0x0804463Du);
+      TIME(0x0804741C, 0x08047420, 0x0804463Du);
       PlayerAirControl(p);
-      TIME(0x08047422, 0x08047424, 0x0804456Du);
+      TIME(0x08047422, 0x08047426, 0x0804456Du);
       PlayerAirGravity(p);
-      TIME(0x08047428, 0x0804742A, 0x08043E8Du);
+      TIME(0x08047428, 0x0804742C, 0x08043E8Du);
       PlayerClampToStageBounds(p);
-      TIME(0x0804742E, 0x08047430, 0x080470B5u);
+      TIME(0x0804742E, 0x08047432, 0x080470B5u);
       PlayerUpdatePosition(p);
-      TIME(0x08047434, 0x08047436, 0x08047101u);
+      TIME(0x08047434, 0x08047438, 0x08047101u);
       PlayerApplyGravity(p);
-      TIME(0x0804743A, 0x0804743C, 0x080471F1u);
+      TIME(0x0804743A, 0x0804743E, 0x080471F1u);
       PlayerUpdateAirRotation(p);
-      TIME(0x08047440, 0x08047442, 0x08042E09u);
+      TIME(0x08047440, 0x08047444, 0x08042E09u);
       PlayerAirCollision(p);
       TIME(0x08047446, 0x08047446, 0x080474C9u);
       break;
@@ -844,20 +844,39 @@ void PlayerAirGravity(struct StagePlayer *p) {
       if (signedSpeed < -top) {
         speed = signedSpeed + accel;
         signedSpeed = speed;
-        TIME(0x080445BA, 0x080445C6, signedSpeed <= -top ? 0x080445FFu : 0x080445C9u);
-        if (signedSpeed > -top) speed = -top;
+        TIME(0x080445BA, 0x080445C4, signedSpeed <= -top ? 0x080445FFu : 0x080445C7u);
+        if (signedSpeed > -top) {
+          speed = -top;
+          TIME(0x080445C6, 0x080445C8, 0x080445FDu);
+          TIME(0x080445FC, 0x080445FC, 0x080445FFu);
+        }
       }
     } else if (p->unk38 & 0x10) {
-      if ((s8)p->unk40 != 23) p->moveState &= ~1;
+      TIME(0x080445CA, 0x080445D0, 0x080445D3u);
+      TIME(0x080445D2, 0x080445D4, (s8)p->unk40 != 23 ? 0x080445D7u : 0x080445DFu);
+      if ((s8)p->unk40 != 23) {
+        p->moveState &= ~1;
+        TIME(0x080445D6, 0x080445DC, 0x080445DFu, IW);
+      }
       signedSpeed = speed;
       speed = signedSpeed + accel;
       signedSpeed = speed;
+      TIME(0x080445DE, 0x080445EC, signedSpeed > top ? 0x080445EFu : 0x080445FFu);
       if (signedSpeed > top) {
         speed = signedSpeed - accel;
         signedSpeed = speed;
-        if (signedSpeed < top) speed = top;
+        TIME(0x080445EE, 0x080445F8, signedSpeed < top ? 0x080445FBu : 0x080445FFu);
+        if (signedSpeed < top) {
+          speed = top;
+          TIME(0x080445FA, 0x080445FC, 0x080445FFu);
+        }
       }
     }
+#ifndef MATCHING
+    else {
+      TIME(0x080445CA, 0x080445D0, 0x080445FFu);
+    }
+#endif
 #ifdef MATCHING
     p->speedAirX = (accel = speed);
 #else
@@ -1103,7 +1122,7 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
     mask |= mask2;
     TIME(0x08042A62, 0x08042A64, 0x08042A67u);
   }
-  TIME(0x08042A66, 0x08042A76, 0x0803FA41u);
+  TIME(0x08042A66, 0x08042A78, 0x0803FA41u);
   result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
   TIME(0x08042A7A, 0x08042A7E, result <= 0 ? 0x08042A81u : 0x08042A8Bu);
   if (result <= 0) {
@@ -1120,7 +1139,7 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
     mask |= 0x80;
     TIME(0x08042AA4, 0x08042AA6, 0x08042AA9u);
   }
-  TIME(0x08042AA8, 0x08042AB2, 0x0803FA41u);
+  TIME(0x08042AA8, 0x08042AB4, 0x0803FA41u);
   result = PlayerSensorCast(playerX2, playerY2, mask, 8, NULL, CODE(GetTileWidthAndRotation));
   TIME(0x08042AB6, 0x08042ABA, result <= 0 ? 0x08042ABDu : 0x08042AC7u);
   if (result <= 0) {
@@ -1132,11 +1151,11 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
   ptr = &fnOut;
   TIME(0x08042AC6, 0x08042AD2, (gStageFlags & 0x80) ? 0x08042AD5u : 0x08042AEDu, IW);
   if (gStageFlags & 0x80) {
-    TIME(0x08042AD4, 0x08042AD8, 0x08046E01u);
+    TIME(0x08042AD4, 0x08042ADA, 0x08046E01u);
     result = PlayerSensorPairDownTurned(p, &rotation, ptr);
     TIME(0x08042ADC, 0x08042ADC, 0x08042AF5u);
   } else {
-    TIME(0x08042AEC, 0x08042AF0, 0x08046DB5u);
+    TIME(0x08042AEC, 0x08042AF2, 0x08046DB5u);
     result = PlayerSensorPairUpTurned(p, &rotation, ptr);
   }
 
@@ -1174,50 +1193,88 @@ void PlayerAirCollideLeft(struct StagePlayer *p) {
   u32 mask2 = p->unk27;
 
   gravity = gStageFlags & 0x80;
+  TIME(0x08042B5C, 0x08042B76, gravity ? 0x08042BB9u : 0x08042B79u, IW, IW);
   if (!gravity) {
     s32 playerX = (p->x >> 8) - (3 + p->unkE);
     s32 playerY = p->y >> 8;
     mask = mask2;
-    if (p->speedAirY < 0x300) mask |= 0x80;
+    TIME(0x08042B78, 0x08042B94, p->speedAirY > 0x2FF ? 0x08042B9Bu : 0x08042B97u, IW, IW, IW, IW);
+    if (p->speedAirY < 0x300) {
+      mask |= 0x80;
+      TIME(0x08042B96, 0x08042B98, 0x08042B9Bu);
+    }
+    TIME(0x08042B9A, 0x08042BA8, 0x08042BD7u);
+    TIME(0x08042BD6, 0x08042BD8, 0x0803FA41u);
     result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
   } else {
     s32 playerX = (p->x >> 8) - (3 + p->unkE);
     s32 playerY = p->y >> 8;
+    TIME(0x08042BB8, 0x08042BD8, 0x0803FA41u, IW, IW, IW);
     result = PlayerSensorCast(playerX, playerY, mask2, -8, NULL, CODE(GetTileWidthAndRotation));
   }
 
+  TIME(0x08042BDA, 0x08042BDE, result <= 0 ? 0x08042BE1u : 0x08042BF1u);
   if (result <= 0) {
     p->x -= result << 8;
     p->speedAirX = 0;
     p->speedGroundX = p->speedAirY;
+    TIME(0x08042BE0, 0x08042BEE, 0x08042BF1u, IW, IW, IW, IW, IW);
   }
 
   ptr = &fnOut;
+  TIME(0x08042BF0, 0x08042BFC, (gStageFlags & 0x80) ? 0x08042BFFu : 0x08042C15u, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x08042BFE, 0x08042C06, 0x08046E01u);
     result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+    TIME(0x08042C08, 0x08042C08, 0x08042C1Fu);
   } else {
+    TIME(0x08042C14, 0x08042C1C, 0x08046DB5u);
     result = PlayerSensorPairUpTurned(p, &rotation, ptr);
   }
 
+  TIME(0x08042C1E, 0x08042C22, result <= 0 ? 0x08042C25u : 0x08042C4Du);
   if (result <= 0) {
-    if (gStageFlags & 0x80) result = -result;
-    p->y -= result << 8;
-    if (p->speedAirY < 0) p->speedAirY = 0;
-  } else if (p->speedAirY >= 0) {
+    TIME(0x08042C24, 0x08042C2E, (gStageFlags & 0x80) ? 0x08042C31u : 0x08042C33u, IW);
     if (gStageFlags & 0x80) {
-      result = PlayerSensorPairUpTurned(p, &rotation, &fnOut);
-    } else {
-      result = PlayerSensorPairDownTurned(p, &rotation, &fnOut);
+      result = -result;
+      TIME(0x08042C30, 0x08042C30, 0x08042C33u);
     }
-    if (result <= 0) {
-      if (gStageFlags & 0x80) result = -result;
-      p->y += result << 8;
-      p->unk14 = rotation;
-      PlayerLand(p);
+    p->y -= result << 8;
+    TIME(0x08042C32, 0x08042C40, p->speedAirY < 0 ? 0x08042C43u : 0x08042CABu, IW, IW, IW);
+    if (p->speedAirY < 0) {
       p->speedAirY = 0;
-      p->speedGroundX = p->speedAirX;
+      TIME(0x08042C42, 0x08042C46, 0x08042CABu, IW);
+    }
+  } else {
+    TIME(0x08042C4C, 0x08042C52, p->speedAirY < 0 ? 0x08042CABu : 0x08042C55u, IW);
+    if (p->speedAirY >= 0) {
+      TIME(0x08042C54, 0x08042C5E, (gStageFlags & 0x80) ? 0x08042C61u : 0x08042C71u, IW);
+      if (gStageFlags & 0x80) {
+        TIME(0x08042C60, 0x08042C68, 0x08046DB5u);
+        result = PlayerSensorPairUpTurned(p, &rotation, &fnOut);
+        TIME(0x08042C6A, 0x08042C6A, 0x08042C7Bu);
+      } else {
+        TIME(0x08042C70, 0x08042C78, 0x08046E01u);
+        result = PlayerSensorPairDownTurned(p, &rotation, &fnOut);
+      }
+      TIME(0x08042C7A, 0x08042C7E, result <= 0 ? 0x08042C81u : 0x08042CABu);
+      if (result <= 0) {
+        TIME(0x08042C80, 0x08042C8A, (gStageFlags & 0x80) ? 0x08042C8Du : 0x08042C8Fu, IW);
+        if (gStageFlags & 0x80) {
+          result = -result;
+          TIME(0x08042C8C, 0x08042C8C, 0x08042C8Fu);
+        }
+        p->y += result << 8;
+        p->unk14 = rotation;
+        TIME(0x08042C8E, 0x08042CA2, 0x08042815u, IW, IW, IW, IW);
+        PlayerLand(p);
+        p->speedAirY = 0;
+        p->speedGroundX = p->speedAirX;
+        TIME(0x08042CA4, 0x08042CA8, 0x08042CABu, IW, IW, IW);
+      }
     }
   }
+  TIME(0x08042CAA, 0x08042CB0, BACK);
 }
 
 /** PlayerAirCollideRight, 0x08042CB8: going right, the same as PlayerAirCollideLeft going left. */
@@ -1231,50 +1288,88 @@ void PlayerAirCollideRight(struct StagePlayer *p) {
   u32 mask2 = p->unk27;
 
   gravity = gStageFlags & 0x80;
+  TIME(0x08042CB8, 0x08042CD2, gravity ? 0x08042D0Du : 0x08042CD5u, IW, IW);
   if (!gravity) {
     s32 playerX = (p->x >> 8) + (3 + p->unkE);
     s32 playerY = p->y >> 8;
     mask = mask2;
-    if (p->speedAirY < 0x300) mask |= 0x80;
+    TIME(0x08042CD4, 0x08042CEE, p->speedAirY > 0x2FF ? 0x08042CF5u : 0x08042CF1u, IW, IW, IW, IW);
+    if (p->speedAirY < 0x300) {
+      mask |= 0x80;
+      TIME(0x08042CF0, 0x08042CF2, 0x08042CF5u);
+    }
+    TIME(0x08042CF4, 0x08042CFE, 0x08042D27u);
+    TIME(0x08042D26, 0x08042D2A, 0x0803FA41u);
     result = PlayerSensorCast(playerX, playerY, mask, 8, NULL, CODE(GetTileWidthAndRotation));
   } else {
     s32 playerX = (p->x >> 8) + (3 + p->unkE);
     s32 playerY = p->y >> 8;
+    TIME(0x08042D0C, 0x08042D2A, 0x0803FA41u, IW, IW, IW);
     result = PlayerSensorCast(playerX, playerY, mask2, 8, NULL, CODE(GetTileWidthAndRotation));
   }
 
+  TIME(0x08042D2C, 0x08042D30, result <= 0 ? 0x08042D33u : 0x08042D43u);
   if (result <= 0) {
     p->x += result << 8;
     p->speedAirX = 0;
     p->speedGroundX = p->speedAirY;
+    TIME(0x08042D32, 0x08042D40, 0x08042D43u, IW, IW, IW, IW, IW);
   }
 
   ptr = &fnOut;
+  TIME(0x08042D42, 0x08042D4E, (gStageFlags & 0x80) ? 0x08042D51u : 0x08042D65u, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x08042D50, 0x08042D58, 0x08046E01u);
     result = PlayerSensorPairDownTurned(p, &rotation, ptr);
+    TIME(0x08042D5A, 0x08042D5A, 0x08042D6Fu);
   } else {
+    TIME(0x08042D64, 0x08042D6C, 0x08046DB5u);
     result = PlayerSensorPairUpTurned(p, &rotation, ptr);
   }
 
+  TIME(0x08042D6E, 0x08042D72, result <= 0 ? 0x08042D75u : 0x08042D9Du);
   if (result <= 0) {
-    if (gStageFlags & 0x80) result = -result;
-    p->y -= result << 8;
-    if (p->speedAirY < 0) p->speedAirY = 0;
-  } else if (p->speedAirY >= 0) {
+    TIME(0x08042D74, 0x08042D7E, (gStageFlags & 0x80) ? 0x08042D81u : 0x08042D83u, IW);
     if (gStageFlags & 0x80) {
-      result = PlayerSensorPairUpTurned(p, &rotation, &fnOut);
-    } else {
-      result = PlayerSensorPairDownTurned(p, &rotation, &fnOut);
+      result = -result;
+      TIME(0x08042D80, 0x08042D80, 0x08042D83u);
     }
-    if (result <= 0) {
-      if (gStageFlags & 0x80) result = -result;
-      p->y += result << 8;
-      p->unk14 = rotation;
-      PlayerLand(p);
+    p->y -= result << 8;
+    TIME(0x08042D82, 0x08042D90, p->speedAirY < 0 ? 0x08042D93u : 0x08042DFBu, IW, IW, IW);
+    if (p->speedAirY < 0) {
       p->speedAirY = 0;
-      p->speedGroundX = p->speedAirX;
+      TIME(0x08042D92, 0x08042D96, 0x08042DFBu, IW);
+    }
+  } else {
+    TIME(0x08042D9C, 0x08042DA2, p->speedAirY < 0 ? 0x08042DFBu : 0x08042DA5u, IW);
+    if (p->speedAirY >= 0) {
+      TIME(0x08042DA4, 0x08042DAE, (gStageFlags & 0x80) ? 0x08042DB1u : 0x08042DC1u, IW);
+      if (gStageFlags & 0x80) {
+        TIME(0x08042DB0, 0x08042DB8, 0x08046DB5u);
+        result = PlayerSensorPairUpTurned(p, &rotation, &fnOut);
+        TIME(0x08042DBA, 0x08042DBA, 0x08042DCBu);
+      } else {
+        TIME(0x08042DC0, 0x08042DC8, 0x08046E01u);
+        result = PlayerSensorPairDownTurned(p, &rotation, &fnOut);
+      }
+      TIME(0x08042DCA, 0x08042DCE, result <= 0 ? 0x08042DD1u : 0x08042DFBu);
+      if (result <= 0) {
+        TIME(0x08042DD0, 0x08042DDA, (gStageFlags & 0x80) ? 0x08042DDDu : 0x08042DDFu, IW);
+        if (gStageFlags & 0x80) {
+          result = -result;
+          TIME(0x08042DDC, 0x08042DDC, 0x08042DDFu);
+        }
+        p->y += result << 8;
+        p->unk14 = rotation;
+        TIME(0x08042DDE, 0x08042DF2, 0x08042815u, IW, IW, IW, IW);
+        PlayerLand(p);
+        p->speedAirY = 0;
+        p->speedGroundX = p->speedAirX;
+        TIME(0x08042DF4, 0x08042DF8, 0x08042DFBu, IW, IW, IW);
+      }
     }
   }
+  TIME(0x08042DFA, 0x08042E00, BACK);
 }
 
 /** PlayerAirCollision, 0x08042E08: the player's collision in the air, by which way it's moving, a quarter of a turn
@@ -1286,7 +1381,13 @@ void PlayerAirCollision(struct StagePlayer *p) {
 
   TIME(0x08042E08, 0x08042E2A, (airX || airY) ? 0x08042E31u : 0x08042E2Du, IW, IW, IW);
   if (airX || airY) {
-    TIME(0x08042E30, 0x08042E36, 0x080997D9u);
+    TIME(0x08042E30, 0x08042E38, 0x080997D9u);
+    // the BIOS's ArcTan2, from its stub's swi, whose time the console's clock doesn't know yet (it answers -1 and
+    // times nothing), and the stub's way back
+#ifndef MATCHING
+    gba_clock_swi(0x080997D8, 0x0A, (u32)(s32)airX, (u32)(s32)airY, 0, NULL);
+#endif
+    TIME(0x080997DA, 0x080997DA, BACK);
     arcResult = ArcTan2(airX, airY) >> 8;
     TIME(0x08042E3A, 0x08042E3C, 0x08042E3Fu);
   }
@@ -1311,17 +1412,22 @@ void PlayerAirCollision(struct StagePlayer *p) {
 #endif
   switch (arcResult >> 6) {
     case 0:
+      TIME(0x08042E6A, 0x08042E6E, 0x080428CDu);
       PlayerAirCollideDown(p);
+      TIME(0x08042E70, 0x08042E70, 0x08042E89u);
       break;
     case 2:
-      TIME(0x08042E72, 0x08042E74, 0x08042A35u);
+      TIME(0x08042E72, 0x08042E76, 0x08042A35u);
       PlayerAirCollideUp(p);
       TIME(0x08042E78, 0x08042E78, 0x08042E89u);
       break;
     case 1:
+      TIME(0x08042E7A, 0x08042E7E, 0x08042B5Du);
       PlayerAirCollideLeft(p);
+      TIME(0x08042E80, 0x08042E80, 0x08042E89u);
       break;
     case 3:
+      TIME(0x08042E82, 0x08042E86, 0x08042CB9u);
       PlayerAirCollideRight(p);
       break;
   }

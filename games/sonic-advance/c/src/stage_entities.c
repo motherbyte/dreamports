@@ -366,7 +366,7 @@ void Task_EntitiesManager(void) {
               struct MapEntity *me = (void *)((u8 *)interactables + (i - 8));
               TIME(0x08008FC4, 0x08008FCC, 0x0800903Du);
               for (i = 0; (s8)me->x != -1; me++, i++) {
-                TIME(0x0800903C, 0x08009048, 0x08008FD5u, EW);
+                TIME(0x0800903C, 0x08009048, 0x08008FD5u, EW, EW);
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
                   s16 y = MAP_POS(me->y, regionY);
@@ -392,7 +392,7 @@ void Task_EntitiesManager(void) {
 #endif
                 TIME(0x08009038, 0x0800903A, 0x0800903Du);
               }
-              TIME(0x0800903C, 0x08009048, 0x0800904Bu, EW);
+              TIME(0x0800903C, 0x08009048, 0x0800904Bu, EW, EW);
             }
 
             i = REGION_START(itemBoxes, perRow, regionX, regionY);
@@ -402,8 +402,8 @@ void Task_EntitiesManager(void) {
               TIME(0x0800905C, 0x08009062, 0x08009065u);
               for (i = 0; (s8)me->x != -1; me++, i++) {
 #ifndef MATCHING
-                if (i == 0) TIME(0x08009064, 0x08009074, 0x08009077u, EW);
-                else TIME(0x080090D0, 0x080090DC, 0x08009077u, EW);
+                if (i == 0) TIME(0x08009064, 0x08009074, 0x08009077u, EW, EW);
+                else TIME(0x080090D0, 0x080090DC, 0x08009077u, EW, EW);
 #endif
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
@@ -431,8 +431,8 @@ void Task_EntitiesManager(void) {
                 TIME(0x080090CC, 0x080090CE, 0x080090D1u);
               }
 #ifndef MATCHING
-              if (i == 0) TIME(0x08009064, 0x08009070, 0x080090DFu, EW);
-              else TIME(0x080090D0, 0x080090DC, 0x080090DFu, EW);
+              if (i == 0) TIME(0x08009064, 0x08009070, 0x080090DFu, EW, EW);
+              else TIME(0x080090D0, 0x080090DC, 0x080090DFu, EW, EW);
 #endif
             }
 
@@ -447,10 +447,10 @@ void Task_EntitiesManager(void) {
               for (i = 0; (s8)me->x != -1; me++, i++) {
 #ifndef MATCHING
                 if (i == 0) {
-                  TIME(0x080090FA, 0x08009106, 0x0800910Bu, EW);
+                  TIME(0x080090FA, 0x08009106, 0x0800910Bu, EW, EW);
                   TIME(0x0800910A, 0x0800910E, 0x08009111u);
                 }
-                else TIME(0x08009174, 0x08009180, 0x08009111u, EW);
+                else TIME(0x08009174, 0x08009180, 0x08009111u, EW, EW);
 #endif
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
@@ -478,8 +478,8 @@ void Task_EntitiesManager(void) {
                 TIME(0x08009170, 0x08009172, 0x08009175u);
               }
 #ifndef MATCHING
-              if (i == 0) TIME(0x080090FA, 0x08009108, 0x08009237u, EW);
-              else TIME(0x08009174, 0x08009180, 0x08009237u, EW);
+              if (i == 0) TIME(0x080090FA, 0x08009108, 0x08009237u, EW, EW);
+              else TIME(0x08009174, 0x08009182, 0x08009237u, EW, EW);
 #endif
             }
           } else {
@@ -558,7 +558,7 @@ void Task_EntitiesManager(void) {
               struct MapEntity *me = (void *)((u8 *)interactables + (i - 8));
               TIME(0x08009312, 0x0800931A, 0x08009393u);
               for (i = 0; (s8)me->x != -1; me++, i++) {
-                TIME(0x08009392, 0x0800939A, 0x08009329u, EW);
+                TIME(0x08009392, 0x0800939A, 0x08009329u, EW, EW);
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
                   s16 y = MAP_POS(me->y, regionY);
@@ -584,7 +584,7 @@ void Task_EntitiesManager(void) {
 #endif
                 TIME(0x0800938E, 0x08009390, 0x08009393u);
               }
-              TIME(0x08009392, 0x0800939A, 0x0800939Du, EW);
+              TIME(0x08009392, 0x0800939A, 0x0800939Du, EW, EW);
             }
 
             i = REGION_START(itemBoxes, perRow, regionX, regionY);
@@ -593,7 +593,7 @@ void Task_EntitiesManager(void) {
               struct MapEntityItemBox *me = (void *)((u8 *)itemBoxes + (i - 8));
               TIME(0x080093AE, 0x080093B6, 0x0800941Du);
               for (i = 0; (s8)me->x != -1; me++, i++) {
-                TIME(0x0800941C, 0x08009424, 0x080093BDu, EW);
+                TIME(0x0800941C, 0x08009424, 0x080093BDu, EW, EW);
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
                   s16 y = MAP_POS(me->y, regionY);
@@ -619,7 +619,7 @@ void Task_EntitiesManager(void) {
 #endif
                 TIME(0x08009418, 0x0800941A, 0x0800941Du);
               }
-              TIME(0x0800941C, 0x08009424, 0x08009427u, EW);
+              TIME(0x0800941C, 0x08009424, 0x08009427u, EW, EW);
             }
 
             i = REGION_START(enemies, perRow, regionX, regionY);
@@ -632,8 +632,8 @@ void Task_EntitiesManager(void) {
               TIME(0x0800943A, 0x08009440, 0x08009443u);
               for (i = 0; (s8)me->x != -1; me++, i++) {
 #ifndef MATCHING
-                if (i == 0) TIME(0x08009442, 0x0800944A, 0x08009453u, EW);
-                else TIME(0x080094BA, 0x080094C2, 0x08009453u, EW);
+                if (i == 0) TIME(0x08009442, 0x0800944A, 0x08009453u, EW, EW);
+                else TIME(0x080094BA, 0x080094C2, 0x08009453u, EW, EW);
 #endif
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
@@ -661,8 +661,8 @@ void Task_EntitiesManager(void) {
                 TIME(0x080094B6, 0x080094B8, 0x080094BBu);
               }
 #ifndef MATCHING
-              if (i == 0) TIME(0x08009442, 0x0800944A, 0x08009571u, EW);
-              else TIME(0x080094BA, 0x080094C2, 0x08009571u, EW);
+              if (i == 0) TIME(0x08009442, 0x0800944A, 0x08009571u, EW, EW);
+              else TIME(0x080094BA, 0x080094C2, 0x08009571u, EW, EW);
 #endif
             }
           } else {

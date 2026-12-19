@@ -9,6 +9,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "kuraa.h"
+#include "time.h"
 
 extern struct PlayerSpriteInfo gUnknown_03005BE0;   // the player's body sprite
 
@@ -174,12 +175,73 @@ void Task_80737A8(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME(0x080734B0, 0x0807351C, placeX > gStageCamera.x + 368 ? 0x0807353Du : 0x0807351Fu, IW, IW, IW, IW, IW, EW, IW, IW,
+       IW, IW, IW, IW, IW);
+#ifndef MATCHING
+  if (placeX <= gStageCamera.x + 368) {
+    TIME(0x0807351E, 0x08073524, placeX < gStageCamera.x - 128 ? 0x0807353Du : 0x08073527u);
+    if (placeX >= gStageCamera.x - 128) {
+      TIME(0x08073526, 0x08073532, placeY > gStageCamera.y + 288 ? 0x0807353Du : 0x08073535u, IW);
+      if (placeY <= gStageCamera.y + 288)
+        TIME(0x08073534, 0x0807353A, placeY >= gStageCamera.y - 128 ? 0x0807357Du : 0x0807353Du);
+    }
+  }
+  if (IS_OUT_OF_DISPLAY_RANGE(placeX, placeY)) {
+    TIME(0x0807353C, 0x08073548, (u16)(s->x + 128) > 496 ? 0x08073561u : 0x0807354Bu, IW);
+    if ((u16)(s->x + 128) <= 496) {
+      TIME(0x0807354A, 0x08073552, s->y + 128 < 0 ? 0x08073561u : 0x08073555u, IW);
+      if (s->y + 128 >= 0) TIME(0x08073554, 0x0807355E, s->y <= 288 ? 0x0807357Du : 0x08073561u, IW);
+    }
+  }
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(placeX, placeY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, kuraa->base.meX);
+    TIME(0x08073560, 0x0807356C, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0807356E, 0x0807356E, 0x0807367Du);
+    TIME(0x0807367C, 0x08073688, BACK);
     return;
   }
 
+  TIME(0x0807357C, 0x08073584, s->hitboxes[0].index == HITBOX_INACTIVE ? 0x08073631u : 0x08073587u, IW);
+#ifndef MATCHING
+  if (s->hitboxes[0].index != HITBOX_INACTIVE) {
+    // the original's test of the two boxes, across and then down, each its first side against the other's
+    const struct Hitbox *box = &gUnknown_03005BE0.s.hitboxes[0];
+    s32 sl = worldX + s->hitboxes[0].left, sr = sl + (s->hitboxes[0].right - s->hitboxes[0].left);
+    s32 st = worldY + s->hitboxes[0].top, sb = st + (s->hitboxes[0].bottom - s->hitboxes[0].top);
+    s32 l = (gStagePlayer.x >> 8) + box->left, r = l + (box->right - box->left);
+    s32 t = (gStagePlayer.y >> 8) + box->top, b = t + (box->bottom - box->top);
+    int meet;
+    TIME(0x08073586, 0x080735B2, sl > l ? 0x080735CBu : 0x080735B5u, IW, IW, IW);
+    if (sl <= l) {
+      TIME(0x080735B4, 0x080735C4, sr >= l ? 0x080735DFu : 0x080735C7u, IW);
+      meet = sr >= l ? 1 : sl < l ? 0 : 2;
+      if (sr < l) TIME(0x080735C6, 0x080735C8, sl < l ? 0x08073631u : 0x080735CBu);
+    } else {
+      meet = 2;
+    }
+    if (meet == 2) {
+      TIME(0x080735CA, 0x080735DC, r < sl ? 0x08073631u : 0x080735DFu, IW);
+      meet = r >= sl;
+    }
+    if (meet) {
+      TIME(0x080735DE, 0x08073600, st > t ? 0x08073619u : 0x08073603u, IW, IW, IW);
+      if (st <= t) {
+        TIME(0x08073602, 0x08073612, sb >= t ? 0x0807362Bu : 0x08073615u, IW);
+        meet = sb >= t ? 1 : st < t ? 0 : 2;
+        if (sb < t) TIME(0x08073614, 0x08073616, st < t ? 0x08073631u : 0x08073619u);
+      } else {
+        meet = 2;
+      }
+      if (meet == 2) {
+        TIME(0x08073618, 0x08073628, b < st ? 0x08073631u : 0x0807362Bu, IW);
+        meet = b >= st;
+      }
+    }
+    if (meet) TIME(0x0807362A, 0x0807362E, 0x0800C559u);
+  }
+#endif
   if (s->hitboxes[0].index != HITBOX_INACTIVE) {
     if (BOXES_TOUCH(worldX, worldY, s->hitboxes[0], gStagePlayer.x >> 8, gStagePlayer.y >> 8,
                     gUnknown_03005BE0.s.hitboxes[0])) {
@@ -187,15 +249,21 @@ void Task_80737A8(void) {
     }
   }
 
+  TIME(0x08073630, 0x08073640, kuraa->snapFrames + 1 >= KURAA_SNAP_FRAMES ? 0x08073643u : 0x08073659u, IW, IW);
   if (++kuraa->snapFrames >= KURAA_SNAP_FRAMES) {
     s->prevVariant = 0xFF;
     s->variant = KURAA_WALKING;
     gCurTask->main = CODE(Task_KuraaInit);
+    TIME(0x08073642, 0x08073656, 0x08073659u, IW, IW, IW, IW);
   }
 
+  TIME(0x08073658, 0x0807365C, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0807365E, 0x08073662, 0x08004159u);
   DisplaySprite(s);
   s->frameFlags |= SPRITE_FLIP_X;
+  TIME(0x08073664, 0x08073672, 0x08004159u, IW, IW);
   DisplaySprite(s);
   s->frameFlags &= ~SPRITE_FLIP_X;
+  TIME(0x08073674, 0x08073688, BACK, IW, IW);
 }

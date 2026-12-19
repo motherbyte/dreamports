@@ -199,7 +199,7 @@ void PlayerCollisionHelperB(void) {
 #endif
     if (ring->velY > 0) {
 #ifndef MATCHING
-      TIME(0x08041440, 0x0804144E, 0x080401E9u, IW);
+      TIME(0x08041440, 0x08041450, 0x080401E9u, IW);
 #endif
       s32 res = sa2__sub_801F100(ringY, floorX, ring->layer, 8, CODE(sa2__sub_801EC3C));
 #ifndef MATCHING
