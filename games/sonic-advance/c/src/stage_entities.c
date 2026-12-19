@@ -456,7 +456,19 @@ void Task_EntitiesManager(void) {
                   s16 x = MAP_POS(me->x, regionX);
                   s16 y = MAP_POS(me->y, regionY);
                   if (x >= across[0] && x <= across[2] && y >= across[1] && y <= across[3]) {
-                    TIME(0x08009110, 0x0800916A, 0x08009171u, EW, EW, IW, IW, IW, IW, EW, ROM);
+#ifndef MATCHING
+                    {
+                      // a create function timed by its own runs is called through the veneer at 0x08099854; the
+                      // rest aren't timed yet
+                      void CreateEntity_Drisame(struct MapEntity *, u16, u16, u8);
+                      if (gUnknown_080B823C[me->index] == CODE(CreateEntity_Drisame)) {
+                        TIME(0x08009110, 0x0800916E, 0x08099855u, EW, EW, IW, IW, IW, IW, EW, ROM);
+                        TIME(0x08099854, 0x08099854, 0x080727D9u);
+                      } else {
+                        TIME(0x08009110, 0x0800916A, 0x08009171u, EW, EW, IW, IW, IW, IW, EW, ROM);
+                      }
+                    }
+#endif
                     CALL(gUnknown_080B823C[me->index])(me, regionX, regionY, i);
                   }
 #ifndef MATCHING
@@ -642,7 +654,19 @@ void Task_EntitiesManager(void) {
                   s16 x = MAP_POS(me->x, regionX);
                   s16 y = MAP_POS(me->y, regionY);
                   if (x >= down[0] && x <= down[2] && y >= down[1] && y <= down[3]) {
-                    TIME(0x08009454, 0x080094B0, 0x080094B7u, EW, EW, IW, IW, IW, IW, EW, ROM);
+#ifndef MATCHING
+                    {
+                      // a create function timed by its own runs is called through the veneer at 0x08099854; the
+                      // rest aren't timed yet
+                      void CreateEntity_Drisame(struct MapEntity *, u16, u16, u8);
+                      if (gUnknown_080B823C[me->index] == CODE(CreateEntity_Drisame)) {
+                        TIME(0x08009454, 0x080094B4, 0x08099855u, EW, EW, IW, IW, IW, IW, EW, ROM);
+                        TIME(0x08099854, 0x08099854, 0x080727D9u);
+                      } else {
+                        TIME(0x08009454, 0x080094B0, 0x080094B7u, EW, EW, IW, IW, IW, IW, EW, ROM);
+                      }
+                    }
+#endif
                     CALL(gUnknown_080B823C[me->index])(me, regionX, regionY, i);
                   }
 #ifndef MATCHING

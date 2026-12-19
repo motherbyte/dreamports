@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "extra_hooks.h"
+#include "time.h"
 
 #define MOVESTATE_DEAD 0x80
 #define ITEM_EFFECT_INVINCIBLE 0x02
@@ -80,6 +81,41 @@ struct RoomEventRings {
     || (BOX_LEFT(x0, b0) >= BOX_LEFT(x1, b1) && BOX_RIGHT(x1, b1) >= BOX_LEFT(x0, b0)))              \
    && ((BOX_TOP(y0, b0) <= BOX_TOP(y1, b1) && BOX_BOTTOM(y0, b0) >= BOX_TOP(y1, b1))                 \
        || (BOX_TOP(y0, b0) >= BOX_TOP(y1, b1) && BOX_BOTTOM(y1, b1) >= BOX_TOP(y0, b0))))
+#ifndef MATCHING
+// the console's time for Coll_Player_Enemy_Attack's test of two boxes, its code from `at`: across and then down, each
+// its first side against the other's, going on to `miss` or to the code past the test, at `at` + 0x96
+#define BOXES_TOUCH_TIME(at, miss, x0, y0, b0, x1, y1, b1)                                                       \
+  do {                                                                                                           \
+    s32 l0_ = BOX_LEFT(x0, b0), r0_ = BOX_RIGHT(x0, b0), t0_ = BOX_TOP(y0, b0), d0_ = BOX_BOTTOM(y0, b0);       \
+    s32 l1_ = BOX_LEFT(x1, b1), r1_ = BOX_RIGHT(x1, b1), t1_ = BOX_TOP(y1, b1), d1_ = BOX_BOTTOM(y1, b1);       \
+    int meet_;                                                                                                   \
+    TIME((at), (at) + 0x22, l0_ > l1_ ? (at) + 0x3Bu : (at) + 0x25u, IW, IW, IW);                                \
+    if (l0_ <= l1_) {                                                                                            \
+      TIME((at) + 0x24, (at) + 0x34, r0_ >= l1_ ? (at) + 0x4Du : (at) + 0x37u, IW);                              \
+      meet_ = r0_ >= l1_ ? 1 : l0_ < l1_ ? 0 : 2;                                                               \
+      if (r0_ < l1_) TIME((at) + 0x36, (at) + 0x38, l0_ < l1_ ? (miss) : (at) + 0x3Bu);                          \
+    } else {                                                                                                     \
+      meet_ = 2;                                                                                                 \
+    }                                                                                                            \
+    if (meet_ == 2) {                                                                                            \
+      TIME((at) + 0x3A, (at) + 0x4A, r1_ < l0_ ? (miss) : (at) + 0x4Du, IW);                                     \
+      meet_ = r1_ >= l0_;                                                                                        \
+    }                                                                                                            \
+    if (meet_) {                                                                                                 \
+      TIME((at) + 0x4C, (at) + 0x6C, t0_ > t1_ ? (at) + 0x85u : (at) + 0x6Fu, IW, IW, IW);                       \
+      if (t0_ <= t1_) {                                                                                          \
+        TIME((at) + 0x6E, (at) + 0x7E, d0_ >= t1_ ? (at) + 0x97u : (at) + 0x81u, IW);                            \
+        meet_ = d0_ >= t1_ ? 1 : t0_ < t1_ ? 0 : 2;                                                             \
+        if (d0_ < t1_) TIME((at) + 0x80, (at) + 0x82, t0_ < t1_ ? (miss) : (at) + 0x85u);                        \
+      } else {                                                                                                   \
+        meet_ = 2;                                                                                               \
+      }                                                                                                          \
+      if (meet_ == 2) TIME((at) + 0x84, (at) + 0x94, d1_ < t0_ ? (miss) : (at) + 0x97u, IW);                     \
+    }                                                                                                            \
+  } while (0)
+#else
+#define BOXES_TOUCH_TIME(at, miss, x0, y0, b0, x1, y1, b1)
+#endif
 
 /** Coll_Player_Enemy_Attack, 0x0800B4F8: an enemy's sprite at a place meeting each character alive, and whether it
  *  was beaten. A character's attack box beats it, and sends them back up if they were falling; their body beats it
@@ -92,20 +128,41 @@ u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 sx, s16 sy) {
   s32 i;
 
   i = 0;
+  TIME(0x0800B4F8, 0x0800B51C, s->hitboxes[0].index == -1 ? 0x0800B51Fu : 0x0800B541u, IW);
   if (s->hitboxes[0].index == -1) {
+    TIME(0x0800B51E, 0x0800B51E, 0x0800B783u);
+    TIME(0x0800B782, 0x0800B792, BACK);
     return 0;
   }
 
   i = 0;
   eb = TASK_DATA(gCurTask);
+  TIME(0x0800B540, 0x0800B55C, 0x0800B55Fu, IW, IW);
   do {
     player = PLAYER(i);
     sprPlayer = &player->bodySprite->s;
+    TIME(0x0800B55E, 0x0800B564, i == 0 ? 0x0800B569u : 0x0800B567u);
+#ifndef MATCHING
+    if (i != 0) TIME(0x0800B566, 0x0800B566, 0x0800B569u);
+#endif
+    TIME(0x0800B568, 0x0800B578, (player->moveState & MOVESTATE_DEAD) ? 0x0800B57Bu : 0x0800B57Du, IW, IW);
+#ifndef MATCHING
+    if (player->moveState & MOVESTATE_DEAD) TIME(0x0800B57A, 0x0800B57A, 0x0800B76Fu);
+#endif
 
     if (!(player->moveState & MOVESTATE_DEAD)) {
+      TIME(0x0800B57C, 0x0800B582, gGameMode > 1 ? 0x0800B585u : 0x0800B595u, IW);
+#ifndef MATCHING
+      if (gGameMode > 1)
+        TIME(0x0800B584, 0x0800B592, (s8)eb->me->x == MAP_ENTITY_BEATEN_ELSEWHERE ? 0x0800B521u : 0x0800B595u, IW, EW);
+#endif
       if (gGameMode > 1 && ((s8)eb->me->x == MAP_ENTITY_BEATEN_ELSEWHERE)) {
+        TIME(0x0800B520, 0x0800B532, 0x0801FEA1u);
         CreateDustCloud(sx, sy);
+        TIME(0x0800B534, 0x0800B53A, 0x08054921u);
         CreateTrappedAnimal(sx, sy);
+        TIME(0x0800B53C, 0x0800B53E, 0x0800B785u);
+        TIME(0x0800B784, 0x0800B792, BACK);
         return 1;
       }
 
@@ -120,52 +177,88 @@ u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 sx, s16 sy) {
           return 1;
         }
 #endif
+        TIME(0x0800B594, 0x0800B59E, sprPlayer->hitboxes[1].index != -1 ? 0x0800B5A1u : 0x0800B675u, IW);
         if (sprPlayer->hitboxes[1].index != -1) {
+          BOXES_TOUCH_TIME(0x0800B5A0, 0x0800B675u, sx, sy, s->hitboxes[0], player->x >> 8, player->y >> 8,
+                           sprPlayer->hitboxes[1]);
           if (BOXES_TOUCH(sx, sy, s->hitboxes[0], player->x >> 8, player->y >> 8, sprPlayer->hitboxes[1])) {
+            TIME(0x0800B636, 0x0800B63C, gGameMode > 1 ? 0x0800B63Fu : 0x0800B655u, IW);
             if (gGameMode > 1) {
-              struct RoomEventEnemy *roomEvent = CreateRoomEvent();
+              struct RoomEventEnemy *roomEvent;
+              TIME(0x0800B63E, 0x0800B640, 0x080182B1u);
+              roomEvent = CreateRoomEvent();
               roomEvent->type = ROOMEVENT_ENEMY_DESTROYED;
               roomEvent->x = eb->regionX;
               roomEvent->y = eb->regionY;
               roomEvent->id = eb->id;
+              TIME(0x0800B642, 0x0800B652, 0x0800B655u, IW, IW, IW, IW, IW, IW, IW);
             }
 
+            TIME(0x0800B654, 0x0800B65C, player->speedAirY > 0 ? 0x0800B65Fu : 0x0800B743u, IW, IW);
             if (player->speedAirY > 0) {
               player->speedAirY = -player->speedAirY;
+              TIME(0x0800B65E, 0x0800B662, 0x0800B743u, IW);
             }
 
+            TIME(0x0800B742, 0x0800B74E, 0x0801FEA1u);
             CreateDustCloud(sx, sy);
+            TIME(0x0800B750, 0x0800B756, 0x08054921u);
             CreateTrappedAnimal(sx, sy);
+            TIME(0x0800B758, 0x0800B75E, 0x080095CDu);
             CreateEnemyDefeatScoreAndManageLives(sx, sy);
+            TIME(0x0800B760, 0x0800B762, 0x0800B785u);
+            TIME(0x0800B784, 0x0800B792, BACK);
 
             return 1;
           }
         }
 
+        TIME(0x0800B674, 0x0800B67E, sprPlayer->hitboxes[0].index != -1 ? 0x0800B681u : 0x0800B76Fu, IW);
+#ifndef MATCHING
+        if (sprPlayer->hitboxes[0].index != -1)
+          BOXES_TOUCH_TIME(0x0800B680, 0x0800B76Fu, sx, sy, s->hitboxes[0], player->x >> 8, player->y >> 8,
+                           sprPlayer->hitboxes[0]);
+#endif
         if (sprPlayer->hitboxes[0].index != -1
             && (BOXES_TOUCH(sx, sy, s->hitboxes[0], player->x >> 8, player->y >> 8, sprPlayer->hitboxes[0]))) {
+          TIME(0x0800B716, 0x0800B722, (player->itemEffect & ITEM_EFFECT_INVINCIBLE) ? 0x0800B725u : 0x0800B769u, IW);
           if (player->itemEffect & ITEM_EFFECT_INVINCIBLE) {
+            TIME(0x0800B724, 0x0800B72A, gGameMode > 1 ? 0x0800B72Du : 0x0800B743u, IW);
             if (gGameMode > 1) {
-              struct RoomEventEnemy *roomEvent = CreateRoomEvent();
+              struct RoomEventEnemy *roomEvent;
+              TIME(0x0800B72C, 0x0800B72E, 0x080182B1u);
+              roomEvent = CreateRoomEvent();
               roomEvent->type = ROOMEVENT_ENEMY_DESTROYED;
               roomEvent->x = eb->regionX;
               roomEvent->y = eb->regionY;
               roomEvent->id = eb->id;
+              TIME(0x0800B730, 0x0800B740, 0x0800B743u, IW, IW, IW, IW, IW, IW, IW);
             }
 
+            TIME(0x0800B742, 0x0800B74E, 0x0801FEA1u);
             CreateDustCloud(sx, sy);
+            TIME(0x0800B750, 0x0800B756, 0x08054921u);
             CreateTrappedAnimal(sx, sy);
+            TIME(0x0800B758, 0x0800B75E, 0x080095CDu);
             CreateEnemyDefeatScoreAndManageLives(sx, sy);
+            TIME(0x0800B760, 0x0800B762, 0x0800B785u);
+            TIME(0x0800B784, 0x0800B792, BACK);
 
             return 1;
           } else {
+            TIME(0x0800B768, 0x0800B76C, 0x0800C559u);
             Coll_DamagePlayer(player);
           }
         }
       }
     }
+    TIME(0x0800B76E, 0x0800B77E, i + 1 < (s8)gUnknown_03005088 ? 0x0800B781u : 0x0800B783u, IW);
+#ifndef MATCHING
+    if (i + 1 < (s8)gUnknown_03005088) TIME(0x0800B780, 0x0800B780, 0x0800B55Fu);
+#endif
   } while (++i < (s8)gUnknown_03005088);
 
+  TIME(0x0800B782, 0x0800B792, BACK);
   return 0;
 }
 
