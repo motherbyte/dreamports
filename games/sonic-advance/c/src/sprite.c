@@ -18,12 +18,14 @@ s32 animCmd_JumpBack(void *cursor, struct Sprite *s) {
   struct ACmdJumpBack *cmd = cursor;
 
   s->animCursor -= cmd->offset;
+  TIME(0x08004AF0, 0x08004AFA, BACK, (u32)cmd, (u32)s, (u32)s);
   return 1;
 }
 
 /** animCmd_End, 0x08004AFC: the animation is over. */
 s32 animCmd_End(void *cursor, struct Sprite *s) {
   s->frameFlags |= SPRITE_FLAG_ANIM_OVER;
+  TIME(0x08004AFC, 0x08004B08, BACK, (u32)s, (u32)s);
   return 0;
 }
 

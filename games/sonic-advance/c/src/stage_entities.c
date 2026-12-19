@@ -517,14 +517,14 @@ void Task_EntitiesManager(void) {
     }
 #ifndef MATCHING
     else if (gStageCamera.x == em->prevCamX) {
-      TIME(0x08008F18, 0x08008F24, 0x0800926Du, IW, IW);
+      TIME(0x08008F18, 0x08008F26, 0x0800926Du, IW, IW);
     } else if (across[0] == across[2]) {
       TIME(0x08008F18, 0x08008F24, 0x08008F29u, IW, IW);
-      TIME(0x08008F28, 0x08008F36, 0x0800926Du, IW, IW);
+      TIME(0x08008F28, 0x08008F38, 0x0800926Du, IW, IW);
     } else {
       TIME(0x08008F18, 0x08008F24, 0x08008F29u, IW, IW);
       TIME(0x08008F28, 0x08008F36, 0x08008F3Bu, IW, IW);
-      TIME(0x08008F3A, 0x08008F4A, 0x0800926Du, IW, IW);
+      TIME(0x08008F3A, 0x08008F4C, 0x0800926Du, IW, IW);
     }
 #endif
 
@@ -632,28 +632,31 @@ void Task_EntitiesManager(void) {
               TIME(0x0800943A, 0x08009440, 0x08009443u);
               for (i = 0; (s8)me->x != -1; me++, i++) {
 #ifndef MATCHING
-                if (i == 0) TIME(0x08009442, 0x0800944A, 0x08009453u, EW, EW);
-                else TIME(0x080094BA, 0x080094C2, 0x08009453u, EW, EW);
+                if (i == 0) {
+                  TIME(0x08009442, 0x0800944A, 0x0800944Fu, EW, EW);
+                  TIME(0x0800944E, 0x08009452, 0x08009455u);
+                }
+                else TIME(0x080094BA, 0x080094C2, 0x08009455u, EW, EW);
 #endif
                 if ((s8)me->x >= -2) {
                   s16 x = MAP_POS(me->x, regionX);
                   s16 y = MAP_POS(me->y, regionY);
                   if (x >= down[0] && x <= down[2] && y >= down[1] && y <= down[3]) {
-                    TIME(0x08009452, 0x080094B0, 0x080094B7u, EW, EW, IW, IW, IW, IW, EW, ROM);
+                    TIME(0x08009454, 0x080094B0, 0x080094B7u, EW, EW, IW, IW, IW, IW, EW, ROM);
                     CALL(gUnknown_080B823C[me->index])(me, regionX, regionY, i);
                   }
 #ifndef MATCHING
                   else if (x < down[0]) {
-                    TIME(0x08009452, 0x08009480, 0x080094B7u, EW, EW, IW);
+                    TIME(0x08009454, 0x08009480, 0x080094B7u, EW, EW, IW);
                   } else if (x > down[2]) {
-                    TIME(0x08009452, 0x08009488, 0x080094B7u, EW, EW, IW, IW);
+                    TIME(0x08009454, 0x08009488, 0x080094B7u, EW, EW, IW, IW);
                   } else if (y < down[1]) {
-                    TIME(0x08009452, 0x08009494, 0x080094B7u, EW, EW, IW, IW, IW);
+                    TIME(0x08009454, 0x08009494, 0x080094B7u, EW, EW, IW, IW, IW);
                   } else {
-                    TIME(0x08009452, 0x0800949C, 0x080094B7u, EW, EW, IW, IW, IW, IW);
+                    TIME(0x08009454, 0x0800949C, 0x080094B7u, EW, EW, IW, IW, IW, IW);
                   }
                 } else {
-                  TIME(0x08009452, 0x0800945A, 0x080094B7u);
+                  TIME(0x08009454, 0x0800945A, 0x080094B7u);
                 }
 #else
                 }
@@ -661,8 +664,8 @@ void Task_EntitiesManager(void) {
                 TIME(0x080094B6, 0x080094B8, 0x080094BBu);
               }
 #ifndef MATCHING
-              if (i == 0) TIME(0x08009442, 0x0800944A, 0x08009571u, EW, EW);
-              else TIME(0x080094BA, 0x080094C2, 0x08009571u, EW, EW);
+              if (i == 0) TIME(0x08009442, 0x0800944C, 0x08009571u, EW, EW);
+              else TIME(0x080094BA, 0x080094C4, 0x08009571u, EW, EW);
 #endif
             }
           } else {
@@ -700,14 +703,14 @@ void Task_EntitiesManager(void) {
     }
 #ifndef MATCHING
     else if (gStageCamera.y == em->prevCamY) {
-      TIME(0x0800926C, 0x0800927A, 0x080095A9u, IW, IW);
+      TIME(0x0800926C, 0x0800927C, 0x080095A9u, IW, IW);
     } else if (down[1] == down[3]) {
       TIME(0x0800926C, 0x0800927A, 0x0800927Fu, IW, IW);
-      TIME(0x0800927E, 0x0800928E, 0x080095A9u, IW, IW);
+      TIME(0x0800927E, 0x08009290, 0x080095A9u, IW, IW);
     } else {
       TIME(0x0800926C, 0x0800927A, 0x0800927Fu, IW, IW);
       TIME(0x0800927E, 0x0800928E, 0x08009293u, IW, IW);
-      TIME(0x08009292, 0x0800929C, 0x080095A9u, IW, IW);
+      TIME(0x08009292, 0x0800929E, 0x080095A9u, IW, IW);
     }
 #endif
 

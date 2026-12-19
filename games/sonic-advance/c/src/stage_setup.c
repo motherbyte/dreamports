@@ -688,9 +688,9 @@ void Task_StageMusicManager(void) {
     s32 status = gStageMPlayInfo_BGM.u.status;
     if (gStageMPlayInfo_BGM.u.statusLo != 0 && status >= 0) {
       if (!(gStagePlayer.itemEffect & 2)) {
-        TIME(0x0803C9B6, 0x0803C9E2, 0x080978B1u, ROM, IW, IW, IW);
+        TIME(0x0803C9B6, 0x0803C9E0, 0x080978B1u, ROM, IW, IW, IW);
         m4aSongNumStop(28);
-        TIME(0x0803C9E4, 0x0803C9E4, 0x0803CB09u);
+        TIME(0x0803C9E2, 0x0803C9E2, 0x0803CB09u);
         TIME(0x0803CB08, 0x0803CB0C, BACK);
         return;
       }
@@ -711,10 +711,10 @@ void Task_StageMusicManager(void) {
 #endif
 
   if (header != gStageSongTable[0x133].header && header != gStageSongTable[28].header && (gStagePlayer.itemEffect & 2)) {
-    TIME(0x0803C9E8, 0x0803CA0C, gUnknown_03005040[2] == 0 ? 0x0803CA0Fu : 0x0803CA25u, ROM, ROM, IW, IW);
+    TIME(0x0803C9E8, 0x0803CA0E, gUnknown_03005040[2] == 0 ? 0x0803CA11u : 0x0803CA25u, ROM, ROM, IW, IW);
     if (gUnknown_03005040[2] == 0) {
       gUnknown_03005040[2] = 0;
-      TIME(0x0803CA0E, 0x0803CA14, 0x0803CADFu, IW);
+      TIME(0x0803CA10, 0x0803CA14, 0x0803CADFu, IW);
       TIME(0x0803CADE, 0x0803CAE6, 0x0803CB09u);
       TIME(0x0803CB08, 0x0803CB0C, BACK);
       m4aSongNumStart(28);
@@ -767,9 +767,9 @@ void Task_StageMusicManager(void) {
 
   if ((gUnknown_03005040[1] & 0xF0) == 0x30) {
     gUnknown_03005040[1] &= 0x0F;
-    TIME(0x0803CA70, 0x0803CA8A, 0x080978B1u, IW, IW, ROM, ROM);
+    TIME(0x0803CA70, 0x0803CA86, 0x080978B1u, IW, IW, ROM);
     m4aSongNumStop(gUnknown_084A6A08[gUnknown_03005040[1]]);
-    TIME(0x0803CA8C, 0x0803CA96, 0x0803CA9Du, IW, ROM);
+    TIME(0x0803CA88, 0x0803CA96, 0x0803CA9Du, IW, ROM);
     m4aSongNumStart(gUnknown_084A69E4[gCurrentLevel]);
     TIME(0x0803CA9C, 0x0803CA9E, 0x0803CAA1u);
     StageMusicResume();

@@ -1041,64 +1041,110 @@ void PlayerAirCollideDown(struct StagePlayer *p) {
   playerX = (p->x >> 8) - (3 + p->unkE);
   playerY = p->y >> 8;
   mask = mask2;
+  TIME(0x080428CC, 0x080428F8, p->speedAirY < 0x300 ? 0x080428FBu : 0x080428FFu, IW, IW, IW, IW, IW);
   if (p->speedAirY < 0x300) {
     mask = 0x80;
     mask |= mask2;
+    TIME(0x080428FA, 0x080428FC, 0x080428FFu);
   }
+  TIME(0x080428FE, 0x08042910, 0x0803FA41u);
   result = PlayerSensorCast(playerX, playerY, mask, -8, NULL, CODE(GetTileWidthAndRotation));
+  TIME(0x08042912, 0x08042916, result <= 0 ? 0x08042919u : 0x08042923u);
   if (result <= 0) {
     p->x -= result << 8;
     p->speedAirX = 0;
+    TIME(0x08042918, 0x08042920, 0x08042923u, IW, IW, IW);
   }
 
   playerX2 = (p->x >> 8) + (3 + p->unkE);
   playerY2 = p->y >> 8;
   mask = mask2;
-  if (p->speedAirY < 0x300) mask |= 0x80;
+  TIME(0x08042922, 0x0804293A, p->speedAirY < 0x300 ? 0x0804293Du : 0x08042941u, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) {
+    mask |= 0x80;
+    TIME(0x0804293C, 0x0804293E, 0x08042941u);
+  }
+  TIME(0x08042940, 0x0804294C, 0x0803FA41u);
   result = PlayerSensorCast(playerX2, playerY2, mask, 8, NULL, CODE(GetTileWidthAndRotation));
+  TIME(0x0804294E, 0x08042952, result <= 0 ? 0x08042955u : 0x0804295Fu);
   if (result <= 0) {
     p->x += result << 8;
     p->speedAirX = 0;
+    TIME(0x08042954, 0x0804295C, 0x0804295Fu, IW, IW, IW);
   }
 
   ptr = &fnOut;
+  TIME(0x0804295E, 0x0804296A, (gStageFlags & 0x80) ? 0x0804296Du : 0x08042985u, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x0804296C, 0x08042972, 0x08046DB5u);
     result = PlayerSensorPairUpTurned(p, &rotation, ptr);
+    TIME(0x08042974, 0x08042974, 0x0804298Du);
   } else {
+    TIME(0x08042984, 0x0804298A, 0x08046E01u);
     result = PlayerSensorPairDownTurned(p, &rotation, ptr);
   }
 
+  TIME(0x0804298C, 0x08042990, result < 0 ? 0x08042993u : 0x08042A27u);
   if (result < 0) {
     s8 rotCopy;
     s32 near = p->speedAirY >> 8;
     near += 6;
     near = -near;
 
+    TIME(0x08042992, 0x0804299E, result >= near ? 0x080429A7u : 0x080429A1u, IW);
+#ifndef MATCHING
+    if (result < near) TIME(0x080429A0, 0x080429A4, fnOut >= near ? 0x080429A7u : 0x08042A27u);
+#endif
     if (result >= near || fnOut >= near) {
       s32 airY;
       p->unk14 = rotation;
-      if (gStageFlags & 0x80) result = -result;
+      TIME(0x080429A6, 0x080429B6, (gStageFlags & 0x80) ? 0x080429B9u : 0x080429BBu, IW, IW, IW);
+      if (gStageFlags & 0x80) {
+        result = -result;
+        TIME(0x080429B8, 0x080429B8, 0x080429BBu);
+      }
       p->y += result << 8;
+      TIME(0x080429BA, 0x080429C6, 0x08042815u, IW, IW);
       PlayerLand(p);
 
+      TIME(0x080429C8, 0x080429D6, ((rotation + 32) & 0x40) ? 0x080429D9u : 0x080429F1u, IW);
       if ((rotation + 32) & 0x40) {
         p->speedAirX = 0;
-        if (p->speedAirY > 0xBD0) p->speedAirY = 0xBD0;
-      } else if (!((rotation + 16) & 0x20)) {
-        p->speedAirY = 0;
-        p->speedGroundX = p->speedAirX;
-        return;
+        TIME(0x080429D8, 0x080429E6, p->speedAirY > 0xBD0 ? 0x080429E9u : 0x08042A0Bu, IW, IW);
+        if (p->speedAirY > 0xBD0) {
+          p->speedAirY = 0xBD0;
+          TIME(0x080429E8, 0x080429EA, 0x08042A0Bu, IW);
+        }
       } else {
-        p->speedAirY >>= 1;
+        TIME(0x080429F0, 0x080429FA, ((rotation + 16) & 0x20) ? 0x08042A03u : 0x080429FDu);
+        if (!((rotation + 16) & 0x20)) {
+          p->speedAirY = 0;
+          p->speedGroundX = p->speedAirX;
+          TIME(0x080429FC, 0x08042A00, 0x08042A25u, IW, IW);
+          TIME(0x08042A24, 0x08042A32, BACK, IW);
+          return;
+        } else {
+          p->speedAirY >>= 1;
+          TIME(0x08042A02, 0x08042A08, 0x08042A0Bu, IW, IW);
+        }
       }
 
       airY = p->speedAirY;
-      if (airY < 0) airY = -airY;
+      TIME(0x08042A0A, 0x08042A10, airY < 0 ? 0x08042A13u : 0x08042A15u, IW);
+      if (airY < 0) {
+        airY = -airY;
+        TIME(0x08042A12, 0x08042A12, 0x08042A15u);
+      }
       p->speedGroundX = airY;
       rotCopy = rotation;
-      if (rotCopy < 0) p->speedGroundX = -airY;
+      TIME(0x08042A14, 0x08042A20, rotCopy < 0 ? 0x08042A23u : 0x08042A27u, IW, IW);
+      if (rotCopy < 0) {
+        p->speedGroundX = -airY;
+        TIME(0x08042A22, 0x08042A24, 0x08042A27u, IW);
+      }
     }
   }
+  TIME(0x08042A26, 0x08042A32, BACK);
 }
 
 /** PlayerAirCollideUp, 0x08042A34: rising, the walls at the player's sides stop it, and a ceiling over it stops the

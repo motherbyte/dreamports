@@ -38,7 +38,8 @@ s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, S
     TIME(0x0803FA40, 0x0803FA58, 0x0803FA5Du);
   }
 #ifndef MATCHING
-  outAt = (u32)(uintptr_t)outRotation;
+  // the console's memory where the Dreamport keeps it, and otherwise a local, which the original keeps on its stack
+  outAt = (uintptr_t)outRotation - EW < 0x08000000u ? (u32)(uintptr_t)outRotation : IW;
 #endif
   found = &local[0];
   found++;
