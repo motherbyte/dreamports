@@ -172,7 +172,11 @@ void gba_clock_divsi3(uint32_t at, int32_t numerator, int32_t denominator, uint3
 
 /** The same for ARM code, read a word at a time, as a cartridge's start or its interrupt code: every instruction
  *  runs but a branch that doesn't go where its next does, and each load or store that doesn't read the program
- *  counter, a halfword's too, takes the next address of `at`. */
+ *  counter (a halfword's, signed byte's or block move's too) takes the next address of `at`, and a mul/mla takes the
+ *  next as its Rs multiplier. */
 void gba_clock_run_arm(uint32_t from, uint32_t to, uint32_t next, const uint32_t *at, int count);
+
+/** One ARM instruction whose condition did not hold: takes only its fetch cycle, going on to `pc + 4`. */
+void gba_clock_arm_skip(uint32_t pc);
 
 #endif

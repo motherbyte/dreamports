@@ -115,6 +115,32 @@ const { instance } = await WebAssembly.instantiate(readFileSync(order), { env: n
 const seen = instance.exports.run(), ended = instance.exports.ended();
 check(ended === 1 && seen === 1, `in one run, the frame that ended before the V-blank's interrupt is over when the handler starts: ${ended} frame${ended === 1 ? '' : 's'} ended, ${seen} of them before the handler`);
 
+// ARM block transfers, multiply timing, and a taken EQ branch tested directly against the emulator
+const armRom = madeUpGame({ size: 0x80000 }).rom;
+[
+  0xE3A0D403, // mov sp, #0x03000000
+  0xE28DDC7F, // add sp, sp, #0x7F00
+  0xE92D0030, // stmdb sp!, {r4, r5}
+  0xE3A04901, // mov r4, #0x4000 (2-cycle mul Rs)
+  0xE3A05003, // mov r5, #3
+  0xE0060495, // mul r6, r5, r4
+  0xE0876495, // umull r6, r7, r5, r4
+  0xE3550003, // cmp r5, #3
+  0x0A000000, // beq +0 (skips next word)
+  0xE1A00000, // nop (skipped)
+  0xE8BD0030, // ldmia sp!, {r4, r5}
+  0xEB000000, // bl +0 (callee at next word)
+  0xEAFFFFFE, // b .
+  0xE12FFF1E, // bx lr (GBA_CLOCK_BACK)
+].forEach((word, i) => armRom.writeUInt32LE(word, 0xC0 + 4 * i));
+const armCartridge = join(WORK, 'arm-ops.gba');
+writeFileSync(armCartridge, armRom);
+const armRun = spawnSync(CLOCK, [armCartridge, '2'], { encoding: 'utf8', timeout: 120000 });
+const armLines = armRun.stdout.trim().split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+const armTotal = armLines.find(line => 'compared' in line);
+check(armRun.status === 0 && armTotal && armTotal.compared > 20 && armTotal.differ === 0,
+  `ARM block moves, multiply/umull timing, taken EQ branch, and bx lr match the emulator: ${armTotal ? `${armTotal.compared} compared, ${armTotal.differ} differ${armTotal.differ ? `, first at 0x${armTotal.first.pc.toString(16)}, clock ${armTotal.first.clock} vs emulator ${armTotal.first.emulator}` : ''}` : armRun.stderr}`);
+
 if (failed) {
   console.log(`${failed} failed.`);
   process.exit(1);

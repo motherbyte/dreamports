@@ -33,6 +33,8 @@ u32 umul3232H32(u32 multiplier, u32 multiplicand)
         "\tbx lr\n"
         ".thumb");
 #else
+    M4A_PLAY_TIME(umul3232H32, 0x0, 0x2, M4A_AT_ARM(umul3232H32, 0x4));
+    M4A_PLAY_TIME_ARM(umul3232H32, 0x4, 0xC, M4A_BACK, multiplicand);
     return (u32)(((u64)multiplier * multiplicand) >> 32);
 #endif
 }
@@ -555,6 +557,9 @@ void SoundMainRAM(struct SoundMixerState *soundInfo, u32 dmaCounter, s8 *pcm, s3
         // or the buffer's start
         s32 reverb = soundInfo->reverb, n = samples;
         s8 *at = pcm, *other = dmaCounter == 2 ? soundInfo->pcmBuffer : pcm + samples;
+        M4A_TIME(SoundMainRAM_Buffer, 0x0, 0x4, M4A_AT(SoundMainRAM_Buffer, 0x6), M4A_REACH(soundInfo));
+        M4A_TIME(SoundMainRAM_Buffer, 0x6, 0x8, M4A_AT_ARM(SoundMainRAM_Buffer, 0xC));
+        M4A_TIME_ARM(SoundMainRAM_Buffer, 0xC, 0x18, M4A_AT_ARM(SoundMainRAM_Buffer, 0x1C));
         do {
             s32 sum = at[PCM_DMA_BUF_SIZE] + at[0] + other[PCM_DMA_BUF_SIZE] + other[0];
             s32 echo = (sum * reverb) >> 9;
@@ -562,9 +567,15 @@ void SoundMainRAM(struct SoundMixerState *soundInfo, u32 dmaCounter, s8 *pcm, s3
                 echo++;
             at[PCM_DMA_BUF_SIZE] = echo;
             at[0] = echo;
+            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1C, 0x54, M4A_AT_ARM(SoundMainRAM_Buffer, n > 1 ? 0x1C : 0x58),
+                         M4A_REACH(at + PCM_DMA_BUF_SIZE), M4A_REACH(at),
+                         M4A_REACH(other + PCM_DMA_BUF_SIZE), M4A_REACH(other),
+                         (u32)reverb,
+                         M4A_REACH(at + PCM_DMA_BUF_SIZE), M4A_REACH(at));
             at++;
             other++;
         } while (--n > 0);
+        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x58, 0x5C, M4A_AT(SoundMainRAM_Buffer, 0x8E));
     } else {
         // cleared a word at a time, sixteen bytes a turn and at least one turn
         u32 *right = (u32 *)pcm, *left = (u32 *)(pcm + PCM_DMA_BUF_SIZE);
@@ -628,11 +639,17 @@ void SoundMainRAM(struct SoundMixerState *soundInfo, u32 dmaCounter, s8 *pcm, s3
             M4A_TIME(SoundMainRAM_Buffer, 0xB8, 0xC0, M4A_AT(SoundMainRAM_Buffer, 0x380), M4A_REACH(chan));
             goto next;
         }
+        M4A_TIME(SoundMainRAM_Buffer, 0xB8, 0xBE, M4A_AT(SoundMainRAM_Buffer, 0xC2), M4A_REACH(chan));
 
         // the envelope's step
         if (status & SOUND_CHANNEL_SF_START) {
-            if (status & SOUND_CHANNEL_SF_STOP)
+            if (status & SOUND_CHANNEL_SF_STOP) {
+                M4A_TIME(SoundMainRAM_Buffer, 0xC2, 0xC6, M4A_AT(SoundMainRAM_Buffer, 0xC8));
+                M4A_TIME(SoundMainRAM_Buffer, 0xC8, 0xCC, M4A_AT(SoundMainRAM_Buffer, 0x102));
                 goto stop;
+            }
+            M4A_TIME(SoundMainRAM_Buffer, 0xC2, 0xC6, M4A_AT(SoundMainRAM_Buffer, 0xC8));
+            M4A_TIME(SoundMainRAM_Buffer, 0xC8, 0xCC, M4A_AT(SoundMainRAM_Buffer, 0xCE));
             status = SOUND_CHANNEL_SF_ENV_ATTACK;
             chan->status = status;
             chan->current = wav->data;
@@ -641,61 +658,119 @@ void SoundMainRAM(struct SoundMixerState *soundInfo, u32 dmaCounter, s8 *pcm, s3
             chan->data.sound.envelopeVol = 0;
             chan->data.sound.fw = 0;
             if (wav->status & 0xC000) {
+                M4A_TIME(SoundMainRAM_Buffer, 0xCE, 0xE8, M4A_AT(SoundMainRAM_Buffer, 0xEA),
+                         M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(wav), M4A_REACH(chan),
+                         M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(wav));
                 status |= SOUND_CHANNEL_SF_LOOP;
                 chan->status = status;
+                M4A_TIME(SoundMainRAM_Buffer, 0xEA, 0xF0, M4A_AT(SoundMainRAM_Buffer, 0x14A), M4A_REACH(chan));
+            } else {
+                M4A_TIME(SoundMainRAM_Buffer, 0xCE, 0xE8, M4A_AT(SoundMainRAM_Buffer, 0x14A),
+                         M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(wav), M4A_REACH(chan),
+                         M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(wav));
             }
             goto attack;
         }
+        M4A_TIME(SoundMainRAM_Buffer, 0xC2, 0xC6, M4A_AT(SoundMainRAM_Buffer, 0xF2));
         envelope = chan->data.sound.envelopeVol;
         if (status & SOUND_CHANNEL_SF_IEC) {
             u32 length = chan->data.sound.echoLen;
+            M4A_TIME(SoundMainRAM_Buffer, 0xF2, 0xF8, M4A_AT(SoundMainRAM_Buffer, 0xFA), M4A_REACH(chan));
             chan->data.sound.echoLen = length - 1;
-            if (length > 1)
+            if (length > 1) {
+                M4A_TIME(SoundMainRAM_Buffer, 0xFA, 0x100, M4A_AT(SoundMainRAM_Buffer, 0x158),
+                         M4A_REACH(chan), M4A_REACH(chan));
                 goto set;
+            }
+            M4A_TIME(SoundMainRAM_Buffer, 0xFA, 0x100, M4A_AT(SoundMainRAM_Buffer, 0x102),
+                     M4A_REACH(chan), M4A_REACH(chan));
             goto stop;
         }
+        M4A_TIME(SoundMainRAM_Buffer, 0xF2, 0xF8, M4A_AT(SoundMainRAM_Buffer, 0x108), M4A_REACH(chan));
         if (status & SOUND_CHANNEL_SF_STOP) {
+            u32 prevEnvelope = envelope;
+            M4A_TIME(SoundMainRAM_Buffer, 0x108, 0x10C, M4A_AT(SoundMainRAM_Buffer, 0x10E));
             envelope = (envelope * chan->data.sound.release) >> 8;
-            if (envelope > chan->data.sound.echoVol)
+            if (envelope > chan->data.sound.echoVol) {
+                M4A_TIME(SoundMainRAM_Buffer, 0x10E, 0x118, M4A_AT(SoundMainRAM_Buffer, 0x158),
+                         M4A_REACH(chan), prevEnvelope, M4A_REACH(chan));
                 goto set;
+            }
+            M4A_TIME(SoundMainRAM_Buffer, 0x10E, 0x118, M4A_AT(SoundMainRAM_Buffer, 0x11A),
+                     M4A_REACH(chan), prevEnvelope, M4A_REACH(chan));
         echo:
             envelope = chan->data.sound.echoVol;
-            if (envelope == 0)
+            if (envelope == 0) {
+                M4A_TIME(SoundMainRAM_Buffer, 0x11A, 0x11E, M4A_AT(SoundMainRAM_Buffer, 0x102), M4A_REACH(chan));
                 goto stop;
+            }
+            M4A_TIME(SoundMainRAM_Buffer, 0x11A, 0x11E, M4A_AT(SoundMainRAM_Buffer, 0x120), M4A_REACH(chan));
             status |= SOUND_CHANNEL_SF_IEC;
             chan->status = status;
+            M4A_TIME(SoundMainRAM_Buffer, 0x120, 0x126, M4A_AT(SoundMainRAM_Buffer, 0x158), M4A_REACH(chan));
             goto set;
         }
+        M4A_TIME(SoundMainRAM_Buffer, 0x108, 0x10C, M4A_AT(SoundMainRAM_Buffer, 0x128));
         if ((status & SOUND_CHANNEL_SF_ENV) == SOUND_CHANNEL_SF_ENV_DECAY) {
+            u32 prevEnvelope = envelope;
+            M4A_TIME(SoundMainRAM_Buffer, 0x128, 0x12E, M4A_AT(SoundMainRAM_Buffer, 0x130));
             envelope = (envelope * chan->data.sound.decay) >> 8;
-            if (envelope > chan->data.sound.sustain)
+            if (envelope > chan->data.sound.sustain) {
+                M4A_TIME(SoundMainRAM_Buffer, 0x130, 0x13A, M4A_AT(SoundMainRAM_Buffer, 0x158),
+                         M4A_REACH(chan), prevEnvelope, M4A_REACH(chan));
                 goto set;
+            }
+            M4A_TIME(SoundMainRAM_Buffer, 0x130, 0x13A, M4A_AT(SoundMainRAM_Buffer, 0x13C),
+                     M4A_REACH(chan), prevEnvelope, M4A_REACH(chan));
             envelope = chan->data.sound.sustain;
-            if (envelope == 0)
+            if (envelope == 0) {
+                M4A_TIME(SoundMainRAM_Buffer, 0x13C, 0x13E, M4A_AT(SoundMainRAM_Buffer, 0x11A));
                 goto echo;
+            }
+            M4A_TIME(SoundMainRAM_Buffer, 0x13C, 0x13E, M4A_AT(SoundMainRAM_Buffer, 0x140));
             status--;
             chan->status = status;
+            M4A_TIME(SoundMainRAM_Buffer, 0x140, 0x144, M4A_AT(SoundMainRAM_Buffer, 0x158), M4A_REACH(chan));
             goto set;
         }
-        if ((status & SOUND_CHANNEL_SF_ENV) != SOUND_CHANNEL_SF_ENV_ATTACK)
+        M4A_TIME(SoundMainRAM_Buffer, 0x128, 0x12E, M4A_AT(SoundMainRAM_Buffer, 0x146));
+        if ((status & SOUND_CHANNEL_SF_ENV) != SOUND_CHANNEL_SF_ENV_ATTACK) {
+            M4A_TIME(SoundMainRAM_Buffer, 0x146, 0x148, M4A_AT(SoundMainRAM_Buffer, 0x158));
             goto set;
+        }
+        M4A_TIME(SoundMainRAM_Buffer, 0x146, 0x148, M4A_AT(SoundMainRAM_Buffer, 0x14A));
     attack:
         envelope += chan->data.sound.attack;
         if (envelope >= 0xFF) {
+            M4A_TIME(SoundMainRAM_Buffer, 0x14A, 0x150, M4A_AT(SoundMainRAM_Buffer, 0x152), M4A_REACH(chan));
             envelope = 0xFF;
             status--;
             chan->status = status;
+            M4A_TIME(SoundMainRAM_Buffer, 0x152, 0x156, M4A_AT(SoundMainRAM_Buffer, 0x158), M4A_REACH(chan));
+        } else {
+            M4A_TIME(SoundMainRAM_Buffer, 0x14A, 0x150, M4A_AT(SoundMainRAM_Buffer, 0x158), M4A_REACH(chan));
         }
     set:
-        chan->data.sound.envelopeVol = envelope;
-        envelope = ((soundInfo->masterVol + 1) * envelope) >> 4;
-        chan->data.sound.envelopeVolR = (chan->rightVol * envelope) >> 8;
-        chan->data.sound.envelopeVolL = (chan->leftVol * envelope) >> 8;
+        {
+            u32 masterMul = (u32)(soundInfo->masterVol + 1);
+            u32 rightMul = (u32)chan->rightVol;
+            u32 leftMul = (u32)chan->leftVol;
+            chan->data.sound.envelopeVol = envelope;
+            envelope = (masterMul * envelope) >> 4;
+            chan->data.sound.envelopeVolR = (rightMul * envelope) >> 8;
+            chan->data.sound.envelopeVolL = (leftMul * envelope) >> 8;
+            loopLength = status & SOUND_CHANNEL_SF_LOOP;
+            M4A_TIME(SoundMainRAM_Buffer, 0x158, 0x17A, M4A_AT(SoundMainRAM_Buffer, loopLength ? 0x17C : 0x18C),
+                     M4A_REACH(chan), M4A_REACH(soundInfo), masterMul,
+                     M4A_REACH(chan), rightMul, M4A_REACH(chan),
+                     M4A_REACH(chan), leftMul, M4A_REACH(chan));
+        }
 
-        loopLength = status & SOUND_CHANNEL_SF_LOOP;
         if (loopLength) {
             loopStart = wav->data + wav->loopStart;
             loopLength = wav->size - wav->loopStart;
+            M4A_TIME(SoundMainRAM_Buffer, 0x17C, 0x18A, M4A_AT(SoundMainRAM_Buffer, 0x18C),
+                     M4A_REACH(wav), M4A_REACH(wav));
         }
 
         // the samples, four bytes of each half a turn and at least one turn
@@ -704,21 +779,103 @@ void SoundMainRAM(struct SoundMixerState *soundInfo, u32 dmaCounter, s8 *pcm, s3
         count = chan->data.sound.ct;
         at = pcm;
         done = samples;
+        M4A_TIME(SoundMainRAM_Buffer, 0x18C, 0x194, M4A_AT_ARM(SoundMainRAM_Buffer, 0x198),
+                 M4A_REACH(chan), M4A_REACH(chan));
+        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x198, 0x1B4,
+                     M4A_AT_ARM(SoundMainRAM_Buffer, (chan->type & TONEDATA_TYPE_FIX) ? 0x1B8 : 0x2D8),
+                     M4A_IW, M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(chan));
         if (chan->type & TONEDATA_TYPE_FIX) {
             // a sample for each of the buffer's
             s8 *from = chan->current;
+            s32 fast = 0;
             do {
-                for (k = 0; k < 4; k++, at++) {
-                    s32 sample = *from++;
-                    MIX(at, volumeRight, sample);
-                    MIX(at + PCM_DMA_BUF_SIZE, volumeLeft, sample);
-                    if (--count == 0) {
-                        if (loopLength == 0) {
-                            chan->status = 0;
-                            goto next;
+                if (fast > 0) {
+                    M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1E4, 0x1E8, M4A_AT_ARM(SoundMainRAM_Buffer, 0x1EC),
+                                 M4A_REACH(at), M4A_REACH(at + PCM_DMA_BUF_SIZE));
+                } else if (fast < 0) {
+                    fast = 0;
+                    M4A_TIME_ARM(SoundMainRAM_Buffer, 0x228, 0x22C, M4A_AT_ARM(SoundMainRAM_Buffer, 0x230),
+                                 M4A_REACH(at), M4A_REACH(at + PCM_DMA_BUF_SIZE));
+                } else {
+                    if (count > 4) {
+                        if (count > done) {
+                            fast = (done + 3) >> 2;
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1B8, 0x1C8, M4A_AT_ARM(SoundMainRAM_Buffer, 0x1E4));
+                        } else {
+                            fast = (count - 1) >> 2;
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1B8, 0x1E0, M4A_AT_ARM(SoundMainRAM_Buffer, 0x1E4));
                         }
-                        from = loopStart;
-                        count = loopLength;
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1E4, 0x1E8, M4A_AT_ARM(SoundMainRAM_Buffer, 0x1EC),
+                                     M4A_REACH(at), M4A_REACH(at + PCM_DMA_BUF_SIZE));
+                    } else {
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1B8, 0x1BC, M4A_AT_ARM(SoundMainRAM_Buffer, 0x228));
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x228, 0x22C, M4A_AT_ARM(SoundMainRAM_Buffer, 0x230),
+                                     M4A_REACH(at), M4A_REACH(at + PCM_DMA_BUF_SIZE));
+                    }
+                }
+                if (fast > 0) {
+                    for (k = 0; k < 4; k++, at++) {
+                        s8 *sampleAt = from++;
+                        s32 sample = *sampleAt;
+                        MIX(at, volumeRight, sample);
+                        MIX(at + PCM_DMA_BUF_SIZE, volumeLeft, sample);
+                        count--;
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x1EC, 0x20C,
+                                     M4A_AT_ARM(SoundMainRAM_Buffer, k < 3 ? 0x1EC : 0x210),
+                                     M4A_REACH(sampleAt), (u32)sample, (u32)sample);
+                    }
+                    M4A_TIME_ARM(SoundMainRAM_Buffer, 0x210, 0x21C,
+                                 M4A_AT_ARM(SoundMainRAM_Buffer, fast > 1 ? 0x1E4 : 0x220),
+                                 M4A_REACH(at - 4 + PCM_DMA_BUF_SIZE), M4A_REACH(at - 4));
+                    fast--;
+                    if (fast == 0) {
+                        if (done - 4 <= 0) {
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x220, 0x224, M4A_AT_ARM(SoundMainRAM_Buffer, 0x36C));
+                        } else {
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x220, 0x224, M4A_AT_ARM(SoundMainRAM_Buffer, 0x228));
+                            fast = -1;
+                        }
+                    }
+                } else {
+                    for (k = 0; k < 4; k++, at++) {
+                        s8 *sampleAt = from++;
+                        s32 sample = *sampleAt;
+                        MIX(at, volumeRight, sample);
+                        MIX(at + PCM_DMA_BUF_SIZE, volumeLeft, sample);
+                        if (--count == 0) {
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x230, 0x250,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x2A0),
+                                         M4A_REACH(sampleAt), (u32)sample, (u32)sample);
+                            if (loopLength == 0) {
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2A0, 0x2A4, M4A_AT_ARM(SoundMainRAM_Buffer, 0x2A8), M4A_IW);
+                                M4A_TIME_ARM_SKIP(SoundMainRAM_Buffer, 0x2A8);
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2AC, 0x2AC, M4A_AT_ARM(SoundMainRAM_Buffer, 0x2B0));
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2B0, 0x2D4, M4A_AT_ARM(SoundMainRAM_Buffer, 0x374),
+                                             M4A_REACH(chan), M4A_REACH(at - k + PCM_DMA_BUF_SIZE), M4A_REACH(at - k));
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x374, 0x37C, M4A_AT(SoundMainRAM_Buffer, 0x380), M4A_IW);
+                                chan->status = 0;
+                                goto next;
+                            }
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2A0, 0x2AC,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x254), M4A_IW, M4A_IW);
+                            from = loopStart;
+                            count = loopLength;
+                        } else {
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x230, 0x250,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x254),
+                                         M4A_REACH(sampleAt), (u32)sample, (u32)sample);
+                        }
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x254, 0x258,
+                                     M4A_AT_ARM(SoundMainRAM_Buffer, k < 3 ? 0x230 : 0x25C));
+                    }
+                    if (done > 4) {
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x25C, 0x268,
+                                     M4A_AT_ARM(SoundMainRAM_Buffer, 0x1B8),
+                                     M4A_REACH(at - 4 + PCM_DMA_BUF_SIZE), M4A_REACH(at - 4));
+                    } else {
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x25C, 0x26C,
+                                     M4A_AT_ARM(SoundMainRAM_Buffer, 0x36C),
+                                     M4A_REACH(at - 4 + PCM_DMA_BUF_SIZE), M4A_REACH(at - 4));
                     }
                 }
             } while ((done -= 4) > 0);
@@ -729,52 +886,109 @@ void SoundMainRAM(struct SoundMixerState *soundInfo, u32 dmaCounter, s8 *pcm, s3
             u32 place = chan->data.sound.fw, step = soundInfo->sampleRateReciprocal * chan->data.sound.freq;
             s8 *from = chan->current;
             s32 sample = from[0], rise;
+            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2D8, 0x2F0, M4A_AT_ARM(SoundMainRAM_Buffer, 0x2F4),
+                         M4A_IW, M4A_REACH(chan), M4A_REACH(chan), chan->data.sound.freq,
+                         M4A_REACH(from), M4A_REACH(from + 1));
             from++;
             rise = from[0] - sample;
             do {
+                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2F4, 0x2F8, M4A_AT_ARM(SoundMainRAM_Buffer, 0x2FC),
+                             M4A_REACH(at), M4A_REACH(at + PCM_DMA_BUF_SIZE));
                 for (k = 0; k < 4; k++, at++) {
                     s32 value = sample + ((s32)(place * (u32)rise) >> 23), on;
                     MIX(at, volumeRight, value);
                     MIX(at + PCM_DMA_BUF_SIZE, volumeLeft, value);
                     place += step;
                     on = place >> 23;
-                    if (on == 0)
-                        continue;
-                    place &= ~0x3F800000;
-                    count -= on;
-                    if (count <= 0) {
-                        s32 past;
-                        if (loopLength == 0) {
-                            chan->status = 0;
-                            goto next;
-                        }
-                        past = -count;
-                        for (;;) {
-                            count += loopLength;
-                            if (count > 0)
-                                break;
-                            past -= loopLength;
-                        }
-                        from = loopStart + past;
-                        sample = *from;
-                    } else if (--on == 0) {
-                        sample += rise;
+                    if (on == 0) {
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2FC, 0x324,
+                                     M4A_AT_ARM(SoundMainRAM_Buffer, 0x348),
+                                     (u32)rise, (u32)value, (u32)value);
                     } else {
-                        from += on;
-                        sample = *from;
+                        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2FC, 0x324,
+                                     M4A_AT_ARM(SoundMainRAM_Buffer, 0x328),
+                                     (u32)rise, (u32)value, (u32)value);
+                        place &= ~0x3F800000;
+                        count -= on;
+                        if (count <= 0) {
+                            s32 past;
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x328, 0x330,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x270));
+                            if (loopLength == 0) {
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x270, 0x278,
+                                             M4A_AT_ARM(SoundMainRAM_Buffer, 0x294), M4A_IW);
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x294, 0x29C,
+                                             M4A_AT_ARM(SoundMainRAM_Buffer, 0x2B0), M4A_IW);
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x2B0, 0x2D4,
+                                             M4A_AT_ARM(SoundMainRAM_Buffer, 0x374),
+                                             M4A_REACH(chan), M4A_REACH(at - k + PCM_DMA_BUF_SIZE), M4A_REACH(at - k));
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x374, 0x37C,
+                                             M4A_AT(SoundMainRAM_Buffer, 0x380), M4A_IW);
+                                chan->status = 0;
+                                goto next;
+                            }
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x270, 0x280,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x284), M4A_IW, M4A_IW);
+                            past = -count;
+                            for (;;) {
+                                count += loopLength;
+                                if (count > 0) {
+                                    M4A_TIME_ARM(SoundMainRAM_Buffer, 0x284, 0x288,
+                                                 M4A_AT_ARM(SoundMainRAM_Buffer, 0x33C));
+                                    break;
+                                }
+                                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x284, 0x290,
+                                             M4A_AT_ARM(SoundMainRAM_Buffer, 0x284));
+                                past -= loopLength;
+                            }
+                            from = loopStart + past;
+                            sample = *from;
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x33C, 0x344,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x348),
+                                         M4A_REACH(from), M4A_REACH(from + 1));
+                        } else if (--on == 0) {
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x328, 0x330,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x334));
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x334, 0x338,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x33C));
+                            M4A_TIME_ARM_SKIP(SoundMainRAM_Buffer, 0x33C);
+                            sample += rise;
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x340, 0x344,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x348),
+                                         M4A_REACH(from + 1));
+                        } else {
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x328, 0x330,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x334));
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x334, 0x338,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x33C));
+                            from += on;
+                            sample = *from;
+                            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x33C, 0x344,
+                                         M4A_AT_ARM(SoundMainRAM_Buffer, 0x348),
+                                         M4A_REACH(from), M4A_REACH(from + 1));
+                        }
+                        from++;
+                        rise = *from - sample;
                     }
-                    from++;
-                    rise = *from - sample;
+                    M4A_TIME_ARM(SoundMainRAM_Buffer, 0x348, 0x34C,
+                                 M4A_AT_ARM(SoundMainRAM_Buffer, k < 3 ? 0x2FC : 0x350));
                 }
+                M4A_TIME_ARM(SoundMainRAM_Buffer, 0x350, 0x35C,
+                             M4A_AT_ARM(SoundMainRAM_Buffer, done > 4 ? 0x2F4 : 0x360),
+                             M4A_REACH(at - 4 + PCM_DMA_BUF_SIZE), M4A_REACH(at - 4));
             } while ((done -= 4) > 0);
             chan->data.sound.fw = place;
             chan->data.sound.ct = count;
             chan->current = from - 1;
+            M4A_TIME_ARM(SoundMainRAM_Buffer, 0x360, 0x368, M4A_AT_ARM(SoundMainRAM_Buffer, 0x36C), M4A_IW, M4A_REACH(chan));
         }
+        M4A_TIME_ARM(SoundMainRAM_Buffer, 0x36C, 0x37C, M4A_AT(SoundMainRAM_Buffer, 0x380),
+                     M4A_REACH(chan), M4A_REACH(chan), M4A_IW);
         goto next;
 
     stop:
         chan->status = 0;
+        M4A_TIME(SoundMainRAM_Buffer, 0x102, 0x106, M4A_AT(SoundMainRAM_Buffer, 0x380), M4A_REACH(chan));
     next:
         chan++;
         M4A_TIME_WHEN(chansLeft > 1, SoundMainRAM_Buffer, 0x380, 0x388, M4A_AT(SoundMainRAM_Buffer, 0x98));

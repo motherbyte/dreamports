@@ -162,6 +162,7 @@ static int step(int handling) {
 		gba_clock_run(pc, pc, next, at, n);
 	} else {
 		if (((op >> 16) & 15) != 15) for (uint32_t i = 0; i < reachedCount; i++) at[n++] = reached[i];
+		if ((op & 0x0F0000F0) == 0x00000090 && !(op & 0x00400000)) at[n++] = r[(op >> 8) & 15];
 		gba_clock_run_arm(pc, pc, next, at, n);
 	}
 	compared++;

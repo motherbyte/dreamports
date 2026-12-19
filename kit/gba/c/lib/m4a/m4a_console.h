@@ -80,6 +80,21 @@ void CpuSet(const void *src, void *dest, u32 control);
     && defined(ADDRESS_m4aMPlayAllStop) && defined(ADDRESS_MPlayStop) && defined(ADDRESS_TrackStop) \
     && defined(ADDRESS_m4aSoundVSync)
 #define M4A_TIMED
+#if defined(ADDRESS_umul3232H32) && defined(ADDRESS_MP2KClearChain) && defined(ADDRESS_ClearChain) \
+    && defined(ADDRESS_ChnVolSetAsm) && defined(ADDRESS_clear_modM) && defined(ADDRESS_FadeOutBody) \
+    && defined(ADDRESS_TrkVolPitSet) && defined(ADDRESS_MidiKeyToFreq) && defined(ADDRESS_MidiKeyToCgbFreq) \
+    && defined(ADDRESS_CgbOscOff) && defined(ADDRESS_CgbModVol) && defined(ADDRESS_MP2K_event_nxx) \
+    && defined(ADDRESS_ldrb_r3_r2) && defined(ADDRESS_ld_r3_tp_adr_i) && defined(ADDRESS_ld_r3_tp_adr_i_unchecked) \
+    && defined(ADDRESS_MP2K_event_fine) && defined(ADDRESS_MP2K_event_goto) && defined(ADDRESS_MP2K_event_patt) \
+    && defined(ADDRESS_MP2K_event_pend) && defined(ADDRESS_MP2K_event_rept) && defined(ADDRESS_MP2K_event_prio) \
+    && defined(ADDRESS_MP2K_event_tempo) && defined(ADDRESS_MP2K_event_keysh) && defined(ADDRESS_MP2K_event_voice) \
+    && defined(ADDRESS_MP2K_event_vol) && defined(ADDRESS_MP2K_event_pan) && defined(ADDRESS_MP2K_event_bend) \
+    && defined(ADDRESS_MP2K_event_bendr) && defined(ADDRESS_MP2K_event_lfodl) && defined(ADDRESS_MP2K_event_modt) \
+    && defined(ADDRESS_MP2K_event_tune) && defined(ADDRESS_MP2K_event_port) && defined(ADDRESS_MP2K_event_endtie) \
+    && defined(ADDRESS_MP2K_event_lfos) && defined(ADDRESS_MP2K_event_mod) \
+    && defined(ADDRESS_gScaleTable) && defined(ADDRESS_gFreqTable) && defined(ADDRESS_gClockTable)
+#define M4A_TIMED_PLAY
+#endif
 #endif
 #endif
 #endif
@@ -89,12 +104,28 @@ void CpuSet(const void *src, void *dest, u32 control);
 #ifdef M4A_TIMED
 #define M4A_BACK GBA_CLOCK_BACK
 #define M4A_AT(function, offset) ((((uint32_t)ADDRESS_##function) & ~1u) + (offset) + 1u)
+#define M4A_AT_ARM(function, offset) ((((uint32_t)ADDRESS_##function) & ~1u) + (offset))
 #define M4A_TIME(function, from, to, next, ...)                                                             \
   do {                                                                                                      \
     const uint32_t m4a_at_[] = { 0, ##__VA_ARGS__ };                                                        \
     uint32_t m4a_base_ = ((uint32_t)ADDRESS_##function) & ~1u;                                              \
     gba_clock_run(m4a_base_ + (from), m4a_base_ + (to), (next), m4a_at_ + 1, (int)(sizeof m4a_at_ / sizeof m4a_at_[0]) - 1); \
   } while (0)
+#define M4A_TIME_ARM(function, from, to, next, ...)                                                         \
+  do {                                                                                                      \
+    const uint32_t m4a_at_[] = { 0, ##__VA_ARGS__ };                                                        \
+    uint32_t m4a_base_ = ((uint32_t)ADDRESS_##function) & ~1u;                                              \
+    gba_clock_run_arm(m4a_base_ + (from), m4a_base_ + (to), (next), m4a_at_ + 1, (int)(sizeof m4a_at_ / sizeof m4a_at_[0]) - 1); \
+  } while (0)
+#define M4A_TIME_ARM_SKIP(function, offset) \
+  gba_clock_arm_skip((((uint32_t)ADDRESS_##function) & ~1u) + (offset))
+#ifdef M4A_TIMED_PLAY
+#define M4A_PLAY_TIME(function, from, to, next, ...) M4A_TIME(function, from, to, next, ##__VA_ARGS__)
+#define M4A_PLAY_TIME_ARM(function, from, to, next, ...) M4A_TIME_ARM(function, from, to, next, ##__VA_ARGS__)
+#else
+#define M4A_PLAY_TIME(function, from, to, next, ...)
+#define M4A_PLAY_TIME_ARM(function, from, to, next, ...)
+#endif
 #define M4A_DIVIDE(numerator, denominator) \
   gba_clock_divsi3(((uint32_t)ADDRESS___divsi3) & ~1u, (int32_t)(numerator), (int32_t)(denominator), GBA_CLOCK_BACK)
 #define M4A_TIME_WHEN(condition, function, from, to, next, ...) \
@@ -105,6 +136,10 @@ void CpuSet(const void *src, void *dest, u32 control);
 #define M4A_REACH(pointer) ((uint32_t)(uintptr_t)(pointer))
 #else
 #define M4A_TIME(function, from, to, next, ...)
+#define M4A_TIME_ARM(function, from, to, next, ...)
+#define M4A_TIME_ARM_SKIP(function, offset)
+#define M4A_PLAY_TIME(function, from, to, next, ...)
+#define M4A_PLAY_TIME_ARM(function, from, to, next, ...)
 #define M4A_TIME_WHEN(condition, function, from, to, next, ...)
 #define M4A_DIVIDE(numerator, denominator)
 #endif
