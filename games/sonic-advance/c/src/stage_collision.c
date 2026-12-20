@@ -1185,15 +1185,84 @@ u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePl
   u32 result = 0;
   bool32 stoodOn = FALSE;
 
+  // the box made on the stack and copied into place by the original's memcpy, a byte at a time as it copies fewer
+  // than 16
+  TIME(0x0800B2BC, 0x0800B2F4, 0x0809B2C5u, IW, IW, IW, IW, IW, IW);
+  TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305u);
+  TIME(0x0809B304, 0x0809B31C, 0x0809B311u, IW, IW);
+  TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+  TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+  TIME(0x0809B310, 0x0809B31C, 0x0809B31Fu, IW, IW);
+  TIME(0x0809B31E, 0x0809B320, 0x0800B2F7u);
+
+#ifndef MATCHING
+  if (s->hitboxes[0].index == -1) {
+    TIME(0x0800B2F6, 0x0800B304, 0x0800B311u, IW);
+  } else {
+    TIME(0x0800B2F6, 0x0800B30E, (p->moveState & 0x80) ? 0x0800B311u : 0x0800B315u, IW, IW);
+  }
+#endif
   if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    TIME(0x0800B310, 0x0800B312, 0x0800B4E7u);
+    TIME(0x0800B4E6, 0x0800B4F4, BACK);
     return result;
   }
 
+#ifndef MATCHING
+  if (!(p->moveState & SOLID_ON_TOP)) {
+    TIME(0x0800B314, 0x0800B31A, 0x0800B32Fu);
+  } else if (p->unk28 != (u32)s) {
+    TIME(0x0800B314, 0x0800B320, 0x0800B32Fu, IW);
+  }
+#endif
   if ((p->moveState & SOLID_ON_TOP) && p->unk28 == (u32)s) {
+    TIME(0x0800B314, 0x0800B32C, 0x0800B32Fu, IW, IW);
     p->moveState &= ~SOLID_ON_TOP;
     stoodOn = TRUE;
   }
 
+#ifndef MATCHING
+  {
+    // the original's test of the two boxes in 256ths of a pixel, across and then down, each its first side against
+    // the other's, and then whether the player isn't rising
+    const struct Box *b = (const struct Box *)whole;
+    s32 l0 = (x << 8) + (s->hitboxes[0].left << 8), r0 = l0 + ((s->hitboxes[0].right - s->hitboxes[0].left) << 8);
+    s32 l1 = p->x + (b->left << 8), r1 = l1 + ((b->right - b->left) << 8);
+    s32 t0 = (y << 8) + (s->hitboxes[0].top << 8), b0 = t0 + ((s->hitboxes[0].bottom - s->hitboxes[0].top) << 8);
+    s32 t1 = p->y + (b->top << 8), b1 = t1 + ((b->bottom - b->top) << 8);
+    int meet;
+    TIME(0x0800B32E, 0x0800B34C, l0 > l1 ? 0x0800B369u : 0x0800B34Fu, IW, IW, IW);
+    if (l0 <= l1) {
+      TIME(0x0800B34E, 0x0800B360, r0 >= l1 ? 0x0800B37Du : 0x0800B363u, IW);
+      meet = r0 >= l1 ? 1 : l0 < l1 ? 0 : 2;
+      if (r0 < l1) TIME(0x0800B362, 0x0800B364, l0 >= l1 ? 0x0800B369u : 0x0800B367u);
+      if (meet == 0) TIME(0x0800B366, 0x0800B366, 0x0800B4C9u);
+    } else {
+      meet = 2;
+    }
+    if (meet == 2) {
+      TIME(0x0800B368, 0x0800B378, r1 >= l0 ? 0x0800B37Du : 0x0800B37Bu, IW);
+      meet = r1 >= l0;
+      if (!meet) TIME(0x0800B37A, 0x0800B37A, 0x0800B4C9u);
+    }
+    if (meet) {
+      TIME(0x0800B37C, 0x0800B3A4, t0 > t1 ? 0x0800B3C1u : 0x0800B3A7u, IW, IW, IW);
+      if (t0 <= t1) {
+        TIME(0x0800B3A6, 0x0800B3B8, b0 >= t1 ? 0x0800B3D5u : 0x0800B3BBu, IW);
+        meet = b0 >= t1 ? 1 : t0 < t1 ? 0 : 2;
+        if (b0 < t1) TIME(0x0800B3BA, 0x0800B3BC, t0 >= t1 ? 0x0800B3C1u : 0x0800B3BFu);
+        if (meet == 0) TIME(0x0800B3BE, 0x0800B3BE, 0x0800B4C9u);
+      } else {
+        meet = 2;
+      }
+      if (meet == 2) {
+        TIME(0x0800B3C0, 0x0800B3D2, b1 < t0 ? 0x0800B4C9u : 0x0800B3D5u, IW);
+        meet = b1 >= t0;
+      }
+    }
+    if (meet) TIME(0x0800B3D4, 0x0800B3DA, p->speedAirY < 0 ? 0x0800B4C9u : 0x0800B3DDu, IW);
+  }
+#endif
   if (BOXES_MEET_Q(x, y, s->hitboxes[0], p->x, p->y, *(struct Box *)whole) && p->speedAirY >= 0) {
     // the player's new place down, in the register the original's compiler kept it in
 #ifdef MATCHING
@@ -1208,34 +1277,75 @@ u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePl
     p->moveState |= SOLID_ON_TOP;
     result |= SOLID_ON_TOP;
 
+    TIME(0x0800B3DC, 0x0800B402, p->character != 2 ? 0x0800B415u : 0x0800B405u, IW, IW, IW, IW, IW, IW);
+#ifndef MATCHING
+    if (p->character == 2) {
+      TIME(0x0800B404, 0x0800B40E, (s8)p->unk3D == 1 ? 0x0800B43Bu : 0x0800B411u, IW);
+      if ((s8)p->unk3D != 1) TIME(0x0800B410, 0x0800B412, (s8)p->unk3D == 3 ? 0x0800B43Bu : 0x0800B415u);
+    }
+    if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
+      TIME(0x0800B414, 0x0800B416, p->character != 3 ? 0x0800B431u : 0x0800B419u);
+      if (p->character == 3) {
+        TIME(0x0800B418, 0x0800B420, !(p->moveState & 0x04000000) ? 0x0800B431u : 0x0800B423u);
+        if (p->moveState & 0x04000000) TIME(0x0800B422, 0x0800B42E, (s8)p->unk3E != 0 ? 0x0800B43Bu : 0x0800B431u, IW);
+      }
+    }
+#endif
     if ((p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3))
         && (p->character != 3 || !(p->moveState & 0x04000000) || (s8)p->unk3E == 0)) {
+      TIME(0x0800B430, 0x0800B438, 0x0800B43Bu, IW, IW);
       p->moveState &= ~2;
     }
 
+#ifndef MATCHING
+    if (stoodOn) TIME(0x0800B43A, 0x0800B43E, 0x0800B46Bu);
+#endif
     if (!stoodOn) {
+      TIME(0x0800B43A, 0x0800B446, p->character != 2 ? 0x0800B45Bu : 0x0800B449u, IW);
+#ifndef MATCHING
+      if (p->character == 2) {
+        TIME(0x0800B448, 0x0800B454, (s8)p->unk3D == 1 ? 0x0800B465u : 0x0800B457u, IW);
+        if ((s8)p->unk3D != 1) TIME(0x0800B456, 0x0800B458, (s8)p->unk3D == 3 ? 0x0800B465u : 0x0800B45Bu);
+      }
+#endif
       if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
+        TIME(0x0800B45A, 0x0800B45E, 0x08042815u);
         PlayerLand(p);
         p->speedGroundX = p->speedAirX;
+        TIME(0x0800B460, 0x0800B462, 0x0800B465u, IW, IW);
       }
       p->unk14 = 0;
+      TIME(0x0800B464, 0x0800B468, 0x0800B46Bu, IW, IW);
     }
 
     p->unk28 = (u32)s;
     p->speedAirY = 0;
 
+    TIME(0x0800B46A, 0x0800B47C, (gStageFlags & 0x80) ? 0x0800B49Du : 0x0800B47Fu, IW, IW, IW);
     if (!(gStageFlags & 0x80)) {
+      TIME(0x0800B47E, 0x0800B494, 0x0800B4B7u, IW, IW);
       placeY = (y + s->hitboxes[0].top - whole[3]) << 8;
     } else {
+      TIME(0x0800B49C, 0x0800B4B4, 0x0800B4B7u, IW, IW);
       placeY = (y + s->hitboxes[0].bottom + whole[3]) << 8;
     }
     // the part of a pixel the player was at kept
     p->y = (p->y & ~wholePixels) + placeY;
+    TIME(0x0800B4B6, 0x0800B4C0, 0x0800B4E5u, IW);
   } else if (stoodOn && !(p->moveState & SOLID_ON_TOP)) {
+    TIME(0x0800B4C8, 0x0800B4E2, 0x0800B4E5u, IW, IW);
     p->moveState &= ~SOLID_PUSHED;
     p->moveState |= 2;
   }
+#ifndef MATCHING
+  else if (stoodOn) {
+    TIME(0x0800B4C8, 0x0800B4D6, 0x0800B4E5u, IW);
+  } else {
+    TIME(0x0800B4C8, 0x0800B4CC, 0x0800B4E5u);
+  }
+#endif
 
+  TIME(0x0800B4E4, 0x0800B4F4, BACK);
   return result;
 }
 
@@ -1293,12 +1403,60 @@ u32 Coll_Player_Entity_RectIntersection(struct Sprite *s, s16 sx, s16 sy, struct
                                         struct CollisionBox *box) {
   u32 result = 0;
 
+#ifndef MATCHING
+  if (s->hitboxes[0].index == -1) {
+    TIME(0x0800A6A4, 0x0800A6C4, 0x0800A6D1u, IW);
+  } else {
+    TIME(0x0800A6A4, 0x0800A6CE, (p->moveState & 0x80) ? 0x0800A6D1u : 0x0800A6D5u, IW, IW);
+  }
+#endif
   if (s->hitboxes[0].index == -1 || (p->moveState & 0x80)) {
+    TIME(0x0800A6D0, 0x0800A6D2, 0x0800A75Du);
+    TIME(0x0800A75C, 0x0800A764, BACK);
     return result;
   }
 
+#ifndef MATCHING
+  {
+    // the original's test of the two boxes, across and then down, each its first side against the other's, the
+    // given box on the stack of the function that made it
+    s32 l0 = sx + s->hitboxes[0].left, r0 = l0 + (s->hitboxes[0].right - s->hitboxes[0].left);
+    s32 l1 = (p->x >> 8) + box->left, r1 = l1 + (box->right - box->left);
+    s32 t0 = sy + s->hitboxes[0].top, b0 = t0 + (s->hitboxes[0].bottom - s->hitboxes[0].top);
+    s32 t1 = (p->y >> 8) + box->top, b1 = t1 + (box->bottom - box->top);
+    int meet;
+    TIME(0x0800A6D4, 0x0800A6EE, l0 > l1 ? 0x0800A707u : 0x0800A6F1u, IW, IW, IW);
+    if (l0 <= l1) {
+      TIME(0x0800A6F0, 0x0800A700, r0 >= l1 ? 0x0800A713u : 0x0800A703u, IW);
+      meet = r0 >= l1 ? 1 : l0 < l1 ? 0 : 2;
+      if (r0 < l1) TIME(0x0800A702, 0x0800A704, l0 < l1 ? 0x0800A75Bu : 0x0800A707u);
+    } else {
+      meet = 2;
+    }
+    if (meet == 2) {
+      TIME(0x0800A706, 0x0800A710, r1 < l0 ? 0x0800A75Bu : 0x0800A713u, IW);
+      meet = r1 >= l0;
+    }
+    if (meet) {
+      TIME(0x0800A712, 0x0800A730, t0 > t1 ? 0x0800A749u : 0x0800A733u, IW, IW, IW);
+      if (t0 <= t1) {
+        TIME(0x0800A732, 0x0800A742, b0 >= t1 ? 0x0800A755u : 0x0800A745u, IW);
+        meet = b0 >= t1 ? 1 : t0 < t1 ? 0 : 2;
+        if (b0 < t1) TIME(0x0800A744, 0x0800A746, t0 < t1 ? 0x0800A75Bu : 0x0800A749u);
+      } else {
+        meet = 2;
+      }
+      if (meet == 2) {
+        TIME(0x0800A748, 0x0800A752, b1 < t0 ? 0x0800A75Bu : 0x0800A755u, IW);
+        meet = b1 >= t0;
+      }
+    }
+    if (!meet) TIME(0x0800A75A, 0x0800A764, BACK);
+  }
+#endif
   if (BOXES_TOUCH(sx, sy, (struct CollisionBox *)&s->hitboxes[0].left, p->x >> 8, p->y >> 8, box)) {
     result |= COLL_TOUCHING;
+    TIME(0x0800A754, 0x0800A764, BACK);
   }
 
   return result;
@@ -1308,6 +1466,19 @@ u32 Coll_Player_Entity_RectIntersection(struct Sprite *s, s16 sx, s16 sy, struct
  *  and as high as they are now. */
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   s8 box[4] = { -p->unkE, -p->unkF, +p->unkE, +p->unkF };
+  u32 result;
 
-  return Coll_Player_Entity_RectIntersection(s, x, y, p, (struct CollisionBox *)&box);
+  // the box made on the stack and copied into place by the original's memcpy, a byte at a time as it copies fewer
+  // than 16
+  TIME(0x0800CE34, 0x0800CE6E, 0x0809B2C5u, IW, IW, IW, IW, IW, IW);
+  TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305u);
+  TIME(0x0809B304, 0x0809B31C, 0x0809B311u, IW, IW);
+  TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+  TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+  TIME(0x0809B310, 0x0809B31C, 0x0809B31Fu, IW, IW);
+  TIME(0x0809B31E, 0x0809B320, 0x0800CE71u);
+  TIME(0x0800CE70, 0x0800CE86, 0x0800A6A5u);
+  result = Coll_Player_Entity_RectIntersection(s, x, y, p, (struct CollisionBox *)&box);
+  TIME(0x0800CE88, 0x0800CE94, BACK);
+  return result;
 }
