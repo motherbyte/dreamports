@@ -596,9 +596,10 @@ s32 PlayerSensorPairDown(struct StagePlayer *p, u8 *rot, s32 *out) {
     TIME(0x08046EC8, 0x08046EC8, 0x08046ECBu);
   }
 #ifndef MATCHING
-  // the console's memory where the Dreamport keeps it, and otherwise a local, which the original keeps on its stack
-  u32 rotAt = (uintptr_t)rot - EW < 0x08000000u ? (u32)(uintptr_t)rot : IW;
-  u32 outAt = (uintptr_t)out - EW < 0x08000000u ? (u32)(uintptr_t)out : IW;
+  // the console's work memory where the Dreamport keeps it, and otherwise a local, which the original keeps on its
+  // stack: a computer can give a local an address past the work memory's, between it and the cartridge's
+  u32 rotAt = (uintptr_t)rot - EW < 0x40000u || (uintptr_t)rot - IW < 0x8000u ? (u32)(uintptr_t)rot : IW;
+  u32 outAt = (uintptr_t)out - EW < 0x40000u || (uintptr_t)out - IW < 0x8000u ? (u32)(uintptr_t)out : IW;
 #endif
 
   pos = (p->y >> 8) + p->unkF;
