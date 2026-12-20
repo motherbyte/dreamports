@@ -14,10 +14,10 @@ s32 Mod(s32 num, s32 denom);
 void m4aSongNumStart(u16 n);
 void m4aSongNumStop(u16 n);
 
-void SuperSonicAirUpdate(struct StagePlayer *p);
+void MoonPlayer_UpdateAir(struct StagePlayer *p);
 void SuperSonicDashUpdate(struct StagePlayer *p);
-void CreateSuperSonicSparkle(s32 x, s32 y, u32 kind);
-void CreateSuperSonicBoostAura(struct StagePlayer *p);
+void CreateMoonSparkle(s32 x, s32 y, u32 kind);
+void CreateMoonSuperSonicAura(struct StagePlayer *p);
 
 extern u8 gGameMode;
 extern u16 gStageFlags;
@@ -246,7 +246,7 @@ bool32 SuperSonicCheckDash(struct StagePlayer *p) {
   p->speedGroundX = 0x400;
   p->speedAirX = 0;
   p->speedAirY = 0;
-  CreateSuperSonicBoostAura(p);
+  CreateMoonSuperSonicAura(p);
   m4aSongNumStart(112);
   return TRUE;
 }
@@ -265,7 +265,7 @@ void SuperSonicUpdate(struct StagePlayer *p) {
   }
 
   if (p->moveState & MOVESTATE_IN_AIR) {
-    SuperSonicAirUpdate(p);
+    MoonPlayer_UpdateAir(p);
   } else {
     SuperSonicGroundUpdate(p);
   }
@@ -275,7 +275,7 @@ void SuperSonicUpdate(struct StagePlayer *p) {
       s32 x = p->x + ((NEXT_PSEUDO_RANDOM() & 0xF0000) >> 8);
       s32 y = p->y + ((NEXT_PSEUDO_RANDOM() & 0xF0000) >> 8) - 0x800;
       u32 kind = (NEXT_PSEUDO_RANDOM() & 0x10000) >> 16;
-      CreateSuperSonicSparkle(x, y, kind);
+      CreateMoonSparkle(x, y, kind);
     }
   }
 }

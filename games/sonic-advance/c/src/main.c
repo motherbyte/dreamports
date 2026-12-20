@@ -234,6 +234,7 @@ void StageInit_Zone4Act1(void);
 void StageInit_Zone4Act2(void);
 void StageInit_Zone5Act1(void);
 void StageInit_Zone5Act2(void);
+void StageInit_Zone7Act1(void);
 void TaskDestructor_SmallAirBubble(struct Task *t);
 void WaterVBlankCallback(void);
 void TaskDestructor_Water(struct Task *t);
@@ -518,7 +519,12 @@ void StageBgUpdate_Zone2Act1(s32 x, s32 y);
 // from there, so the character select, the course select and the save go as the original's do from that frame on.
 // `?put=F&put-x=X&put-y=Y&put-camera-x=CX&put-camera-y=CY` puts the player and camera there as frame F starts, matching
 // the recording's `sets` (for example placing Amy above Neo Green Hill act 1's special spring).
+// `&sonic=N`, `&tails=N`, `&knuckles=N` and `&amy=N` give the others their progress on that same frame, and
+// `&emeralds=N` the save's Chaos Emeralds, a bit each, for the recordings that open the Moon Zone.
 static int start_unlocked = -1, start_given = -1, start_character = 0;
+static int start_others[NUM_CHARACTERS] = { -1, -1, -1, -1 }, start_emeralds = -1;
+// the save's Chaos Emeralds, the byte at 0x0300517C, which the header still names for the buttons' setting (egg_x.c)
+#define START_SAVE_CHAOS_EMERALDS (gLoadedSaveGame.btnConfig)
 static int start_put = -1, start_put_x = 0, start_put_y = 0, start_put_cam_x = 0, start_put_cam_y = 0;
 static int steps;
 
@@ -528,6 +534,11 @@ void game_start(void) {
   start_unlocked = (int)gba_start_number("unlocked", -1);
   start_given = (int)gba_start_number("given", -1);
   start_character = (int)gba_start_number("character", 0) & 3;
+  start_others[0] = (int)gba_start_number("sonic", -1);
+  start_others[1] = (int)gba_start_number("tails", -1);
+  start_others[2] = (int)gba_start_number("knuckles", -1);
+  start_others[3] = (int)gba_start_number("amy", -1);
+  start_emeralds = (int)gba_start_number("emeralds", -1);
   start_put = (int)gba_start_number("put", -1);
   start_put_x = (int)gba_start_number("put-x", 0);
   start_put_y = (int)gba_start_number("put-y", 0);
@@ -541,7 +552,12 @@ void game_start(void) {
 void game_step(uint16_t keys) {
   uint16_t raw_keys = keys;
   sa_extras_before_step(&keys);
-  if (start_unlocked >= 0 && steps == start_given) gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
+  if (start_unlocked >= 0 && steps == start_given) {
+    for (int c = 0; c < NUM_CHARACTERS; c++)
+      if (start_others[c] >= 0) gLoadedSaveGame.unlockedLevels[c] = (u16)start_others[c];
+    gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
+    if (start_emeralds >= 0) START_SAVE_CHAOS_EMERALDS = (u8)start_emeralds;
+  }
   if (start_put >= 0 && steps == start_put) {
     gStagePlayer.x = start_put_x << 8;
     gStagePlayer.y = start_put_y << 8;

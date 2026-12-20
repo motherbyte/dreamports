@@ -144,6 +144,13 @@ void StageInit_Zone5Act2(void) {
   TIME(0x0803DE8A, 0x0803DE8C, BACK);
 }
 
+/** StageInit_Zone7Act1, 0x0803DF24: X Zone's own start: its song. */
+void StageInit_Zone7Act1(void) {
+  TIME(0x0803DF24, 0x0803DF2A, 0x080977E5);
+  m4aSongNumStart(24);
+  TIME(0x0803DF2C, 0x0803DF2E, BACK);
+}
+
 /** StageSetTimeLimit, 0x0804CFF8: sets time-limit / demo mode configuration registers at 0x030060E0. */
 void StageSetTimeLimit(u32 param0) {
   u16 *ptr = gUnknown_030060E0;
