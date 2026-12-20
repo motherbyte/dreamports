@@ -10,7 +10,7 @@ Both numbers are of the game's version in C, the language every Dreamport is wri
 
 | Game | Console | Code ported | Gameplay proven | Lead | Try it |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [62.56%](../games/sonic-advance/README.md) | [40.43%, 17 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
+| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [64%](../games/sonic-advance/README.md) | [41.42%, 18 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
 | [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](../games/ghosts-n-goblins/README.md) | [42.86%, 6 of 14 parts](../docs/progress/ghosts-n-goblins-c.svg) | klaudito70 | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
 | [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](../games/sonic-battle/README.md) | [9.12%, 7 of 20 parts](../docs/progress/sonic-battle-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
 | [Mega Man](../games/mega-man/c/) | NES | [2.32%](../games/mega-man/README.md) | [7.69%, 1 of 13 parts](../docs/progress/mega-man-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
@@ -27,7 +27,7 @@ Some code is in many games of a console without any of them having written it: t
 
 <!-- The proof tools draw these maps from the kit's shared libraries: npm run dp -- readme. -->
 
-![Game Boy Advance: 99.79% of its known shared code proven, 9,532 of 9,552 bytes and 130 of 132 functions, in 4 libraries, taken by 1 game.](../docs/progress/shared.gba.svg)
+![Game Boy Advance: 99.79% of its known shared code proven, 9,738 of 9,758 bytes and 131 of 133 functions, in 4 libraries, taken by 1 game.](../docs/progress/shared.gba.svg)
 
 ![PlayStation: 0% of its known shared code proven, 0 of 107,560 bytes and 0 of 523 functions, in 10 libraries, taken by 0 games.](../docs/progress/shared.ps1.svg)
 
