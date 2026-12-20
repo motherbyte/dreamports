@@ -27,7 +27,7 @@ void Task_SpStageGoalWait(void);
 void CreateSpecialStageResults(s32 cleared);
 void CreateSpecialStageEmeraldScene(void);
 void Task_SpStageSpawner(void);
-void CreateSpecialStagePauseMenu(void);
+void CreatePauseMenu(void);
 
 struct SpSpawnerData {
   /* 0x00 */ u16 unk0;
@@ -329,6 +329,6 @@ void Task_SpStageDestroySelf(void) {
  *  demos. */
 void Task_SpStagePauseCheck(void) {
   if (!(gStageFlags & 0x20) && (gPressedKeys & 8) && !(gStageFlags & 0x40)) {
-    CreateSpecialStagePauseMenu();
+    CreatePauseMenu();
   }
 }

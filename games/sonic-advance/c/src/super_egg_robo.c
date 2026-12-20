@@ -30,7 +30,7 @@ void sa2__sub_8003EE4(u16 angle, s16 scaleX, s16 scaleY, s16 pivotX, s16 pivotY,
 s32 Div(s32 num, s32 denom);
 
 void Task_SuperEggRoboMain(void);
-void TaskDestructor_BossSpriteExt(struct Task *t);
+void TaskDestructor_MoonBossPart(struct Task *t);
 void SuperEggRoboSpawnProjectile(s32 qX, s32 qY, u32 kind);
 void SuperEggRoboSpawnLaser(s32 qX, s32 qY);
 u32 SuperEggRoboHeadLaserEffect(s32 sx, s32 sy, u32 angle, struct BossSpriteExt *part);
@@ -958,7 +958,7 @@ struct BossSpriteExt *CreateSuperEggRoboHead(struct BossSpriteExt *parent, s32 q
   desc.anim = 0x299;
   desc.variant = 0;
   desc.tiles = VramMalloc(64);
-  t = CreateBossSpriteExtTask(&desc, CODE(Task_SuperEggRoboHead), CODE(TaskDestructor_BossSpriteExt));
+  t = CreateBossSpriteExtTask(&desc, CODE(Task_SuperEggRoboHead), CODE(TaskDestructor_MoonBossPart));
   part = TASK_DATA(t);
   part->base.unk8 = (s32)parent;
   part->unk68 = qX;
@@ -1055,7 +1055,7 @@ struct BossSpriteExt *CreateSuperEggRoboHand(struct BossSpriteExt *parent, s32 q
 /** CreateSuperEggRoboThigh, 0x08052690: creates one thigh segment task for Super Egg Robo. */
 struct BossSpriteExt *CreateSuperEggRoboThigh(struct BossSpriteExt *parent, s32 qX, s32 qY,
                                               const struct BossAnimDesc *desc, u32 order) {
-  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboThigh), CODE(TaskDestructor_BossSpriteExt));
+  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboThigh), CODE(TaskDestructor_MoonBossPart));
   struct BossSpriteExt *part = TASK_DATA(t);
   part->base.unk8 = (s32)parent;
   part->unk68 = qX;
@@ -1070,7 +1070,7 @@ struct BossSpriteExt *CreateSuperEggRoboThigh(struct BossSpriteExt *parent, s32 
 /** CreateSuperEggRoboKnee, 0x080526F0: creates the knee cap overlay task for Super Egg Robo's right leg. */
 struct BossSpriteExt *CreateSuperEggRoboKnee(struct BossSpriteExt *parent, s32 qX, s32 qY,
                                              const struct BossAnimDesc *desc, u32 order) {
-  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboKnee), CODE(TaskDestructor_BossSpriteExt));
+  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboKnee), CODE(TaskDestructor_MoonBossPart));
   struct BossSpriteExt *part = TASK_DATA(t);
   part->base.unk8 = (s32)parent;
   part->unk68 = qX;
@@ -1085,7 +1085,7 @@ struct BossSpriteExt *CreateSuperEggRoboKnee(struct BossSpriteExt *parent, s32 q
 /** CreateSuperEggRoboShin, 0x0805274C: creates one shin segment task for Super Egg Robo. */
 struct BossSpriteExt *CreateSuperEggRoboShin(struct BossSpriteExt *parent, s32 qX, s32 qY,
                                              const struct BossAnimDesc *desc, u32 order) {
-  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboShin), CODE(TaskDestructor_BossSpriteExt));
+  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboShin), CODE(TaskDestructor_MoonBossPart));
   struct BossSpriteExt *part = TASK_DATA(t);
   part->base.unk8 = (s32)parent;
   part->unk68 = qX;
@@ -1100,7 +1100,7 @@ struct BossSpriteExt *CreateSuperEggRoboShin(struct BossSpriteExt *parent, s32 q
 /** CreateSuperEggRoboFoot, 0x080527A8: creates one foot segment task for Super Egg Robo. */
 struct BossSpriteExt *CreateSuperEggRoboFoot(struct BossSpriteExt *parent, s32 qX, s32 qY,
                                              const struct BossAnimDesc *desc, u32 order) {
-  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboFoot), CODE(TaskDestructor_BossSpriteExt));
+  struct Task *t = CreateBossSpriteExtTask(desc, CODE(Task_SuperEggRoboFoot), CODE(TaskDestructor_MoonBossPart));
   struct BossSpriteExt *part = TASK_DATA(t);
   part->base.unk8 = (s32)parent;
   part->unk68 = qX;

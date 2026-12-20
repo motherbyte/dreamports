@@ -12,6 +12,7 @@ void m4aSongNumStart(u16 n);
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "x_zone_common.h"
+#include "time.h"
 
 #define SAVE_CHAOS_EMERALDS (gLoadedSaveGame.btnConfig)
 #define MOVESTATE_IN_AIR 0x02
@@ -2086,5 +2087,7 @@ void TaskDestructor_EggXTransformSpark(struct Task *t) {
 /** TaskDestructor_EggXPart, 0x0803A5D0: frees an Egg X arm, link, or outro moon object sprite from VRAM. */
 void TaskDestructor_EggXPart(struct Task *t) {
   struct EggXArm *part = TASK_DATA(t);
+  TIME(0x0803A5D0, 0x0803A5DE, 0x08006C35, (u32)t, (u32)part);
   VramFree(part->s.graphics.dest);
+  TIME(0x0803A5E0, 0x0803A5E2, BACK);
 }
