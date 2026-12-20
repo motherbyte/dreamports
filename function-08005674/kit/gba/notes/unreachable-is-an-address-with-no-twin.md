@@ -1,0 +1,7 @@
+# A call through an address kept in memory with no twin yet stops the game naming the address.
+
+About: twins; kit_twin; kit_no_twin; prove; a game made a function at a time; RuntimeError: unreachable
+
+Proof: #1902; #2244; sonic-neo-green-hill
+
+A function a twin calls by name and nobody has written stops the game with its name, "The game called …, which has no code in it yet." A function reached through an address kept in memory, as a task's main function, its destructor or an entity's maker in the stage's table is, goes through `kit_twin`. Since #2244 an address with no twin there stops the game the same way, naming the address, "The game called 0x0801FF94, which has no code in it yet." Before, it ended in a trap, which `prove` showed as `RuntimeError: unreachable` with no name. In Sonic Advance's Neo Green Hill act 1 the stop at frame 2607 was then the GamiGami's maker, 0x0806BC80, from the stage's table of entities, and the one at frame 2625 the task at 0x0801FF94. Neither was a function the code before it names. Each was found by giving `kit_twin` a second way to stop, a write out of memory, for half of the part's functions with no twin, and halving again, eight runs of `prove --quick` in all. Addresses compared there with plain `==` built as usual, while a `switch` over them stopped the game at its first frame. A build from before #2244, or one whose stop still says only `RuntimeError: unreachable`, is found the same way.

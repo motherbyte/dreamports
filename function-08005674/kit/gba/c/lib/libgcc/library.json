@@ -1,0 +1,43 @@
+{
+  "about": "The console's compiler's own helpers, as its libgcc links them: the calls through a register it makes for a call through a pointer, the division with a sign and the remainder without one, and its float and double routines, Thumb assembly the console's compiler gives back byte for byte",
+  "compilers": {
+    "gba": {
+      "name": "agbcc",
+      "flags": [
+        "-mthumb-interwork",
+        "-O2"
+      ]
+    }
+  },
+  "functions": [
+    ["_call_via_r0",2,"libgcc.c"],
+    ["_call_via_r1",2,"libgcc.c"],
+    ["_call_via_r2",2,"libgcc.c"],
+    ["_call_via_r3",2,"libgcc.c"],
+    ["_call_via_r4",2,"libgcc.c"],
+    ["_call_via_r5",2,"libgcc.c"],
+    ["_call_via_r6",2,"libgcc.c"],
+    ["_call_via_r7",2,"libgcc.c"],
+    ["_call_via_r8",2,"libgcc.c"],
+    ["_call_via_r9",2,"libgcc.c"],
+    ["_call_via_sl",2,"libgcc.c"],
+    ["_call_via_fp",2,"libgcc.c"],
+    ["_call_via_ip",2,"libgcc.c"],
+    ["_call_via_sp",2,"libgcc.c"],
+    ["_call_via_lr",2,"libgcc.c"],
+    ["__divsi3",146,"libgcc.c"],
+    ["__div0",2,"libgcc.c"],
+    ["__umodsi3",192,"libgcc.c"],
+    ["__pack_d",328,"libgcc.c"],
+    ["__unpack_d",216,"libgcc.c"],
+    ["__fpcmp_parts_d",254,"libgcc.c"],
+    ["__gtdf2",76,"libgcc.c"],
+    ["__floatsidf",124,"libgcc.c"],
+    ["__pack_f",184,"libgcc.c"],
+    ["__unpack_f",122,"libgcc.c"],
+    ["_fpadd_parts_f",378,"libgcc.c"],
+    ["__subsf3",52,"libgcc.c"],
+    ["__floatsisf",96,"libgcc.c"],
+    ["__fixsfsi",104,"libgcc.c"]
+  ]
+}

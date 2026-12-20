@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1805-function-08005674",
+  "commit": "a4cfa5582106c1a75fa70dd7de83e7cfd7045203",
+  "made": "2026-12-20T09:22:36.326Z",
+  "about": "The four-cornered window the game draws line by line, sub_800672C at 0x08005674, is now written in C and gives the same machine code as the original."
+}
