@@ -122,6 +122,9 @@
 #include "egg_drillster.h"
 #include "egg_x.h"
 #include "super_egg_robo.h"
+#include "egg_spider.h"
+#include "kuraa.h"
+#include "underwater_lava_platform.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
@@ -153,6 +156,7 @@ unsigned int _call_via_r5(void), _call_via_r6(void), _call_via_r7(void), _call_v
 unsigned int _call_via_sl(void), _call_via_fp(void), _call_via_ip(void), _call_via_sp(void), _call_via_lr(void);
 int __divsi3(int numerator, int denominator);
 void __div0(void);
+int __modsi3(int numerator, int denominator);
 unsigned int __umodsi3(unsigned int numerator, unsigned int denominator);
 struct kit_double_parts;
 struct kit_float_parts;

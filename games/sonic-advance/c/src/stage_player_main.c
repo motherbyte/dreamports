@@ -260,7 +260,7 @@ void PlayerHandleInputs(struct StagePlayer *p) {
     TIME(0x08045D9C, 0x08045DA0, 0x08045DA3u, IW);
   }
 
-  TIME(0x08045DA2, 0x08045DAA, (p->unk3A & 0x30) ? 0x08045DABu : 0x08045DB3u, IW);
+  TIME(0x08045DA2, 0x08045DAA, (p->unk3A & 0x30) ? 0x08045DADu : 0x08045DB3u, IW);
   if (p->unk3A & 0x30) {
     p->unk3A &= ~0xC0;
     TIME(0x08045DAC, 0x08045DB0, 0x08045DB3u, IW);

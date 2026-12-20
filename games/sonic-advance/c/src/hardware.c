@@ -331,7 +331,14 @@ void console_dma_stop(u32 n) {
 // the channels waiting for this moment: 1 the V-blank, 2 a line's H-blank
 static void dma_at(u32 timing) {
   u32 n;
-  for (n = 0; n < 4; n++) if ((dma[n].control & 0x8000) && (dma[n].control >> 12 & 3) == timing) dma_run(&dma[n]);
+  for (n = 0; n < 4; n++) {
+    if (!(dma[n].control & 0x8000) || (dma[n].control >> 12 & 3) != timing) continue;
+    // with the console's time going, a line's H-blank starts a channel only once the processor's store has switched
+    // it on, which the clock takes at that instruction: the C asks for it as it does the run's work, before the clock
+    // has gone through the run, and an H-blank in between is one the console's channel misses
+    if (timing == 2 && gba_clock_running() && !(gba_clock_dma_control((int)n) & 0x8000)) continue;
+    dma_run(&dma[n]);
+  }
 }
 
 void console_vblank_dma3(void) { if ((dma[3].control & 0xB000) == 0x9000) dma_run(&dma[3]); }

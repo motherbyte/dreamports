@@ -112,7 +112,7 @@ void Task_PenMk1Snowball(void) {
     const s16 *sine = gSineTable;
     s32 mask = 0x3FF;
     s16 slope;
-    TIME(0x08073CB6, 0x08073CFA, 0x080997E5u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, ROM);
+    TIME(0x08073CB6, 0x08073CFC, 0x080997E5u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, ROM);
 #ifndef MATCHING
     if (gba_clock_swi(0x080997E4, 6, (u32)sine[(snowball->angle << 2) & mask], 1000, 0, NULL) == 0)
       TIME(0x080997E6, 0x080997E6, 0x08073CFFu);
@@ -125,7 +125,7 @@ void Task_PenMk1Snowball(void) {
     } else {
 #ifndef MATCHING
       if (slope >= 0) {
-        TIME(0x08073D34, 0x08073D46, 0x080997E5u, IW, ROM);
+        TIME(0x08073D34, 0x08073D48, 0x080997E5u, IW, ROM);
         if (gba_clock_swi(0x080997E4, 6, (u32)sine[(snowball->angle << 2) & mask], 1000, 0, NULL) == 0)
           TIME(0x080997E6, 0x080997E6, 0x08073D4Bu);
       }
@@ -133,7 +133,7 @@ void Task_PenMk1Snowball(void) {
       snowball->velX += Div(sine[(snowball->angle << 2) & mask], 1000);
     }
   }
-  TIME(0x08073D4A, 0x08073D6A, 0x080997E5u, IW, IW, IW, ROM);
+  TIME(0x08073D4A, 0x08073D6C, 0x080997E5u, IW, IW, IW, ROM);
 #ifndef MATCHING
   if (gba_clock_swi(0x080997E4, 6, (u32)gSineTable[((snowball->angle << 2) & 0x3FF) + 256], 1000, 0, NULL) == 0)
     TIME(0x080997E6, 0x080997E6, 0x08073D6Fu);
@@ -146,7 +146,7 @@ void Task_PenMk1Snowball(void) {
     TIME(0x08073D82, 0x08073D84, 0x08073D87u, IW);
   }
 
-  TIME(0x08073D86, 0x08073D9A, 0x0800B799u);
+  TIME(0x08073D86, 0x08073D9C, 0x0800B799u);
   if (Coll_Player_Projectile(s, worldX, worldY) || snowball->life == 0) {
     goto burst;
   }
@@ -155,7 +155,7 @@ void Task_PenMk1Snowball(void) {
   s->x -= gStageCamera.x;
   s->y -= gStageCamera.y;
 
-  TIME(0x08073DB8, 0x08073DDA, 0x08040165u, IW, IW, IW, IW, IW, IW);
+  TIME(0x08073DB8, 0x08073DDC, 0x08040165u, IW, IW, IW, IW, IW, IW);
   d = EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
 
   TIME(0x08073DDE, 0x08073DE2, d > 0 ? 0x08073DE5u : 0x08073E01u);
@@ -213,9 +213,9 @@ void Task_PenMk1Snowball(void) {
     }
   }
 
-  TIME(0x08073ED4, 0x08073ED6, 0x080034CDu);
+  TIME(0x08073ED4, 0x08073ED8, 0x080034CDu);
   UpdateSpriteAnimation(s);
-  TIME(0x08073EDA, 0x08073EDC, 0x08004159u);
+  TIME(0x08073EDA, 0x08073EDE, 0x08004159u);
   DisplaySprite(s);
   TIME(0x08073EE0, 0x08073EEE, BACK);
   return;

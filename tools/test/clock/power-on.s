@@ -2,7 +2,9 @@
 @ console busy across its first frames' ends as a game's power-on does: the cartridge's wait states and prefetch set,
 @ the sound's FIFO fed by DMA 1 at timer 0's rate, a long DMA fill of video memory, a loop of multiplies and stores
 @ to the slow work memory, each of the BIOS's four kinds of CpuSet and four of its divisions, each a different
-@ number of the quotient's bits, one with nothing to find and one of a negative number, its run-length unpacking into
+@ number of the quotient's bits, one with nothing to find and one of a negative number, the division with its numbers
+@ the other way round, three square roots, two arc tangents and eight of a point's angle, two on an axis and one in each
+@ of the six ways the BIOS picks, each for as long as the emulator stalls for its numbers, its run-length unpacking into
 @ the slow work memory and into video memory, which the emulator does at once, then a loop that waits for nothing, long
 @ enough for the test to leave a frame of it untimed. After it come the interrupts: a handler of the program's own,
 @ which the BIOS reaches through ARM instructions the test puts in the cartridge (../clock.mjs), as a dispatcher; the
@@ -79,6 +81,49 @@ main:
 	ldr r0, .Lnumerator
 	mov r1, #1
 	swi 6
+	ldr r0, .Lnumerator
+	mov r1, #7
+	swi 7
+	mov r0, #0
+	swi 8
+	ldr r0, .Lnumerator
+	swi 8
+	ldr r0, .Lroot_big
+	swi 8
+	ldr r0, .Larctan_in
+	swi 9
+	ldr r0, .Larctan_negative
+	swi 9
+	mov r0, #0
+	mov r1, #5
+	swi 10
+	mov r0, #100
+	mov r1, #0
+	swi 10
+	mov r0, #100
+	mov r1, #50
+	swi 10
+	mov r0, #50
+	mov r1, #100
+	swi 10
+	mov r0, #100
+	neg r0, r0
+	mov r1, #50
+	swi 10
+	mov r0, #50
+	neg r0, r0
+	mov r1, #100
+	neg r1, r1
+	swi 10
+	mov r0, #100
+	neg r0, r0
+	mov r1, #50
+	neg r1, r1
+	swi 10
+	mov r0, #100
+	mov r1, #50
+	neg r1, r1
+	swi 10
 	ldr r0, .Lpacked_at
 	ldr r1, .Lpacked_0
 	str r1, [r0]
@@ -163,6 +208,9 @@ interrupt:
 .Lidle: .word 120000
 .Lnumerator: .word 0x00123456
 .Lnegative: .word 0xFFFFFC18
+.Lroot_big: .word 0xFFFFFFFF
+.Larctan_in: .word 0x00002000
+.Larctan_negative: .word 0xFFFFD000
 .Lhandler_at: .word 0x03007FFC
 .Lhandler: .word 0x080000CC
 .Ldispstat: .word 0x04000004

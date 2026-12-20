@@ -367,7 +367,7 @@
     "StageHudDrawTimer": "08053A5C",
     "StageHudDrawCounters": "08053B78",
     "StageWaterPaletteInit": "0804C564",
-    "StageWaterPaletteUpdate": "0804C3D8",
+    "StageWaterPaletteUpdate": "0804C3D9",
     "CreateStageHud": "08054170",
     "StageMoonZoneIntro": "0804A5A4",
     "GetTileHeightAndRotation": "0803FF51",
@@ -767,7 +767,6 @@
     "Task_SpStageMessage": "0802D495",
     "Task_SpStageFallEffect": "0802D4D9",
     "TaskDestructor_SpStageRings": "0802D549",
-    "__umodsi3": "080997E8",
     "gUnknown_08681528": "08681528",
     "gUnknown_08681534": "08681534",
     "gUnknown_0868154C": "0868154C",
@@ -803,6 +802,9 @@
     "Task_SpStageResultsRings": "0805DEF9",
     "Task_SpStageResultsEmeralds": "0805DFE5",
     "TaskDestructor_SpStageResults": "0805E1B1",
-    "CreateSpecialStageEmeraldScene": "08068CD8"
+    "CreateSpecialStageEmeraldScene": "08068CD8",
+    "gEggSpiderIcicleRates": "084A5DB4",
+    "gEggSpiderStops": "084A5DC6",
+    "gEggSpiderEggmanRise": "084A5DD8"
   }
 }

@@ -153,7 +153,13 @@ void m4aSongNumStart(u16 n)
     const struct Song *song = &songTable[n];
     const struct MusicPlayer *mplay = &mplayTable[song->ms];
 
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStart) && defined(ADDRESS_MPlayStart)
+    M4A_TIME(m4aSongNumStart, 0x0, 0x1E, M4A_AT(MPlayStart, 0), M4A_ROM, M4A_ROM, M4A_ROM);
+#endif
     MPlayStart(mplay->info, song->header);
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStart) && defined(ADDRESS_MPlayStart)
+    M4A_TIME(m4aSongNumStart, 0x20, 0x22, M4A_BACK);
+#endif
 }
 
 void m4aSongNumStartOrChange(u16 n)
@@ -272,26 +278,42 @@ void m4aMPlayFadeIn(struct MP2KPlayerState *mplayInfo, u16 speed)
     }
 }
 
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aMPlayImmInit)
+#define IMM_INIT_TIME(from, to, next, ...) M4A_TIME(m4aMPlayImmInit, from, to, next, ##__VA_ARGS__)
+#else
+#define IMM_INIT_TIME(from, to, next, ...)
+#endif
+
 void m4aMPlayImmInit(struct MP2KPlayerState *mplayInfo)
 {
     s32 trackCount = mplayInfo->trackCount;
     struct MP2KTrack *track = mplayInfo->tracks;
 
+    // the first turn has the 128 it tests by set before it
+    IMM_INIT_TIME(0x0, trackCount > 0 ? 0xA : 0x8, M4A_AT(m4aMPlayImmInit, trackCount > 0 ? 0xC : 0x42),
+                  M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
     while (trackCount > 0) {
+        IMM_INIT_TIME(0xC, 0x14, M4A_AT(m4aMPlayImmInit, (track->status & MPT_FLG_EXIST) ? 0x16 : 0x3A), M4A_REACH(track));
         if (track->status & MPT_FLG_EXIST) {
+            IMM_INIT_TIME(0x16, 0x1E, M4A_AT(m4aMPlayImmInit, (track->status & MPT_FLG_START) ? 0x20 : 0x3A));
             if (track->status & MPT_FLG_START) {
+                IMM_INIT_TIME(0x20, 0x24, M4A_AT(Clear64byte, 0));
                 Clear64byte(track);
                 track->status = MPT_FLG_EXIST;
                 track->bendRange = 2;
                 track->volPublic = 64;
                 track->lfoSpeed = 22;
                 track->voicegroup.type = 1;
+                IMM_INIT_TIME(0x26, 0x38, M4A_AT(m4aMPlayImmInit, 0x3A), M4A_REACH(track), M4A_REACH(track),
+                              M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
             }
         }
 
         trackCount--;
         track++;
+        IMM_INIT_TIME(0x3A, 0x40, M4A_AT(m4aMPlayImmInit, trackCount > 0 ? 0xC : 0x42));
     }
+    IMM_INIT_TIME(0x42, 0x46, M4A_BACK);
 }
 
 void MPlayExtender(struct MixerSource *cgbChans)
@@ -484,19 +506,25 @@ void m4aSoundMode(u32 mode)
     struct SoundMixerState *soundInfo = SOUND_INFO_PTR;
     u32 temp;
 
-    if (soundInfo->lockStatus != ID_NUMBER)
+    if (soundInfo->lockStatus != ID_NUMBER) {
+        M4A_TIME(m4aSoundMode, 0x0, 0xE, M4A_AT(m4aSoundMode, 0x86), M4A_IW, M4A_REACH(soundInfo));
+        M4A_TIME(m4aSoundMode, 0x86, 0x8A, M4A_BACK);
         return;
+    }
 
     soundInfo->lockStatus++;
 
     temp = mode & (SOUND_MODE_REVERB_SET | SOUND_MODE_REVERB_VAL);
+    M4A_TIME(m4aSoundMode, 0x0, 0x1A, M4A_AT(m4aSoundMode, temp ? 0x1C : 0x22), M4A_IW, M4A_REACH(soundInfo),
+             M4A_REACH(soundInfo));
 
-    if (temp)
+    if (temp) {
         soundInfo->reverb = temp & SOUND_MODE_REVERB_VAL;
-    else
-        M4A_TIME(m4aSoundMode, 0x0, 0x1A, M4A_AT(m4aSoundMode, 0x22), M4A_IW, M4A_EW, M4A_EW);
+        M4A_TIME(m4aSoundMode, 0x1C, 0x20, M4A_AT(m4aSoundMode, 0x22), M4A_REACH(soundInfo));
+    }
 
     temp = mode & SOUND_MODE_MAXCHN;
+    M4A_TIME(m4aSoundMode, 0x22, 0x2A, M4A_AT(m4aSoundMode, temp ? 0x2C : 0x42));
 
     if (temp) {
         struct MixerSource *chan;
@@ -505,45 +533,45 @@ void m4aSoundMode(u32 mode)
 
         temp = MAX_DIRECTSOUND_CHANNELS;
         chan = &soundInfo->chans[0];
+        M4A_TIME(m4aSoundMode, 0x2C, 0x36, M4A_AT(m4aSoundMode, 0x38), M4A_REACH(soundInfo));
 
         while (temp != 0) {
             chan->status = 0;
             temp--;
             chan++;
-            // each turn but the last, which goes on below: the first has the count's store before it
-#ifdef M4A_TIMED
-            if (temp == MAX_DIRECTSOUND_CHANNELS - 1)
-                M4A_TIME(m4aSoundMode, 0x22, 0x40, M4A_AT(m4aSoundMode, 0x38), M4A_EW, M4A_EW);
-            else if (temp != 0)
-                M4A_TIME(m4aSoundMode, 0x38, 0x40, M4A_AT(m4aSoundMode, 0x38), M4A_EW);
-#endif
+            M4A_TIME(m4aSoundMode, 0x38, 0x40, M4A_AT(m4aSoundMode, temp != 0 ? 0x38 : 0x42), M4A_REACH(chan - 1));
         }
     }
 
     temp = mode & SOUND_MODE_MASVOL;
+    M4A_TIME(m4aSoundMode, 0x42, 0x4A, M4A_AT(m4aSoundMode, temp ? 0x4C : 0x50));
 
-    if (temp)
+    if (temp) {
         soundInfo->masterVol = temp >> SOUND_MODE_MASVOL_SHIFT;
+        M4A_TIME(m4aSoundMode, 0x4C, 0x4E, M4A_AT(m4aSoundMode, 0x50), M4A_REACH(soundInfo));
+    }
 
     temp = mode & SOUND_MODE_DA_BIT;
+    M4A_TIME(m4aSoundMode, 0x50, 0x58, M4A_AT(m4aSoundMode, temp ? 0x5A : 0x6E));
 
     if (temp) {
         temp = (temp & 0x300000) >> 14;
         M4A_SET(REG_SOUNDBIAS_H, (REG_SOUNDBIAS_H & 0x3F) | temp);
+        M4A_TIME(m4aSoundMode, 0x5A, 0x6C, M4A_AT(m4aSoundMode, 0x6E), 0x04000089, 0x04000089);
     }
 
     temp = mode & SOUND_MODE_FREQ;
+    M4A_TIME(m4aSoundMode, 0x6E, 0x76, M4A_AT(m4aSoundMode, temp ? 0x78 : 0x82));
 
     if (temp) {
-        // on power-on's path, where the mode sets every part of the sound: from the channels' last turn
-        M4A_TIME(m4aSoundMode, 0x38, 0x7A, M4A_AT(m4aSoundVSyncOff, 0), M4A_EW, M4A_EW, 0x04000089, 0x04000089);
+        M4A_TIME(m4aSoundMode, 0x78, 0x7A, M4A_AT(m4aSoundVSyncOff, 0));
         m4aSoundVSyncOff();
         M4A_TIME(m4aSoundMode, 0x7C, 0x80, M4A_AT(SampleFreqSet, 0));
         SampleFreqSet(temp);
     }
 
     soundInfo->lockStatus = ID_NUMBER;
-    M4A_TIME(m4aSoundMode, 0x82, 0x8A, M4A_BACK, M4A_EW);
+    M4A_TIME(m4aSoundMode, 0x82, 0x8A, M4A_BACK, M4A_REACH(soundInfo));
 }
 
 void SoundClear(void)
@@ -695,56 +723,140 @@ void MPlayOpen(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *tracks, u8 t
 #endif
 }
 
+#if defined(M4A_TIMED) && defined(ADDRESS_MPlayStart)
+#define START_TIMED
+#define START_TIME(from, to, next, ...) M4A_TIME(MPlayStart, from, to, next, ##__VA_ARGS__)
+#define START_TIME_WHEN(condition, from, to, next, ...) \
+    M4A_TIME_WHEN(condition, MPlayStart, from, to, next, ##__VA_ARGS__)
+#else
+#define START_TIME(from, to, next, ...)
+#define START_TIME_WHEN(condition, from, to, next, ...)
+#endif
+
 void MPlayStart(struct MP2KPlayerState *mplayInfo, struct MP2KSongHeader *songHeader)
 {
     s32 i;
     u8 checkSongPriority;
     struct MP2KTrack *track;
 
-    if (mplayInfo->lockStatus != ID_NUMBER)
+    if (mplayInfo->lockStatus != ID_NUMBER) {
+        START_TIME(0x0, 0x10, M4A_AT(MPlayStart, 0xD6), M4A_REACH(mplayInfo));
+        START_TIME(0xD6, 0xDE, M4A_BACK);
         return;
+    }
+    START_TIME(0x0, 0x10, M4A_AT(MPlayStart, 0x12), M4A_REACH(mplayInfo));
 
     checkSongPriority = mplayInfo->checkSongPriority;
+
+#ifdef START_TIMED
+    {
+        // the original's tests in its own order, each a run to the next: whether the player checks priorities, then
+        // whether its song is over, by its first track or by its status, and last the two priorities
+        int starts = !checkSongPriority, priorities = 0;
+        START_TIME(0x12, 0x18, M4A_AT(MPlayStart, starts ? 0x42 : 0x1A), M4A_REACH(mplayInfo), M4A_ROM);
+        if (!starts && !mplayInfo->songHeader) {
+            START_TIME(0x1A, 0x1E, M4A_AT(MPlayStart, 0x2C), M4A_REACH(mplayInfo));
+        } else if (!starts) {
+            priorities = (mplayInfo->tracks[0].status & MPT_FLG_START) != 0;
+            START_TIME(0x1A, 0x2A, M4A_AT(MPlayStart, priorities ? 0x38 : 0x2C), M4A_REACH(mplayInfo),
+                       M4A_REACH(mplayInfo), M4A_REACH(&mplayInfo->tracks[0]));
+        }
+        if (!starts && !priorities) {
+            u32 status = mplayInfo->status;
+            if ((status & MUSICPLAYER_STATUS_TRACK) == 0) {
+                START_TIME(0x2C, 0x32, M4A_AT(MPlayStart, 0x42), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
+                starts = 1;
+            } else {
+                starts = (status & MUSICPLAYER_STATUS_PAUSE) != 0;
+                priorities = !starts;
+                START_TIME(0x2C, 0x36, M4A_AT(MPlayStart, starts ? 0x42 : 0x38), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
+            }
+        }
+        if (priorities) {
+            starts = mplayInfo->priority <= songHeader->priority;
+            START_TIME(0x38, 0x40, M4A_AT(MPlayStart, starts ? 0x42 : 0xD6), M4A_ROM, M4A_REACH(mplayInfo));
+        }
+        if (!starts) START_TIME(0xD6, 0xDE, M4A_BACK);
+    }
+#endif
 
     if (!checkSongPriority
         || ((!mplayInfo->songHeader || !(mplayInfo->tracks[0].status & MPT_FLG_START))
             && ((mplayInfo->status & MUSICPLAYER_STATUS_TRACK) == 0 || (mplayInfo->status & MUSICPLAYER_STATUS_PAUSE)))
         || (mplayInfo->priority <= songHeader->priority)) {
+        // the player's settings, a store each: a frame's end can come between any two, as one does in a load, and the
+        // Dreamport's frame ends after the run it comes in, so each store starts its own run and the frame ends with
+        // only the stores the console made
+        START_TIME(0x42, 0x44, M4A_AT(MPlayStart, 0x46), M4A_REACH(mplayInfo));
         mplayInfo->lockStatus++;
+        START_TIME(0x46, 0x48, M4A_AT(MPlayStart, 0x4A), M4A_REACH(mplayInfo));
         mplayInfo->status = 0;
+        START_TIME(0x4A, 0x4A, M4A_AT(MPlayStart, 0x4C), M4A_REACH(mplayInfo));
         mplayInfo->songHeader = songHeader;
+        START_TIME(0x4C, 0x4E, M4A_AT(MPlayStart, 0x50), M4A_REACH(mplayInfo), M4A_ROM);
         mplayInfo->voicegroup = songHeader->voicegroup;
+        START_TIME(0x50, 0x50, M4A_AT(MPlayStart, 0x52), M4A_REACH(mplayInfo));
         mplayInfo->priority = songHeader->priority;
+        START_TIME(0x52, 0x52, M4A_AT(MPlayStart, 0x54), M4A_REACH(mplayInfo));
         mplayInfo->clock = 0;
+        START_TIME(0x54, 0x56, M4A_AT(MPlayStart, 0x58), M4A_REACH(mplayInfo));
         mplayInfo->tempoRawBPM = 150;
+        START_TIME(0x58, 0x58, M4A_AT(MPlayStart, 0x5A), M4A_REACH(mplayInfo));
         mplayInfo->tempoInterval = 150;
+        START_TIME(0x5A, 0x5C, M4A_AT(MPlayStart, 0x5E), M4A_REACH(mplayInfo));
         mplayInfo->tempoScale = 0x100;
+        START_TIME(0x5E, 0x5E, M4A_AT(MPlayStart, 0x60), M4A_REACH(mplayInfo));
         mplayInfo->tempoCounter = 0;
+        START_TIME(0x60, 0x60, M4A_AT(MPlayStart, 0x62), M4A_REACH(mplayInfo));
         mplayInfo->fadeInterval = 0;
 
         i = 0;
         track = mplayInfo->tracks;
+        // then its tracks: each of the song's has its start, each one more of the player's is stopped, and the count
+        // each loop tests first is the song's, then the player's
+        START_TIME(0x62, 0x6C, M4A_AT(MPlayStart, 0 < songHeader->trackCount ? 0x6E : 0xA2), M4A_REACH(mplayInfo),
+                   M4A_REACH(mplayInfo), M4A_ROM);
+        START_TIME_WHEN(0 < songHeader->trackCount, 0x6E, 0x72,
+                        M4A_AT(MPlayStart, 0 < mplayInfo->trackCount ? 0x74 : 0xC2), M4A_REACH(mplayInfo));
 
         while (i < songHeader->trackCount && i < mplayInfo->trackCount) {
+            START_TIME(i == 0 ? 0x74 : 0x76, 0x7C, M4A_AT(TrackStop, 0));
             TrackStop(mplayInfo, track);
             track->status = MPT_FLG_EXIST | MPT_FLG_START;
             track->chan = 0;
             track->cmdPtr = songHeader->part[i];
+            START_TIME(0x7E, 0x9A, M4A_AT(MPlayStart, i + 1 < songHeader->trackCount ? 0x9C : 0xA2), M4A_REACH(track),
+                       M4A_REACH(track), M4A_ROM, M4A_REACH(track), M4A_ROM);
+            START_TIME_WHEN(i + 1 < songHeader->trackCount, 0x9C, 0xA0,
+                            M4A_AT(MPlayStart, i + 1 < mplayInfo->trackCount ? 0x76 : 0xA2), M4A_REACH(mplayInfo));
             i++;
             track++;
         }
 
+#ifdef START_TIMED
+        // the player's count tested again, but where the first loop's first test of it ended both
+        s32 stopsFrom = i;
+        START_TIME_WHEN(!(i == 0 && 0 < songHeader->trackCount && mplayInfo->trackCount == 0), 0xA2, 0xA6,
+                        M4A_AT(MPlayStart, i < mplayInfo->trackCount ? 0xA8 : 0xC2), M4A_REACH(mplayInfo));
+#endif
         while (i < mplayInfo->trackCount) {
+            START_TIME(i == stopsFrom ? 0xA8 : 0xAC, 0xB2, M4A_AT(TrackStop, 0));
             TrackStop(mplayInfo, track);
             track->status = 0;
+            START_TIME(0xB4, 0xC0, M4A_AT(MPlayStart, i + 1 < mplayInfo->trackCount ? 0xAC : 0xC2), M4A_REACH(track),
+                       M4A_REACH(mplayInfo));
             i++;
             track++;
         }
 
-        if (songHeader->reverb & SOUND_MODE_REVERB_SET)
+        START_TIME(0xC2, 0xCA, M4A_AT(MPlayStart, (songHeader->reverb & SOUND_MODE_REVERB_SET) ? 0xCC : 0xD2), M4A_ROM);
+        if (songHeader->reverb & SOUND_MODE_REVERB_SET) {
+            START_TIME(0xCC, 0xD0, M4A_AT(m4aSoundMode, 0), M4A_ROM);
             m4aSoundMode(songHeader->reverb);
+        }
 
         mplayInfo->lockStatus = ID_NUMBER;
+        START_TIME(0xD2, 0xDE, M4A_BACK, M4A_REACH(mplayInfo));
     }
 }
 
@@ -1536,7 +1648,7 @@ void CgbSound(void)
             if (ch < 4 && (channels->type & TONEDATA_TYPE_FIX)) {
                 int dac_pwm_rate = REG_SOUNDBIAS_H;
 
-                M4A_PLAY_TIME(CgbSound, 0x32E, 0x34A, M4A_AT(CgbSound, dac_pwm_rate < 0x40 ? 0x34E : 0x360),
+                M4A_PLAY_TIME(CgbSound, 0x32E, 0x34C, M4A_AT(CgbSound, dac_pwm_rate < 0x40 ? 0x34E : 0x360),
                               M4A_REACH(channels), M4A_REACH(channels), 0x04000089u);
                 if (dac_pwm_rate < 0x40) { // if PWM rate = 32768 Hz
                     channels->data.cgb.freq = (channels->data.cgb.freq + 2) & 0x7fc;
@@ -1630,35 +1742,53 @@ void m4aMPlayTempoControl(struct MP2KPlayerState *mplayInfo, u16 tempo)
     }
 }
 
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aMPlayVolumeControl)
+#define VOLUME_TIME(from, to, next, ...) M4A_TIME(m4aMPlayVolumeControl, from, to, next, ##__VA_ARGS__)
+#else
+#define VOLUME_TIME(from, to, next, ...)
+#endif
+
 void m4aMPlayVolumeControl(struct MP2KPlayerState *mplayInfo, u16 trackBits, u16 volume)
 {
     s32 i;
     u32 bit;
     struct MP2KTrack *track;
 
-    if (mplayInfo->lockStatus != ID_NUMBER)
+    if (mplayInfo->lockStatus != ID_NUMBER) {
+        VOLUME_TIME(0x0, 0x16, M4A_AT(m4aMPlayVolumeControl, 0x58), M4A_REACH(mplayInfo));
+        VOLUME_TIME(0x58, 0x62, M4A_BACK);
         return;
+    }
+    VOLUME_TIME(0x0, 0x16, M4A_AT(m4aMPlayVolumeControl, 0x18), M4A_REACH(mplayInfo));
 
     mplayInfo->lockStatus++;
 
     i = mplayInfo->trackCount;
     track = mplayInfo->tracks;
     bit = 1;
+    // the loop's first turn has its 128, the volume's quarter and its 3 set before it
+    VOLUME_TIME(0x18, i > 0 ? 0x2E : 0x24, M4A_AT(m4aMPlayVolumeControl, i > 0 ? 0x30 : 0x54), M4A_REACH(mplayInfo),
+                 M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
 
     while (i > 0) {
+        VOLUME_TIME(0x30, 0x36, M4A_AT(m4aMPlayVolumeControl, (trackBits & bit) ? 0x38 : 0x4A));
         if (trackBits & bit) {
+            VOLUME_TIME(0x38, 0x40, M4A_AT(m4aMPlayVolumeControl, (track->status & MPT_FLG_EXIST) ? 0x42 : 0x4A), M4A_REACH(track));
             if (track->status & MPT_FLG_EXIST) {
                 track->volPublic = volume / 4;
                 track->status |= MPT_FLG_VOLCHG;
+                VOLUME_TIME(0x42, 0x48, M4A_AT(m4aMPlayVolumeControl, 0x4A), M4A_REACH(track), M4A_REACH(track));
             }
         }
 
         i--;
         track++;
         bit <<= 1;
+        VOLUME_TIME(0x4A, 0x52, M4A_AT(m4aMPlayVolumeControl, i > 0 ? 0x30 : 0x54));
     }
 
     mplayInfo->lockStatus = ID_NUMBER;
+    VOLUME_TIME(0x54, 0x62, M4A_BACK, M4A_REACH(mplayInfo));
 }
 
 void m4aMPlayPitchControl(struct MP2KPlayerState *mplayInfo, u16 trackBits, s16 pitch)
@@ -1693,35 +1823,53 @@ void m4aMPlayPitchControl(struct MP2KPlayerState *mplayInfo, u16 trackBits, s16 
     mplayInfo->lockStatus = ID_NUMBER;
 }
 
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aMPlayPanpotControl)
+#define PANPOT_TIME(from, to, next, ...) M4A_TIME(m4aMPlayPanpotControl, from, to, next, ##__VA_ARGS__)
+#else
+#define PANPOT_TIME(from, to, next, ...)
+#endif
+
 void m4aMPlayPanpotControl(struct MP2KPlayerState *mplayInfo, u16 trackBits, s8 pan)
 {
     s32 i;
     u32 bit;
     struct MP2KTrack *track;
 
-    if (mplayInfo->lockStatus != ID_NUMBER)
+    if (mplayInfo->lockStatus != ID_NUMBER) {
+        PANPOT_TIME(0x0, 0x18, M4A_AT(m4aMPlayPanpotControl, 0x58), M4A_REACH(mplayInfo));
+        PANPOT_TIME(0x58, 0x62, M4A_BACK);
         return;
+    }
+    PANPOT_TIME(0x0, 0x18, M4A_AT(m4aMPlayPanpotControl, 0x1A), M4A_REACH(mplayInfo));
 
     mplayInfo->lockStatus++;
 
     i = mplayInfo->trackCount;
     track = mplayInfo->tracks;
     bit = 1;
+    // the loop's first turn has its 128 and its 3 set before it
+    PANPOT_TIME(0x1A, i > 0 ? 0x2E : 0x26, M4A_AT(m4aMPlayPanpotControl, i > 0 ? 0x30 : 0x54), M4A_REACH(mplayInfo),
+                 M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
 
     while (i > 0) {
+        PANPOT_TIME(0x30, 0x36, M4A_AT(m4aMPlayPanpotControl, (trackBits & bit) ? 0x38 : 0x4A));
         if (trackBits & bit) {
+            PANPOT_TIME(0x38, 0x40, M4A_AT(m4aMPlayPanpotControl, (track->status & MPT_FLG_EXIST) ? 0x42 : 0x4A), M4A_REACH(track));
             if (track->status & MPT_FLG_EXIST) {
                 track->panPublic = pan;
                 track->status |= MPT_FLG_VOLCHG;
+                PANPOT_TIME(0x42, 0x48, M4A_AT(m4aMPlayPanpotControl, 0x4A), M4A_REACH(track), M4A_REACH(track));
             }
         }
 
         i--;
         track++;
         bit <<= 1;
+        PANPOT_TIME(0x4A, 0x52, M4A_AT(m4aMPlayPanpotControl, i > 0 ? 0x30 : 0x54));
     }
 
     mplayInfo->lockStatus = ID_NUMBER;
+    PANPOT_TIME(0x54, 0x62, M4A_BACK, M4A_REACH(mplayInfo));
 }
 
 void ClearModM(struct MP2KTrack *track)

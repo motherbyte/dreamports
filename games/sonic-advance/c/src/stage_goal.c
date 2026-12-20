@@ -302,7 +302,7 @@ void Task_StageGoal(void) {
     TaskDestroy(gCurTask);
     return;
   } else if ((s8)me->d[0] != 0) {
-    TIME(0x0801F630, 0x0801F63C, 0x08004159u, EW);
+    TIME(0x0801F630, 0x0801F63E, 0x08004159u, EW);
     DisplaySprite(s);
   }
 #ifndef MATCHING

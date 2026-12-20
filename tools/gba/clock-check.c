@@ -87,13 +87,23 @@ static int runningWrong;
 #define LINES_KEPT (FRAMES * 160)
 static uint64_t emulatorLineAt[LINES_KEPT], clockLineAt[LINES_KEPT];
 static int emulatorLine[LINES_KEPT], clockLine[LINES_KEPT], emulatorLines, clockLines;
+// and the four DMA channels' controls as each line was drawn, the emulator's and those the clock holds
+static uint16_t emulatorDma[LINES_KEPT][4], clockDma[LINES_KEPT][4];
 static void (*drawScanline)(struct GBAVideoRenderer* renderer, int y);
 static void emulatorDrew(struct GBAVideoRenderer* renderer, int y) {
-	if (emulatorLines < LINES_KEPT) { emulatorLine[emulatorLines] = y; emulatorLineAt[emulatorLines++] = (uint64_t) mTimingCurrentTime(&gba->timing); }
+	if (emulatorLines < LINES_KEPT) {
+		for (int n = 0; n < 4; n++) emulatorDma[emulatorLines][n] = gba->memory.dma[n].reg;
+		emulatorLine[emulatorLines] = y;
+		emulatorLineAt[emulatorLines++] = (uint64_t) mTimingCurrentTime(&gba->timing);
+	}
 	drawScanline(renderer, y);
 }
 static void clockDrew(int y) {
-	if (clockLines < LINES_KEPT) { clockLine[clockLines] = y; clockLineAt[clockLines++] = gba_clock_now(); }
+	if (clockLines < LINES_KEPT) {
+		for (int n = 0; n < 4; n++) clockDma[clockLines][n] = gba_clock_dma_control(n);
+		clockLine[clockLines] = y;
+		clockLineAt[clockLines++] = gba_clock_now();
+	}
 }
 
 static struct ARMCore* cpu;
@@ -230,7 +240,7 @@ int main(int argc, char** argv) {
 		printf("{\"frame\":%d,\"pc\":%u,\"emulator\":%llu,\"clock\":%lld}\n", f, emulatorPcs[f], (unsigned long long) emulatorEnds[f], f < clockFrames ? (long long) clockEnds[f] : -1LL);
 	}
 	// the lines, where every frame was timed: the same line drawn at the same time by both, up to the last the clock drew
-	int linesDiffer = 0, firstLine = -1;
+	int linesDiffer = 0, firstLine = -1, dmaLines = 0, dmaDiffer = 0, firstDma = -1, dmaOn = 0;
 	if (skip < 0) {
 		for (int i = 0; i < clockLines; i++)
 			if (i >= emulatorLines || clockLine[i] != emulatorLine[i] || clockLineAt[i] != emulatorLineAt[i]) {
@@ -238,10 +248,22 @@ int main(int argc, char** argv) {
 				linesDiffer++;
 			}
 		if (clockLines + 160 < emulatorLines) linesDiffer++;
+		// each channel's control as the line was drawn, and how many lines had one on, of each timing the clock holds
+		for (int i = 0; i < clockLines && i < emulatorLines; i++) {
+			dmaLines++;
+			for (int n = 0; n < 4; n++) {
+				if (clockDma[i][n] & 0x8000) dmaOn |= 1 << (n * 4 + (clockDma[i][n] >> 12 & 3));
+				if (clockDma[i][n] != emulatorDma[i][n]) {
+					if (firstDma < 0) firstDma = i * 4 + n;
+					dmaDiffer++;
+				}
+			}
+		}
 	}
-	printf("{\"compared\":%ld,\"differ\":%ld,\"first\":{\"pc\":%u,\"op\":%u,\"clock\":%llu,\"emulator\":%llu},\"framesDiffer\":%d,\"interrupts\":%ld,\"unasked\":%ld,\"missed\":%ld,\"lines\":{\"emulator\":%d,\"clock\":%d,\"differ\":%d,\"first\":%d,\"emulatorAt\":%llu,\"clockAt\":%llu}}\n",
+	printf("{\"compared\":%ld,\"differ\":%ld,\"first\":{\"pc\":%u,\"op\":%u,\"clock\":%llu,\"emulator\":%llu},\"framesDiffer\":%d,\"interrupts\":%ld,\"unasked\":%ld,\"missed\":%ld,\"lines\":{\"emulator\":%d,\"clock\":%d,\"differ\":%d,\"first\":%d,\"emulatorAt\":%llu,\"clockAt\":%llu},\"dma\":{\"lines\":%d,\"differ\":%d,\"on\":%d,\"first\":%d,\"emulator\":%d,\"clock\":%d}}\n",
 		compared, differ, firstPc, firstOp, (unsigned long long) firstClock, (unsigned long long) firstEmulator, framesDiffer, interrupts, unasked, missed,
-		emulatorLines, clockLines, linesDiffer, firstLine, firstLine >= 0 && firstLine < emulatorLines ? (unsigned long long) emulatorLineAt[firstLine] : 0ULL, firstLine >= 0 ? (unsigned long long) clockLineAt[firstLine] : 0ULL);
+		emulatorLines, clockLines, linesDiffer, firstLine, firstLine >= 0 && firstLine < emulatorLines ? (unsigned long long) emulatorLineAt[firstLine] : 0ULL, firstLine >= 0 ? (unsigned long long) clockLineAt[firstLine] : 0ULL,
+		dmaLines, dmaDiffer, dmaOn, firstDma, firstDma >= 0 ? emulatorDma[firstDma / 4][firstDma % 4] : 0, firstDma >= 0 ? clockDma[firstDma / 4][firstDma % 4] : 0);
 	if (timeFile[0]) {
 		const uint32_t* kept = dp_time_trace();
 		FILE* out = kept ? fopen(timeFile, "wb") : NULL;

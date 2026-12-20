@@ -18,12 +18,14 @@ s32 animCmd_JumpBack(void *cursor, struct Sprite *s) {
   struct ACmdJumpBack *cmd = cursor;
 
   s->animCursor -= cmd->offset;
+  TIME(0x08004AF0, 0x08004AFA, BACK, (u32)cmd, (u32)s, (u32)s);
   return 1;
 }
 
 /** animCmd_End, 0x08004AFC: the animation is over. */
 s32 animCmd_End(void *cursor, struct Sprite *s) {
   s->frameFlags |= SPRITE_FLAG_ANIM_OVER;
+  TIME(0x08004AFC, 0x08004B08, BACK, (u32)s, (u32)s);
   return 0;
 }
 
@@ -67,39 +69,82 @@ s16 sa2__sub_8004418(s16 x, s16 y) {
   s32 result;
   u8 octant = 0;
   u8 eighths[8];
+#ifndef MATCHING
+  int divided = 0;
+#endif
 
   memcpy(eighths, sOctantEighths, sizeof(eighths));
+#ifndef MATCHING
+  {
+    // memcpy's byte by byte copy of the 8 bytes, from the cartridge to the stack
+    int k;
+    TIME(0x0800338C, 0x080033A2, 0x0809B2C5u);
+    TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305u);
+    TIME(0x0809B304, 0x0809B30E, 0x0809B311u);
+    for (k = 0; k < 8; k++) TIME(0x0809B310, 0x0809B31C, k < 7 ? 0x0809B311u : 0x0809B31Fu, ROM, IW);
+    TIME(0x0809B31E, 0x0809B320, BACK);
+  }
+#endif
 
+  TIME(0x080033A4, 0x080033B2, (x | y) == 0 ? 0x080033B5u : 0x080033C1u);
   if ((x | y) == 0) {
     result = -1;
+    TIME(0x080033B4, 0x080033B8, 0x08003443u);
+    TIME(0x08003442, 0x08003448, BACK);
   } else {
+    TIME(0x080033C0, 0x080033C2, x > 0 ? 0x080033CDu : 0x080033C5u);
     if (x <= 0) {
       x = -x;
       octant = 4;
+      TIME(0x080033C4, 0x080033CA, 0x080033CDu);
     }
+    TIME(0x080033CC, 0x080033CE, y > 0 ? 0x080033DDu : 0x080033D1u);
     if (y <= 0) {
       y = -y;
       octant += 2;
+      TIME(0x080033D0, 0x080033DA, 0x080033DDu);
     }
+    TIME(0x080033DC, 0x080033E6, x < y ? 0x080033FDu : 0x080033E9u);
     if (x >= y) {
       y *= 128;
+      TIME(0x080033E8, 0x080033EE, x != 0 ? 0x080033F5u : 0x080033F1u);
       if (x == 0) {
         fraction = y;
+        TIME(0x080033F0, 0x080033F2, 0x0800341Bu);
       } else {
         fraction = y / x;
+        TIME(0x080033F4, 0x080033FA, 0x08003413u);
+        TIME(0x08003412, 0x08003414, 0x08099881u);
+#ifndef MATCHING
+        gba_clock_divsi3(0x08099880, y, x, BACK);
+        divided = 1;
+#endif
       }
     } else {
       octant += 1;
       x *= 128;
+      TIME(0x080033FC, 0x08003408, y != 0 ? 0x0800340Fu : 0x0800340Bu);
       if (y == 0) {
         fraction = x;
+        TIME(0x0800340A, 0x0800340C, 0x0800341Bu);
       } else {
         fraction = x / y;
+        TIME(0x0800340E, 0x08003414, 0x08099881u);
+#ifndef MATCHING
+        gba_clock_divsi3(0x08099880, x, y, BACK);
+        divided = 1;
+#endif
       }
     }
+#ifndef MATCHING
+    // after the division its result is made a halfword, and the octant's entry read from the stack
+    if (divided) TIME(0x08003416, 0x08003426, (eighths[octant] & 1) ? 0x08003429u : 0x08003435u, IW);
+    else TIME(0x0800341A, 0x08003426, (eighths[octant] & 1) ? 0x08003429u : 0x08003435u, IW);
+#endif
 
     if (eighths[octant] & 1) {
       fraction = 128 - fraction;
+      TIME(0x08003428, 0x08003432, 0x08003435u);
     }
 
     {
@@ -107,6 +152,7 @@ s16 sa2__sub_8004418(s16 x, s16 y) {
       fraction += start;
       result = ((u32)(fraction << 22) >> 22);
     }
+    TIME(0x08003434, 0x08003448, BACK, IW);
   }
 
   return result;

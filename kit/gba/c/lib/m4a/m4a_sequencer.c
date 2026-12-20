@@ -1941,7 +1941,7 @@ void MP2K_event_nxx(u8 clock, struct MP2KPlayerState *mplayInfo, struct MP2KTrac
                 M4A_PLAY_TIME(MP2K_event_nxx, 0x80, 0x96, M4A_AT(MP2K_event_nxx, 0x9C),
                               M4A_REACH(voice), M4A_REACH(voice));
             } else {
-                M4A_PLAY_TIME(MP2K_event_nxx, 0x80, 0x8C, M4A_AT(MP2K_event_nxx, 0x94));
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x80, 0x8C, M4A_AT(MP2K_event_nxx, 0x94), M4A_REACH(voice));
                 M4A_PLAY_TIME(MP2K_event_nxx, 0x94, 0x96, M4A_AT(MP2K_event_nxx, 0x9C), M4A_REACH(voice));
             }
             key = voice->drumKey;

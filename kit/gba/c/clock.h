@@ -48,8 +48,9 @@ void gba_clock_thumb(uint32_t pc, uint16_t op, uint32_t next, uint32_t value, co
 void gba_clock_arm(uint32_t pc, uint32_t op, uint32_t next, uint32_t cpsr, uint32_t value, const gba_access *access, int count);
 
 /** A swi, from the Thumb instruction at `pc`: the BIOS's code for it, as the emulator's own BIOS runs it, with its
- *  arguments, and back to the instruction after. Div (6) takes `r0` divided by `r1`, for as long as the emulator
- *  stalls for it, which the two numbers decide. CpuSet (11) calls `unit` for each halfword or word it fills or
+ *  arguments, and back to the instruction after. Div (6) takes `r0` divided by `r1`, DivArm (7) `r1` by `r0`, Sqrt
+ *  (8) and ArcTan (9) `r0`, and ArcTan2 (10) the point (`r0`, `r1`), each for as long as the emulator stalls for it,
+ *  which its numbers decide, through the BIOS's stall loop or, for a stall under 18 cycles, in the swi. CpuSet (11) calls `unit` for each halfword or word it fills or
  *  copies, as its store runs, for the game to do that work then. Halt (2), IntrWait (4) and VBlankIntrWait (5) halt
  *  the processor until an interrupt wakes it, the frames that end meanwhile ended and the game's handler run from
  *  inside the call, and the two waits go on until the handler has acknowledged one they wait for (gba_clock_on_wait);
@@ -165,6 +166,10 @@ uint16_t gba_clock_vcount(void);
  *  that reads it whole, in the console's time: from the H-blank's start to the next line's, as the emulator sets and
  *  clears it. It runs nothing, as a read in the middle of a game's C, whose runs aren't all told yet, mustn't. */
 int gba_clock_hblank(void);
+/** DMA channel `n`'s control as the clock holds it, in the console's time: on from the store that switched it on, as
+ *  the processor's run took it, until its last unit or the store that switched it off. A game that runs a channel's
+ *  copies itself, at a line's H-blank, asks it whether the console's channel starts there. */
+uint16_t gba_clock_dma_control(int n);
 
 /** libgcc's __divsi3 at `at`, which the console's compiler calls for a division, for `numerator` and `denominator`: its
  *  path, which the numbers decide, back to `back`. */
