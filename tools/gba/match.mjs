@@ -4,9 +4,11 @@
 // files are or how the original is read: match gives it the file, the names' addresses and what reads the original, and
 // a test gives it its own (test/match.mjs).
 
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { LOCAL } from '../lib/paths.mjs';
 import { namesOf } from '../portmap.mjs';
 import { snesTwinsIn } from '../snes/contracts.mjs';
 import { assemble } from './thumb.mjs';
@@ -322,6 +324,44 @@ export async function preprocess(file, root, includes, { lines = false, files = 
   return Buffer.from(made['out.i']);
 }
 
+const MATCH_CACHE_DIR = join(LOCAL, 'match', 'cache');
+const MATCH_CACHE_DAYS = 14;
+let matchCachePruned = false;
+
+function runCompilerAsync(bin, args) {
+  return new Promise(resolve => {
+    const child = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const out = [], err = [];
+    child.stdout.on('data', chunk => out.push(chunk));
+    child.stderr.on('data', chunk => err.push(chunk));
+    child.on('error', error => resolve({ error, status: 1, stdout: '', stderr: '' }));
+    child.on('close', status => resolve({
+      error: null,
+      status: status ?? 1,
+      stdout: Buffer.concat(out).toString('utf8'),
+      stderr: Buffer.concat(err).toString('utf8'),
+    }));
+  });
+}
+
+function writeMatchCache(file, assembly) {
+  try {
+    mkdirSync(MATCH_CACHE_DIR, { recursive: true });
+    const part = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.part`;
+    writeFileSync(part, assembly);
+    renameSync(part, file);
+    if (!matchCachePruned) {
+      matchCachePruned = true;
+      const old = Date.now() - MATCH_CACHE_DAYS * 24 * 3600 * 1000;
+      for (const name of readdirSync(MATCH_CACHE_DIR)) {
+        try {
+          if (statSync(join(MATCH_CACHE_DIR, name)).mtimeMs < old) rmSync(join(MATCH_CACHE_DIR, name), { force: true });
+        } catch {}
+      }
+    }
+  } catch {}
+}
+
 /**
  * Builds `file` with the console's compiler, as match does, in `work` (<work>.i and <work>.s), and assembles what it
  * wrote: { made, assembly }, `made` as the tools' assembler gives it (thumb.mjs), or { error }, what went wrong.
@@ -335,17 +375,35 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
     return { error: error.message };
   }
   writeFileSync(`${work}.i`, preprocessed);
-  // -fhex-asm: numbers in the assembly as the reader writes them
-  const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
-  if (cc.error) return { error: `${compiler.name} didn't run: ${cc.error.message}` };
-  if (cc.status !== 0) {
-    // the compiler names each function as it goes, and the file it was given, which is the built one: what it says is
-    // wrong is on the lines with a line number
-    const said = (cc.stderr || cc.stdout).split('\n').map(line => line.trim()).filter(Boolean);
-    const wrong = said.filter(line => /:\d+:/.test(line));
-    return { error: (wrong.length ? wrong : said).join('\n').replaceAll(`${work}.i`, basename(file)) };
+  const bin = compilerPath(compiler.name);
+  let cacheFile = null;
+  try {
+    const st = statSync(bin);
+    const key = createHash('sha1')
+      .update(JSON.stringify([compiler.name, compiler.flags, st.size, Math.trunc(st.mtimeMs)]))
+      .update('\0')
+      .update(preprocessed)
+      .digest('hex');
+    cacheFile = join(MATCH_CACHE_DIR, `${key}.s`);
+  } catch {}
+  let assembly;
+  if (cacheFile && existsSync(cacheFile)) {
+    assembly = readFileSync(cacheFile, 'utf8');
+    writeFileSync(`${work}.s`, assembly);
+  } else {
+    // -fhex-asm: numbers in the assembly as the reader writes them
+    const cc = await runCompilerAsync(bin, [...compiler.flags, '-fhex-asm', '-o', `${work}.s`, `${work}.i`]);
+    if (cc.error) return { error: `${compiler.name} didn't run: ${cc.error.message}` };
+    if (cc.status !== 0) {
+      // the compiler names each function as it goes, and the file it was given, which is the built one: what it says is
+      // wrong is on the lines with a line number
+      const said = (cc.stderr || cc.stdout).split('\n').map(line => line.trim()).filter(Boolean);
+      const wrong = said.filter(line => /:\d+:/.test(line));
+      return { error: (wrong.length ? wrong : said).join('\n').replaceAll(`${work}.i`, basename(file)) };
+    }
+    assembly = readFileSync(`${work}.s`, 'utf8');
+    if (cacheFile) writeMatchCache(cacheFile, assembly);
   }
-  const assembly = readFileSync(`${work}.s`, 'utf8');
   try {
     return { made: assemble(assembly), assembly };
   } catch (error) {

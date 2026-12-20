@@ -44,7 +44,8 @@ import { referenceOf } from './lib/reference.mjs';
 import { compareTimes, describeTimes, instructionsOf } from './lib/time-check.mjs';
 import { CONSOLES } from '../kit/consoles.js';
 import { compareCardSaves, compareSaves, fromFrame, readLeftover } from './lib/saves.mjs';
-import { cellsOf, contentIn, finderOf, layoutOf, outsideIn, playedIn, startedIn, writePlayed } from './lib/played.mjs';
+import { cellsOf, contentIn, finderOf, followsContent, layoutOf, outsideIn, playedIn, readPlayed, startedIn, writePlayed } from './lib/played.mjs';
+import { clearReusableRecording, computeProveContext, saveReusableRecording, tryReuseRecording } from './lib/recording-cache.mjs';
 import { checkSizes, firstOtherSize } from './lib/screens.mjs';
 import { notesAbout } from './notes.mjs';
 import { proveLinked } from './prove-linked.mjs';
@@ -133,8 +134,8 @@ export async function run(args) {
   const asked = [...new Set([...(stillsAt >= 0 ? framesIn(args[stillsAt + 1], '--stills', STILLS) : []), ...askedState])].sort((x, y) => x - y);
   const atOnceAt = args.indexOf('--at-once'), timeAt = args.indexOf('--time');
   const [game, ...names] = args.filter((a, i) => !a.startsWith('--') && [stillsAt, stateAt, atOnceAt, timeAt].every(at => at < 0 || i !== at + 1));
-  if (!game) throw new Error('Usage: npm run dp -- prove <game> [recording…] [--computer] [--quick] [--stills <frames>] [--state <frames>] [--time <frame>] [--all] [--all-clips] [--at-once <how many>]');
-  const quick = args.includes('--quick'), computer = args.includes('--computer'), paced = args.includes('--paced'), allClips = args.includes('--all-clips');
+  if (!game) throw new Error('Usage: npm run dp -- prove <game> [recording…] [--computer] [--quick] [--stills <frames>] [--state <frames>] [--time <frame>] [--all] [--all-clips] [--force] [--at-once <how many>]');
+  const quick = args.includes('--quick'), computer = args.includes('--computer'), paced = args.includes('--paced'), allClips = args.includes('--all-clips'), force = args.includes('--force');
   // a frame's instructions, the original's and those the Dreamport's clock was told (lib/time-check.mjs)
   const time = timeAt >= 0 ? Number(args[timeAt + 1]) : null;
   if (time !== null && !(Number.isInteger(time) && time >= 0)) throw new Error('--time takes a frame of the recording, such as --time 4870.');
@@ -166,19 +167,54 @@ export async function run(args) {
   // that this step changed nothing in, are summed up at the end
   const summing = !names.length && !quick && !asked.length && !args.includes('--all');
   const asBefore = (result, name) => !result.changed && !result.wrong && !result.neverInPlay.length && !result.unreached?.length && JSON.stringify(keptOf(result)) === JSON.stringify(progress.recordings[name]);
+  const reuseMode = computer ? 'computer' : 'browser';
+  const reuseCtx = summing && !allClips && !force ? computeProveContext(game, original, codeMap, reference) : null;
+  const reuseMainBase = reuseCtx ? (mainProof(game)?.base ?? null) : null;
+  const playedJson = reuseCtx ? readPlayed(game) : null;
+  const followsData = reuseCtx ? followsContent(codeMap) : false;
   // what every lane plays with: what was asked, and what each recording found when last proven
   const setup = { game, quick, paced, computer, asked, askedState, time, before: progress.recordings, prepared: true, skipUnchangedClips: summing && !allClips };
-  // how many play at the same time. One held to the console's speed plays alone, as its page does the timing
-  const lanes = atOnce({ wanted: recordings.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined });
   // each recording's result, kept with what it said until every one before it has ended, so they print and are
   // written in the usual order whichever ends first
   const results = new Array(recordings.length), said = recordings.map(() => []), quiet = [];
+  const waiting = [];
+  let reusedCount = 0;
+  for (let at = 0; at < recordings.length; at++) {
+    const rec = recordings[at];
+    if (reuseCtx && !rec.players) {
+      const recSha1 = recordingHash(readFileSync(rec.file, 'utf8'));
+      const hit = tryReuseRecording({ game, mode: reuseMode, name: rec.name, recordingSha1: recSha1, mainBase: reuseMainBase, ctx: reuseCtx, progress, playedJson, followsData });
+      if (hit) {
+        const outDir = resultFolder(game, rec.name);
+        const reportFile = join(outDir, 'report.json');
+        if (hit.reportText && !existsSync(reportFile)) {
+          mkdirSync(outDir, { recursive: true });
+          writeFileSync(reportFile, hit.reportText);
+        }
+        results[at] = hit.result;
+        quiet.push(at);
+        reusedCount++;
+        continue;
+      }
+    }
+    waiting.push(at);
+  }
+  // how many play at the same time. One held to the console's speed plays alone, as its page does the timing
+  const lanes = waiting.length ? atOnce({ wanted: waiting.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined }) : 0;
   let browser = null, printed = 0;
   const status = text => lanes > 1 && process.stdout.isTTY && process.stdout.write(`\r${text.padEnd(70)}${text ? '' : '\r'}`);
   const ended = (at, result, lines = []) => {
+    const rec = recordings[at];
+    if (reuseCtx && !rec.players && result.allRanKeys) {
+      const recSha1 = recordingHash(readFileSync(rec.file, 'utf8'));
+      const reportFile = join(resultFolder(game, rec.name), 'report.json');
+      const reportText = existsSync(reportFile) ? readFileSync(reportFile, 'utf8') : null;
+      const saved = saveReusableRecording({ game, mode: reuseMode, name: rec.name, recordingSha1: recSha1, mainBase: reuseMainBase, ctx: reuseCtx, allRanKeys: result.allRanKeys, result, reportText });
+      if (!saved) clearReusableRecording(game, reuseMode, rec.name);
+    }
     results[at] = result;
     said[at] = lines;
-    if (summing && asBefore(result, recordings[at].name)) {
+    if (summing && asBefore(result, rec.name)) {
       quiet.push(at);
       said[at] = [];
     }
@@ -187,48 +223,51 @@ export async function run(args) {
     const count = results.filter(Boolean).length;
     if (count < recordings.length) status(`${count} of ${recordings.length} recordings played…`);
   };
+  for (; printed < recordings.length && results[printed]; printed++) for (const line of said[printed]) console.log(line);
+  if (reusedCount) console.log(`Reused ${reusedCount} unaffected passing recording${reusedCount === 1 ? '' : 's'} (use --force to replay all).`);
   const threads = [];
   try {
-    if (computer) setup.program = await buildForComputer(game);
-    else {
-      // the game's C is built before anything plays, so every page finds it built (lib/c.mjs)
-      await buildIfC(game);
-      // one browser for all of them, with each recording's page starting from nothing
-      browser = await openChrome({ profile: join(LOCAL, 'chrome', 'prove'), headless: true });
-    }
-    const waiting = recordings.map((_, at) => at);
-    if (lanes === 1) {
-      // alone, each line shows as it's found, with what it's doing on a line that changes in a terminal
-      const lane = await laneFor(setup);
-      try {
-        for (let page = browser; waiting.length; page = waiting.length && !computer ? await page.another() : page) {
-          const at = waiting.shift(), { name } = recordings[at];
-          const say = text => process.stdout.isTTY && process.stdout.write(text ? `\r${`${name}: ${text}`.padEnd(70)}` : `\r${''.padEnd(70)}\r`);
-          // a recording that may be summed up says nothing until it ends
-          const lines = [];
-          ended(at, await lane.play(name, page, { log: summing ? line => lines.push(line) : console.log, say }), lines);
-        }
-      } finally {
-        await lane.close();
+    if (waiting.length) {
+      if (computer) setup.program = await buildForComputer(game);
+      else {
+        // the game's C is built before anything plays, so every page finds it built (lib/c.mjs)
+        await buildIfC(game);
+        // one browser for all of them, with each recording's page starting from nothing
+        browser = await openChrome({ profile: join(LOCAL, 'chrome', 'prove'), headless: true });
       }
-    } else {
-      // the longest first, so the last to end isn't a long one that started late
-      const length = recording => recording.frames + recording.onlyInOriginal.reduce((sum, stretch) => sum + stretch.frames, 0);
-      waiting.sort((a, b) => length(recordings[b]) - length(recordings[a]) || a - b);
-      // a thread each, which asks for its next recording as it ends one (the end of this file)
-      await Promise.all(Array.from({ length: lanes }, () => new Promise((resolve, reject) => {
-        const thread = new Worker(new URL(import.meta.url), { workerData: { lane: setup, port: browser?.port ?? null } });
-        threads.push(thread);
-        thread.on('message', ({ at, result, lines, error }) => {
-          if (error) return reject(new Error(error));
-          if (result) ended(at, result, lines);
-          if (!waiting.length) return resolve();
-          const next = waiting.shift();
-          thread.postMessage({ at: next, name: recordings[next].name });
-        });
-        thread.on('error', reject);
-        thread.on('exit', () => reject(new Error('A thread playing a recording ended before its time.')));
-      })));
+      if (lanes === 1) {
+        // alone, each line shows as it's found, with what it's doing on a line that changes in a terminal
+        const lane = await laneFor(setup);
+        try {
+          for (let page = browser; waiting.length; page = waiting.length && !computer ? await page.another() : page) {
+            const at = waiting.shift(), { name } = recordings[at];
+            const say = text => process.stdout.isTTY && process.stdout.write(text ? `\r${`${name}: ${text}`.padEnd(70)}` : `\r${''.padEnd(70)}\r`);
+            // a recording that may be summed up says nothing until it ends
+            const lines = [];
+            ended(at, await lane.play(name, page, { log: summing ? line => lines.push(line) : console.log, say }), lines);
+          }
+        } finally {
+          await lane.close();
+        }
+      } else {
+        // the longest first, so the last to end isn't a long one that started late
+        const length = recording => recording.frames + recording.onlyInOriginal.reduce((sum, stretch) => sum + stretch.frames, 0);
+        waiting.sort((a, b) => length(recordings[b]) - length(recordings[a]) || a - b);
+        // a thread each, which asks for its next recording as it ends one (the end of this file)
+        await Promise.all(Array.from({ length: lanes }, () => new Promise((resolve, reject) => {
+          const thread = new Worker(new URL(import.meta.url), { workerData: { lane: setup, port: browser?.port ?? null } });
+          threads.push(thread);
+          thread.on('message', ({ at, result, lines, error }) => {
+            if (error) return reject(new Error(error));
+            if (result) ended(at, result, lines);
+            if (!waiting.length) return resolve();
+            const next = waiting.shift();
+            thread.postMessage({ at: next, name: recordings[next].name });
+          });
+          thread.on('error', reject);
+          thread.on('exit', () => reject(new Error('A thread playing a recording ended before its time.')));
+        })));
+      }
     }
   } finally {
     status('');
@@ -1059,7 +1098,14 @@ async function prove({ page, computer = false, program = null, reference, game, 
       log(`  Saves: the original wrote its save ${saved.original} time${saved.original === 1 ? '' : 's'} and the Dreamport ${saved.dreamport}, ${saved.same} the same. The first that differs is write ${write}${frame === null ? ', which the original never made' : `, at the original's frame ${frame}`}${file === undefined && at === null ? (frame === null ? '' : ', which the Dreamport never made') : where}.`);
     }
     if (showing) log(`  What the original shows as it ends: ${Object.entries(showing).map(([kind, value]) => `its ${kind} is ${typeof value === 'number' ? `${value}, which original.json gives no name` : value}`).join('; ')}.`);
-    return { frames, matched: quick && firstDifference >= 0 ? hashes.length - 1 : matched, differs: differing, soundDiffers, onlyInOriginal, neverInPlay: neverSeen, ...(played ? { played } : {}), ...(saved && (saved.original || saved.dreamport) ? { saves: { original: saved.original, dreamport: saved.dreamport, same: saved.same } } : {}), ...(showing ? { shows: showing } : {}), ...(goalsHeld ? { reached: goalsHeld } : {}), unreached, changed: !!changed, ...(partsRan.length ? { partsRan } : {}), functions: [...proven].sort((a, b) => a - b).map(i => codeMap.functions[i].key) };
+    const allRanSet = !quick && codeMap && first.ran ? new Set() : null;
+    if (allRanSet) {
+      for (let f = 0; f < first.ran.length; f++) {
+        for (const idx of first.ran[f] ?? []) allRanSet.add(codeMap.functions[idx].key);
+      }
+    }
+    const allRanKeys = allRanSet ? [...allRanSet].sort() : null;
+    return { frames, matched: quick && firstDifference >= 0 ? hashes.length - 1 : matched, differs: differing, soundDiffers, onlyInOriginal, neverInPlay: neverSeen, ...(played ? { played } : {}), ...(saved && (saved.original || saved.dreamport) ? { saves: { original: saved.original, dreamport: saved.dreamport, same: saved.same } } : {}), ...(showing ? { shows: showing } : {}), ...(goalsHeld ? { reached: goalsHeld } : {}), unreached, changed: !!changed, ...(partsRan.length ? { partsRan } : {}), ...(allRanKeys ? { allRanKeys } : {}), functions: [...proven].sort((a, b) => a - b).map(i => codeMap.functions[i].key) };
     }
   } finally {
     if (soundOpen) first?.sound?.close();

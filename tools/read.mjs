@@ -51,6 +51,8 @@ import { MGBA_VERSION, READER } from './gba/build.mjs';
 import { ensureOriginal } from './gba/original.mjs';
 import { readShifts } from './portmap.mjs';
 import { NOTES_CAUTION, notesAbout, showAll } from './notes.mjs';
+import { draftC } from './lib/draft-c.mjs';
+import { versionTwins } from './lib/twins.mjs';
 import { readNes } from './nes/read.mjs';
 import { readPs1 } from './ps1/read.mjs';
 import { readN64 } from './n64/read.mjs';
@@ -58,7 +60,7 @@ import { readPs2 } from './ps2/read.mjs';
 import { readGamecube } from './gamecube/read.mjs';
 import { readSnes } from './snes/read.mjs';
 
-const USAGE = 'Usage: npm run dp -- read <game> <address or name>... [--quiet] [--arm | --thumb] [--bytes <n>] [--frame <n>] [--mode <mode>] [--spc] [--rsp <address>]';
+const USAGE = 'Usage: npm run dp -- read <game> <address or name>... [--draft] [--quiet] [--arm | --thumb] [--bytes <n>] [--frame <n>] [--mode <mode>] [--spc] [--rsp <address>]';
 const CARTRIDGE = 0x08000000;
 // the work RAMs, where games copy code to run it faster
 const MEMORY = [[0x02000000, 0x02040000], [0x03000000, 0x03008000]];
@@ -91,13 +93,42 @@ export async function run(args) {
   const folder = join(LOCAL, 'read', game);
   mkdirSync(folder, { recursive: true });
   const cache = {};
+  let draftContext = null;
+  if (flags.draft) {
+    const knownAddresses = new Map();
+    const knownTwins = new Map();
+    const codeMapNames = new Map(codeMap.functions.filter(f => f.name).map(f => [f.address, f.name]));
+    try {
+      const vt = versionTwins(`${game}/c`);
+      for (const [nm, addr] of vt.named) knownAddresses.set(addr, nm);
+      for (const [nm, addrs] of vt.twins) if (addrs.size === 1) knownTwins.set([...addrs][0], nm);
+    } catch {
+      // draft still works using code map names when no C version exists yet
+    }
+    draftContext = { knownAddresses, knownTwins, codeMapNames };
+  }
   for (let i = 0; i < whats.length; i++) {
     const { key, text, has } = await reader({ game, what: whats[i], original, codeMap, copy, bytes, flags, cache });
     writeFileSync(join(folder, `${key}.txt`), text);
+    let draftNote = '';
+    if (draftContext) {
+      const mapped = codeMap.functions.find(f => f.key === key || f.address === parseInt(key, 16));
+      const { code, missingAddresses } = draftC({
+        console: original.console,
+        key,
+        name: mapped?.name,
+        address: mapped?.address ?? (/^[0-9A-F]{8}$/i.test(key) ? parseInt(key, 16) : undefined),
+        text,
+        ...draftContext,
+      });
+      writeFileSync(join(folder, `${key}.c`), code);
+      const missingCount = Object.keys(missingAddresses).length;
+      draftNote = `  draft: .dreamports/read/${game}/${key}.c${missingCount ? ` (${missingCount} unmapped address${missingCount === 1 ? '' : 'es'})` : ''}`;
+    }
     const notes = notesAbout(game, has);
     if (flags.quiet) {
       const summary = text.split('\n').find(line => line.trim() && !line.startsWith('Careful:')) ?? key;
-      console.log(`.dreamports/read/${game}/${key}.txt  ${summary}${notes.length ? ` (${notes.length} note${notes.length === 1 ? '' : 's'})` : ''}`);
+      console.log(`.dreamports/read/${game}/${key}.txt  ${summary}${draftNote}${notes.length ? ` (${notes.length} note${notes.length === 1 ? '' : 's'})` : ''}`);
       if (notes.length) {
         console.log(`Notes on ${key}. ${NOTES_CAUTION}`);
         showAll(notes);
@@ -110,6 +141,7 @@ export async function run(args) {
       } else {
         console.log(`Also kept in .dreamports/read/${game}/${key}.txt.`);
       }
+      if (draftNote) console.log(`C draft kept in .dreamports/read/${game}/${key}.c.${draftNote.includes('unmapped') ? ` ${draftNote.match(/\([^)]+\)/)[0]}` : ''}`);
       if (notes.length) {
         console.log(`\nNotes on this function, from people who worked on it. ${NOTES_CAUTION}\n`);
         showAll(notes);
@@ -244,7 +276,7 @@ function options(args) {
   const rest = [], flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--arm' || arg === '--thumb' || arg === '--spc' || arg === '--quiet') flags[arg.slice(2)] = true;
+    if (arg === '--arm' || arg === '--thumb' || arg === '--spc' || arg === '--quiet' || arg === '--draft') flags[arg.slice(2)] = true;
     else if (arg === '--mode') {
       flags.mode = args[++i];
       if (!flags.mode) throw new Error(`--mode needs a mode. ${USAGE}`);
