@@ -291,6 +291,16 @@ int dp_report_session_record_frame(dp_report_session *session, uint32_t raw_butt
   return 1;
 }
 
+void dp_report_session_truncate(dp_report_session *session, uint64_t frames) {
+  if (!session || frames >= session->frames) return;
+  while (session->change_count > 0u && session->changes[session->change_count - 1u].frame >= frames) {
+    session->change_count--;
+  }
+  session->has_prev_mask = session->change_count > 0u ? 1 : 0;
+  session->prev_mask = session->change_count > 0u ? session->changes[session->change_count - 1u].mask : 0u;
+  session->frames = frames;
+}
+
 int dp_report_session_clone(dp_report_session *dst, const dp_report_session *src) {
   if (!dst || !src) return 0;
   *dst = *src;

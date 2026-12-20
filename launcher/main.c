@@ -22,6 +22,7 @@
 #include "media.h"
 #include "net.h"
 #include "pause_ui.h"
+#include "rewind.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "profile_ui.h"
@@ -99,6 +100,7 @@ typedef struct launcher_opts {
   const char *dump_achievements_path;
   const char *dump_settings_path;
   const char *dump_pause_path;
+  const char *dump_stopped_path;
   const char *dump_about_path;
   const char *dump_profile_path;
   const char *dump_report_path;
@@ -702,6 +704,7 @@ static void usage(const char *prog) {
     "          [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
     "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-pause <path>]\n"
+    "          [--dump-stopped <path>]\n"
     "          [--dump-report <path>] [--dump-viewer <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--display-scale 1x|2x|3x|4x|auto|fit]\n"
@@ -1023,6 +1026,7 @@ static int opts_has_ui_dump(const launcher_opts *opts) {
   if (!opts) return 0;
   return (opts->dump_catalog_path || opts->dump_setup_path || opts->dump_controls_path ||
           opts->dump_achievements_path || opts->dump_settings_path || opts->dump_pause_path ||
+          opts->dump_stopped_path ||
           opts->dump_report_path || opts->dump_viewer_path || opts->dump_downloads_path) ? 1 : 0;
 }
 
@@ -2913,6 +2917,16 @@ static void apply_module_view_size(
   (void)mod->set_view_fn(vw, vh);
 }
 
+/* What the sheet shows of a game that stopped by itself, in place of Settings (pause_ui.h, the stopped view), and what
+   the player picked there. */
+typedef struct stopped_sheet {
+  const char *text;
+  const dp_rewind *rewind;
+  int rewind_seconds;
+} stopped_sheet;
+
+/* Returns 0 to go back to the game, 1 to leave it, -1 when the sheet can't be shown, and for a game that stopped
+   (`stopped`), which never goes back as it is, 2 to go back `stopped->rewind_seconds` first. */
 static int run_pause_sheet(
   dp_host *host,
   const dp_loaded_module *mod,
@@ -2932,6 +2946,7 @@ static int run_pause_sheet(
   size_t *io_script_pos,
   FILE *dump_pause_file,
   int hosted,
+  stopped_sheet *stopped,
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
@@ -2943,7 +2958,8 @@ static int run_pause_sheet(
 
   dp_host_config mcfg;
   char title[300];
-  snprintf(title, sizeof title, "Settings - %s", (info->title && info->title[0]) ? info->title : "Dreamports");
+  snprintf(title, sizeof title, "%s - %s", stopped ? "The game stopped" : "Settings",
+           (info->title && info->title[0]) ? info->title : "Dreamports");
   menu_host_config(opts, theme, title, &mcfg);
   char err[512];
   if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
@@ -2990,6 +3006,16 @@ static int run_pause_sheet(
   ui->touch_opacity = opts->touch_opacity;
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_pause_ui_set_theme(ui, theme->pref, theme->mode);
+  if (stopped) {
+    int seconds[DP_REWIND_CHOICES];
+    int count = 0;
+    for (int c = 0; stopped->rewind && c < DP_REWIND_CHOICES; c++) {
+      if (dp_rewind_can(stopped->rewind, dp_rewind_choice_seconds[c])) seconds[count++] = dp_rewind_choice_seconds[c];
+    }
+    dp_pause_ui_set_stopped(ui, stopped->text, DP_REPORT_PROMISE, seconds, count);
+    stopped->rewind_seconds = 0;
+  }
+  int close_result = 0;
 
   int animate = (!opts->headless && !opts_script_active(opts)) ? 1 : 0;
   dp_motion_pref pause_motion = (use_profile && profile)
@@ -3053,18 +3079,34 @@ static int run_pause_sheet(
     }
     if (dump_pause_file) write_frame_pixels(dump_pause_file, &frame);
 
-    if (act == DP_PAUSE_ACT_RESUME) {
+    if (act == DP_PAUSE_ACT_RESUME || (act == DP_PAUSE_ACT_REWIND && stopped)) {
+      close_result = (act == DP_PAUSE_ACT_REWIND) ? 2 : 0;
+      if (stopped) stopped->rewind_seconds = dp_pause_ui_rewind_seconds(ui);
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
       if (animate) {
         dp_pause_ui_begin_close(ui, pause_motion);
       } else {
-        result = 0;
+        result = close_result;
         break;
       }
     }
     if (ui->close_anim && dp_pause_ui_close_done(ui)) {
-      result = 0;
+      result = close_result;
       break;
+    }
+    if (act == DP_PAUSE_ACT_REWIND_PICK) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_SEND_REPORT && stopped) {
+      /* one press: the reason is known, and what it sends is written under the button */
+      dp_report_send_result sres;
+      const char *srv = effective_server_url(opts, profile, use_profile);
+      const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
+      (void)dp_report_send(rec, DP_REPORT_REASON_STOPPED, srv, dir, &sres);
+      dp_pause_ui_set_note(ui, sres.message, sres.status != DP_REPORT_SEND_OK);
+      dp_pause_ui_set_report_sent(ui, sres.status == DP_REPORT_SEND_OK);
+      play_ui_sound(host, s_menu_sounds, opts, sres.status == DP_REPORT_SEND_OK ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
     }
     if (act == DP_PAUSE_ACT_QUIT) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
@@ -3195,8 +3237,104 @@ static int run_pause_sheet(
     if (!opts_script_active(opts)) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
+  /* a script that ends, or a run cut short, leaves a game that stopped: it can't be gone back to as it is */
+  if (stopped && result == 0) result = 1;
   dp_pause_ui_free(ui);
   free(ui);
+  return result;
+}
+
+/* Whether a game that stops by itself is said to the player in the game, with the sheet's stopped view: when someone
+   is there to read it, or a test asks for its pictures. A run with nobody there ends as it always has. */
+static int stop_is_shown(const launcher_opts *opts) {
+  if (opts->dump_stopped_path) return 1;
+  return (!opts->headless && !opts_script_active(opts) && opts->max_frames < 0 && !opts->buttons_path) ? 1 : 0;
+}
+
+/*
+ * A game stopped by itself, at a frame's step, picture or sound: says so over its last frame and does what the player
+ * picks. Returns 0 when the game went back to an earlier moment and plays on, 1 when the player left it, and -1 when
+ * nothing was shown and the run ends with the game's error, as it does with nobody there.
+ */
+static int offer_after_stop(
+  dp_host *host,
+  const dp_loaded_module *mod,
+  dp_copies_state *copies,
+  const dp_frame *last_game_frame,
+  int has_game_frame,
+  dp_report_session *rec,
+  dp_rewind *rewind,
+  const dp_input *stopped_input,
+  const char *why,
+  launcher_opts *opts,
+  dp_profile *profile,
+  dp_profile_auth *auth,
+  int use_profile,
+  dp_controls_store *controls,
+  dp_console_controls *resolved_cc,
+  dp_achievements_store *achievements,
+  launcher_theme_state *theme,
+  dp_catalog_game *sync_game,
+  size_t *io_script_pos,
+  FILE *dump,
+  int hosted,
+  int *out_window_closed
+) {
+  if (!stop_is_shown(opts)) return -1;
+  const dp_module_api *api = mod->api;
+  fprintf(stderr, "%s\n", (why && why[0]) ? why : "The game stopped unexpectedly.");
+  /* the frame that stopped it is part of what a report plays again */
+  if (stopped_input) (void)dp_report_session_record_frame(rec, stopped_input->buttons);
+  int unfinished = (why && strstr(why, "which has no code in it yet")) ? 1 : 0;
+  int result = -1;
+
+  for (;;) {
+    stopped_sheet sheet;
+    memset(&sheet, 0, sizeof sheet);
+    sheet.rewind = (rewind && mod->state_fn) ? rewind : NULL;
+    int can_go_back = sheet.rewind && dp_rewind_can(rewind, dp_rewind_choice_seconds[0]);
+    sheet.text = !unfinished ? "Something went wrong in the game."
+      : can_go_back ? "This part of the game isn't finished yet. It will stop here again."
+      : "This part of the game isn't finished yet.";
+    int closed = 0;
+    int res = run_pause_sheet(
+      host, mod, copies, last_game_frame, has_game_frame, rec, opts, profile, auth, use_profile,
+      controls, resolved_cc, achievements, theme, sync_game, io_script_pos, dump, hosted, &sheet, &closed
+    );
+    if (closed && out_window_closed) *out_window_closed = 1;
+    if (res < 0) break;
+    if (res != 2) {
+      api->clear_error();
+      result = 1;
+      break;
+    }
+
+    /* back to the newest moment kept at or before the one picked, then on, unseen, to its very frame */
+    dp_state_part parts[DP_REWIND_MOST_PARTS];
+    int part_count = mod->state_fn(parts, DP_REWIND_MOST_PARTS);
+    uint32_t replay = 0u;
+    if (part_count <= 0 || !dp_rewind_back(rewind, sheet.rewind_seconds, parts, part_count, &replay)) {
+      rewind = NULL;
+      continue;
+    }
+    mod->state_restored_fn();
+    api->clear_error();
+    dp_report_session_truncate(rec, rewind->frames);
+    int went = 1;
+    for (uint32_t i = 0u; i < replay; i++) {
+      dp_input again = *dp_rewind_replay_input(rewind);
+      if (!api->step(&again) || api->stopped()) {
+        went = 0;
+        break;
+      }
+      dp_rewind_played(rewind, &again);
+      (void)dp_report_session_record_frame(rec, again.buttons);
+    }
+    /* a game that stops again on the way is said again, with the moments still behind it */
+    if (!went) continue;
+    result = 0;
+    break;
+  }
   return result;
 }
 
@@ -3676,6 +3814,16 @@ static int run_game_module(
   dp_host_set_lifecycle_hook(host, on_game_lifecycle, &life_ctx);
 
   FILE *pause_dump = opts->dump_pause_path ? fopen(opts->dump_pause_path, "wb") : NULL;
+  FILE *stopped_dump = opts->dump_stopped_path ? fopen(opts->dump_stopped_path, "wb") : NULL;
+  /* moments to go back to, kept only for a game that can give its state and a run that would offer them */
+  dp_rewind *rewind = NULL;
+  if (mod.state_fn && stop_is_shown(opts)) {
+    rewind = (dp_rewind *)malloc(sizeof *rewind);
+    if (rewind && !dp_rewind_init(rewind, 1000000000.0 / (double)frame_ns, 0u)) {
+      free(rewind);
+      rewind = NULL;
+    }
+  }
   dp_frame last_frame;
   memset(&last_frame, 0, sizeof last_frame);
   int has_last_frame = 0;
@@ -3725,7 +3873,8 @@ static int run_game_module(
       int pause_closed = 0;
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, opts, profile, auth, use_profile,
-        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, catalog_mode, &pause_closed
+        controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, pause_dump, catalog_mode, NULL,
+        &pause_closed
       );
       if (pause_closed && out_window_closed) *out_window_closed = 1;
       if (pres < 0) {
@@ -3819,11 +3968,19 @@ static int run_game_module(
       exit_code = 1;
       break;
     }
-    if (!api->step(&step_in) || api->stopped()) {
-      record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game step failed");
-      exit_code = 1;
-      break;
+    const dp_input *stop_input = NULL;
+    const char *stop_fallback = NULL;
+    if (rewind && dp_rewind_due(rewind)) {
+      dp_state_part parts[DP_REWIND_MOST_PARTS];
+      int part_count = mod.state_fn(parts, DP_REWIND_MOST_PARTS);
+      if (part_count > 0) (void)dp_rewind_keep(rewind, parts, part_count);
     }
+    if (!api->step(&step_in) || api->stopped()) {
+      stop_input = &step_in;
+      stop_fallback = "game step failed";
+      goto game_stopped;
+    }
+    if (rewind) dp_rewind_played(rewind, &step_in);
     if (!dp_report_session_record_frame(rec, step_in.buttons)) {
       record_game_error(out_err, out_err_size, "out of memory recording report frames");
       exit_code = 1;
@@ -3878,9 +4035,8 @@ static int run_game_module(
       }
     }
     if (!drew_3d && (!api->draw(&frame) || api->stopped())) {
-      record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game draw failed");
-      exit_code = 1;
-      break;
+      stop_fallback = "game draw failed";
+      goto game_stopped;
     }
     last_frame = frame;
     has_last_frame = 1;
@@ -3924,9 +4080,8 @@ static int run_game_module(
       }
     }
     if (!api->sound_render(left, right, count) || api->stopped()) {
-      record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game sound failed");
-      exit_code = 1;
-      break;
+      stop_fallback = "game sound failed";
+      goto game_stopped;
     }
     if (!dp_host_push_audio(host, left, right, count)) {
       record_game_error(out_err, out_err_size, "host audio output failed");
@@ -3945,6 +4100,39 @@ static int run_game_module(
         next_frame_at = now;
       }
     }
+    continue;
+
+  game_stopped: {
+      char why[512];
+      snprintf(why, sizeof why, "%s", api->last_error() ? api->last_error() : stop_fallback);
+      unlock_ctx.toast_active = 0;
+      int stop_closed = 0;
+      int after = offer_after_stop(
+        host, &mod, copies, &last_frame, has_last_frame, rec, rewind, stop_input, why, opts, profile, auth,
+        use_profile, controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, stopped_dump,
+        catalog_mode, &stop_closed
+      );
+      if (stop_closed && out_window_closed) *out_window_closed = 1;
+      if (after < 0) {
+        record_game_error(out_err, out_err_size, why);
+        exit_code = 1;
+        break;
+      }
+      if (after > 0) break;
+      fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
+      if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
+        record_game_error(out_err, out_err_size, err);
+        exit_code = 1;
+        break;
+      }
+      apply_module_view_size(&mod, info, copies, host, opts);
+      if (!opts->headless) dp_host_set_vsync(host, 0);
+      next_frame_at = dp_host_now_ns();
+    }
+  }
+  if (rewind) {
+    dp_rewind_free(rewind);
+    free(rewind);
   }
 
   /* quit, not closed: night goes back over the game's last frame */
@@ -3964,6 +4152,7 @@ static int run_game_module(
   free(left);
   free(right);
   if (pause_dump) fclose(pause_dump);
+  if (stopped_dump) fclose(stopped_dump);
   if (buttons_file) fclose(buttons_file);
   if (owned_dump) fclose(owned_dump);
   if (owned_sound) fclose(owned_sound);
@@ -6593,6 +6782,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->dump_settings_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-pause") == 0 && i + 1 < argc) {
       opts->dump_pause_path = argv[++i];
+    } else if (strcmp(argv[i], "--dump-stopped") == 0 && i + 1 < argc) {
+      opts->dump_stopped_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-about") == 0 && i + 1 < argc) {
       opts->dump_about_path = argv[++i];
     } else if (strcmp(argv[i], "--dump-profile") == 0 && i + 1 < argc) {

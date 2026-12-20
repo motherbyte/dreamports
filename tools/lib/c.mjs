@@ -1355,6 +1355,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     join(LAUNCHER_DIR, 'sync.c'),
     join(LAUNCHER_DIR, 'report.c'),
     join(LAUNCHER_DIR, 'report_ui.c'),
+    join(LAUNCHER_DIR, 'rewind.c'),
     join(LAUNCHER_DIR, 'controls.c'),
     join(LAUNCHER_DIR, 'controls_ui.c'),
     join(LAUNCHER_DIR, 'catalog.c'),

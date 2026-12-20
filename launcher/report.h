@@ -113,6 +113,12 @@ int dp_report_session_snapshot_save(dp_report_session *session, const char *save
 /** Records one simulated frame's raw module button mask (`input.buttons`). */
 int dp_report_session_record_frame(dp_report_session *session, uint32_t raw_buttons);
 
+/**
+ * Forgets every frame recorded from frame `frames` on, for a visit that went back to that frame (rewind.h): what is
+ * recorded from then on follows the frames before it, as if those after had never been played.
+ */
+void dp_report_session_truncate(dp_report_session *session, uint64_t frames);
+
 /** Deep-copies `src` into `dst`. Returns 1 on success. */
 int dp_report_session_clone(dp_report_session *dst, const dp_report_session *src);
 
