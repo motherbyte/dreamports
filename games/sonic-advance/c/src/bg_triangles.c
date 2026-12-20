@@ -511,6 +511,170 @@ void sub_800724C(u8 bg, TriParam1 *arg1)
     }
 }
 
+// The lines from minVal up to maxVal of a four-cornered window: each line takes both edges as they stand, then each
+// edge steps along its side, the left one (sp14[0], the line's second byte) never below 0. The left edge writes a line
+// again where it moves left; the right edge one further on where it moves right.
+#define QUAD_LINES()                                                                                                   \
+    while (minVal < maxVal) {                                                                                          \
+        cursor[0] = sp14[1];                                                                                           \
+        cursor[1] = sp14[0];                                                                                           \
+        sp8[0] += spC[0];                                                                                              \
+        sp8[1] += spC[1];                                                                                              \
+                                                                                                                       \
+        while (sp8[0] >= 0) {                                                                                          \
+            if (sp0[0] > 0) {                                                                                          \
+                sp14[0]++;                                                                                             \
+                sp8[0] -= sp10[0];                                                                                     \
+            } else {                                                                                                   \
+                if (sp14[0] != 0) {                                                                                    \
+                    sp14[0]--;                                                                                         \
+                }                                                                                                      \
+                sp8[0] -= sp10[0];                                                                                     \
+                if (sp8[0] >= 0) {                                                                                     \
+                    cursor[1] = sp14[0];                                                                               \
+                }                                                                                                      \
+            }                                                                                                          \
+            MATCH_BREAK;                                                                                               \
+        }                                                                                                              \
+                                                                                                                       \
+        while (sp8[1] >= 0) {                                                                                          \
+            if (sp0[1] > 0) {                                                                                          \
+                sp14[1]++;                                                                                             \
+                sp8[1] -= sp10[1];                                                                                     \
+                if (sp8[1] >= 0) {                                                                                     \
+                    cursor[0] = (sp14[1] + 1);                                                                         \
+                }                                                                                                      \
+            } else {                                                                                                   \
+                if (sp14[1] != 0) {                                                                                    \
+                    sp14[1]--;                                                                                         \
+                }                                                                                                      \
+                sp8[1] -= sp10[1];                                                                                     \
+            }                                                                                                          \
+            MATCH_BREAK;                                                                                               \
+        }                                                                                                              \
+                                                                                                                       \
+        cursor = IncCursor(cursor, gHBlankCopySize);                                                                   \
+        minVal++;                                                                                                      \
+    }
+
+/** 0x08005674, sub_800672C: both edges of a window, line by line, along the sides of a four-cornered shape whose
+ *  corners `arg1` holds: the top one (unk0, unk1), the left one (unk2, unk3), the right one (unk4, unk5) and the
+ *  bottom one (unk6, unk7). The left edge runs from the top corner to the left one and on to the bottom one, the right
+ *  edge from the top corner to the right one and on to the bottom one. */
+void sub_800672C(u8 bg, TriParam1 *arg1)
+{
+    s16 sp0[2];
+    s16 sp4[2];
+    s16 sp8[2];
+    s16 spC[2];
+    s16 sp10[2];
+    int_vcount sp14[2];
+    int_vcount *cursor;
+    int_vcount minVal;
+    int_vcount maxVal;
+
+    gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
+
+    if (bg >= 2) {
+        gHBlankCopySize = sizeof(REG_WIN0H) * 2;
+
+        if (bg & 1) {
+            cursor = &((int_vcount *)gBgOffsetsHBlankPrimary)[2];
+            gHBlankCopyTarget = (void *)&REG_WIN0H;
+        } else {
+            cursor = &((int_vcount *)gBgOffsetsHBlankPrimary)[0];
+            gHBlankCopyTarget = (void *)&REG_WIN0H;
+        }
+    } else {
+        gHBlankCopySize = sizeof(REG_WIN0H);
+        cursor = &((int_vcount *)gBgOffsetsHBlankPrimary)[0];
+
+        if (bg & 1) {
+            gHBlankCopyTarget = (void *)&REG_WIN1H;
+        } else {
+            gHBlankCopyTarget = (void *)&REG_WIN0H;
+        }
+    }
+
+    // both edges start at the top corner
+    sp0[0] = (arg1->unk2 - arg1->unk0);
+    sp4[0] = (arg1->unk3 - arg1->unk1);
+    spC[0] = (ABS(sp0[0]) * 2);
+    sp10[0] = (ABS(sp4[0]) * 2);
+    sp0[1] = (arg1->unk4 - arg1->unk0);
+    sp4[1] = (arg1->unk5 - arg1->unk1);
+    spC[1] = (ABS(sp0[1]) * 2);
+    sp10[1] = (ABS(sp4[1]) * 2);
+    sp14[1] = arg1->unk0;
+    sp14[0] = arg1->unk0;
+    minVal = arg1->unk1;
+    cursor = IncCursor(cursor, minVal * gHBlankCopySize);
+    sp8[0] = -sp4[0];
+    sp8[1] = -sp4[1];
+
+    // down to the higher of the left and right corners
+    maxVal = MIN(arg1->unk3, arg1->unk5);
+    QUAD_LINES();
+
+    if (arg1->unk3 != arg1->unk5) {
+        if (maxVal == arg1->unk3) {
+            // the left corner comes first: the left edge turns towards the bottom corner, down to the right corner
+            sp0[0] = (arg1->unk6 - arg1->unk2);
+            sp4[0] = (arg1->unk7 - arg1->unk3);
+            spC[0] = (ABS(sp0[0]) * 2);
+            sp10[0] = (ABS(sp4[0]) * 2);
+            sp8[0] = -sp4[0];
+            sp14[0] = arg1->unk2;
+            maxVal = arg1->unk5;
+            QUAD_LINES();
+
+            // and then the right edge turns too
+            sp0[1] = (arg1->unk6 - arg1->unk4);
+            sp4[1] = (arg1->unk7 - arg1->unk5);
+            spC[1] = (ABS(sp0[1]) * 2);
+            sp10[1] = (ABS(sp4[1]) * 2);
+            sp8[1] = -sp4[1];
+            sp14[1] = arg1->unk4;
+        } else {
+            // the right corner comes first: the right edge turns towards the bottom corner, down to the left corner
+            sp0[1] = (arg1->unk6 - arg1->unk4);
+            sp4[1] = (arg1->unk7 - arg1->unk5);
+            spC[1] = (ABS(sp0[1]) * 2);
+            sp10[1] = (ABS(sp4[1]) * 2);
+            sp8[1] = -sp4[1];
+            sp14[1] = arg1->unk4;
+            maxVal = arg1->unk3;
+            QUAD_LINES();
+
+            // and then the left edge turns too
+            sp0[0] = (arg1->unk6 - arg1->unk2);
+            sp4[0] = (arg1->unk7 - arg1->unk3);
+            spC[0] = (ABS(sp0[0]) * 2);
+            sp10[0] = (ABS(sp4[0]) * 2);
+            sp8[0] = -sp4[0];
+            sp14[0] = arg1->unk2;
+        }
+    } else {
+        // the left and right corners are on one line: both edges turn there
+        sp0[0] = (arg1->unk6 - arg1->unk2);
+        sp4[0] = (arg1->unk7 - arg1->unk3);
+        spC[0] = (ABS(sp0[0]) * 2);
+        sp10[0] = (ABS(sp4[0]) * 2);
+        sp8[0] = -sp4[0];
+        sp14[0] = arg1->unk2;
+        sp0[1] = (arg1->unk6 - arg1->unk4);
+        sp4[1] = (arg1->unk7 - arg1->unk5);
+        spC[1] = (ABS(sp0[1]) * 2);
+        sp10[1] = (ABS(sp4[1]) * 2);
+        sp8[1] = -sp4[1];
+        sp14[1] = arg1->unk4;
+    }
+
+    // and on down to the bottom corner
+    maxVal = arg1->unk7;
+    QUAD_LINES();
+}
+
 /** 0x08006680, sub_8007738: the lines from `first` to `last` waver: each line's scroll across is the background's
  *  across plus its sine wave of `amp1` at `angle1`, stepping by `step1` a line, masked to a turn of 1,024 and to
  *  512 across, and down likewise with `amp2`, `angle2` and `step2`. The water's task calls it for the lines under
