@@ -49,6 +49,7 @@ on:
       - 'tools/dp.mjs'
       - 'tools/find.mjs'
       - 'tools/gba/**'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'

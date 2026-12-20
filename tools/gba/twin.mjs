@@ -37,7 +37,7 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
@@ -45,20 +45,21 @@ import { LOCAL, REPO } from '../lib/paths.mjs';
 import { hex, readCodeMap, readOriginal, readRecordings } from '../lib/proof-files.mjs';
 import { originalPlay } from '../lib/recording.mjs';
 import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
-import { cKit, keptObject, SAME_FLAGS, stackedCopies, twinsFolder, WASM_FLAGS } from '../lib/c.mjs';
+import { hardwareJobs } from '../lib/at-once.mjs';
+import { cKit, keptObject, lazyStackedCopies, SAME_FLAGS, stackedCopies, twinsFolder, WASM_FLAGS } from '../lib/c.mjs';
 import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, keepProofs, keptText, originalMarks, twinMarks } from '../lib/proofs.mjs';
 import { afterRun, readRuns, runsBefore, writeRuns } from '../lib/twin-runs.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { NOT_TAKEN, TAKEN, WENT_ELSEWHERE, WENT_ON, instructionsOf, readUnreachable, waysLeft } from '../lib/played.mjs';
-import { namesOf, placeAddresses } from '../lib/wasm-addresses.mjs';
+import { namesOf, placeAddresses, wasmReachableHash } from '../lib/wasm-addresses.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { resolve } from '../read.mjs';
 import { build, CALLER, isBuilt, isCallerBuilt } from './build.mjs';
 import { looksLikeArm, withLongJumps } from './functions.mjs';
 import { readCopy } from './header.mjs';
 import { KEY } from './original.mjs';
-import { addressFinder, compilerAt, filesIn, readCompiler, runIn, throughOf, twinsIn } from './match.mjs';
+import { addressFinder, compilerAt, filesIn, piecesIn, readCompiler, runIn, throughOf, twinsIn } from './match.mjs';
 import { reachedFrom } from './stack.mjs';
 import { addressAt, CARTRIDGE, IMAGE, inImage } from './twin-memory.mjs';
 import { hasMemories, memoriesKey, openMemories, takeMemories } from './twin-memories.mjs';
@@ -167,6 +168,7 @@ class Original {
   constructor(copy) {
     this.child = spawn(CALLER, [copy], { stdio: ['pipe', 'pipe', 'pipe'] });
     this.held = [];
+    this.offset = 0;
     this.bytes = 0;
     this.said = '';
     this.wake = null;
@@ -186,17 +188,40 @@ class Original {
     this.child.on('close', () => end(new Error(`The program that calls the original's functions stopped${this.said.trim() ? `: ${this.said.trim()}` : '.'}`)));
   }
 
-  // the next `n` bytes it says
+  // the next `n` bytes it says, consuming from head chunks with a cursor to avoid repeated Buffer.concat
   async take(n) {
     while (this.bytes < n) {
       if (this.over) throw this.over;
       await new Promise(done => { this.wake = done; });
       this.wake = null;
     }
-    const all = this.held.length === 1 ? this.held[0] : Buffer.concat(this.held);
-    this.held = all.length > n ? [all.subarray(n)] : [];
-    this.bytes = all.length - n;
-    return all.subarray(0, n);
+    this.bytes -= n;
+    if (!n) return Buffer.alloc(0);
+    const first = this.held[0];
+    if (first && first.length - this.offset >= n) {
+      const slice = first.subarray(this.offset, this.offset + n);
+      this.offset += n;
+      if (this.offset === first.length) {
+        this.held.shift();
+        this.offset = 0;
+      }
+      return slice;
+    }
+    const out = Buffer.allocUnsafe(n);
+    let pos = 0;
+    while (pos < n) {
+      const head = this.held[0];
+      const avail = head.length - this.offset;
+      const takeNow = Math.min(avail, n - pos);
+      head.copy(out, pos, this.offset, this.offset + takeNow);
+      pos += takeNow;
+      this.offset += takeNow;
+      if (this.offset === head.length) {
+        this.held.shift();
+        this.offset = 0;
+      }
+    }
+    return out;
   }
 
   ask(letter, numbers = [], more = null) {
@@ -408,12 +433,20 @@ export async function openOriginal(copy, frames) {
 
 class Twins {
   constructor({ module, copy, seconds, registers = null, stacked = false }) {
-    Object.assign(this, { module, copy, seconds, registers, stacked, worker: null, waiting: null });
+    const shared = typeof SharedArrayBuffer === 'function' ? new SharedArrayBuffer(IMAGE) : null;
+    Object.assign(this, {
+      module, copy, seconds, registers, stacked, worker: null, waiting: null,
+      shared,
+      sharedBytes: shared ? new Uint8Array(shared) : null,
+      sharedBuf: shared ? Buffer.from(shared, 0, IMAGE) : null,
+    });
   }
 
   async start(image) {
     this.stop();
-    this.worker = new Worker(WORKER, { workerData: { module: this.module, copy: this.copy, noCode: NO_CODE, registers: this.registers, stacked: this.stacked } });
+    this.worker = new Worker(WORKER, {
+      workerData: { module: this.module, copy: this.copy, noCode: NO_CODE, registers: this.registers, stacked: this.stacked, shared: this.shared },
+    });
     this.worker.on('message', message => this.waiting?.(message));
     this.worker.on('error', error => this.waiting?.({ broken: String(error.message ?? error) }));
     const ready = await new Promise(done => { this.waiting = done; });
@@ -435,6 +468,10 @@ class Twins {
   }
 
   set(image) {
+    if (this.sharedBytes) {
+      this.sharedBytes.set(image);
+      return this.said({ setShared: true });
+    }
     return this.said({ set: image });
   }
 
@@ -442,7 +479,13 @@ class Twins {
    *  and `start` makes another. */
   async call(name, args, changes, sp = 0, begins = null, stackTop = 0, stackArgs = null) {
     const answer = await this.said({ call: name, args, changes, sp, begins, stackTop, stackArgs }, this.seconds);
-    if (answer.never) this.stop();
+    if (answer.never) {
+      this.stop();
+      return answer;
+    }
+    if (this.sharedBuf && answer.gave !== undefined && !answer.image) {
+      return { gave: answer.gave, image: this.sharedBuf };
+    }
     return answer;
   }
 
@@ -624,7 +667,8 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
     return placed.get(folder);
   };
   // a stacked copy is built away from its file, so it includes from the file's own folder too
-  const given = [...new Set([...includes, ...(stacked ? [...stacked.keys()].map(dirname) : [])])].map(folder => (inside(folder) ? inRoot(folder) : elsewhereOf(folder)));
+  const isLazyStack = Boolean(stacked && typeof stacked.ensure === 'function');
+  const given = [...new Set([...includes, ...(stacked && !isLazyStack ? [...stacked.keys()].map(dirname) : [])])].map(folder => (inside(folder) ? inRoot(folder) : elsewhereOf(folder)));
   const placeOf = file => (inside(dirname(file)) ? inRoot(file) : `${elsewhereOf(dirname(file))}/${basename(file)}`);
   const units = new Map();
   let everyOther = null;
@@ -639,6 +683,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
       const n = createHash('sha1').update(placeOf(file)).digest('hex').slice(0, 8);
       units.set(file, (async () => {
         const kit = await kitBuilt(id);
+        const stackedPath = isLazyStack ? await stacked.ensure(file) : (stacked?.get(file) ?? file);
         const text = readFileSync(file, 'utf8');
         const twins = twinsIn(text, givenOf(file) ? [] : shifts, givenOf(file), id).map(twin => ({ ...twin, address: placedAt(twin) })), calls = [], unknown = [];
         for (const twin of twins) {
@@ -657,7 +702,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
         for (const { name, address } of twins) if (address !== null && !cases.some(([other]) => other === address)) cases.push([address, name]);
         const name = `__twin_unit${n}.c`;
         const build = async () => {
-          const lines = [`#include "${placeOf(stacked?.get(file) ?? file)}"`];
+          const lines = [`#include "${placeOf(stackedPath)}"`];
           // each named for its file too, as two files can each have a function of their own with one name
           for (const each of calls) {
             const { name: twin, params, returns, call, registers } = each;
@@ -678,9 +723,19 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
           // left as it's written: made faster, it becomes a list of the functions kept as data, which would be filled in
           // with the original's addresses like any other
           lines.push(`__attribute__((optnone, noinline)) void *${CODE}_${n}(unsigned address) {`, '  switch (address) {', ...cases.map(([address, twin]) => `  case 0x${hex(address)}u: return (void *)${twin};`), '  }', '  return 0;', '}');
-          const ask = [...kit.flags, ...given.flatMap(folder => ['-I', folder]), ...kit.includes], made = `__twin_unit${n}.o`;
+          const unitIncludes = [...given];
+          const stackedDir = dirname(stackedPath);
+          if (isLazyStack && !inside(stackedDir)) {
+            const mapped = elsewhereOf(stackedDir);
+            if (!unitIncludes.includes(mapped)) unitIncludes.push(mapped);
+          }
+          const ask = [...kit.flags, ...unitIncludes.flatMap(folder => ['-I', folder]), ...kit.includes], made = `__twin_unit${n}.o`;
           const wrapperBuf = Buffer.from(`${lines.join('\n')}\n`);
           baseFlatCache ??= flattenUnitTree({ ...source, [KIT]: kit.tree, [ELSEWHERE]: elsewhere });
+          if (isLazyStack && stackedPath !== file) {
+            const relStacked = placeOf(stackedPath);
+            if (existsSync(stackedPath)) baseFlatCache.set(relStacked, readFileSync(stackedPath));
+          }
           const flat = new Map(baseFlatCache);
           flat.set(name, wrapperBuf);
           const reached = reachedFrom(name, flat);
@@ -779,11 +834,13 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
       '__twin_code.c', ...Object.keys(objects), ...Object.keys(kit.objects)], { '__twin_code.c': Buffer.from(code), ...objects, ...kit.objects }, 'twins.wasm');
     if (built.error) return { error: built.error };
     // a function's address as the original keeps it, odd for Thumb on the Game Boy Advance
+    const codeOf = name => (addresses.has(name) ? layout.code(addresses.get(name)) : null);
+    const reachHashes = new Map(calls.map(c => [c.call, wasmReachableHash(built.made, c.call, { addressOf, codeOf, indirectRoot: CODE })]));
     return {
-      unit: first, calls,
+      unit: first, calls, reachHashes,
       ...placeAddresses({
         module: built.made, addressOf, translate: CODE, own: name => name.startsWith(CODE),
-        codeOf: name => (addresses.has(name) ? layout.code(addresses.get(name)) : null),
+        codeOf,
       }),
     };
   };
@@ -2224,7 +2281,50 @@ export function givesBackUsed(bytes, functions) {
  * from, start, top, spare, sp, begins }, `start` the console's memory as the call began. With `replay`, the one
  * function has the `kind` and `line` replayCall gives, and `replayed`.
  */
-export async function checkFile({ original, start, copy, file, root = dirname(file), includes = [dirname(file)], files = [], console: id = 'gba', shifts = [], build = openBuild({ root, includes, files, console: id, shifts }), only = null, addressOf, isArm = () => false, memories = null, sizeOf = () => null, runOf = () => null, ruledOut = new Map(), givesBack = () => null, typesOf = null, earlier = () => [], options = {}, seed = options.seed ?? DEFAULTS.seed, replay = null }) {
+const PROVEN_CACHE_V = 1;
+
+function provenCacheKey({ originalSha1, romSlice, reachHash, options, memoriesKey, stacked, ruledOut, address, span, givesBackCall, f }) {
+  const h = createHash('sha256');
+  h.update(JSON.stringify([
+    PROVEN_CACHE_V, originalSha1 ?? null, reachHash ?? null,
+    options.calls, options.seed, options.frames, options.limit, options.aim !== false,
+    memoriesKey ?? null, Boolean(stacked),
+    address, span, givesBackCall ?? null,
+    Boolean(f.status), Boolean(f.line), Boolean(f.unaligned), f.modes ?? null, f.run ?? null,
+  ]));
+  h.update('\0rom\0').update(romSlice);
+  if (ruledOut.size && span > 0) {
+    const relevant = [...ruledOut].filter(([where]) => where >= address && where < address + span).sort(([a], [b]) => a - b);
+    h.update('\0out\0').update(JSON.stringify(relevant));
+  }
+  return h.digest('hex');
+}
+
+function openProvenCache(game) {
+  const dir = join(LOCAL, 'twin', 'proven-cache', ...game.split('/'));
+  return {
+    get(keyHex, digest) {
+      const file = join(dir, `${keyHex}.json`);
+      if (!existsSync(file)) return null;
+      try {
+        const entry = JSON.parse(readFileSync(file, 'utf8'));
+        if (entry?.v === PROVEN_CACHE_V && entry.digest === digest && entry.result?.whole === true && entry.result?.kind === 'same') {
+          return entry.result;
+        }
+      } catch {}
+      return null;
+    },
+    set(keyHex, digest, result) {
+      if (!result || result.kind !== 'same' || !result.whole || result.runs) return;
+      try {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, `${keyHex}.json`), JSON.stringify({ v: PROVEN_CACHE_V, digest, result }));
+      } catch {}
+    },
+  };
+}
+
+export async function checkFile({ original, start, copy, file, root = dirname(file), includes = [dirname(file)], files = [], console: id = 'gba', shifts = [], build = openBuild({ root, includes, files, console: id, shifts }), only = null, addressOf, isArm = () => false, memories = null, sizeOf = () => null, runOf = () => null, ruledOut = new Map(), givesBack = () => null, typesOf = null, earlier = () => [], options = {}, seed = options.seed ?? DEFAULTS.seed, replay = null, provenCache = null, originalSha1 = null }) {
   const all = { ...DEFAULTS, ...options };
   const built = await build.link({ file, only, addressOf });
   if (built.error) return { error: built.error };
@@ -2239,6 +2339,8 @@ export async function checkFile({ original, start, copy, file, root = dirname(fi
   });
   let rom = null;
   const cartridge = (address, size) => (rom ??= readFileSync(copy)).subarray(address - CARTRIDGE, address - CARTRIDGE + size);
+  const cachedByAddress = new Map();
+  const digestByAddress = new Map();
   if (functions.length) {
     const registers = await original.registers();
     // a function whose code keeps the display status's address beside it reads whether the display is in the V-blank
@@ -2256,29 +2358,66 @@ export async function checkFile({ original, start, copy, file, root = dirname(fi
         runner.stop();
       }
     }
+    const useCache = Boolean(provenCache && !replay && all.changes !== false && built.reachHashes && originalSha1);
+    const toRun = [];
+    for (const f of functions) {
+      const addr = f.address & ~1;
+      const reachHash = built.reachHashes?.get(f.call) ?? null;
+      if (useCache && reachHash) {
+        const romSlice = f.span > 0 ? cartridge(addr, f.span) : Buffer.alloc(0);
+        const digest = provenCacheKey({
+          originalSha1, romSlice, reachHash, options: all, memoriesKey: memories?.key ?? null,
+          stacked: build.stacked === true, ruledOut, address: addr, span: f.span,
+          givesBackCall: f.returns ? null : givesBack(addr), f,
+        });
+        digestByAddress.set(addr, digest);
+        const hit = provenCache.get(hex(addr), digest);
+        if (hit) {
+          cachedByAddress.set(addr, hit);
+          continue;
+        }
+      }
+      toRun.push(f);
+    }
     try {
-      // the file's types as the console's compiler lays them out, for structs made up where a pointer leads to none
-      const types = typesOf ? await typesOf(file) : null;
-      const shapes = types && !types.error ? shapesOf(types, addressOf) : null;
-      await compareCalls({ original, twins: runner, start, functions, options: all, choose: chooser(seed), memories, bytesOf: (address, size) => cartridge(address, size), ruledOut, status: registers.readUInt16LE(DISPSTAT - 0x04000000), stacked: build.stacked === true, shapes });
+      if (toRun.length) {
+        // the file's types as the console's compiler lays them out, for structs made up where a pointer leads to none
+        const types = typesOf ? await typesOf(file) : null;
+        const shapes = types && !types.error ? shapesOf(types, addressOf) : null;
+        await compareCalls({ original, twins: runner, start, functions: toRun, options: all, choose: chooser(seed), memories, bytesOf: (address, size) => cartridge(address, size), ruledOut, status: registers.readUInt16LE(DISPSTAT - 0x04000000), stacked: build.stacked === true, shapes });
+      }
     } finally {
       runner.stop();
     }
   }
   // a twin that gives back nothing, of a function whose callers use what it gives back, differs whatever the memory
   for (const f of functions) {
+    if (cachedByAddress.has(f.address & ~1)) continue;
     const call = f.returns ? null : givesBack(f.address & ~1);
     if (call !== null) f.result = { kind: 'gives', call };
   }
   const asked = name => matchesOnly(only, twins.find(twin => twin.name === name).address);
   return {
     functions: [
-      ...functions.map(f => ({
-        name: f.name, address: f.address & ~1, line: f.line, compared: f.compared, ...(f.run ? { run: f.run } : {}),
-        // the call its twin differed at, stopped at or never came back from, with what it started from (#2069)
-        ...(f.began && f.result?.number ? { began: { number: f.result.number, args: f.result.args, changed: f.result.changed, ...(f.result.from ? { from: f.result.from } : {}), ...f.began } } : {}),
-        ...whole(f, outcome(f, all), cartridge, ruledOut, earlier(f.address & ~1), seed),
-      })),
+      ...functions.map(f => {
+        const addr = f.address & ~1;
+        if (cachedByAddress.has(addr)) {
+          return { ...cachedByAddress.get(addr), cached: true };
+        }
+        const entry = {
+          name: f.name, address: addr, line: f.line, compared: f.compared, ...(f.run ? { run: f.run } : {}),
+          // the call its twin differed at, stopped at or never came back from, with what it started from (#2069)
+          ...(f.began && f.result?.number ? { began: { number: f.result.number, args: f.result.args, changed: f.result.changed, ...(f.result.from ? { from: f.result.from } : {}), ...f.began } } : {}),
+          ...whole(f, outcome(f, all), cartridge, ruledOut, earlier(addr), seed),
+        };
+        if (provenCache && digestByAddress.has(addr) && entry.kind === 'same' && entry.whole && !entry.runs) {
+          provenCache.set(hex(addr), digestByAddress.get(addr), {
+            name: entry.name, address: entry.address, line: entry.line, compared: entry.compared,
+            ...(entry.run ? { run: entry.run } : {}), kind: 'same', whole: true,
+          });
+        }
+        return entry;
+      }),
       ...twins.filter(twin => twin.address === null && only === null).map(twin => ({ name: twin.name, address: null, line: twin.line })),
       ...unknown.filter(asked).map(name => ({ name, address: twins.find(twin => twin.name === name).address, kind: 'unchecked', line: 'the check can\'t read what it takes and gives back.' })),
     ],
@@ -2424,14 +2563,34 @@ export async function twin(game, options = {}) {
   const header = await twinsFolder(folder);
   // a version built with the console's stack has its twins checked as it builds them, each from its copy with the
   // stack's calls in, so a twin's locals are where the original's are, and what it reads there that it never set is
-  // what the original's reads
-  const stacked = original.console === 'gba' ? await stackedCopies(folder) : null;
-  // Build lexical symbol -> file map so link() only compiles the exact cross-file callee instead of every file in the game.
+  // what the original's reads. When checking a subset of files, stack lazily on demand so cold runs stay fast.
+  const stacked = original.console === 'gba'
+    ? (chosen.length < files.length ? await lazyStackedCopies(folder) : await stackedCopies(folder))
+    : null;
+  // Build lexical symbol -> file map (twins, non-static functions, and non-extern/non-static globals)
+  // so link() compiles only the exact cross-file definer instead of every file in the game.
   const definedIn = new Map();
+  const addDef = (sym, file) => { if (sym && !definedIn.has(sym)) definedIn.set(sym, file); };
+  const SKIP_DECL = /^(?:extern|static|typedef|inline|_Static_assert)\b/;
   for (const file of files) {
     for (const twin of twinsOf.get(file) ?? []) {
-      if (!twin.own && !definedIn.has(twin.name)) definedIn.set(twin.name, file);
+      if (!twin.own) addDef(twin.name, file);
     }
+    try {
+      const parsed = piecesIn(readFileSync(file, 'utf8'), [], null, original.console);
+      for (const fn of parsed.functions) {
+        if (!fn.own) addDef(fn.name, file);
+      }
+      for (const item of parsed.rest) {
+        if (item.pre || SKIP_DECL.test(item.text)) continue;
+        const eqAt = item.text.indexOf('=');
+        const head = eqAt >= 0 ? item.text.slice(0, eqAt) : item.text;
+        if (head.includes('(')) continue;
+        for (const m of head.matchAll(/\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])*\s*(?:$|[,;])/g)) {
+          addDef(m[1], file);
+        }
+      }
+    } catch {}
   }
   const build = openBuild({ root: folder, files, definedIn, shifts, givenOf, console: original.console, includes: [...(existsSync(join(folder, 'src')) ? [join(folder, 'src')] : []), ...(header ? [header.folder] : [])], stacked });
   // each file's types, as the console's compiler lays them out, for a struct made up where a pointer of the C leads to
@@ -2470,16 +2629,59 @@ export async function twin(game, options = {}) {
   const earlier = address => (kept ? runsBefore(kept, hex(address), marksOf(hex(address)), all.seed) : []);
   let wholes = 0, replayed = null;
   const unlike = [];
-  try {
+  const provenCache = !again && !all.addresses ? openProvenCache(game) : null;
+  // Build work tasks: one per file when checking multiple files, or one per function when checking
+  // multiple functions inside a single file, so multi-core machines run them in parallel while low-end
+  // machines stay at 1 worker.
+  const tasks = [];
+  if (chosen.length === 1 && only instanceof Set && only.size > 1) {
+    for (const addr of [...only].sort((a, b) => a - b)) tasks.push({ file: chosen[0], only: addr });
+  } else {
     for (const file of chosen) {
-      const result = await checkFile({
-        original: opened.original, start: opened.start, copy: copy.path, file, build, only, addressOf, isArm, options: all, memories, replay: again,
-        sizeOf: address => sizes.get(address) ?? null, ruledOut, givesBack, typesOf, earlier,
-        runOf: twin => {
-          const through = throughOf(twin, codeMap.functions);
-          return through === null ? null : runIn(codeMap.functions, twin.address, through);
-        },
-      });
+      if (only instanceof Set) {
+        const fileAddrs = (twinsOf.get(file) ?? []).map(t => t.address).filter(a => a !== null && only.has(a));
+        tasks.push({ file, only: fileAddrs.length === 1 ? fileAddrs[0] : new Set(fileAddrs) });
+      } else {
+        tasks.push({ file, only });
+      }
+    }
+  }
+  const runWorkers = again ? 1 : hardwareJobs({ wanted: tasks.length, max: 6, coresEach: 1, bytesEach: 220 * 1024 * 1024, bytesKept: 600 * 1024 * 1024 });
+  const extraOriginals = [];
+  const taskResults = new Array(tasks.length);
+  const runTask = async (idx, slot) => {
+    const { file, only: taskOnly } = tasks[idx];
+    taskResults[idx] = await checkFile({
+      original: slot.original, start: slot.start, copy: copy.path, file, build, only: taskOnly, addressOf, isArm, options: all, memories, replay: again,
+      sizeOf: address => sizes.get(address) ?? null, ruledOut, givesBack, typesOf, earlier, provenCache, originalSha1: original.sha1,
+      runOf: twin => {
+        const through = throughOf(twin, codeMap.functions);
+        return through === null ? null : runIn(codeMap.functions, twin.address, through);
+      },
+    });
+  };
+  try {
+    if (runWorkers <= 1 || tasks.length <= 1) {
+      for (let i = 0; i < tasks.length; i++) await runTask(i, opened);
+    } else {
+      const slots = [opened];
+      for (let w = 1; w < runWorkers; w++) {
+        const extra = await openOriginal(copy.path, all.frames);
+        extraOriginals.push(extra);
+        slots.push(extra);
+      }
+      let nextIdx = 0;
+      await Promise.all(slots.map(async slot => {
+        while (nextIdx < tasks.length) {
+          const i = nextIdx++;
+          await runTask(i, slot);
+        }
+      }));
+    }
+    const printedFiles = new Set();
+    for (let i = 0; i < tasks.length; i++) {
+      const { file } = tasks[i];
+      const result = taskResults[i];
       const where = inRepo(file);
       if (result.error) {
         const said = result.error.split('\n');
@@ -2493,7 +2695,10 @@ export async function twin(game, options = {}) {
         continue;
       }
       if (!result.functions.length) continue;
-      log(where);
+      if (!printedFiles.has(where)) {
+        log(where);
+        printedFiles.add(where);
+      }
       for (const f of result.functions) {
         if (f.address === null) {
           log(`  No address  ${f.name}${f.line ? `, line ${f.line}` : ''}: the comment above it names the function of the original it's the twin of`);
@@ -2526,6 +2731,7 @@ export async function twin(game, options = {}) {
     }
   } finally {
     opened.original.close();
+    for (const extra of extraOriginals) extra.original.close();
   }
   if (again) {
     // a call that can't be had again, as the tools or the version's build aren't what made the run

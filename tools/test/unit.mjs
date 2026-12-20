@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hardwareJobs } from '../lib/at-once.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -20,8 +21,23 @@ export function unitTests(root = ROOT) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const files = unitTests(ROOT);
-  const result = spawnSync(process.execPath, ['--test', '--test-reporter=dot', ...process.argv.slice(2), ...files], {
+  const rawArgs = process.argv.slice(2);
+  const excluded = new Set();
+  const passArgs = [];
+  let hasConcurrency = false;
+  for (const arg of rawArgs) {
+    if (arg.startsWith('--exclude=')) {
+      for (const item of arg.slice(10).split(',').map(s => s.trim()).filter(Boolean)) excluded.add(item);
+      continue;
+    }
+    if (arg.startsWith('--test-concurrency')) hasConcurrency = true;
+    passArgs.push(arg);
+  }
+  const files = unitTests(ROOT).filter(f => !excluded.has(f));
+  const concurrencyFlag = hasConcurrency
+    ? []
+    : [`--test-concurrency=${hardwareJobs({ wanted: Math.max(1, files.length), max: 6, bytesEach: 250 * 1024 * 1024 })}`];
+  const result = spawnSync(process.execPath, ['--test', '--test-reporter=dot', ...concurrencyFlag, ...passArgs, ...files], {
     cwd: ROOT,
     stdio: 'inherit',
   });

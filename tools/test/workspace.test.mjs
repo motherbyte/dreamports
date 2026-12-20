@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
 import { chainOf, sessionId, sessions } from '../lib/taking.mjs';
@@ -252,4 +252,45 @@ test('cross-user /unclaim frees a natively-assigned open issue and claim race di
   const bobRace = claimOnForge(forgeFor('bob'), '10');
   assert.equal(bobRace.state, 'taken');
   assert.match(bobRace.message, /find <game> --take/);
+});
+
+test('prepareWorktree links content-addressed caches and seeds mutable per-game caches without symlinking', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const mainLocal = join(repo, '.dreamports');
+    mkdirSync(join(mainLocal, 'c', 'objects'), { recursive: true });
+    mkdirSync(join(mainLocal, 'reference'), { recursive: true });
+    mkdirSync(join(mainLocal, 'c', 'stack', 'demo'), { recursive: true });
+    mkdirSync(join(mainLocal, 'twin', 'demo'), { recursive: true });
+    writeFileSync(join(mainLocal, 'c', 'objects', 'sample.o'), 'obj');
+    writeFileSync(join(mainLocal, 'reference', 'ref.bin'), 'ref');
+    writeFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'stacked-main');
+    writeFileSync(join(mainLocal, 'twin', 'demo', 'memories.json'), '{"key":"k1"}');
+
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+    const res = prepareWorktree({ repo, noFetch: true, session: 'DREAMPORTS_SESSION:cache-hydrate', dir: notesDir });
+    assert.equal(res.isolated, true);
+    const wtLocal = join(res.folder, '.dreamports');
+
+    // Content-addressed caches must be linked/shared with main repo.
+    for (const rel of [join('c', 'modules'), join('c', 'objects'), join('match', 'cache'), 'reference', join('proofs', 'recording-cache'), join('twin', 'proven-cache')]) {
+      const dst = join(wtLocal, rel);
+      assert.ok(existsSync(dst), `${rel} should exist in worktree`);
+      assert.equal(realpathSync(dst), realpathSync(join(mainLocal, rel)), `${rel} should point to main repo cache`);
+    }
+    assert.equal(readFileSync(join(wtLocal, 'c', 'objects', 'sample.o'), 'utf8'), 'obj');
+    assert.equal(readFileSync(join(wtLocal, 'reference', 'ref.bin'), 'utf8'), 'ref');
+
+    // Mutable per-game caches must be seeded as independent copies (never symlinked to main).
+    const wtStack = join(wtLocal, 'c', 'stack');
+    const wtTwinDemo = join(wtLocal, 'twin', 'demo');
+    assert.equal(lstatSync(wtStack).isSymbolicLink(), false);
+    assert.equal(lstatSync(wtTwinDemo).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(wtStack, 'demo', 'file.c'), 'utf8'), 'stacked-main');
+    assert.equal(readFileSync(join(wtTwinDemo, 'memories.json'), 'utf8'), '{"key":"k1"}');
+    writeFileSync(join(wtStack, 'demo', 'file.c'), 'stacked-wt');
+    assert.equal(readFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'utf8'), 'stacked-main');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
