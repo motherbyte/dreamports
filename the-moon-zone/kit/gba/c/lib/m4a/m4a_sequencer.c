@@ -100,17 +100,32 @@ void MP2KClearChain(struct MixerSource *chan)
 #else
     struct MP2KTrack *track = chan->track;
     struct MixerSource *next, *prev;
-    if (track == NULL)
+    if (track == NULL) {
+        M4A_PLAY_TIME(MP2KClearChain, 0x0, 0x4, M4A_AT(MP2KClearChain, 0x1E), M4A_REACH(chan));
+        M4A_PLAY_TIME(MP2KClearChain, 0x1E, 0x1E, M4A_BACK);
         return;
+    }
+    M4A_PLAY_TIME(MP2KClearChain, 0x0, 0x4, M4A_AT(MP2KClearChain, 0x6), M4A_REACH(chan));
     next = chan->next;
     prev = chan->prev;
-    if (prev != NULL)
+    if (prev != NULL) {
+        M4A_PLAY_TIME(MP2KClearChain, 0x6, 0xC, M4A_AT(MP2KClearChain, 0xE), M4A_REACH(chan), M4A_REACH(chan));
+        M4A_PLAY_TIME(MP2KClearChain, 0xE, 0x10, M4A_AT(MP2KClearChain, 0x14), M4A_REACH(prev));
         prev->next = next;
-    else
+    } else {
+        M4A_PLAY_TIME(MP2KClearChain, 0x6, 0xC, M4A_AT(MP2KClearChain, 0x12), M4A_REACH(chan), M4A_REACH(chan));
+        M4A_PLAY_TIME(MP2KClearChain, 0x12, 0x12, M4A_AT(MP2KClearChain, 0x14), M4A_REACH(track));
         track->chan = next;
-    if (next != NULL)
+    }
+    if (next != NULL) {
+        M4A_PLAY_TIME(MP2KClearChain, 0x14, 0x16, M4A_AT(MP2KClearChain, 0x18));
+        M4A_PLAY_TIME(MP2KClearChain, 0x18, 0x18, M4A_AT(MP2KClearChain, 0x1A), M4A_REACH(next));
         next->prev = prev;
+    } else {
+        M4A_PLAY_TIME(MP2KClearChain, 0x14, 0x16, M4A_AT(MP2KClearChain, 0x1A));
+    }
     chan->track = NULL;
+    M4A_PLAY_TIME(MP2KClearChain, 0x1A, 0x1E, M4A_BACK, M4A_REACH(chan));
 #endif
 }
 
@@ -215,6 +230,7 @@ u32 ldrb_r3_r2(const u8 *at)
         ".Lchk_adr_r2_template:\n"
         "\t.word gMPlayJumpTableTemplate");
 #else
+    M4A_PLAY_TIME(ldrb_r3_r2, 0x0, 0x0, M4A_AT(chk_adr_r2, 0x0), M4A_REACH(at));
     return chk_adr_r2(at) ? *at : 0;
 #endif
 }
@@ -257,7 +273,9 @@ u32 ld_r3_tp_adr_i(struct MP2KTrack *track)
 #else
     u8 *at = track->cmdPtr;
     track->cmdPtr = at + 1;
-    return ldrb_r3_r2(at);
+    M4A_PLAY_TIME(ld_r3_tp_adr_i, 0x0, 0x8, M4A_AT(chk_adr_r2, 0x0),
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(at));
+    return chk_adr_r2(at) ? *at : 0;
 #endif
 }
 
@@ -413,9 +431,13 @@ void MP2K_event_tempo(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track
         "\tstrh r3, [r0, #32]\n"
         "\tbx r12");
 #else
-    u32 tempo = ld_r3_tp_adr_i(track) << 1;
+    u32 tempo;
+    M4A_PLAY_TIME(MP2K_event_tempo, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
+    tempo = ld_r3_tp_adr_i(track) << 1;
     mplayInfo->tempoRawBPM = tempo;
     mplayInfo->tempoInterval = (tempo * mplayInfo->tempoScale) >> 8;
+    M4A_PLAY_TIME(MP2K_event_tempo, 0x6, 0x12, M4A_BACK,
+                  M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), mplayInfo->tempoScale, M4A_REACH(mplayInfo));
 #endif
 }
 
@@ -432,8 +454,11 @@ void MP2K_event_keysh(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track
         "\tstrb r3, [r1, #0]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_keysh, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->keyShift = ld_r3_tp_adr_i(track);
     track->status |= MPT_FLG_PITCHG;
+    M4A_PLAY_TIME(MP2K_event_keysh, 0x6, 0x10, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -467,9 +492,16 @@ void MP2K_event_voice(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track
     u32 n = *at;
     track->cmdPtr = at + 1;
     voice = (u32 *)((u8 *)mplayInfo->voicegroup + n * 12);
+    M4A_PLAY_TIME(MP2K_event_voice, 0x0, 0x18, M4A_AT(chk_adr_r2, 0x0),
+                  M4A_REACH(track), M4A_REACH(at), M4A_REACH(track), M4A_REACH(mplayInfo), M4A_REACH(&voice[0]));
     own[0] = chk_adr_r2(voice) ? voice[0] : 0;
+    M4A_PLAY_TIME(MP2K_event_voice, 0x1A, 0x20, M4A_AT(chk_adr_r2, 0x0),
+                  M4A_REACH(&own[0]), M4A_REACH(&voice[1]));
     own[1] = chk_adr_r2(voice) ? voice[1] : 0;
+    M4A_PLAY_TIME(MP2K_event_voice, 0x22, 0x28, M4A_AT(chk_adr_r2, 0x0),
+                  M4A_REACH(&own[1]), M4A_REACH(&voice[2]));
     own[2] = chk_adr_r2(voice) ? voice[2] : 0;
+    M4A_PLAY_TIME(MP2K_event_voice, 0x2A, 0x2C, M4A_BACK, M4A_REACH(&own[2]));
 #endif
 }
 
@@ -486,8 +518,11 @@ void MP2K_event_vol(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tstrb r3, [r1, #0]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_vol, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->vol = ld_r3_tp_adr_i(track);
     track->status |= MPT_FLG_VOLCHG;
+    M4A_PLAY_TIME(MP2K_event_vol, 0x6, 0x10, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -505,8 +540,11 @@ void MP2K_event_pan(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tstrb r3, [r1, #0]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_pan, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->pan = ld_r3_tp_adr_i(track) - C_V;
     track->status |= MPT_FLG_VOLCHG;
+    M4A_PLAY_TIME(MP2K_event_pan, 0x6, 0x12, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -524,8 +562,11 @@ void MP2K_event_bend(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tstrb r3, [r1, #0]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_bend, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->bend = ld_r3_tp_adr_i(track) - C_V;
     track->status |= MPT_FLG_PITCHG;
+    M4A_PLAY_TIME(MP2K_event_bend, 0x6, 0x12, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -542,8 +583,11 @@ void MP2K_event_bendr(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track
         "\tstrb r3, [r1, #0]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_bendr, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->bendRange = ld_r3_tp_adr_i(track);
     track->status |= MPT_FLG_PITCHG;
+    M4A_PLAY_TIME(MP2K_event_bendr, 0x6, 0x10, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -556,7 +600,9 @@ void MP2K_event_lfodl(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track
         "\tstrb r3, [r1, #27]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_lfodl, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->lfoDelay = ld_r3_tp_adr_i(track);
+    M4A_PLAY_TIME(MP2K_event_lfodl, 0x6, 0x8, M4A_BACK, M4A_REACH(track));
 #endif
 }
 
@@ -577,11 +623,18 @@ void MP2K_event_modt(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         ".LMP2K_event_modt_16:\n"
         "\tbx r12");
 #else
-    u32 type = ld_r3_tp_adr_i(track);
-    if (track->modType == type)
+    u32 type;
+    M4A_PLAY_TIME(MP2K_event_modt, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
+    type = ld_r3_tp_adr_i(track);
+    if (track->modType == type) {
+        M4A_PLAY_TIME(MP2K_event_modt, 0x6, 0xA, M4A_AT(MP2K_event_modt, 0x16), M4A_REACH(track));
+        M4A_PLAY_TIME(MP2K_event_modt, 0x16, 0x16, M4A_BACK);
         return;
+    }
     track->modType = type;
     track->status |= MPT_FLG_VOLCHG | MPT_FLG_PITCHG;
+    M4A_PLAY_TIME(MP2K_event_modt, 0x6, 0x16, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -599,8 +652,11 @@ void MP2K_event_tune(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tstrb r3, [r1, #0]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_tune, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->tune = ld_r3_tp_adr_i(track) - C_V;
     track->status |= MPT_FLG_PITCHG;
+    M4A_PLAY_TIME(MP2K_event_tune, 0x6, 0x12, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -1093,131 +1149,295 @@ void MP2KPlayerMain(struct MP2KPlayerState *mplayInfo)
         goto end;
     }
     soundInfo = SOUND_INFO_PTR;
+    M4A_PLAY_TIME(MP2KPlayerMain, 0x1C, 0x30, M4A_AT(MP2KPlayerMain, 0x34), M4A_REACH(mplayInfo));
+    M4A_PLAY_TIME(MP2KPlayerMain, 0x34, 0x3E, M4A_AT(FadeOutBody, 0), M4A_REACH(&SOUND_INFO_PTR));
     FadeOutBody(mplayInfo);
-    if ((s32)mplayInfo->status < 0)
+    if ((s32)mplayInfo->status < 0) {
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x40, 0x46, M4A_AT(MP2KPlayerMain, 0x248), M4A_REACH(mplayInfo));
         goto end;
+    }
+    M4A_PLAY_TIME(MP2KPlayerMain, 0x40, 0x44, M4A_AT(MP2KPlayerMain, 0x48), M4A_REACH(mplayInfo));
 
     // a tick for each 150 the tempo has counted
     tempo = (u32)mplayInfo->tempoCounter + mplayInfo->tempoInterval;
+    M4A_PLAY_TIME(MP2KPlayerMain, 0x48, 0x4E, M4A_AT(MP2KPlayerMain, 0x198),
+                  M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
     for (;;) {
         u32 bit = 1, playing = 0;
         mplayInfo->tempoCounter = tempo;
-        if (tempo < 150)
+        if (tempo < 150) {
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x198, 0x19C, M4A_AT(MP2KPlayerMain, 0x1A0), M4A_REACH(mplayInfo));
             break;
+        }
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x198, 0x19E, M4A_AT(MP2KPlayerMain, 0x50), M4A_REACH(mplayInfo));
         track = mplayInfo->tracks;
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x50, 0x56, M4A_AT(MP2KPlayerMain, 0x58),
+                      M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
         for (i = mplayInfo->trackCount; ; ) {
             struct MixerSource *chan;
-            if (!(track->status & MPT_FLG_EXIST))
+            if (!(track->status & MPT_FLG_EXIST)) {
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x58, 0x60, M4A_AT(MP2KPlayerMain, 0x174), M4A_REACH(track));
                 goto nextTrack;
+            }
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x58, 0x5E, M4A_AT(MP2KPlayerMain, 0x62), M4A_REACH(track));
             playing |= bit;
             // each channel's gate time on, and a channel that's stopped out of the chain
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x62, 0x6C,
+                          M4A_AT(MP2KPlayerMain, track->chan != NULL ? 0x6E : 0x96), M4A_REACH(track));
             for (chan = track->chan; chan != NULL; chan = chan->next) {
                 if (chan->status & SOUND_CHANNEL_SF_ON) {
-                    if (chan->data.sound.gateTime != 0 && --chan->data.sound.gateTime == 0)
-                        chan->status |= SOUND_CHANNEL_SF_STOP;
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x6E, 0x74, M4A_AT(MP2KPlayerMain, 0x76), M4A_REACH(chan));
+                    if (chan->data.sound.gateTime != 0) {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x76, 0x7A, M4A_AT(MP2KPlayerMain, 0x7C), M4A_REACH(chan));
+                        if (--chan->data.sound.gateTime == 0) {
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x7C, 0x80, M4A_AT(MP2KPlayerMain, 0x82), M4A_REACH(chan));
+                            chan->status |= SOUND_CHANNEL_SF_STOP;
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x82, 0x88, M4A_AT(MP2KPlayerMain, 0x90), M4A_REACH(chan));
+                        } else {
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x7C, 0x80, M4A_AT(MP2KPlayerMain, 0x90), M4A_REACH(chan));
+                        }
+                    } else {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x76, 0x7A, M4A_AT(MP2KPlayerMain, 0x90), M4A_REACH(chan));
+                    }
                 } else {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x6E, 0x74, M4A_AT(MP2KPlayerMain, 0x8A), M4A_REACH(chan));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x8A, 0x8E, M4A_AT(ClearChain, 0));
                     ClearChain(chan);
                 }
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x90, 0x94,
+                              M4A_AT(MP2KPlayerMain, chan->next != NULL ? 0x6E : 0x96), M4A_REACH(chan));
             }
             if (track->status & MPT_FLG_START) {
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x96, 0x9C, M4A_AT(MP2KPlayerMain, 0x9E), M4A_REACH(track));
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x9E, 0xA2, M4A_AT(Clear64byte, 0));
                 Clear64byte(track);
                 track->status = MPT_FLG_EXIST;
                 track->bendRange = 2;
                 track->volPublic = 64;
                 track->lfoSpeed = 22;
                 track->voicegroup.type = 1;
+                M4A_PLAY_TIME(MP2KPlayerMain, 0xA4, 0xBA, M4A_AT(MP2KPlayerMain, 0x114),
+                              M4A_REACH(track), M4A_REACH(track), M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
+            } else {
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x96, 0x9C, M4A_AT(MP2KPlayerMain, 0x114), M4A_REACH(track));
             }
             // the track's commands, up to its next wait
             while (track->wait == 0) {
                 u8 *at = track->cmdPtr;
                 u32 cmd = *at;
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x114, 0x118, M4A_AT(MP2KPlayerMain, 0xBC), M4A_REACH(track));
                 if (cmd < 0x80) {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xBC, 0xC2, M4A_AT(MP2KPlayerMain, 0xC4),
+                                  M4A_REACH(track), M4A_REACH(at));
                     cmd = track->runningStatus;
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xC4, 0xC6, M4A_AT(MP2KPlayerMain, 0xD2), M4A_REACH(track));
                 } else {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xBC, 0xC2, M4A_AT(MP2KPlayerMain, 0xC8),
+                                  M4A_REACH(track), M4A_REACH(at));
                     track->cmdPtr = at + 1;
-                    if (cmd >= 0xBD)
+                    if (cmd >= 0xBD) {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0xC8, 0xCE, M4A_AT(MP2KPlayerMain, 0xD0), M4A_REACH(track));
                         track->runningStatus = cmd;
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0xD0, 0xD0, M4A_AT(MP2KPlayerMain, 0xD2), M4A_REACH(track));
+                    } else {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0xC8, 0xCE, M4A_AT(MP2KPlayerMain, 0xD2), M4A_REACH(track));
+                    }
                 }
                 if (cmd >= 0xCF) {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xD2, 0xD4, M4A_AT(MP2KPlayerMain, 0xD6));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xD6, 0xE4, M4A_AT(MP2KPlayerMain, 0x258), M4A_REACH(soundInfo));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x258, 0x258, M4A_REACH(soundInfo->plynote));
                     soundInfo->plynote(cmd - 0xCF, mplayInfo, track);
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xE6, 0xE6, M4A_AT(MP2KPlayerMain, 0x114));
                 } else if (cmd > 0xB0) {
+                    MP2KEventFunc fn = (MP2KEventFunc)soundInfo->MPlayJumpTable[cmd - 0xB1];
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xD2, 0xD4, M4A_AT(MP2KPlayerMain, 0xE8));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xE8, 0xEA, M4A_AT(MP2KPlayerMain, 0xEC));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xEC, 0x100, M4A_AT(MP2KPlayerMain, 0x258),
+                                  M4A_REACH(mplayInfo), M4A_REACH(soundInfo),
+                                  M4A_REACH(&soundInfo->MPlayJumpTable[cmd - 0xB1]));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x258, 0x258, M4A_REACH(fn));
                     mplayInfo->cmd = cmd - 0xB1;
-                    ((MP2KEventFunc)soundInfo->MPlayJumpTable[cmd - 0xB1])(mplayInfo, track);
-                    if (track->status == 0)
+                    fn(mplayInfo, track);
+                    if (track->status == 0) {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x102, 0x106, M4A_AT(MP2KPlayerMain, 0x170), M4A_REACH(track));
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x170, 0x172, M4A_AT(MP2KPlayerMain, 0x174));
                         goto nextTrack;
+                    }
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x102, 0x108, M4A_AT(MP2KPlayerMain, 0x114), M4A_REACH(track));
                 } else {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xD2, 0xD4, M4A_AT(MP2KPlayerMain, 0xE8));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0xE8, 0xEA, M4A_AT(MP2KPlayerMain, 0x10A));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x10A, 0x112, M4A_AT(MP2KPlayerMain, 0x114),
+                                  M4A_REACH(&gClockTable[(s32)cmd - 0x80]), M4A_REACH(track));
                     track->wait = gClockTable[(s32)cmd - 0x80];
                 }
             }
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x114, 0x118, M4A_AT(MP2KPlayerMain, 0x11A), M4A_REACH(track));
             track->wait--;
             // the LFO
             if (track->lfoSpeed != 0 && track->modDepth != 0) {
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x11A, 0x122, M4A_AT(MP2KPlayerMain, 0x124),
+                              M4A_REACH(track), M4A_REACH(track));
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x124, 0x128, M4A_AT(MP2KPlayerMain, 0x12A), M4A_REACH(track));
                 if (track->lfoDelayCounter != 0) {
                     track->lfoDelayCounter--;
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x12A, 0x134, M4A_AT(MP2KPlayerMain, 0x170),
+                                  M4A_REACH(track), M4A_REACH(track));
                 } else {
                     u32 counter = track->lfoSpeedCounter + track->lfoSpeed;
                     s32 wave;
                     track->lfoSpeedCounter = counter;
-                    if ((s8)(counter - 64) < 0)
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x12A, 0x12E, M4A_AT(MP2KPlayerMain, 0x136), M4A_REACH(track));
+                    if ((s8)(counter - 64) < 0) {
                         wave = (s8)counter;
-                    else
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x136, 0x142, M4A_AT(MP2KPlayerMain, 0x144),
+                                      M4A_REACH(track), M4A_REACH(track));
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x144, 0x148, M4A_AT(MP2KPlayerMain, 0x14E));
+                    } else {
                         wave = 128 - (s32)counter;
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x136, 0x142, M4A_AT(MP2KPlayerMain, 0x14A),
+                                      M4A_REACH(track), M4A_REACH(track));
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x14A, 0x14C, M4A_AT(MP2KPlayerMain, 0x14E));
+                    }
                     wave = (track->modDepth * wave) >> 6;
                     if ((u8)(track->modCalculated ^ wave) != 0) {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x14E, 0x15A, M4A_AT(MP2KPlayerMain, 0x15C),
+                                      M4A_REACH(track), (u32)track->modDepth, M4A_REACH(track));
                         track->modCalculated = wave;
+                        if (track->modType == 0) {
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x15C, 0x164, M4A_AT(MP2KPlayerMain, 0x166),
+                                          M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x166, 0x168, M4A_AT(MP2KPlayerMain, 0x16C));
+                        } else {
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x15C, 0x164, M4A_AT(MP2KPlayerMain, 0x16A),
+                                          M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
+                            M4A_PLAY_TIME(MP2KPlayerMain, 0x16A, 0x16A, M4A_AT(MP2KPlayerMain, 0x16C));
+                        }
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x16C, 0x16E, M4A_AT(MP2KPlayerMain, 0x170), M4A_REACH(track));
                         track->status |= track->modType == 0 ? MPT_FLG_PITCHG : MPT_FLG_VOLCHG;
+                    } else {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x14E, 0x15A, M4A_AT(MP2KPlayerMain, 0x170),
+                                      M4A_REACH(track), (u32)track->modDepth, M4A_REACH(track));
                     }
                 }
+            } else {
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x11A, 0x122,
+                              M4A_AT(MP2KPlayerMain, track->lfoSpeed != 0 ? 0x124 : 0x170),
+                              M4A_REACH(track), M4A_REACH(track));
+                if (track->lfoSpeed != 0)
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x124, 0x128, M4A_AT(MP2KPlayerMain, 0x170), M4A_REACH(track));
             }
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x170, 0x172, M4A_AT(MP2KPlayerMain, 0x174));
         nextTrack:
-            if (--i <= 0)
+            if (--i <= 0) {
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x174, 0x176, M4A_AT(MP2KPlayerMain, 0x180));
                 break;
+            }
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x174, 0x17E, M4A_AT(MP2KPlayerMain, 0x58));
             track++;
             bit <<= 1;
         }
         mplayInfo->clock++;
         if (playing == 0) {
             mplayInfo->status = MUSICPLAYER_STATUS_PAUSE;
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x180, 0x190, M4A_AT(MP2KPlayerMain, 0x248),
+                          M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
             goto end;
         }
         mplayInfo->status = playing;
         tempo = (u32)mplayInfo->tempoCounter - 150;
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x180, 0x188, M4A_AT(MP2KPlayerMain, 0x192),
+                      M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x192, 0x196, M4A_AT(MP2KPlayerMain, 0x198),
+                      M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
     }
 
     // each track's new volume and pitch, to its channels
     track = mplayInfo->tracks;
+    M4A_PLAY_TIME(MP2KPlayerMain, 0x1A0, 0x1A2, M4A_AT(MP2KPlayerMain, 0x1A4),
+                  M4A_REACH(mplayInfo), M4A_REACH(mplayInfo));
     for (i = mplayInfo->trackCount; ; ) {
         if ((track->status & MPT_FLG_EXIST) && (track->status & (MPT_FLG_VOLCHG | MPT_FLG_PITCHG))) {
             struct MixerSource *chan;
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x1A4, 0x1BA, M4A_AT(TrkVolPitSet, 0), M4A_REACH(track));
             TrkVolPitSet(mplayInfo, track);
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x1BC, 0x1C0,
+                          M4A_AT(MP2KPlayerMain, track->chan != NULL ? 0x1C2 : 0x234), M4A_REACH(track));
             for (chan = track->chan; chan != NULL; chan = chan->next) {
                 u32 cgb;
                 if (!(chan->status & SOUND_CHANNEL_SF_ON)) {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1C2, 0x1C8, M4A_AT(MP2KPlayerMain, 0x1CA), M4A_REACH(chan));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1CA, 0x1CE, M4A_AT(ClearChain, 0));
                     ClearChain(chan);
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1D0, 0x1D0, M4A_AT(MP2KPlayerMain, 0x22E));
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x22E, 0x232,
+                                  M4A_AT(MP2KPlayerMain, chan->next != NULL ? 0x1C2 : 0x234), M4A_REACH(chan));
                     continue;
                 }
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x1C2, 0x1C8, M4A_AT(MP2KPlayerMain, 0x1D2), M4A_REACH(chan));
                 cgb = chan->type & TONEDATA_TYPE_CGB;
                 if (track->status & MPT_FLG_VOLCHG) {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1D2, 0x1E2, M4A_AT(ChnVolSetAsm, 0),
+                                  M4A_REACH(chan), M4A_REACH(track));
                     ChnVolSetAsm(chan, track);
-                    if (cgb)
+                    if (cgb) {
                         chan->data.cgb.cgbStatus |= CGB_CHANNEL_MO_VOL;
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x1E4, 0x1EE, M4A_AT(MP2KPlayerMain, 0x1F0),
+                                      M4A_REACH(chan), M4A_REACH(chan));
+                    } else {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x1E4, 0x1E6, M4A_AT(MP2KPlayerMain, 0x1F0));
+                    }
+                } else {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1D2, 0x1DE, M4A_AT(MP2KPlayerMain, 0x1F0),
+                                  M4A_REACH(chan), M4A_REACH(track));
                 }
                 if (track->status & MPT_FLG_PITCHG) {
                     s32 key = chan->data.sound.key + track->keyShiftCalculated;
-                    if (key < 0)
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1F0, 0x1F6, M4A_AT(MP2KPlayerMain, 0x1F8), M4A_REACH(track));
+                    if (key < 0) {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x1F8, 0x202, M4A_AT(MP2KPlayerMain, 0x204),
+                                      M4A_REACH(chan), M4A_REACH(track));
                         key = 0;
+                    } else {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x1F8, 0x200, M4A_AT(MP2KPlayerMain, 0x204),
+                                      M4A_REACH(chan), M4A_REACH(track));
+                    }
                     if (cgb) {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x204, 0x214, M4A_AT(MP2KPlayerMain, 0x258),
+                                      M4A_REACH(soundInfo), M4A_REACH(track));
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x258, 0x258, M4A_REACH(soundInfo->MidiKeyToCgbFreq));
                         chan->data.cgb.freq = soundInfo->MidiKeyToCgbFreq(cgb, key, track->pitchCalculated);
                         chan->data.cgb.cgbStatus |= CGB_CHANNEL_MO_PIT;
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x216, 0x220, M4A_AT(MP2KPlayerMain, 0x22E),
+                                      M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(chan));
                     } else {
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x204, 0x206, M4A_AT(MP2KPlayerMain, 0x222));
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x222, 0x22A, M4A_AT(MidiKeyToFreq, 0),
+                                      M4A_REACH(track), M4A_REACH(chan));
                         chan->data.sound.freq = MidiKeyToFreq(chan->wav, key, track->pitchCalculated);
+                        M4A_PLAY_TIME(MP2KPlayerMain, 0x22C, 0x22C, M4A_AT(MP2KPlayerMain, 0x22E), M4A_REACH(chan));
                     }
+                } else {
+                    M4A_PLAY_TIME(MP2KPlayerMain, 0x1F0, 0x1F6, M4A_AT(MP2KPlayerMain, 0x22E), M4A_REACH(track));
                 }
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x22E, 0x232,
+                              M4A_AT(MP2KPlayerMain, chan->next != NULL ? 0x1C2 : 0x234), M4A_REACH(chan));
             }
             track->status &= 0xF0;
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x234, 0x23C, M4A_AT(MP2KPlayerMain, 0x23E),
+                          M4A_REACH(track), M4A_REACH(track));
+        } else {
+            if (track->status & MPT_FLG_EXIST)
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x1A4, 0x1B0, M4A_AT(MP2KPlayerMain, 0x23E), M4A_REACH(track));
+            else
+                M4A_PLAY_TIME(MP2KPlayerMain, 0x1A4, 0x1AA, M4A_AT(MP2KPlayerMain, 0x23E), M4A_REACH(track));
         }
-        if (--i <= 0)
+        if (--i <= 0) {
+            M4A_PLAY_TIME(MP2KPlayerMain, 0x23E, 0x240, M4A_AT(MP2KPlayerMain, 0x248));
             break;
+        }
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x23E, 0x246, M4A_AT(MP2KPlayerMain, 0x1A4));
         track++;
     }
 
@@ -1337,14 +1557,29 @@ void ChnVolSetAsm(struct MixerSource *chan, struct MP2KTrack *track)
 #else
     u32 velocity = chan->data.sound.velocity;
     s32 pan = (s8)chan->data.sound.rhythmPan;
-    u32 volume = (track->volRightCalculated * ((0x80 + pan) * velocity)) >> 14;
-    if (volume > 0xFF)
+    u32 vr = track->volRightCalculated, vl = track->volLeftCalculated;
+    u32 rScale = (u32)(0x80 + pan), lScale = (u32)(0x7F - pan);
+    u32 volume = (vr * (rScale * velocity)) >> 14;
+    if (volume > 0xFF) {
+        M4A_PLAY_TIME(ChnVolSetAsm, 0x0, 0x16, M4A_AT(ChnVolSetAsm, 0x18),
+                      M4A_REACH(chan), M4A_REACH(chan), rScale, M4A_REACH(track), vr);
         volume = 0xFF;
+    } else {
+        M4A_PLAY_TIME(ChnVolSetAsm, 0x0, 0x14, M4A_AT(ChnVolSetAsm, 0x18),
+                      M4A_REACH(chan), M4A_REACH(chan), rScale, M4A_REACH(track), vr);
+    }
     chan->rightVol = volume;
-    volume = (track->volLeftCalculated * ((0x7F - pan) * velocity)) >> 14;
-    if (volume > 0xFF)
+    volume = (vl * (lScale * velocity)) >> 14;
+    if (volume > 0xFF) {
+        M4A_PLAY_TIME(ChnVolSetAsm, 0x18, 0x2A, M4A_AT(ChnVolSetAsm, 0x2C),
+                      M4A_REACH(chan), lScale, M4A_REACH(track), vl);
         volume = 0xFF;
+    } else {
+        M4A_PLAY_TIME(ChnVolSetAsm, 0x18, 0x28, M4A_AT(ChnVolSetAsm, 0x2C),
+                      M4A_REACH(chan), lScale, M4A_REACH(track), vl);
+    }
     chan->leftVol = volume;
+    M4A_PLAY_TIME(ChnVolSetAsm, 0x2C, 0x2E, M4A_BACK, M4A_REACH(chan));
 #endif
 }
 
@@ -1645,52 +1880,125 @@ void MP2K_event_nxx(u8 clock, struct MP2KPlayerState *mplayInfo, struct MP2KTrac
 
     track->gateTime = gClockTable[clock];
     at = track->cmdPtr;
+    M4A_PLAY_TIME(MP2K_event_nxx, 0x0, 0x26, M4A_AT(MP2K_event_nxx, *at < 0x80 ? 0x28 : 0x46),
+                  M4A_REACH(&SOUND_INFO_PTR), M4A_REACH(&gClockTable[clock]),
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(at));
     if (*at < 0x80) {
+        u8 *a0 = at;
         track->key = *at++;
         if (*at < 0x80) {
+            u8 *a1 = at;
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x28, 0x30, M4A_AT(MP2K_event_nxx, 0x32),
+                          M4A_REACH(track), M4A_REACH(a1));
             track->velocity = *at++;
-            if (*at < 0x80)
+            if (*at < 0x80) {
+                u8 *a2 = at;
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x32, 0x3A, M4A_AT(MP2K_event_nxx, 0x3C),
+                              M4A_REACH(track), M4A_REACH(a2));
                 track->gateTime += *at++;
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x3C, 0x42, M4A_AT(MP2K_event_nxx, 0x44),
+                              M4A_REACH(track), M4A_REACH(track));
+            } else {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x32, 0x3A, M4A_AT(MP2K_event_nxx, 0x44),
+                              M4A_REACH(track), M4A_REACH(at));
+            }
+        } else {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x28, 0x30, M4A_AT(MP2K_event_nxx, 0x44),
+                          M4A_REACH(track), M4A_REACH(at));
         }
+        (void)a0;
         track->cmdPtr = at;
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x44, 0x44, M4A_AT(MP2K_event_nxx, 0x46), M4A_REACH(track));
     }
 
     // the instrument: the track's own, or the one its key split or drum kit gives the key
     type = track->voicegroup.type;
     if (type & (TONEDATA_TYPE_RHY | TONEDATA_TYPE_SPL)) {
         u32 n = track->key;
-        if (type & TONEDATA_TYPE_SPL)
-            n = track->voicegroup.data.keySplit.keySplitTable[n];
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x46, 0x54, M4A_AT(MP2K_event_nxx, 0x56), M4A_REACH(&track->voicegroup));
+        if (type & TONEDATA_TYPE_SPL) {
+            u8 *ks = &track->voicegroup.data.keySplit.keySplitTable[n];
+            n = *ks;
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x56, 0x64, M4A_AT(MP2K_event_nxx, 0x68),
+                          M4A_REACH(track), M4A_REACH(track), M4A_REACH(ks));
+        } else {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x56, 0x5C, M4A_AT(MP2K_event_nxx, 0x66), M4A_REACH(track));
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x66, 0x66, M4A_AT(MP2K_event_nxx, 0x68));
+        }
         voice = (struct MP2KVoiceGroup *)((u8 *)track->voicegroup.data.keySplit.group + n * 12);
-        if (voice->type & (TONEDATA_TYPE_SPL | TONEDATA_TYPE_RHY))
+        if (voice->type & (TONEDATA_TYPE_SPL | TONEDATA_TYPE_RHY)) {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x68, 0x7E, M4A_AT(MP2K_event_nxx, 0x1E6),
+                          M4A_REACH(track), M4A_REACH(voice));
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1E6, 0x1F4, M4A_BACK);
             return;
+        }
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x68, 0x7C, M4A_AT(MP2K_event_nxx, 0x80),
+                      M4A_REACH(track), M4A_REACH(voice));
         key = track->key;
         if (type & TONEDATA_TYPE_RHY) {
-            if (voice->pan_sweep & 0x80)
+            if (voice->pan_sweep & 0x80) {
                 pan = (voice->pan_sweep - TONEDATA_P_S_PAN) << 1;
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x80, 0x96, M4A_AT(MP2K_event_nxx, 0x9C),
+                              M4A_REACH(voice), M4A_REACH(voice));
+            } else {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x80, 0x8C, M4A_AT(MP2K_event_nxx, 0x94), M4A_REACH(voice));
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x94, 0x96, M4A_AT(MP2K_event_nxx, 0x9C), M4A_REACH(voice));
+            }
             key = voice->drumKey;
+        } else {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x80, 0x84, M4A_AT(MP2K_event_nxx, 0x9C));
         }
     } else {
         voice = &track->voicegroup;
         key = track->key;
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x46, 0x54, M4A_AT(MP2K_event_nxx, 0x98), M4A_REACH(&track->voicegroup));
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x98, 0x9A, M4A_AT(MP2K_event_nxx, 0x9C), M4A_REACH(track));
     }
 
     priority = mplayInfo->priority + track->priority;
-    if (priority > 0xFF)
+    if (priority > 0xFF) {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x9C, 0xAA, M4A_AT(MP2K_event_nxx, 0xAC),
+                      M4A_REACH(mplayInfo), M4A_REACH(track));
         priority = 0xFF;
+    } else {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x9C, 0xA8, M4A_AT(MP2K_event_nxx, 0xAC),
+                      M4A_REACH(mplayInfo), M4A_REACH(track));
+    }
 
     // the channel
     cgb = voice->type & TONEDATA_TYPE_CGB;
     if (cgb) {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0xAC, 0xB8, M4A_AT(MP2K_event_nxx, 0xBA), M4A_REACH(voice));
         chan = soundInfo->cgbChans;
-        if (chan == NULL)
+        if (chan == NULL) {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0xBA, 0xC2, M4A_AT(MP2K_event_nxx, 0x1E6), M4A_REACH(soundInfo));
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1E6, 0x1F4, M4A_BACK);
             return;
+        }
+        M4A_PLAY_TIME(MP2K_event_nxx, 0xBA, 0xC0, M4A_AT(MP2K_event_nxx, 0xC4), M4A_REACH(soundInfo));
         chan += cgb - 1;
         if ((chan->status & SOUND_CHANNEL_SF_ON) && !(chan->status & SOUND_CHANNEL_SF_STOP)) {
-            if (chan->data.cgb.priority > priority)
+            M4A_PLAY_TIME(MP2K_event_nxx, 0xC4, 0xD6, M4A_AT(MP2K_event_nxx, 0xD8), M4A_REACH(chan));
+            if (chan->data.cgb.priority > priority) {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xD8, 0xE2, M4A_AT(MP2K_event_nxx, 0x1E6), M4A_REACH(chan));
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x1E6, 0x1F4, M4A_BACK);
                 return;
-            if (chan->data.cgb.priority == priority && chan->track < track)
-                return;
+            }
+            if (chan->data.cgb.priority == priority) {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xD8, 0xE0, M4A_AT(MP2K_event_nxx, 0xE4), M4A_REACH(chan));
+                if (chan->track < track) {
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0xE4, 0xEA, M4A_AT(MP2K_event_nxx, 0x1E6), M4A_REACH(chan));
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x1E6, 0x1F4, M4A_BACK);
+                    return;
+                }
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xE4, 0xE8, M4A_AT(MP2K_event_nxx, 0x140), M4A_REACH(chan));
+            } else {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xD8, 0xDE, M4A_AT(MP2K_event_nxx, 0x140), M4A_REACH(chan));
+            }
+        } else if (!(chan->status & SOUND_CHANNEL_SF_ON)) {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0xC4, 0xD0, M4A_AT(MP2K_event_nxx, 0x140), M4A_REACH(chan));
+        } else {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0xC4, 0xD6, M4A_AT(MP2K_event_nxx, 0x140), M4A_REACH(chan));
         }
     } else {
         // a free channel, or else the stopping one, or else the playing one, of the lowest priority, and of those the
@@ -1700,51 +2008,101 @@ void MP2K_event_nxx(u8 clock, struct MP2KPlayerState *mplayInfo, struct MP2KTrac
         struct MixerSource *each = soundInfo->chans;
         s32 left = soundInfo->numChans;
         chan = NULL;
+        M4A_PLAY_TIME(MP2K_event_nxx, 0xAC, 0xB8, M4A_AT(MP2K_event_nxx, 0xEC), M4A_REACH(voice));
+        M4A_PLAY_TIME(MP2K_event_nxx, 0xEC, 0xF8, M4A_AT(MP2K_event_nxx, 0xFA), M4A_REACH(soundInfo));
         do {
             u32 status = each->status;
             if (!(status & SOUND_CHANNEL_SF_ON)) {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xFA, 0x100, M4A_AT(MP2K_event_nxx, 0x140), M4A_REACH(each));
                 chan = each;
                 goto take;
             }
             if (status & SOUND_CHANNEL_SF_STOP) {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xFA, 0x106, M4A_AT(MP2K_event_nxx, 0x108), M4A_REACH(each));
                 if (stopping == 0) {
                     stopping++;
                     lowest = each->data.sound.priority;
                     latest = each->track;
                     chan = each;
-                    continue;
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x108, 0x112, M4A_AT(MP2K_event_nxx, 0x132),
+                                  M4A_REACH(each), M4A_REACH(each));
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x132, 0x132, M4A_AT(MP2K_event_nxx, 0x134));
+                    goto nextChan;
                 }
-            } else if (stopping != 0) {
-                continue;
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x108, 0x10A, M4A_AT(MP2K_event_nxx, 0x118));
+            } else {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0xFA, 0x106, M4A_AT(MP2K_event_nxx, 0x114), M4A_REACH(each));
+                if (stopping != 0) {
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x114, 0x116, M4A_AT(MP2K_event_nxx, 0x134));
+                    goto nextChan;
+                }
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x114, 0x116, M4A_AT(MP2K_event_nxx, 0x118));
             }
             if (each->data.sound.priority < lowest) {
                 lowest = each->data.sound.priority;
                 latest = each->track;
                 chan = each;
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x118, 0x122, M4A_AT(MP2K_event_nxx, 0x132),
+                              M4A_REACH(each), M4A_REACH(each), M4A_REACH(each));
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x132, 0x132, M4A_AT(MP2K_event_nxx, 0x134));
             } else if (each->data.sound.priority == lowest) {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x118, 0x11C, M4A_AT(MP2K_event_nxx, 0x124), M4A_REACH(each));
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x124, 0x124, M4A_AT(MP2K_event_nxx, 0x126));
                 if (each->track > latest) {
                     latest = each->track;
                     chan = each;
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x126, 0x12E, M4A_AT(MP2K_event_nxx, 0x132), M4A_REACH(each));
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x132, 0x132, M4A_AT(MP2K_event_nxx, 0x134));
                 } else if (each->track == latest) {
                     chan = each;
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x126, 0x12A, M4A_AT(MP2K_event_nxx, 0x130), M4A_REACH(each));
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x130, 0x132, M4A_AT(MP2K_event_nxx, 0x134));
+                } else {
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x126, 0x12A, M4A_AT(MP2K_event_nxx, 0x130), M4A_REACH(each));
+                    M4A_PLAY_TIME(MP2K_event_nxx, 0x130, 0x130, M4A_AT(MP2K_event_nxx, 0x134));
                 }
+            } else {
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x118, 0x11C, M4A_AT(MP2K_event_nxx, 0x124), M4A_REACH(each));
+                M4A_PLAY_TIME(MP2K_event_nxx, 0x124, 0x124, M4A_AT(MP2K_event_nxx, 0x134));
             }
+        nextChan:
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x134, 0x138, M4A_AT(MP2K_event_nxx, left > 1 ? 0xFA : 0x13A));
         } while (each++, --left > 0);
-        if (chan == NULL)
+        if (chan == NULL) {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x13A, 0x13E, M4A_AT(MP2K_event_nxx, 0x1E6));
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1E6, 0x1F4, M4A_BACK);
             return;
+        }
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x13A, 0x13E, M4A_AT(MP2K_event_nxx, 0x140));
     }
 
 take:
+    M4A_PLAY_TIME(MP2K_event_nxx, 0x140, 0x144, M4A_AT(ClearChain, 0));
     ClearChain(chan);
     chan->prev = NULL;
     chan->next = track->chan;
-    if (track->chan != NULL)
+    if (track->chan != NULL) {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x146, 0x150, M4A_AT(MP2K_event_nxx, 0x152),
+                      M4A_REACH(chan), M4A_REACH(track), M4A_REACH(chan));
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x152, 0x152, M4A_AT(MP2K_event_nxx, 0x154), M4A_REACH(track->chan));
         ((struct MixerSource *)track->chan)->prev = chan;
+    } else {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x146, 0x150, M4A_AT(MP2K_event_nxx, 0x154),
+                      M4A_REACH(chan), M4A_REACH(track), M4A_REACH(chan));
+    }
     track->chan = chan;
     chan->track = track;
     track->lfoDelayCounter = track->lfoDelay;
-    if (track->lfoDelay != 0)
+    if (track->lfoDelay != 0) {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x154, 0x15E, M4A_AT(MP2K_event_nxx, 0x160),
+                      M4A_REACH(track), M4A_REACH(chan), M4A_REACH(track), M4A_REACH(track));
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x160, 0x164, M4A_AT(clear_modM, 0));
         clear_modM(mplayInfo, track);
+    } else {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x154, 0x15E, M4A_AT(MP2K_event_nxx, 0x166),
+                      M4A_REACH(track), M4A_REACH(chan), M4A_REACH(track), M4A_REACH(track));
+    }
+    M4A_PLAY_TIME(MP2K_event_nxx, 0x166, 0x16C, M4A_AT(TrkVolPitSet, 0));
     TrkVolPitSet(mplayInfo, track);
 
     chan->data.sound.gateTime = track->gateTime;
@@ -1761,23 +2119,53 @@ take:
     chan->data.sound.release = voice->data.sound.release;
     chan->data.sound.echoVol = track->echoVolume;
     chan->data.sound.echoLen = track->echoLength;
+    M4A_PLAY_TIME(MP2K_event_nxx, 0x16E, 0x192, M4A_AT(ChnVolSetAsm, 0),
+                  M4A_REACH(track), M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(chan),
+                  M4A_REACH(voice), M4A_REACH(chan), M4A_REACH(voice), M4A_REACH(chan),
+                  M4A_REACH(voice), M4A_REACH(chan), M4A_REACH(track), M4A_REACH(chan));
     ChnVolSetAsm(chan, track);
 
     shifted = chan->data.sound.key + track->keyShiftCalculated;
-    if (shifted < 0)
+    if (shifted < 0) {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x194, 0x19E, M4A_AT(MP2K_event_nxx, 0x1A0),
+                      M4A_REACH(chan), M4A_REACH(track));
         shifted = 0;
+    } else {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x194, 0x19C, M4A_AT(MP2K_event_nxx, 0x1A0),
+                      M4A_REACH(chan), M4A_REACH(track));
+    }
     if (cgb) {
         u32 sweep = voice->pan_sweep;
         chan->data.cgb.length = voice->cgbLength;
-        if ((sweep & 0x80) || !(sweep & 0x70))
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x1A0, 0x1B2,
+                      M4A_AT(MP2K_event_nxx, (sweep & 0x80) ? 0x1BA : 0x1B4),
+                      M4A_REACH(voice), M4A_REACH(chan), M4A_REACH(voice));
+        if (sweep & 0x80) {
             sweep = 8;
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1BA, 0x1BA, M4A_AT(MP2K_event_nxx, 0x1BC));
+        } else if (!(sweep & 0x70)) {
+            sweep = 8;
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1B4, 0x1B8, M4A_AT(MP2K_event_nxx, 0x1BA));
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1BA, 0x1BA, M4A_AT(MP2K_event_nxx, 0x1BC));
+        } else {
+            M4A_PLAY_TIME(MP2K_event_nxx, 0x1B4, 0x1B8, M4A_AT(MP2K_event_nxx, 0x1BC));
+        }
         chan->data.cgb.sweep = sweep;
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x1BC, 0x1CA, M4A_AT(MP2KPlayerMain, 0x258),
+                      M4A_REACH(chan), M4A_REACH(track), M4A_REACH(soundInfo));
+        M4A_PLAY_TIME(MP2KPlayerMain, 0x258, 0x258, M4A_REACH(soundInfo->MidiKeyToCgbFreq));
         chan->data.sound.freq = soundInfo->MidiKeyToCgbFreq(cgb, shifted, track->pitchCalculated);
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x1CC, 0x1CC, M4A_AT(MP2K_event_nxx, 0x1D8));
     } else {
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x1A0, 0x1A4, M4A_AT(MP2K_event_nxx, 0x1CE));
+        M4A_PLAY_TIME(MP2K_event_nxx, 0x1CE, 0x1D6, M4A_AT(MidiKeyToFreq, 0), M4A_REACH(track));
         chan->data.sound.freq = MidiKeyToFreq(voice->data.sound.wav, shifted, track->pitchCalculated);
     }
     chan->status = SOUND_CHANNEL_SF_START;
     track->status &= 0xF0;
+    M4A_PLAY_TIME(MP2K_event_nxx, 0x1D8, 0x1E4, M4A_AT(MP2K_event_nxx, 0x1E6),
+                  M4A_REACH(chan), M4A_REACH(chan), M4A_REACH(track), M4A_REACH(track));
+    M4A_PLAY_TIME(MP2K_event_nxx, 0x1E6, 0x1F4, M4A_BACK);
 #endif
 }
 
@@ -1864,7 +2252,17 @@ void clear_modM(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
 #else
     track->modCalculated = 0;
     track->lfoSpeedCounter = 0;
+    if (track->modType == 0) {
+        M4A_PLAY_TIME(clear_modM, 0x0, 0xA, M4A_AT(clear_modM, 0xC),
+                      M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
+        M4A_PLAY_TIME(clear_modM, 0xC, 0xE, M4A_AT(clear_modM, 0x12));
+    } else {
+        M4A_PLAY_TIME(clear_modM, 0x0, 0xA, M4A_AT(clear_modM, 0x10),
+                      M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
+        M4A_PLAY_TIME(clear_modM, 0x10, 0x10, M4A_AT(clear_modM, 0x12));
+    }
     track->status |= track->modType == 0 ? MPT_FLG_PITCHG : MPT_FLG_VOLCHG;
+    M4A_PLAY_TIME(clear_modM, 0x12, 0x18, M4A_BACK, M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -1883,6 +2281,8 @@ u32 ld_r3_tp_adr_i_unchecked(struct MP2KTrack *track)
 #else
     u8 *at = track->cmdPtr;
     track->cmdPtr = at + 1;
+    M4A_PLAY_TIME(ld_r3_tp_adr_i_unchecked, 0x0, 0x8, M4A_BACK,
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(at));
     return *at;
 #endif
 }

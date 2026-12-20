@@ -431,6 +431,30 @@ DP_MODULE_API int dp_module_extras_supported(void) {
 #endif
 }
 
+DP_MODULE_API int dp_module_state(dp_state_part *out_parts, int max_parts) {
+#ifdef KIT_MODULE
+  if (!started || !out_parts) return 0;
+  kit_module_part parts[4];
+  int count = kit_module_state(parts, max_parts < 4 ? max_parts : 4);
+  for (int i = 0; i < count; i++) {
+    out_parts[i].bytes = parts[i].bytes;
+    out_parts[i].size = parts[i].size;
+  }
+  return count;
+#else
+  (void)out_parts;
+  (void)max_parts;
+  return 0;
+#endif
+}
+
+DP_MODULE_API void dp_module_state_restored(void) {
+#ifdef KIT_MODULE
+  kit_module_state_back();
+  kit_host_forget();
+#endif
+}
+
 DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out_view) {
   if (!out_view) return 0;
   memset(out_view, 0, sizeof *out_view);

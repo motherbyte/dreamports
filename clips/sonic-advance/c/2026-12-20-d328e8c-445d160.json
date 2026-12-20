@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-the-moon",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-the-moon.json",
+  "recordingSha1": "840d2f66716d950a0f1cbf97d1b43372401d64a8",
+  "commit": "d328e8c402816b9355d7863a97866198d603219d",
+  "base": "087a9f61e427fcf65bda8bcca431033bbeac9197",
+  "sideBySide": true,
+  "video": "445d160175980989adfe40a458c0861065cbbcce",
+  "measures": {
+    "from": 9400,
+    "to": 9699,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 129,
+    "changed": {
+      "frame": 2298,
+      "why": "where the original first runs code main's proof doesn't count, at 0803DF24"
+    },
+    "newFrames": 300,
+    "base": "087a9f61e427fcf65bda8bcca431033bbeac9197"
+  }
+}

@@ -5,6 +5,7 @@
 #include "stage_init.h"
 #include "screen.h"
 #include "background.h"
+#include "time.h"
 #include "ice_mountain_bg.h"
 
 s32 Div(s32 num, s32 denom);
@@ -52,21 +53,40 @@ void StageBgUpdate_Zone4Acts12(s32 x, s32 y) {
   scrollRegs[0] = (snowX + ((u32)time >> 2)) & 0xFF;
   scrollRegs[1] = (y + 256 - time) & 0xFF;
 
+  TIME(0x0803ED50, 0x0803EDA2, 0x080019C1u, IW, IW, IW, IW, IW, IW, IW);
   DrawBackground(bg);
+  TIME(0x0803EDA4, 0x0803EDA8, 0x080025B1u);
   UpdateBgAnimationTiles(bg);
 
   collision = gRefCollision;
+  TIME(0x0803EDAA, 0x0803EDBA, 0x080997E5u, IW, (u32)collision + 28u);
+#ifndef MATCHING
+  if (gba_clock_swi(0x080997E4, 6, (u32)(x << 4), (u32)(collision->pxWidth - 240), 0, NULL) == 0)
+    TIME(0x080997E6, 0x080997E6, BACK);
+#endif
   scrollRegs[6] = cam->unk28 = Div(x << 4, collision->pxWidth - 240);
+  TIME(0x0803EDBC, 0x0803EDD4, 0x080997E5u, IW, IW, (u32)collision + 30u);
+#ifndef MATCHING
+  if (gba_clock_swi(0x080997E4, 6, (u32)((y << 8) + (y << 6) + (y << 5)), (u32)(collision->pxHeight - DISPLAY_HEIGHT), 0, NULL) == 0)
+    TIME(0x080997E6, 0x080997E6, BACK);
+#endif
   scrollRegs[7] = cam->unk2A = Div((y << 8) + (y << 6) + (y << 5), collision->pxHeight - DISPLAY_HEIGHT);
 
   if ((u8)gStageWater.unk0 == 0) {
     gDispCnt &= 0xFEFF;
+    TIME(0x0803EDD6, 0x0803EDEE, 0x0803EE25u, IW, IW, IW, IW);
   } else {
     gDispCnt |= DISPCNT_BG0_ON;
+    TIME(0x0803EDD6, 0x0803EDE2, 0x0803EE1Du, IW, IW, IW);
+    TIME(0x0803EE1C, 0x0803EE22, 0x0803EE25u, IW, IW);
   }
   if ((u8)gStageWater.unk0 == 0) {
     REG_WRITE16(REG_DISPCNT, REG_READ16(REG_DISPCNT) & 0xFEFF);
+    TIME(0x0803EE24, 0x0803EE36, 0x0803EE39u, IW, IW, 0x04000000u, 0x04000000u);
+  } else {
+    TIME(0x0803EE24, 0x0803EE2A, 0x0803EE39u, IW, IW);
   }
+  TIME(0x0803EE38, 0x0803EE42, BACK);
 }
 
 /** CreateStageBg_Zone4, 0x0803F6E0: the falling snow's background made anew: background 0's control register and

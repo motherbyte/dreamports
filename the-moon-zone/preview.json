@@ -3,8 +3,8 @@
   "title": "Sonic Advance Dreamport in C",
   "author": "NahuelGenchi",
   "repository": "motherbyte/dreamports",
-  "branch": "feat/1895-the-moon-zone",
-  "commit": "1fe249deeb0a48e156f92179ba3eb0ab0bd9d77d",
-  "made": "2026-12-17T20:43:41.906Z",
-  "about": "Port and prove all 32 functions unique to The Moon Zone in C."
+  "branch": "feat/2634-moon-zone-c",
+  "commit": "d328e8c402816b9355d7863a97866198d603219d",
+  "made": "2026-12-20T22:14:00.160Z",
+  "about": "The Moon Zone's recording now plays the character select in both, and X Zone and the Moon Zone play in C from it: it matches the original through all of X Zone, where it matched to frame 1701 before."
 }

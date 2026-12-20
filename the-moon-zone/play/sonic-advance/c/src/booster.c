@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "extra_hooks.h"
+#include "time.h"
 
 /** The booster's task: its entity, its sprite, and whether it points left. */
 struct Booster {
@@ -152,12 +153,62 @@ void Task_Booster(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME(0x08076C90, 0x08076CF8, 0x08076D15u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   i = 0;
   do {
+#ifndef MATCHING
+    if (i == 0) {
+      TIME(0x08076D14, 0x08076D1C, (PLAYER_AT(0).moveState & MOVESTATE_DEAD) ? 0x08076D1Fu : 0x08076D21u, IW);
+      if (PLAYER_AT(0).moveState & MOVESTATE_DEAD) TIME(0x08076D1E, 0x08076D1E, 0x080771D1u);
+    }
+#endif
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       // the character's own box: left, top, right and bottom of where it is
       s8 box[4] = { -(PLAYER_AT(i).unkE + 5), (1 - PLAYER_AT(i).unkF), +(PLAYER_AT(i).unkE + 5),
                     (PLAYER_AT(i).unkF - 1) };
+#ifndef MATCHING
+      if (i == 0) {
+        TIME(0x08076D20, 0x08076D24, 0x08076D2Bu);
+        TIME(0x08076D2A, 0x08076D38, 0x08076D3Fu, IW, IW);
+        TIME(0x08076D3E, 0x08076D4C, 0x08076D53u, IW, IW);
+        TIME(0x08076D52, 0x08076D5E, 0x08076D65u, IW, IW);
+        TIME(0x08076D64, 0x08076D76, 0x0809B2C5u, IW, IW);
+        TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305u);
+        TIME(0x0809B304, 0x0809B30C, 0x0809B30Fu);
+        TIME(0x0809B30E, 0x0809B30E, 0x0809B311u);
+        TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+        TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+        TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+        TIME(0x0809B310, 0x0809B31C, 0x0809B31Fu, IW, IW);
+        TIME(0x0809B31E, 0x0809B320, 0x08076D79u);
+        TIME(0x08076D78, 0x08076D94, 0x08076DA3u, IW, IW);
+        {
+          struct Box8 *b = (struct Box8 *)&box;
+          s32 px = PLAYER_AT(0).x >> 8;
+          if (worldX + s->hitboxes[0].left <= px + b->left) {
+            TIME(0x08076DA2, 0x08076DAA, 0x08076DADu, IW);
+            TIME(0x08076DAC, 0x08076DC4, 0x08076DCBu, IW, IW);
+            if (worldX + s->hitboxes[0].right < px + b->left) {
+              TIME(0x08076DCA, 0x08076DD2, 0x08076DD5u, IW);
+              TIME(0x08076DD4, 0x08076DE8, 0x08076DF7u, IW, IW);
+              if (worldX + s->hitboxes[0].left >= px + b->left) {
+                TIME(0x08076DF6, 0x08076DFE, 0x08076E03u, IW);
+              } else {
+                TIME(0x08076DF6, 0x08076E00, 0x080771D1u, IW);
+              }
+            }
+          } else {
+            TIME(0x08076DA2, 0x08076DAA, 0x08076DD5u, IW);
+            TIME(0x08076DD4, 0x08076DE8, 0x08076DF7u, IW, IW);
+            if (worldX + s->hitboxes[0].left >= px + b->left) {
+              TIME(0x08076DF6, 0x08076DFE, 0x08076E03u, IW);
+            } else {
+              TIME(0x08076DF6, 0x08076E00, 0x080771D1u, IW);
+            }
+          }
+        }
+      }
+#endif
 
       if (BOXES_TOUCH(worldX, worldY, s->hitboxes[0], PLAYER_AT(i).x >> 8, PLAYER_AT(i).y >> 8,
                       (*((struct Box8 *)&box)))) {
@@ -208,15 +259,28 @@ void Task_Booster(void) {
       }
     }
   } while (++i < (s8)gUnknown_03005088);
+  TIME(0x080771D0, 0x080771DC, 0x080771E1u, IW);
 
+  TIME(0x080771E0, 0x080771EE, (u16)(s->x + 128) > 496 ? 0x08077209u : 0x080771F1u, IW);
+#ifndef MATCHING
+  if ((u16)(s->x + 128) <= 496) {
+    TIME(0x080771F0, 0x080771FA, s->y + 128 < 0 ? 0x08077209u : 0x080771FDu, IW);
+    if (s->y + 128 >= 0) {
+      TIME(0x080771FC, 0x08077206, s->y <= 288 ? 0x08077229u : 0x08077209u, IW);
+    }
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, booster->base.meX);
     TaskDestroy(gCurTask);
     return;
   }
 
+  TIME(0x08077228, 0x0807722C, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0807722E, 0x08077232, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08077234, 0x08077242, BACK);
 }
 
 /** TaskDestructor_Booster, 0x08077244: the booster gone, its tiles given back. */

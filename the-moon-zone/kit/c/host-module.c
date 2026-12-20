@@ -95,6 +95,26 @@ const uint8_t *kit_module_memory(uint32_t at, uint32_t size) {
   return MODULE_MEMORY(&game)->data + at;
 }
 
+// The game's whole state between two frames: the module's own values, then its memory. What the runtime keeps of the
+// memory, where it is and how much of it there is, is kept aside while a program writes the parts back, as the memory
+// may have grown and moved since they were copied.
+static wasm_rt_memory_t memory_now;
+int kit_module_state(kit_module_part *parts, int most) {
+  if (state == WAITING || most < 2) return 0;
+  memory_now = *MODULE_MEMORY(&game);
+  parts[0].bytes = (uint8_t *)&game;
+  parts[0].size = sizeof game;
+  parts[1].bytes = memory_now.data;
+  parts[1].size = memory_now.size;
+  return 2;
+}
+void kit_module_state_back(void) {
+  if (state == WAITING) return;
+  *MODULE_MEMORY(&game) = memory_now;
+  state = RUNNING;
+  missing[0] = '\0';
+}
+
 void kit_module_missing(const char *name) {
   snprintf(missing, sizeof missing, "%s", name);
   wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);

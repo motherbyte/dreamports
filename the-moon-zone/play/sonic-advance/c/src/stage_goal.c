@@ -193,6 +193,7 @@ void Task_StageGoal(void) {
   struct MapEntity *me;
   u8 i;
 
+  TIME(0x0801F268, 0x0801F27A, IS_MULTI_PLAYER ? 0x0801F27Du : 0x0801F297u, IW);
   if (IS_MULTI_PLAYER) {
     mpp = TASK_DATA(gMultiplayerPlayerTasks[SIO_ID]);
   }
@@ -207,6 +208,11 @@ void Task_StageGoal(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+#ifndef MATCHING
+  if (!IS_MULTI_PLAYER) {
+    TIME(0x0801F296, 0x0801F2F2, 0x0801F4A9u, IW, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW, IW);
+  }
+#endif
   if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
     bool32 teamFinished = TRUE;
 
@@ -279,13 +285,32 @@ void Task_StageGoal(void) {
     return;
   }
 
+#ifndef MATCHING
+  if (!IS_MULTI_PLAYER && (gStagePlayer.x >> 8) <= worldX) {
+    TIME(0x0801F4A8, 0x0801F4B4, 0x0801F5F1u, IW);
+  }
+  TIME(0x0801F5F0, 0x0801F5FE, (u16)(s->x + 128) > 496 ? 0x0801F619u : 0x0801F601u, IW);
+  if ((u16)(s->x + 128) <= 496) {
+    TIME(0x0801F600, 0x0801F60A, s->y + 128 < 0 ? 0x0801F619u : 0x0801F60Du, IW);
+    if (s->y + 128 >= 0) {
+      TIME(0x0801F60C, 0x0801F616, s->y <= 288 ? 0x0801F631u : 0x0801F619u, IW);
+    }
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, goal->base.meX);
     TaskDestroy(gCurTask);
     return;
   } else if ((s8)me->d[0] != 0) {
+    TIME(0x0801F630, 0x0801F63E, 0x08004159u, EW);
     DisplaySprite(s);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0801F630, 0x0801F638, 0x0801F641u, EW);
+  }
+#endif
+  TIME(0x0801F640, 0x0801F64E, BACK);
 }
 
 /** Task_StageGoal2, 0x0801F650: a frame of the goal just passed. For one player: the player runs right on their own

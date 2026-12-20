@@ -103,6 +103,7 @@ void RecordInputHistory(u16 keys) {
   u16 *heldSrc;
   u16 *pressedSrc;
 
+  TIME(0x0804D108, 0x0804D112, 0x0804D115u);
   do {
     heldSrc = heldDst - 1;
     *heldDst = *heldSrc;
@@ -113,15 +114,18 @@ void RecordInputHistory(u16 keys) {
     pressedDst = pressedSrc;
 
     i--;
+    TIME(0x0804D114, 0x0804D128, i >= 0 ? 0x0804D115u : 0x0804D12Bu, IW, IW, IW, IW);
   } while (i >= 0);
 
   *heldSrc = keys;
   *pressedSrc = keys & ~heldSrc[1];
+  TIME(0x0804D12A, 0x0804D138, BACK, IW, IW, IW);
 }
 
 /** TaskDestructor_SmallAirBubble, 0x0804C3C8: a small air bubble gone, and one fewer rising. */
 void TaskDestructor_SmallAirBubble(struct Task *t) {
   gSmallAirBubbleCount--;
+  TIME(0x0804C3C8, 0x0804C3D0, BACK, IW, IW);
 }
 
 /** How a sprite is turned, stretched and placed: TransformSprite's second value (sprite.c). */
@@ -171,15 +175,40 @@ void Task_SmallAirBubble(void) {
   tf->x = ((x + (gSineTable[(t & 0xFF) * 4] >> 4)) >> 8) - gStageCamera.x;
   tf->y = (y >> 8) - gStageCamera.y;
   scale = (t + 1) << 4;
-  if (scale > 256) scale = 256;
+  TIME(0x0804C18C, 0x0804C1DC, scale <= 256 ? 0x0804C1E1u : 0x0804C1DFu,
+       IW, IW, IW, IW, IW, ROM, IW, IW, IW, IW);
+  if (scale > 256) {
+    scale = 256;
+    TIME(0x0804C1DE, 0x0804C1DE, 0x0804C1E1u);
+  }
   tf->scaleX = scale;
   tf->scaleY = scale;
+  TIME(0x0804C1E0, 0x0804C1EC, (b->flips & 1) ? 0x0804C1EFu : 0x0804C1F3u, IW, IW, IW);
   if (b->flips & 1) tf->scaleX = -scale;
+  TIME(0x0804C1F2, 0x0804C1FA, (b->flips & 2) ? 0x0804C1FDu : 0x0804C203u, IW);
   if (b->flips & 2) tf->scaleY = -tf->scaleY;
 
+#ifndef MATCHING
+  TIME(0x0804C202, 0x0804C20E, (u16)(tf->x + 32) > 304 ? 0x0804C23Bu : 0x0804C211u, IW);
+  if ((u16)(tf->x + 32) <= 304) {
+    TIME(0x0804C210, 0x0804C21A, (u16)(tf->y + 32) > 224 ? 0x0804C23Bu : 0x0804C21Du, IW);
+    if ((u16)(tf->y + 32) <= 224) {
+      TIME(0x0804C21C, 0x0804C224, gStageWater.currentWaterLevel < 0 ? 0x0804C23Bu : 0x0804C227u, IW);
+      if (gStageWater.currentWaterLevel >= 0) {
+        TIME(0x0804C226, 0x0804C22A, (y >> 8) - 3 < gStageWater.currentWaterLevel ? 0x0804C23Bu : 0x0804C22Du);
+        if ((y >> 8) - 3 >= gStageWater.currentWaterLevel) {
+          TIME(0x0804C22C, 0x0804C238, b->t > 480 ? 0x0804C23Bu : 0x0804C259u, IW, IW);
+        }
+      }
+    }
+  }
+#endif
   if ((u16)(tf->x + 32) > 304 || (u16)(tf->y + 32) > 224 || gStageWater.currentWaterLevel < 0
       || (y >> 8) - 3 < gStageWater.currentWaterLevel || b->t > 480) {
+    TIME(0x0804C23A, 0x0804C23E, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0804C240, 0x0804C240, 0x0804C2ABu);
+    TIME(0x0804C2AA, 0x0804C2AE, BACK);
     return;
   }
 
@@ -190,9 +219,13 @@ void Task_SmallAirBubble(void) {
 
   s->frameFlags = SPRITE_PRIORITY(2);
   s->frameFlags |= gOamMatrixIndex++ | 0x20;
+  TIME(0x0804C258, 0x0804C29A, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x0804C29C, 0x0804C2A2, 0x080037D1u);
   TransformSprite(s, tf);
+  TIME(0x0804C2A4, 0x0804C2A8, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0804C2AA, 0x0804C2AE, BACK);
 }
 
 /** CreateAirBubble, 0x0804BFF8: a bubble rising from where it is told, in 8.8ths of a pixel, with the speed
@@ -204,9 +237,16 @@ struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group) {
   struct Sprite *s;
   struct SpriteTransform *tf;
 
-  if ((s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT) return NULL;
+  TIME(0x0804BFF8, 0x0804C014, (s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT ? 0x0804C017u : 0x0804C021u, IW,
+       IW);
+  if ((s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT) {
+    TIME(0x0804C016, 0x0804C018, 0x0804C0D3u);
+    TIME(0x0804C0D2, 0x0804C0DE, BACK);
+    return NULL;
+  }
   gSmallAirBubbleCount++;
 
+  TIME(0x0804C020, 0x0804C036, 0x080403A9u, IW);
   t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_SmallAirBubble), CODE(TaskDestructor_SmallAirBubble));
   b = TASK_DATA(t);
   s = &b->s;
@@ -220,15 +260,19 @@ struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group) {
   b->unk12 = 256;
   b->flips = 0;
 
+  TIME(0x0804C038, 0x0804C068, group != 0 ? 0x0804C099u : 0x0804C06Bu, IW, IW, IW, IW, IW, IW, IW, IW);
   if (group == 0) {
     s->graphics.dest = BUBBLE_TILES_SMALL;
     s->graphics.anim = ANIM_BUBBLE_SMALL;
     s->variant = 0;
+    TIME(0x0804C06A, 0x0804C078, 0x0804C0BFu, IW, IW, IW);
+    TIME(0x0804C0BE, 0x0804C0DE, BACK, IW, IW, IW, IW, IW, IW);
   } else {
     s->graphics.dest = BUBBLE_TILES_GROUP;
     s->graphics.anim = ANIM_BUBBLE_GROUP;
     s->variant = 0;
     b->flips = ((gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F) & 0x30000) >> 16;
+    TIME(0x0804C098, 0x0804C0DE, BACK, IW, IW, IW, IW, 0x00196225u, IW, IW, IW, IW, IW, IW, IW, IW);
   }
 
   s->oamFlags = SPRITE_OAM_ORDER(9);
@@ -280,10 +324,15 @@ void Task_DrownedBubbles(void) {
 
 /** PlayerDrown, 0x0804C398: the bubbles of a player who has just drowned, in a task of their own. */
 struct Task *PlayerDrown(struct StagePlayer *p) {
-  struct Task *t = TaskCreate(CODE(Task_DrownedBubbles), sizeof(struct DrownedBubbles), 0x4001, 0, NULL);
-  struct DrownedBubbles *bubbles = TASK_DATA(t);
+  struct Task *t;
+  struct DrownedBubbles *bubbles;
+
+  TIME(0x0804C398, 0x0804C3AC, 0x08001589u);
+  t = TaskCreate(CODE(Task_DrownedBubbles), sizeof(struct DrownedBubbles), 0x4001, 0, NULL);
+  bubbles = TASK_DATA(t);
 
   bubbles->p = p;
+  TIME(0x0804C3AE, 0x0804C3BE, BACK, IW, IW);
 
   return t;
 }
@@ -300,6 +349,9 @@ void StageWaterPaletteUpdate(void) {
   u32 *waterObj = (u32 *)0x03005C80;
   s32 i;
 
+  // (for the console's time: the water's blend read, then each of the 16 palettes' eight words, a load and a store
+  // each, and the loop's test, the last one going on)
+  TIME(0x0804C3D8, 0x0804C3FC, 0x0804C3FFu, IW);
   for (i = 0; i < 16; i++) {
     u32 *src = (u32 *)&gObjPalette[i * 16];
     u32 *dst = waterObj + i * 8;
@@ -312,10 +364,13 @@ void StageWaterPaletteUpdate(void) {
     dst[5] = WATER_TINT_COLOUR(src[5], blend);
     dst[6] = WATER_TINT_COLOUR(src[6], blend);
     dst[7] = WATER_TINT_COLOUR(src[7], blend);
+    TIME(0x0804C3FE, 0x0804C494, i < 15 ? 0x0804C3FFu : 0x0804C497u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+         IW, IW, IW, IW);
   }
 
   {
     u32 *waterBg = (u32 *)0x03005E80;
+    TIME(0x0804C496, 0x0804C4A4, 0x0804C4A7u, IW);
     for (i = 0; i < 16; i++) {
       u32 *src = (u32 *)&gBgPalette[i * 16];
       u32 *dst = waterBg + i * 8;
@@ -328,8 +383,11 @@ void StageWaterPaletteUpdate(void) {
       dst[5] = WATER_TINT_COLOUR(src[5], blend);
       dst[6] = WATER_TINT_COLOUR(src[6], blend);
       dst[7] = WATER_TINT_COLOUR(src[7], blend);
+      TIME(0x0804C4A6, 0x0804C53C, i < 15 ? 0x0804C4A7u : 0x0804C53Fu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+           IW, IW, IW, IW);
     }
   }
+  TIME(0x0804C53E, 0x0804C548, BACK);
 }
 
 /** StageWaterPaletteInit, 0x0804C564: the water surface's sprite, turned to face left, with no box. */
@@ -402,21 +460,39 @@ void Task_WaterUpdate(void) {
   struct StageCamera *camera = &gStageCamera;
 
   if (gUnknown_03005120 & 1) {
+    TIME(0x0804C634, 0x0804C64C, 0x0804C64Fu, IW);
     if (water->currentWaterLevel != water->targetWaterLevel) {
       if (water->currentWaterLevel < water->targetWaterLevel) {
         water->currentWaterLevel++;
+        TIME(0x0804C64E, 0x0804C662, 0x0804C677u, IW, IW, IW);
+        TIME(0x0804C676, 0x0804C676, 0x0804C679u, IW);
       } else if (water->currentWaterLevel > water->targetWaterLevel) {
         water->currentWaterLevel--;
+        TIME(0x0804C64E, 0x0804C65E, 0x0804C671u, IW, IW, IW);
+        TIME(0x0804C670, 0x0804C676, 0x0804C679u, IW);
+      } else {
+        TIME(0x0804C64E, 0x0804C65E, 0x0804C671u, IW, IW, IW);
+        TIME(0x0804C670, 0x0804C672, 0x0804C679u);
       }
+    } else {
+      TIME(0x0804C64E, 0x0804C65A, 0x0804C679u, IW, IW, IW);
     }
+  } else {
+    TIME(0x0804C634, 0x0804C64C, 0x0804C679u, IW);
   }
 
   if (water->currentWaterLevel <= camera->y) {
     water->unk1 = 0;
+    TIME(0x0804C678, 0x0804C68A, 0x0804C6A1u, IW, IW, IW, IW);
   } else if (water->currentWaterLevel < camera->y + 160) {
     water->unk1 = water->currentWaterLevel - camera->y;
+    TIME(0x0804C678, 0x0804C686, 0x0804C68Du, IW, IW, IW, IW);
+    TIME(0x0804C68C, 0x0804C69C, 0x0804C6A1u, IW, IW);
   } else {
     water->unk1 = 255;
+    TIME(0x0804C678, 0x0804C686, 0x0804C68Du, IW, IW, IW, IW);
+    TIME(0x0804C68C, 0x0804C698, 0x0804C69Fu, IW, IW);
+    TIME(0x0804C69E, 0x0804C69E, 0x0804C6A1u);
   }
 
   gVBlankCallbacks[gNumVBlankCallbacks++] = CODE(WaterVBlankCallback);
@@ -429,29 +505,46 @@ void Task_WaterUpdate(void) {
     s->x = -((((gUnknown_03005120 + 1) >> 2) + camera->x) & 15);
     s->y = water->unk1 + 1;
     s->frameFlags |= 0xC0000;
+    TIME(0x0804C6A0, 0x0804C6CA, 0x0804C6CDu, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x0804C6CC, 0x0804C6F6, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW);
     UpdateSpriteAnimation(s);
 
     if ((gUnknown_03005120 & 2) && (u16)(s->y - 1) <= 238) {
+      TIME(0x0804C6F8, 0x0804C70E, 0x0804C711u, IW, IW);
       for (i = 16; i >= 0; i--) {
+        TIME(0x0804C710, 0x0804C714, 0x08004159u);
         DisplaySprite(s);
         s->x += 16;
+        TIME(0x0804C716, 0x0804C720, i - 1 >= 0 ? 0x0804C711u : 0x0804C723u, IW, IW);
       }
+    } else if (!(gUnknown_03005120 & 2)) {
+      TIME(0x0804C6F8, 0x0804C700, 0x0804C723u, IW);
+    } else {
+      TIME(0x0804C6F8, 0x0804C70C, 0x0804C723u, IW, IW);
     }
+  } else {
+    TIME(0x0804C6A0, 0x0804C6CA, 0x0804C723u, IW, IW, IW, IW, IW, IW, IW);
   }
 
   if ((u8)(water->unk1 - 1) <= 158) {
     gIntrTable[INTR_INDEX_VCOUNT] = CODE(WaterVCountIntr);
     gUnknown_03002114 = water->unk1 - 1;
     gFlags |= FLAGS_40;
+    TIME(0x0804C722, 0x0804C744, 0x0804C777u, IW, IW, IW, IW);
   } else {
     gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
     gFlags &= ~FLAGS_40;
+    TIME(0x0804C722, 0x0804C72E, 0x0804C765u, IW);
+    TIME(0x0804C764, 0x0804C774, 0x0804C777u, ROM, IW, IW);
   }
 
   if ((u8)water->unk1 > 159) {
     gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
+    TIME(0x0804C776, 0x0804C78A, 0x0804C839u, IW, IW, IW);
+    TIME(0x0804C838, 0x0804C842, BACK);
     return;
   }
+  TIME(0x0804C776, 0x0804C77E, 0x0804C799u, IW);
 
   {
     u32 clock;
@@ -459,6 +552,7 @@ void Task_WaterUpdate(void) {
     s32 scrollY7;
 
     clock = gUnknown_03005120;
+    TIME(0x0804C798, 0x0804C7F4, 0x08006681u, IW, IW, IW, IW, IW, IW, IW);
     sub_8007738(3, 0, 32,
                 (4 * clock + ((((scrollY4 = gBgScrollRegs[3][1]) + water->unk1) & 31) << 6)) & 1023, 2, 64,
                 (2 * clock + ((((scrollY7 = gBgScrollRegs[3][1]) + water->unk1) & 31) << 5) + 256) & 1023, 10, 32,
@@ -496,8 +590,10 @@ void Task_WaterUpdate(void) {
     u32 i = 32;
     void *dest = (u8 *)gBgOffsetsHBlankPrimary + (gHBlankCopySize << 5);
 
+    TIME(0x0804C7F6, 0x0804C80C, 0x0804C80Fu, IW, IW);
     do {
       DMA_SET(3, gBgOffsetsHBlankPrimary, dest, 0x84000000 | ((gHBlankCopySize << 5) / 4));
+      TIME(0x0804C80E, 0x0804C824, i + 32 <= 159 ? 0x0804C80Fu : 0x0804C827u, DMA3);
       dest = (u8 *)dest + (gHBlankCopySize << 5);
     } while ((i += 32) <= 159);
   }
@@ -505,7 +601,11 @@ void Task_WaterUpdate(void) {
 
   if (water->unk1 != 0) {
     gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
+    TIME(0x0804C826, 0x0804C836, 0x0804C839u, IW, IW, IW);
+  } else {
+    TIME(0x0804C826, 0x0804C82A, 0x0804C839u, IW);
   }
+  TIME(0x0804C838, 0x0804C842, BACK);
 }
 
 /** TaskDestructor_Water, 0x0804C8DC: the water gone: its flag that turns the VCount interrupt on cleared, the
@@ -517,6 +617,7 @@ void TaskDestructor_Water(struct Task *t) {
   gIntrTable[INTR_INDEX_VCOUNT] = gIntrTableTemplate[INTR_INDEX_VCOUNT];
   water->t = NULL;
   DMA3_FILL32(0, (void *)0x03005C80, 960);
+  TIME(0x0804C8DC, 0x0804C90C, BACK, IW, IW, ROM, IW, IW, DMA3);
 }
 
 /** WaterVBlankCallback, 0x0804C92C: at the end of the frame, the line the water was drawn with becomes the one the next
@@ -550,103 +651,202 @@ void WaterVCountIntr(void) {
   u32 *waterBg;
 
   DMA_SET(0, (u32 *)0x03005E80, (void *)BG_PLTT, 0x84000074);
+  TIME(0x0804C9A0, 0x0804C9B0, 0x0804C9B3u, 0x040000B0, 0x040000B4, 0x040000B8, 0x040000B8);
   waterBg = (u32 *)0x03005E80;
   DMA_SET(0, waterBg - 128, (void *)OBJ_PLTT, 0x84000080);
+  TIME(0x0804C9B2, 0x0804C9C0, 0x0804C9C3u, 0x040000B0, 0x040000B4, 0x040000B8, 0x040000B8);
   REG_WRITE16(REG_DISPCNT, REG_READ16(REG_DISPCNT) & 0xFEFF);
+  TIME(0x0804C9C2, 0x0804C9CC, 0x0804C9CFu, 0x04000000, 0x04000000);
   gFlags |= FLAGS_UPDATE_BACKGROUND_PALETTES | FLAGS_UPDATE_SPRITE_PALETTES;
+  TIME(0x0804C9CE, 0x0804C9D6, 0x0804C9D9u, IW, IW);
+  TIME(0x0804C9D8, 0x0804C9EA, 0x0804C9EDu, IW, 0x040000B0, 0x040000B4, IW);
   DMA_SET(0, gBgOffsetsHBlankSecondary, (void *)0x0400001C, 0xA2600000 | (gHBlankCopySize >> 1));
   REG_WRITE16(REG_IF, INTR_FLAG_VCOUNT);
   // back to the BIOS, which called the game's interrupt code
-  TIME(0x0804C9A0, 0x0804C9F6, BIOS_BACK, 0x040000B0, 0x040000B4, 0x040000B8, 0x040000B8, 0x040000B0, 0x040000B4, 0x040000B8, 0x040000B8,
-       0x04000000, 0x04000000, IW, IW, IW, 0x040000B0, 0x040000B4, IW, 0x040000B8, 0x040000B8, 0x04000202);
+  TIME(0x0804C9EC, 0x0804C9F6, BIOS_BACK, 0x040000B8, 0x040000B8, 0x04000202);
 }
 
 /** Task_StageMusicManager, 0x0803C944: arbitrates stage BGM, drowning, invincibility, boss, and extra-life jingles. */
 void Task_StageMusicManager(void) {
   const void *header = gStageMPlayTable[0].info->songHeader;
 
-  if (gUnknown_03005040[0] != 0) return;
-  if (gStagePlayer.moveState & 0x80) return;
+  if (gUnknown_03005040[0] != 0) {
+    TIME(0x0803C944, 0x0803C956, 0x0803CB09u, ROM, IW, IW);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
+    return;
+  }
+  if (gStagePlayer.moveState & 0x80) {
+    TIME(0x0803C944, 0x0803C954, 0x0803C959u, ROM, IW, IW);
+    TIME(0x0803C958, 0x0803C966, 0x0803CB09u, IW);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
+    return;
+  }
+  TIME(0x0803C944, 0x0803C954, 0x0803C959u, ROM, IW, IW);
+  TIME(0x0803C958, 0x0803C964, 0x0803C969u, IW);
 
   if (header == gStageSongTable[27].header) {
     u32 status = gStageMPlayInfo_BGM.u.status;
     if (gStageMPlayInfo_BGM.u.statusLo != 0 && !(status & 0x80000000)) {
       gUnknown_03005040[2] = 0;
       gUnknown_03005040[3] = 0;
+      TIME(0x0803C968, 0x0803C98E, 0x0803CB09u, ROM, IW, IW, IW, IW);
+      TIME(0x0803CB08, 0x0803CB0C, BACK);
       return;
     }
+#ifndef MATCHING
+    if (gStageMPlayInfo_BGM.u.statusLo != 0)
+      TIME(0x0803C968, 0x0803C988, 0x0803C9A5u, ROM, IW, IW);
+    else
+      TIME(0x0803C968, 0x0803C97E, 0x0803C9A5u, ROM, IW, IW);
+#endif
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0803C968, 0x0803C974, 0x0803C9A5u, ROM);
+  }
+#endif
 
   if (gUnknown_03005040[4] != 0) {
     gUnknown_03005040[4] = 0;
+    TIME(0x0803C9A4, 0x0803C9AE, 0x0803C9B5u, IW, IW);
     m4aSongNumStart(27);
+    TIME(0x0803C9B4, 0x0803C9B4, 0x0803CB09u);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
     return;
   }
+  TIME(0x0803C9A4, 0x0803C9A8, 0x0803C9B7u, IW);
 
   if (header == gStageSongTable[28].header) {
     s32 status = gStageMPlayInfo_BGM.u.status;
     if (gStageMPlayInfo_BGM.u.statusLo != 0 && status >= 0) {
       if (!(gStagePlayer.itemEffect & 2)) {
+        TIME(0x0803C9B6, 0x0803C9E0, 0x080978B1u, ROM, IW, IW, IW);
         m4aSongNumStop(28);
+        TIME(0x0803C9E2, 0x0803C9E2, 0x0803CB09u);
+        TIME(0x0803CB08, 0x0803CB0C, BACK);
         return;
       }
+      TIME(0x0803C9B6, 0x0803C9DA, 0x0803C9E9u, ROM, IW, IW, IW);
     }
+#ifndef MATCHING
+    else if (gStageMPlayInfo_BGM.u.statusLo != 0) {
+      TIME(0x0803C9B6, 0x0803C9CC, 0x0803C9E9u, ROM, IW, IW);
+    } else {
+      TIME(0x0803C9B6, 0x0803C9C8, 0x0803C9E9u, ROM, IW, IW);
+    }
+#endif
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0803C9B6, 0x0803C9BE, 0x0803C9E9u, ROM);
+  }
+#endif
 
   if (header != gStageSongTable[0x133].header && header != gStageSongTable[28].header && (gStagePlayer.itemEffect & 2)) {
+    TIME(0x0803C9E8, 0x0803CA0E, gUnknown_03005040[2] == 0 ? 0x0803CA11u : 0x0803CA25u, ROM, ROM, IW, IW);
     if (gUnknown_03005040[2] == 0) {
       gUnknown_03005040[2] = 0;
+      TIME(0x0803CA10, 0x0803CA14, 0x0803CADFu, IW);
+      TIME(0x0803CADE, 0x0803CAE6, 0x0803CB09u);
+      TIME(0x0803CB08, 0x0803CB0C, BACK);
       m4aSongNumStart(28);
       StageMusicResume();
       return;
     }
     goto play28;
   }
+#ifndef MATCHING
+  else if (header == gStageSongTable[0x133].header) {
+    TIME(0x0803C9E8, 0x0803C9F0, 0x0803CA1Du, ROM);
+  } else if (header == gStageSongTable[28].header) {
+    TIME(0x0803C9E8, 0x0803C9FA, 0x0803CA1Du, ROM, ROM);
+  } else {
+    TIME(0x0803C9E8, 0x0803CA08, 0x0803CA1Du, ROM, ROM, IW);
+  }
+#endif
 
+  TIME(0x0803CA1C, 0x0803CA22, gUnknown_03005040[2] != 0 ? 0x0803CA25u : 0x0803CA31u, IW);
   if (gUnknown_03005040[2] != 0) {
   play28:
     gUnknown_03005040[2] = 0;
+    TIME(0x0803CA24, 0x0803CA28, 0x0803CA2Fu, IW);
     m4aSongNumStart(28);
+    TIME(0x0803CA2E, 0x0803CA2E, 0x0803CB09u);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
     return;
   }
 
   if (gUnknown_03005040[3] != 0) {
     gUnknown_03005040[3] = 0;
+    TIME(0x0803CA30, 0x0803CA38, 0x0803CA3Fu, IW, IW);
     m4aSongNumStart(0x133);
+    TIME(0x0803CA3E, 0x0803CA3E, 0x0803CB09u);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
     return;
   }
+  TIME(0x0803CA30, 0x0803CA34, 0x0803CA45u, IW);
 
   if ((gUnknown_03005040[1] & 0xF0) == 0x10) {
     gUnknown_03005040[1] &= 0x0F;
+    TIME(0x0803CA44, 0x0803CA5C, 0x0803CA63u, IW, IW, IW, ROM);
     m4aSongNumStart(gUnknown_084A6A08[gUnknown_03005040[1]]);
     gUnknown_03005040[1] |= 0x20;
+    TIME(0x0803CA62, 0x0803CA6A, 0x0803CB09u, IW, IW);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
     return;
   }
+  TIME(0x0803CA44, 0x0803CA4C, 0x0803CA71u, IW);
 
   if ((gUnknown_03005040[1] & 0xF0) == 0x30) {
     gUnknown_03005040[1] &= 0x0F;
+    TIME(0x0803CA70, 0x0803CA86, 0x080978B1u, IW, IW, ROM);
     m4aSongNumStop(gUnknown_084A6A08[gUnknown_03005040[1]]);
+    TIME(0x0803CA88, 0x0803CA96, 0x0803CA9Du, IW, ROM);
     m4aSongNumStart(gUnknown_084A69E4[gCurrentLevel]);
+    TIME(0x0803CA9C, 0x0803CA9E, 0x0803CAA1u);
     StageMusicResume();
     if ((u8)(gUnknown_03005040[1] - 4) > 1) {
       gUnknown_03005040[0] = 0xFF;
+      TIME(0x0803CAA0, 0x0803CAAF - 1, 0x0803CAB1u, IW, IW);
+    } else {
+      TIME(0x0803CAA0, 0x0803CAAA, 0x0803CAB1u, IW);
     }
     gUnknown_03005040[1] = 0;
+    TIME(0x0803CAB0, 0x0803CAB2, 0x0803CB09u, IW);
+    TIME(0x0803CB08, 0x0803CB0C, BACK);
     return;
   }
+  TIME(0x0803CA70, 0x0803CA72, 0x0803CAC1u);
 
   {
     s32 status = gStageMPlayInfo_BGM.u.status;
     if (gStageMPlayInfo_BGM.u.statusLo == 0 || status < 0) {
+#ifndef MATCHING
+      if (gStageMPlayInfo_BGM.u.statusLo == 0)
+        TIME(0x0803CAC0, 0x0803CAC8, 0x0803CACFu, IW, IW);
+      else
+        TIME(0x0803CAC0, 0x0803CACC, 0x0803CACFu, IW, IW);
+#endif
       if ((gUnknown_03005040[1] & 0xF0) == 0x20) {
+        TIME(0x0803CACE, 0x0803CADC, 0x0803CADFu, ROM);
+        TIME(0x0803CADE, 0x0803CAE6, 0x0803CB09u);
         m4aSongNumStart(gUnknown_084A6A08[gUnknown_03005040[1] & 0x0F]);
         StageMusicResume();
       } else {
+        TIME(0x0803CACE, 0x0803CAD0, 0x0803CAF1u);
+        TIME(0x0803CAF0, 0x0803CAFE, 0x0803CB01u, IW, ROM);
         m4aSongNumStart(gUnknown_084A69E4[gCurrentLevel]);
+        TIME(0x0803CB00, 0x0803CB02, 0x0803CB05u);
         StageMusicResume();
       }
     }
+#ifndef MATCHING
+    else {
+      TIME(0x0803CAC0, 0x0803CACC, 0x0803CB09u, IW, IW);
+    }
+#endif
   }
+  TIME(0x0803CB08, 0x0803CB0C, BACK);
 }
 
 #ifdef MATCHING
@@ -672,11 +872,23 @@ void Task_GameStageMain(void) {
   u32 timeStep;
 
   if (gGameMode <= 1) {
+    TIME(0x0803D25C, 0x0803D26E, 0x0803D271u, 0x04000128u, IW);
     if (!(gStageFlags & 0x20) && (gPressedKeys & 8) && !(gStageFlags & 0x40)) {
+      TIME(0x0803D270, 0x0803D28E, 0x0803D291u, IW, IW);
       CreatePauseMenu();
     }
+#ifndef MATCHING
+    else if (gStageFlags & 0x20) {
+      TIME(0x0803D270, 0x0803D27A, 0x0803D295u, IW);
+    } else if (!(gPressedKeys & 8)) {
+      TIME(0x0803D270, 0x0803D286, 0x0803D295u, IW, IW);
+    } else {
+      TIME(0x0803D270, 0x0803D28E, 0x0803D295u, IW, IW);
+    }
+#endif
     gUnknown_03005120++;
     timeStep = 1;
+    TIME(0x0803D294, 0x0803D2A0, 0x0803D401u, IW, IW);
   } else {
     u32 frames = gFrameCount - gUnknown_03005038;
     timeStep = frames - gUnknown_03005120;
@@ -735,13 +947,39 @@ void Task_GameStageMain(void) {
 
   gUnknown_0300502C = gStageFlags;
 
-  if (gStageFlags & 1) return;
+  if (gStageFlags & 1) {
+#ifndef MATCHING
+    if (gGameMode <= 1) {
+      TIME(0x0803D400, 0x0803D412, 0x0803D553u, IW, IW);
+      TIME(0x0803D552, 0x0803D558, BACK);
+    }
+#endif
+    return;
+  }
+#ifndef MATCHING
+  if (gGameMode <= 1) {
+    TIME(0x0803D400, 0x0803D410, 0x0803D415u, IW, IW);
+  }
+#endif
 
   gUnknown_03004FE4 += timeStep;
 
   if (gStageFlags & 4) {
     gUnknown_03005034 -= timeStep;
-    if ((s32)gUnknown_03005034 > 0) return;
+    if ((s32)gUnknown_03005034 > 0) {
+#ifndef MATCHING
+      if (gGameMode <= 1) {
+        TIME(0x0803D414, 0x0803D436, 0x0803D553u, IW, IW, IW, IW);
+        TIME(0x0803D552, 0x0803D558, BACK);
+      }
+#endif
+      return;
+    }
+#ifndef MATCHING
+    if (gGameMode <= 1) {
+      TIME(0x0803D414, 0x0803D434, 0x0803D439u, IW, IW, IW, IW);
+    }
+#endif
 
     if (gGameMode <= 1) {
       gStageFlags |= 1;
@@ -766,7 +1004,16 @@ void Task_GameStageMain(void) {
     }
   } else {
     gUnknown_03005034 += timeStep;
-    if (gUnknown_03005034 <= 0x8CA0) return;
+    if (gUnknown_03005034 <= 0x8CA0) {
+#ifndef MATCHING
+      if (gGameMode <= 1) {
+        TIME(0x0803D414, 0x0803D426, 0x0803D4D9u, IW, IW);
+        TIME(0x0803D4D8, 0x0803D4E4, 0x0803D553u, IW, IW);
+        TIME(0x0803D552, 0x0803D558, BACK);
+      }
+#endif
+      return;
+    }
 
     if (gGameMode <= 1) {
       gStageFlags |= 1;
@@ -1014,16 +1261,49 @@ s32 PlayerDoubleTapDirection(s32 frames) {
   u16 now = pressed[0] & 0x30;
   s32 i;
 
+  TIME(0x0804D02C, 0x0804D03E, now != 0x20 ? 0x0804D08Bu : 0x0804D041u, IW);
   if (now == 0x20) {
+    TIME(0x0804D040, 0x0804D044, frames <= 0 ? 0x0804D0C3u : 0x0804D047u);
     for (i = 0; i < frames; i++) {
+      TIME(i == 0 ? 0x0804D046 : 0x0804D04E, 0x0804D056, (held[i] & 0xD0) ? 0x0804D0C3u : 0x0804D059u, IW);
       if (held[i] & 0xD0) break;
-      if (i > 3 && (u16)(pressed[i + 1] & 0x20) != 0) return -1;
+      TIME(0x0804D058, 0x0804D064, i <= 3 ? 0x0804D06Bu : 0x0804D067u, IW);
+#ifndef MATCHING
+      if (i > 3) TIME(0x0804D066, 0x0804D068, (u16)(pressed[i + 1] & 0x20) != 0 ? 0x0804D081u : 0x0804D06Bu);
+#endif
+      if (i > 3 && (u16)(pressed[i + 1] & 0x20) != 0) {
+        TIME(0x0804D080, 0x0804D084, 0x0804D0C5u);
+        TIME(0x0804D0C4, 0x0804D0C8, BACK);
+        return -1;
+      }
+      TIME(0x0804D06A, 0x0804D072, i + 1 < frames ? 0x0804D04Fu : 0x0804D075u);
+#ifndef MATCHING
+      if (i + 1 >= frames) TIME(0x0804D074, 0x0804D074, 0x0804D0C3u);
+#endif
     }
   } else if (now == 0x10) {
+    TIME(0x0804D08A, 0x0804D08C, 0x0804D08Fu);
+    TIME(0x0804D08E, 0x0804D092, frames <= 0 ? 0x0804D0C3u : 0x0804D095u);
     for (i = 0; i < frames; i++) {
+      TIME(i == 0 ? 0x0804D094 : 0x0804D09C, 0x0804D0A4, (held[i] & 0xE0) ? 0x0804D0C3u : 0x0804D0A7u, IW);
       if (held[i] & 0xE0) break;
-      if (i > 3 && (u16)(pressed[i + 1] & 0x10) != 0) return 1;
+      TIME(0x0804D0A6, 0x0804D0B2, i <= 3 ? 0x0804D0B9u : 0x0804D0B5u, IW);
+#ifndef MATCHING
+      if (i > 3) TIME(0x0804D0B4, 0x0804D0B6, (u16)(pressed[i + 1] & 0x10) != 0 ? 0x0804D087u : 0x0804D0B9u);
+#endif
+      if (i > 3 && (u16)(pressed[i + 1] & 0x10) != 0) {
+        TIME(0x0804D086, 0x0804D088, 0x0804D0C5u);
+        TIME(0x0804D0C4, 0x0804D0C8, BACK);
+        return 1;
+      }
+      TIME(0x0804D0B8, 0x0804D0C0, i + 1 < frames ? 0x0804D09Du : 0x0804D0C3u);
     }
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0804D08A, 0x0804D08C, 0x0804D0C3u);
+  }
+#endif
+  TIME(0x0804D0C2, 0x0804D0C8, BACK);
   return 0;
 }

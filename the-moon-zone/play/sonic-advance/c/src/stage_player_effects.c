@@ -44,32 +44,69 @@ void Task_PlayerEffect(void) {
   struct PlayerEffect *e = TASK_DATA(t);
   struct Sprite *s = &e->s;
 
+  TIME(0x08040244, 0x08040260, (s->frameFlags & 0x4000) ? 0x08040263u : 0x08040271u, IW, IW, IW);
   if (s->frameFlags & 0x4000) {
+    TIME(0x08040262, 0x08040266, 0x08001621u);
     TaskDestroy(t);
+    TIME(0x08040268, 0x08040268, 0x0804039Du);
+    TIME(0x0804039C, 0x080403A0, BACK);
     return;
   }
 
+#ifndef MATCHING
+  {
+    u32 place = e->flags & EFFECT_PLACE;
+
+    TIME(0x08040270, 0x08040278, place == 1 ? 0x08040311u : 0x0804027Bu, IW);
+    if (place == 0) {
+      TIME(0x0804027A, 0x0804027C, 0x0804027Fu);
+      TIME(0x0804027E, 0x08040280, 0x0804028Bu);
+    } else if (place != 1) {
+      TIME(0x0804027A, 0x0804027C, 0x08040285u);
+      if (place == 2) TIME(0x08040284, 0x08040286, 0x08040329u);
+      else TIME(0x08040284, 0x08040288, 0x08040331u);
+    }
+  }
+#endif
   switch (e->flags & EFFECT_PLACE) {
     case 0:
+#ifndef MATCHING
+      {
+        u32 follow = e->flags & EFFECT_FOLLOW;
+
+        TIME(0x0804028A, 0x08040290, follow == EFFECT_FOLLOW_WATER ? 0x080402EDu : 0x08040293u);
+        if (follow != EFFECT_FOLLOW_WATER)
+          TIME(0x08040292, 0x08040294, follow == EFFECT_FOLLOW_PLAYER ? 0x08040297u : 0x080402F5u);
+      }
+#endif
       switch (e->flags & EFFECT_FOLLOW) {
         case EFFECT_FOLLOW_PLAYER: {
           u8 id = e->playerId;
 
+          TIME(0x08040296, 0x0804029E, gGameMode > 1 ? 0x080402A1u : 0x080402D1u, IW, IW);
           if (gGameMode > 1) {
             struct MultiplayerPlayerPlace *mp = TASK_DATA(gMultiplayerPlayerTasks[(s8)id]);
 
             s->x = mp->x;
             s->y = mp->y;
+            TIME(0x080402A0, 0x080402BC, 0x080402F5u, IW, IW, IW, IW, IW, IW);
           } else {
             struct StagePlayer *p = id != 0 ? &gStagePartner : &gStagePlayer;
 
+            TIME(0x080402D0, 0x080402D4, id != 0 ? 0x080402D7u : 0x080402D9u);
+#ifndef MATCHING
+            if (id != 0) TIME(0x080402D6, 0x080402D6, 0x080402D9u);
+#endif
             e->x = p->x >> 8;
             e->y = p->y >> 8;
+            TIME(0x080402D8, 0x080402E2, 0x080402F3u, IW, IW, IW);
+            TIME(0x080402F2, 0x080402F2, 0x080402F5u, IW);
           }
           break;
         }
         case EFFECT_FOLLOW_WATER:
           e->y = gStageWater.currentWaterLevel;
+          TIME(0x080402EC, 0x080402F2, 0x080402F5u, IW, IW);
           break;
       }
       {
@@ -77,6 +114,8 @@ void Task_PlayerEffect(void) {
 
         s->x = e->x - cam->x;
         s->y = e->y - cam->y;
+        TIME(0x080402F4, 0x08040304, 0x0804032Fu, IW, IW, IW, IW, IW);
+        TIME(0x0804032E, 0x0804032E, 0x08040331u, IW);
       }
       break;
     case 1: {
@@ -84,41 +123,62 @@ void Task_PlayerEffect(void) {
 
       s->x = e->x - cam->unk28;
       s->y = e->y - cam->unk2A;
+      TIME(0x08040310, 0x08040320, 0x0804032Fu, IW, IW, IW, IW, IW);
+      TIME(0x0804032E, 0x0804032E, 0x08040331u, IW);
       break;
     }
     case 2:
       s->x = e->x;
       s->y = e->y;
+      TIME(0x08040328, 0x0804032E, 0x08040331u, IW, IW, IW, IW);
       break;
   }
 
+  TIME(0x08040330, 0x08040338, (e->flags & EFFECT_FACE_PLAYER) ? 0x0804033Bu : 0x0804035Du, IW);
   if (e->flags & EFFECT_FACE_PLAYER) {
+    TIME(0x0804033A, 0x08040344, (gStagePlayer.moveState & 1) ? 0x08040355u : 0x08040347u, IW);
     if (!(gStagePlayer.moveState & 1)) {
       s->frameFlags |= 0x400;
+      TIME(0x08040346, 0x0804034E, 0x0804035Bu, IW);
     } else {
       s->frameFlags &= ~0x400;
+      TIME(0x08040354, 0x08040358, 0x0804035Bu, IW);
     }
+    TIME(0x0804035A, 0x0804035A, 0x0804035Du, IW);
   }
 
+  TIME(0x0804035C, 0x08040366, (e->flags & EFFECT_STAGE_FLIP) ? 0x08040369u : 0x08040391u, IW);
   if (e->flags & EFFECT_STAGE_FLIP) {
+    TIME(0x08040368, 0x08040372, (gStageFlags & 0x80) ? 0x08040375u : 0x08040389u, IW);
     if (gStageFlags & 0x80) {
       s->frameFlags |= 0x800;
+      TIME(0x08040374, 0x0804037C, 0x0804038Fu, IW);
     } else {
       s->frameFlags &= ~0x800;
+      TIME(0x08040388, 0x0804038C, 0x0804038Fu, IW);
     }
+    TIME(0x0804038E, 0x0804038E, 0x08040391u, IW);
   }
 
+  TIME(0x08040390, 0x08040394, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x08040396, 0x0804039A, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0804039C, 0x080403A0, BACK);
 }
 
 /** PlayerCreateEffect, 0x080403A8: a task for a player's effect, its place and flags kept and its sprite empty, for
  *  its maker to fill. */
 struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main)(void),
                                 void (*destructor)(struct Task *)) {
-  struct Task *t = TaskCreate(main, sizeof(struct PlayerEffect), 0x4001, 0, destructor);
-  struct PlayerEffect *e = TASK_DATA(t);
-  struct Sprite *s = &e->s;
+  struct Task *t;
+  struct PlayerEffect *e;
+  struct Sprite *s;
+
+  TIME(0x080403A8, 0x080403DE, 0x08001589u);
+  t = TaskCreate(main, sizeof(struct PlayerEffect), 0x4001, 0, destructor);
+  e = TASK_DATA(t);
+  s = &e->s;
 
   e->x = x;
   e->y = y;
@@ -134,6 +194,7 @@ struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main
   s->animSpeed = 16;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x080403E0, 0x08040438, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   return t;
 }
 
@@ -171,16 +232,22 @@ struct Task *PlayerCreateInstaShield(struct StagePlayer *p) {
  *  and down: a player's effect following the water's level, its sprite the surface hit's, drawn seventh with
  *  priority 2. */
 struct Task *CreateWaterSplash(s16 x, s16 y) {
-  struct Task *t = PlayerCreateEffect(x, y, EFFECT_FOLLOW_WATER, 0, CODE(Task_PlayerEffect),
-                                      CODE(TaskDestructor_PlayerEffect));
-  struct PlayerEffect *e = TASK_DATA(t);
-  struct Sprite *s = &e->s;
+  struct Task *t;
+  struct PlayerEffect *e;
+  struct Sprite *s;
 
+  TIME(0x0804C878, 0x0804C892, 0x080403A9u);
+  t = PlayerCreateEffect(x, y, EFFECT_FOLLOW_WATER, 0, CODE(Task_PlayerEffect), CODE(TaskDestructor_PlayerEffect));
+  e = TASK_DATA(t);
+  s = &e->s;
+
+  TIME(0x0804C894, 0x0804C8A0, 0x08006B55u, IW);
   s->graphics.dest = VramMalloc(TILES_WATER_SURFACE_HIT);
   s->graphics.anim = ANIM_WATER_SURFACE_HIT;
   s->variant = 0;
   s->oamFlags = SPRITE_OAM_ORDER(7);
   s->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0804C8A2, 0x0804C8C4, BACK, IW, IW, IW, IW, IW);
   return t;
 }
 
@@ -227,27 +294,54 @@ void Task_DrowningCountdown(void) {
   tf->x = c->x >> 8;
   tf->y = c->y >> 8;
   scale = (c->timer + 1) << 3;
-  if (scale > 256) scale = 256;
+  TIME(0x0804BE48, 0x0804BE78, scale <= 256 ? 0x0804BE7Du : 0x0804BE7Bu, IW, IW, IW, IW, IW, IW, IW);
+  if (scale > 256) {
+    scale = 256;
+    TIME(0x0804BE7A, 0x0804BE7A, 0x0804BE7Du);
+  }
   tf->scaleX = scale;
   tf->scaleY = scale;
-  if (c->flags & 1) tf->scaleX = -tf->scaleX;
-  if (c->flags & 2) tf->scaleY = -tf->scaleY;
+  TIME(0x0804BE7C, 0x0804BE88, (c->flags & 1) ? 0x0804BE8Bu : 0x0804BE8Fu, IW, IW, IW);
+  if (c->flags & 1) {
+    tf->scaleX = -tf->scaleX;
+    TIME(0x0804BE8A, 0x0804BE8C, 0x0804BE8Fu, IW);
+  }
+  TIME(0x0804BE8E, 0x0804BE96, (c->flags & 2) ? 0x0804BE99u : 0x0804BE9Fu, IW);
+  if (c->flags & 2) {
+    tf->scaleY = -tf->scaleY;
+    TIME(0x0804BE98, 0x0804BE9C, 0x0804BE9Fu, IW, IW);
+  }
 
+  TIME(0x0804BE9E, 0x0804BEAA, (u16)(tf->x + 32) > 304 ? 0x0804BEC3u : 0x0804BEADu, IW);
+#ifndef MATCHING
+  if ((u16)(tf->x + 32) <= 304) {
+    TIME(0x0804BEAC, 0x0804BEB6, (u16)(tf->y + 32) > 224 ? 0x0804BEC3u : 0x0804BEB9u, IW);
+    if ((u16)(tf->y + 32) <= 224) {
+      TIME(0x0804BEB8, 0x0804BEC0, c->timer > 128 ? 0x0804BEC3u : 0x0804BED1u, IW, IW);
+    }
+  }
+#endif
   if ((u16)(tf->x + 32) > 304 || (u16)(tf->y + 32) > 224 || c->timer > 128) {
     TaskDestroy(gCurTask);
     return;
   }
 
+  TIME(0x0804BED0, 0x0804BED2, c->timer <= 64 ? 0x0804BED5u : 0x0804BEF9u);
   if (c->timer <= 64) {
     c->y += (-(gSineTable[(c->timer * 4) + 256] >> 6) * c->unkA) >> 8;
+    TIME(0x0804BED4, 0x0804BEF6, 0x0804BEF9u, IW, ROM, IW, (u32)(s32)c->unkA, IW, IW);
   }
   c->timer++;
 
   s->frameFlags = SPRITE_PRIORITY(2);
   s->frameFlags |= gOamMatrixIndex++ | 0x20;
+  TIME(0x0804BEF8, 0x0804BF1C, 0x080034CDu, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x0804BF1E, 0x0804BF24, 0x080037D1u);
   TransformSprite(s, tf);
+  TIME(0x0804BF26, 0x0804BF2A, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0804BF2C, 0x0804BF30, BACK);
 }
 
 #define ANIM_DROWNING_COUNTDOWN 0x30D
@@ -258,9 +352,13 @@ void Task_DrowningCountdown(void) {
  *  ninth with priority 2. */
 struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
   struct StageCamera *cam = &gStageCamera;
-  struct Task *t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_DrowningCountdown), CODE(TaskDestructor_PlayerEffect));
-  struct DrowningCountdown *c = TASK_DATA(t);
+  struct Task *t;
+  struct DrowningCountdown *c;
   struct Sprite *s;
+
+  TIME(0x0804BF3C, 0x0804BF5E, 0x080403A9u);
+  t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_DrowningCountdown), CODE(TaskDestructor_PlayerEffect));
+  c = TASK_DATA(t);
 
   c->x = p->x - (cam->x << 8);
   c->y = p->y - (cam->y << 8);
@@ -270,6 +368,7 @@ struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
   c->playerId = p->playerId;
 
   s = &c->s;
+  TIME(0x0804BF60, 0x0804BF9C, 0x08006B55u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   s->graphics.dest = VramMalloc(TILES_DROWNING_COUNTDOWN);
   s->graphics.anim = ANIM_DROWNING_COUNTDOWN;
   s->variant = 5 - num;
@@ -285,6 +384,7 @@ struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
     tf->x = 0;
     tf->y = 0;
   }
+  TIME(0x0804BF9E, 0x0804BFD8, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   return t;
 }
 

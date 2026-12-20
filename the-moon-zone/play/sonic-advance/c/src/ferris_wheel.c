@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "ferris_wheel.h"
+#include "time.h"
 
 // the platform's tiles, and where the hook's and the arm segment's are kept in the stage's sprite tiles
 #define TILES_PLATFORM 18
@@ -194,6 +195,7 @@ void Task_FerrisWheel(void) {
   s2 = &wheel->s2;
   me = wheel->base.me;
 
+  TIME(0x0808F6B4, 0x0808F6EE, wheel->forward ? 0x0808F6F1u : 0x0808F761u, IW, IW, IW, IW);
   if (wheel->forward) {
     wheel->offsetX = SIN((((s8)me->d[1] * gUnknown_03005120 + wheel->start) & 0x7FF) >> 1) * wheel->arm;
     wheel->offsetY = COS((((s8)me->d[1] * gUnknown_03005120 + wheel->start) & 0x7FF) >> 1) * wheel->arm;
@@ -211,13 +213,40 @@ void Task_FerrisWheel(void) {
   s->x = worldX - gStageCamera.x + armX;
   s->y = worldY - gStageCamera.y + armY;
 
+#ifndef MATCHING
+  if (!wheel->forward) {
+    TIME(0x0808F760, 0x0808F826, LEVEL_TO_ZONE(gCurrentLevel) == ZONE_3 ? 0x0808F83Bu : 0x0808F829u,
+         EW, IW, IW, ROM, IW, IW, EW, IW, ROM, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW, IW, IW, IW);
+    if (LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) {
+      TIME(0x0808F828, 0x0808F82A, gCurrentLevel == ACT_CHAO_HUNT_C ? 0x0808F83Bu : 0x0808F82Du);
+    }
+  }
+#endif
   if ((LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) && (gCurrentLevel != ACT_CHAO_HUNT_C)) {
     s3->x = worldX - gStageCamera.x;
     s3->y = worldY - gStageCamera.y;
+#ifndef MATCHING
+    if (!wheel->forward) {
+      TIME(0x0808F82C, 0x0808F838, 0x0808F83Bu, IW, IW, IW, IW);
+    }
+#endif
   }
 
+#ifndef MATCHING
+  if (!wheel->forward) {
+    TIME(0x0808F83A, 0x0808F85A, 0x0808F8D3u, IW);
+  }
+#endif
   i = 0;
   do {
+#ifndef MATCHING
+    if (!wheel->forward && i == 0 && !GET_BIT(wheel->riders, 0) && !(PLAYER_AT(0).moveState & MOVESTATE_DEAD)) {
+      TIME(0x0808F8D2, 0x0808F8D4, 0x0808F8EDu);
+      TIME(0x0808F8EC, 0x0808F8F6, 0x0808F8FBu, IW);
+      TIME(0x0808F8FA, 0x0808F918, 0x0808F91Du);
+      TIME(0x0808F91C, 0x0808F920, 0x0800B2BDu);
+    }
+#endif
     if (GET_BIT(wheel->riders, i)) {
       // an eighth of how far it went, in 2048ths, is that in 256ths; every other frame takes one more
       if (gUnknown_03005120 & 0x1) {
@@ -229,6 +258,12 @@ void Task_FerrisWheel(void) {
 
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       Coll_Player_PlatformCrumbling(s, worldX + armX, worldY + armY, &PLAYER_AT(i));
+#ifndef MATCHING
+      if (!wheel->forward && i == 0 && !((PLAYER_AT(0).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(0).unk28 == (u32)s)) {
+        TIME(0x0808F924, 0x0808F926, 0x0808F941u);
+        TIME(0x0808F940, 0x0808F948, 0x0808F9D9u, IW);
+      }
+#endif
 
       if ((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(i).unk28 == (u32)s) {
         SET_BIT(wheel->riders, i);
@@ -246,6 +281,12 @@ void Task_FerrisWheel(void) {
         }
       } else {
         CLEAR_BIT(wheel->riders, i);
+#ifndef MATCHING
+        if (!wheel->forward && i == 0 && wheel->dip <= DIP_STEP) {
+          TIME(0x0808F9D8, 0x0808F9F0, 0x0808F9F9u, IW, IW, IW);
+          TIME(0x0808F9F8, 0x0808F9FA, 0x0808FA15u, IW);
+        }
+#endif
 
         if (wheel->dip > DIP_STEP) {
           wheel->dip -= DIP_STEP;
@@ -259,7 +300,20 @@ void Task_FerrisWheel(void) {
       }
     }
   } while (++i < (s8)gUnknown_03005088);
+  TIME(0x0808FA14, 0x0808FA20, 0x0808FA25u, IW);
 
+  TIME(0x0808FA24, 0x0808FA36, worldX > gStageCamera.x + 368 ? 0x0808FA5Bu : 0x0808FA39u, IW);
+#ifndef MATCHING
+  if (worldX <= gStageCamera.x + 368) {
+    TIME(0x0808FA38, 0x0808FA3E, worldX < gStageCamera.x - 128 ? 0x0808FA5Bu : 0x0808FA41u);
+    if (worldX >= gStageCamera.x - 128) {
+      TIME(0x0808FA40, 0x0808FA50, worldY > gStageCamera.y + 288 ? 0x0808FA5Bu : 0x0808FA53u, IW);
+      if (worldY <= gStageCamera.y + 288) {
+        TIME(0x0808FA52, 0x0808FA58, worldY >= gStageCamera.y - 128 ? 0x0808FAA1u : 0x0808FA5Bu);
+      }
+    }
+  }
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, wheel->base.meX);
     TaskDestroy(gCurTask);
@@ -270,16 +324,40 @@ void Task_FerrisWheel(void) {
     s32 alongX = 0;
     s32 alongY = 0;
 
+    TIME(0x0808FAA0, 0x0808FAB8, 0x080997E5u, IW, ROM);
+#ifndef MATCHING
+    if (gba_clock_swi(0x080997E4, 6, (u32)SIN(wheel->dip), (u32)DIP_SLOWNESS, 0, NULL) == 0)
+      TIME(0x080997E6, 0x080997E6, 0x0808FABDu);
+#endif
     s->y += Div(SIN(wheel->dip), DIP_SLOWNESS);
 
+    TIME(0x0808FABC, 0x0808FAC6, 0x08004159u, IW, IW);
     DisplaySprite(s);
 
+    TIME(0x0808FACA, 0x0808FADA, LEVEL_TO_ZONE(gCurrentLevel) == ZONE_3 ? 0x0808FB3Du : 0x0808FADDu, IW);
+#ifndef MATCHING
+    if (LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) {
+      TIME(0x0808FADC, 0x0808FADE, gCurrentLevel == ACT_CHAO_HUNT_C ? 0x0808FB3Du : 0x0808FAE1u);
+    }
+#endif
     if ((LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) && (gCurrentLevel != ACT_CHAO_HUNT_C)) {
+      TIME(0x0808FAE0, 0x0808FAE2, 0x08004159u);
       DisplaySprite(s3);
 
+      TIME(0x0808FAE6, 0x0808FAEC, 0x080997E5u, IW);
+#ifndef MATCHING
+      if (gba_clock_swi(0x080997E4, 6, (u32)wheel->offsetX, (u32)ARM_PARTS, 0, NULL) == 0)
+        TIME(0x080997E6, 0x080997E6, 0x0808FAF1u);
+#endif
       armX = Div(wheel->offsetX, ARM_PARTS);
+      TIME(0x0808FAF0, 0x0808FAF8, 0x080997E5u, IW);
+#ifndef MATCHING
+      if (gba_clock_swi(0x080997E4, 6, (u32)wheel->offsetY, (u32)ARM_PARTS, 0, NULL) == 0)
+        TIME(0x080997E6, 0x080997E6, 0x0808FAFDu);
+#endif
       armY = Div(wheel->offsetY, ARM_PARTS);
 
+      TIME(0x0808FAFC, 0x0808FB04, 0x0808FB07u);
       for (j = 0; j < ARM_SEGMENTS; j++) {
         alongX += armX;
         alongY += armY;
@@ -287,12 +365,15 @@ void Task_FerrisWheel(void) {
         s2->x = worldX - gStageCamera.x + (alongX >> 11);
         s2->y = worldY - gStageCamera.y + (alongY >> 11);
 
+        TIME(0x0808FB06, 0x0808FB2E, 0x08004159u, IW, IW, IW, IW);
         DisplaySprite(s2);
+        TIME(0x0808FB32, 0x0808FB3A, j == 0 ? 0x0808FB07u : 0x0808FB3Du);
       }
     }
   }
 
   wheel->lastX = wheel->offsetX;
+  TIME(0x0808FB3C, 0x0808FB52, BACK, IW, IW);
 }
 
 /** TaskDestructor_FerrisWheel, 0x0808FB64: the platform gone, its tiles given back. */

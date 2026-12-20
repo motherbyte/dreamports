@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "spring.h"
+#include "time.h"
 #include "extra_hooks.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -382,20 +383,47 @@ void Task_Spring_Horizontal(void) {
   do {
     bool32 res;
 
+#ifndef MATCHING
+    if (i == 0) {
+      TIME(0x08022038, 0x08022052, 0x08022057u, IW, IW, IW);
+      TIME(0x08022056, 0x0802205E, 0x080228A1u);
+    } else {
+      TIME(0x0802204E, 0x0802205E, 0x080228A1u);
+    }
+#endif
     res = sub_80228D0(s, me, spring, PLAYER(i));
 
     if (res) {
       gCurTask->main = CODE(Task_80220FC);
+      TIME(0x08022060, 0x0802206A, 0x0802206Du, IW, IW);
     }
+#ifndef MATCHING
+    else {
+      TIME(0x08022060, 0x08022062, 0x0802206Du);
+    }
+    TIME(0x0802206C, 0x08022078, i + 1 < (s8)gUnknown_03005088 ? 0x0802204Fu : 0x0802207Bu, IW);
+#endif
   } while (++i < (s8)gUnknown_03005088);
 
+  TIME(0x0802207A, 0x08022086, (u16)(s->x + 128) > 496 ? 0x0802209Fu : 0x08022089u, IW);
+#ifndef MATCHING
+  if ((u16)(s->x + 128) <= 496) {
+    TIME(0x08022088, 0x08022090, s->y + 128 < 0 ? 0x0802209Fu : 0x08022093u, IW);
+    if (s->y + 128 >= 0) TIME(0x08022092, 0x0802209C, s->y <= 288 ? 0x080220C1u : 0x0802209Fu, IW);
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x0802209E, 0x080220A8, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x080220AA, 0x080220AA, 0x080220C7u);
+    TIME(0x080220C6, 0x080220CA, BACK);
     return;
   }
 
+  TIME(0x080220C0, 0x080220C4, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x080220C6, 0x080220CA, BACK);
 }
 
 /** Task_80220FC, 0x080220CC: a frame of a spring that points left or right while it bounces, at rest again once it's
@@ -805,42 +833,63 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME(0x080228A0, 0x080228E6, 0x0800A851u, IW, IW, EW, IW, IW, IW, IW, IW);
   collRes = Coll_Player_Spring_Sideways(s, worldX, worldY, p);
+  TIME(0x080228E8, 0x080228F2, (collRes & BESIDE_LEFT) ? 0x080228F5u : 0x080229A3u);
   if (collRes & BESIDE_LEFT) {
     iaIndex = IA_SPRING_LEFT;
     if (gGameMode == GAME_MODE_COLLECT_RINGS) {
       iaIndex = IA_MP_SPRING_LEFT;
     }
+    TIME(0x080228F4, 0x080228FC, gGameMode == GAME_MODE_COLLECT_RINGS ? 0x080228FFu : 0x08022901u, IW);
+#ifndef MATCHING
+    if (gGameMode == GAME_MODE_COLLECT_RINGS) TIME(0x080228FE, 0x080228FE, 0x08022901u);
+#endif
+    TIME(0x08022900, 0x08022904, iaIndex == me->index ? 0x08022907u : 0x08022987u, EW);
 
     if (iaIndex == me->index) {
+#ifndef MATCHING
+      if (gGameMode == GAME_MODE_MULTI_PLAYER) TIME(0x08022906, 0x08022908, 0x0802290Fu);
+      else TIME(0x08022906, 0x0802290C, gGameMode == GAME_MODE_TEAM_PLAY ? 0x0802290Fu : 0x08022913u);
+#endif
       if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
         p->unk1C = 2;
+        TIME(0x0802290E, 0x08022910, 0x08022913u, IW);
       }
+      TIME(0x08022912, 0x0802291A, (s8)me->d[0] >= 4 ? 0x0802291Du : 0x08022935u, EW, EW);
 
       if ((s8)me->d[0] >= 4) {
         p->speedAirX = -(me->d[1] << 4);
         p->speedGroundX = -(me->d[1] << 4);
+        TIME(0x0802291C, 0x08022928, 0x08022951u, EW, IW, EW);
       } else {
         p->speedAirX = -(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
         p->speedGroundX = -(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
+        TIME(0x08022934, 0x0802294E, 0x08022951u, ROM, IW, EW, ROM);
       }
+      TIME(0x08022950, 0x08022958, 0x08046CB9u, IW);
 #ifndef MATCHING
       sa_boost_spring(p);
 #endif
 
       Player_TransitionCancelFlyingAndBoost(p);
 
+      TIME(0x0802295A, 0x08022962, (p->moveState & MOVESTATE_SPIN_ATTACK) ? 0x08022965u : 0x08022975u, IW);
       if (p->moveState & MOVESTATE_SPIN_ATTACK) {
         p->unk40 = CHARSTATE_SPIN;
+        TIME(0x08022964, 0x0802296C, 0x0802297Bu, IW);
       } else {
         p->unk40 = CHARSTATE_WALK;
+        TIME(0x08022974, 0x08022978, 0x0802297Bu, IW);
       }
 
       p->unk14 = 0;
       p->moveState |= MOVESTATE_FACING_LEFT;
+      TIME(0x0802297A, 0x08022984, 0x08022A33u, IW, IW);
 
       s->variant = VARIANT_SIDEWAYS + 1;
       s->prevVariant = 0xFF;
+      TIME(0x08022A32, 0x08022A46, 0x080977E5u, IW, IW, IW);
 #ifndef MATCHING
       // (declared where it's called, so the file's other twins are built as they were)
       void sa_trick_spring(struct StagePlayer *p, int d0);
@@ -848,20 +897,28 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 #endif
       m4aSongNumStart(SE_SPRING);
 
+      TIME(0x08022A48, 0x08022A4A, 0x08022A77u);
+      TIME(0x08022A76, 0x08022A80, BACK);
       return TRUE;
     } else {
+      TIME(0x08022986, 0x0802298A, 0x08042815u);
       PlayerLand(p);
 
+      TIME(0x0802298C, 0x08022992, (collRes & PUSHED) ? 0x08022995u : 0x08022A75u);
       if (!(collRes & PUSHED)) {
+        TIME(0x08022A74, 0x08022A80, BACK);
         return FALSE;
       }
 
       p->moveState |= MOVESTATE_PUSHING;
       p->speedAirX = 0;
       p->speedGroundX = 0;
+      TIME(0x08022994, 0x080229A0, 0x08022A65u, IW, IW, IW, IW);
     }
   } else {
+    TIME(0x080229A2, 0x080229AA, (collRes & BESIDE_RIGHT) ? 0x080229ADu : 0x08022A75u);
     if (!(collRes & BESIDE_RIGHT)) {
+      TIME(0x08022A74, 0x08022A80, BACK);
       return FALSE;
     }
 
@@ -869,29 +926,46 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
     if (gGameMode == GAME_MODE_COLLECT_RINGS) {
       iaIndex = IA_MP_SPRING_RIGHT;
     }
+    TIME(0x080229AC, 0x080229B4, gGameMode == GAME_MODE_COLLECT_RINGS ? 0x080229B7u : 0x080229B9u, IW);
+#ifndef MATCHING
+    if (gGameMode == GAME_MODE_COLLECT_RINGS) TIME(0x080229B6, 0x080229B6, 0x080229B9u);
+#endif
+    TIME(0x080229B8, 0x080229BC, iaIndex == me->index ? 0x080229BFu : 0x08022A4Du, EW);
 
     if (iaIndex == me->index) {
+#ifndef MATCHING
+      if (gGameMode == GAME_MODE_MULTI_PLAYER) TIME(0x080229BE, 0x080229C0, 0x080229C7u);
+      else TIME(0x080229BE, 0x080229C4, gGameMode == GAME_MODE_TEAM_PLAY ? 0x080229C7u : 0x080229CBu);
+#endif
       if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
         p->unk1C = 2;
+        TIME(0x080229C6, 0x080229C8, 0x080229CBu, IW);
       }
+      TIME(0x080229CA, 0x080229D2, (s8)me->d[0] >= 4 ? 0x080229D5u : 0x080229E5u, EW, EW);
 
       if ((s8)me->d[0] >= 4) {
         p->speedAirX = +(me->d[1] << 4);
         p->speedGroundX = +(me->d[1] << 4);
+        TIME(0x080229D4, 0x080229DE, 0x080229FFu, EW, IW, EW);
       } else {
         p->speedAirX = +(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
         p->speedGroundX = +(gUnknown_080B84FC[(s8)me->d[0] & 0x3]);
+        TIME(0x080229E4, 0x080229FC, 0x080229FFu, ROM, IW, EW, ROM);
       }
+      TIME(0x080229FE, 0x08022A04, 0x08046CB9u, IW);
 #ifndef MATCHING
       sa_boost_spring(p);
 #endif
 
       Player_TransitionCancelFlyingAndBoost(p);
 
+      TIME(0x08022A06, 0x08022A0E, (p->moveState & MOVESTATE_SPIN_ATTACK) ? 0x08022A11u : 0x08022A21u, IW);
       if (p->moveState & MOVESTATE_SPIN_ATTACK) {
         p->unk40 = CHARSTATE_SPIN;
+        TIME(0x08022A10, 0x08022A18, 0x08022A27u, IW);
       } else {
         p->unk40 = CHARSTATE_WALK;
+        TIME(0x08022A20, 0x08022A24, 0x08022A27u, IW);
       }
 
       p->unk14 = 0;
@@ -899,6 +973,7 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 
       s->variant = VARIANT_SIDEWAYS + 1;
       s->prevVariant = 0xFF;
+      TIME(0x08022A26, 0x08022A46, 0x080977E5u, IW, IW, IW, IW, IW);
 #ifndef MATCHING
       // (declared where it's called, so the file's other twins are built as they were)
       void sa_trick_spring(struct StagePlayer *p, int d0);
@@ -906,24 +981,32 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 #endif
       m4aSongNumStart(SE_SPRING);
 
+      TIME(0x08022A48, 0x08022A4A, 0x08022A77u);
+      TIME(0x08022A76, 0x08022A80, BACK);
       return TRUE;
     } else {
+      TIME(0x08022A4C, 0x08022A50, 0x08042815u);
       PlayerLand(p);
 
+      TIME(0x08022A52, 0x08022A58, (collRes & PUSHED) ? 0x08022A5Bu : 0x08022A75u);
       if (!(collRes & PUSHED)) {
+        TIME(0x08022A74, 0x08022A80, BACK);
         return FALSE;
       }
 
       p->moveState |= MOVESTATE_PUSHING;
       p->speedAirX = 0;
       p->speedGroundX = 0;
+      TIME(0x08022A5A, 0x08022A62, 0x08022A65u, IW, IW, IW, IW);
     }
   }
 
+  TIME(0x08022A64, 0x08022A6A, 0x08045139u);
   PlayerSetHeight(p, 14);
   p->unkE = 6;
   p->unkF = 14;
 
+  TIME(0x08022A6C, 0x08022A80, BACK, IW, IW);
   return FALSE;
 }
 

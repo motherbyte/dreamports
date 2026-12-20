@@ -12,7 +12,7 @@ s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s3
 s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);
 struct Task *CreateBrakingDustEffect(s32 x, s32 y);
 struct Task *sub_8017540(s32 qX, s32 qY);
-void MoonBoss_InitPart(void *part, void *param0);
+void InitBossSpriteBase(void *part, void *param0);
 void CreateTrueEnding(void);
 void CreateMoonZoneRing(s32 qX, s32 qY);
 
@@ -84,10 +84,10 @@ struct SuperEggRoboDust {
 };
 
 /** MoonBoss_CreatePartTask, 0x0804CEA8: spawns a Moon Zone boss part task at one priority below the current task and
- *  initializes it through MoonBoss_InitPart. */
+ *  initializes it through InitBossSpriteBase. */
 struct Task *MoonBoss_CreatePartTask(void *param0, TaskMain main, TaskDestructor dtor) {
   struct Task *t = TaskCreate(main, sizeof(struct MoonBossPart), gCurTask->priority + 1, 0, dtor);
-  MoonBoss_InitPart(TASK_DATA(t), param0);
+  InitBossSpriteBase(TASK_DATA(t), param0);
   return t;
 }
 

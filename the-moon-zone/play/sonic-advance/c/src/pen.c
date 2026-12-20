@@ -7,6 +7,7 @@
 #include "task.h"
 #include "pen.h"
 #include "extra_hooks.h"
+#include "time.h"
 
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
@@ -94,7 +95,11 @@ void Task_PenMk1Snowball(void) {
   s32 d;
   u8 rotation;
 
-  if (snowball->air) snowball->velY += SNOWBALL_GRAVITY;
+  TIME(0x08073C8C, 0x08073CAE, snowball->air ? 0x08073CB1u : 0x08073CB7u, IW, IW, IW);
+  if (snowball->air) {
+    snowball->velY += SNOWBALL_GRAVITY;
+    TIME(0x08073CB0, 0x08073CB4, 0x08073CB7u, IW, IW);
+  }
 
   snowball->qX += snowball->velX;
   snowball->qY += snowball->velY;
@@ -106,30 +111,60 @@ void Task_PenMk1Snowball(void) {
   {
     const s16 *sine = gSineTable;
     s32 mask = 0x3FF;
-    s16 slope = Div(sine[(snowball->angle << 2) & mask], 1000);
+    s16 slope;
+    TIME(0x08073CB6, 0x08073CFC, 0x080997E5u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, ROM);
+#ifndef MATCHING
+    if (gba_clock_swi(0x080997E4, 6, (u32)sine[(snowball->angle << 2) & mask], 1000, 0, NULL) == 0)
+      TIME(0x080997E6, 0x080997E6, 0x08073CFFu);
+#endif
+    slope = Div(sine[(snowball->angle << 2) & mask], 1000);
+    TIME(0x08073CFE, 0x08073D04, slope < 0 ? 0x08073D07u : 0x08073D35u);
 
     if (slope < 0 && snowball->velX + slope > 0xFFFE) {
       snowball->velX = -1;
     } else {
+#ifndef MATCHING
+      if (slope >= 0) {
+        TIME(0x08073D34, 0x08073D48, 0x080997E5u, IW, ROM);
+        if (gba_clock_swi(0x080997E4, 6, (u32)sine[(snowball->angle << 2) & mask], 1000, 0, NULL) == 0)
+          TIME(0x080997E6, 0x080997E6, 0x08073D4Bu);
+      }
+#endif
       snowball->velX += Div(sine[(snowball->angle << 2) & mask], 1000);
     }
   }
+  TIME(0x08073D4A, 0x08073D6C, 0x080997E5u, IW, IW, IW, ROM);
+#ifndef MATCHING
+  if (gba_clock_swi(0x080997E4, 6, (u32)gSineTable[((snowball->angle << 2) & 0x3FF) + 256], 1000, 0, NULL) == 0)
+    TIME(0x080997E6, 0x080997E6, 0x08073D6Fu);
+#endif
   snowball->qY += Div(gSineTable[((snowball->angle << 2) & 0x3FF) + 256], 1000);
 
-  if (snowball->life) snowball->life--;
+  TIME(0x08073D6E, 0x08073D80, snowball->life ? 0x08073D83u : 0x08073D87u, IW, IW, IW);
+  if (snowball->life) {
+    snowball->life--;
+    TIME(0x08073D82, 0x08073D84, 0x08073D87u, IW);
+  }
 
+  TIME(0x08073D86, 0x08073D9C, 0x0800B799u);
   if (Coll_Player_Projectile(s, worldX, worldY) || snowball->life == 0) {
     goto burst;
   }
+  TIME(0x08073D9E, 0x08073DA6, 0x08073DB9u, IW);
 
   s->x -= gStageCamera.x;
   s->y -= gStageCamera.y;
 
+  TIME(0x08073DB8, 0x08073DDC, 0x08040165u, IW, IW, IW, IW, IW, IW);
   d = EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
 
+  TIME(0x08073DDE, 0x08073DE2, d > 0 ? 0x08073DE5u : 0x08073E01u);
   if (d > 0) {
+    TIME(0x08073DE4, 0x08073DEE, snowball->air ? 0x08073DF5u : 0x08073DF1u, IW);
     if (!snowball->air) snowball->velY = 0;
     snowball->air = 1;
+    TIME(0x08073DF4, 0x08073DF6, 0x08073E27u);
+    TIME(0x08073E26, 0x08073E2C, 0x08073E7Du, IW, IW);
   } else {
     if (snowball->air) {
       snowball->angle = 0;
@@ -161,13 +196,28 @@ void Task_PenMk1Snowball(void) {
     if ((u8)(rotation + 0x3F) <= 0x1C || (u8)(rotation + 0x5D) <= 0x1C) {
       goto burst2;
     }
-  } else if ((u16)(s->x + 60) > 360 || s->y + 60 < 0 || s->y > 300) {
-    TaskDestroy(gCurTask);
-    return;
+  } else {
+#ifndef MATCHING
+    TIME(0x08073E7C, 0x08073E80, 0x08073EA1u);
+    TIME(0x08073EA0, 0x08073EAC, (u16)(s->x + 60) > 360 ? 0x08073EC5u : 0x08073EAFu, IW);
+    if ((u16)(s->x + 60) <= 360) {
+      TIME(0x08073EAE, 0x08073EB6, s->y + 60 < 0 ? 0x08073EC5u : 0x08073EB9u, IW);
+      if (s->y + 60 >= 0) {
+        TIME(0x08073EB8, 0x08073EC2, s->y <= 300 ? 0x08073ED5u : 0x08073EC5u, IW);
+      }
+    }
+#endif
+    if ((u16)(s->x + 60) > 360 || s->y + 60 < 0 || s->y > 300) {
+      TaskDestroy(gCurTask);
+      return;
+    }
   }
 
+  TIME(0x08073ED4, 0x08073ED8, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x08073EDA, 0x08073EDE, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08073EE0, 0x08073EEE, BACK);
   return;
 
 burst:
