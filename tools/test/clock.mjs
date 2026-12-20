@@ -10,7 +10,8 @@
 // BIOS's code to the program's handler and back timed by the clock alone.
 //
 // The clock keeps a frame's instructions as it times them, as tools/gba/original.c keeps those the emulator runs, for
-// `prove --time`, and with the clock told every one the two lists have to be the same.
+// `prove --time`, and with the clock told every one the two lists have to be the same. The original's are kept at their
+// time from power-on, a frame past 2^32 cycles too.
 //
 // And in one run of many instructions, as a game's C times a stretch at once, where the frame's end and then the
 // V-blank's interrupt both fall (clock/frame-before-interrupt.c), the frame is over before the handler starts, as on the
@@ -95,6 +96,15 @@ const listOf = file => { const bytes = existsSync(file) ? readFileSync(file) : B
 const timed = compareTimes(listOf(timedOriginal), listOf(timedClock));
 check(timed.original > 1000 && timed.both === timed.original && timed.told === timed.original && !timed.untimed.length && !timed.elsewhere && !timed.earlier,
   `frame ${TIMED}'s instructions, kept by the clock and by the program that runs the original, are the same, each at the same time: ${timed.original} by the original, ${timed.told} by the clock, ${timed.both} the same${timed.earlier ? `, the first at another time 0x${timed.earlier.at.toString(16)}` : ''}${timed.elsewhere ? `, the first elsewhere 0x${timed.elsewhere.told.toString(16)}` : ''}`);
+
+// and a frame past 2^32 cycles, as a long recording reaches: the program that runs the original keeps its time from
+// power-on, though the emulator's own count is 32 bits, so each instruction starts after the frame before ended and
+// before the next does, in order
+const LONG = 15400, FRAME = 280896, longOriginal = join(WORK, 'time-long.bin');
+await runOriginal({ copy: cartridge, frames: LONG, buttons: new Array(LONG).fill(0), env: { DP_TIME: `${LONG - 1} ${longOriginal}` } });
+const long = listOf(longOriginal), longFrom = FIRST_FRAME_END + (LONG - 2) * FRAME, longTo = FIRST_FRAME_END + LONG * FRAME;
+check(long.length > 1000 && long[0].when > 2 ** 32 && long.every((each, i) => each.when >= longFrom && each.when < longTo && (!i || each.when >= long[i - 1].when)),
+  `frame ${LONG - 1}'s instructions, past 2^32 cycles, each start at their time from power-on: ${long.length} of them, from ${long[0]?.when} to ${long.at(-1)?.when}, where the frame runs from ${longFrom} to about ${longTo - FRAME}`);
 
 // a frame the clock isn't told of, as a game leaves between the stretches it times: it goes on from the emulator's
 // time after it, and has to keep the emulator's time from there, the timer and the sound's DMA brought up to it
