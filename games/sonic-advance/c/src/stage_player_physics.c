@@ -49,14 +49,33 @@ void PlayerRollSlopeForce(struct StagePlayer *p) {
     s32 force = (gSineTable[rot * 4] >> 6) * 60;
     s32 change = force >> 8;
 
+#ifndef MATCHING
+    if (speed > 0) {
+      TIME(0x08046FE4, 0x08047014, 0x08047017u, IW, IW, ROM);
+      if (change > 0) TIME(0x08047016, 0x08047018, 0x08047027u);
+      else TIME(0x08047016, 0x0804701A, 0x08047025u);
+    } else {
+      TIME(0x08046FE4, 0x08047014, 0x08047021u, IW, IW, ROM);
+      TIME(0x08047020, 0x08047022, change < 0 ? 0x08047027u : 0x08047025u);
+    }
+#endif
     if ((speed > 0 && change > 0) || (speed <= 0 && change < 0)) {
       // rolling down the slope: all of it
+      TIME(0x08047026, 0x0804702E, BACK, IW);
     } else {
       change = force >> 10;
+      TIME(0x08047024, 0x0804702E, BACK, IW);
     }
     speed += change;
     p->speedGroundX = speed;
   }
+#ifndef MATCHING
+  else {
+    if (((rot + 96) & 0xFF) > 191) TIME(0x08046FE4, 0x08046FF8, 0x0804702Bu, IW, IW);
+    else TIME(0x08046FE4, 0x08046FFC, 0x0804702Bu, IW, IW);
+    TIME(0x0804702A, 0x0804702E, BACK);
+  }
+#endif
 }
 
 /** PlayerSetSpeedFromGround, 0x08047078: the player's speed along the ground split into its speeds across and down,
@@ -67,6 +86,9 @@ void PlayerSetSpeedFromGround(struct StagePlayer *p) {
 
   p->speedAirX = ((gSineTable[rot * 4 + 256] >> 6) * speed) >> 8;
   p->speedAirY = ((gSineTable[rot * 4] >> 6) * speed) >> 8;
+  // (for the console's time: each multiply by the sine as it is, a 64th of the table's)
+  TIME(0x08047078, 0x080470AC, BACK, IW, IW, ROM, (u32)(gSineTable[rot * 4 + 256] >> 6), IW, ROM,
+       (u32)(gSineTable[rot * 4] >> 6), IW);
 }
 
 /** PlayerUpdatePosition, 0x080470B4: integrates air velocity into player coordinates, inverting Y on gravity flip. */
@@ -637,37 +659,55 @@ void PlayerGroundCollisionWall(struct StagePlayer *p) {
  *  rolls on at 0x300 the way it faces, with the roll's sound. Then its speed is split into its axes and walls stop it. */
 void PlayerRollDecel(struct StagePlayer *p) {
   s32 speed;
+#ifndef MATCHING
+  u32 at = 0x08043E20;
+#endif
 
+  TIME(0x08043DA8, 0x08043DB2, (s16)p->unk1A != 0 ? 0x08043DFFu : 0x08043DB5u, IW);
   if ((s16)p->unk1A == 0) {
     switch (p->unk38 & 0x30) {
       case 0x20: {
         s32 left = p->speedGroundX;
 
+        TIME(0x08043DB4, 0x08043DC8, left > 0 ? 0x08043DD5u : 0x08043DCBu, IW, IW);
         if (left <= 0) {
           p->moveState |= 1;
+          TIME(0x08043DCA, 0x08043DD2, 0x08043DFFu, IW, IW);
         } else {
           left -= 24;
+          TIME(0x08043DD4, left >= 0 ? 0x08043DD8 : 0x08043DDE, 0x08043DFDu);
           if (left < 0) {
             left = -96;
           }
           p->speedGroundX = left;
+          TIME(0x08043DFC, 0x08043DFC, 0x08043DFFu, IW);
         }
         break;
       }
       case 0x10: {
         s32 right = p->speedGroundX;
 
+        TIME(0x08043DB4, 0x08043DBC, 0x08043DE1u, IW);
+        TIME(0x08043DE0, 0x08043DE6, right < 0 ? 0x08043DF5u : 0x08043DE9u, IW);
         if (right >= 0) {
           p->moveState &= ~1;
+          TIME(0x08043DE8, 0x08043DF2, 0x08043DFFu, IW, IW);
         } else {
           right += 24;
+          TIME(0x08043DF4, right <= 0 ? 0x08043DF8 : 0x08043DFA, 0x08043DFDu);
           if (right > 0) {
             right = 96;
           }
           p->speedGroundX = right;
+          TIME(0x08043DFC, 0x08043DFC, 0x08043DFFu, IW);
         }
         break;
       }
+#ifndef MATCHING
+      default:
+        TIME(0x08043DB4, 0x08043DC0, 0x08043DFFu, IW);
+        break;
+#endif
     }
   }
 
@@ -675,44 +715,76 @@ void PlayerRollDecel(struct StagePlayer *p) {
     s32 decel = p->unk30 >> 1;
 
     speed = p->speedGroundX;
+    TIME(0x08043DFE, 0x08043E08, speed >= 0 ? 0x08043E13u : 0x08043E0Bu, IW, IW);
     if (speed < 0) {
       speed += decel;
+#ifndef MATCHING
+      if (speed <= 0) TIME(0x08043E0A, 0x08043E0E, 0x08043E1Fu);
+      else TIME(0x08043E0A, 0x08043E10, 0x08043E1Du);
+      at = speed > 0 ? 0x08043E1C : 0x08043E1E;
+#endif
       if (speed > 0) {
         speed = 0;
       }
       p->speedGroundX = speed;
     } else if (speed > 0) {
       speed -= decel;
+#ifndef MATCHING
+      TIME(0x08043E12, 0x08043E1A, speed >= 0 ? 0x08043E1Fu : 0x08043E1Du);
+      at = speed < 0 ? 0x08043E1C : 0x08043E1E;
+#endif
       if (speed < 0) {
         speed = 0;
       }
       p->speedGroundX = speed;
     }
+#ifndef MATCHING
+    else {
+      TIME(0x08043E12, 0x08043E14, 0x08043E21u);
+    }
+    // (for the console's time: the speed kept, unless it was 0 already, and whether it's 0)
+    if (at == 0x08043E20) TIME(0x08043E20, 0x08043E22, speed != 0 ? 0x08043E7Bu : 0x08043E25u);
+    else TIME(at, 0x08043E22, speed != 0 ? 0x08043E7Bu : 0x08043E25u, IW);
+#endif
   }
 
   if (speed == 0) {
     if (!(p->moveState & 0x200)) {
+      TIME(0x08043E24, 0x08043E2E, 0x08043E31u, IW);
       p->moveState &= ~4;
       if (p->unk38 & 0x80) {
         p->unk40 = 2;
+        TIME(0x08043E30, 0x08043E48, 0x08043E51u, IW, IW);
+        TIME(0x08043E50, 0x08043E58, 0x08045139u, IW);
       } else {
         p->unk40 = 4;
+        TIME(0x08043E30, 0x08043E40, 0x08043E4Bu, IW, IW);
+        TIME(0x08043E4A, 0x08043E58, 0x08045139u, IW);
       }
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+      TIME(0x08043E5A, 0x08043E62, 0x08043E7Bu, IW, IW);
     } else {
+      TIME(0x08043E24, 0x08043E2E, 0x08043E65u, IW);
       speed = 0x300;
       if (p->moveState & 1) {
         speed = -speed;
+        TIME(0x08043E64, 0x08043E78, 0x080977E5u, IW);
+      } else {
+        TIME(0x08043E64, 0x08043E6E, 0x08043E73u);
+        TIME(0x08043E72, 0x08043E78, 0x080977E5u, IW);
       }
       p->speedGroundX = speed;
       m4aSongNumStart(109);
     }
   }
 
+  TIME(0x08043E7A, 0x08043E7E, 0x08047079u);
   PlayerSetSpeedFromGround(p);
+  TIME(0x08043E80, 0x08043E84, 0x08043C65u);
   PlayerWallCollision(p);
+  TIME(0x08043E86, 0x08043E8A, BACK);
 }
 
 /** PlayerCastWallSensor, 0x08043B74: how far a wall is from the player in the direction given, rounded to its quarter
@@ -1237,7 +1309,7 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
   playerX = (p->x >> 8) - (3 + p->unkE);
   playerY = p->y >> 8;
   mask = mask2;
-  TIME(0x08042A34, 0x08042A60, p->speedAirY < 0x300 ? 0x08042A63u : 0x08042A67u, IW, IW, IW, IW, IW, IW);
+  TIME(0x08042A34, 0x08042A60, p->speedAirY < 0x300 ? 0x08042A63u : 0x08042A67u, IW, IW, IW, IW, IW);
   if (p->speedAirY < 0x300) {
     mask = 0x80;
     mask |= mask2;
@@ -1255,7 +1327,7 @@ void PlayerAirCollideUp(struct StagePlayer *p) {
   playerX2 = (p->x >> 8) + (3 + p->unkE);
   playerY2 = p->y >> 8;
   mask = mask2;
-  TIME(0x08042A8A, 0x08042AA2, p->speedAirY < 0x300 ? 0x08042AA5u : 0x08042AA9u, IW, IW, IW, IW, IW);
+  TIME(0x08042A8A, 0x08042AA2, p->speedAirY < 0x300 ? 0x08042AA5u : 0x08042AA9u, IW, IW, IW, IW);
   if (p->speedAirY < 0x300) {
     mask |= 0x80;
     TIME(0x08042AA4, 0x08042AA6, 0x08042AA9u);
