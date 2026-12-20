@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1806-functions-08005cfc-c",
+  "commit": "87badc77188fff40b154d54991e50b7c6dd40c62",
+  "made": "2026-12-20T18:48:08.065Z",
+  "about": "Four more of the original's line-window functions are written in C and proven: a window along two straight lines kept inside a limit, a round window, a window the same on every line, and a rotating background that widens line by line."
+}
