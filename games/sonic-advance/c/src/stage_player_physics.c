@@ -1575,8 +1575,8 @@ void PlayerAirCollision(struct StagePlayer *p) {
   TIME(0x08042E08, 0x08042E2A, (airX || airY) ? 0x08042E31u : 0x08042E2Du, IW, IW, IW);
   if (airX || airY) {
     TIME(0x08042E30, 0x08042E38, 0x080997D9u);
-    // the BIOS's ArcTan2, from its stub's swi, whose time the console's clock doesn't know yet (it answers -1 and
-    // times nothing), and the stub's way back
+    // the BIOS's ArcTan2, from its stub's swi, which the console's clock times as the emulator stalls for it, and the
+    // stub's way back
 #ifndef MATCHING
     gba_clock_swi(0x080997D8, 0x0A, (u32)(s32)airX, (u32)(s32)airY, 0, NULL);
 #endif
