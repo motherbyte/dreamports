@@ -5705,3 +5705,169 @@ test('optional copy streaming reads slot size and bounded slices in direct C and
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('a game that stops opens the stopped view in the game, sends its report in one press, and rewinds to the frame picked', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-stopped-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    // the kept moments by themselves, with the strictest warnings and then the sanitizers
+    const unitSrcs = [join(LAUNCHER_DIR, 'test_rewind.c'), join(LAUNCHER_DIR, 'rewind.c')];
+    const unitBin = join(work, process.platform === 'win32' ? 'test_rewind.exe' : 'test_rewind');
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-I', LAUNCHER_DIR, '-o', unitBin, ...unitSrcs]);
+    const unitRun = spawnSync(unitBin, [], { encoding: 'utf8' });
+    assert.equal(unitRun.status, 0, `${unitBin} failed:\n${unitRun.stdout}\n${unitRun.stderr}`);
+    assert.ok(unitRun.stdout.includes('test_rewind ok'), unitRun.stdout);
+    if (process.platform !== 'win32' && spawnSync('clang', ['--version'], { encoding: 'utf8' }).status === 0) {
+      const sanBin = join(work, 'test_rewind_san');
+      const sanBuild = spawnSync('clang', [
+        '-std=c11', '-O1', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-Wall', '-Wextra', '-Werror',
+        '-I', LAUNCHER_DIR, '-o', sanBin, ...unitSrcs,
+      ], { encoding: 'utf8' });
+      assert.equal(sanBuild.status, 0, `clang ASan+UBSan build failed:\n${sanBuild.stderr}`);
+      const sanRun = spawnSync(sanBin, [], { encoding: 'utf8' });
+      assert.equal(sanRun.status, 0, `clang ASan+UBSan run failed:\n${sanRun.stdout}\n${sanRun.stderr}`);
+    }
+
+    if (!sdl3Flags()) return;
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const kit = cKit('made-up');
+    // counts its frames into its picture, takes more memory at frame 320, after the first moments are kept, and
+    // stops at frame 600, as a game does at a read outside its memory
+    const modSrc = join(work, 'stops.c');
+    writeFileSync(modSrc, [
+      '#include "console.h"',
+      'static uint32_t frames;',
+      'static uint32_t *far;',
+      'void game_start(void) { frames = 0; }',
+      'void game_step(uint32_t buttons) {',
+      '  (void)buttons;',
+      '  frames++;',
+      '  if (frames == 320u) { far = kit_alloc(4u << 20); far[1000] = 7u; }',
+      '  if (frames > 320u && far[1000] != 7u) frames = 0x777777u;',
+      '  if (frames == 600u) __builtin_trap();',
+      '}',
+      'void game_draw(void) { uint32_t *px = kit_screen(SCREEN_W, SCREEN_H); for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF000000u | frames; }',
+      'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) { left[i] = 0.0f; right[i] = 0.0f; } }',
+    ].join('\n'));
+    const meta = {
+      gameId: 'stops-test',
+      title: 'Stops Test',
+      consoleId: 'made-up',
+      consoleName: 'Made-up console',
+      screenWidth: 64,
+      screenHeight: 48,
+      frameTicks: 1,
+      frameClock: 50,
+      soundRate: 44100,
+      hasTouch: false,
+      usesDisc: false,
+      buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [{ id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] }],
+      extras: [],
+      hasExtraSet: false,
+    };
+    const copyPath = join(work, 'main.mu');
+    writeFileSync(copyPath, Buffer.from([1, 2, 3, 4]));
+    const wasm = await buildWasm([modSrc, ...kit.sources], join(work, 'stops.wasm'), { ...kit, folders: kit.folders });
+    const modPath = join(work, `stops${ext}`);
+    await buildModule(kit.launcherHost.module, modPath, { folders: kit.folders, module: wasm, meta });
+    const env = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
+    const frameBytes = 8 + 64 * 48 * 4;
+    const counts = raw => Array.from({ length: raw.length / frameBytes }, (_, i) => raw.readUInt32LE(i * frameBytes + 8) & 0xFFFFFF);
+
+    // with nobody there, a game that stops ends the run with its error, as before
+    const plain = spawnSync(launcher, [modPath, copyPath, '--allow-unsigned', '--headless', '--profile', join(work, 'plain')], { encoding: 'utf8', env, timeout: 60000 });
+    assert.notEqual(plain.status, 0);
+    assert.match(plain.stderr, /The game stopped/);
+
+    // Rewind (A), which goes back 10 seconds, 500 frames, from the 599 played to frame 99; the game stops at 600
+    // again; then Send report (D, A), which a site that can't be reached leaves on this computer; then Quit (D, A)
+    const prof = join(work, 'prof');
+    const gameDump = join(work, 'game.bin'), stoppedDump = join(work, 'stopped.bin');
+    const run = spawnSync(launcher, [
+      modPath, copyPath, '--allow-unsigned', '--headless', '--profile', prof, '--server-url', 'http://127.0.0.1:1',
+      '--dump', gameDump, '--dump-stopped', stoppedDump, '--ui-keys', 'ADADA',
+    ], { encoding: 'utf8', env, timeout: 120000 });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stderr.match(/The game stopped/g)?.length, 2, run.stderr);
+    const seen = counts(readFileSync(gameDump));
+    const expected = [...Array.from({ length: 599 }, (_, i) => i + 1), ...Array.from({ length: 500 }, (_, i) => i + 100)];
+    assert.deepEqual(seen, expected, 'every frame shown counts on from the frame gone back to');
+    assert.match(run.stdout, /^frames=1099 /m);
+    // the sheet was drawn each time it was up: once before Rewind, four times before Quit
+    const sheetFrame = statSync(stoppedDump).size / 5;
+    assert.ok(Number.isInteger(sheetFrame) && sheetFrame > frameBytes, `stopped view pictures: ${statSync(stoppedDump).size} bytes`);
+    // the report is the visit as it was last played: the 599 frames and the one that stopped it
+    const reports = readdirSync(join(prof, 'reports')).filter(name => name.endsWith('.json'));
+    assert.equal(reports.length, 1);
+    const report = JSON.parse(readFileSync(join(prof, 'reports', reports[0]), 'utf8'));
+    assert.match(JSON.stringify(report), /stopped/);
+
+    // a game that can't give its state back, built straight from C, still says it stopped, with no Rewind: A sends
+    // the report, which is too short to send, and D, A quits
+    const errSrc = join(work, 'err.c');
+    writeFileSync(errSrc, `
+      #include "module.h"
+      #include <string.h>
+      static uint32_t fb[64 * 48];
+      static const char *err_msg;
+      static int steps;
+      static const char *const BUTTONS[] = { "A" };
+      static const dp_module_info INFO = { "err-test", "Err Test", "made-up", "Made-up", "direct", 64, 48, 1, 50, 44100.0, 0, 0, BUTTONS, 1u, NULL, 0u, NULL, 0u, NULL, 0u };
+      static const dp_module_info *m_info(void) { return &INFO; }
+      static int m_save_path(const char *p) { (void)p; return 1; }
+      static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
+      static uint32_t m_zero(void) { return 0u; }
+      static void m_sp(const char *w) { (void)w; }
+      static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+      static int m_attached(const char *id) { (void)id; return 0; }
+      static int m_eavail(const char *id) { (void)id; return 0; }
+      static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+      static void m_srate(int r, int raw) { (void)r; (void)raw; }
+      static int m_start(void) { steps = 0; err_msg = NULL; return 1; }
+      static int m_step(const dp_input *in) {
+        (void)in;
+        if (++steps >= 20) { err_msg = "The game called CreatePauseMenu, which has no code in it yet"; return 0; }
+        return 1;
+      }
+      static int m_draw(dp_frame *out) {
+        for (int i = 0; i < 64 * 48; i++) fb[i] = 0xFF00FF00u;
+        out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
+        return 1;
+      }
+      static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+      static int m_stop(void) { return err_msg != NULL; }
+      static const char *m_err(void) { return err_msg; }
+      static void m_clr(void) { err_msg = NULL; }
+      static void m_shut(void) {}
+      static const dp_module_api API = {
+        DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+        m_info, m_save_path, m_save_notify, m_unlock_notify, m_zero, m_zero, m_sp, m_attach, m_attached,
+        m_eavail, m_eavail, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+      };
+      DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+        if (mv) *mv = DP_MODULE_ABI_VERSION;
+        if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+        if (oa) *oa = &API;
+        return 1;
+      }
+    `);
+    const errMod = join(work, `err${ext}`);
+    const sharedFlags = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC'] : ['-shared', '-fPIC'];
+    runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', errSrc, '-o', errMod]);
+    const errDump = join(work, 'err-stopped.bin');
+    const errRun = spawnSync(launcher, [
+      errMod, '--allow-unsigned', '--headless', '--profile', join(work, 'err-prof'), '--server-url', 'http://127.0.0.1:1',
+      '--dump-stopped', errDump, '--ui-keys', 'ADA',
+    ], { encoding: 'utf8', env, timeout: 60000 });
+    assert.equal(errRun.status, 0, errRun.stderr);
+    assert.match(errRun.stderr, /CreatePauseMenu, which has no code in it yet/);
+    assert.match(errRun.stdout, /^frames=19 /m);
+    assert.equal(statSync(errDump).size, sheetFrame * 3);
+    assert.ok(!existsSync(join(work, 'err-prof', 'reports')) || readdirSync(join(work, 'err-prof', 'reports')).length === 0, 'a visit too short to report sends and keeps nothing');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

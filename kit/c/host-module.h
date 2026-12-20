@@ -23,6 +23,21 @@ const uint8_t *kit_module_memory(uint32_t at, uint32_t size);
  *  anything else WebAssembly stops a game for. kit_host_problem() says what, and nothing of the game runs after it. */
 int kit_module_stopped(void);
 
+/**
+ * The game's whole state between two frames, for a program that goes back to an earlier moment of a visit, as the
+ * launcher does for a game that stopped (launcher/rewind.h): up to `most` parts of memory, the module's own values and
+ * then its memory, and how many there are, or 0 before the game has started. A program copies them after a frame, and
+ * to go back asks for them again, as the memory may have moved, writes each copy over its part, with zeros after a
+ * copy shorter than its part is now, and calls kit_module_state_back(), with nothing of the game called in between.
+ * The game is then running as it was at that frame, and one that had stopped has not.
+ */
+typedef struct kit_module_part {
+  uint8_t *bytes;
+  uint64_t size;
+} kit_module_part;
+int kit_module_state(kit_module_part *parts, int most);
+void kit_module_state_back(void);
+
 /** What a stand-in for a function of the original with no C yet calls (module-names.h): the game stops there, and
  *  says that function's name, as the page says it. */
 void kit_module_missing(const char *name);

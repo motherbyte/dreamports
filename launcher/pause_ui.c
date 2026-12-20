@@ -32,7 +32,10 @@ enum {
   STOP_RES_SCALE = 9,
   STOP_OPACITY = 10,
   STOP_QUIT_BACK = 11,
-  STOP_QUIT_CONFIRM = 12
+  STOP_QUIT_CONFIRM = 12,
+  STOP_REWIND_PICK = 13,
+  STOP_REWIND_GO = 14,
+  STOP_SEND = 15
 };
 
 #define MAX_PAUSE_STOPS (16 + (int)DP_CATALOG_MAX_EXTRAS)
@@ -206,6 +209,39 @@ static void extra_lines(const dp_pause_ui *ui, uint32_t i, int row_w, int *name_
   *sub_lines = wrap_lines(DP_FONT_13_5, tw, extra_sub(ui, ex));
 }
 
+/* how many lines draw_wrapped_warn() breaks the stopped view's line into, by the same greedy rule */
+static int stopped_lines(const dp_pause_ui *ui, int max_w) {
+  const char *p = ui->stopped_text;
+  int lines = 0;
+  while (*p) {
+    const char *best = NULL;
+    char cand[256];
+    if (dp_font_measure(DP_FONT_14, p) <= max_w) return lines + 1;
+    for (const char *scan = p; *scan; scan++) {
+      if (*scan != ' ') continue;
+      size_t len = (size_t)(scan - p);
+      if (len >= sizeof cand) len = sizeof cand - 1u;
+      memcpy(cand, p, len);
+      cand[len] = '\0';
+      if (dp_font_measure(DP_FONT_14, cand) > max_w) break;
+      best = scan;
+    }
+    if (!best) return lines + 1;
+    p = best + 1;
+    lines++;
+  }
+  return lines > 0 ? lines : 1;
+}
+
+void dp_pause_ui_span_words(int seconds, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  if (seconds >= 60 && seconds % 60 == 0) {
+    snprintf(out, out_size, "%d minute%s", seconds / 60, seconds == 60 ? "" : "s");
+  } else {
+    snprintf(out, out_size, "%d second%s", seconds, seconds == 1 ? "" : "s");
+  }
+}
+
 static void add_stop(
   pause_layout *L,
   int kind,
@@ -240,7 +276,7 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
 
   int gap = L->h <= 500 ? 8 : (L->w <= 720 ? 10 : 16);
   L->two_col = (ui->view == DP_PAUSE_VIEW_SETTINGS && L->w > 720) ? 1 : 0;
-  int target_w = (ui->view == DP_PAUSE_VIEW_QUIT) ? 480 : (L->two_col ? 720 : 440);
+  int target_w = (ui->view != DP_PAUSE_VIEW_SETTINGS) ? 480 : (L->two_col ? 720 : 440);
   L->sheet_w = L->w - gap * 2 - 4;
   if (L->sheet_w > target_w) L->sheet_w = target_w;
   if (L->sheet_w < 260) L->sheet_w = L->w > 260 ? 260 : L->w - 4;
@@ -256,7 +292,40 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
   L->body_w = L->sheet_w - body_pad * 2;
   if (L->body_w < 160) L->body_w = L->sheet_w - 8;
 
-  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+  if (ui->view == DP_PAUSE_VIEW_STOPPED) {
+    int y = body_pad;
+    int lh = dp_font_line_height(DP_FONT_14);
+    int warn_lines = stopped_lines(ui, L->body_w);
+    L->warn_y = y;
+    L->warn_h = warn_lines * lh + (warn_lines - 1) * 6;
+    y += L->warn_h + 16;
+    if (ui->rewind_count > 0) {
+      if (ui->rewind_count > 1) {
+        int pick_h = 54;
+        L->pref_grp_y = y;
+        L->pref_grp_h = pick_h;
+        add_stop(L, STOP_REWIND_PICK, -1, COL_LEFT, L->body_x, y, L->body_w, pick_h, 0, 1, 1);
+        L->slider_w = L->body_w / 3;
+        if (L->slider_w > 160) L->slider_w = 160;
+        if (L->slider_w < 72) L->slider_w = 72;
+        L->slider_h = 16;
+        L->slider_x = L->body_x + L->body_w - 14 - L->slider_w;
+        L->slider_y = y + (pick_h - L->slider_h) / 2;
+        y += pick_h + 12;
+      }
+      add_stop(L, STOP_REWIND_GO, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
+      y += 48 + 12;
+    }
+    add_stop(L, STOP_SEND, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
+    y += 48 + 8;
+    /* what a report sends, then how the sending ended, in the same room so the sheet never changes size */
+    L->extras_lbl_y = y;
+    L->extra_grp_h = wrap_lines(DP_FONT_13_5, L->body_w - 4, ui->stopped_promise) * dp_font_line_height(DP_FONT_13_5);
+    y += L->extra_grp_h + 14;
+    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
+    y += 48 + body_pad;
+    L->content_h = y;
+  } else if (ui->view == DP_PAUSE_VIEW_QUIT) {
     int y = body_pad;
     int warn_lines = L->body_w >= 340 ? 3 : 4;
     int lh = dp_font_line_height(DP_FONT_14);
@@ -741,6 +810,35 @@ void dp_pause_ui_set_note(dp_pause_ui *ui, const char *note, int is_error) {
   ui->note_ms = (note && note[0]) ? 4000u : 0u;
 }
 
+void dp_pause_ui_set_stopped(dp_pause_ui *ui, const char *text, const char *promise, const int *seconds, int count) {
+  if (!ui) return;
+  snprintf(ui->stopped_promise, sizeof ui->stopped_promise, "%s", promise ? promise : "");
+  snprintf(ui->stopped_text, sizeof ui->stopped_text, "%s", (text && text[0]) ? text : "Something went wrong in the game.");
+  ui->rewind_count = 0;
+  for (int i = 0; seconds && i < count && ui->rewind_count < DP_PAUSE_MOST_REWINDS; i++) {
+    if (seconds[i] > 0) ui->rewind_seconds[ui->rewind_count++] = seconds[i];
+  }
+  ui->rewind_pick = 0;
+  ui->report_sent = 0;
+  ui->view = DP_PAUSE_VIEW_STOPPED;
+  /* on Rewind where there is one, which is the second stop when there is more than one moment to pick from */
+  ui->focus = ui->rewind_count > 1 ? 1 : 0;
+  ui->scroll_top = 0;
+  ui->note[0] = '\0';
+}
+
+int dp_pause_ui_rewind_seconds(const dp_pause_ui *ui) {
+  if (!ui || ui->rewind_count <= 0) return 0;
+  int pick = ui->rewind_pick;
+  if (pick < 0) pick = 0;
+  if (pick >= ui->rewind_count) pick = ui->rewind_count - 1;
+  return ui->rewind_seconds[pick];
+}
+
+void dp_pause_ui_set_report_sent(dp_pause_ui *ui, int sent) {
+  if (ui) ui->report_sent = sent ? 1 : 0;
+}
+
 void dp_pause_ui_set_mouse(dp_pause_ui *ui, int mouse_x, int mouse_y, int mouse_down) {
   if (!ui) return;
   ui->hover_x = mouse_x;
@@ -797,7 +895,7 @@ int dp_pause_ui_quit_done(const dp_pause_ui *ui) {
 void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms) {
   if (!ui) return;
   ui->blink_ms = (ui->blink_ms + dt_ms) % 2400u;
-  if (ui->note[0] && ui->note_ms > 0u) {
+  if (ui->note[0] && ui->note_ms > 0u && ui->view != DP_PAUSE_VIEW_STOPPED) {
     if (dt_ms >= ui->note_ms) {
       ui->note[0] = '\0';
       ui->note_ms = 0u;
@@ -877,6 +975,17 @@ static void draw_leave_arrow(uint32_t *fb, int w, int h, int x, int y, uint32_t 
   }
 }
 
+/* two arrowheads pointing back, the play triangle's size, turned round */
+static void draw_rewind_arrows(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
+  for (int k = 0; k < 2; k++) {
+    int ax = x + k * 9;
+    dp_ui_fill_rect(fb, w, h, ax + 6, y, 2, 14, rgba);
+    dp_ui_fill_rect(fb, w, h, ax + 4, y + 2, 2, 10, rgba);
+    dp_ui_fill_rect(fb, w, h, ax + 2, y + 4, 2, 6, rgba);
+    dp_ui_fill_rect(fb, w, h, ax, y + 6, 2, 2, rgba);
+  }
+}
+
 static void draw_chevron(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
   dp_ui_fill_rect(fb, w, h, x, y, 2, 2, rgba);
   dp_ui_fill_rect(fb, w, h, x + 2, y + 2, 2, 2, rgba);
@@ -948,6 +1057,8 @@ static void draw_footer(
 
   for (int i = 0; i < 4; i++) {
     if (hints[i].deeper_only && !deeper) continue;
+    /* nothing goes back from a game that stopped */
+    if (ui->view == DP_PAUSE_VIEW_STOPPED && i >= 2) continue;
     int kw = dp_ui_key_width(hints[i].k);
     int lw = dp_font_measure(DP_FONT_SM, hints[i].label);
     if (x + kw + 6 + lw > sx0 + sw - 14) break;
@@ -1041,7 +1152,8 @@ static void render_sheet_contents(
     title_x = ox + L->back_x + L->back_w + 12;
   }
 
-  const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?" : "Settings";
+  const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?"
+    : (ui->view == DP_PAUSE_VIEW_STOPPED) ? "The game stopped" : "Settings";
   dp_font_style tstyle = (L->h > 500 && dp_font_measure(DP_FONT_22, title) <= sw - (L->show_paused_badge ? 140 : 48))
     ? DP_FONT_22 : DP_FONT_16;
   int right_limit = ox + sw - (L->show_paused_badge ? 120 : 18);
@@ -1079,7 +1191,29 @@ static void render_sheet_contents(
     }
   }
 
-  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+  if (ui->view == DP_PAUSE_VIEW_STOPPED) {
+    int wy = body_top + L->warn_y - ui->scroll_top;
+    if (wy + L->warn_h > clip_top && wy < clip_bot) {
+      draw_wrapped_warn(fb, fw, fh, ox + L->body_x, wy, L->body_w, pal->ink, ui->stopped_text);
+    }
+    if (L->pref_grp_h > 0) {
+      int pgy = body_top + L->pref_grp_y - ui->scroll_top;
+      if (pgy + L->pref_grp_h > clip_top && pgy < clip_bot) {
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->body_x, pgy, L->body_w, L->pref_grp_h, pal->paper, pal->line, 2);
+      }
+    }
+    int ny = body_top + L->extras_lbl_y - ui->scroll_top;
+    if (ny >= clip_top && ny + L->extra_grp_h <= clip_bot) {
+      if (ui->note[0]) {
+        dp_font_draw_wrapped(fb, fw, fh, ox + L->body_x + 2, ny, L->body_w - 4,
+                             L->extra_grp_h / dp_font_line_height(DP_FONT_13_5), 0, DP_FONT_13_5,
+                             ui->note_is_error ? pal->err : pal->dim, ui->note);
+      } else {
+        dp_font_draw_wrapped(fb, fw, fh, ox + L->body_x + 2, ny, L->body_w - 4, 0, 0, DP_FONT_13_5, pal->dim,
+                             ui->stopped_promise);
+      }
+    }
+  } else if (ui->view == DP_PAUSE_VIEW_QUIT) {
     int wy = body_top + L->warn_y - ui->scroll_top;
     if (wy + L->warn_h > clip_top && wy < clip_bot) {
       draw_wrapped_warn(
@@ -1137,6 +1271,53 @@ static void render_sheet_contents(
       int cx = sx + (s->w - (18 + 12 + tw)) / 2;
       draw_leave_arrow(fb, fw, fh, cx, sy + (s->h - 18) / 2, pal->ink);
       dp_font_draw(fb, fw, fh, cx + 30, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, pal->ink, lbl);
+    } else if (s->kind == STOP_REWIND_GO || (s->kind == STOP_SEND && ui->rewind_count <= 0 && !ui->report_sent)) {
+      /* the one thing to do first: going back where the game can, sending the report where it can't */
+      uint32_t bg = hov ? pal->act : pal->sky;
+      uint32_t ink = hov ? pal->on_act : navy_ink;
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, bg, bg, 2);
+      char lbl[64];
+      if (s->kind == STOP_REWIND_GO) {
+        char span[32];
+        dp_pause_ui_span_words(dp_pause_ui_rewind_seconds(ui), span, sizeof span);
+        snprintf(lbl, sizeof lbl, "Rewind %s", span);
+        int tw = dp_font_measure(DP_FONT_15, lbl);
+        int cx = sx + (s->w - (18 + 12 + tw)) / 2;
+        draw_rewind_arrows(fb, fw, fh, cx, sy + (s->h - 14) / 2, ink);
+        dp_font_draw(fb, fw, fh, cx + 30, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, ink, lbl);
+      } else {
+        snprintf(lbl, sizeof lbl, "Send report");
+        int tw = dp_font_measure(DP_FONT_15, lbl);
+        dp_font_draw(fb, fw, fh, sx + (s->w - tw) / 2, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, ink, lbl);
+      }
+    } else if (s->kind == STOP_SEND) {
+      const char *lbl = ui->report_sent ? "Report sent" : "Send report";
+      int live = !ui->report_sent;
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, (hov && live) ? pal->hover : pal->paper,
+                             live ? pal->sky : pal->line, 2);
+      int tw = dp_font_measure(DP_FONT_15, lbl);
+      dp_font_draw(fb, fw, fh, sx + (s->w - tw) / 2, sy + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15,
+                   live ? pal->ink : pal->dim, lbl);
+    } else if (s->kind == STOP_REWIND_PICK) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + 2, s->w - 4, s->h - 4, pal->hover);
+      int tx = ox + L->slider_x;
+      int ty = body_top + L->slider_y - ui->scroll_top;
+      char span[32], ago[48];
+      dp_pause_ui_span_words(dp_pause_ui_rewind_seconds(ui), span, sizeof span);
+      snprintf(ago, sizeof ago, "%s ago", span);
+      int tw_max = tx - 12 - (sx + 14);
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, pal->ink, "Go back to");
+      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, pal->dim, ago);
+      dp_ui_draw_notched_box(fb, fw, fh, tx, ty, L->slider_w, L->slider_h, pal->line, pal->line, 2);
+      /* a mark at each moment there is, and the knob on the one picked */
+      int span_w = L->slider_w - 16;
+      int last = ui->rewind_count - 1;
+      for (int k = 0; k <= last; k++) {
+        int mx = tx + 8 + (last > 0 ? (k * span_w) / last : 0);
+        dp_ui_fill_rect(fb, fw, fh, mx - 1, ty + 6, 2, 4, pal->dim);
+      }
+      int kx = tx + 8 + (last > 0 ? (ui->rewind_pick * span_w) / last : 0) - 6;
+      dp_ui_fill_rect(fb, fw, fh, kx, ty + 2, 12, 12, pal->blue);
     } else if (s->kind == STOP_ACHIEVEMENTS) {
       dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
                              hov ? pal->sky : pal->line, 2);
@@ -1455,7 +1636,8 @@ static void blit_buf_clipped(
 static int rise_parts(const dp_pause_ui *ui, const pause_layout *L, int *px, int *py, int *pw, int *ph, int max) {
   int n = 0;
 #define RISE_PART(X, Y, W, H) do { if (n < max && (W) > 0 && (H) > 0) { px[n] = (X); py[n] = (Y); pw[n] = (W); ph[n] = (H); n++; } } while (0)
-  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+  if (ui->view == DP_PAUSE_VIEW_STOPPED) RISE_PART(L->body_x, L->extras_lbl_y, L->body_w, L->extra_grp_h);
+  if (ui->view != DP_PAUSE_VIEW_SETTINGS) {
     RISE_PART(L->body_x, L->warn_y, L->body_w, L->warn_h);
     for (int i = 0; i < L->stop_count; i++) RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
   } else {
@@ -1577,6 +1759,8 @@ static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_id
     case STOP_RES_SCALE: return DP_PAUSE_ACT_SCALE_NEXT;
     case STOP_QUIT_BACK: return DP_PAUSE_ACT_RESUME;
     case STOP_QUIT_CONFIRM: return DP_PAUSE_ACT_QUIT;
+    case STOP_REWIND_GO: return DP_PAUSE_ACT_REWIND;
+    case STOP_SEND: return ui->report_sent ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_SEND_REPORT;
     default: return DP_PAUSE_ACT_NONE;
   }
 }
@@ -1611,7 +1795,8 @@ int dp_pause_ui_step_input(
   if (!ui) return DP_PAUSE_ACT_NONE;
   if (ui->close_anim || ui->cover_anim) return DP_PAUSE_ACT_NONE;
 
-  if (sheet_toggle) return DP_PAUSE_ACT_RESUME;
+  int stopped = (ui->view == DP_PAUSE_VIEW_STOPPED);
+  if (sheet_toggle) return stopped ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_RESUME;
 
   pause_layout L;
   compute_layout(ui, &L);
@@ -1621,7 +1806,7 @@ int dp_pause_ui_step_input(
   if (mouse_clicked) {
     ui->keyed = 0;
     if (!pt_in(mouse_x, mouse_y, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h)) {
-      return DP_PAUSE_ACT_RESUME;
+      return stopped ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_RESUME;
     }
     if (ui->view == DP_PAUSE_VIEW_QUIT && L.back_w > 0 &&
         pt_in(mouse_x, mouse_y, L.sheet_x + L.back_x, L.sheet_y + L.back_y, L.back_w, L.back_h)) {
@@ -1636,6 +1821,17 @@ int dp_pause_ui_step_input(
         const pause_stop *s = &L.stops[i];
         if (pt_in(rel_x, rel_y, s->x, s->y, s->w, s->h)) {
           ui->focus = i;
+          if (s->kind == STOP_REWIND_PICK) {
+            int last = ui->rewind_count - 1;
+            int span_w = L.slider_w - 16;
+            int rx = rel_x - (L.slider_x + 8);
+            if (last <= 0 || span_w <= 0 || rel_x < L.slider_x - 8) return DP_PAUSE_ACT_NONE;
+            int pick = (rx * last + span_w / 2) / span_w;
+            pick = clamp_int(rx < 0 ? 0 : pick, 0, last);
+            if (pick == ui->rewind_pick) return DP_PAUSE_ACT_NONE;
+            ui->rewind_pick = pick;
+            return DP_PAUSE_ACT_REWIND_PICK;
+          }
           if (s->kind == STOP_OPACITY) {
             int tx = L.slider_x;
             int tw = L.slider_w > 1 ? L.slider_w : 1;
@@ -1673,7 +1869,7 @@ int dp_pause_ui_step_input(
       start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
       return DP_PAUSE_ACT_NONE;
     }
-    return DP_PAUSE_ACT_RESUME;
+    return stopped ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_RESUME;
   }
 
   if (L.stop_count <= 0) return DP_PAUSE_ACT_NONE;
@@ -1692,6 +1888,12 @@ int dp_pause_ui_step_input(
   const pause_stop *cur = &L.stops[ui->focus];
   if (ui_keys & (DP_UI_LEFT | DP_UI_RIGHT)) {
     int delta = (ui_keys & DP_UI_LEFT) ? -1 : 1;
+    if (cur->kind == STOP_REWIND_PICK || cur->kind == STOP_REWIND_GO) {
+      int next = clamp_int(ui->rewind_pick + delta, 0, ui->rewind_count > 0 ? ui->rewind_count - 1 : 0);
+      if (next == ui->rewind_pick) return DP_PAUSE_ACT_NONE;
+      ui->rewind_pick = next;
+      return DP_PAUSE_ACT_REWIND_PICK;
+    }
     if (cur->kind == STOP_OPACITY) {
       int next = dp_touch_clamp_opacity(ui->touch_opacity + delta * DP_TOUCH_OPACITY_STEP);
       if (next != ui->touch_opacity) {
@@ -1717,7 +1919,7 @@ int dp_pause_ui_step_input(
   }
 
   if (ui_keys & (DP_UI_ACTIVATE | DP_UI_ZOOM)) {
-    if (cur->kind == STOP_OPACITY) return DP_PAUSE_ACT_NONE;
+    if (cur->kind == STOP_OPACITY || cur->kind == STOP_REWIND_PICK) return DP_PAUSE_ACT_NONE;
     return activate_stop(ui, cur, out_extra_idx);
   }
 

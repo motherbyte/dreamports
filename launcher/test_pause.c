@@ -270,6 +270,77 @@ int main(void) {
   dp_pause_ui_tick(ui, 5000u);
   if (ui->note[0]) return fail("expected note to expire after 5000ms");
 
+  /* The stopped view: one moment to go back to puts the focus on Rewind, and nothing but Rewind leaves for the game */
+  {
+    int one[1] = { 10 };
+    dp_pause_ui_set_stopped(ui, "Something went wrong in the game.", "Sends the buttons you pressed.", one, 1);
+    if (ui->view != DP_PAUSE_VIEW_STOPPED || ui->focus != 0) return fail("stopped view should open on Rewind");
+    dp_pause_ui_render(ui, &frame);
+    if (!frame_has_variance(&frame)) return fail("expected a drawn stopped view");
+    if (dp_pause_ui_step_input(ui, DP_UI_BACK, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_step_input(ui, 0u, 1, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_step_input(ui, 0u, 0, 2, 2, 1, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        ui->view != DP_PAUSE_VIEW_STOPPED) {
+      return fail("Back, the sheet's key and a click outside should not leave the stopped view");
+    }
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REWIND ||
+        dp_pause_ui_rewind_seconds(ui) != 10) {
+      return fail("Rewind should go back the one moment there is");
+    }
+    (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SEND_REPORT) {
+      return fail("the second stop should send the report");
+    }
+    dp_pause_ui_set_note(ui, "Report sent. Saved on this computer too.", 0);
+    dp_pause_ui_set_report_sent(ui, 1);
+    dp_pause_ui_tick(ui, 60000u);
+    if (!ui->note[0]) return fail("how the sending ended should stay in the stopped view");
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
+      return fail("a report that has gone should not be sent twice");
+    }
+    (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_QUIT) {
+      return fail("the last stop should quit the game");
+    }
+
+    /* several moments: a slider picks among them, from its own row and from Rewind, stopping at both ends */
+    int three[3] = { 10, 60, 300 };
+    dp_pause_ui_set_stopped(ui, "This part of the game isn't finished yet. It will stop here again.", "Sends.", three, 3);
+    if (ui->focus != 1 || dp_pause_ui_rewind_seconds(ui) != 10) return fail("stopped view should open on Rewind 10 seconds");
+    if (dp_pause_ui_step_input(ui, DP_UI_LEFT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
+      return fail("the slider should stop at its first moment");
+    }
+    if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REWIND_PICK ||
+        dp_pause_ui_rewind_seconds(ui) != 60) {
+      return fail("Right on Rewind should pick the next moment");
+    }
+    (void)dp_pause_ui_step_input(ui, DP_UI_UP, 0, 0, 0, 0, &extra_idx);
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REWIND_PICK ||
+        dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_rewind_seconds(ui) != 300) {
+      return fail("the slider's row should pick up to the last moment and stop there");
+    }
+    dp_pause_ui_render(ui, &frame);
+    if (!frame_has_variance(&frame)) return fail("expected a drawn stopped view with its slider");
+
+    /* none: Send report is first, and there is no Rewind to pick */
+    dp_pause_ui_set_stopped(ui, NULL, "Sends.", NULL, 0);
+    if (ui->focus != 0 || dp_pause_ui_rewind_seconds(ui) != 0 || !ui->stopped_text[0]) {
+      return fail("a game that can't go back should open on Send report with a line of its own");
+    }
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SEND_REPORT) {
+      return fail("with no moment to go back to, the first stop should send the report");
+    }
+    char words[32];
+    dp_pause_ui_span_words(10, words, sizeof words);
+    if (strcmp(words, "10 seconds") != 0) return fail("10 seconds in words");
+    dp_pause_ui_span_words(60, words, sizeof words);
+    if (strcmp(words, "1 minute") != 0) return fail("1 minute in words");
+    dp_pause_ui_span_words(300, words, sizeof words);
+    if (strcmp(words, "5 minutes") != 0) return fail("5 minutes in words");
+  }
+
   free(bg_pixels);
   free(copies);
   dp_pause_ui_free(ui);
