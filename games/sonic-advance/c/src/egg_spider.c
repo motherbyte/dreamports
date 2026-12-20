@@ -1024,17 +1024,36 @@ void sub_80311D4(void) {
   gCurTask->main = CODE(Task_8031480);
 }
 
+#ifndef MATCHING
+// (for the console's time: the random number as it is before a throw, what the throw's first multiply multiplies)
+#define THROW_SEED u32 throwSeed = gPseudoRandom;
+// (for the console's time: a nut or bolt's tiles taken, between the original's runs before and after)
+static void *ThrowTiles(u32 numTiles, u32 seed, u32 from, u32 to, u32 from2, u32 to2) {
+  void *tiles;
+
+  TIME(from, to, 0x08006B55u, IW, seed, IW, ROM);
+  tiles = VramMalloc(numTiles);
+  TIME(from2, to2, 0x08017651u, ROM, ROM);
+  return tiles;
+}
+#define THROW_TILES(numTiles, from, to, from2, to2) ThrowTiles(numTiles, throwSeed, from, to, from2, to2)
+#else
+#define THROW_SEED
+#define THROW_TILES(numTiles, from, to, from2, to2) VramMalloc(numTiles)
+#endif
+
 /** A nut or a bolt of a random kind thrown from under a place, a random way up, and a puff of smoke at a random
- *  place around it. */
-#define THROW_NUT_OR_BOLT(worldX, worldY)                                                               \
+ *  place around it; `at` and `to` are where each of the original's three runs around its calls starts and ends. */
+#define THROW_NUT_OR_BOLT(worldX, worldY, at1, to1, at2, to2, at3, to3)                                 \
   {                                                                                                     \
     struct Task *t;                                                                                     \
     struct NutsAndBolts *bolts;                                                                         \
     struct Sprite *sprBolts;                                                                            \
+    THROW_SEED                                                                                          \
     s32 rndIndex = PseudoRandom32() % NUTS_AND_BOLTS_KINDS;                                             \
     s32 rndTheta;                                                                                       \
     s32 rnd;                                                                                            \
-    t = CreateNutsAndBoltsTask(0x2000, VramMalloc(sNutsAndBoltsTiles[rndIndex]),                        \
+    t = CreateNutsAndBoltsTask(0x2000, THROW_TILES(sNutsAndBoltsTiles[rndIndex], at1, to1, at2, to2),   \
                                sNutsAndBoltsAnims[rndIndex], sNutsAndBoltsVariants[rndIndex],           \
                                CODE(TaskDestructor_NutsAndBolts));                                      \
     bolts = TASK_DATA(t);                                                                               \
@@ -1050,6 +1069,8 @@ void sub_80311D4(void) {
     bolts->qUnk38 = (-(COS(rndTheta & 0x1FF) * 0x600)) >> 0xE;                                          \
                                                                                                         \
     rnd = PseudoRandom32();                                                                             \
+    TIME(at3, to3, 0x080174F5u, IW, IW, IW, IW, IW, IW, IW, IW, throwSeed * 0x196225u + 0x3C6EF35Fu, IW, ROM, IW, \
+         ROM, IW, (throwSeed * 0x196225u + 0x3C6EF35Fu) * 0x196225u + 0x3C6EF35Fu, IW);                 \
     sub_8017540(Q((worldX + (0x3F & rnd)) - 32),                                                        \
                 Q(worldY + BEATEN_DEBRIS_BELOW - ((rnd & 0x3F0000) >> 0x10)));                          \
   }
@@ -1071,12 +1092,16 @@ void Task_8031480(void) {
   worldX = TO_WORLD_POS(boss->base.meX, boss->base.regionX) + I(boss->qOffsetX);
   worldY = TO_WORLD_POS(me->y, boss->base.regionY) + I(boss->qOffsetY);
 
+  TIME(0x08031450, 0x080314C4, 0x080401E9u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, EW, IW);
   res = sa2__sub_801F100(worldY + BEATEN_GROUND_BELOW, worldX, 1, 8, CODE(sa2__sub_801EC3C));
 
+  TIME(0x080314C6, 0x080314D0, boss->timer > BEATEN_FALL_FRAMES ? 0x080314D3u : 0x080314E3u, IW);
   if (boss->timer > BEATEN_FALL_FRAMES) {
+    TIME(0x080314D2, 0x080314D4, res < 0 ? 0x080314D7u : 0x080314E3u);
     if (res < 0) {
       boss->qFallSpeed = 0;
       gCurTask->main = CODE(sub_803170C);
+      TIME(0x080314D6, 0x080314E0, 0x080314E3u, IW, IW, IW);
     }
   }
 
@@ -1090,18 +1115,40 @@ void Task_8031480(void) {
   }
 
   boss->timer++;
+#ifndef MATCHING
+  // (for the console's time: the flash put away or not, then the count of frames and whether it's an eighth)
+  if (gStagePlayer.moveState & MOVESTATE_DEAD) {
+    TIME(0x080314E2, 0x080314F4, 0x0803150Bu, IW, IW, IW);
+    TIME(0x0803150A, 0x08031526, (boss->timer & 7) == 0 ? 0x08031529u : 0x08031607u, IW, IW);
+  } else {
+    TIME(0x080314E2, 0x08031526, (boss->timer & 7) == 0 ? 0x08031529u : 0x08031607u, IW, IW, IW, IW, IW, IW, IW, IW,
+         IW, IW);
+  }
+#endif
   if ((boss->timer & 7) == 0) {
-    THROW_NUT_OR_BOLT(worldX, worldY);
+    THROW_NUT_OR_BOLT(worldX, worldY, 0x08031528, 0x08031542, 0x08031544, 0x08031560, 0x08031562, 0x08031604);
   }
 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
   PlaceEggman();
+#ifndef MATCHING
+  if (s->graphics.anim == ANIM_EGG_SPIDER)
+    TIME(0x08031606, 0x08031654, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, ROM, ROM, IW);
+  else {
+    TIME(0x08031606, 0x0803163A, 0x08031651u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08031650, 0x08031654, 0x080034CDu);
+  }
+#endif
   UpdateSpriteAnimation(s);
+  TIME(0x08031656, 0x0803165A, 0x080034CDu);
   UpdateSpriteAnimation(s2);
+  TIME(0x0803165C, 0x08031660, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08031662, 0x08031666, 0x08004159u);
   DisplaySprite(s2);
+  TIME(0x08031668, 0x08031676, BACK);
 }
 
 /** sub_803170C, 0x080316DC: a frame of the beaten spider on the floor, a nut or a bolt flying off it every eighth
@@ -1122,17 +1169,33 @@ void sub_803170C(void) {
     s->frameFlags &= ~SPRITE_FLAG_OBJ_MODE_MASK;
   }
 
+#ifndef MATCHING
+  // (for the console's time: the flash put away or not, then the count of frames and whether its time is up)
+  if (gStagePlayer.moveState & MOVESTATE_DEAD) {
+    TIME(0x080316DC, 0x0803173C, 0x08031755u, IW, IW, IW, IW, IW, IW, EW, IW, IW, IW);
+    TIME(0x08031754, 0x08031766, boss->timer > BEATEN_FRAMES ? 0x08031769u : 0x080317BDu, IW, IW);
+  } else {
+    TIME(0x080316DC, 0x08031766, boss->timer > BEATEN_FRAMES ? 0x08031769u : 0x080317BDu, IW, IW, IW, IW, IW, IW, EW,
+         IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  }
+#endif
   if (boss->timer++ > BEATEN_FRAMES) {
+    TIME(0x08031768, 0x0803177E, 0x08015C11u);
     CreatePostBossEggMobile(worldX, worldY + EGGMOBILE_BELOW);
+    TIME(0x08031780, 0x08031786, 0x08015FB1u);
     CreateBossCapsule(worldX, worldY);
     gMusicRequest = MUSIC_REQUEST_BOSS_BEATEN;
 
+    TIME(0x08031788, 0x08031794, 0x08001621u, IW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08031796, 0x08031796, 0x08031913u);
+    TIME(0x08031912, 0x08031920, BACK);
     return;
   }
 
+  TIME(0x080317BC, 0x080317C2, (boss->timer & 7) == 0 ? 0x080317C5u : 0x0803189Fu);
   if ((boss->timer & 7) == 0) {
-    THROW_NUT_OR_BOLT(worldX, worldY);
+    THROW_NUT_OR_BOLT(worldX, worldY, 0x080317C4, 0x080317E0, 0x080317E2, 0x080317FE, 0x08031800, 0x0803189C);
   }
 
   gWinRegs[5] = 0;
@@ -1142,10 +1205,22 @@ void sub_803170C(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
   PlaceEggman();
+#ifndef MATCHING
+  if (s->graphics.anim == ANIM_EGG_SPIDER)
+    TIME(0x0803189E, 0x080318FE, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, ROM, ROM, IW);
+  else {
+    TIME(0x0803189E, 0x080318E4, 0x080318FBu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x080318FA, 0x080318FE, 0x080034CDu);
+  }
+#endif
   UpdateSpriteAnimation(s);
+  TIME(0x08031900, 0x08031904, 0x080034CDu);
   UpdateSpriteAnimation(s2);
+  TIME(0x08031906, 0x0803190A, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0803190C, 0x08031910, 0x08004159u);
   DisplaySprite(s2);
+  TIME(0x08031912, 0x08031920, BACK);
 }
 
 /** CreateIciclePlatform, 0x08031968: an icicle dropped from the ceiling 32 pixels above the spider's entity, 10 to

@@ -1056,6 +1056,7 @@ struct Task *sub_8017540(s32 qX, s32 qY) {
   struct NutsAndBolts *bolts;
   struct Sprite *s;
 
+  TIME(0x080174F4, 0x0801750E, 0x08017651u);
   t = CreateNutsAndBoltsTask(0x2000, VRAM_NUTS_AND_BOLTS, ANIM_NUTS_AND_BOLTS, 0, NULL);
   bolts = TASK_DATA(t);
   s = &bolts->s;
@@ -1064,6 +1065,8 @@ struct Task *sub_8017540(s32 qX, s32 qY) {
   s->frameFlags = SPRITE_PRIORITY(2);
   s->oamFlags = SPRITE_OAM_ORDER(20);
   s->frameFlags |= ((PseudoRandom32() & 0xC00) | SPRITE_PRIORITY(2));
+  // (the multiply's own number is what it multiplies, as the original has it there)
+  TIME(0x08017510, 0x08017546, BACK, IW, IW, IW, IW, IW, IW, 0x00196225u, IW, IW);
   return t;
 }
 
