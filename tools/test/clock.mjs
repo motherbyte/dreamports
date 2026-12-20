@@ -84,6 +84,12 @@ check(frames.length >= 4 && frames.every(f => f.clock === f.emulator), `and each
 check(frames[0] && frames[0].emulator - FIRST_FRAME_END > 1000, `frame 0 ends after a DMA that holds the processor past its end, ${frames[0] ? frames[0].emulator - FIRST_FRAME_END : '?'} cycles`);
 check(frames.some(f => f.pc < 0x4000), `and a frame ends inside the BIOS's CpuSet: frame ${frames.findIndex(f => f.pc < 0x4000)}`);
 check(total?.lines && total.lines.clock >= 160 * (FRAMES - 1) && total.lines.differ === 0, `the clock says each of the picture's lines is drawn when the emulator draws it, as its H-blank starts: ${total?.lines ? `${total.lines.clock} lines, ${total.lines.differ} differ${total.lines.differ ? `, the first the ${total.lines.first}th, at ${total.lines.clockAt} by the clock and ${total.lines.emulatorAt} in the emulator` : ''}` : '?'}`);
+// the DMA channels' controls the clock holds, which a game that runs a channel's copies itself asks it for at each line
+// (gba_clock_dma_control): each the emulator's as the line is drawn, with the program's H-blank DMA 0, V-blank DMA 2 and
+// the sound's DMA 1 each on for some of them
+const dmaOn = (n, timing) => (total?.dma?.on >> (n * 4 + timing)) & 1;
+check(total?.dma && total.dma.lines >= 160 * (FRAMES - 1) && total.dma.differ === 0 && dmaOn(0, 2) && dmaOn(2, 1) && dmaOn(1, 3),
+  `the clock holds each DMA channel's control as the emulator does as each line is drawn, the repeating H-blank and V-blank ones and the sound's among them: ${total?.dma ? `${total.dma.lines} lines, ${total.dma.differ} controls differ${total.dma.differ ? `, the first channel ${total.dma.first % 4}'s at the ${Math.floor(total.dma.first / 4)}th line, 0x${total.dma.emulator.toString(16)} in the emulator and 0x${total.dma.clock.toString(16)} by the clock` : ''}, on: H-blank 0 ${dmaOn(0, 2)}, V-blank 2 ${dmaOn(2, 1)}, sound 1 ${dmaOn(1, 3)}` : '?'}`);
 check(total && total.interrupts > 20 && total.unasked === 0 && total.missed === 0, `the clock takes each interrupt the emulator does, before the same instruction, and no other: ${total ? `${total.interrupts} taken, ${total.unasked} the emulator didn't take, ${total.missed} missed` : '?'}`);
 const waits = frames.filter(f => f.pc === 0x18);
 check(waits.length >= 2, `and frames end at the BIOS's interrupt vector, the processor woken from a wait by the V-blank: ${waits.map(f => f.frame).join(', ')}`);
