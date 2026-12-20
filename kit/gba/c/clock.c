@@ -1365,6 +1365,8 @@ uint16_t gba_clock_vcount(void) {
   return (uint16_t)video.line;
 }
 
+uint16_t gba_clock_dma_control(int n) { return dma[n & 3].control; }
+
 int gba_clock_hblank(void) {
   // the display's events due before the next instruction, followed without running them: each H-blank starts HBLANK
   // cycles before its line ends, and the next line starts its line's length after the last

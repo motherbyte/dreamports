@@ -165,6 +165,10 @@ uint16_t gba_clock_vcount(void);
  *  that reads it whole, in the console's time: from the H-blank's start to the next line's, as the emulator sets and
  *  clears it. It runs nothing, as a read in the middle of a game's C, whose runs aren't all told yet, mustn't. */
 int gba_clock_hblank(void);
+/** DMA channel `n`'s control as the clock holds it, in the console's time: on from the store that switched it on, as
+ *  the processor's run took it, until its last unit or the store that switched it off. A game that runs a channel's
+ *  copies itself, at a line's H-blank, asks it whether the console's channel starts there. */
+uint16_t gba_clock_dma_control(int n);
 
 /** libgcc's __divsi3 at `at`, which the console's compiler calls for a division, for `numerator` and `denominator`: its
  *  path, which the numbers decide, back to `back`. */
