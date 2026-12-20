@@ -186,7 +186,10 @@ export function prepareWorktree({ repo = REPO, env = process.env, here = false, 
   const branch = currentBranch(repoPath);
   const activeHere = busyHere ?? sessions({ dir: notesDir, folder: repoPath, session }).here();
 
-  if (linked && activeHere === null) return { isolated: false, folder: repoPath };
+  if (linked && activeHere === null) {
+    if (mainRepo !== repoPath) hydrateWorktree(mainRepo, repoPath);
+    return { isolated: false, folder: repoPath };
+  }
   if (!linked && activeHere === null && branch && /^feat\/\d+-/.test(branch)) {
     return { isolated: false, folder: repoPath };
   }

@@ -161,15 +161,15 @@ function readRecording(path) {
   return existsSync(file) ? readFileSync(file) : null;
 }
 
-// a clip's file from its address, up to `most` bytes, or null
-async function download(url, most) {
-  for (let tries = 0; tries < 3; tries++) {
+// a clip's file from its address, up to `most` bytes, or null; retries 404 briefly while Pages deploys
+export async function download(url, most, { fetchFn = fetch, sleep = ms => new Promise(done => setTimeout(done, ms)), retries = 5, retryBaseMs = 5000 } = {}) {
+  for (let tries = 0; tries < retries; tries++) {
     try {
       let current = safeFetchUrl(url);
       if (!current) return null;
       let response;
       for (let hops = 0; ; hops++) {
-        response = await fetch(current.href, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+        response = await fetchFn(current.href, { redirect: 'manual', signal: AbortSignal.timeout(20_000) });
         if (response.status >= 300 && response.status < 400) {
           const location = response.headers.get('location');
           await response.body?.cancel?.().catch(() => {});
@@ -182,6 +182,10 @@ async function download(url, most) {
       }
       if (response.status === 404) {
         await response.body?.cancel?.().catch(() => {});
+        if (tries + 1 < retries) {
+          await sleep(retryBaseMs * (tries + 1));
+          continue;
+        }
         return null;
       }
       if (!response.ok) {
@@ -190,7 +194,7 @@ async function download(url, most) {
       }
       return await readLimited(response, most);
     } catch {
-      await new Promise(done => setTimeout(done, 3000 * (tries + 1)));
+      if (tries + 1 < retries) await sleep(3000 * (tries + 1));
     }
   }
   return null;

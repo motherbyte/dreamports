@@ -34,9 +34,11 @@ beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'dp-merge-'));
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 'Test');
-  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.email', '1+test@users.noreply.github.com');
   // the same files on every computer, whatever its own git turns line endings into (#2004)
   git('config', 'core.autocrlf', 'false');
+  git('config', 'core.hooksPath', '.git/hooks');
+  git('config', 'commit.gpgsign', 'false');
   put({ 'docs/STATUS.md': readme('table 0'), [MAP]: 'map 0', [PORT]: 'port 0', [PROGRESS]: progress({ a: { matched: 5 } }), 'games/one/code.js': 'a\nb\nc\n' });
   git('switch', '-qc', 'work');
 });
