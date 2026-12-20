@@ -402,9 +402,9 @@ void PlayerWaterUpdate(struct StagePlayer *p) {
         TIME(0x08044AA6, 0x08044AB2, (s8)p->unk5C > 0 ? 0x08044ACBu : 0x08044AB5u, IW);
         if ((s8)p->unk5C <= 0) {
           p->unk5C = 10;
-          TIME(0x08044AB4, 0x08044ABE, 0x08044AC5u, IW, IW, IW);
+          TIME(0x08044AB4, 0x08044AC2, 0x0804C879u, IW, IW, IW);
           CreateWaterSplash(p->x >> 8, gStageWater.currentWaterLevel);
-          TIME(0x08044AC4, 0x08044AC4, 0x08044ACBu);
+          TIME(0x08044AC4, 0x08044AC8, 0x080977E5u);
           m4aSongNumStart(190);
         }
       }
@@ -445,32 +445,32 @@ void PlayerWaterUpdate(struct StagePlayer *p) {
           }
           break;
         case 10:
-          TIME(0x08044B78, 0x08044B7A, 0x08044B81u);
+          TIME(0x08044B78, 0x08044B7E, 0x0804BF3Du);
           CreateDrowningCountdown(p, 5);
           TIME(0x08044B80, 0x08044B80, 0x08044BB3u);
           break;
         case 8:
-          TIME(0x08044B82, 0x08044B84, 0x08044B8Bu);
+          TIME(0x08044B82, 0x08044B88, 0x0804BF3Du);
           CreateDrowningCountdown(p, 4);
           TIME(0x08044B8A, 0x08044B8A, 0x08044BB3u);
           break;
         case 6:
-          TIME(0x08044B8C, 0x08044B8E, 0x08044B95u);
+          TIME(0x08044B8C, 0x08044B92, 0x0804BF3Du);
           CreateDrowningCountdown(p, 3);
           TIME(0x08044B94, 0x08044B94, 0x08044BB3u);
           break;
         case 4:
-          TIME(0x08044B96, 0x08044B98, 0x08044B9Fu);
+          TIME(0x08044B96, 0x08044B9C, 0x0804BF3Du);
           CreateDrowningCountdown(p, 2);
           TIME(0x08044B9E, 0x08044B9E, 0x08044BB3u);
           break;
         case 2:
-          TIME(0x08044BA0, 0x08044BA2, 0x08044BA9u);
+          TIME(0x08044BA0, 0x08044BA6, 0x0804BF3Du);
           CreateDrowningCountdown(p, 1);
           TIME(0x08044BA8, 0x08044BA8, 0x08044BB3u);
           break;
         case 0:
-          TIME(0x08044BAA, 0x08044BAC, 0x08044BB3u);
+          TIME(0x08044BAA, 0x08044BB0, 0x0804BF3Du);
           CreateDrowningCountdown(p, 0);
           break;
       }
@@ -479,9 +479,9 @@ void PlayerWaterUpdate(struct StagePlayer *p) {
       if ((s8)p->unk5A < 0) {
         p->moveState |= 0x80;
         p->speedAirY = 0;
-        TIME(0x08044BBA, 0x08044BD0, 0x08044BD7u, IW, IW, IW, IW, IW);
+        TIME(0x08044BBA, 0x08044BD4, 0x0804BFF9u, IW, IW, IW, IW, IW);
         CreateAirBubble(p->x, p->y - 0xC00, 0, 1);
-        TIME(0x08044BD6, 0x08044BD6, 0x08044BDDu);
+        TIME(0x08044BD6, 0x08044BDA, 0x0804C399u);
         PlayerDrown(p);
       }
       p->unk5B = 60;
@@ -499,7 +499,7 @@ void PlayerWaterUpdate(struct StagePlayer *p) {
         s32 bx = (p->moveState & 1) ? -0x400 : 0x400;
         TIME(0x08044C06, 0x08044C12, (p->moveState & 1) ? 0x08044C15u : 0x08044C17u, IW);
         if (p->moveState & 1) TIME(0x08044C14, 0x08044C14, 0x08044C17u);
-        TIME(0x08044C16, 0x08044C22, 0x08044C29u, IW, IW);
+        TIME(0x08044C16, 0x08044C26, 0x0804BFF9u, IW, IW);
         CreateAirBubble(p->x + bx, p->y - 0x400, 0, 0);
         TIME(0x08044C28, 0x08044C28, 0x08044CF1u);
       }
@@ -517,9 +517,9 @@ void PlayerWaterUpdate(struct StagePlayer *p) {
         TIME(0x08044C82, 0x08044C8E, (s8)p->unk5C > 0 ? 0x08044CA7u : 0x08044C91u, IW);
         if ((s8)p->unk5C <= 0) {
           p->unk5C = 10;
-          TIME(0x08044C90, 0x08044C9A, 0x08044CA1u, IW, IW, IW);
+          TIME(0x08044C90, 0x08044C9E, 0x0804C879u, IW, IW, IW);
           CreateWaterSplash(p->x >> 8, gStageWater.currentWaterLevel);
-          TIME(0x08044CA0, 0x08044CA0, 0x08044CA7u);
+          TIME(0x08044CA0, 0x08044CA4, 0x080977E5u);
           m4aSongNumStart(190);
         }
       }

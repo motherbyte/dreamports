@@ -237,9 +237,16 @@ struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group) {
   struct Sprite *s;
   struct SpriteTransform *tf;
 
-  if ((s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT) return NULL;
+  TIME(0x0804BFF8, 0x0804C014, (s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT ? 0x0804C017u : 0x0804C021u, IW,
+       IW);
+  if ((s8)gSmallAirBubbleCount > MAX_SMALL_BUBBLE_COUNT) {
+    TIME(0x0804C016, 0x0804C018, 0x0804C0D3u);
+    TIME(0x0804C0D2, 0x0804C0DE, BACK);
+    return NULL;
+  }
   gSmallAirBubbleCount++;
 
+  TIME(0x0804C020, 0x0804C036, 0x080403A9u, IW);
   t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_SmallAirBubble), CODE(TaskDestructor_SmallAirBubble));
   b = TASK_DATA(t);
   s = &b->s;
@@ -253,15 +260,19 @@ struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group) {
   b->unk12 = 256;
   b->flips = 0;
 
+  TIME(0x0804C038, 0x0804C068, group != 0 ? 0x0804C099u : 0x0804C06Bu, IW, IW, IW, IW, IW, IW, IW, IW);
   if (group == 0) {
     s->graphics.dest = BUBBLE_TILES_SMALL;
     s->graphics.anim = ANIM_BUBBLE_SMALL;
     s->variant = 0;
+    TIME(0x0804C06A, 0x0804C078, 0x0804C0BFu, IW, IW, IW);
+    TIME(0x0804C0BE, 0x0804C0DE, BACK, IW, IW, IW, IW, IW, IW);
   } else {
     s->graphics.dest = BUBBLE_TILES_GROUP;
     s->graphics.anim = ANIM_BUBBLE_GROUP;
     s->variant = 0;
     b->flips = ((gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F) & 0x30000) >> 16;
+    TIME(0x0804C098, 0x0804C0DE, BACK, IW, IW, IW, IW, 0x00196225u, IW, IW, IW, IW, IW, IW, IW, IW);
   }
 
   s->oamFlags = SPRITE_OAM_ORDER(9);
@@ -313,10 +324,15 @@ void Task_DrownedBubbles(void) {
 
 /** PlayerDrown, 0x0804C398: the bubbles of a player who has just drowned, in a task of their own. */
 struct Task *PlayerDrown(struct StagePlayer *p) {
-  struct Task *t = TaskCreate(CODE(Task_DrownedBubbles), sizeof(struct DrownedBubbles), 0x4001, 0, NULL);
-  struct DrownedBubbles *bubbles = TASK_DATA(t);
+  struct Task *t;
+  struct DrownedBubbles *bubbles;
+
+  TIME(0x0804C398, 0x0804C3AC, 0x08001589u);
+  t = TaskCreate(CODE(Task_DrownedBubbles), sizeof(struct DrownedBubbles), 0x4001, 0, NULL);
+  bubbles = TASK_DATA(t);
 
   bubbles->p = p;
+  TIME(0x0804C3AE, 0x0804C3BE, BACK, IW, IW);
 
   return t;
 }

@@ -171,9 +171,14 @@ void Task_PlayerEffect(void) {
  *  its maker to fill. */
 struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main)(void),
                                 void (*destructor)(struct Task *)) {
-  struct Task *t = TaskCreate(main, sizeof(struct PlayerEffect), 0x4001, 0, destructor);
-  struct PlayerEffect *e = TASK_DATA(t);
-  struct Sprite *s = &e->s;
+  struct Task *t;
+  struct PlayerEffect *e;
+  struct Sprite *s;
+
+  TIME(0x080403A8, 0x080403DE, 0x08001589u);
+  t = TaskCreate(main, sizeof(struct PlayerEffect), 0x4001, 0, destructor);
+  e = TASK_DATA(t);
+  s = &e->s;
 
   e->x = x;
   e->y = y;
@@ -189,6 +194,7 @@ struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main
   s->animSpeed = 16;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x080403E0, 0x08040438, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   return t;
 }
 
@@ -226,16 +232,22 @@ struct Task *PlayerCreateInstaShield(struct StagePlayer *p) {
  *  and down: a player's effect following the water's level, its sprite the surface hit's, drawn seventh with
  *  priority 2. */
 struct Task *CreateWaterSplash(s16 x, s16 y) {
-  struct Task *t = PlayerCreateEffect(x, y, EFFECT_FOLLOW_WATER, 0, CODE(Task_PlayerEffect),
-                                      CODE(TaskDestructor_PlayerEffect));
-  struct PlayerEffect *e = TASK_DATA(t);
-  struct Sprite *s = &e->s;
+  struct Task *t;
+  struct PlayerEffect *e;
+  struct Sprite *s;
 
+  TIME(0x0804C878, 0x0804C892, 0x080403A9u);
+  t = PlayerCreateEffect(x, y, EFFECT_FOLLOW_WATER, 0, CODE(Task_PlayerEffect), CODE(TaskDestructor_PlayerEffect));
+  e = TASK_DATA(t);
+  s = &e->s;
+
+  TIME(0x0804C894, 0x0804C8A0, 0x08006B55u, IW);
   s->graphics.dest = VramMalloc(TILES_WATER_SURFACE_HIT);
   s->graphics.anim = ANIM_WATER_SURFACE_HIT;
   s->variant = 0;
   s->oamFlags = SPRITE_OAM_ORDER(7);
   s->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0804C8A2, 0x0804C8C4, BACK, IW, IW, IW, IW, IW);
   return t;
 }
 
@@ -340,9 +352,13 @@ void Task_DrowningCountdown(void) {
  *  ninth with priority 2. */
 struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
   struct StageCamera *cam = &gStageCamera;
-  struct Task *t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_DrowningCountdown), CODE(TaskDestructor_PlayerEffect));
-  struct DrowningCountdown *c = TASK_DATA(t);
+  struct Task *t;
+  struct DrowningCountdown *c;
   struct Sprite *s;
+
+  TIME(0x0804BF3C, 0x0804BF5E, 0x080403A9u);
+  t = PlayerCreateEffect(0, 0, 0, 0, CODE(Task_DrowningCountdown), CODE(TaskDestructor_PlayerEffect));
+  c = TASK_DATA(t);
 
   c->x = p->x - (cam->x << 8);
   c->y = p->y - (cam->y << 8);
@@ -352,6 +368,7 @@ struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
   c->playerId = p->playerId;
 
   s = &c->s;
+  TIME(0x0804BF60, 0x0804BF9C, 0x08006B55u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   s->graphics.dest = VramMalloc(TILES_DROWNING_COUNTDOWN);
   s->graphics.anim = ANIM_DROWNING_COUNTDOWN;
   s->variant = 5 - num;
@@ -367,6 +384,7 @@ struct Task *CreateDrowningCountdown(struct StagePlayer *p, s32 num) {
     tf->x = 0;
     tf->y = 0;
   }
+  TIME(0x0804BF9E, 0x0804BFD8, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   return t;
 }
 
