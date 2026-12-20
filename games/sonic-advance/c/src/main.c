@@ -122,6 +122,10 @@
 #include "egg_drillster.h"
 #include "egg_x.h"
 #include "super_egg_robo.h"
+#include "egg_snake.h"
+#include "cosmic_angel_bg.h"
+#include "sinking_platform.h"
+#include "softfloat_cmp.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
