@@ -176,7 +176,10 @@ void Task_SmallAirBubble(void) {
   scale = (t + 1) << 4;
   TIME(0x0804C18C, 0x0804C1DC, scale <= 256 ? 0x0804C1E1u : 0x0804C1DFu,
        IW, IW, IW, IW, IW, ROM, IW, IW, IW, IW);
-  if (scale > 256) scale = 256;
+  if (scale > 256) {
+    scale = 256;
+    TIME(0x0804C1DE, 0x0804C1DE, 0x0804C1E1u);
+  }
   tf->scaleX = scale;
   tf->scaleY = scale;
   TIME(0x0804C1E0, 0x0804C1EC, (b->flips & 1) ? 0x0804C1EFu : 0x0804C1F3u, IW, IW, IW);
@@ -326,6 +329,9 @@ void StageWaterPaletteUpdate(void) {
   u32 *waterObj = (u32 *)0x03005C80;
   s32 i;
 
+  // (for the console's time: the water's blend read, then each of the 16 palettes' eight words, a load and a store
+  // each, and the loop's test, the last one going on)
+  TIME(0x0804C3D8, 0x0804C3FC, 0x0804C3FFu, IW);
   for (i = 0; i < 16; i++) {
     u32 *src = (u32 *)&gObjPalette[i * 16];
     u32 *dst = waterObj + i * 8;
@@ -338,10 +344,13 @@ void StageWaterPaletteUpdate(void) {
     dst[5] = WATER_TINT_COLOUR(src[5], blend);
     dst[6] = WATER_TINT_COLOUR(src[6], blend);
     dst[7] = WATER_TINT_COLOUR(src[7], blend);
+    TIME(0x0804C3FE, 0x0804C494, i < 15 ? 0x0804C3FFu : 0x0804C497u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+         IW, IW, IW, IW);
   }
 
   {
     u32 *waterBg = (u32 *)0x03005E80;
+    TIME(0x0804C496, 0x0804C4A4, 0x0804C4A7u, IW);
     for (i = 0; i < 16; i++) {
       u32 *src = (u32 *)&gBgPalette[i * 16];
       u32 *dst = waterBg + i * 8;
@@ -354,8 +363,11 @@ void StageWaterPaletteUpdate(void) {
       dst[5] = WATER_TINT_COLOUR(src[5], blend);
       dst[6] = WATER_TINT_COLOUR(src[6], blend);
       dst[7] = WATER_TINT_COLOUR(src[7], blend);
+      TIME(0x0804C4A6, 0x0804C53C, i < 15 ? 0x0804C4A7u : 0x0804C53Fu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+           IW, IW, IW, IW);
     }
   }
+  TIME(0x0804C53E, 0x0804C548, BACK);
 }
 
 /** StageWaterPaletteInit, 0x0804C564: the water surface's sprite, turned to face left, with no box. */
@@ -1229,16 +1241,49 @@ s32 PlayerDoubleTapDirection(s32 frames) {
   u16 now = pressed[0] & 0x30;
   s32 i;
 
+  TIME(0x0804D02C, 0x0804D03E, now != 0x20 ? 0x0804D08Bu : 0x0804D041u, IW);
   if (now == 0x20) {
+    TIME(0x0804D040, 0x0804D044, frames <= 0 ? 0x0804D0C3u : 0x0804D047u);
     for (i = 0; i < frames; i++) {
+      TIME(i == 0 ? 0x0804D046 : 0x0804D04E, 0x0804D056, (held[i] & 0xD0) ? 0x0804D0C3u : 0x0804D059u, IW);
       if (held[i] & 0xD0) break;
-      if (i > 3 && (u16)(pressed[i + 1] & 0x20) != 0) return -1;
+      TIME(0x0804D058, 0x0804D064, i <= 3 ? 0x0804D06Bu : 0x0804D067u, IW);
+#ifndef MATCHING
+      if (i > 3) TIME(0x0804D066, 0x0804D068, (u16)(pressed[i + 1] & 0x20) != 0 ? 0x0804D081u : 0x0804D06Bu);
+#endif
+      if (i > 3 && (u16)(pressed[i + 1] & 0x20) != 0) {
+        TIME(0x0804D080, 0x0804D084, 0x0804D0C5u);
+        TIME(0x0804D0C4, 0x0804D0C8, BACK);
+        return -1;
+      }
+      TIME(0x0804D06A, 0x0804D072, i + 1 < frames ? 0x0804D04Fu : 0x0804D075u);
+#ifndef MATCHING
+      if (i + 1 >= frames) TIME(0x0804D074, 0x0804D074, 0x0804D0C3u);
+#endif
     }
   } else if (now == 0x10) {
+    TIME(0x0804D08A, 0x0804D08C, 0x0804D08Fu);
+    TIME(0x0804D08E, 0x0804D092, frames <= 0 ? 0x0804D0C3u : 0x0804D095u);
     for (i = 0; i < frames; i++) {
+      TIME(i == 0 ? 0x0804D094 : 0x0804D09C, 0x0804D0A4, (held[i] & 0xE0) ? 0x0804D0C3u : 0x0804D0A7u, IW);
       if (held[i] & 0xE0) break;
-      if (i > 3 && (u16)(pressed[i + 1] & 0x10) != 0) return 1;
+      TIME(0x0804D0A6, 0x0804D0B2, i <= 3 ? 0x0804D0B9u : 0x0804D0B5u, IW);
+#ifndef MATCHING
+      if (i > 3) TIME(0x0804D0B4, 0x0804D0B6, (u16)(pressed[i + 1] & 0x10) != 0 ? 0x0804D087u : 0x0804D0B9u);
+#endif
+      if (i > 3 && (u16)(pressed[i + 1] & 0x10) != 0) {
+        TIME(0x0804D086, 0x0804D088, 0x0804D0C5u);
+        TIME(0x0804D0C4, 0x0804D0C8, BACK);
+        return 1;
+      }
+      TIME(0x0804D0B8, 0x0804D0C0, i + 1 < frames ? 0x0804D09Du : 0x0804D0C3u);
     }
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0804D08A, 0x0804D08C, 0x0804D0C3u);
+  }
+#endif
+  TIME(0x0804D0C2, 0x0804D0C8, BACK);
   return 0;
 }

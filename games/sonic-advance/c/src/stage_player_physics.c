@@ -447,10 +447,18 @@ void PlayerUpdateMovementState(struct StagePlayer *p) {
       TIME(0x08047446, 0x08047446, 0x080474C9u);
       break;
     case 4:
+      TIME(0x08047448, 0x0804744C, 0x08047239u);
       PlayerUpdateAirInput(p);
+      TIME(0x0804744E, 0x08047452, 0x0804724Du);
       PlayerUpdateAirTimer(p);
-      if (PlayerCheckCrouchOrRoll(p) != 0) break;
+      TIME(0x08047454, 0x08047458, 0x0804421Du);
+      if (PlayerCheckCrouchOrRoll(p) != 0) {
+        TIME(0x0804745A, 0x0804745C, 0x080474C9u);
+        break;
+      }
+      TIME(0x0804745A, 0x08047462, 0x08046FE5u);
       PlayerRollSlopeForce(p);
+      TIME(0x08047464, 0x08047468, 0x08043DA9u);
       PlayerRollDecel(p);
     ground_move:
       TIME(0x0804746A, 0x0804746E, 0x08043E8Du);
@@ -464,17 +472,28 @@ void PlayerUpdateMovementState(struct StagePlayer *p) {
       TIME(0x08047482, 0x08047482, 0x080474C9u);
       break;
     case 6:
+      TIME(0x08047484, 0x08047488, 0x08047239u);
       PlayerUpdateAirInput(p);
+      TIME(0x0804748A, 0x0804748E, 0x0804724Du);
       PlayerUpdateAirTimer(p);
+      TIME(0x08047490, 0x08047496, gGameMode == 6 ? 0x0804749Fu : 0x08047499u, IW);
       if (gGameMode != 6) {
+        TIME(0x08047498, 0x0804749C, 0x080476E1u);
         PlayerAirSpecialAction(p);
       }
+      TIME(0x0804749E, 0x080474A2, 0x0804463Du);
       PlayerAirControl(p);
+      TIME(0x080474A4, 0x080474A8, 0x0804456Du);
       PlayerAirGravity(p);
+      TIME(0x080474AA, 0x080474AE, 0x08043E8Du);
       PlayerClampToStageBounds(p);
+      TIME(0x080474B0, 0x080474B4, 0x080470B5u);
       PlayerUpdatePosition(p);
+      TIME(0x080474B6, 0x080474BA, 0x08047101u);
       PlayerApplyGravity(p);
+      TIME(0x080474BC, 0x080474C0, 0x080471F1u);
       PlayerUpdateAirRotation(p);
+      TIME(0x080474C2, 0x080474C6, 0x08042E09u);
       PlayerAirCollision(p);
       break;
   }
@@ -785,21 +804,40 @@ s32 PlayerDoubleTapDirection(s32 frames);
 void PlayerAirSpecialAction(struct StagePlayer *p) {
   s32 dir;
 
-  if ((s8)p->unk3D != 0) return;
-  if (!(p->moveState & 0x100)) return;
+  TIME(0x080476E0, 0x080476EE, (s8)p->unk3D != 0 ? 0x0804773Bu : 0x080476F1u, IW);
+  if ((s8)p->unk3D != 0) {
+    TIME(0x0804773A, 0x0804773E, BACK);
+    return;
+  }
+  TIME(0x080476F0, 0x080476FA, !(p->moveState & 0x100) ? 0x0804773Bu : 0x080476FDu, IW);
+  if (!(p->moveState & 0x100)) {
+    TIME(0x0804773A, 0x0804773E, BACK);
+    return;
+  }
 
+  TIME(0x080476FC, 0x08047700, 0x0804D02Du);
   dir = PlayerDoubleTapDirection(10);
-  if (dir == 0) return;
+  TIME(0x08047702, 0x08047706, dir == 0 ? 0x0804773Bu : 0x08047709u);
+  if (dir == 0) {
+    TIME(0x0804773A, 0x0804773E, BACK);
+    return;
+  }
 
   p->unk3D = 2;
   p->unk40 = 44;
+  TIME(0x08047708, 0x08047718, 0x080977E5u, IW, IW);
   m4aSongNumStart(112);
   if (dir > 0) {
     p->speedAirX += p->unk2C >> 2;
+    TIME(0x0804771A, 0x08047726, 0x08047735u, IW, IW);
+    TIME(0x08047734, 0x08047738, 0x0804773Bu, IW, IW);
   } else if (dir < 0) {
     p->speedAirX -= p->unk2C >> 2;
+    TIME(0x0804771A, 0x0804771C, 0x08047729u);
+    TIME(0x08047728, 0x08047738, 0x0804773Bu, IW, IW, IW, IW);
   }
   p->speedAirY = 0;
+  TIME(0x0804773A, 0x0804773E, BACK);
 }
 
 void PlayerSonicAirAction(struct StagePlayer *p);
@@ -936,21 +974,58 @@ void PlayerAirControl(struct StagePlayer *p) {
   TIME(0x08044650, 0x08044658, (state & 0x100) ? 0x0804465Bu : 0x080446FBu);
 
   if (state & 0x100) {
+    TIME(0x0804465A, 0x08044664, p->speedAirY < cap ? 0x08044667u : 0x08044681u, IW);
     if (p->speedAirY < cap) {
-      if (!(p->unk38 & gUnknown_030060E0[0])) p->speedAirY = cap;
-    } else if (gGameMode != 6 && (s8)p->unk3D == 0 && (p->unk3A & gUnknown_030060E0[0]) && (s8)p->unk40 != 15) {
-      p->moveState = state & ~0x10;
-      p->unk3D = 1;
-      switch (p->character) {
-        case 0:
-          PlayerSonicAirAction(p);
-          break;
-        case 1:
-          PlayerTailsAirAction(p);
-          break;
-        case 2:
-          PlayerKnucklesAirAction(p);
-          break;
+      TIME(0x08044666, 0x08044670, (p->unk38 & gUnknown_030060E0[0]) ? 0x08044711u : 0x08044673u, IW, IW);
+      if (!(p->unk38 & gUnknown_030060E0[0])) {
+        p->speedAirY = cap;
+        TIME(0x08044672, 0x08044674, 0x08044711u, IW);
+      }
+    } else {
+#ifndef MATCHING
+      TIME(0x08044680, 0x08044686, gGameMode == 6 ? 0x08044711u : 0x08044689u, IW);
+      if (gGameMode != 6) {
+        TIME(0x08044688, 0x08044692, (s8)p->unk3D != 0 ? 0x08044711u : 0x08044695u, IW);
+        if ((s8)p->unk3D == 0) {
+          TIME(0x08044694, 0x0804469E, (p->unk3A & gUnknown_030060E0[0]) ? 0x080446A1u : 0x08044711u, IW, IW);
+          if (p->unk3A & gUnknown_030060E0[0])
+            TIME(0x080446A0, 0x080446AC, (s8)p->unk40 == 15 ? 0x08044711u : 0x080446AFu, IW);
+        }
+      }
+#endif
+      if (gGameMode != 6 && (s8)p->unk3D == 0 && (p->unk3A & gUnknown_030060E0[0]) && (s8)p->unk40 != 15) {
+        p->moveState = state & ~0x10;
+        p->unk3D = 1;
+        TIME(0x080446AE, 0x080446C6, p->character == 1 ? 0x080446EBu : 0x080446C9u, IW, IW, IW);
+#ifndef MATCHING
+        if (p->character != 1) {
+          TIME(0x080446C8, 0x080446CA, p->character > 1 ? 0x080446DDu : 0x080446CDu);
+          if (p->character > 1) {
+            TIME(0x080446DC, 0x080446DE, p->character == 2 ? 0x080446F3u : 0x080446E1u);
+            if (p->character != 2) TIME(0x080446E0, 0x080446E0, 0x08044711u);
+          } else {
+            TIME(0x080446CC, 0x080446CE, p->character == 0 ? 0x080446E3u : 0x080446D1u);
+            if (p->character != 0) TIME(0x080446D0, 0x080446D0, 0x08044711u);
+          }
+        }
+#endif
+        switch (p->character) {
+          case 0:
+            TIME(0x080446E2, 0x080446E6, 0x080478ADu);
+            PlayerSonicAirAction(p);
+            TIME(0x080446E8, 0x080446E8, 0x08044711u);
+            break;
+          case 1:
+            TIME(0x080446EA, 0x080446EE, 0x08047FF1u);
+            PlayerTailsAirAction(p);
+            TIME(0x080446F0, 0x080446F0, 0x08044711u);
+            break;
+          case 2:
+            TIME(0x080446F2, 0x080446F6, 0x08048115u);
+            PlayerKnucklesAirAction(p);
+            TIME(0x080446F8, 0x080446F8, 0x08044711u);
+            break;
+        }
       }
     }
   } else {

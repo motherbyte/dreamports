@@ -18,6 +18,7 @@
 #include "stage_player_extras.h"
 #include "task.h"
 #include "extra_hooks.h"
+#include "time.h"
 
 int Div(int num, int denom);
 void StageWaterPaletteUpdate(void);
@@ -253,6 +254,110 @@ struct EggSpiderPiece {
   /* 0x48 */ s16 unk48;
 };
 
+#ifndef MATCHING
+// (for the console's time: the paths of libgcc's remainders, which the numbers decide, the way gba_clock_divsi3 takes
+// __divsi3's: a run up to each branch taken, from where the last one went, and back to where it was called from at
+// the end; a divisor of 0 never comes here)
+#define ROR32(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+#define REMAINDER_GOES(last, to) \
+  do {                           \
+    TIME(from, (last), (to) + 1); \
+    from = (to);                 \
+  } while (0)
+// the loop both have, which shifts the divisor back down four bits a step, from `at` (where it zeroes r2)
+#define REMAINDER_LOOP(at)                                                          \
+  for (;;) {                                                                        \
+    r2 = 0;                                                                         \
+    if (r0 < r1) REMAINDER_GOES((at) + 0x04, (at) + 0x08);                          \
+    else r0 -= r1;                                                                  \
+    if (r0 < (r1 >> 1)) REMAINDER_GOES((at) + 0x0C, (at) + 0x1A);                   \
+    else r0 -= r1 >> 1, r2 |= ROR32(r3, 1);                                         \
+    if (r0 < (r1 >> 2)) REMAINDER_GOES((at) + 0x1E, (at) + 0x2C);                   \
+    else r0 -= r1 >> 2, r2 |= ROR32(r3, 2);                                         \
+    if (r0 < (r1 >> 3)) REMAINDER_GOES((at) + 0x30, (at) + 0x3E);                   \
+    else r0 -= r1 >> 3, r2 |= ROR32(r3, 3);                                         \
+    r12 = r3;                                                                       \
+    if (!r0) { REMAINDER_GOES((at) + 0x42, (at) + 0x4C); break; }                   \
+    r3 >>= 4;                                                                       \
+    if (!r3) { REMAINDER_GOES((at) + 0x46, (at) + 0x4C); break; }                   \
+    r1 >>= 4;                                                                       \
+    REMAINDER_GOES((at) + 0x4A, (at));                                              \
+  }
+
+// (__modsi3's path, the remainder of `num` by `den`, from where its code starts in the original)
+static void ModsiTime(s32 num, s32 den) {
+  u32 r0 = (u32)num, r1 = (u32)den, r2 = 0, r3 = 1, r4, r12 = 0, from = 0x08099918;
+
+  if ((s32)r1 >= 0) REMAINDER_GOES(0x0809991E, 0x08099922);
+  else r1 = 0u - r1;
+  if ((s32)r0 >= 0) REMAINDER_GOES(0x08099928, 0x0809992C);
+  else r0 = 0u - r0;
+  if (r0 < r1) {
+    REMAINDER_GOES(0x0809992E, 0x080999D0);
+  } else {
+    for (r4 = 1u << 28;;) {
+      if (r1 >= r4) { REMAINDER_GOES(0x08099936, 0x08099942); break; }
+      if (r1 >= r0) { REMAINDER_GOES(0x0809993A, 0x08099942); break; }
+      r1 <<= 4, r3 <<= 4;
+      REMAINDER_GOES(0x08099940, 0x08099934);
+    }
+    for (r4 <<= 3;;) {
+      if (r1 >= r4) { REMAINDER_GOES(0x08099946, 0x08099952); break; }
+      if (r1 >= r0) { REMAINDER_GOES(0x0809994A, 0x08099952); break; }
+      r1 <<= 1, r3 <<= 1;
+      REMAINDER_GOES(0x08099950, 0x08099944);
+    }
+    REMAINDER_LOOP(0x08099952)
+    // what the last step took off too much, put back
+    r2 &= 0xE0000000u;
+    if (!r2) {
+      REMAINDER_GOES(0x080999A4, 0x080999D0);
+    } else {
+      if (!(r2 & ROR32(r12, 3))) REMAINDER_GOES(0x080999AE, 0x080999B4);
+      if (!(r2 & ROR32(r12, 2))) REMAINDER_GOES(0x080999BC, 0x080999C2);
+      if (!(r2 & ROR32(r12, 1))) REMAINDER_GOES(0x080999CA, 0x080999D0);
+    }
+  }
+  // the sign of the number divided, given to the remainder
+  if (num >= 0) REMAINDER_GOES(0x080999D4, 0x080999D8);
+  TIME(from, 0x080999DA, BACK);
+}
+
+// (__umodsi3's path, the remainder of `num` by `den`, both unsigned, from where its code starts in the original)
+static void UmodsiTime(u32 num, u32 den) {
+  u32 r0 = num, r1 = den, r2 = 0, r3 = 1, r4, r12 = 0, from = 0x08099A60;
+
+  if (r0 < r1) {
+    TIME(0x08099A60, 0x08099A6A, BACK);
+    return;
+  }
+  REMAINDER_GOES(0x08099A68, 0x08099A6C);
+  for (r4 = 1u << 28;;) {
+    if (r1 >= r4) { REMAINDER_GOES(0x08099A74, 0x08099A80); break; }
+    if (r1 >= r0) { REMAINDER_GOES(0x08099A78, 0x08099A80); break; }
+    r1 <<= 4, r3 <<= 4;
+    REMAINDER_GOES(0x08099A7E, 0x08099A72);
+  }
+  for (r4 <<= 3;;) {
+    if (r1 >= r4) { REMAINDER_GOES(0x08099A84, 0x08099A90); break; }
+    if (r1 >= r0) { REMAINDER_GOES(0x08099A88, 0x08099A90); break; }
+    r1 <<= 1, r3 <<= 1;
+    REMAINDER_GOES(0x08099A8E, 0x08099A82);
+  }
+  REMAINDER_LOOP(0x08099A90)
+  r2 &= 0xE0000000u;
+  if (!r2) {
+    TIME(from, 0x08099AE6, BACK);
+    return;
+  }
+  REMAINDER_GOES(0x08099AE2, 0x08099AE8);
+  if (!(r2 & ROR32(r12, 3))) REMAINDER_GOES(0x08099AF0, 0x08099AF6);
+  if (!(r2 & ROR32(r12, 2))) REMAINDER_GOES(0x08099AFE, 0x08099B04);
+  if (!(r2 & ROR32(r12, 1))) REMAINDER_GOES(0x08099B0C, 0x08099B12);
+  TIME(from, 0x08099B14, BACK);
+}
+#endif
+
 /** Eggman's look back to sitting once his laugh or his wince has ended. */
 static inline void ResetEggmanLook(void) {
   struct EggSpider *boss = TASK_DATA(gCurTask);
@@ -300,33 +405,56 @@ void sub_80308A4(s16 worldX, s16 worldY) {
 
   s = &boss->s;
   s->frameFlags &= ~SPRITE_FLAG_OBJ_MODE_MASK;
+  TIME(0x08030874, 0x080308A2, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x080308B9u : 0x080308A5u, IW, IW, IW, IW,
+       IW);
 
   if (!(gStagePlayer.moveState & MOVESTATE_DEAD)) {
     gDispCnt &= ~DISPCNT_OBJWIN_ON;
     gWinRegs[5] = 0;
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
+    TIME(0x080308A4, 0x080308B6, 0x080308B9u, IW, IW, IW, IW, IW);
   }
 
+  TIME(0x080308B8, 0x080308C6, boss->flashFrames != 0 ? 0x08030987u : 0x080308C9u, IW);
   if (boss->flashFrames == 0) {
+    TIME(0x080308C8, 0x080308DA, 0x0800B8B5u);
     collPlayer = Coll_Player_Boss(s, worldX, worldY, &gStagePlayer);
     collPartner = 0;
+    TIME(0x080308DC, 0x080308EA, gNumSingleplayerCharacters == 2 ? 0x080308EDu : 0x080308FBu, IW);
     if (gNumSingleplayerCharacters == 2) {
+      TIME(0x080308EC, 0x080308F6, 0x0800B8B5u);
       collPartner = Coll_Player_Boss(s, worldX, worldY, &gStagePartner);
     }
 
     s2 = &boss->s2;
+#ifndef MATCHING
+    {
+      // (for the console's time: the hit tested for, the player's then the partner's, then the hurt)
+      u32 from = gNumSingleplayerCharacters == 2 ? 0x080308F8 : 0x080308FA;
+      TIME(from, 0x08030902, collPlayer == HIT_ENEMY ? 0x08030909u : 0x08030905u);
+      if (collPlayer != HIT_ENEMY) TIME(0x08030904, 0x08030906, collPartner == HIT_ENEMY ? 0x08030909u : 0x0803096Du);
+      if (collPlayer != HIT_ENEMY && collPartner != HIT_ENEMY) {
+        TIME(0x0803096C, 0x08030970, collPlayer == HIT_PLAYER ? 0x08030977u : 0x08030973u);
+        if (collPlayer != HIT_PLAYER) TIME(0x08030972, 0x08030974, collPartner == HIT_PLAYER ? 0x08030977u : 0x08030987u);
+      }
+    }
+#endif
     if ((collPlayer == HIT_ENEMY) || (collPartner == HIT_ENEMY)) {
       boss->hits++;
       boss->flashFrames = SPIDER_SAFE_FRAMES;
       boss->s2.variant = EGGMAN_HIT;
       s2->frameFlags &= ~SPRITE_FLAG_ANIM_OVER;
+      TIME(0x08030908, 0x0803092C, 0x080977E5u, IW, IW, IW, IW, IW, IW);
       m4aSongNumStart(SE_BOSS_HIT);
+      TIME(0x0803092E, 0x0803092E, 0x08030987u);
     } else if ((collPlayer == HIT_PLAYER) || (collPartner == HIT_PLAYER)) {
       boss->s2.variant = EGGMAN_LAUGHING;
       s2->frameFlags &= ~SPRITE_FLAG_ANIM_OVER;
+      TIME(0x08030976, 0x08030984, 0x08030987u, IW, IW, IW);
     }
   }
+  TIME(0x08030986, 0x08030990, BACK);
 }
 
 /** sub_80309CC, 0x0803099C: the spider and Eggman drawn, the spider white on every other pair of frames of its
@@ -336,18 +464,34 @@ void sub_80309CC(void) {
   struct Sprite *s = &boss->s;
   struct Sprite *s2 = &boss->s2;
 
+  TIME(0x0803099C, 0x080309B8, boss->flashFrames != 0 ? 0x080309BBu : 0x080309FFu, IW, IW, IW, IW);
   if (boss->flashFrames != 0) {
+#ifndef MATCHING
+    // (for the console's time: the frames counted down, and which of the tests that follow stops it)
+    {
+      s8 left = (s8)(boss->flashFrames - 1);
+      TIME(0x080309BA, 0x080309C2, left > 0 ? 0x080309C5u : 0x080309FFu, IW);
+      if (left > 0) {
+        TIME(0x080309C4, 0x080309CA, (left & 2) ? 0x080309FFu : 0x080309CDu);
+        if (!(left & 2)) TIME(0x080309CC, 0x080309D6, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x080309FFu : 0x080309D9u, IW);
+      }
+    }
+#endif
     if ((--boss->flashFrames > 0) && !(boss->flashFrames & 2) && !(gStagePlayer.moveState & MOVESTATE_DEAD)) {
       s->frameFlags |= SPRITE_FLAG_OBJ_WINDOW;
       gDispCnt |= DISPCNT_OBJWIN_ON;
       gWinRegs[5] = WINOUT_FLASH;
       gBldRegs.bldCnt = BLDCNT_FLASH;
       gBldRegs.bldY = BLDY_FLASH;
+      TIME(0x080309D8, 0x080309FC, 0x080309FFu, IW, IW, IW, IW, IW, IW, IW);
     }
   }
 
+  TIME(0x080309FE, 0x08030A02, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08030A04, 0x08030A08, 0x08004159u);
   DisplaySprite(s2);
+  TIME(0x08030A0A, 0x08030A0E, BACK);
 }
 
 /** CreateEntity_EggSpider, 0x08030A30: the spider for its entity at the end of act 2, in a one-player game only:
@@ -463,59 +607,100 @@ void Task_EggSpiderInit(void) {
   worldY = TO_WORLD_POS(me->y, boss->base.regionY) + I(boss->qOffsetY);
 
   PlaceSpider(worldX, worldY);
+  TIME(0x08030C74, 0x08030CE6, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW, IW);
 
   UpdateSpriteAnimation(s);
+  TIME(0x08030CE8, 0x08030CEC, 0x080034CDu);
   UpdateSpriteAnimation(s2);
 
   PlaceEggman();
+#ifndef MATCHING
+  if (s->graphics.anim == ANIM_EGG_SPIDER) {
+    TIME(0x08030CEE, 0x08030D0C, 0x08030D0Fu, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08030D0E, 0x08030D24, 0x0803099Du, IW, ROM, ROM, IW);
+  } else {
+    TIME(0x08030CEE, 0x08030D0C, 0x08030D23u, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08030D22, 0x08030D24, 0x0803099Du);
+  }
+#endif
   sub_80309CC();
 
+#ifndef MATCHING
+  // (for the console's time: the step looked up in the switch's table of where each goes)
+  {
+    static const u32 cases[5] = { 0x08030D6C, 0x08030DC0, 0x08030E04, 0x08030E22, 0x08030E4A };
+    TIME(0x08030D26, 0x08030D2E, boss->step <= 4 ? 0x08030D33u : 0x08030D31u, IW);
+    if (boss->step <= 4) TIME(0x08030D32, 0x08030D3A, cases[boss->step] + 1, ROM);
+    else TIME(0x08030D30, 0x08030D30, 0x08030E8Du);
+  }
+#endif
   switch (boss->step) {
     case 0: {
+      TIME(0x08030D6C, 0x08030D7A, boss->timer != 1 ? 0x08030D99u : 0x08030D7Du, IW, IW);
       if (--boss->timer == 0) {
         gMusicRequest = MUSIC_REQUEST_BOSS;
         s->variant = SPIDER_WALKING;
         boss->qSpeedX = -SPIDER_WALK_SPEED;
         boss->step++;
+        TIME(0x08030D7C, 0x08030D96, 0x08030D99u, IW, IW, IW, IW, IW);
       }
+#ifndef MATCHING
+      TIME(0x08030D98, 0x08030DA2, gStagePlayer.anim == PLAYER_ANIM_BOSS_WAIT ? 0x08030DA5u : 0x08030E8Du, IW);
+      if (gStagePlayer.anim == PLAYER_ANIM_BOSS_WAIT)
+        TIME(0x08030DA4, 0x08030DAC, (u16)gStagePlayer.variant == PLAYER_VARIANT_BOSS_WAIT ? 0x08030DAFu : 0x08030E8Du, IW);
+#endif
       if ((gStagePlayer.anim == PLAYER_ANIM_BOSS_WAIT) && ((u16)gStagePlayer.variant == PLAYER_VARIANT_BOSS_WAIT)) {
         gStagePlayer.unk38 = 0;
+        TIME(0x08030DAE, 0x08030DB2, 0x08030E8Du, IW);
+        TIME(0x08030E8C, 0x08030E98, BACK);
         return;
       }
     } break;
 
     case 1: {
+      TIME(0x08030DC0, 0x08030DC6, boss->qOffsetX > SPIDER_ARRIVE_X ? 0x08030DE7u : 0x08030DC9u, IW);
       if (boss->qOffsetX <= SPIDER_ARRIVE_X) {
         s->variant = SPIDER_STILL;
         boss->qOffsetX = SPIDER_ARRIVE_X;
         boss->qSpeedX = 0;
         boss->timer = SPIDER_WAIT;
         boss->step++;
+        TIME(0x08030DC8, 0x08030DE4, 0x08030DE7u, IW, IW, IW, IW, IW, IW);
       }
 
+      TIME(0x08030DE6, 0x08030DF4, gStageCamera.unkE == FIGHT_CAMERA_SHIFT ? 0x08030E8Du : 0x08030DF7u, IW, IW);
       if (gStageCamera.unkE != FIGHT_CAMERA_SHIFT) {
         gStageCamera.unkE--;
+        TIME(0x08030DF6, 0x08030DFA, 0x08030E8Du, IW);
+        TIME(0x08030E8C, 0x08030E98, BACK);
         return;
       }
     } break;
 
     case 2: {
+      TIME(0x08030E04, 0x08030E12, boss->timer != 1 ? 0x08030E8Du : 0x08030E15u, IW, IW);
       if (--boss->timer == 0) {
         s2->variant = EGGMAN_LAUGHING;
         boss->step++;
+        TIME(0x08030E14, 0x08030E20, 0x08030E43u, IW);
+        TIME(0x08030E42, 0x08030E48, 0x08030E8Du, IW, IW);
+        TIME(0x08030E8C, 0x08030E98, BACK);
         return;
       }
     } break;
 
     case 3: {
+      TIME(0x08030E22, 0x08030E2E, (s2->frameFlags & SPRITE_FLAG_ANIM_OVER) ? 0x08030E31u : 0x08030E8Du, IW);
       if (s2->frameFlags & SPRITE_FLAG_ANIM_OVER) {
         s2->variant = EGGMAN_SITTING;
         boss->timer = SPIDER_WAIT;
         boss->step++;
+        TIME(0x08030E30, 0x08030E48, 0x08030E8Du, IW, IW, IW, IW);
       }
     } break;
 
     case 4: {
+      TIME(0x08030E4A, 0x08030E5A, boss->timer != 1 ? 0x08030E8Du : 0x08030E5Du, IW, IW);
       if (--boss->timer == 0) {
         gStageCamera.unkE = 0;
         gStagePlayer.moveState &= ~MOVESTATE_IGNORE_INPUT;
@@ -523,9 +708,11 @@ void Task_EggSpiderInit(void) {
         boss->step = 0;
         boss->timer = SPIDER_REST;
         gCurTask->main = CODE(sub_8030EE4);
+        TIME(0x08030E5C, 0x08030E8A, 0x08030E8Du, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
       }
     } break;
   }
+  TIME(0x08030E8C, 0x08030E98, BACK);
 }
 
 /** sub_8030EE4, 0x08030EB4: a frame of the fight: the spider checked against the players, and blown up at its
@@ -550,49 +737,133 @@ void sub_8030EE4(void) {
   boss->qOffsetY += boss->qSpeedY;
   worldX = TO_WORLD_POS(boss->base.meX, boss->base.regionX) + I(boss->qOffsetX);
   worldY = TO_WORLD_POS(me->y, boss->base.regionY) + I(boss->qOffsetY);
+  TIME(0x08030EB4, 0x08030F1A, 0x08030875u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, EW, IW);
 
   sub_80308A4(worldX, worldY);
+  TIME(0x08030F1C, 0x08030F26, boss->hits >= SPIDER_LAST_HITS ? 0x08030F29u : 0x08030F3Du, IW);
   if (boss->hits >= SPIDER_LAST_HITS) {
+    TIME(0x08030F28, 0x08030F2A, 0x080311A5u);
     sub_80311D4();
+    TIME(0x08030F2C, 0x08030F2C, 0x0803118Bu);
+    TIME(0x0803118A, 0x08031198, BACK);
     return;
   }
 
   PlaceSpider(worldX, worldY);
-
+#ifndef MATCHING
+  // (for the console's time: the spider placed, then whether Eggman's look ends, which ResetEggmanLook changes)
+  if (s2->variant == EGGMAN_SITTING) {
+    TIME(0x08030F3C, 0x08030F62, 0x08030F7Du, IW, IW, IW, IW, IW, IW, IW, IW);
+  } else {
+    TIME(0x08030F3C, 0x08030F62, 0x08030F65u, IW, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08030F64, 0x08030F6E, (s2->frameFlags & SPRITE_FLAG_ANIM_OVER) ? 0x08030F71u : 0x08030F7Du, IW);
+  }
+  {
+    int ends = s2->variant != EGGMAN_SITTING && (s2->frameFlags & SPRITE_FLAG_ANIM_OVER);
+#endif
   ResetEggmanLook();
+#ifndef MATCHING
+    if (ends) TIME(0x08030F70, 0x08030F7A, 0x08030F7Du, IW, IW);
+  }
+#endif
 
+  TIME(0x08030F7C, 0x08030F80, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x08030F82, 0x08030F86, 0x080034CDu);
   UpdateSpriteAnimation(s2);
 
   PlaceEggman();
+#ifndef MATCHING
+  if (s->graphics.anim == ANIM_EGG_SPIDER) {
+    TIME(0x08030F88, 0x08030FA8, 0x08030FABu, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08030FAA, 0x08030FC0, 0x0803099Du, IW, ROM, ROM, IW);
+  } else {
+    TIME(0x08030F88, 0x08030FA8, 0x08030FBFu, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08030FBE, 0x08030FC0, 0x0803099Du);
+  }
+#endif
 
   sub_80309CC();
 
+  TIME(0x08030FC2, 0x08030FCA, boss->calmFrames != 0 ? 0x08030FCDu : 0x08030FD1u, IW);
   if (boss->calmFrames != 0) {
     boss->calmFrames--;
+    TIME(0x08030FCC, 0x08030FCE, 0x08030FD1u, IW);
   }
 
+#ifndef MATCHING
+  // (for the console's time: the step's tests, one, then more or less than one, then which)
+  TIME(0x08030FD0, 0x08030FDA, boss->step == 1 ? 0x08031099u : 0x08030FDDu, IW);
+  if (boss->step != 1) {
+    TIME(0x08030FDC, 0x08030FDE, boss->step > 1 ? 0x08031005u : 0x08030FE1u);
+    if (boss->step == 0) {
+      TIME(0x08030FE0, 0x08030FE2, 0x08031011u);
+    } else {
+      TIME(0x08031004, 0x08031006, boss->step == 2 ? 0x080310DFu : 0x08031009u);
+      if (boss->step != 2) {
+        TIME(0x08031008, 0x0803100A, boss->step == 3 ? 0x0803100Du : 0x0803100Fu);
+        if (boss->step == 3) TIME(0x0803100C, 0x0803100C, 0x08031131u);
+        else TIME(0x0803100E, 0x0803100E, 0x0803118Bu);
+      }
+    }
+  }
+#endif
   switch (boss->step) {
     case 0: {
+      TIME(0x08031010, 0x0803101E, boss->timer != 1 ? 0x08031021u : 0x08031023u, IW, IW);
       if (--boss->timer != 0) {
+        TIME(0x08031020, 0x08031020, 0x0803118Bu);
+        TIME(0x0803118A, 0x08031198, BACK);
         return;
       }
       s->variant = SPIDER_WALKING;
+#ifndef MATCHING
+      {
+        // (the random number's step, its multiply by the number it's multiplied by, then the remainder by nine)
+        u32 next = gPseudoRandom * 0x196225 + 0x3C6EF35F;
+        TIME(0x08031022, 0x0803103A, 0x08099A61u, IW, IW, 0x00196225u, IW);
+        UmodsiTime(next, STOPS);
+      }
+#endif
       stop = (u32)PseudoRandom32() % (u32)STOPS;
       boss->qTargetX = Q(gEggSpiderStops[stop]);
+      TIME(0x0803103C, 0x08031054, boss->qOffsetX == boss->qTargetX ? 0x08031057u : 0x0803106Bu, ROM, IW, IW);
       if (boss->qOffsetX == boss->qTargetX) {
+        TIME(0x08031056, 0x0803105C, 0x08099919u);
+#ifndef MATCHING
+        ModsiTime(stop + STOP_INSTEAD, STOPS);
+#endif
         boss->qTargetX = Q(gEggSpiderStops[(stop + STOP_INSTEAD) % STOPS]);
+        TIME(0x0803105E, 0x08031068, 0x0803106Bu, ROM, IW);
       }
+      TIME(0x0803106A, 0x08031070, boss->qOffsetX <= boss->qTargetX ? 0x08031073u : 0x08031089u, IW, IW);
       if (boss->qOffsetX <= boss->qTargetX) {
         boss->qSpeedX = +SPIDER_WALK_SPEED;
         boss->step = 1;
+        TIME(0x08031072, 0x08031076, 0x0803108Bu);
       } else {
         boss->qSpeedX = -SPIDER_WALK_SPEED;
         boss->step = 1;
+        TIME(0x08031088, 0x08031088, 0x0803108Bu);
       }
+      TIME(0x0803108A, 0x08031090, 0x0803118Bu, IW, IW);
     } break;
 
     case 1: {
+#ifndef MATCHING
+      // (for the console's time: which way it walks, and whether it's past the place it walks to)
+      if (boss->qSpeedX > 0) {
+        TIME(0x08031098, 0x0803109C, 0x0803109Fu, IW);
+        TIME(0x0803109E, 0x080310A8, boss->qOffsetX > boss->qTargetX ? 0x080310ABu : 0x080310BDu, IW, IW);
+        if (boss->qOffsetX > boss->qTargetX) TIME(0x080310AA, 0x080310AA, 0x080310C3u);
+        else TIME(0x080310BC, 0x080310C0, 0x0803118Bu);
+      } else {
+        TIME(0x08031098, 0x0803109C, 0x080310ADu, IW);
+        TIME(0x080310AC, 0x080310B6, boss->qOffsetX < boss->qTargetX ? 0x080310B9u : 0x080310BDu, IW, IW);
+        if (boss->qOffsetX < boss->qTargetX) TIME(0x080310B8, 0x080310BA, 0x080310BDu);
+        TIME(0x080310BC, 0x080310C0, boss->qOffsetX < boss->qTargetX ? 0x080310C3u : 0x0803118Bu);
+      }
+#endif
       if (boss->qSpeedX > 0) {
         if (boss->qOffsetX > boss->qTargetX) {
           arrived = 1;
@@ -609,40 +880,64 @@ void sub_8030EE4(void) {
         boss->timer = SPIDER_REST;
         boss->step = 2;
         s->variant = SPIDER_STILL;
+        TIME(0x080310C2, 0x080310DC, 0x0803118Bu, IW, IW, IW, IW, IW, IW);
       }
     } break;
 
     case 2: {
+      TIME(0x080310DE, 0x080310EC, boss->timer != 1 ? 0x0803118Bu : 0x080310EFu, IW, IW);
       if (--boss->timer == 0) {
+        TIME(0x080310EE, 0x080310F2, boss->calmFrames != 0 ? 0x080310F5u : 0x080310FDu, IW);
         if (boss->calmFrames != 0) {
           boss->timer = SPIDER_REST;
           boss->step = 0;
+          TIME(0x080310F4, 0x080310FA, 0x0803118Bu, IW, IW);
         } else {
           boss->timer = SPIDER_STAMP_FRAMES;
           boss->step = 3;
           s->variant = SPIDER_STAMPING;
+          TIME(0x080310FC, 0x08031116, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x0803118Bu : 0x08031119u, IW, IW,
+               IW, IW);
 
           if (!(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+            TIME(0x08031118, 0x08031128, 0x0804CBE1u);
             CreateScreenShake(STAMP_SHAKE_STRENGTH, STAMP_SHAKE_FADE, STAMP_SHAKE_SHAKES, STAMP_SHAKE_FRAMES,
                               STAMP_SHAKE_FLAGS);
+            TIME(0x0803112A, 0x0803112A, 0x0803118Bu);
           }
         }
       }
     } break;
 
     case 3: {
+      TIME(0x08031130, 0x0803113E, boss->timer != 1 ? 0x08031155u : 0x08031141u, IW, IW);
       if (--boss->timer == 0) {
         boss->timer = SPIDER_REST;
         boss->step = 0;
         boss->calmFrames = SPIDER_CALM_FRAMES;
         s->variant = SPIDER_STILL;
-      } else if (((boss->timer % gEggSpiderIcicleRates[boss->hits]) == 0)
-                 && !(gStagePlayer.moveState & MOVESTATE_DEAD)) {
-        CreateIciclePlatform(boss);
-        m4aSongNumStart(SE_ICICLE);
+        TIME(0x08031140, 0x08031152, 0x0803118Bu, IW, IW, IW, IW);
+      } else {
+#ifndef MATCHING
+        // (for the console's time: the frames left by the rate of icicles for the hits taken, the remainder by
+        // libgcc's, then whether the player is alive)
+        TIME(0x08031154, 0x0803116C, 0x08099919u, IW, IW, ROM);
+        ModsiTime(boss->timer, gEggSpiderIcicleRates[boss->hits]);
+        TIME(0x0803116E, 0x08031170, (boss->timer % gEggSpiderIcicleRates[boss->hits]) != 0 ? 0x0803118Bu : 0x08031173u);
+        if ((boss->timer % gEggSpiderIcicleRates[boss->hits]) == 0)
+          TIME(0x08031172, 0x0803117C, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x0803118Bu : 0x0803117Fu, IW);
+#endif
+        if (((boss->timer % gEggSpiderIcicleRates[boss->hits]) == 0)
+            && !(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+          TIME(0x0803117E, 0x08031182, 0x08031969u);
+          CreateIciclePlatform(boss);
+          TIME(0x08031184, 0x08031188, 0x080977E5u);
+          m4aSongNumStart(SE_ICICLE);
+        }
       }
     } break;
   }
+  TIME(0x0803118A, 0x08031198, BACK);
 }
 
 /** A piece thrown off the beaten spider from a place, turning, towards where it faces or away when `away`. */
@@ -864,11 +1159,16 @@ void CreateIciclePlatform(struct EggSpider *boss) {
   u32 step;
 
   me = boss->base.me;
+  TIME(0x08031968, 0x08031988, 0x08001589u, IW);
   t = TaskCreate(CODE(sub_8031AB4), sizeof(struct IciclePlatform), ICICLE_PRIORITY, 0, NULL);
   icicle = TASK_DATA(t);
   s = &icicle->s;
   icicle->worldX = TO_WORLD_POS(boss->base.meX, boss->base.regionX);
   icicle->worldY = TO_WORLD_POS(me->y, boss->base.regionY);
+#ifndef MATCHING
+  // (for the console's time: the random number as it was, and its next two, each what a multiply multiplies)
+  u32 seed = gPseudoRandom, seed1 = seed * 0x196225 + 0x3C6EF35F, seed2 = seed1 * 0x196225 + 0x3C6EF35F;
+#endif
 
   step = (u32)PseudoRandom32() >> 1;
   step &= ICICLE_STEPS;
@@ -893,6 +1193,8 @@ void CreateIciclePlatform(struct EggSpider *boss) {
   s->palId = 0;
   s->hitboxes[0].index = -1;
   s->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0803198A, 0x08031A52, BACK, IW, IW, IW, IW, EW, IW, IW, IW, seed, IW, IW, IW, IW, IW, seed1, seed2, IW, IW, IW,
+       IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
 }
 
 /** sub_8031AB4, 0x08031A84: a frame of an icicle falling faster and faster, an eighth as fast once its top is under
@@ -911,62 +1213,122 @@ void sub_8031AB4(void) {
   icicle = TASK_DATA(gCurTask);
   boss = TASK_DATA(TASK_PARENT(gCurTask));
   s = &icicle->s;
+  TIME(0x08031A84, 0x08031AC4,
+       ((icicle->worldY + I(icicle->qOffsetY)) - ICICLE_TOP) < gStageWater.currentWaterLevel ? 0x08031AC7u : 0x08031AE5u,
+       IW, IW, IW, IW, IW, IW, IW);
   if (((icicle->worldY + I(icicle->qOffsetY)) - ICICLE_TOP) < gStageWater.currentWaterLevel) {
     icicle->qSpeed += icicle->qGravity;
     icicle->qOffsetY += icicle->qSpeed;
     fall = icicle->qSpeed;
+    TIME(0x08031AC6, 0x08031AD4, 0x08031B25u, IW, IW, IW, IW);
+#ifndef MATCHING
+    TIME(0x08031B24, 0x08031B2C, icicle->qOffsetY > ICICLE_GONE_Y ? 0x08031B2Fu : 0x08031B37u, IW);
+#endif
   } else {
     inWater = 1;
+    TIME(0x08031AE4, 0x08031AF4, boss->hits >= SPIDER_LAST_HITS ? 0x08031AF7u : 0x08031B01u, IW);
     if (boss->hits >= SPIDER_LAST_HITS) {
       icicle->qSpeed += icicle->qGravity;
+      TIME(0x08031AF6, 0x08031AFA, 0x08031B0Du, IW, IW);
+      TIME(0x08031B0C, 0x08031B16, icicle->qSpeed >= 0 ? 0x08031B1Bu : 0x08031B19u, IW, IW);
     } else {
+#ifndef MATCHING
+      // (for the console's time: an eighth of the speeding up, rounded towards 0, as the original shifts a negative
+      // one only once it's had 7 added)
+      if (icicle->qGravity >= 0) {
+        TIME(0x08031B00, 0x08031B04, 0x08031B09u, IW);
+        TIME(0x08031B08, 0x08031B16, icicle->qSpeed + icicle->qGravity / ICICLE_WATER_DIVISOR >= 0 ? 0x08031B1Bu : 0x08031B19u,
+             IW, IW, IW);
+      } else {
+        TIME(0x08031B00, 0x08031B16, icicle->qSpeed + icicle->qGravity / ICICLE_WATER_DIVISOR >= 0 ? 0x08031B1Bu : 0x08031B19u,
+             IW, IW, IW, IW);
+      }
+#endif
       icicle->qSpeed += icicle->qGravity / ICICLE_WATER_DIVISOR;
     }
 
     icicle->qOffsetY += icicle->qSpeed / ICICLE_WATER_DIVISOR;
     fall = icicle->qSpeed / ICICLE_WATER_DIVISOR;
+#ifndef MATCHING
+    TIME(icicle->qSpeed >= 0 ? 0x08031B1A : 0x08031B18, 0x08031B2C,
+         icicle->qOffsetY > ICICLE_GONE_Y ? 0x08031B2Fu : 0x08031B37u, IW, IW, IW);
+#endif
   }
 
   if (icicle->qOffsetY > ICICLE_GONE_Y) {
+    TIME(0x08031B2E, 0x08031B32, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08031B34, 0x08031B34, 0x08031C73u);
+    TIME(0x08031C72, 0x08031C80, BACK);
     return;
   }
 
   worldX = icicle->worldX + I(icicle->qOffsetX);
   worldY = icicle->worldY + I(icicle->qOffsetY);
+  TIME(0x08031B36, 0x08031B5C, 0x080034CDu, IW, IW, IW);
   UpdateSpriteAnimation(s);
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
+#ifndef MATCHING
+  TIME(0x08031B5E, 0x08031B80, (void *)boss == TASK_DATA_NONE ? 0x08031BB5u : 0x08031B83u, IW, IW, IW, IW);
+  if ((void *)boss != TASK_DATA_NONE)
+    TIME(0x08031B82, 0x08031B8E, boss->hits >= SPIDER_LAST_HITS ? 0x08031BB5u : 0x08031B91u, IW);
+#endif
 
   if (((void *)boss != TASK_DATA_NONE) && (boss->hits < SPIDER_LAST_HITS)) {
+    TIME(0x08031B90, 0x08031B9A, 0x0800BFEDu);
     Coll_Player_Boss_Hitbox1((struct PlayerSprite2 *)s, worldX, worldY, &gStagePlayer);
+    TIME(0x08031B9C, 0x08031BA6, gNumSingleplayerCharacters == 2 ? 0x08031BA9u : 0x08031BB5u, IW);
     if (gNumSingleplayerCharacters == 2) {
+      TIME(0x08031BA8, 0x08031BB2, 0x0800BFEDu);
       Coll_Player_Boss_Hitbox1((struct PlayerSprite2 *)s, worldX, worldY, &gStagePartner);
     }
   }
+  TIME(0x08031BB4, 0x08031BB8, inWater != 0 ? 0x08031BBBu : 0x08031BCFu);
   if (inWater != 0) {
+    TIME(0x08031BBA, 0x08031BCC, 0x0800B2BDu);
     Coll_Player_PlatformCrumbling(s, worldX, worldY, &gStagePlayer);
   }
 
+#ifndef MATCHING
+  TIME(0x08031BCE, 0x08031BD8, (gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ) ? 0x08031BDBu : 0x08031C11u, IW);
+  if (gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)
+    TIME(0x08031BDA, 0x08031BDE, gStagePlayer.unk28 == (u32)s ? 0x08031BE1u : 0x08031C11u, IW);
+#endif
   if ((gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ) && (gStagePlayer.unk28 == (u32)s)) {
+    TIME(0x08031BE0, 0x08031BE8, icicle->qOffsetY > ICICLE_LET_GO_Y ? 0x08031BEBu : 0x08031C05u, IW);
     if (icicle->qOffsetY > ICICLE_LET_GO_Y) {
       gStagePlayer.moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+      TIME(0x08031BEA, 0x08031BF2, 0x08031C11u, IW);
     } else {
       gStagePlayer.y += Q(1) + fall;
+      TIME(0x08031C04, 0x08031C0E, 0x08031C11u, IW, IW);
     }
   }
+  TIME(0x08031C10, 0x08031C1A, gNumSingleplayerCharacters == 2 ? 0x08031C1Du : 0x08031C6Du, IW);
   if (gNumSingleplayerCharacters == 2) {
+    TIME(0x08031C1C, 0x08031C30, 0x0800B2BDu);
     Coll_Player_PlatformCrumbling(s, worldX, worldY, &gStagePartner);
 
+#ifndef MATCHING
+    TIME(0x08031C32, 0x08031C3A, (gStagePartner.moveState & MOVESTATE_STOOD_ON_OBJ) ? 0x08031C3Du : 0x08031C6Du, IW);
+    if (gStagePartner.moveState & MOVESTATE_STOOD_ON_OBJ)
+      TIME(0x08031C3C, 0x08031C40, gStagePartner.unk28 == (u32)s ? 0x08031C43u : 0x08031C6Du, IW);
+#endif
     if ((gStagePartner.moveState & MOVESTATE_STOOD_ON_OBJ) && (gStagePartner.unk28 == (u32)s)) {
+      TIME(0x08031C42, 0x08031C4A, icicle->qOffsetY > ICICLE_LET_GO_Y ? 0x08031C4Du : 0x08031C61u, IW);
       if (icicle->qOffsetY > ICICLE_LET_GO_Y) {
         gStagePartner.moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+        TIME(0x08031C4C, 0x08031C54, 0x08031C6Du, IW);
       } else {
         gStagePartner.y += Q(1) + fall;
+        TIME(0x08031C60, 0x08031C6A, 0x08031C6Du, IW, IW);
       }
     }
   }
+  TIME(0x08031C6C, 0x08031C70, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08031C72, 0x08031C80, BACK);
 }
 
 /** TaskDestructor_8031CB4, 0x08031C84: the spider's tiles and Eggman's given back when its task ends. */
