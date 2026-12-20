@@ -27,6 +27,7 @@ import { librariesFile, versionLibraries } from './libraries.mjs';
 import { BINARYEN_VERSION, binaryen } from './binaryen.mjs';
 import { WASM2C_RUNTIME, runtimeSources, wasm2c } from './wasm2c.mjs';
 import { readOriginal } from './proof-files.mjs';
+import { scopeTwinsInTree } from './twins.mjs';
 import { parseAchievementsList } from '../../src/lib/achievements-parse.mjs';
 
 // a version's original.json as it reads it, or null for one that has none
@@ -373,8 +374,8 @@ function subsetTree(paths, flat) {
  *  and again only when one of those changes. The compiler runs with no file but those in `files`, every file of each
  *  folder on its include path and of the kit's own folders it includes from by their path, so every header a source
  *  can include is in the key, as is every flag and define in `args`. With no compiler installed, nothing is kept. */
-export async function keptObject(files, args, make) {
-  const compiler = compilerVersion(), file = compiler ? join(OBJECTS, `${buildFingerprint(files, args, compiler)}.o`) : null;
+export async function keptObject(files, args, make, keyFiles = files) {
+  const compiler = compilerVersion(), file = compiler ? join(OBJECTS, `${buildFingerprint(keyFiles, args, compiler)}.o`) : null;
   if (file && existsSync(file)) {
     // a kept object's time is when a build last took it
     const now = new Date();
@@ -455,9 +456,12 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
       own.push(rel);
       continue;
     }
-    const tree = forcedInclude ? files : subsetTree(reachedFromFiles(rel, flatFiles), flatFiles);
+    const reachedPaths = forcedInclude ? [...flatFiles.keys()].sort() : reachedFromFiles(rel, flatFiles);
+    const tree = forcedInclude ? files : subsetTree(reachedPaths, flatFiles);
+    const keyFlat = scopeTwinsInTree(reachedPaths, flatFiles);
+    const keyTree = keyFlat === flatFiles ? tree : subsetTree(reachedPaths, keyFlat);
     const ask = ['clang', ...compileArgs, '-c', rel, '-o', 'object.o'];
-    const cacheFile = compiler ? join(OBJECTS, `${buildFingerprint(tree, ask, compiler)}.o`) : null;
+    const cacheFile = compiler ? join(OBJECTS, `${buildFingerprint(keyTree, ask, compiler)}.o`) : null;
     const slot = units.length;
     if (cacheFile && existsSync(cacheFile)) {
       try { utimesSync(cacheFile, now, now); } catch {}
@@ -1463,7 +1467,7 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }, o
   const keptDir = join(stackOut, 'kept');
   const newestInputMtime = Math.max(
     statSync(join(REPO, 'tools', 'gba', 'stack.mjs')).mtimeMs,
-    ...withSrc.flatMap(dir => (existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.h')).map(n => statSync(join(dir, n)).mtimeMs) : [])),
+    ...withSrc.flatMap(dir => (existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.h') && n !== 'twins.h').map(n => statSync(join(dir, n)).mtimeMs) : [])),
   );
   let staleCount = 0;
   for (const file of stackable) {

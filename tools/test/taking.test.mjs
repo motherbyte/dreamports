@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -250,4 +250,34 @@ test('a task another session makes is neither theirs nor free, whatever its clai
   const named = ask(new Set([7]), { named: '#7' });
   assert.deepEqual([named.do, named.piece], ['take', free]);
   assert.equal(ask(new Set([7, 8, 9])).do, 'stop');
+});
+
+test('stillHere removes expired dead-session notes instead of reviving them and leaves active other notes untouched (#2652)', () => {
+  const { root, dir, one } = folders();
+  try {
+    const all = computer();
+    assert.equal(seen(all, 22, dir, one).take(REPOSITORY, 7), true);
+    const notePath = join(dir, readdirSync(dir).find(name => name.startsWith('folder-')));
+    const now = Date.now();
+    const expired = new Date(now - QUIET - 60_000);
+    utimesSync(notePath, expired, expired);
+
+    // Dead processes + expired mtime: a new session with a session id deletes the stale note instead of reviving it.
+    const dead = later(all, [22, 21, 20], []);
+    stillHere({ dir, folder: one, all: dead, mine: chainOf(all, 32), session: 'CLAUDE_CODE_SESSION_ID:new-1', now });
+    assert.equal(readdirSync(dir).some(name => name.startsWith('folder-')), false);
+
+    // Active other session: stillHere must neither steal the note nor bump its mtime.
+    assert.equal(seen(all, 22, dir, one, { session: 'CLAUDE_CODE_SESSION_ID:owner-1' }).take(REPOSITORY, 8), true);
+    const ownerPath = join(dir, readdirSync(dir).find(name => name.startsWith('folder-')));
+    const older = new Date(now - 5_000);
+    utimesSync(ownerPath, older, older);
+    const before = readFileSync(ownerPath, 'utf8');
+    const beforeMtime = statSync(ownerPath).mtimeMs;
+    stillHere({ dir, folder: one, all, mine: chainOf(all, 32), session: 'CLAUDE_CODE_SESSION_ID:other-1', now });
+    assert.equal(readFileSync(ownerPath, 'utf8'), before);
+    assert.equal(statSync(ownerPath).mtimeMs, beforeMtime);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

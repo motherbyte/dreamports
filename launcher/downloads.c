@@ -1610,7 +1610,7 @@ int dp_downloads_fetch_manifest(
       }
     } else if (sig_fail && !warning[0]) {
       snprintf(sig_err, sizeof sig_err, "%s", (err && err[0]) ? err : "Its list is not signed by the release key.");
-      snprintf(warning, sizeof warning, "Passed over %.150s: its list of games is not signed by the release key.",
+      snprintf(warning, sizeof warning, "Passed over %.900s: its list of games is not signed by the release key.",
                cands[i]);
     } else if (!sig_fail) {
       if (cand_missing) any_missing = 1;

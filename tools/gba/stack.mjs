@@ -43,6 +43,7 @@ import { filesIn, preprocess } from './match.mjs';
 import { buildCompilers, compilerPath, isCompilerBuilt } from './agbcc.mjs';
 import { withBuildTools } from './build.mjs';
 import { routineMap, stackMap } from './stack-map.mjs';
+import { isTwinsHeaderPath, scopedTwinsHeader } from '../lib/twins.mjs';
 
 const REGISTER = { r0: 0, r1: 1, r2: 2, r3: 3, r4: 4, r5: 5, r6: 6, r7: 7, r8: 8, r9: 9, r10: 10, r11: 11, ip: 12, r12: 12, lr: 14 };
 const hex = n => `0x${(n >>> 0).toString(16).toUpperCase()}u`;
@@ -1012,7 +1013,15 @@ function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang,
   if (!files.has(start)) return null;
   // a file the compiler is told to take in before the first line is one no text names: then every file there is
   const forced = args.some(arg => /^-(include|imacros)/.test(arg));
-  const reached = (forced ? [...files.keys()].sort() : reachedFrom(start, files)).map(path => [path, once(`sha1 ${path}`, () => sha1(files.get(path)))]);
+  const reachedPaths = forced ? [...files.keys()].sort() : reachedFrom(start, files);
+  const twinsPaths = reachedPaths.filter(isTwinsHeaderPath);
+  const nonTwinsBufs = twinsPaths.length ? reachedPaths.filter(p => !isTwinsHeaderPath(p)).map(p => files.get(p)) : null;
+  const reached = reachedPaths.map(path => [
+    path,
+    isTwinsHeaderPath(path)
+      ? sha1(scopedTwinsHeader(files.get(path), nonTwinsBufs))
+      : once(`sha1 ${path}`, () => sha1(files.get(path))),
+  ]);
   return sha1(JSON.stringify([
     2070, tools, clang, compiler.name, compiler.flags, cc, args, start, inRepo(root), includes.map(inRepo), reached,
     defined.map(t => [t.name, t.address]), [...matched].sort(), defined.map(t => same.get(t.name) ?? 0), routinesFrom === undefined ? null : sha1(routinesFrom),
