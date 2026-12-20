@@ -125,6 +125,7 @@ void RecordInputHistory(u16 keys) {
 /** TaskDestructor_SmallAirBubble, 0x0804C3C8: a small air bubble gone, and one fewer rising. */
 void TaskDestructor_SmallAirBubble(struct Task *t) {
   gSmallAirBubbleCount--;
+  TIME(0x0804C3C8, 0x0804C3D0, BACK, IW, IW);
 }
 
 /** How a sprite is turned, stretched and placed: TransformSprite's second value (sprite.c). */
@@ -204,7 +205,10 @@ void Task_SmallAirBubble(void) {
 #endif
   if ((u16)(tf->x + 32) > 304 || (u16)(tf->y + 32) > 224 || gStageWater.currentWaterLevel < 0
       || (y >> 8) - 3 < gStageWater.currentWaterLevel || b->t > 480) {
+    TIME(0x0804C23A, 0x0804C23E, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0804C240, 0x0804C240, 0x0804C2ABu);
+    TIME(0x0804C2AA, 0x0804C2AE, BACK);
     return;
   }
 
