@@ -17,6 +17,7 @@ typedef struct {
 
 void sub_8006228(u8 bg, u8 param1, u8 param2, u8 param3, u8 param4, u8 param5);
 void sub_80064A8(u8 bg, u8 param1, u8 param2, u8 param3, u8 param4, u8 param5);
+void sub_800672C(u8 bg, TriParam1 *arg1);
 void sub_800724C(u8 bg, TriParam1 *arg1);
 void sub_8007738(u8 bg, u8 first, u8 last, u16 angle1, u8 amp1, u8 step1, u16 angle2, u8 amp2, u8 step2, s16 bgX,
                  s16 bgY);
