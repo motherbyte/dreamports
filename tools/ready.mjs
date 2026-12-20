@@ -96,8 +96,15 @@ export async function run(args) {
     ...(main ? [['credit', [process.execPath, [join(REPO, '.github', 'credit', 'credit.mjs'), main]]]] : []),
   ];
   const preResults = await Promise.all(preTasks.map(([, spec]) => runAsync(spec[0], spec[1], spec[2])));
-  preTasks.forEach(([name], i) => recordStep(name, preResults[i]));
-  if (failed.includes('notes') || failed.includes('port map') || failed.includes('credit') || (!task && failed.includes('proofs'))) {
+  const preOut = new Map();
+  preTasks.forEach(([name], i) => {
+    recordStep(name, preResults[i]);
+    preOut.set(name, `${preResults[i].stdout}\n${preResults[i].stderr}`);
+  });
+  const part = task && readCodeMap(game) ? groupNamed(tasksOf(game, readCodeMap(game)), task) : null;
+  const proofsStale = failed.includes('proofs') && /changed since/.test(preOut.get('proofs') ?? '');
+  const stopOnProofs = failed.includes('proofs') && (!task || !part?.part || proofsStale);
+  if (failed.includes('notes') || failed.includes('port map') || failed.includes('credit') || stopOnProofs) {
     console.log('Nothing was played: fix what failed above and run it again.');
     console.log(`Not ready: ${failed.join(', ')}.`);
     return 1;
@@ -133,7 +140,6 @@ export async function run(args) {
     } else if (clips.changed) console.log(`clips: ${clips.good} of the ${clips.changed} that show what this step changed ${clips.good === 1 ? 'keeps' : 'keep'} the rules.`);
   }
   // a task that is a part of the game is done once the part is proven by its recording too (lib/part-functions.mjs)
-  const part = task && readCodeMap(game) ? groupNamed(tasksOf(game, readCodeMap(game)), task) : null;
   if (part?.part && !readProof(game)?.gameplay?.parts?.some(each => each.name === part.name && each.proven)) {
     failed.push('the part');
     console.log(`the part: ${part.name} isn't proven by its recording yet, so its task isn't done: its functions' proofs can go out as they are, in a pull request that names the task with Refs.`);

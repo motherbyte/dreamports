@@ -294,3 +294,26 @@ test('prepareWorktree links content-addressed caches and seeds mutable per-game 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('prepareWorktree hydrates externally created linked worktrees without moving them (#2631)', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const mainLocal = join(repo, '.dreamports');
+    mkdirSync(join(mainLocal, 'c', 'objects'), { recursive: true });
+    mkdirSync(join(mainLocal, 'reference'), { recursive: true });
+    writeFileSync(join(mainLocal, 'c', 'objects', 'ext.o'), 'ext-obj');
+    writeFileSync(join(mainLocal, 'reference', 'ext.bin'), 'ext-ref');
+
+    const extWt = join(root, 'external-wt');
+    git(repo, 'worktree', 'add', '-b', 'feat/1-ext', extWt, 'main');
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+
+    const res = prepareWorktree({ repo: extWt, noFetch: true, session: 'CLAUDE_SESSION_ID:ext-1', dir: notesDir });
+    assert.deepEqual(res, { isolated: false, folder: realpathSync(extWt) });
+    assert.equal(readFileSync(join(extWt, '.dreamports', 'c', 'objects', 'ext.o'), 'utf8'), 'ext-obj');
+    assert.equal(readFileSync(join(extWt, '.dreamports', 'reference', 'ext.bin'), 'utf8'), 'ext-ref');
+    assert.equal(realpathSync(join(extWt, '.dreamports', 'c', 'objects')), realpathSync(join(mainLocal, 'c', 'objects')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { CLIP_FRAMES, baseWithMerge, changedText, clipLinks, clipProblems, clipsToShow, clipWindow, firstChanged, gameAt, gamesChanged, gamesShownIn, newFramesIn, recordingHash, stepClips } from '../lib/clips.mjs';
 import { pathsOf } from '../../.github/first-entry/rules.mjs';
 import { readRecording } from '../lib/recording.mjs';
-import { checkClips, safeFetchUrl } from '../clips-check.mjs';
+import { checkClips, download, safeFetchUrl } from '../clips-check.mjs';
 
 const RECORDING = '{"about": "A, then nothing.", "frames": 2000, "held": [[0, []]]}\n';
 const FILE = 'games/a-game/proof/recordings/a-test.json';
@@ -338,4 +338,35 @@ test('clips-check refuses non-HTTPS, loopback, metadata, private IP, and userinf
     'https://[::1]/loopback',
     'https://user:pass@example.com/clip.mp4',
   ]) assert.equal(safeFetchUrl(bad), null, bad);
+});
+
+test('clips-check download retries HTTP 404 briefly before succeeding or giving up (#2631)', async () => {
+  const sleeps = [];
+  let calls = 0;
+  const ok = await download('https://motherbyte.github.io/dreamports/clips/a.json', 1024, {
+    retries: 4,
+    retryBaseMs: 10,
+    sleep: async ms => { sleeps.push(ms); },
+    fetchFn: async () => {
+      calls++;
+      if (calls < 3) return new Response('not found', { status: 404 });
+      return new Response('{"ok":true}', { status: 200 });
+    },
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(sleeps, [10, 20]);
+  assert.equal(ok.toString('utf8'), '{"ok":true}');
+
+  let missingCalls = 0;
+  const missing = await download('https://motherbyte.github.io/dreamports/clips/missing.json', 1024, {
+    retries: 3,
+    retryBaseMs: 5,
+    sleep: async () => {},
+    fetchFn: async () => {
+      missingCalls++;
+      return new Response('not found', { status: 404 });
+    },
+  });
+  assert.equal(missingCalls, 3);
+  assert.equal(missing, null);
 });
