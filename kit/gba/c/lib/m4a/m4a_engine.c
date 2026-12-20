@@ -784,26 +784,38 @@ void MPlayStart(struct MP2KPlayerState *mplayInfo, struct MP2KSongHeader *songHe
         || ((!mplayInfo->songHeader || !(mplayInfo->tracks[0].status & MPT_FLG_START))
             && ((mplayInfo->status & MUSICPLAYER_STATUS_TRACK) == 0 || (mplayInfo->status & MUSICPLAYER_STATUS_PAUSE)))
         || (mplayInfo->priority <= songHeader->priority)) {
+        // the player's settings, a store each: a frame's end can come between any two, as one does in a load, and the
+        // Dreamport's frame ends after the run it comes in, so each store starts its own run and the frame ends with
+        // only the stores the console made
+        START_TIME(0x42, 0x44, M4A_AT(MPlayStart, 0x46), M4A_REACH(mplayInfo));
         mplayInfo->lockStatus++;
+        START_TIME(0x46, 0x48, M4A_AT(MPlayStart, 0x4A), M4A_REACH(mplayInfo));
         mplayInfo->status = 0;
+        START_TIME(0x4A, 0x4A, M4A_AT(MPlayStart, 0x4C), M4A_REACH(mplayInfo));
         mplayInfo->songHeader = songHeader;
+        START_TIME(0x4C, 0x4E, M4A_AT(MPlayStart, 0x50), M4A_REACH(mplayInfo), M4A_ROM);
         mplayInfo->voicegroup = songHeader->voicegroup;
+        START_TIME(0x50, 0x50, M4A_AT(MPlayStart, 0x52), M4A_REACH(mplayInfo));
         mplayInfo->priority = songHeader->priority;
+        START_TIME(0x52, 0x52, M4A_AT(MPlayStart, 0x54), M4A_REACH(mplayInfo));
         mplayInfo->clock = 0;
+        START_TIME(0x54, 0x56, M4A_AT(MPlayStart, 0x58), M4A_REACH(mplayInfo));
         mplayInfo->tempoRawBPM = 150;
+        START_TIME(0x58, 0x58, M4A_AT(MPlayStart, 0x5A), M4A_REACH(mplayInfo));
         mplayInfo->tempoInterval = 150;
+        START_TIME(0x5A, 0x5C, M4A_AT(MPlayStart, 0x5E), M4A_REACH(mplayInfo));
         mplayInfo->tempoScale = 0x100;
+        START_TIME(0x5E, 0x5E, M4A_AT(MPlayStart, 0x60), M4A_REACH(mplayInfo));
         mplayInfo->tempoCounter = 0;
+        START_TIME(0x60, 0x60, M4A_AT(MPlayStart, 0x62), M4A_REACH(mplayInfo));
         mplayInfo->fadeInterval = 0;
 
         i = 0;
         track = mplayInfo->tracks;
-        // the player's settings, then its tracks: each of the song's has its start, each one more of the player's
-        // is stopped, and the count each loop tests first is the song's, then the player's
-        START_TIME(0x42, 0x6C, M4A_AT(MPlayStart, 0 < songHeader->trackCount ? 0x6E : 0xA2), M4A_REACH(mplayInfo),
-                   M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_ROM, M4A_REACH(mplayInfo),
-                   M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo),
-                   M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_REACH(mplayInfo), M4A_ROM);
+        // then its tracks: each of the song's has its start, each one more of the player's is stopped, and the count
+        // each loop tests first is the song's, then the player's
+        START_TIME(0x62, 0x6C, M4A_AT(MPlayStart, 0 < songHeader->trackCount ? 0x6E : 0xA2), M4A_REACH(mplayInfo),
+                   M4A_REACH(mplayInfo), M4A_ROM);
         START_TIME_WHEN(0 < songHeader->trackCount, 0x6E, 0x72,
                         M4A_AT(MPlayStart, 0 < mplayInfo->trackCount ? 0x74 : 0xC2), M4A_REACH(mplayInfo));
 
