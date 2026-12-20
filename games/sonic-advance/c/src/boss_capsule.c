@@ -593,8 +593,12 @@ void Task_8016A14(void) {
   struct CapsuleTransform *tf;
 
   tf = &glass->transform;
+  TIME(0x080169C8, 0x080169EA, glass->timer == 0 ? 0x080169EDu : 0x080169FDu, IW, IW, IW, IW);
   if (glass->timer-- == 0) {
+    TIME(0x080169EC, 0x080169F0, 0x08001621u);
     TaskDestroy(gCurTask);
+    TIME(0x080169F2, 0x080169F2, 0x08016B1Bu);
+    TIME(0x08016B1A, 0x08016B1E, BACK);
     return;
   }
 
@@ -604,41 +608,63 @@ void Task_8016A14(void) {
   glass->worldY += glass->speedY >> 8;
   tf->x = glass->worldX - gStageCamera.x;
   tf->y = glass->worldY - gStageCamera.y;
+  TIME(0x080169FC, 0x08016A38, glass->speedX > 0 ? 0x08016A3Bu : 0x08016A8Du, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW, IW, IW);
 
   if (glass->speedX > 0) {
     tf->rotation = (tf->rotation + glass->turnSpeed) & ANGLE_MASK;
+#ifndef MATCHING
+    if (tf->scaleX > -2 * SCALE_1) TIME(0x08016A3A, 0x08016A60, 0x08016A63u, IW, IW, IW, IW, IW, IW, IW);
+    else TIME(0x08016A3A, 0x08016A56, 0x08016A63u, IW, IW, IW, IW, IW);
+#endif
     if (tf->scaleX > -2 * SCALE_1) {
       tf->scaleX -= glass->shrink;
     }
 
+    TIME(0x08016A62, tf->scaleX >= 0 ? 0x08016A6A : 0x08016A6C, tf->scaleX >= 0 ? 0x08016ABFu : 0x08016AD5u, IW, IW);
     if (tf->scaleX >= 0) {
       tf->scaleY = tf->scaleX;
+      TIME(0x08016ABE, 0x08016AC0, 0x08016AD9u, IW);
     } else {
       tf->scaleY = -tf->scaleX;
+      TIME(0x08016AD4, 0x08016AD6, 0x08016AD9u, IW);
     }
   } else {
     tf->rotation = (tf->rotation - glass->turnSpeed) & ANGLE_MASK;
+#ifndef MATCHING
+    if (tf->scaleX < +2 * SCALE_1) TIME(0x08016A8C, 0x08016AB2, 0x08016AB5u, IW, IW, IW, IW, IW, IW, IW);
+    else TIME(0x08016A8C, 0x08016AA8, 0x08016AB5u, IW, IW, IW, IW, IW);
+#endif
 
     if (tf->scaleX < +2 * SCALE_1) {
       tf->scaleX += glass->shrink;
     }
 
+    TIME(0x08016AB4, 0x08016ABC, tf->scaleX < 0 ? 0x08016AD5u : 0x08016ABFu, IW, IW);
     if (tf->scaleX >= 0) {
       tf->scaleY = tf->scaleX;
+      TIME(0x08016ABE, 0x08016AC0, 0x08016AD9u, IW);
     } else {
       tf->scaleY = -tf->scaleX;
+      TIME(0x08016AD4, 0x08016AD6, 0x08016AD9u, IW);
     }
   }
 
   if (SPRITE_FLAG_ROT_SCALE_ENABLE & glass->s.frameFlags) {
     glass->s.frameFlags = glass->s.frameFlags & ~SPRITE_FLAG_ROT_SCALE;
     glass->s.frameFlags |= gOamMatrixIndex++;
+    TIME(0x08016AD8, 0x08016B02, 0x080037D1u, IW, IW, IW, IW, IW, IW);
     TransformSprite(&glass->s, tf);
+    TIME(0x08016B04, 0x08016B04, 0x08016B15u);
+    TIME(0x08016B14, 0x08016B18, 0x08004159u);
   } else {
     glass->s.x = tf->x;
     glass->s.y = tf->y;
+    TIME(0x08016AD8, 0x08016AE0, 0x08016B0Du, IW);
+    TIME(0x08016B0C, 0x08016B18, 0x08004159u, IW, IW, IW, IW);
   }
   DisplaySprite(&glass->s);
+  TIME(0x08016B1A, 0x08016B1E, BACK);
 }
 
 /** Task_8016B6C, 0x08016B20: every fourth frame, four times, two of the zone's animals hopping off either way and two
@@ -930,20 +956,47 @@ void Task_PreBossCameraPan(void) {
   struct CameraPanning *pan = TASK_DATA(gCurTask);
 
   if (pan->top > gStageCamera.minY) {
+    TIME(0x08017280, 0x080172A4, 0x080172B7u, IW, IW, IW, IW, IW);
     gStageCamera.minY++;
+    TIME(0x080172B6, 0x080172B6, 0x080172B9u, IW);
   } else if (pan->top < gStageCamera.minY) {
+    TIME(0x08017280, 0x080172A0, 0x080172B1u, IW, IW, IW, IW, IW);
     gStageCamera.minY--;
+    TIME(0x080172B0, 0x080172B6, 0x080172B9u, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08017280, 0x080172A0, 0x080172B1u, IW, IW, IW, IW, IW);
+    TIME(0x080172B0, 0x080172B2, 0x080172B9u);
+  }
+#endif
 
   if (pan->bottom > gStageCamera.maxY) {
+    TIME(0x080172B8, 0x080172C8, 0x080172D1u, IW, IW, IW);
     gStageCamera.maxY++;
+    TIME(0x080172D0, 0x080172D0, 0x080172D3u, IW);
   } else if (pan->bottom < gStageCamera.maxY) {
+    TIME(0x080172B8, 0x080172C4, 0x080172CBu, IW, IW, IW);
     gStageCamera.maxY--;
+    TIME(0x080172CA, 0x080172D0, 0x080172D3u, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x080172B8, 0x080172C4, 0x080172CBu, IW, IW, IW);
+    TIME(0x080172CA, 0x080172CC, 0x080172D3u);
+  }
+#endif
 
   if ((pan->top == gStageCamera.minY) && (pan->bottom == gStageCamera.maxY)) {
+    TIME(0x080172D2, 0x080172DE, 0x08001621u, IW, IW, IW);
     TaskDestroy(gCurTask);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x080172D2, 0x080172D8, 0x080172E1u, IW, IW);
+  }
+#endif
+  TIME(0x080172E0, 0x080172E4, BACK);
 }
 
 /** Task_8017334, 0x080172E8: a frame of a player walking to where they stand at the act's end, to the right if
