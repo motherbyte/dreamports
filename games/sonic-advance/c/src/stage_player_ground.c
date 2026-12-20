@@ -449,7 +449,7 @@ void PlayerGroundAccel(struct StagePlayer *p) {
         TIME(0x0804504C, 0x0804504E, 0x08045051u);
         break;
       case 0x10:
-        TIME(0x08045046, 0x08045046, 0x0804504Du);
+        TIME(0x08045046, 0x0804504A, 0x080439F9u);
         PlayerMoveRight(p);
         TIME(0x0804504C, 0x0804504E, 0x08045051u);
         break;
@@ -1123,7 +1123,7 @@ void PlayerMoveLeft(struct StagePlayer *p) {
     if (!(p->moveState & 1)) {
       p->moveState &= ~0x20;
       p->unk40 = 22;
-      TIME(0x08043960, 0x08043972, 0x08043979u, IW, IW);
+      TIME(0x08043960, 0x08043976, 0x08045139u, IW, IW);
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
@@ -1170,10 +1170,10 @@ void PlayerMoveLeft(struct StagePlayer *p) {
 
     TIME(0x080439C2, 0x080439C8, speed <= 0x2FF ? 0x080439E9u : 0x080439CBu, IW);
     if (speed > 0x2FF) {
-      TIME(0x080439CA, 0x080439CA, 0x080439D1u);
+      TIME(0x080439CA, 0x080439CE, 0x080977E5u);
       m4aSongNumStart(115);
       p->unk40 = 9;
-      TIME(0x080439D0, 0x080439DA, 0x080439E1u, IW);
+      TIME(0x080439D0, 0x080439DE, 0x08045139u, IW);
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
@@ -1191,13 +1191,17 @@ void PlayerMoveRight(struct StagePlayer *p) {
   s32 accel = p->unk30;
   s32 decel = p->unk34;
 
+  TIME(0x080439F8, 0x08043A08, speed < 0 ? 0x08043A6Du : 0x08043A0Bu, IW, IW, IW, IW);
   if (speed >= 0) {
+    TIME(0x08043A0A, 0x08043A12, (p->moveState & 1) ? 0x08043A15u : 0x08043A35u, IW);
     if (p->moveState & 1) {
       p->moveState &= ~0x20;
       p->unk40 = 22;
+      TIME(0x08043A14, 0x08043A2A, 0x08045139u, IW, IW);
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+      TIME(0x08043A2C, 0x08043A32, 0x08043A35u, IW, IW);
     }
     p->moveState &= ~1;
 #ifndef MATCHING
@@ -1205,29 +1209,50 @@ void PlayerMoveRight(struct StagePlayer *p) {
 #endif
 
     speed += accel;
+    TIME(0x08043A34, 0x08043A42, speed > top ? 0x08043A45u : 0x08043A4Du, IW, IW);
     if (speed > top) {
       speed -= accel;
-      if (speed < top) speed = top;
+      TIME(0x08043A44, 0x08043A48, speed >= top ? 0x08043A4Du : 0x08043A4Bu);
+      if (speed < top) {
+        speed = top;
+        TIME(0x08043A4A, 0x08043A4A, 0x08043A4Du);
+      }
     }
     p->speedGroundX = speed;
 
-    if (!(p->moveState & 0x808000) && (s8)p->unk40 != 22) {
-      p->unk40 = 4;
-      PlayerSetHeight(p, 14);
-      p->unkE = 6;
-      p->unkF = 14;
+    TIME(0x08043A4C, 0x08043A56, (p->moveState & 0x808000) ? 0x08043A9Bu : 0x08043A59u, IW, IW);
+    if (!(p->moveState & 0x808000)) {
+      TIME(0x08043A58, 0x08043A62, (s8)p->unk40 == 22 ? 0x08043A9Bu : 0x08043A65u, IW);
+      if ((s8)p->unk40 != 22) {
+        p->unk40 = 4;
+        TIME(0x08043A64, 0x08043A66, 0x08043A89u);
+        TIME(0x08043A88, 0x08043A90, 0x08045139u, IW);
+        PlayerSetHeight(p, 14);
+        p->unkE = 6;
+        p->unkF = 14;
+        TIME(0x08043A92, 0x08043A98, 0x08043A9Bu, IW, IW);
+      }
     }
   } else {
     speed += decel;
-    if (speed > 0) speed = 96;
+    TIME(0x08043A6C, 0x08043A70, speed <= 0 ? 0x08043A75u : 0x08043A73u);
+    if (speed > 0) {
+      speed = 96;
+      TIME(0x08043A72, 0x08043A72, 0x08043A75u);
+    }
     p->speedGroundX = speed;
 
+    TIME(0x08043A74, 0x08043A7A, speed > -0x300 ? 0x08043A9Bu : 0x08043A7Du, IW);
     if (speed <= -0x300) {
+      TIME(0x08043A7C, 0x08043A80, 0x080977E5u);
       m4aSongNumStart(115);
       p->unk40 = 9;
+      TIME(0x08043A82, 0x08043A90, 0x08045139u, IW);
       PlayerSetHeight(p, 14);
       p->unkE = 6;
       p->unkF = 14;
+      TIME(0x08043A92, 0x08043A98, 0x08043A9Bu, IW, IW);
     }
   }
+  TIME(0x08043A9A, 0x08043A9E, BACK);
 }
