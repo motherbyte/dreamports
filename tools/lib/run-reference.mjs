@@ -2,11 +2,153 @@
 // functions that ran in it and the pictures and states asked for, and its sound to a file (gba/original.c, libretro/host.c).
 
 import { threadId } from 'node:worker_threads';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, rmSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { LOCAL } from './paths.mjs';
 import { samplesHash } from './sound.mjs';
+
+const REF_CACHE_DIR = join(LOCAL, 'reference');
+const REF_CACHE_DAYS = 14;
+const REF_CACHE_VERSION = 'REF_CACHE_V1';
+let refCachePruned = false;
+
+function pruneRefCache() {
+  if (refCachePruned) return;
+  refCachePruned = true;
+  try {
+    if (!existsSync(REF_CACHE_DIR)) return;
+    const old = Date.now() - REF_CACHE_DAYS * 24 * 3600 * 1000;
+    for (const name of readdirSync(REF_CACHE_DIR)) {
+      const full = join(REF_CACHE_DIR, name);
+      try {
+        if (statSync(full).mtimeMs < old) rmSync(full, { recursive: true, force: true });
+      } catch {}
+    }
+  } catch {}
+}
+
+function statSignature(path) {
+  try {
+    const st = statSync(path);
+    return st.isFile() ? [st.size, Math.trunc(st.mtimeMs)] : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildRefCacheKey({ program, args, env, width, height, stateBytes, buttonBytes, frames, ramCode, played, saves, sound, draws, soundLists, entries, registers, buffers }) {
+  const canonical = {
+    buttons: '__dp_buttons__', functions: '__dp_functions__', pictures: '__dp_pictures__',
+    sound: sound ? '__dp_sound__' : '-', sets: '__dp_sets__', states: '__dp_states__',
+    reads: '__dp_reads__', draws: '__dp_draws__', ramCode: '__dp_ramCode__', unpacks: '__dp_unpacks__',
+    played: '__dp_played__', playedCode: '__dp_playedCode__', content: '__dp_content__', modules: '__dp_modules__',
+    saves: '__dp_saves__', memory: '__dp_memory__', memoryOut: '__dp_memoryOut__',
+    entries: '__dp_entries__', registers: '__dp_registers__', soundLists: '__dp_soundLists__', exact: '__dp_exact__',
+  };
+  const canonicalSet = new Set(Object.values(canonical));
+  const canonArgs = args(canonical);
+  const argStats = canonArgs.map(a => {
+    if (typeof a !== 'string' || canonicalSet.has(a) || a.startsWith('-')) return null;
+    return statSignature(a);
+  });
+  const hash = createHash('sha1').update(JSON.stringify([
+    REF_CACHE_VERSION, program, statSignature(program), canonArgs, argStats, env ?? null,
+    width, height, stateBytes, buttonBytes, frames, Boolean(ramCode), Boolean(played),
+    Boolean(saves), Boolean(sound), Boolean(draws), Boolean(soundLists), Boolean(entries), Boolean(registers),
+  ]));
+  for (const buf of buffers) {
+    hash.update('\0').update(String(buf ? buf.length : -1)).update('\0');
+    if (buf && buf.length) hash.update(buf);
+  }
+  return hash.digest('hex');
+}
+
+function parseReferenceResult({ data, received, size, frames, width, height, stateBytes, functions, pictures, states, draws, soundLists, ramCode, played, saves, memory, entries, registers, stderr, aux }) {
+  const broken = what => new Error(`The original's emulator handed over ${received.toLocaleString('en')} bytes, which don't hold its ${frames} frames as the tools read them: ${what}. That's the program that runs the original, not the game.`);
+  if (size && received !== size) throw broken(`${size.toLocaleString('en')} were wanted`);
+  const words = data.byteOffset % 4 ? data.buffer.slice(data.byteOffset, data.byteOffset + data.length) : data.buffer, origin = data.byteOffset % 4 ? 0 : data.byteOffset;
+  const hashes = new Uint32Array(frames), plain = new Int32Array(frames), ran = new Array(frames), shown = new Map(), held = new Map();
+  const wanted = new Set(pictures), wantedStates = new Set(states);
+  let at = 0;
+  for (let frame = 0; frame < frames; frame++) {
+    if (at + 12 > data.length) throw broken(`it ends before frame ${frame}`);
+    hashes[frame] = data.readUInt32LE(at);
+    plain[frame] = data.readInt32LE(at + 4);
+    const count = data.readUInt32LE(at + 8);
+    if (at + 12 + count * 4 > data.length) throw broken(`frame ${frame} says ${count.toLocaleString('en')} functions ran, more than what's left holds`);
+    ran[frame] = new Uint32Array(words, origin + at + 12, count);
+    at += 12 + count * 4;
+    if (wanted.has(frame)) {
+      if (at + width * height * 2 > data.length) throw broken(`it ends in frame ${frame}'s picture`);
+      shown.set(frame, new Uint16Array(words, origin + at, width * height));
+      at += width * height * 2;
+    }
+    if (wantedStates.has(frame)) {
+      if (at + stateBytes > data.length) throw broken(`it ends in frame ${frame}'s state`);
+      held.set(frame, data.subarray(at, at + stateBytes));
+      at += stateBytes;
+    }
+  }
+  if (at !== data.length) throw broken(`${(data.length - at).toLocaleString('en')} bytes are left after the last frame`);
+  let drawn = null;
+  if (draws) {
+    const pairs = new Uint32Array(new Uint8Array(readFileSync(aux.draws)).buffer);
+    drawn = { hashes: pairs.filter((_, i) => i % 2 === 0), counts: pairs.filter((_, i) => i % 2 === 1) };
+  }
+  const heard = soundLists ? soundListsIn(aux.soundLists, aux.exact, frames) : null;
+  let codeInRam = null, unpacked = null;
+  if (ramCode) {
+    const ramWords = new Uint32Array(new Uint8Array(readFileSync(aux.ramCode)).buffer);
+    codeInRam = [];
+    for (let i = 0; i + 3 <= ramWords.length; i += 3) codeInRam.push({ frame: ramWords[i], address: ramWords[i + 1] & ~1, thumb: !!(ramWords[i + 1] & 1), code: ramWords[i + 2] });
+    const calls = existsSync(aux.unpacks) ? new Uint32Array(new Uint8Array(readFileSync(aux.unpacks)).buffer) : new Uint32Array(0);
+    unpacked = [];
+    for (let i = 0; i + 4 <= calls.length; i += 4) unpacked.push({ frame: calls[i], call: calls[i + 1], source: calls[i + 2], target: calls[i + 3] });
+  }
+  let whatPlayed = null;
+  if (played) {
+    const code = new Uint32Array(new Uint8Array(readFileSync(aux.playedCode)).buffer), made = [];
+    for (let i = 0; i + 3 <= code.length;) {
+      const [index, address, pieceSize] = code.subarray(i, i + 3), wordCount = Math.ceil(pieceSize / 4);
+      made.push({ index, address, bytes: new Uint8Array(code.buffer, (i + 3) * 4, pieceSize) });
+      i += 3 + wordCount;
+    }
+    const loads = existsSync(aux.modules) ? new Uint32Array(new Uint8Array(readFileSync(aux.modules)).buffer) : new Uint32Array(0);
+    const modules = Array.from({ length: loads.length / 4 }, (_, i) => ({ frame: loads[i * 4], base: loads[i * 4 + 1], end: loads[i * 4 + 2], hash: loads[i * 4 + 3] }));
+    whatPlayed = { records: new Uint32Array(new Uint8Array(readFileSync(aux.played)).buffer), made, content: new Uint32Array(new Uint8Array(readFileSync(aux.content)).buffer), modules };
+  }
+  let saved = null;
+  if (saves) {
+    const all = new Uint8Array(readFileSync(aux.saves)), view = new DataView(all.buffer);
+    saved = [];
+    for (let pos = 0; pos + 8 <= all.length;) {
+      const frame = view.getUint32(pos, true), pieceSize = view.getUint32(pos + 4, true);
+      saved.push({ frame, bytes: all.slice(pos + 8, pos + 8 + pieceSize) });
+      pos += 8 + Math.ceil(pieceSize / 4) * 4;
+    }
+  }
+  let workMemory = null;
+  if (memory) {
+    const all = readFileSync(aux.memoryOut);
+    if (all.length < frames * 4) throw new Error('The program that runs the original wrote nothing of its work memory: npm run dp -- setup builds it again.');
+    workMemory = { hashes: new Uint32Array(new Uint8Array(all.subarray(0, frames * 4)).buffer), bytes: all.length > frames * 4 ? all.subarray(frames * 4) : null };
+  }
+  const wordsOf = file => new Uint32Array(new Uint8Array(readFileSync(file)).buffer);
+  const entryWords = entries ? wordsOf(aux.entries) : null;
+  const sent = !entryWords ? null : Array.from({ length: Math.floor(entryWords.length / 3) }, (_, i) => {
+    const [address, way, frame] = entryWords.subarray(i * 3, i * 3 + 3);
+    return { address, way: [null, 'called', 'jumped', 'returned'][way & 0xFF], mode: way >>> 8, frame };
+  });
+  const registerWords = registers ? wordsOf(aux.registers) : null;
+  const heldAt = !registerWords ? null : Array.from({ length: Math.floor(registerWords.length / 3) }, (_, i) => {
+    const [index, axys, rest] = registerWords.subarray(i * 3, i * 3 + 3);
+    return { index, a: axys & 0xFF, x: axys >> 8 & 0xFF, y: axys >> 16 & 0xFF, s: axys >>> 24, p: rest & 0xFF, frame: rest >>> 8 };
+  });
+  const outside = JSON.parse(stderr.split('\n').pop());
+  return { ...(sent ? { entries: sent } : {}), ...(heldAt ? { registers: heldAt } : {}), ...(workMemory ? { memory: workMemory } : {}), ...(saved ? { saves: saved } : {}), ...(whatPlayed ? { played: whatPlayed } : {}), hashes, plain, ran, pictures: shown, states: held, draws: drawn, ...(heard ? { soundLists: heard } : {}), ...(codeInRam ? { ramCode: codeInRam, unpacks: unpacked } : {}), outside };
+}
 
 // how many runs this thread has started, which with its number keeps the files of two at once apart
 let runs = 0;
@@ -83,7 +225,7 @@ function soundListsIn(listsFile, exactFile, frames) {
  * pointer or 'returned' to, and `mode` the processor's mode there as its emulator says it, 0 on a console with none. With `registers`, there too, also `registers`: what the processor held as functions of
  * `functions` started, each { index, a, x, y, s, p, frame }, a few for each function.
  */
-export async function runReference({ program, args, env, width, height, stateBytes = 0, buttonBytes = 2, frames, buttons, functions = [], ramCode = false, played = false, saves = false, pictures = [], sound = false, sets = [], states = [], reads = [], draws = false, soundLists = false, memory = null, entries = false, registers = false, progress = null }) {
+export async function runReference({ program, args, env, width, height, stateBytes = 0, buttonBytes = 2, frames, buttons, functions = [], ramCode = false, played = false, saves = false, pictures = [], sound = false, sets = [], states = [], reads = [], draws = false, soundLists = false, memory = null, entries = false, registers = false, progress = null, cache = true }) {
   const folder = join(LOCAL, 'tmp');
   mkdirSync(folder, { recursive: true });
   const id = `${process.pid}-${threadId}-${Date.now()}-${++runs}`;
@@ -96,22 +238,61 @@ export async function runReference({ program, args, env, width, height, stateByt
     entries: join(folder, `entries-${id}.bin`), registers: join(folder, `registers-${id}.bin`),
     soundLists: join(folder, `sound-lists-${id}.bin`), exact: join(folder, `exact-${id}.bin`),
   };
-  writeFileSync(files.buttons, new Uint8Array((buttonBytes === 4 ? Uint32Array : Uint16Array).from(buttons).buffer));
+  const buttonsBuf = new Uint8Array((buttonBytes === 4 ? Uint32Array : Uint16Array).from(buttons).buffer);
   const list = new Uint32Array(functions.length * 6);
   functions.forEach((f, i) => list.set([f.address, f.size, f.index ?? i, (f.bytes ? 1 : 0) | (f.arm7 ? 2 : 0), f.bytes?.[0] ?? 0, f.bytes?.[1] ?? 0], i * 6));
-  writeFileSync(files.functions, new Uint8Array(list.buffer));
-  writeFileSync(files.pictures, new Uint8Array(Uint32Array.from(pictures).buffer));
-  writeFileSync(files.sets, new Uint8Array(Uint32Array.from(sets.flatMap(({ frame, address, bytes, value }) => [frame, address, bytes, value])).buffer));
-  writeFileSync(files.states, new Uint8Array(Uint32Array.from(states).buffer));
+  const functionsBuf = new Uint8Array(list.buffer);
+  const picturesBuf = new Uint8Array(Uint32Array.from(pictures).buffer);
+  const setsBuf = new Uint8Array(Uint32Array.from(sets.flatMap(({ frame, address, bytes, value }) => [frame, address, bytes, value])).buffer);
+  const statesBuf = new Uint8Array(Uint32Array.from(states).buffer);
+  const readsBuf = new Uint8Array(Uint32Array.from(reads.flatMap(({ frame, address, bytes }) => [frame, address, bytes])).buffer);
+  const size = functions.length ? 0 : frames * 12 + pictures.length * width * height * 2 + states.length * stateBytes;
+  const cacheEnabled = cache !== false && !process.env.DP_TIME && !process.env.DP_TIME_CLOCK && !process.env.DP_NO_REF_CACHE;
+  const cacheKey = cacheEnabled ? buildRefCacheKey({
+    program, args, env, width, height, stateBytes, buttonBytes, frames, ramCode, played, saves, sound, draws, soundLists, entries, registers,
+    buffers: [buttonsBuf, functionsBuf, picturesBuf, setsBuf, statesBuf, readsBuf, memory?.spec ?? null],
+  }) : null;
+  const cacheDir = cacheKey ? join(REF_CACHE_DIR, cacheKey) : null;
+  const auxKeys = [
+    ...(draws ? ['draws'] : []),
+    ...(soundLists ? ['soundLists', 'exact'] : []),
+    ...(ramCode ? ['ramCode', 'unpacks'] : []),
+    ...(played ? ['played', 'playedCode', 'content', 'modules'] : []),
+    ...(saves ? ['saves'] : []),
+    ...(memory ? ['memoryOut'] : []),
+    ...(entries ? ['entries'] : []),
+    ...(registers ? ['registers'] : []),
+    ...(sound ? ['sound'] : []),
+  ];
+
+  if (cacheDir && existsSync(join(cacheDir, 'meta.json')) && existsSync(join(cacheDir, 'stdout.bin'))) {
+    try {
+      const meta = JSON.parse(readFileSync(join(cacheDir, 'meta.json'), 'utf8'));
+      const data = readFileSync(join(cacheDir, 'stdout.bin'));
+      const aux = Object.fromEntries(auxKeys.map(k => [k, join(cacheDir, `${k}.bin`)]));
+      const parsed = parseReferenceResult({ data, received: data.length, size, frames, width, height, stateBytes, functions, pictures, states, draws, soundLists, ramCode, played, saves, memory, entries, registers, stderr: meta.stderr, aux });
+      const now = new Date();
+      try { utimesSync(cacheDir, now, now); } catch {}
+      progress?.(1);
+      return { ...parsed, sound: sound ? soundIn(aux.sound, frames) : null };
+    } catch {
+      try { rmSync(cacheDir, { recursive: true, force: true }); } catch {}
+    }
+  }
+
+  writeFileSync(files.buttons, buttonsBuf);
+  writeFileSync(files.functions, functionsBuf);
+  writeFileSync(files.pictures, picturesBuf);
+  writeFileSync(files.sets, setsBuf);
+  writeFileSync(files.states, statesBuf);
   if (memory) writeFileSync(files.memory, memory.spec);
-  writeFileSync(files.reads, new Uint8Array(Uint32Array.from(reads.flatMap(({ frame, address, bytes }) => [frame, address, bytes])).buffer));
+  writeFileSync(files.reads, readsBuf);
   try {
     // its files by their plain names, from their folder: only the copy's path has to survive the trip whatever it's called
     const names = Object.fromEntries(Object.entries(files).map(([key, file]) => [key, basename(file)]));
     if (!sound) names.sound = '-';
     const child = spawn(program, args(names), { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env, ...(reads.length ? { DP_READS: names.reads } : {}), ...(draws ? { DP_DRAWS: names.draws } : {}), ...(soundLists ? { DP_SOUNDS: names.soundLists, DP_SOUND_EXACT: names.exact } : {}), ...(memory ? { DP_MEMORY: names.memory } : {}), ...(saves ? { DP_SAVES: names.saves } : {}), ...(played ? { DP_PLAYED: names.played, DP_PLAYED_CODE: names.playedCode, DP_CONTENT: names.content, DP_MODULES: names.modules } : {}), ...(ramCode ? { DP_RAM_CODE: names.ramCode, DP_UNPACKS: names.unpacks } : {}), ...(entries ? { DP_ENTRIES: names.entries } : {}), ...(registers ? { DP_REGISTERS: names.registers } : {}) } });
     // with no functions, its size is known, and it needs no second copy of itself to end up in one piece
-    const size = functions.length ? 0 : frames * 12 + pictures.length * width * height * 2 + states.length * stateBytes;
     const out = [], err = [], whole = Buffer.allocUnsafeSlow(size);
     let filled = 0, received = 0;
     child.stdout.on('data', chunk => {
@@ -128,96 +309,27 @@ export async function runReference({ program, args, env, width, height, stateByt
     if (code !== 0) throw new Error(`The original didn't run: ${stderr}`);
     const data = size ? whole : Buffer.concat(out);
     out.length = 0;
-    // what it wrote holds every frame as read below, and nothing more, or it isn't read: a stream with part of a picture
-    // missing had that picture's pixels read as a frame's count of functions (#2097)
-    const broken = what => new Error(`The original's emulator handed over ${received.toLocaleString('en')} bytes, which don't hold its ${frames} frames as the tools read them: ${what}. That's the program that runs the original, not the game.`);
-    if (size && received !== size) throw broken(`${size.toLocaleString('en')} were wanted`);
-    // views of what it wrote, which is all aligned, where each is the only thing that reads it
-    const words = data.byteOffset % 4 ? data.buffer.slice(data.byteOffset, data.byteOffset + data.length) : data.buffer, origin = data.byteOffset % 4 ? 0 : data.byteOffset;
-    const hashes = new Uint32Array(frames), plain = new Int32Array(frames), ran = new Array(frames), shown = new Map(), held = new Map();
-    const wanted = new Set(pictures), wantedStates = new Set(states);
-    let at = 0;
-    for (let frame = 0; frame < frames; frame++) {
-      if (at + 12 > data.length) throw broken(`it ends before frame ${frame}`);
-      hashes[frame] = data.readUInt32LE(at);
-      plain[frame] = data.readInt32LE(at + 4);
-      const count = data.readUInt32LE(at + 8);
-      if (at + 12 + count * 4 > data.length) throw broken(`frame ${frame} says ${count.toLocaleString('en')} functions ran, more than what's left holds`);
-      ran[frame] = new Uint32Array(words, origin + at + 12, count);
-      at += 12 + count * 4;
-      if (wanted.has(frame)) {
-        if (at + width * height * 2 > data.length) throw broken(`it ends in frame ${frame}'s picture`);
-        shown.set(frame, new Uint16Array(words, origin + at, width * height));
-        at += width * height * 2;
-      }
-      if (wantedStates.has(frame)) {
-        if (at + stateBytes > data.length) throw broken(`it ends in frame ${frame}'s state`);
-        held.set(frame, data.subarray(at, at + stateBytes));
-        at += stateBytes;
+    const parsed = parseReferenceResult({ data, received, size, frames, width, height, stateBytes, functions, pictures, states, draws, soundLists, ramCode, played, saves, memory, entries, registers, stderr, aux: files });
+    let soundPath = files.sound;
+    if (cacheDir) {
+      const tmpCache = `${cacheDir}.${id}.tmp`;
+      try {
+        mkdirSync(tmpCache, { recursive: true });
+        writeFileSync(join(tmpCache, 'stdout.bin'), data);
+        for (const k of auxKeys) if (existsSync(files[k])) copyFileSync(files[k], join(tmpCache, `${k}.bin`));
+        writeFileSync(join(tmpCache, 'meta.json'), JSON.stringify({ stderr }));
+        try {
+          renameSync(tmpCache, cacheDir);
+        } catch {
+          rmSync(tmpCache, { recursive: true, force: true });
+        }
+        if (sound && existsSync(join(cacheDir, 'sound.bin'))) soundPath = join(cacheDir, 'sound.bin');
+        pruneRefCache();
+      } catch {
+        try { rmSync(tmpCache, { recursive: true, force: true }); } catch {}
       }
     }
-    if (at !== data.length) throw broken(`${(data.length - at).toLocaleString('en')} bytes are left after the last frame`);
-    let drawn = null;
-    if (draws) {
-      const pairs = new Uint32Array(new Uint8Array(readFileSync(files.draws)).buffer);
-      drawn = { hashes: pairs.filter((_, i) => i % 2 === 0), counts: pairs.filter((_, i) => i % 2 === 1) };
-    }
-    const heard = soundLists ? soundListsIn(files.soundLists, files.exact, frames) : null;
-    let codeInRam = null, unpacked = null;
-    if (ramCode) {
-      const words = new Uint32Array(new Uint8Array(readFileSync(files.ramCode)).buffer);
-      codeInRam = [];
-      for (let i = 0; i + 3 <= words.length; i += 3) codeInRam.push({ frame: words[i], address: words[i + 1] & ~1, thumb: !!(words[i + 1] & 1), code: words[i + 2] });
-      const calls = existsSync(files.unpacks) ? new Uint32Array(new Uint8Array(readFileSync(files.unpacks)).buffer) : new Uint32Array(0);
-      unpacked = [];
-      for (let i = 0; i + 4 <= calls.length; i += 4) unpacked.push({ frame: calls[i], call: calls[i + 1], source: calls[i + 2], target: calls[i + 3] });
-    }
-    // what ran, and the code of the functions the game makes in memory (gba/original.c, lib/played.mjs)
-    let whatPlayed = null;
-    if (played) {
-      const code = new Uint32Array(new Uint8Array(readFileSync(files.playedCode)).buffer), made = [];
-      for (let i = 0; i + 3 <= code.length;) {
-        const [index, address, size] = code.subarray(i, i + 3), words = Math.ceil(size / 4);
-        made.push({ index, address, bytes: new Uint8Array(code.buffer, (i + 3) * 4, size) });
-        i += 3 + words;
-      }
-      // and on a console that loads its code where it has room, as the PlayStation 2's IOP loads its modules, where each went
-      const loads = existsSync(files.modules) ? new Uint32Array(new Uint8Array(readFileSync(files.modules)).buffer) : new Uint32Array(0);
-      const modules = Array.from({ length: loads.length / 4 }, (_, i) => ({ frame: loads[i * 4], base: loads[i * 4 + 1], end: loads[i * 4 + 2], hash: loads[i * 4 + 3] }));
-      whatPlayed = { records: new Uint32Array(new Uint8Array(readFileSync(files.played)).buffer), made, content: new Uint32Array(new Uint8Array(readFileSync(files.content)).buffer), modules };
-    }
-    // the save memory each time it changed: { frame, bytes }
-    let saved = null;
-    if (saves) {
-      const all = new Uint8Array(readFileSync(files.saves)), view = new DataView(all.buffer);
-      saved = [];
-      for (let at = 0; at + 8 <= all.length;) {
-        const frame = view.getUint32(at, true), size = view.getUint32(at + 4, true);
-        saved.push({ frame, bytes: all.slice(at + 8, at + 8 + size) });
-        at += 8 + Math.ceil(size / 4) * 4;
-      }
-    }
-    // the work memory's hash as each frame ended, and its bytes at the frame asked for (lib/memory.mjs)
-    let workMemory = null;
-    if (memory) {
-      const all = readFileSync(files.memoryOut);
-      if (all.length < frames * 4) throw new Error('The program that runs the original wrote nothing of its work memory: npm run dp -- setup builds it again.');
-      workMemory = { hashes: new Uint32Array(new Uint8Array(all.subarray(0, frames * 4)).buffer), bytes: all.length > frames * 4 ? all.subarray(frames * 4) : null };
-    }
-    // where play sent the processor, and what it held as functions started (libretro/ran.h)
-    const wordsOf = file => new Uint32Array(new Uint8Array(readFileSync(file)).buffer);
-    const entryWords = entries ? wordsOf(files.entries) : null;
-    const sent = !entryWords ? null : Array.from({ length: Math.floor(entryWords.length / 3) }, (_, i) => {
-      const [address, way, frame] = entryWords.subarray(i * 3, i * 3 + 3);
-      // above the way's lowest byte, the processor's mode there, on a console whose processor has modes (the Super Nintendo's)
-      return { address, way: [null, 'called', 'jumped', 'returned'][way & 0xFF], mode: way >>> 8, frame };
-    });
-    const registerWords = registers ? wordsOf(files.registers) : null;
-    const heldAt = !registerWords ? null : Array.from({ length: Math.floor(registerWords.length / 3) }, (_, i) => {
-      const [index, axys, rest] = registerWords.subarray(i * 3, i * 3 + 3);
-      return { index, a: axys & 0xFF, x: axys >> 8 & 0xFF, y: axys >> 16 & 0xFF, s: axys >>> 24, p: rest & 0xFF, frame: rest >>> 8 };
-    });
-    return { ...(sent ? { entries: sent } : {}), ...(heldAt ? { registers: heldAt } : {}), ...(workMemory ? { memory: workMemory } : {}), ...(saved ? { saves: saved } : {}), ...(whatPlayed ? { played: whatPlayed } : {}), hashes, plain, ran, pictures: shown, states: held, sound: sound ? soundIn(files.sound, frames) : null, draws: drawn, ...(heard ? { soundLists: heard } : {}), ...(codeInRam ? { ramCode: codeInRam, unpacks: unpacked } : {}), outside: JSON.parse(stderr.split('\n').pop()) };
+    return { ...parsed, sound: sound ? soundIn(soundPath, frames) : null };
   } finally {
     for (const file of Object.values(files)) rmSync(file, { force: true });
   }

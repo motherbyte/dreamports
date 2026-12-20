@@ -43,10 +43,12 @@
 // assembler for the EE, built from Sony's source, and a Nintendo 64 game's by n64/match.mjs, with IDO, translated into
 // C from its own programs and built on this computer (n64/ido.mjs).
 
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { LOCAL, REPO } from './lib/paths.mjs';
+import { atOnce } from './lib/at-once.mjs';
+import { permuteFunction, scoreMatch } from './lib/permute-c.mjs';
 import { cartridgeOf, hex, inBootProgram, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { copyWith, verifyCopySha1 } from './lib/copies.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
@@ -62,7 +64,7 @@ import { rebuildOf } from './lib/rebuild.mjs';
 import { resolve } from './read.mjs';
 import { CONSOLES } from './consoles.mjs';
 
-const USAGE = 'Usage: npm run dp -- match <version> [<file or function>...] [--addresses <file>] [--diff] [--full]\n       npm run dp -- match <version> --whole [--all]';
+const USAGE = 'Usage: npm run dp -- match <version> [<file or function>...] [--addresses <file>] [--permute [--tries <n>] [--write]] [--diff] [--full]\n       npm run dp -- match <version> --whole [--all]';
 const count = n => n.toLocaleString('en-US');
 const inRepo = path => relative(REPO, path).split(sep).join('/');
 
@@ -99,32 +101,36 @@ function reader(copy) {
 export async function run(args) {
   const rest = [];
   let more = null;
+  let tries = 64;
   const whole = args.includes('--whole'), every = args.includes('--all'), full = args.includes('--full'), diff = args.includes('--diff');
+  const permute = args.includes('--permute'), write = args.includes('--write');
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--addresses') {
       more = args[++i];
       if (!more) throw new Error(`--addresses needs a file. ${USAGE}`);
-    } else if (['--whole', '--all', '--full', '--diff'].includes(args[i])) continue;
+    } else if (args[i] === '--tries') {
+      const value = Number(args[++i]);
+      if (!Number.isInteger(value) || value < 1) throw new Error(`--tries needs a positive whole number. ${USAGE}`);
+      tries = value;
+    } else if (['--whole', '--all', '--full', '--diff', '--permute', '--write'].includes(args[i])) continue;
     else if (args[i].startsWith('--')) throw new Error(`match has no ${args[i]}. ${USAGE}`);
     else rest.push(args[i]);
   }
   const [game, ...targets] = rest;
   if (!game) throw new Error(USAGE);
-  if (whole && (targets.length || more || full || diff)) throw new Error(`--whole rebuilds the whole cartridge from the version's own files and names, so it takes no file, function, --addresses, --diff or --full. ${USAGE}`);
+  if (whole && (targets.length || more || full || diff || permute || write)) throw new Error(`--whole rebuilds the whole cartridge from the version's own files and names, so it takes no file, function, --addresses, --diff, --full, --permute or --write. ${USAGE}`);
   if (every && !whole) throw new Error(`--all is for --whole, to list every stretch. ${USAGE}`);
+  if (write && !permute) throw new Error(`--write applies winning matches from --permute. ${USAGE}`);
   const { game: base, language } = versionOf(game);
   const original = readOriginal(game);
   if (original.console === 'ps1') {
-    if (targets.length > 1) throw new Error(USAGE);
-    return (await import('./ps1/match.mjs')).matchGame({ game, what: targets[0], more, whole, original });
+    return (await import('./ps1/match.mjs')).matchGame({ game, targets: targets.length ? targets : null, more, whole, original, permute, tries, write });
   }
   if (original.console === 'ps2') {
-    if (targets.length > 1) throw new Error(USAGE);
-    return (await import('./ps2/match.mjs')).matchGame({ game, what: targets[0], more, whole, original });
+    return (await import('./ps2/match.mjs')).matchGame({ game, targets: targets.length ? targets : null, more, whole, original, permute, tries, write });
   }
   if (original.console === 'n64') {
-    if (targets.length > 1) throw new Error(USAGE);
-    return (await import('./n64/match.mjs')).matchGame({ game, what: targets[0], more, whole, original });
+    return (await import('./n64/match.mjs')).matchGame({ game, targets: targets.length ? targets : null, more, whole, original, permute, tries, write });
   }
   // a Super Nintendo game was written by hand in its processor's own language, or with a compiler no one can have, so
   // there's no compiler to give its bytes back, and the same memory is its functions' proof (docs/CONSOLES.md)
@@ -222,10 +228,41 @@ export async function run(args) {
     if (!rootTrees.has(root)) rootTrees.set(root, filesIn(root));
     return rootTrees.get(root);
   };
-  for (const file of chosen) {
+  const metas = chosen.map(file => {
     const library = libraryOf.get(file)?.library ?? null;
     const inside = library !== null || (!relative(folder, file).startsWith('..') && !isAbsolute(relative(folder, file)));
     const where = inside ? inRepo(file) : file;
+    const fileCompiler = builtWith.get(file);
+    const root = library ? library.folder : inside ? folder : dirname(file);
+    const includes = library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])];
+    const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', relative(dirname(file), file).replace(/\.c$/, '')));
+    return { file, library, inside, where, fileCompiler, root, includes, work };
+  });
+  const compiledResults = new Array(chosen.length);
+  const runIndices = metas.map((_, idx) => idx).filter(idx => !unbuilt.has(metas[idx].file) && !mixed.has(metas[idx].file));
+  const runOne = async idx => {
+    const meta = metas[idx];
+    // a library's file is built from its own folder alone, as it's the same in every game that has it
+    compiledResults[idx] = await matchFile({
+      file: meta.file, compiler: meta.fileCompiler, shifts, addressOf, original: fastRead, given: givenOf(meta.file),
+      root: meta.root, files: treeFor(meta.root), includes: meta.includes, work: meta.work,
+      sizeOf: address => sizes.get(address) ?? null,
+      runOf: (address, through) => runIn(codeMap.functions, address, through),
+      // a shared library's twin names its run by its length, dp:run, as it names no address (#1727)
+      runEnd: (address, runBytes) => throughOf({ address, runBytes }, codeMap.functions),
+    });
+  };
+  if (runIndices.length > 1) {
+    const limit = Math.max(1, atOnce({ wanted: runIndices.length }));
+    const queue = [...runIndices];
+    await Promise.all(Array.from({ length: limit }, async () => {
+      while (queue.length) await runOne(queue.shift());
+    }));
+  } else if (runIndices.length === 1) {
+    await runOne(runIndices[0]);
+  }
+  for (let idx = 0; idx < metas.length; idx++) {
+    const { file, library, inside, where, fileCompiler: compiler, root, includes, work } = metas[idx];
     if (unbuilt.has(file)) {
       console.log(`${where}\n  Not compared: ${unbuilt.get(file)}'s library.json names no compiler for the ${CONSOLES[original.console].name}, which match needs to build it.`);
       continue;
@@ -235,19 +272,7 @@ export async function run(args) {
       failed.push(`${where}: its twins are of code built two ways`);
       continue;
     }
-    const compiler = builtWith.get(file);
-    const root = library ? library.folder : inside ? folder : dirname(file);
-    // a library's file is built from its own folder alone, as it's the same in every game that has it
-    const result = await matchFile({
-      file, compiler, shifts, addressOf, original: fastRead, given: givenOf(file),
-      root, files: treeFor(root),
-      includes: library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])],
-      work: join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', relative(dirname(file), file).replace(/\.c$/, ''))),
-      sizeOf: address => sizes.get(address) ?? null,
-      runOf: (address, through) => runIn(codeMap.functions, address, through),
-      // a shared library's twin names its run by its length, dp:run, as it names no address (#1727)
-      runEnd: (address, bytes) => throughOf({ address, runBytes: bytes }, codeMap.functions),
-    });
+    const result = compiledResults[idx];
     if (result.error) {
       // all of what the compiler said for the file asked for, and for one of many the line that says what's wrong
       const said = result.error.split('\n');
@@ -266,6 +291,7 @@ export async function run(args) {
     const shown = result.functions.filter(f => filter === null || filter.has(f.address));
     if (!shown.length) continue;
     console.log(where);
+    let currentSource = permute && !library ? readFileSync(file, 'utf8') : null;
     for (const f of shown) {
       const at = f.address === null ? null : `0x${hex(f.address)}`;
       if (at === null) {
@@ -285,11 +311,13 @@ export async function run(args) {
       bytes += f.bytes;
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
       // a twin of a run proves, or fails, each function of it
-      if (inside && f.mapped) for (const address of f.run ? f.run.map(each => each.address) : [f.address]) (f.same ? proven : differing).push({ key: hex(address), start: !f.same && !f.run && !f.missing.length ? f.first : 0 });
+      const targetKeys = f.run ? f.run.map(each => hex(each.address)) : [hex(f.address)];
+      let matched = f.same;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
-      if (f.same) {
+      if (matched) {
         same++;
         sameBytes += f.bytes;
+        if (inside && f.mapped) for (const key of targetKeys) proven.push({ key, start: 0 });
         // a twin longer than its function, whose bytes after it are the same as the functions after it, is one routine the
         // code map holds as several: only the first is proven until its comment names the run
         const more = !f.run && f.mapped && f.longer > 0 ? `, and its ${count(f.longer)} bytes after are the same as the code map's next functions: name them in its comment, as in 0x${hex(f.address)} to <the last one's address>, to prove them too` : '';
@@ -299,9 +327,79 @@ export async function run(args) {
         const first = f.first < 0 ? '' : `, first at 0x${hex(f.address + f.first)}`;
         const missing = f.missing.length ? `, with no address for ${f.missing.join(', ')}` : '';
         console.log(`  Differs   ${at} ${f.name}${run}: ${count(f.differing)} of ${count(f.halfwords)} halfwords, ${length}${first}${missing}${unmapped}`);
+        if (permute && currentSource !== null && f.mapped && !f.missing.length) {
+          const tmpDir = join(LOCAL, 'tmp');
+          mkdirSync(tmpDir, { recursive: true });
+          const scratch = join(tmpDir, `permute-${process.pid}-${f.name}.c`);
+          const scratchRel = relative(root, scratch).split(sep).join('/');
+          const baseFiles = treeFor(root);
+          const putInTree = (tree, relPath, buf) => {
+            const parts = relPath.split('/').filter(Boolean);
+            if (!relPath.startsWith('..') && parts.length) {
+              const copyTree = { ...tree };
+              let cur = copyTree;
+              for (let i = 0; i < parts.length - 1; i++) {
+                cur[parts[i]] = { ...(cur[parts[i]] ?? {}) };
+                cur = cur[parts[i]];
+              }
+              cur[parts.at(-1)] = buf;
+              return copyTree;
+            }
+            return tree;
+          };
+          try {
+            const outcome = await permuteFunction({
+              sourceText: currentSource,
+              functionName: f.name,
+              baselineScore: scoreMatch(f),
+              maxTries: tries,
+              evaluate: async candidateText => {
+                const buf = Buffer.from(candidateText, 'utf8');
+                writeFileSync(scratch, buf);
+                const candRoot = scratchRel.startsWith('..') ? dirname(scratch) : root;
+                const candFiles = scratchRel.startsWith('..') ? null : putInTree(baseFiles, scratchRel, buf);
+                const trial = await matchFile({
+                  file: scratch, compiler, shifts, addressOf, original: fastRead, given: givenOf(file),
+                  root: candRoot, files: candFiles, includes, work: `${work}-permute`,
+                  sizeOf: address => sizes.get(address) ?? null,
+                  runOf: (address, through) => runIn(codeMap.functions, address, through),
+                  runEnd: (address, runBytes) => throughOf({ address, runBytes }, codeMap.functions),
+                });
+                if (trial.error) return { error: trial.error };
+                return trial.functions.find(each => each.name === f.name && each.address === f.address) ?? { error: 'missing function' };
+              },
+            });
+            if (outcome.matched) {
+              const outFile = join(LOCAL, 'match', game, `${f.name}.permuted.c`);
+              if (write) {
+                currentSource = outcome.sourceText;
+                writeFileSync(file, currentSource);
+                matched = true;
+                same++;
+                sameBytes += f.bytes;
+                if (inside && f.mapped) for (const key of targetKeys) proven.push({ key, start: 0 });
+                console.log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (written to ${where})`);
+              } else {
+                mkdirSync(dirname(outFile), { recursive: true });
+                writeFileSync(outFile, outcome.sourceText);
+                console.log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (${inRepo(outFile)}; add --write to apply)`);
+              }
+            } else if (outcome.improved && outcome.best) {
+              const outFile = join(LOCAL, 'match', game, `${f.name}.permuted.c`);
+              mkdirSync(dirname(outFile), { recursive: true });
+              writeFileSync(outFile, outcome.sourceText);
+              console.log(`  Permuted  ${at} ${f.name}: reduced to ${count(outcome.best.differing)} of ${count(outcome.best.halfwords)} halfwords in ${outcome.triesUsed} tries (${inRepo(outFile)})`);
+            }
+          } finally {
+            rmSync(scratch, { force: true });
+          }
+        }
+        if (!matched && inside && f.mapped) {
+          for (const key of targetKeys) differing.push({ key, start: !f.run && !f.missing.length ? f.first : 0 });
+        }
       }
       for (const name of f.missing) unknown.add(name);
-      if (explicit.has(f.address) || (!f.same && (targets.length > 0 || diff || full))) {
+      if (explicit.has(f.address) || (!matched && (targets.length > 0 || diff || full))) {
         const written = listing(game, f, original.name, { decode, full });
         if (!keptSet.has(written)) {
           keptSet.add(written);

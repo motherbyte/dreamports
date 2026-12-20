@@ -16,9 +16,10 @@
 // addresses and the program, and a test gives it its own (test/ps1-match.mjs).
 
 import { fork } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { LOCAL, REPO } from '../lib/paths.mjs';
+import { permuteFunction, scoreMatch } from '../lib/permute-c.mjs';
 import { hex, inBootProgram, readCodeMap } from '../lib/proof-files.mjs';
 import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
@@ -406,7 +407,7 @@ export const matchGame = options => matchGameOn(PLAYSTATION, options);
  * match on a game of a console whose programs come off a disc, as the PlayStation and the PlayStation 2
  * (../ps2/match.mjs): `on` is what match needs to know of the console, as PLAYSTATION above has it.
  */
-export async function matchGameOn(on, { game, what = null, more = null, whole = false, original, log = console.log }) {
+export async function matchGameOn(on, { game, what = null, targets = null, more = null, whole = false, original, permute = false, tries = 64, write = false, log = console.log }) {
   if (whole) throw new Error(`--whole rebuilds a Game Boy Advance cartridge: on ${on.place}, match compares a function at a time for now.`);
   const { game: base, language } = versionOf(game);
   if (writtenIn(language) !== 'c') throw new Error(`match builds C: name a game's version in C, such as ${base}/c.`);
@@ -425,15 +426,34 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
   // a name the version gives an address: its own, a twin's in another file, or a label's
   const addressOf = name => named.get(name) ?? (twins.get(name)?.size === 1 ? [...twins.get(name)][0] : null) ?? (on.label.test(name) ? addressIn(name, shifts, on.console) : null);
 
-  let chosen = files, only = null;
-  if (what) {
-    const file = [resolvePath(what), join(folder, what)].find(path => path.endsWith('.c') && existsSync(path));
-    if (file) chosen = [file];
-    else {
-      const address = twins.get(what)?.size === 1 ? [...twins.get(what)][0] : on.resolve(game, codeMap, what);
-      chosen = files.filter(path => twinsOf.get(path).some(twin => twin.address === address));
-      if (!chosen.length) throw new Error(`No function in games/${game}/ says it's the twin of ${what}: the comment above it names the address, as in /** 0x${hex(address)}: what it does */.`);
-      only = address;
+  const list = targets ?? (what ? [what] : []);
+  let chosen = files;
+  const onlyIn = new Map(), explicit = new Set();
+  if (list.length) {
+    chosen = [];
+    const seen = new Set();
+    const pick = file => {
+      if (!seen.has(file)) {
+        seen.add(file);
+        chosen.push(file);
+      }
+    };
+    for (const target of list) {
+      const file = [resolvePath(target), join(folder, target), join(folder, 'src', target)].find(path => path.endsWith('.c') && existsSync(path));
+      if (file) {
+        pick(file);
+        onlyIn.set(file, null);
+      } else {
+        const address = twins.get(target)?.size === 1 ? [...twins.get(target)][0] : on.resolve(game, codeMap, target);
+        const holding = files.filter(path => twinsOf.get(path).some(twin => twin.address === address));
+        if (!holding.length) throw new Error(`No function in games/${game}/ says it's the twin of ${target}: the comment above it names the address, as in /** 0x${hex(address)}: what it does */.`);
+        explicit.add(address);
+        for (const path of holding) {
+          pick(path);
+          if (!onlyIn.has(path)) onlyIn.set(path, new Set([address]));
+          else if (onlyIn.get(path) !== null) onlyIn.get(path).add(address);
+        }
+      }
     }
   }
   if (!chosen.length) {
@@ -441,7 +461,8 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
     return 0;
   }
 
-  let same = 0, all = 0, sameBytes = 0, bytes = 0, kept = null;
+  let same = 0, all = 0, sameBytes = 0, bytes = 0;
+  const kept = [], keptSet = new Set();
   const failed = [], unknown = new Set(), proven = [], differing = [];
   for (const file of chosen) {
     const library = libraryOf.get(file) ?? null;
@@ -464,11 +485,13 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
       failed.push(`${where}: its twins are of code built two ways`);
       continue;
     }
+    const fileCompiler = built ?? (ways.size === 1 ? [...ways.values()][0] : on.wayAt(compiler, -1));
+    const root = library ? library.folder : inside ? folder : dirname(file);
+    const includes = library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])];
+    const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', basename(file, '.c')));
     const result = await on.matchFile({
-      file, compiler: built ?? (ways.size === 1 ? [...ways.values()][0] : on.wayAt(compiler, -1)), shifts, addressOf, program, gp, given: givenOf(file),
-      root: library ? library.folder : inside ? folder : dirname(file),
-      includes: library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])],
-      work: join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', basename(file, '.c'))),
+      file, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
+      root, includes, work,
       sizeOf: address => sizes.get(address) ?? null,
       runOf: (address, through) => runIn(codeMap.functions.filter(inBootProgram), address, through),
       log,
@@ -479,9 +502,11 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
       failed.push(`${where}: ${said.find(line => /error/.test(line)) ?? said[0]}`);
       continue;
     }
-    const shown = result.functions.filter(f => only === null || f.address === only);
+    const filter = onlyIn.get(file) ?? null;
+    const shown = result.functions.filter(f => filter === null || filter.has(f.address));
     if (!shown.length) continue;
     log(where);
+    let currentSource = permute && !library ? readFileSync(file, 'utf8') : null;
     for (const f of shown) {
       const at = f.address === null ? null : `0x${hex(f.address)}`;
       if (at === null) {
@@ -500,12 +525,14 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
       all++;
       bytes += f.bytes;
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
-      if (inside && f.mapped) for (const address of f.run ? f.run.map(each => each.address) : [f.address]) (f.same ? proven : differing).push({ key: hex(address) });
+      const targetKeys = f.run ? f.run.map(each => hex(each.address)) : [hex(f.address)];
+      let matched = f.same;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
       const values = f.data.length ? `, with its ${count(f.data.length)} value${f.data.length === 1 ? '' : 's'} of the file's own` : '';
-      if (f.same) {
+      if (matched) {
         same++;
         sameBytes += f.bytes;
+        if (inside && f.mapped) for (const key of targetKeys) proven.push({ key });
         log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${values}${unmapped}`);
       } else {
         const length = f.longer > 0 ? `${f.longer} bytes longer` : f.longer < 0 ? `${-f.longer} bytes shorter` : 'the same length';
@@ -514,9 +541,64 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
         const named = missing.length ? `, with no address for ${missing.join(', ')}` : '';
         const wrong = f.data.filter(value => !value.same).map(value => `${value.name} ${value.why}`);
         log(`  Differs   ${at} ${f.name}${run}: ${count(f.differing)} of ${count(f.words)} words, ${length}${first}${named}${wrong.length ? `; its value ${wrong.join('; ')}` : ''}${unmapped}`);
+        if (permute && currentSource !== null && f.mapped && !missing.length && !wrong.length) {
+          const tmpDir = join(LOCAL, 'tmp');
+          mkdirSync(tmpDir, { recursive: true });
+          const scratch = join(tmpDir, `permute-${process.pid}-${f.name}.c`);
+          try {
+            const outcome = await permuteFunction({
+              sourceText: currentSource,
+              functionName: f.name,
+              baselineScore: scoreMatch(f),
+              maxTries: tries,
+              evaluate: async candidateText => {
+                writeFileSync(scratch, candidateText);
+                const trial = await on.matchFile({
+                  file: scratch, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
+                  root: dirname(scratch), includes, work: `${work}-permute`,
+                  sizeOf: address => sizes.get(address) ?? null,
+                  runOf: (address, through) => runIn(codeMap.functions.filter(inBootProgram), address, through),
+                  log: () => {},
+                });
+                if (trial.error) return { error: trial.error };
+                return trial.functions.find(each => each.name === f.name && each.address === f.address) ?? { error: 'missing function' };
+              },
+            });
+            if (outcome.matched) {
+              const outFile = join(LOCAL, 'match', game, `${f.name}.permuted.c`);
+              if (write) {
+                currentSource = outcome.sourceText;
+                writeFileSync(file, currentSource);
+                matched = true;
+                same++;
+                sameBytes += f.bytes;
+                if (inside && f.mapped) for (const key of targetKeys) proven.push({ key });
+                log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (written to ${where})`);
+              } else {
+                mkdirSync(dirname(outFile), { recursive: true });
+                writeFileSync(outFile, outcome.sourceText);
+                log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (${inRepo(outFile)}; add --write to apply)`);
+              }
+            } else if (outcome.improved && outcome.best) {
+              const outFile = join(LOCAL, 'match', game, `${f.name}.permuted.c`);
+              mkdirSync(dirname(outFile), { recursive: true });
+              writeFileSync(outFile, outcome.sourceText);
+              log(`  Permuted  ${at} ${f.name}: reduced to ${count(outcome.best.differing)} of ${count(outcome.best.words)} words in ${outcome.triesUsed} tries (${inRepo(outFile)})`);
+            }
+          } finally {
+            rmSync(scratch, { force: true });
+          }
+        }
+        if (!matched && inside && f.mapped) for (const key of targetKeys) differing.push({ key });
       }
       for (const name of f.missing.filter(name => result.unknown.includes(name))) unknown.add(name);
-      if (only !== null) kept = listing(game, f, original.name);
+      if (explicit.has(f.address)) {
+        const written = listing(game, f, original.name);
+        if (!keptSet.has(written)) {
+          keptSet.add(written);
+          kept.push(written);
+        }
+      }
     }
   }
   if (unknown.size) log(`No address for ${[...unknown].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as ${on.labelExample} (tools/README.md, Matching the original's bytes).`);
@@ -528,7 +610,8 @@ export async function matchGameOn(on, { game, what = null, more = null, whole = 
     // a version made a part at a time keeps no proofs, and nothing is said of them
   } else if (more) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
   else for (const line of keptText(game, keepProofs(game, { kind: 'bytes', proven, failed: differing.map(f => f.key) }), 'bytes')) log(line);
-  if (kept) log(`Each of the original's instructions is beside the twin's in ${kept}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);
+  if (kept.length === 1) log(`Each of the original's instructions is beside the twin's in ${kept[0]}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);
+  else if (kept.length > 1) log(`The differing functions' instructions are beside their twins' in:\n${kept.map(path => `  ${path}`).join('\n')}\nThey come from your copy of the game: never put them in a commit, an issue or a pull request. A coding agent that reads them sends them to the company that runs the agent's model.`);
   return 0;
 }
 
