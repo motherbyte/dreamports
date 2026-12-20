@@ -31,8 +31,9 @@
 // copy's bytes that are proven code, data used in play or explained, on a computer with the copy. That number is the
 // tools' own: nothing writes it in a proof file, and the site doesn't show it.
 
-import { cartridgeOf, hex, inBootProgram, keptVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
+import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { asksForProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, PROOFS, readProofs, startProofs, stateOf, stateText } from './lib/proofs.mjs';
+import { planCallWaves } from './lib/call-waves.mjs';
 import { accountOf, ACCOUNTED, KINDS as BYTES } from './lib/rebuild.mjs';
 import { followsContent, readUnreachable, usedCells } from './lib/played.mjs';
 import { copyWith } from './lib/copies.mjs';
@@ -43,25 +44,25 @@ import { readParts } from './lib/proof-files.mjs';
 import { percentText } from '../src/lib/entries.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 
-const USAGE = 'Usage: npm run dp -- proofs [<version>] [<function or task>] [--start] [--parts] [--check] [--task <function or task>] [--bytes [--all]]';
+const USAGE = 'Usage: npm run dp -- proofs [<version>] [<function or task>] [--start] [--parts] [--check] [--task <function or task>] [--waves] [--bytes [--all]]';
 const count = n => n.toLocaleString('en');
 const plural = (n, word) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
 
 export async function run(args) {
   const rest = [];
   let task = null;
-  const start = args.includes('--start'), byPart = args.includes('--parts'), check = args.includes('--check'), bytes = args.includes('--bytes'), all = args.includes('--all');
+  const start = args.includes('--start'), byPart = args.includes('--parts'), check = args.includes('--check'), bytes = args.includes('--bytes'), all = args.includes('--all'), waves = args.includes('--waves');
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--task') {
       task = args[++i];
       if (!task) throw new Error(`--task needs a function's address or a task's name.\n${USAGE}`);
-    } else if (!['--start', '--parts', '--check', '--bytes', '--all'].includes(args[i])) {
+    } else if (!['--start', '--parts', '--check', '--bytes', '--all', '--waves'].includes(args[i])) {
       if (args[i].startsWith('--')) throw new Error(`proofs has no ${args[i]}.\n${USAGE}`);
       rest.push(args[i]);
     }
   }
   const [version, named] = rest;
-  if (rest.length > 2 || ((start || byPart || task || named || bytes) && !version) || (all && !bytes) || (bytes && named)) throw new Error(USAGE);
+  if (rest.length > 2 || ((start || byPart || task || named || bytes || waves) && !version) || (all && !bytes) || (bytes && named)) throw new Error(USAGE);
   if (start || byPart) return (start ? begin(version) : 0) || (byPart ? beginParts(version) : 0);
   if (check) return checkAll(version ? [version] : keptVersions().filter(asksForProofs), task);
   if (!version) {
@@ -74,6 +75,7 @@ export async function run(args) {
     return 0;
   }
   const { codeMap, states, groups } = read(version);
+  if (waves) return showWaves(version, named, codeMap, states, groups);
   if (bytes) return showBytes(version, bytesAccounted(version, { codeMap, states: [...states.values()] }), all);
   if (named) {
     const group = groupNamed(groups, named);
@@ -173,6 +175,75 @@ export function groupLines(group, states) {
     // one of another program of a PlayStation 2 disc, or a vector unit's, as its twin's comment names it
     return `  0x${hex(f.address)}${f.program ? `@${f.program}` : ''}${f.vu ? '~vu' : ''}  ${String(f.size).padStart(5)} bytes  ${f.name ? `${f.name}, ` : ''}${twin}${stateText(state)}`;
   });
+}
+
+async function byteReaderFor(original, codeMap) {
+  const copy = copyWith(original.sha1);
+  if (!copy) return null;
+  try {
+    await prepareCopy(copy.path, original.console);
+    if (['gba', 'nes', 'snes', 'gb', 'gbc'].includes(original.console)) {
+      const cart = cartridgeOf(copy.path, original.console);
+      return f => (f.bytes ? null : cart(f.address, f.size));
+    }
+    if (original.console === 'ps1') {
+      const { exeOf, ps1Program } = await import('./ps1/functions.mjs');
+      const exe = await ps1Program(copy.path, original.sha1);
+      const { load, text } = exeOf(exe);
+      return f => (f.bytes || f.address < load || f.address - load + f.size > text.length ? null : text.subarray(f.address - load, f.address - load + f.size));
+    }
+    if (original.console === 'n64') {
+      const { n64Cartridge, programOf } = await import('./n64/functions.mjs');
+      const { load, text } = programOf(n64Cartridge(copy.path));
+      return f => (f.bytes || f.address < load || f.address - load + f.size > text.length ? null : text.subarray(f.address - load, f.address - load + f.size));
+    }
+    if (original.console === 'gamecube') {
+      const { functionBytes, readGamecubeCode } = await import('./gamecube/functions.mjs');
+      const code = readGamecubeCode(copy.path);
+      return f => (f.bytes ? null : functionBytes(code, f));
+    }
+    if (original.console === 'ps2') {
+      const { keptPiece, keptProgram } = await import('./ps2/original-program.mjs');
+      const program = keptProgram(copy.path, original.sha1);
+      return f => (f.bytes ? null : keptPiece(program, f, codeMap));
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function showWaves(version, named, codeMap, states, groups) {
+  const { game } = versionOf(version);
+  const original = readOriginal(version);
+  const targetGroup = named ? groupNamed(groups, named) : null;
+  if (named && !targetGroup) throw new Error(`No task of ${version} goes by "${named}": name one as npm run dp -- proofs ${version} lists them, or the address of one of its functions.`);
+  if (targetGroup?.part && !targetGroup.recorded) {
+    console.log(`${targetGroup.name} of ${version} has no recording of the original yet, so nothing says which functions it runs yet.`);
+    return 0;
+  }
+  const targetFunctions = targetGroup ? targetGroup.functions : groups.flatMap(g => g.functions);
+  const provenKeys = new Set([...states.values()].filter(s => s.kind).map(s => s.key));
+  const readBytes = await byteReaderFor(original, codeMap);
+  const { waves, totalUnproven } = planCallWaves({ console: original.console, functions: targetFunctions, provenKeys, readBytes });
+  const label = targetGroup ? targetGroup.name : version;
+  if (!totalUnproven) {
+    console.log(`${label}: every function already has a proof.`);
+    return 0;
+  }
+  console.log(`${label}: ${plural(totalUnproven, 'unproven function')} in ${plural(waves.length, 'bottom-up wave')}${readBytes ? '' : ' (no local copy found, call edges omitted)'}.`);
+  for (const each of waves) {
+    console.log(`\nWave ${each.wave}${each.cyclic ? ' (mutual recursion)' : ''}: ${plural(each.functions.length, 'function')}`);
+    for (const f of each.functions) {
+      const addrText = `0x${hex(f.address)}${f.program ? `@${f.program}` : ''}${f.vu ? '~vu' : ''}`;
+      console.log(`  ${addrText}  ${String(f.size).padStart(5)} bytes${f.name ? `  ${f.name}` : ''}`);
+    }
+    const addrs = each.functions.map(f => `0x${hex(f.address)}${f.program ? `@${f.program}` : ''}${f.vu ? '~vu' : ''}`);
+    for (let i = 0; i < addrs.length; i += 16) {
+      console.log(`  Read draft: npm run dp -- read ${game} ${addrs.slice(i, i + 16).join(' ')} --draft --quiet`);
+    }
+  }
+  return 0;
 }
 
 function show(version, group, states) {

@@ -31,13 +31,16 @@
 //             the other way round, it names no address of any game, its files' names are its own on each of its
 //             consoles, and each function a version takes starts where its code map has one of the library's size.
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { REPO } from './lib/paths.mjs';
+import { LOCAL, REPO, gameFolder, proofFolder } from './lib/paths.mjs';
 import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { copyWith } from './lib/copies.mjs';
 import { librariesFile, LIBRARY, libraryIds, namesOnly, readLibrary, versionLibraries } from './lib/libraries.mjs';
 import { asksForProofs, stateOf, stateText } from './lib/proofs.mjs';
+import { findReusableTwins } from './lib/reuse-twins.mjs';
+import { extractFunctionSpan } from './lib/permute-c.mjs';
+import { versionTwins } from './lib/twins.mjs';
 import { cKit } from './lib/c.mjs';
 import { twinsIn } from './gba/match.mjs';
 import { nesNames } from './nes/functions.mjs';
@@ -46,7 +49,7 @@ import { CONSOLES } from './consoles.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { sharedText } from '../src/lib/shared-map.mjs';
 
-const USAGE = 'Usage: npm run dp -- libraries [<version>] [--find | --hash | --frames] [--shared <game> <game>] [--check]';
+const USAGE = 'Usage: npm run dp -- libraries [<version>] [--find | --hash | --frames] [--shared <game> <game>] [--reuse <from-version> <to-version> [--write]] [--check]';
 // each console's way of finding a library in a game, for the consoles that have one
 const FINDERS = { gba: './gba/libraries.mjs', nes: './nes/libraries.mjs', ps1: './ps1/libraries.mjs' };
 const count = n => n.toLocaleString('en');
@@ -54,9 +57,14 @@ const plural = (n, word, words = `${word}s`) => `${count(n)} ${n === 1 ? word : 
 const inRepo = path => relative(REPO, path).split(sep).join('/');
 
 export async function run(args) {
-  const check = args.includes('--check'), finding = args.includes('--find'), hashing = args.includes('--hash'), sharing = args.includes('--shared'), framing = args.includes('--frames');
-  const rest = args.filter(arg => !['--check', '--find', '--hash', '--shared', '--frames'].includes(arg));
+  const check = args.includes('--check'), finding = args.includes('--find'), hashing = args.includes('--hash'), sharing = args.includes('--shared'), framing = args.includes('--frames'), reusing = args.includes('--reuse'), write = args.includes('--write');
+  const rest = args.filter(arg => !['--check', '--find', '--hash', '--shared', '--frames', '--reuse', '--write'].includes(arg));
   for (const arg of rest) if (arg.startsWith('--')) throw new Error(`libraries has no ${arg}.\n${USAGE}`);
+  if (reusing) {
+    if (rest.length !== 2) throw new Error(`--reuse needs two versions, such as sonic-advance/c sonic-advance-2/c.\n${USAGE}`);
+    return reuseTwins(rest[0], rest[1], { write });
+  }
+  if (write) throw new Error(`--write is for --reuse.\n${USAGE}`);
   if (sharing) {
     if (rest.length !== 2) throw new Error(`--shared needs two games.\n${USAGE}`);
     return shared(rest[0], rest[1]);
@@ -295,6 +303,102 @@ async function hashIn(version) {
     if (changed) writeFileSync(file, formatLibrary(found));
   }
   console.log(written ? `${plural(written, 'short hash', 'short hashes')} written, of functions ${version} proves by the same memory and no version by the same bytes.` : `No function ${version} takes from a library is proven by the same memory alone without a short hash already.`);
+  return 0;
+}
+
+function leadingCommentBefore(source, start) {
+  const before = source.slice(0, start).trimEnd();
+  if (!before.endsWith('*/')) return '';
+  const open = before.lastIndexOf('/*');
+  return open < 0 ? '' : before.slice(open);
+}
+
+// --reuse: copy unique proven twins whose masked bytes match unproven functions in another game on the same console
+async function reuseTwins(fromVersion, toVersion, { write = false } = {}) {
+  if (writtenIn(versionOf(fromVersion).language) !== 'c' || writtenIn(versionOf(toVersion).language) !== 'c') {
+    throw new Error('--reuse compares versions in C, such as sonic-advance/c sonic-advance-2/c.');
+  }
+  const from = await copyOf(fromVersion);
+  const to = await copyOf(toVersion);
+  if (from.original.console !== to.original.console) {
+    throw new Error(`${fromVersion} and ${toVersion} are on two consoles, and twins are reused on the same console.`);
+  }
+  const fromCodeMap = readCodeMap(fromVersion), toCodeMap = readCodeMap(toVersion);
+  if (!fromCodeMap || !toCodeMap) throw new Error(`Both ${fromVersion} and ${toVersion} need proof/code-map.json first.`);
+  if (!asksForProofs(fromVersion)) throw new Error(`${fromVersion} keeps no proofs to reuse.`);
+  const finder = await finderOf(from.original.console);
+  const fromStates = stateOf(fromVersion, { codeMap: fromCodeMap });
+  const fromTwins = versionTwins(fromVersion);
+  const toTwins = versionTwins(toVersion);
+  const existingNames = new Set(toTwins.definedIn.keys());
+  const existingToKeys = new Set();
+  if (asksForProofs(toVersion)) {
+    for (const st of stateOf(toVersion, { codeMap: toCodeMap })) {
+      if (st.twin || st.kind) existingToKeys.add(st.key);
+    }
+  }
+  const fileTextCache = new Map();
+  const readCached = path => {
+    if (!fileTextCache.has(path)) fileTextCache.set(path, readFileSync(path, 'utf8'));
+    return fileTextCache.get(path);
+  };
+  const provenTwins = new Map();
+  for (const st of fromStates) {
+    if (!st.kind || st.why || !st.twin) continue;
+    if (existingNames.has(st.twin.name)) continue;
+    const srcPath = fromTwins.definedIn.get(st.twin.name);
+    if (!srcPath || !existsSync(srcPath)) continue;
+    const srcText = readCached(srcPath);
+    const span = extractFunctionSpan(srcText, st.twin.name);
+    if (!span) continue;
+    provenTwins.set(st.key, {
+      name: st.twin.name,
+      kind: st.kind,
+      code: span.text,
+      comment: leadingCommentBefore(srcText, span.start),
+    });
+  }
+  const found = findReusableTwins({
+    console: from.original.console,
+    fromFunctions: fromCodeMap.functions,
+    toFunctions: toCodeMap.functions,
+    fromRead: from.read,
+    toRead: to.read,
+    shortHash: finder.shortHash,
+    provenTwins,
+    existingToTwins: existingToKeys,
+    fromAddresses: fromTwins.named,
+    toAddresses: toTwins.named,
+  });
+  const header = [
+    `/* Reused proven twins matched by masked bytes from ${fromVersion} into ${toVersion}.`,
+    ' * Verify every function on the target game copy with `match` or `twin` before claiming it proven.',
+    ' */',
+    '',
+  ].join('\n');
+  const cText = header + found.matched.map(item => item.code).join('\n\n') + (found.matched.length ? '\n' : '');
+  const outDir = join(LOCAL, 'reuse', ...toVersion.split('/'));
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(join(outDir, 'reused.c'), cText);
+  writeFileSync(join(outDir, 'addresses.json'), `${JSON.stringify({ about: `Literal-pool addresses mapped from ${fromVersion} to ${toVersion}`, addresses: found.discoveredAddresses }, null, 2)}\n`);
+  console.log(`Matched ${plural(found.matched.length, 'unique function')} (${count(found.totalBytes)} bytes) from ${fromVersion} to ${toVersion}, skipped ${count(found.skippedAmbiguous)} ambiguous match${found.skippedAmbiguous === 1 ? '' : 'es'}.`);
+  console.log(`Discovered ${plural(Object.keys(found.discoveredAddresses).length, 'address', 'addresses')}${found.conflictedAddresses.length ? `, skipped ${count(found.conflictedAddresses.length)} conflicting` : ''}.`);
+  console.log(`Written: ${inRepo(join(outDir, 'reused.c'))} and ${inRepo(join(outDir, 'addresses.json'))}.`);
+  if (write && found.matched.length) {
+    const fromGame = versionOf(fromVersion).game.replace(/[^a-z0-9]+/gi, '_');
+    const targetFile = join(gameFolder(toVersion), 'src', `reused_${fromGame}.c`);
+    mkdirSync(join(gameFolder(toVersion), 'src'), { recursive: true });
+    writeFileSync(targetFile, cText);
+    if (Object.keys(found.discoveredAddresses).length) {
+      const addrFile = join(proofFolder(toVersion), 'addresses.json');
+      const existing = existsSync(addrFile) ? JSON.parse(readFileSync(addrFile, 'utf8')) : { about: `Names and addresses for ${toVersion}`, addresses: {} };
+      const merged = { ...(existing.addresses ?? {}) };
+      for (const [sym, val] of Object.entries(found.discoveredAddresses)) if (!Object.hasOwn(merged, sym)) merged[sym] = val;
+      mkdirSync(proofFolder(toVersion), { recursive: true });
+      writeFileSync(addrFile, `${JSON.stringify({ ...existing, addresses: merged }, null, 2)}\n`);
+    }
+    console.log(`Applied to ${inRepo(targetFile)}. Next: run npm run dp -- match ${toVersion} ${inRepo(targetFile)} (or twin for unmatched functions).`);
+  }
   return 0;
 }
 

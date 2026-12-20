@@ -520,12 +520,21 @@ try {
       return out;
     })()`);
   }
-  // and the save memory, kept in the browser from one visit to the next
+  // and the save memory, kept in the browser from one visit to the next: written a byte at a time, and kept once, after
+  // what the page ran then, as the native host keeps it once after a frame (kit/c/game.js save_write)
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === '${SAVES.split('/')[0]}-c-save') globalThis.dreamportsSaveWrites = (globalThis.dreamportsSaveWrites ?? 0) + 1;
+      return set.call(this, key, value);
+    };
+  }` });
   const shows = async count => {
     await openDreamport(page, server, SAVES, copy);
-    return until(page, `(() => { const s = document.getElementById('screen'); return !document.getElementById('stage').hidden && s.width && s.getContext('2d').getImageData(0, 0, 1, 1).data[0] === ${red(count)}; })()`, `the backdrop to show ${count}`, 5000).then(() => true, () => false);
+    const shown = await until(page, `(() => { const s = document.getElementById('screen'); return !document.getElementById('stage').hidden && s.width && s.getContext('2d').getImageData(0, 0, 1, 1).data[0] === ${red(count)}; })()`, `the backdrop to show ${count}`, 5000).then(() => true, () => false);
+    return shown && (await page.evaluate('globalThis.dreamportsSaveWrites')) === 1;
   };
-  check(await shows(1) && await shows(2), 'in the browser, its save memory is kept from one visit to the next');
+  check(await shows(1) && await shows(2), 'in the browser, its save memory, written a byte at a time, is kept once a visit and from one visit to the next');
   // and the start point, under the proof tools, as prove opens a recording with one
   await openDreamport(page, server, START, copy, { query: `?${START_POINT}` });
   const startPicture = await page.evaluate(`dreamportsProof.step({ held: [] }).then(p => [...new Uint32Array(p.data.buffer, p.data.byteOffset, ${W * H})])`);
