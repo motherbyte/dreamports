@@ -1536,7 +1536,7 @@ void CgbSound(void)
             if (ch < 4 && (channels->type & TONEDATA_TYPE_FIX)) {
                 int dac_pwm_rate = REG_SOUNDBIAS_H;
 
-                M4A_PLAY_TIME(CgbSound, 0x32E, 0x34A, M4A_AT(CgbSound, dac_pwm_rate < 0x40 ? 0x34E : 0x360),
+                M4A_PLAY_TIME(CgbSound, 0x32E, 0x34C, M4A_AT(CgbSound, dac_pwm_rate < 0x40 ? 0x34E : 0x360),
                               M4A_REACH(channels), M4A_REACH(channels), 0x04000089u);
                 if (dac_pwm_rate < 0x40) { // if PWM rate = 32768 Hz
                     channels->data.cgb.freq = (channels->data.cgb.freq + 2) & 0x7fc;
