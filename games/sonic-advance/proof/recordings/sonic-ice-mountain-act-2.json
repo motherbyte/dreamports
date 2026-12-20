@@ -1,5 +1,5 @@
 {"about": "From power-on with Sonic having reached level 7: the menus and the character select, played in both, the course select to Ice Mountain Zone act 2, then the whole act, its boss, the capsule, the results and the hand-over to Angel Island Zone act 1, up to the frame its music starts.", "frames": 16962,
-  "clip": { "at": 16572, "frames": 300 }, "start": "unlocked=7&character=0&select=1&given=1710", "sets": [{"frame": 1710, "address": "03005168", "bytes": 2, "value": 7}], "held": [[0, []],
+  "clip": { "at": 11450, "frames": 300 }, "start": "unlocked=7&character=0&select=1&given=1710", "sets": [{"frame": 1710, "address": "03005168", "bytes": 2, "value": 7}], "held": [[0, []],
   [150, ["A"]],
   [156, []],
   [950, ["START"]],
