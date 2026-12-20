@@ -63,6 +63,30 @@ const waysOf = game => {
 };
 const waysAt = (commit, game) => listedWays(spawnSync('git', ['show', `${commit}:${listOf(game).replaceAll('\\', '/')}`], { cwd: REPO, encoding: 'utf8' }).stdout ?? '');
 
+/**
+ * Whether every changed or untracked file relative to `main` sits inside `games/<game>/`.
+ * Reads tracked changes from `git diff --name-only <main>` and only untracked (`?? `) lines from
+ * `git status --porcelain -uall` so staged merge entries from `main` during `update` do not widen scope.
+ */
+export function isOnlyThisGame(repo, game, main) {
+  if (!main) return false;
+  const baseGame = game.split('/')[0];
+  const diffOut = spawnSync('git', ['diff', '--name-only', main], { cwd: repo, encoding: 'utf8' });
+  const statusOut = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: repo, encoding: 'utf8' });
+  if (diffOut.status !== 0 || statusOut.status !== 0) return false;
+  const paths = [
+    ...diffOut.stdout.split(/\r?\n/),
+    ...statusOut.stdout
+      .split(/\r?\n/)
+      .filter(line => line.startsWith('?? '))
+      .map(line => line.slice(3).trim().replace(/^"(.*)"$/, '$1')),
+  ]
+    .map(p => p.replaceAll('\\', '/').trim())
+    .filter(p => p && !p.startsWith('.local/') && !p.startsWith('.dreamports/'));
+  const prefix = `games/${baseGame}/`;
+  return paths.length > 0 && paths.every(p => p.startsWith(prefix));
+}
+
 export async function run(args) {
   const at = args.indexOf('--task'), task = at < 0 ? null : args[at + 1];
   const [game] = args.filter((arg, i) => !arg.startsWith('--') && (at < 0 || i !== at + 1));
@@ -153,21 +177,7 @@ export async function run(args) {
   // When every changed and untracked file relative to main sits inside this single game folder,
   // skip the native desktop launcher test suite and let untouched sibling games reuse warm builds.
   const baseGame = game.split('/')[0];
-  let onlyThisGame = false;
-  if (main) {
-    const diffOut = spawnSync('git', ['diff', '--name-only', main], { cwd: REPO, encoding: 'utf8' });
-    const statusOut = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: REPO, encoding: 'utf8' });
-    if (diffOut.status === 0 && statusOut.status === 0) {
-      const paths = [
-        ...diffOut.stdout.split(/\r?\n/),
-        ...statusOut.stdout.split(/\r?\n/).map(line => line.slice(3).trim().replace(/^"(.*)"$/, '$1')),
-      ]
-        .map(p => p.replaceAll('\\', '/').trim())
-        .filter(p => p && !p.startsWith('.local/') && !p.startsWith('.dreamports/'));
-      const prefix = `games/${baseGame}/`;
-      onlyThisGame = paths.length > 0 && paths.every(p => p.startsWith(prefix));
-    }
-  }
+  const onlyThisGame = isOnlyThisGame(REPO, game, main);
   // Run `check` (skipping notes which just passed) before `build` so unit tests' timing assertions
   // never compete with Astro's build workers on small CI runners.
   const checkCmd = [

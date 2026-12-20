@@ -5,9 +5,11 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
 import { draftC } from '../lib/draft-c.mjs';
 import { candidateMutations, extractFunctionSpan, permuteFunction, scoreMatch } from '../lib/permute-c.mjs';
@@ -18,6 +20,9 @@ import { computeBaselineProveContext, computeProveContext, saveReusableRecording
 import { hardwareJobs } from '../lib/at-once.mjs';
 import { wasmReachableHash } from '../lib/wasm-addresses.mjs';
 import { shortHash } from '../gba/libraries.mjs';
+import { isTwinsHeaderPath, scopedTwinsHeader } from '../lib/twins.mjs';
+import { isOnlyThisGame } from '../ready.mjs';
+import { openBuild } from '../gba/twin.mjs';
 
 test('draftC lifts GBA Thumb, MIPS delay slots, PowerPC, and NES 6502 into structured C', () => {
   // GBA Thumb with literal pool, I/O register, loop, and unmapped data pointer.
@@ -389,6 +394,110 @@ test('recording-cache reuses unaffected recordings and invalidates on executed o
   }
 });
 
+test('scopedTwinsHeader keeps only referenced macros and falls back for TWIN_TABLE or multi-part pastes (#2652)', () => {
+  assert.equal(isTwinsHeaderPath('twins.h'), true);
+  assert.equal(isTwinsHeaderPath('.dreamports/c/twins/sonic-advance/c/twins.h'), true);
+  assert.equal(isTwinsHeaderPath('games/one/c/src/other.h'), false);
+
+  const makeHeader = extra => [
+    '#ifndef DREAMPORTS_TWINS_H',
+    '#define DREAMPORTS_TWINS_H',
+    '#define ADDRESS_UsedFn 0x08001001u',
+    '#define ADDRESS_UnusedFn 0x08002001u',
+    extra,
+    '#define TWINS(TWIN_OF) TWIN_OF(UsedFn) TWIN_OF(UnusedFn)',
+    '#define TWIN_CODE(CODE_OF) CODE_OF(UsedFn, 0x08001000u, 16u)',
+    '#endif',
+  ].filter(Boolean).join('\n');
+
+  const h1 = makeHeader('');
+  const h2 = makeHeader('#define ADDRESS_NewUnrelated 0x08003001u');
+  const unitCode = Buffer.from('void f(void) { g = CODE(UsedFn); }\n');
+  const s1 = scopedTwinsHeader(Buffer.from(h1), [unitCode]).toString('utf8');
+  const s2 = scopedTwinsHeader(Buffer.from(h2), [unitCode]).toString('utf8');
+  assert.equal(s1, s2, 'unrelated ADDRESS_* addition must not change scoped cache slice');
+  assert.match(s1, /#define ADDRESS_UsedFn 0x08001001u/);
+  assert.doesNotMatch(s1, /ADDRESS_UnusedFn/);
+  assert.doesNotMatch(s1, /#define TWINS\(/);
+  assert.doesNotMatch(s1, /#define TWIN_CODE\(/);
+
+  const hChanged = makeHeader('').replace('0x08001001u', '0x08001011u');
+  const sChanged = scopedTwinsHeader(Buffer.from(hChanged), [unitCode]).toString('utf8');
+  assert.notEqual(sChanged, s1, 'changing a referenced ADDRESS_* macro must invalidate the slice');
+
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('TWIN_TABLE\n')]).toString('utf8'), h2);
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('#define X(a,b) ADDRESS_##a##b\n')]).toString('utf8'), h2);
+});
+
+test('isOnlyThisGame ignores staged merge entries from main and detects outside branch edits (#2652)', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dp-only-game-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const put = (path, text) => {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), text);
+    };
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', '1+test@users.noreply.github.com');
+    git('config', 'core.autocrlf', 'false');
+    git('config', 'core.hooksPath', '.git/hooks');
+    git('config', 'commit.gpgsign', 'false');
+    put('docs/STATUS.md', 'base\n');
+    put('games/one/c/src/a.c', 'int a(void) { return 0; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+
+    git('switch', '-qc', 'work');
+    put('games/one/c/src/a.c', 'int a(void) { return 1; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'branch game change');
+
+    git('switch', '-q', 'main');
+    put('docs/STATUS.md', 'updated on main\n');
+    git('add', '.');
+    git('commit', '-qm', 'main docs update');
+    const mainSha = git('rev-parse', 'HEAD');
+
+    git('switch', '-q', 'work');
+    git('merge', '-q', '--no-commit', 'main');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), true);
+
+    put('docs/extra.md', 'outside game\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+    rmSync(join(cwd, 'docs/extra.md'));
+
+    put('games/two/c/src/b.c', 'int b(void) { return 0; }\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('openBuild skips full-game sequential fallback when definedIn metadata is provided (#2652)', async () => {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const root = mkdtempSync(join(LOCAL, 'tmp', 'twin-link-'));
+  try {
+    const aPath = join(root, 'a.c');
+    const badPath = join(root, 'bad.c');
+    writeFileSync(aPath, 'void MissingHelper(void);\n/** Foo, 0x08001000: sample. */\nvoid Foo(void) { MissingHelper(); }\n');
+    writeFileSync(badPath, 'THIS IS INVALID C SYNTAX {{{\n');
+    const build = openBuild({
+      root,
+      files: [aPath, badPath],
+      definedIn: new Map([['Foo', new Set([aPath])]]),
+      restWordsOf: new Map(),
+      macroDefFiles: new Set(),
+      console: 'gba',
+      bytes: false,
+    });
+    const linked = await build.link({ file: aPath, addressOf: () => null });
+    assert.equal(linked.error, undefined, `must not compile unrelated bad.c: ${linked.error}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('hardwareJobs adapts cleanly from low-end laptops to multi-core machines', () => {
   const GB = 1e9;
   assert.equal(hardwareJobs({ cores: 2, load: 0.5, free: 1.2 * GB, total: 4 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
@@ -574,5 +683,109 @@ test('recording-cache reuses unchanged partial recordings across new pure-twin f
   } finally {
     rmSync(gRoot, { recursive: true, force: true });
     rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('scopedTwinsHeader keeps only referenced macros and falls back for TWIN_TABLE or multi-part pastes (#2652)', () => {
+  assert.equal(isTwinsHeaderPath('twins.h'), true);
+  assert.equal(isTwinsHeaderPath('.dreamports/c/twins/sonic-advance/c/twins.h'), true);
+  assert.equal(isTwinsHeaderPath('games/one/c/src/other.h'), false);
+
+  const makeHeader = extra => [
+    '#ifndef DREAMPORTS_TWINS_H',
+    '#define DREAMPORTS_TWINS_H',
+    '#define ADDRESS_UsedFn 0x08001001u',
+    '#define ADDRESS_UnusedFn 0x08002001u',
+    extra,
+    '#define TWINS(TWIN_OF) TWIN_OF(UsedFn) TWIN_OF(UnusedFn)',
+    '#define TWIN_CODE(CODE_OF) CODE_OF(UsedFn, 0x08001000u, 16u)',
+    '#endif',
+  ].filter(Boolean).join('\n');
+
+  const h1 = makeHeader('');
+  const h2 = makeHeader('#define ADDRESS_NewUnrelated 0x08003001u');
+  const unitCode = Buffer.from('void f(void) { g = CODE(UsedFn); }\n');
+  const s1 = scopedTwinsHeader(Buffer.from(h1), [unitCode]).toString('utf8');
+  const s2 = scopedTwinsHeader(Buffer.from(h2), [unitCode]).toString('utf8');
+  assert.equal(s1, s2, 'unrelated ADDRESS_* addition must not change scoped cache slice');
+  assert.match(s1, /#define ADDRESS_UsedFn 0x08001001u/);
+  assert.doesNotMatch(s1, /ADDRESS_UnusedFn/);
+  assert.doesNotMatch(s1, /#define TWINS\(/);
+  assert.doesNotMatch(s1, /#define TWIN_CODE\(/);
+
+  const hChanged = makeHeader('').replace('0x08001001u', '0x08001011u');
+  const sChanged = scopedTwinsHeader(Buffer.from(hChanged), [unitCode]).toString('utf8');
+  assert.notEqual(sChanged, s1, 'changing a referenced ADDRESS_* macro must invalidate the slice');
+
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('TWIN_TABLE\n')]).toString('utf8'), h2);
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('#define X(a,b) ADDRESS_##a##b\n')]).toString('utf8'), h2);
+});
+
+test('isOnlyThisGame ignores staged merge entries from main and detects outside branch edits (#2652)', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dp-only-game-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const put = (path, text) => {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), text);
+    };
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', '1+test@users.noreply.github.com');
+    git('config', 'core.autocrlf', 'false');
+    git('config', 'core.hooksPath', '.git/hooks');
+    git('config', 'commit.gpgsign', 'false');
+    put('docs/STATUS.md', 'base\n');
+    put('games/one/c/src/a.c', 'int a(void) { return 0; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+
+    git('switch', '-qc', 'work');
+    put('games/one/c/src/a.c', 'int a(void) { return 1; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'branch game change');
+
+    git('switch', '-q', 'main');
+    put('docs/STATUS.md', 'updated on main\n');
+    git('add', '.');
+    git('commit', '-qm', 'main docs update');
+    const mainSha = git('rev-parse', 'HEAD');
+
+    git('switch', '-q', 'work');
+    git('merge', '-q', '--no-commit', 'main');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), true);
+
+    put('docs/extra.md', 'outside game\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+    rmSync(join(cwd, 'docs/extra.md'));
+
+    put('games/two/c/src/b.c', 'int b(void) { return 0; }\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('openBuild skips full-game sequential fallback when definedIn metadata is provided (#2652)', async () => {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const root = mkdtempSync(join(LOCAL, 'tmp', 'twin-link-'));
+  try {
+    const aPath = join(root, 'a.c');
+    const badPath = join(root, 'bad.c');
+    writeFileSync(aPath, 'void MissingHelper(void);\n/** Foo, 0x08001000: sample. */\nvoid Foo(void) { MissingHelper(); }\n');
+    writeFileSync(badPath, 'THIS IS INVALID C SYNTAX {{{\n');
+    const build = openBuild({
+      root,
+      files: [aPath, badPath],
+      definedIn: new Map([['Foo', new Set([aPath])]]),
+      restWordsOf: new Map(),
+      macroDefFiles: new Set(),
+      console: 'gba',
+      bytes: false,
+    });
+    const linked = await build.link({ file: aPath, addressOf: () => null });
+    assert.equal(linked.error, undefined, `must not compile unrelated bad.c: ${linked.error}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

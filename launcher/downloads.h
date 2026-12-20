@@ -88,7 +88,7 @@ typedef struct dp_download_list {
   /* the source that served the list: a web address or a folder */
   char source_url[512];
   /* a source passed over on the way, and why; empty when none was */
-  char warning[256];
+  char warning[1024];
 } dp_download_list;
 
 /* How many sources one search tries, and the built-in ones tried when the player has given none. */

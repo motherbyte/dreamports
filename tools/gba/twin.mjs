@@ -47,7 +47,7 @@ import { originalPlay } from '../lib/recording.mjs';
 import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { hardwareJobs } from '../lib/at-once.mjs';
 import { cKit, keptObject, lazyStackedCopies, SAME_FLAGS, stackedCopies, twinsFolder, WASM_FLAGS } from '../lib/c.mjs';
-import { versionTwins } from '../lib/twins.mjs';
+import { scopeTwinsInTree, versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, keepProofs, keptText, originalMarks, twinMarks } from '../lib/proofs.mjs';
 import { afterRun, readRuns, runsBefore, writeRuns } from '../lib/twin-runs.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
@@ -653,7 +653,7 @@ function subsetUnitTree(paths, flat) {
   return tree;
 }
 
-export function openBuild({ root, includes = [root], files = [], definedIn = null, console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, bytes = id === 'gba' }) {
+export function openBuild({ root, includes = [root], files = [], definedIn = null, restWordsOf = null, macroDefFiles = null, console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, bytes = id === 'gba' }) {
   const inRoot = path => relative(root, path).split(sep).join('/') || '.';
   const inside = folder => !inRoot(folder).startsWith('..') && !isAbsolute(inRoot(folder));
   const source = treeOf(root), elsewhere = {}, placed = new Map();
@@ -673,6 +673,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
   const units = new Map();
   let everyOther = null;
   let baseFlatCache = null;
+  const noDefiner = new Set();
 
   // One file, built by itself: the file, then a function for each of its twins the check can call, which takes and
   // gives whole words and leaves the compiler to make of them what the twin takes, and what finds the file's twins by
@@ -740,6 +741,8 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
           flat.set(name, wrapperBuf);
           const reached = reachedFrom(name, flat);
           const tree = subsetUnitTree(reached, flat);
+          const keyFlat = scopeTwinsInTree(reached, flat);
+          const keyTree = keyFlat === flat ? tree : subsetUnitTree(reached, keyFlat);
           const cacheAsk = [...ask, bytes ? '--twin-bytes-v1' : '--twin-plain-v1', '-c', name];
           return keptObject(tree, cacheAsk, async () => {
             if (!bytes) return compile([...ask, '-c', name], tree, made);
@@ -750,7 +753,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
             const ir = `__twin_unit${n}.opt.ll`, faster = await compile([...WASM_FLAGS, '-O2', '-fwrapv', '-w', '-S', '-emit-llvm', raw], { [raw]: Buffer.from(asWritten(Buffer.from(written.made).toString('utf8'))) }, ir);
             if (faster.error) return faster;
             return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(faster.made).toString('utf8')).ir) }, made);
-          });
+          }, keyTree);
         };
         let built = await build();
         // A twin that takes or gives something whole words can't be made into, a struct as it is, can't be called from
@@ -797,14 +800,28 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
     while (queue.length) {
       const name = queue.pop();
       if (defined.has(name) || kit.defines.has(name)) continue;
-      // Fast path: compile only the specific file that lexically defines `name` instead of compiling every file in the game.
+      // Fast path: compile only the specific file(s) that lexically define `name` instead of compiling every file in the game.
       let other = null;
       const hinted = definedIn?.get(name);
       if (hinted) {
-        const cand = await unit(hinted);
-        if (cand.names?.defines?.has(name)) other = cand;
+        const candidates = typeof hinted === 'string' ? [hinted] : hinted;
+        for (const f of candidates) {
+          const cand = await unit(f);
+          if (cand.names?.defines?.has(name)) { other = cand; break; }
+        }
       }
-      if (!other) other = (await definers()).get(name);
+      if (!other && definedIn) {
+        if (!noDefiner.has(name)) {
+          for (const f of files) {
+            if (!macroDefFiles?.has(f) && !restWordsOf?.get(f)?.has(name)) continue;
+            const cand = await unit(f);
+            if (cand.names?.defines?.has(name)) { other = cand; break; }
+          }
+          if (!other) noDefiner.add(name);
+        }
+      } else if (!other) {
+        other = (await definers()).get(name);
+      }
       if (!other || linked.includes(other)) continue;
       linked.push(other);
       for (const each of other.names.defines) defined.add(each);
@@ -2570,18 +2587,34 @@ export async function twin(game, options = {}) {
   // Build lexical symbol -> file map (twins, non-static functions, and non-extern/non-static globals)
   // so link() compiles only the exact cross-file definer instead of every file in the game.
   const definedIn = new Map();
-  const addDef = (sym, file) => { if (sym && !definedIn.has(sym)) definedIn.set(sym, file); };
+  const restWordsOf = new Map();
+  const macroDefFiles = new Set();
+  const addDef = (sym, file) => {
+    if (!sym) return;
+    let set = definedIn.get(sym);
+    if (!set) { set = new Set(); definedIn.set(sym, set); }
+    set.add(file);
+  };
   const SKIP_DECL = /^(?:extern|static|typedef|inline|_Static_assert)\b/;
+  const SKIP_REST = /^(?:extern|typedef|_Static_assert)\b/;
+  const PLAIN_PROTO = /^(?:extern\s+)?[A-Za-z_][\w\s*]*\b[A-Za-z_]\w*\s*\([^;{}]*\)\s*;$/;
   for (const file of files) {
     for (const twin of twinsOf.get(file) ?? []) {
       if (!twin.own) addDef(twin.name, file);
     }
     try {
-      const parsed = piecesIn(readFileSync(file, 'utf8'), [], null, original.console);
+      const text = readFileSync(file, 'utf8');
+      const stripped = text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, ' ');
+      if (stripped.includes('##') || /^[ \t]*#[ \t]*include[ \t]*["<][^">]*\.c[">]/m.test(stripped)) macroDefFiles.add(file);
+      const parsed = piecesIn(text, [], null, original.console);
       for (const fn of parsed.functions) {
         if (!fn.own) addDef(fn.name, file);
       }
+      const restWords = new Set();
       for (const item of parsed.rest) {
+        if (!item.pre && !SKIP_REST.test(item.text) && !PLAIN_PROTO.test(item.text.trim())) {
+          for (const m of item.text.matchAll(/\b([A-Za-z_]\w*)\b/g)) restWords.add(m[1]);
+        }
         if (item.pre || SKIP_DECL.test(item.text)) continue;
         const eqAt = item.text.indexOf('=');
         const head = eqAt >= 0 ? item.text.slice(0, eqAt) : item.text;
@@ -2590,9 +2623,10 @@ export async function twin(game, options = {}) {
           addDef(m[1], file);
         }
       }
+      if (restWords.size) restWordsOf.set(file, restWords);
     } catch {}
   }
-  const build = openBuild({ root: folder, files, definedIn, shifts, givenOf, console: original.console, includes: [...(existsSync(join(folder, 'src')) ? [join(folder, 'src')] : []), ...(header ? [header.folder] : [])], stacked });
+  const build = openBuild({ root: folder, files, definedIn, restWordsOf, macroDefFiles, shifts, givenOf, console: original.console, includes: [...(existsSync(join(folder, 'src')) ? [join(folder, 'src')] : []), ...(header ? [header.folder] : [])], stacked });
   // each file's types, as the console's compiler lays them out, for a struct made up where a pointer of the C leads to
   // none (twin-shapes.mjs): the file built as match builds it, with agbcc's debugging records, when the game names it
   const compiler = original.compiler ? readCompiler(original, `games/${base}/proof/original.json`) : null;

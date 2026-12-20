@@ -239,19 +239,24 @@ export function stillHere({ dir, folder = REPO, all, mine, session, now = Date.n
   try {
     const file = folderFile(dir ?? notesFolder(), folder), note = read(file);
     if (!note) return;
-    if (!all && note.listed > booted && now - note.listed < LISTED) return utimesSync(file, new Date(), new Date());
+    const resolvedSession = session === undefined ? sessionId() : session;
+    if (!all && now - note.at <= QUIET && (note.session ?? null) === (resolvedSession ?? null) && note.listed > booted && now - note.listed < LISTED) {
+      return utimesSync(file, new Date(), new Date());
+    }
     all ??= processes();
     mine ??= above(all);
-    const resolvedSession = session === undefined ? sessionId() : session;
-    // asked as at the note's own time: how quiet it has been isn't what decides whose it is
-    if ((!mine.length && !resolvedSession) || whose(note, { all, mine, folder, session: resolvedSession, now: note.at }) === 'other') utimesSync(file, new Date(), new Date());
-    else {
-      // whole or not at all, as another session may be reading it
-      const nextSession = resolvedSession || note.session;
-      const record = { folder: note.folder, repository: note.repository, number: note.number, chain: mine, ...(nextSession ? { session: nextSession } : {}), listed: now };
-      writeFileSync(`${file}.${process.pid}`, JSON.stringify(record));
-      renameSync(`${file}.${process.pid}`, file);
+    const owner = whose(note, { all, mine, folder, session: resolvedSession, now });
+    if (owner === 'gone') {
+      rmSync(file, { force: true });
+      return;
     }
+    if (owner === 'other') return;
+    if (!mine.length && !resolvedSession) return;
+    // whole or not at all, as another session may be reading it
+    const nextSession = resolvedSession || note.session;
+    const record = { folder: note.folder, repository: note.repository, number: note.number, chain: mine, ...(nextSession ? { session: nextSession } : {}), listed: now };
+    writeFileSync(`${file}.${process.pid}`, JSON.stringify(record));
+    renameSync(`${file}.${process.pid}`, file);
   } catch {
     // nothing to mark
   }
