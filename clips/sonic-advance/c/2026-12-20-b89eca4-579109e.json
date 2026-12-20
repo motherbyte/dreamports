@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-ice-mountain-act-2",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-ice-mountain-act-2.json",
+  "recordingSha1": "ee66e24d1fae51b5825807a7c3081a8001f6ca74",
+  "commit": "b89eca49ed60363a6ff895c0449013095526bf81",
+  "base": "7ffdc8eaab51770d0cd8088114bab203befbc3de",
+  "sideBySide": true,
+  "video": "579109e07dc52f741b361926e17eece8fd564f83",
+  "measures": {
+    "from": 11450,
+    "to": 11749,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2219,
+      "why": "where Ice Mountain Zone act 2 starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "7ffdc8eaab51770d0cd8088114bab203befbc3de"
+  }
+}

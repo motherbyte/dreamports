@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1889-ice-mountain-act-2",
+  "commit": "b89eca49ed60363a6ff895c0449013095526bf81",
+  "made": "2026-12-20T13:45:58.133Z",
+  "about": "Ice Mountain Zone act 2 now runs in C and matches the original in every frame, from the act's start through its water and its boss."
+}
