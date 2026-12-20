@@ -25,9 +25,9 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { hardwareJobs } from '../lib/at-once.mjs';
 import { IMAGE, inImage } from './twin-memory.mjs';
 
 // how many memories a function keeps, and how the files are laid out: another number here takes them again
@@ -106,7 +106,8 @@ export async function takeMemories({ open, addresses, plays, folder, key, log = 
   // several at once: a recording's memories don't depend on the others'
   const waiting = [...plays];
   const worker = async () => { while (waiting.length) await playOne(waiting.shift()); };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(8, availableParallelism() - 1, plays.length)) }, worker));
+  const workers = hardwareJobs({ wanted: plays.length, max: 8, coresEach: 1, bytesEach: 220 * 1024 * 1024, bytesKept: 600 * 1024 * 1024 });
+  await Promise.all(Array.from({ length: workers }, worker));
 
   mkdirSync(folder, { recursive: true });
   const parts = [], list = [];
@@ -146,7 +147,7 @@ export function hasMemories(folder, key) {
  * for a routine written by hand that takes its values in them (#1728).
  */
 export function openMemories(folder) {
-  const { memories } = JSON.parse(readFileSync(join(folder, 'memories.json'), 'utf8'));
+  const { key: memKey = null, memories } = JSON.parse(readFileSync(join(folder, 'memories.json'), 'utf8'));
   const file = join(folder, 'memories.bin'), held = new Map(), by = new Map();
   const image = (at, length) => {
     const key = at;
@@ -196,7 +197,7 @@ export function openMemories(folder) {
     return words.get(address);
   };
   return {
-    count: all.length, functions: by.size, heldAt,
+    key: memKey, count: all.length, functions: by.size, heldAt,
     of: address => by.get(address) ?? [],
     any: choose => (all.length ? all[choose.below(all.length)] : null),
   };

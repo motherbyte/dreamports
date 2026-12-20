@@ -7,6 +7,7 @@
 // /play/<game>/, gets one that sends players on to its version's, /play/<game>/c/. The build stops and names every problem if a folder breaks one of the rules in
 // games/README.md, if a note breaks the rules for notes, or if the site grows past what Cloudflare's free plan takes.
 import { copyFile, cp, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENTRY } from '../lib/entries.mjs';
@@ -66,11 +67,19 @@ export default function games() {
           }
         };
         if (carried) await carry(carried, join(root, '.dreamports'));
+        const readyGame = process.env.DP_READY_GAME || null;
         for (const name of found.find(({ kind }) => kind === GAMES).names) {
           const version = join(root, 'games', name, C);
           if (!(await exists(join(version, 'index.html')))) continue;
+          const outWasm = join(site, 'play', name, C, 'src', 'game.wasm');
+          if (readyGame && name !== readyGame) {
+            const { copyWarmBuild } = await import('../../tools/lib/c.mjs');
+            if (await copyWarmBuild(version, outWasm)) built.push(`${name}/${C}`);
+            else logger.info(`Skipped cold sibling build during ready: ${name}/${C}`);
+            continue;
+          }
           const { buildGame } = await import('../../tools/lib/c.mjs');
-          await buildGame(version, join(site, 'play', name, C, 'src', 'game.wasm'));
+          await buildGame(version, outWasm);
           built.push(`${name}/${C}`);
         }
         if (built.length) logger.info(`Built to WebAssembly: ${built.join(', ')}`);
@@ -186,7 +195,7 @@ async function copy(from, to) {
     .filter((rel) => !KEPT_OFF.has(rel.split(sep)[0]));
   const dirs = new Set(items.map((rel) => dirname(join(to, rel))));
   await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
-  const CONCURRENCY = 32;
+  const CONCURRENCY = Math.max(4, Math.min(32, availableParallelism() * 4));
   let idx = 0;
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
     while (idx < items.length) {

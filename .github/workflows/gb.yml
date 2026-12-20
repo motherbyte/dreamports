@@ -53,6 +53,7 @@ on:
       - 'tools/gba/on-windows.h'
       - 'tools/gba/windows.mjs'
       - 'tools/gbc/**'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
       - 'tools/lib/dreamport.mjs'

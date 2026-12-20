@@ -32,7 +32,7 @@ export function roomFor({ cores, load, free, wanted, asked }) {
 
 // the memory programs can still have: on Linux what the kernel says is available, which counts what it would give
 // back from its own caches, and elsewhere what's free
-function freeMemory() {
+export function freeMemory() {
   try {
     const kilobytes = /^MemAvailable:\s+(\d+) kB$/m.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1];
     if (kilobytes) return Number(kilobytes) * 1024;
@@ -42,5 +42,34 @@ function freeMemory() {
   return os.freemem();
 }
 
+/**
+ * Computes a hardware-adaptive worker count bounded by CPU cores, current load, and available RAM.
+ * Keeps a RAM reserve (capped at 20% of total memory so 4 GB laptops are not unfairly throttled) and
+ * always returns at least 1 so low-end machines never freeze or swap while multi-core machines scale up.
+ */
+export function hardwareJobs({
+  wanted = Infinity,
+  max = 8,
+  coresEach = 1,
+  bytesEach = 250 * 1024 * 1024,
+  bytesKept = 600 * 1024 * 1024,
+  asked,
+  envVar = 'DP_JOBS',
+  cores = os.availableParallelism(),
+  load = process.platform === 'win32' ? 0 : os.loadavg()[0],
+  free = freeMemory(),
+  total = os.totalmem(),
+} = {}) {
+  const fromEnv = asked !== undefined ? asked : (process.env[envVar] ?? process.env.DP_BUILD_JOBS);
+  if (fromEnv !== undefined && fromEnv !== '') {
+    const parsed = Number(fromEnv);
+    if (Number.isFinite(parsed) && parsed >= 1) return Math.max(1, Math.min(Math.floor(parsed), wanted));
+  }
+  const reserve = Math.min(bytesKept, Math.floor(Math.max(0, total) * 0.2));
+  const byCores = Math.max(1, Math.floor(Math.max(1, cores - Math.max(0, load)) / coresEach));
+  const byMemory = Math.floor(Math.max(0, free - reserve) / bytesEach);
+  return Math.max(1, Math.min(max, wanted, byCores, byMemory));
+}
+
 /** How many of `wanted` recordings to play at once on this computer, as it is now. */
-export const atOnce = ({ wanted, asked }) => roomFor({ cores: os.availableParallelism(), load: os.loadavg()[0], free: freeMemory(), wanted, asked });
+export const atOnce = ({ wanted, asked }) => roomFor({ cores: os.availableParallelism(), load: process.platform === 'win32' ? 0 : os.loadavg()[0], free: freeMemory(), wanted, asked });

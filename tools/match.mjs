@@ -47,7 +47,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { LOCAL, REPO } from './lib/paths.mjs';
-import { atOnce } from './lib/at-once.mjs';
+import { hardwareJobs } from './lib/at-once.mjs';
 import { permuteFunction, scoreMatch } from './lib/permute-c.mjs';
 import { cartridgeOf, hex, inBootProgram, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { copyWith, verifyCopySha1 } from './lib/copies.mjs';
@@ -253,7 +253,7 @@ export async function run(args) {
     });
   };
   if (runIndices.length > 1) {
-    const limit = Math.max(1, atOnce({ wanted: runIndices.length }));
+    const limit = hardwareJobs({ wanted: runIndices.length, max: 6, bytesEach: 150 * 1024 * 1024 });
     const queue = [...runIndices];
     await Promise.all(Array.from({ length: limit }, async () => {
       while (queue.length) await runOne(queue.shift());
@@ -330,8 +330,7 @@ export async function run(args) {
         if (permute && currentSource !== null && f.mapped && !f.missing.length) {
           const tmpDir = join(LOCAL, 'tmp');
           mkdirSync(tmpDir, { recursive: true });
-          const scratch = join(tmpDir, `permute-${process.pid}-${f.name}.c`);
-          const scratchRel = relative(root, scratch).split(sep).join('/');
+          const scratches = [];
           const baseFiles = treeFor(root);
           const putInTree = (tree, relPath, buf) => {
             const parts = relPath.split('/').filter(Boolean);
@@ -353,14 +352,18 @@ export async function run(args) {
               functionName: f.name,
               baselineScore: scoreMatch(f),
               maxTries: tries,
-              evaluate: async candidateText => {
+              evaluate: async (candidateText, evalId = 0) => {
+                const scratch = join(tmpDir, `permute-${process.pid}-${f.name}-${evalId}.c`);
+                const candWork = `${work}-permute-${evalId}`;
+                scratches.push(scratch, candWork);
+                const scratchRel = relative(root, scratch).split(sep).join('/');
                 const buf = Buffer.from(candidateText, 'utf8');
                 writeFileSync(scratch, buf);
                 const candRoot = scratchRel.startsWith('..') ? dirname(scratch) : root;
                 const candFiles = scratchRel.startsWith('..') ? null : putInTree(baseFiles, scratchRel, buf);
                 const trial = await matchFile({
                   file: scratch, compiler, shifts, addressOf, original: fastRead, given: givenOf(file),
-                  root: candRoot, files: candFiles, includes, work: `${work}-permute`,
+                  root: candRoot, files: candFiles, includes, work: candWork,
                   sizeOf: address => sizes.get(address) ?? null,
                   runOf: (address, through) => runIn(codeMap.functions, address, through),
                   runEnd: (address, runBytes) => throughOf({ address, runBytes }, codeMap.functions),
@@ -391,7 +394,7 @@ export async function run(args) {
               console.log(`  Permuted  ${at} ${f.name}: reduced to ${count(outcome.best.differing)} of ${count(outcome.best.halfwords)} halfwords in ${outcome.triesUsed} tries (${inRepo(outFile)})`);
             }
           } finally {
-            rmSync(scratch, { force: true });
+            for (const p of scratches) rmSync(p, { recursive: true, force: true });
           }
         }
         if (!matched && inside && f.mapped) {

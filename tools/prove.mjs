@@ -45,7 +45,7 @@ import { compareTimes, describeTimes, instructionsOf } from './lib/time-check.mj
 import { CONSOLES } from '../kit/consoles.js';
 import { compareCardSaves, compareSaves, fromFrame, readLeftover } from './lib/saves.mjs';
 import { cellsOf, contentIn, finderOf, followsContent, layoutOf, outsideIn, playedIn, readPlayed, startedIn, writePlayed } from './lib/played.mjs';
-import { clearReusableRecording, computeProveContext, saveReusableRecording, tryReuseRecording } from './lib/recording-cache.mjs';
+import { clearReusableRecording, computeBaselineProveContext, computeProveContext, saveReusableRecording, tryReuseRecording } from './lib/recording-cache.mjs';
 import { checkSizes, firstOtherSize } from './lib/screens.mjs';
 import { notesAbout } from './notes.mjs';
 import { proveLinked } from './prove-linked.mjs';
@@ -179,11 +179,20 @@ export async function run(args) {
   const results = new Array(recordings.length), said = recordings.map(() => []), quiet = [];
   const waiting = [];
   let reusedCount = 0;
+  let baselineLoaded = false;
+  let baseline = null;
   for (let at = 0; at < recordings.length; at++) {
     const rec = recordings[at];
     if (reuseCtx && !rec.players) {
       const recSha1 = recordingHash(readFileSync(rec.file, 'utf8'));
-      const hit = tryReuseRecording({ game, mode: reuseMode, name: rec.name, recordingSha1: recSha1, mainBase: reuseMainBase, ctx: reuseCtx, progress, playedJson, followsData });
+      let hit = tryReuseRecording({ game, mode: reuseMode, name: rec.name, recordingSha1: recSha1, mainBase: reuseMainBase, ctx: reuseCtx, progress, playedJson, followsData });
+      if (!hit && reuseMainBase && !baselineLoaded) {
+        baselineLoaded = true;
+        baseline = computeBaselineProveContext(game, original, codeMap, reference, reuseMainBase);
+      }
+      if (!hit && baseline) {
+        hit = tryReuseRecording({ game, mode: reuseMode, name: rec.name, recordingSha1: recSha1, mainBase: reuseMainBase, ctx: reuseCtx, progress, playedJson, followsData, baseline });
+      }
       if (hit) {
         const outDir = resultFolder(game, rec.name);
         const reportFile = join(outDir, 'report.json');
@@ -224,7 +233,7 @@ export async function run(args) {
     if (count < recordings.length) status(`${count} of ${recordings.length} recordings played…`);
   };
   for (; printed < recordings.length && results[printed]; printed++) for (const line of said[printed]) console.log(line);
-  if (reusedCount) console.log(`Reused ${reusedCount} unaffected passing recording${reusedCount === 1 ? '' : 's'} (use --force to replay all).`);
+  if (reusedCount) console.log(`Reused ${reusedCount} unaffected recording${reusedCount === 1 ? '' : 's'} (use --force to replay all).`);
   const threads = [];
   try {
     if (waiting.length) {

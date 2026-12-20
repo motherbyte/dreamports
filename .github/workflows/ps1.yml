@@ -58,6 +58,7 @@ on:
       - 'tools/gba/twin.mjs'
       - 'tools/gba/windows.mjs'
       - 'tools/kit.mjs'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
       - 'tools/lib/dreamport.mjs'

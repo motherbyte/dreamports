@@ -14,7 +14,9 @@ import { candidateMutations, extractFunctionSpan, permuteFunction, scoreMatch } 
 import { callsInBytes, planCallWaves } from '../lib/call-waves.mjs';
 import { findReusableTwins } from '../lib/reuse-twins.mjs';
 import { runReference } from '../lib/run-reference.mjs';
-import { computeProveContext, saveReusableRecording, tryReuseRecording } from '../lib/recording-cache.mjs';
+import { computeBaselineProveContext, computeProveContext, saveReusableRecording, tryReuseRecording } from '../lib/recording-cache.mjs';
+import { hardwareJobs } from '../lib/at-once.mjs';
+import { wasmReachableHash } from '../lib/wasm-addresses.mjs';
 import { shortHash } from '../gba/libraries.mjs';
 
 test('draftC lifts GBA Thumb, MIPS delay slots, PowerPC, and NES 6502 into structured C', () => {
@@ -381,6 +383,194 @@ test('recording-cache reuses unaffected recordings and invalidates on executed o
     const ctx4 = computeProveContext(game, original, codeMap, ref);
     assert.notEqual(ctx4.baseHash, ctx1.baseHash);
     assert.equal(tryReuseRecording({ game, mode: 'browser', name: 'demo', recordingSha1: 'rec1', mainBase: 'base1', ctx: ctx4, progress, playedJson, followsData: true }), null);
+  } finally {
+    rmSync(gRoot, { recursive: true, force: true });
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('hardwareJobs adapts cleanly from low-end laptops to multi-core machines', () => {
+  const GB = 1e9;
+  assert.equal(hardwareJobs({ cores: 2, load: 0.5, free: 1.2 * GB, total: 4 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
+  assert.equal(hardwareJobs({ cores: 8, load: 0, free: 0.4 * GB, total: 4 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
+  assert.equal(hardwareJobs({ cores: 1, load: 0, free: 8 * GB, total: 8 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
+  assert.equal(hardwareJobs({ cores: 16, load: 1, free: 24 * GB, total: 32 * GB, max: 6, wanted: 20, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 6);
+  assert.equal(hardwareJobs({ cores: 16, load: 1, free: 24 * GB, total: 32 * GB, max: 6, wanted: 3, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 3);
+  assert.equal(hardwareJobs({ cores: 16, load: 1, free: 24 * GB, total: 32 * GB, max: 6, wanted: 20, asked: 2, envVar: 'DP_TEST_UNSET_JOBS' }), 2);
+});
+
+test('wasmReachableHash ignores unrelated sibling edits and detects callee, data, address, and indirect-table changes', async () => {
+  const { runClang, runLLVM } = await import('@yowasp/clang');
+  await runLLVM(null, {}, { fetchProgress: () => {} });
+  const linkWasm = async src => {
+    const built = await runClang(
+      ['clang', '--target=wasm32-unknown-unknown', '-O2', '-nostdlib', '-Wl,--no-entry', '-Wl,--allow-undefined', '-Wl,--emit-relocs', '-Wl,--export=fnA', '-Wl,--export=fnB', '-Wl,--export=fnIndirect', '-o', 'out.wasm', 'mod.c'],
+      { 'mod.c': Buffer.from(src, 'utf8') },
+      { stdout: () => {}, stderr: () => {} },
+    );
+    return built['out.wasm'];
+  };
+  const addrMap = name => (name === 'extVal' ? 0x03000100 : null);
+  const codeMap = name => (name === 'tblTarget' ? 0x08001001 : name === 'tblOther' ? 0x08001021 : null);
+  const baseSrc = `
+    extern int extVal;
+    int table[2] = { 1, 2 };
+    int helper(int x) { return x + 3; }
+    int tblTarget(void) { return 7; }
+    int tblOther(void) { return 9; }
+    int fnB(int y) { return y * 2; }
+    int fnA(int x) { return helper(x) + extVal + table[0]; }
+    int fnIndirect(int (*fp)(void)) { return fp(); }
+  `;
+  const modBase = await linkWasm(baseSrc);
+  const hashBaseA = wasmReachableHash(modBase, 'fnA', { addressOf: addrMap, codeOf: codeMap });
+
+  // Editing unrelated sibling fnB and inserting fnD before fnA shifts function indices, yet fnA's hash stays identical.
+  const siblingSrc = `
+    extern int extVal;
+    int table[2] = { 1, 2 };
+    int fnD(int z) { return z ^ 0x55; }
+    int helper(int x) { return x + 3; }
+    int tblTarget(void) { return 7; }
+    int tblOther(void) { return 9; }
+    int fnB(int y) { return y * 9 + fnD(y); }
+    int fnA(int x) { return helper(x) + extVal + table[0]; }
+    int fnIndirect(int (*fp)(void)) { return fp(); }
+  `;
+  const modSibling = await linkWasm(siblingSrc);
+  assert.equal(wasmReachableHash(modSibling, 'fnA', { addressOf: addrMap, codeOf: codeMap }), hashBaseA);
+
+  // Editing callee helper must invalidate fnA.
+  const modHelper = await linkWasm(baseSrc.replace('x + 3', 'x + 4'));
+  assert.notEqual(wasmReachableHash(modHelper, 'fnA', { addressOf: addrMap, codeOf: codeMap }), hashBaseA);
+
+  // Changing resolved external address must invalidate fnA.
+  assert.notEqual(wasmReachableHash(modBase, 'fnA', { addressOf: name => (name === 'extVal' ? 0x03000200 : null), codeOf: codeMap }), hashBaseA);
+
+  // Changing referenced global data must invalidate fnA.
+  const modData = await linkWasm(baseSrc.replace('{ 1, 2 }', '{ 1, 9 }'));
+  assert.notEqual(wasmReachableHash(modData, 'fnA', { addressOf: addrMap, codeOf: codeMap }), hashBaseA);
+
+  // Changing a table-referenced function must invalidate fnIndirect (which uses call_indirect).
+  const tblExtra = '\nint (*const gTable[2])(void) = { tblTarget, tblOther };\n__attribute__((used)) int keepTable(int i) { return gTable[i](); }\n';
+  const modTableBase = await linkWasm(baseSrc + tblExtra);
+  const modTableEdit = await linkWasm(baseSrc.replace('return 7;', 'return 8;') + tblExtra);
+  assert.notEqual(
+    wasmReachableHash(modTableEdit, 'fnIndirect', { addressOf: addrMap, codeOf: codeMap }),
+    wasmReachableHash(modTableBase, 'fnIndirect', { addressOf: addrMap, codeOf: codeMap }),
+  );
+});
+
+test('permuteFunction handles typedef locals, nested switch blocks, plateau expansion, and parallel unique evalIds', async () => {
+  const src = [
+    'typedef struct { int a, b; } EggSnake;',
+    'typedef struct { int x; } Sprite;',
+    'int handle(int state, EggSnake *in, Sprite *sp) {',
+    '    switch (state) {',
+    '        case 0: {',
+    '            EggSnake *boss = in;',
+    '            Sprite *s = sp;',
+    '            return (u8)(boss->a + s->x);',
+    '        }',
+    '        default:',
+    '            return 0;',
+    '    }',
+    '}',
+  ].join('\n');
+  const muts = candidateMutations(extractFunctionSpan(src, 'handle').text, 'int');
+  assert.ok(muts.some(m => m.indexOf('Sprite *s = sp;') < m.indexOf('EggSnake *boss = in;')), 'should swap typedef pointer locals inside nested switch block');
+  assert.ok(muts.some(m => m.includes('((boss->a + s->x) & 0xFF)')), 'should rewrite (u8) cast to mask');
+
+  const seenIds = new Set();
+  const outcome = await permuteFunction({
+    sourceText: src,
+    functionName: 'handle',
+    baselineScore: 20000,
+    maxTries: 64,
+    concurrency: 4,
+    evaluate: async (candidate, evalId) => {
+      assert.equal(seenIds.has(evalId), false, 'each parallel evaluation must get a unique evalId');
+      seenIds.add(evalId);
+      const swapped = candidate.indexOf('Sprite *s = sp;') < candidate.indexOf('EggSnake *boss = in;');
+      const masked = candidate.includes('((boss->a + s->x) & 0xFF)');
+      if (swapped && masked) return { same: true, differing: 0, longer: 0, first: -1 };
+      // Step 1 ties baselineScore (plateau) so step 2 requires plateau expansion.
+      if (swapped) return { same: false, differing: 2, longer: 0, first: 0 };
+      return { same: false, differing: 3, longer: 0, first: 0 };
+    },
+  });
+  assert.equal(outcome.matched, true);
+  assert.ok(seenIds.size >= 2);
+});
+
+test('recording-cache reuses unchanged partial recordings across new pure-twin files and invalidates when missing or pre-existing twins change', () => {
+  const game = `_fast-flow-partial-${process.pid}/c`;
+  const baseGame = `_fast-flow-partial-${process.pid}`;
+  const gRoot = join(LOCAL, '..', 'games', baseGame);
+  const cSrc = join(gRoot, 'c', 'src');
+  const proofDir = join(gRoot, 'proof');
+  const cProofDir = join(gRoot, 'c', 'proof');
+  rmSync(gRoot, { recursive: true, force: true });
+  mkdirSync(cSrc, { recursive: true });
+  mkdirSync(proofDir, { recursive: true });
+  mkdirSync(cProofDir, { recursive: true });
+
+  const sha = createHash('sha1').update('fake-partial-rom').digest('hex');
+  const original = { console: 'gba', name: 'PartialTest', sha1: sha };
+  const codeMap = {
+    console: 'gba',
+    original: sha,
+    functions: [
+      { key: '08001000', address: 0x08001000, size: 8, name: 'Entry' },
+      { key: '08001200', address: 0x08001200, size: 8, name: 'Unrelated' },
+      { key: '08001300', address: 0x08001300, size: 8, name: 'MissingZone' },
+      { key: '08001400', address: 0x08001400, size: 8, name: 'OtherZone' },
+    ],
+  };
+  const ref = { seesFunctions: true, seesInstructions: true };
+  writeFileSync(join(proofDir, 'original.json'), JSON.stringify(original));
+  writeFileSync(join(proofDir, 'code-map.json'), JSON.stringify(codeMap));
+  writeFileSync(join(cSrc, 'main.c'), 'void Entry(void);\nvoid game_step(unsigned int b) { (void)b; Entry(); }\nTWIN_TABLE\n');
+  writeFileSync(join(cSrc, 'twins.c'), '/** Entry, 0x08001000: entry. */\nvoid Entry(void) {}\n/** Unrelated, 0x08001200: other. */\nvoid Unrelated(void) {}\n');
+
+  const progress = { original: sha, recordings: { partial: { frames: 20, matched: 12, differs: [[12, 19]], functions: ['08001000'] } } };
+  const playedJson = { original: sha, recordings: { partial: 'abc' }, content: { partial: 'def' } };
+  const cacheDir = join(LOCAL, 'proofs', 'recording-cache', ...game.split('/'));
+  const reportText = JSON.stringify({ errors: ['The game called 0x08001301, which has no code in it yet.'] });
+
+  try {
+    const ctx1 = computeProveContext(game, original, codeMap, ref);
+    assert.ok(ctx1);
+    const saved = saveReusableRecording({
+      game,
+      mode: 'browser',
+      name: 'partial',
+      recordingSha1: 'prec1',
+      mainBase: 'pbase1',
+      ctx: ctx1,
+      allRanKeys: ['08001000'],
+      result: { frames: 20, matched: 12, differs: [[12, 19]], soundDiffers: [], neverInPlay: [], wrong: 0, unreached: [], changed: false, outsideCodeMap: { cartridge: 0, memory: 0 }, functions: ['08001000'] },
+      reportText,
+    });
+    assert.equal(saved, true);
+
+    // Adding a brand-new pure-twin file for OtherZone (08001400) must still reuse partial recording.
+    writeFileSync(join(cSrc, 'new_zone.c'), '/** OtherZone, 0x08001400: unrelated new zone. */\nvoid OtherZone(void) {}\n');
+    const ctx2 = computeProveContext(game, original, codeMap, ref);
+    assert.equal(ctx2.baseHash, ctx1.baseHash);
+    assert.ok(tryReuseRecording({ game, mode: 'browser', name: 'partial', recordingSha1: 'prec1', mainBase: 'pbase1', ctx: ctx2, progress, playedJson, followsData: true }));
+
+    // Implementing the missing twin (08001300) must invalidate partial recording.
+    writeFileSync(join(cSrc, 'missing_zone.c'), '/** MissingZone, 0x08001300: now ported. */\nvoid MissingZone(void) {}\n');
+    const ctx3 = computeProveContext(game, original, codeMap, ref);
+    assert.equal(tryReuseRecording({ game, mode: 'browser', name: 'partial', recordingSha1: 'prec1', mainBase: 'pbase1', ctx: ctx3, progress, playedJson, followsData: true }), null);
+
+    // Editing a pre-existing twin (Unrelated 08001200) must also invalidate partial recording.
+    rmSync(join(cSrc, 'missing_zone.c'), { force: true });
+    writeFileSync(join(cSrc, 'twins.c'), '/** Entry, 0x08001000: entry. */\nvoid Entry(void) {}\n/** Unrelated, 0x08001200: other. */\nvoid Unrelated(void) { int v = 1; (void)v; }\n');
+    const ctx4 = computeProveContext(game, original, codeMap, ref);
+    assert.equal(tryReuseRecording({ game, mode: 'browser', name: 'partial', recordingSha1: 'prec1', mainBase: 'pbase1', ctx: ctx4, progress, playedJson, followsData: true }), null);
+    assert.equal(typeof computeBaselineProveContext, 'function');
   } finally {
     rmSync(gRoot, { recursive: true, force: true });
     rmSync(cacheDir, { recursive: true, force: true });

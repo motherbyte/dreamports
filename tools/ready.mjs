@@ -144,11 +144,40 @@ export async function run(args) {
     console.log(`Not ready: ${failed.join(', ')}.`);
     return 1;
   }
+  // When every changed and untracked file relative to main sits inside this single game folder,
+  // skip the native desktop launcher test suite and let untouched sibling games reuse warm builds.
+  const baseGame = game.split('/')[0];
+  let onlyThisGame = false;
+  if (main) {
+    const diffOut = spawnSync('git', ['diff', '--name-only', main], { cwd: REPO, encoding: 'utf8' });
+    const statusOut = spawnSync('git', ['status', '--porcelain', '-uall'], { cwd: REPO, encoding: 'utf8' });
+    if (diffOut.status === 0 && statusOut.status === 0) {
+      const paths = [
+        ...diffOut.stdout.split(/\r?\n/),
+        ...statusOut.stdout.split(/\r?\n/).map(line => line.slice(3).trim().replace(/^"(.*)"$/, '$1')),
+      ]
+        .map(p => p.replaceAll('\\', '/').trim())
+        .filter(p => p && !p.startsWith('.local/') && !p.startsWith('.dreamports/'));
+      const prefix = `games/${baseGame}/`;
+      onlyThisGame = paths.length > 0 && paths.every(p => p.startsWith(prefix));
+    }
+  }
   // Run `check` (skipping notes which just passed) before `build` so unit tests' timing assertions
   // never compete with Astro's build workers on small CI runners.
-  const checkCmd = [process.execPath, [join(REPO, 'tools', 'check.mjs'), '--skip=notes']];
+  const checkCmd = [
+    process.execPath,
+    [
+      join(REPO, 'tools', 'check.mjs'),
+      '--skip=notes',
+      ...(onlyThisGame ? ['--exclude-test=tools/test/launcher-module.test.mjs'] : []),
+    ],
+  ];
   step('check', checkCmd);
-  if (!failed.length) step('build', npm('build'));
+  if (!failed.length) {
+    const [buildProg, buildArgs, buildOpts = {}] = npm('build');
+    const finalOpts = onlyThisGame ? { ...buildOpts, env: { ...process.env, DP_READY_GAME: baseGame } } : buildOpts;
+    step('build', [buildProg, buildArgs, finalOpts]);
+  }
   if (!failed.length) {
     const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() || null;
     try {

@@ -16,11 +16,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { buildJobs } from './jobs.mjs';
+import { hardwareJobs } from './at-once.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
 import { LOCAL, REPO } from './paths.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
@@ -469,7 +469,7 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
     }
   }
   if (misses.length >= 4) {
-    const workersCount = Math.min(misses.length, Math.max(2, Math.min(6, availableParallelism())));
+    const workersCount = hardwareJobs({ wanted: misses.length, max: 6, bytesEach: 220 * 1024 * 1024 });
     const workerUrl = new URL('./wasm-compile-worker.mjs', import.meta.url);
     const queue = [...misses];
     await new Promise((resolveAll, rejectAll) => {
@@ -1444,13 +1444,15 @@ function stackedGame(folder, kit) {
   return kit.id !== 'gba' || game.startsWith('..') || isAbsolute(game) || !readOriginalOf(game)?.workMemory ? null : game;
 }
 
-async function stackedOf(folder, { kit, own, libraries, sources, flags, all }) {
+async function stackedOf(folder, { kit, own, libraries, sources, flags, all }, onlyFiles = null) {
   const game = stackedGame(folder, kit);
   if (!game) return null;
   const { stackSources } = await import('../gba/stack.mjs');
   const withSrc = [...all, join(folder, 'src')];
   const args = [...WASM_FLAGS, ...FLAGS, ...flags.filter(f => !f.startsWith('-Wl')), ...withSrc.flatMap(f => ['-I', inRepo(f)])];
-  const stackable = [...own, ...libraries.flatMap(library => library.files)];
+  const allStackable = [...own, ...libraries.flatMap(library => library.files)];
+  const stackable = onlyFiles ? allStackable.filter(f => onlyFiles.has(f)) : allStackable;
+  if (!stackable.length) return { copies: new Map(), folders: withSrc };
   // A copy takes seconds to make, nearly all of them one compiler writing the file's syntax tree, and a game has
   // well over a hundred files, so from nothing they are made several at once, each run of this taking its share
   // (DP_STACK_SHARE, read by stackSources), and this run then finds each one kept (#2507).
@@ -1469,7 +1471,7 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }) {
     const recMtime = statSync(rec).mtimeMs;
     if (statSync(file).mtimeMs > recMtime || newestInputMtime > recMtime) staleCount++;
   }
-  const needsParallel = staleCount >= 4;
+  const needsParallel = !onlyFiles && staleCount >= 4;
   const jobs = process.env.DP_STACK_SHARE || !needsParallel ? 1 : Math.min(buildJobs(), Math.floor(stackable.length / 8));
   if (jobs > 1) {
     const { buildCompilers, isCompilerBuilt } = await import('../gba/agbcc.mjs');
@@ -1494,10 +1496,53 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }) {
 
 /** For the function check (../gba/twin.mjs): the copy of each of a version's files, its own and its shared libraries',
  *  that its build takes, with the console's stack's calls in, as a Map, or null for a version built from its files as
- *  they are. */
-export async function stackedCopies(folder) {
+ *  they are. Pass `onlyFiles` (a Set) to stack only those files instead of the entire game. */
+export async function stackedCopies(folder, onlyFiles = null) {
   const parts = await partsOf(folder);
-  return parts.twins ? (await stackedOf(folder, parts))?.copies ?? null : null;
+  return parts.twins ? (await stackedOf(folder, parts, onlyFiles))?.copies ?? null : null;
+}
+
+/**
+ * Returns an on-demand stacker for targeted `twin` runs so checking one file on a cold computer
+ * stacks only that file and any cross-file callees it actually links instead of the entire game.
+ */
+export async function lazyStackedCopies(folder) {
+  const parts = await partsOf(folder);
+  if (!parts.twins || !stackedGame(folder, parts.kit)) return null;
+  const cache = new Map();
+  const pending = new Map();
+  return {
+    get: file => cache.get(file),
+    has: file => cache.has(file),
+    keys: () => cache.keys(),
+    async ensure(file) {
+      if (cache.has(file)) return cache.get(file);
+      if (!pending.has(file)) {
+        pending.set(file, (async () => {
+          const res = await stackedOf(folder, parts, new Set([file]));
+          const copy = res?.copies.get(file) ?? file;
+          cache.set(file, copy);
+          return copy;
+        })());
+      }
+      return pending.get(file);
+    },
+  };
+}
+
+/** Fast cache lookup for sibling games during game-scoped `ready` builds: copies an already-built
+ *  stacked WASM from disk if present without compiling from scratch. Returns true on hit. */
+export async function copyWarmBuild(folder, out) {
+  const parts = await partsOf(folder);
+  if (!parts.twins) return false;
+  const game = stackedGame(folder, parts.kit);
+  const kept = game ? keptStacked(game, parts) : null;
+  if (!kept || !existsSync(kept)) return false;
+  const now = new Date();
+  try { utimesSync(kept, now, now); } catch {}
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, readFileSync(kept));
+  return true;
 }
 
 // Where a game built with the console's stack is kept: named by all it's built from, which is its files and every

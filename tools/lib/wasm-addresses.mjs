@@ -11,6 +11,8 @@
 // original into that number. It reads only what clang writes for C, and stops with what it met on anything else,
 // never a guess.
 
+import { createHash } from 'node:crypto';
+
 const utf8 = new TextDecoder();
 
 /** A reader over `bytes` from `at`: unsigned and signed LEB128 numbers, bytes and names. */
@@ -88,12 +90,12 @@ export function sectionsOf(bytes) {
   return sections;
 }
 
-const CUSTOM = 0, IMPORT = 2, EXPORT = 7, CODE = 10, DATA = 11;
+const CUSTOM = 0, TYPE = 1, IMPORT = 2, FUNCTION_SEC = 3, GLOBAL = 6, EXPORT = 7, ELEMENT = 9, CODE = 10, DATA = 11;
 const SYMBOL_TABLE = 8, LOCAL = 0x02, UNDEFINED = 0x10, EXPLICIT_NAME = 0x40;
-const FUNCTION = 0, DATA_SYMBOL = 1, SECTION_SYMBOL = 3;
+const FUNCTION = 0, DATA_SYMBOL = 1, GLOBAL_SYMBOL = 2, SECTION_SYMBOL = 3;
 // the kinds of place a linker fills in: a function's number in the table, as a signed number or as four bytes, and an
 // address in memory, as an unsigned or a signed number or as four bytes
-const TABLE_INDEX_SLEB = 1, TABLE_INDEX_I32 = 2, MEMORY_ADDR_LEB = 3, MEMORY_ADDR_SLEB = 4, MEMORY_ADDR_I32 = 5, TYPE_INDEX_LEB = 6;
+const FUNCTION_INDEX_LEB = 0, TABLE_INDEX_SLEB = 1, TABLE_INDEX_I32 = 2, MEMORY_ADDR_LEB = 3, MEMORY_ADDR_SLEB = 4, MEMORY_ADDR_I32 = 5, TYPE_INDEX_LEB = 6, GLOBAL_INDEX_LEB = 7;
 // the kinds that carry a number to add
 const WITH_ADDEND = new Set([3, 4, 5, 8, 9, 11, 14, 15, 16, 17, 21, 22, 23, 25]);
 
@@ -148,15 +150,16 @@ function symbolsOf(bytes, sections, imported) {
       const kind = r.byte(), flags = r.u32(), undefined_ = (flags & UNDEFINED) !== 0;
       if (kind === DATA_SYMBOL) {
         const name = r.name();
+        let segment = null, offset = 0, size = 0;
         if (!undefined_) {
-          r.skip();
-          r.skip();
-          r.skip();
+          segment = r.u32();
+          offset = r.u32();
+          size = r.u32();
         }
-        symbols.push({ kind, name, undefined: undefined_, local: (flags & LOCAL) !== 0 });
+        symbols.push({ kind, name, undefined: undefined_, local: (flags & LOCAL) !== 0, segment, offset, size });
       } else if (kind === SECTION_SYMBOL) {
-        r.skip();
-        symbols.push({ kind });
+        const section = r.u32();
+        symbols.push({ kind, section });
       } else {
         const index = r.u32();
         const name = !undefined_ || flags & EXPLICIT_NAME ? r.name() : kind === FUNCTION ? imported[index] : null;
@@ -168,10 +171,10 @@ function symbolsOf(bytes, sections, imported) {
   return [];
 }
 
-// Where each `call_indirect` of a function's body is, from `from` to `to`. Every instruction clang writes for C is
-// read, since a byte of a number can look like any instruction.
-function callsThroughPointers(bytes, from, to) {
-  const r = reader(bytes, from), found = [];
+// Walks every instruction of a function's body from `from` to `to`, collecting byte offsets of `call_indirect`
+// instructions, direct `call` and `ref.func` targets, and whether any indirect call appears.
+function scanBody(bytes, from, to) {
+  const r = reader(bytes, from), indirectOffsets = [], calls = [];
   for (let groups = r.u32(); groups; groups--) {
     r.skip();
     r.byte();
@@ -179,10 +182,12 @@ function callsThroughPointers(bytes, from, to) {
   while (r.at < to) {
     const at = r.at, op = r.byte();
     if (op === 0x11) {
-      found.push(at);
+      indirectOffsets.push(at);
       r.skip();
       r.skip();
-    } else if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x0C || op === 0x0D || op === 0x10 || (op >= 0x20 && op <= 0x26) || op === 0x41 || op === 0x42 || op === 0x3F || op === 0x40 || op === 0xD2) r.skip();
+    } else if (op === 0x10 || op === 0xD2) {
+      calls.push(r.u32());
+    } else if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x0C || op === 0x0D || (op >= 0x20 && op <= 0x26) || op === 0x41 || op === 0x42 || op === 0x3F || op === 0x40) r.skip();
     else if (op === 0x0E) for (let targets = r.u32() + 1; targets; targets--) r.skip();
     else if (op >= 0x28 && op <= 0x3E) {
       r.skip();
@@ -204,7 +209,279 @@ function callsThroughPointers(bytes, from, to) {
     }
   }
   if (r.at !== to) throw new Error('A function of the module doesn\'t end where it says.');
-  return found;
+  return { indirectOffsets, calls };
+}
+
+function callsThroughPointers(bytes, from, to) {
+  return scanBody(bytes, from, to).indirectOffsets;
+}
+
+function parseTypeSlices(bytes, section) {
+  const out = [];
+  if (!section) return out;
+  const r = reader(bytes, section.from);
+  for (let n = r.u32(); n; n--) {
+    const start = r.at;
+    r.byte(); // 0x60
+    for (let p = r.u32(); p; p--) r.byte();
+    for (let res = r.u32(); res; res--) r.byte();
+    out.push(bytes.subarray(start, r.at));
+  }
+  return out;
+}
+
+function parseFunctionTypes(bytes, section) {
+  const out = [];
+  if (!section) return out;
+  const r = reader(bytes, section.from);
+  for (let n = r.u32(); n; n--) out.push(r.u32());
+  return out;
+}
+
+function skipInitExpr(r) {
+  for (;;) {
+    const op = r.byte();
+    if (op === 0x0B) return;
+    if (op === 0x41 || op === 0x42 || op === 0x23 || op === 0xD2) r.skip();
+    else if (op === 0x43) r.at += 4;
+    else if (op === 0x44) r.at += 8;
+    else if (op === 0xD0) r.byte();
+    else if (op === 0x6A || op === 0x6B || op === 0x6C || op === 0x7C || op === 0x7D || op === 0x7E) continue;
+    else throw new Error(`Unsupported init expr opcode 0x${op.toString(16)}`);
+  }
+}
+
+function parseDataSegments(bytes, section) {
+  const out = [];
+  if (!section) return out;
+  const r = reader(bytes, section.from);
+  for (let n = r.u32(); n; n--) {
+    const flags = r.u32();
+    if (flags === 0) skipInitExpr(r);
+    else if (flags === 2) {
+      r.skip();
+      skipInitExpr(r);
+    } else if (flags !== 1) throw new Error(`Unsupported data segment flags ${flags}`);
+    const len = r.u32();
+    out.push(bytes.subarray(r.at, r.at + len));
+    r.at += len;
+  }
+  return out;
+}
+
+function parseGlobalSlices(bytes, section) {
+  const out = [];
+  if (!section) return out;
+  const r = reader(bytes, section.from);
+  for (let n = r.u32(); n; n--) {
+    const start = r.at;
+    r.byte(); // valtype
+    r.byte(); // mutability
+    skipInitExpr(r);
+    out.push(bytes.subarray(start, r.at));
+  }
+  return out;
+}
+
+function parseElementFunctions(bytes, section) {
+  const out = [];
+  if (!section) return out;
+  const r = reader(bytes, section.from);
+  for (let n = r.u32(); n; n--) {
+    const flags = r.u32();
+    if (flags === 0 || flags === 2) {
+      if (flags === 2) r.skip();
+      skipInitExpr(r);
+    }
+    if (flags === 1 || flags === 2 || flags === 3) r.byte(); // elemkind
+    if (flags <= 3) {
+      for (let m = r.u32(); m; m--) out.push(r.u32());
+    } else {
+      if (flags === 4 || flags === 6) {
+        if (flags === 6) r.skip();
+        skipInitExpr(r);
+      }
+      if (flags === 5 || flags === 6 || flags === 7) r.byte();
+      for (let m = r.u32(); m; m--) skipInitExpr(r);
+    }
+  }
+  return out;
+}
+
+/**
+ * Computes a relocation-normalized SHA-256 hash of `exportName` and everything it can transitively reach
+ * inside a WebAssembly module linked with `--emit-relocs`. Editing an unrelated sibling function or adding
+ * unrelated data/globals leaves the hash unchanged while changing any callee, referenced data, type signature,
+ * resolved external address, or indirect-call target changes it.
+ */
+export function wasmReachableHash(module, exportName, { addressOf = () => null, codeOf = () => null, indirectRoot = null } = {}) {
+  const bytes = Uint8Array.from(module);
+  const fullFallback = () => createHash('sha256').update('full:').update(exportName).update('\0').update(bytes).digest('hex');
+  let sections, imported, exported, symbols;
+  try {
+    sections = sectionsOf(bytes);
+    ({ imported, exported } = importsAndExports(bytes, sections));
+    symbols = symbolsOf(bytes, sections, imported);
+  } catch {
+    return fullFallback();
+  }
+  const relocCode = sections.find(s => s.id === CUSTOM && s.name === 'reloc.CODE');
+  const code = sections.find(s => s.id === CODE);
+  const rootFn = exported.get(exportName);
+  if (!relocCode || !code || rootFn === undefined || rootFn < imported.length) return fullFallback();
+
+  let typeSlices, fnTypes, dataSegments, globalSlices, elemFuncs;
+  try {
+    typeSlices = parseTypeSlices(bytes, sections.find(s => s.id === TYPE));
+    fnTypes = parseFunctionTypes(bytes, sections.find(s => s.id === FUNCTION_SEC));
+    dataSegments = parseDataSegments(bytes, sections.find(s => s.id === DATA));
+    globalSlices = parseGlobalSlices(bytes, sections.find(s => s.id === GLOBAL));
+    elemFuncs = parseElementFunctions(bytes, sections.find(s => s.id === ELEMENT));
+  } catch {
+    return fullFallback();
+  }
+
+  const bodies = [];
+  const rCode = reader(bytes, code.from);
+  for (let n = rCode.u32(); n; n--) {
+    const size = rCode.u32();
+    bodies.push({ from: rCode.at, to: rCode.at + size });
+    rCode.at += size;
+  }
+  const bodyByDef = idx => bodies[idx];
+  const findDefAt = at => {
+    let lo = 0, hi = bodies.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (at < bodies[mid].from) hi = mid - 1;
+      else if (at >= bodies[mid].to) lo = mid + 1;
+      else return mid;
+    }
+    return -1;
+  };
+
+  const relocsByDef = Array.from({ length: bodies.length }, () => []);
+  const rRel = reader(bytes, relocCode.content);
+  const targetSec = sections[rRel.u32()];
+  if (!targetSec || targetSec.id !== CODE) return fullFallback();
+  for (let n = rRel.u32(); n; n--) {
+    const type = rRel.byte(), at = targetSec.from + rRel.u32(), index = rRel.u32();
+    const addend = WITH_ADDEND.has(type) ? rRel.s32() : 0;
+    const def = findDefAt(at);
+    if (def < 0) return fullFallback();
+    relocsByDef[def].push({ relAt: at - bodies[def].from, type, index, addend });
+  }
+
+  const indirectRootIdx = indirectRoot ? exported.get(indirectRoot) : undefined;
+  const hash = createHash('sha256').update('reach-v1\0').update(exportName).update('\0');
+  const assigned = new Map();
+  const order = [];
+  const visitDef = defIdx => {
+    if (defIdx < 0 || defIdx >= bodies.length) return;
+    if (assigned.has(defIdx)) return;
+    const id = order.length;
+    assigned.set(defIdx, id);
+    order.push(defIdx);
+  };
+  visitDef(rootFn - imported.length);
+
+  let expandedIndirect = false;
+  const enqueueIndirect = () => {
+    if (expandedIndirect) return;
+    expandedIndirect = true;
+    for (const fnIdx of elemFuncs) {
+      if (fnIdx >= imported.length) visitDef(fnIdx - imported.length);
+    }
+    if (indirectRootIdx !== undefined && indirectRootIdx >= imported.length) {
+      visitDef(indirectRootIdx - imported.length);
+    }
+    for (const sym of symbols) {
+      if (sym.kind === FUNCTION && !sym.undefined && sym.index >= imported.length) {
+        if (codeOf(sym.name) !== null) visitDef(sym.index - imported.length);
+      }
+    }
+  };
+
+  for (let i = 0; i < order.length; i++) {
+    const defIdx = order[i];
+    const body = bodyByDef(defIdx);
+    const sigIdx = fnTypes[defIdx];
+    const sig = typeSlices[sigIdx] ?? new Uint8Array();
+    hash.update(`fn:${i}:sig:`).update(sig).update('\0');
+
+    let scanned;
+    try {
+      scanned = scanBody(bytes, body.from, body.to);
+    } catch {
+      return fullFallback();
+    }
+    for (const callee of scanned.calls) {
+      if (callee >= imported.length) visitDef(callee - imported.length);
+      else hash.update(`imp:${imported[callee] ?? callee}\0`);
+    }
+    if (scanned.indirectOffsets.length > 0) {
+      hash.update('hasIndirect\0');
+      enqueueIndirect();
+    }
+
+    const masked = Uint8Array.from(bytes.subarray(body.from, body.to));
+    const rels = relocsByDef[defIdx].slice().sort((a, b) => a.relAt - b.relAt);
+    for (const rel of rels) {
+      const width = rel.type === MEMORY_ADDR_I32 || rel.type === TABLE_INDEX_I32 ? 4 : 5;
+      if (rel.relAt < 0 || rel.relAt + width > masked.length) return fullFallback();
+      masked.fill(0, rel.relAt, rel.relAt + width);
+      if (rel.type === TYPE_INDEX_LEB) {
+        hash.update(`t@${rel.relAt}:`).update(typeSlices[rel.index] ?? new Uint8Array()).update('\0');
+        continue;
+      }
+      const sym = symbols[rel.index];
+      if (!sym) return fullFallback();
+      if (rel.type === FUNCTION_INDEX_LEB) {
+        if (sym.undefined) hash.update(`fimp@${rel.relAt}:${sym.name ?? ''}\0`);
+        else {
+          const targetDef = sym.index - imported.length;
+          visitDef(targetDef);
+          hash.update(`fdef@${rel.relAt}:${assigned.get(targetDef) ?? '?'}\0`);
+        }
+      } else if (rel.type === TABLE_INDEX_SLEB || rel.type === TABLE_INDEX_I32) {
+        if (sym.kind !== FUNCTION) return fullFallback();
+        const addr = sym.name === null ? null : codeOf(sym.name);
+        if (addr !== null) hash.update(`tbl@${rel.relAt}:code:${addr}\0`);
+        else if (!sym.undefined && sym.index >= imported.length) {
+          const targetDef = sym.index - imported.length;
+          visitDef(targetDef);
+          hash.update(`tbl@${rel.relAt}:def:${assigned.get(targetDef)}\0`);
+        } else {
+          hash.update(`tbl@${rel.relAt}:ext:${sym.name ?? ''}\0`);
+        }
+      } else if (rel.type === MEMORY_ADDR_LEB || rel.type === MEMORY_ADDR_SLEB || rel.type === MEMORY_ADDR_I32) {
+        if (sym.kind === DATA_SYMBOL && sym.undefined) {
+          hash.update(`mext@${rel.relAt}:${sym.name}:${addressOf(sym.name)}:${rel.addend}\0`);
+        } else if (sym.kind === DATA_SYMBOL && sym.segment !== null) {
+          const seg = dataSegments[sym.segment];
+          if (seg && sym.offset + sym.size <= seg.length) {
+            hash.update(`mdat@${rel.relAt}:${sym.name}:${sym.size}:${rel.addend}:`).update(seg.subarray(sym.offset, sym.offset + sym.size)).update('\0');
+          } else {
+            hash.update(`mbss@${rel.relAt}:${sym.name}:${sym.segment}:${sym.offset}:${sym.size}:${rel.addend}\0`);
+          }
+        } else if (sym.kind === SECTION_SYMBOL) {
+          const sec = sections.find(s => s.id === DATA);
+          if (sec) hash.update(`msec@${rel.relAt}:${rel.addend}:`).update(bytes.subarray(sec.from, sec.to)).update('\0');
+          else hash.update(`msec@${rel.relAt}:${rel.addend}:empty\0`);
+        } else {
+          return fullFallback();
+        }
+      } else if (rel.type === GLOBAL_INDEX_LEB) {
+        if (sym.kind !== GLOBAL_SYMBOL) return fullFallback();
+        if (sym.undefined) hash.update(`gimp@${rel.relAt}:${sym.name ?? ''}\0`);
+        else hash.update(`gdef@${rel.relAt}:`).update(globalSlices[sym.index] ?? new Uint8Array()).update('\0');
+      } else {
+        return fullFallback();
+      }
+    }
+    hash.update('body:').update(masked).update('\0');
+  }
+  return hash.digest('hex');
 }
 
 /**

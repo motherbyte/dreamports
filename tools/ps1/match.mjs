@@ -544,18 +544,21 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
         if (permute && currentSource !== null && f.mapped && !missing.length && !wrong.length) {
           const tmpDir = join(LOCAL, 'tmp');
           mkdirSync(tmpDir, { recursive: true });
-          const scratch = join(tmpDir, `permute-${process.pid}-${f.name}.c`);
+          const scratches = [];
           try {
             const outcome = await permuteFunction({
               sourceText: currentSource,
               functionName: f.name,
               baselineScore: scoreMatch(f),
               maxTries: tries,
-              evaluate: async candidateText => {
+              evaluate: async (candidateText, evalId = 0) => {
+                const scratch = join(tmpDir, `permute-${process.pid}-${f.name}-${evalId}.c`);
+                const candWork = `${work}-permute-${evalId}`;
+                scratches.push(scratch, candWork);
                 writeFileSync(scratch, candidateText);
                 const trial = await on.matchFile({
                   file: scratch, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
-                  root: dirname(scratch), includes, work: `${work}-permute`,
+                  root: dirname(scratch), includes, work: candWork,
                   sizeOf: address => sizes.get(address) ?? null,
                   runOf: (address, through) => runIn(codeMap.functions.filter(inBootProgram), address, through),
                   log: () => {},
@@ -586,7 +589,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
               log(`  Permuted  ${at} ${f.name}: reduced to ${count(outcome.best.differing)} of ${count(outcome.best.words)} words in ${outcome.triesUsed} tries (${inRepo(outFile)})`);
             }
           } finally {
-            rmSync(scratch, { force: true });
+            for (const p of scratches) rmSync(p, { recursive: true, force: true });
           }
         }
         if (!matched && inside && f.mapped) for (const key of targetKeys) differing.push({ key });

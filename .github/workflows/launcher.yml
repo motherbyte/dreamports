@@ -23,6 +23,7 @@ on:
       - 'tools/consoles.mjs'
       - 'tools/gba/on-windows.h'
       - 'tools/gba/windows.mjs'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/download.mjs'
