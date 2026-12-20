@@ -26,10 +26,13 @@ extern "C" {
 
 #define DP_PAUSE_WIDTH DP_SETUP_WIDTH
 #define DP_PAUSE_HEIGHT DP_SETUP_HEIGHT
+#define DP_PAUSE_MOST_REWINDS 8
 
 typedef enum dp_pause_view {
   DP_PAUSE_VIEW_SETTINGS = 0,
-  DP_PAUSE_VIEW_QUIT = 1
+  DP_PAUSE_VIEW_QUIT = 1,
+  /* the game stopped by itself: what happened, Rewind where there is a moment to go back to, Send report, Quit */
+  DP_PAUSE_VIEW_STOPPED = 2
 } dp_pause_view;
 
 typedef enum dp_pause_ui_action {
@@ -45,7 +48,10 @@ typedef enum dp_pause_ui_action {
   DP_PAUSE_ACT_TOGGLE_SOUND = 9,
   DP_PAUSE_ACT_SCALE_PREV = 10,
   DP_PAUSE_ACT_SCALE_NEXT = 11,
-  DP_PAUSE_ACT_OPACITY = 12
+  DP_PAUSE_ACT_OPACITY = 12,
+  DP_PAUSE_ACT_REWIND = 13,
+  DP_PAUSE_ACT_REWIND_PICK = 14,
+  DP_PAUSE_ACT_SEND_REPORT = 15
 } dp_pause_ui_action;
 
 typedef struct dp_pause_extra_item {
@@ -114,6 +120,15 @@ typedef struct dp_pause_ui {
   int note_is_error;
   uint32_t note_ms;
 
+  /* the stopped view: what happened in a line, how far back the game can go (seconds, shortest first), which of
+     them is picked, and whether the report has gone */
+  char stopped_text[160];
+  char stopped_promise[200];
+  int rewind_seconds[DP_PAUSE_MOST_REWINDS];
+  int rewind_count;
+  int rewind_pick;
+  int report_sent;
+
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
@@ -174,6 +189,23 @@ void dp_pause_ui_set_input_mode(dp_pause_ui *ui, dp_ui_input_mode mode, int pad_
 
 /** Sets a short status or error message inside the sheet. */
 void dp_pause_ui_set_note(dp_pause_ui *ui, const char *note, int is_error);
+
+/**
+ * Shows the stopped view in place of Settings, for a game that stopped by itself: `text` says what happened in one
+ * short line, and `seconds[0..count-1]` are how far back the game can be put, shortest first, none for a game that
+ * can't go back. `promise` is what a report sends, shown under Send report until dp_pause_ui_set_note() puts how
+ * the sending ended in its place. Nothing in this view goes back to the game but Rewind.
+ */
+void dp_pause_ui_set_stopped(dp_pause_ui *ui, const char *text, const char *promise, const int *seconds, int count);
+
+/** How many seconds back the player picked in the stopped view, or 0 when the game can't go back. */
+int dp_pause_ui_rewind_seconds(const dp_pause_ui *ui);
+
+/** Says in the stopped view that the report has gone, so Send report isn't offered twice. */
+void dp_pause_ui_set_report_sent(dp_pause_ui *ui, int sent);
+
+/** Writes "10 seconds", "1 minute" or "5 minutes" for `seconds` into `out`. */
+void dp_pause_ui_span_words(int seconds, char *out, size_t out_size);
 
 /** Updates hover coordinates and pressed state for clickable sheet rows/buttons. */
 void dp_pause_ui_set_mouse(dp_pause_ui *ui, int mouse_x, int mouse_y, int mouse_down);

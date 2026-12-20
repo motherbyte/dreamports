@@ -510,6 +510,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'sync.c',
     'report.c',
     'report_ui.c',
+    'rewind.c',
     'controls.c',
     'controls_ui.c',
     'catalog.c',

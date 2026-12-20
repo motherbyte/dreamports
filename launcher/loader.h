@@ -26,6 +26,8 @@ typedef struct dp_loaded_module {
   dp_module_draw_list_fn draw_list_fn;
   dp_module_set_view_fn set_view_fn;
   dp_module_extras_supported_fn extras_supported_fn;
+  dp_module_state_fn state_fn;
+  dp_module_state_restored_fn state_restored_fn;
   uint32_t module_abi_version;
 } dp_loaded_module;
 

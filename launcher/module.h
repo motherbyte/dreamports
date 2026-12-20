@@ -18,6 +18,10 @@ extern "C" {
 /** Current ABI version spoken by both this header and compliant game modules. */
 #define DP_MODULE_ABI_VERSION 2u
 
+/** Optional entrypoint symbols giving the game's whole state between frames and taking it back (rewind.h). */
+#define DP_MODULE_STATE_SYMBOL "dp_module_state"
+#define DP_MODULE_STATE_RESTORED_SYMBOL "dp_module_state_restored"
+
 /** Entrypoint symbol exported by every Dreamports game module library. */
 #define DP_MODULE_SYMBOL "dp_module_describe"
 
@@ -263,6 +267,26 @@ typedef struct dp_draw_list_view {
 } dp_draw_list_view;
 
 typedef int (*dp_module_draw_list_fn)(dp_draw_list_view *out_view);
+
+/** One part of a game's state: memory the host may copy between frames and write back later. */
+typedef struct dp_state_part {
+  uint8_t *bytes;
+  uint64_t size;
+} dp_state_part;
+
+typedef int (*dp_module_state_fn)(dp_state_part *out_parts, int max_parts);
+typedef void (*dp_module_state_restored_fn)(void);
+
+/**
+ * Optional entrypoints of a module whose whole state the host can copy and put back, which is how the launcher goes
+ * back to an earlier moment of a visit. dp_module_state writes up to max_parts parts and returns how many, or 0 when
+ * the game has none to give (not started, or built without a module of its own). The parts are valid until the game
+ * is next called. To go back, the host asks for the parts again, writes each copy over its part, zeros after a copy
+ * shorter than the part is now, then calls dp_module_state_restored with nothing of the game called in between: the
+ * game runs on from that moment, even when it had stopped.
+ */
+DP_MODULE_API int dp_module_state(dp_state_part *out_parts, int max_parts);
+DP_MODULE_API void dp_module_state_restored(void);
 
 /**
  * Optional 3D draw-list entrypoint exported by modules whose console emits a
