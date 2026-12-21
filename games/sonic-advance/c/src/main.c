@@ -107,6 +107,13 @@
 #include "boulder_spawner.h"
 #include "debris.h"
 #include "propeller.h"
+#include "egg_rocket_transitions.h"
+#include "egg_rocket_bg.h"
+#include "mirror.h"
+#include "oct.h"
+#include "spiked_barrel.h"
+#include "conveyor_belt_object.h"
+#include "toggle_gravity.h"
 #include "platforms_slow.h"
 #include "spring_hiding.h"
 #include "hang_bar.h"
@@ -505,6 +512,7 @@ u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 void sub_808B230(struct Task *t);
 void sub_8096104(struct Task *t);
 void sub_8096890(struct Task *t);
+void PlayerCollisionHelperA(void);
 void PlayerCollisionHelperB(void);
 void UpdateBgAnimationTiles(struct Background *bg);
 void UpdateCamera(void);
