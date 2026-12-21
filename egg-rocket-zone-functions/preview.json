@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1892-egg-rocket-zone-c",
+  "commit": "2ad1f653bba6d702f2253f242d667132e3236bcf",
+  "made": "2026-12-21T01:29:26.169Z",
+  "about": "Egg Rocket Zone's 33 remaining functions are now written in C, each proven by the same bytes as the original: the rocket's separations and launch shake, the zone's background, the Mirror and Oct enemies, the spiked barrel, the conveyor belt, the gravity switch and the scattered rings in flipped gravity. The zone's recording still differs from the menus before it, as it did before, so the task stays open."
+}
