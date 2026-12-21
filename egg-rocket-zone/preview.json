@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1892-egg-rocket-zone-recording",
+  "commit": "d5863cf2c3410750fcaed97b7bf87203c0bb84cf",
+  "made": "2026-12-21T16:06:28.369Z",
+  "about": "Egg Rocket Zone's recording now plays the character select in both, and the whole zone matches the original in C, from its first frame to its results. The zone's own start function is written in C, and the sky's glow under the stars changes on the right line."
+}

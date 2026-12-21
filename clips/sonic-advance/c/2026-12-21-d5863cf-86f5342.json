@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "egg-rocket",
+  "recordingFile": "games/sonic-advance/proof/recordings/egg-rocket.json",
+  "recordingSha1": "1e60449fba786ce0d3f517c685bd9b0e00d526fc",
+  "commit": "d5863cf2c3410750fcaed97b7bf87203c0bb84cf",
+  "base": "f95cd1af6765bd8df600ccac365d4d3b4889050b",
+  "sideBySide": true,
+  "video": "86f534263908481482311fec491522c6d0d8621b",
+  "measures": {
+    "from": 28150,
+    "to": 28449,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2290,
+      "why": "where the original first runs code main's proof doesn't count, at 0803D9C4"
+    },
+    "newFrames": 300,
+    "base": "f95cd1af6765bd8df600ccac365d4d3b4889050b"
+  }
+}
