@@ -64,7 +64,7 @@ async function flow(machine) {
   const GAME = `test-part-tasks-${machine.id}`, VERSION = `${GAME}/c`, REPOSITORY = `stand-in/${GAME}`, TITLE = `Test Part Tasks ${machine.id.toUpperCase()}`;
   const work = join(LOCAL, 'tmp', `part-tasks-${machine.id}`), bin = join(work, 'bin'), kept = join(work, 'github.json');
   const proofs = join(proofFolder(VERSION), 'proofs.json'), lists = join(proofFolder(GAME), 'part-functions.json'), partsFile = join(proofFolder(GAME), 'parts.json');
-  const env = { ...process.env, DREAMPORTS_GH: join(bin, 'gh'), STAND_IN_GITHUB: kept, STAND_IN_LOGIN: 'sam', STAND_IN_WORK: join(work, 'claims') };
+  const env = { ...process.env, DP_READY_GAME: GAME, DREAMPORTS_GH: join(bin, 'gh'), STAND_IN_GITHUB: kept, STAND_IN_LOGIN: 'sam', STAND_IN_WORK: join(work, 'claims') };
   const dp = (...args) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 27, env });
     return { status, out: stdout + stderr };

@@ -177,7 +177,7 @@ export async function run(args) {
   // When every changed and untracked file relative to main sits inside this single game folder,
   // skip the native desktop launcher test suites and let untouched sibling games reuse warm builds.
   const baseGame = game.split('/')[0];
-  const onlyThisGame = isOnlyThisGame(REPO, game, main);
+  const onlyThisGame = process.env.DP_READY_GAME === baseGame || isOnlyThisGame(REPO, game, main);
   // Run `check` (skipping notes which just passed) before `build` so unit tests' timing assertions
   // never compete with Astro's build workers on small CI runners.
   const checkCmd = [

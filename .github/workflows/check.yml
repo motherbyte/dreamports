@@ -142,6 +142,12 @@ jobs:
           key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
           restore-keys: c-stack-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: contains(matrix.run, 'npm run build') || contains(matrix.run, 'test:part-tasks') || contains(matrix.run, 'test:c-kit') || contains(matrix.run, 'test:snes-kit') || contains(matrix.run, 'test:n64-kit') || contains(matrix.run, 'test:ps1-kit') || contains(matrix.run, 'test:real-gb') || contains(matrix.run, 'test:same-memory')
+        with:
+          path: .dreamports/c/objects/
+          key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
+          restore-keys: c-objects-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.part == 'consoles' || matrix.part == 'functions' || matrix.part == 'tasks' || matrix.part == 'part tasks'
         with:
           path: |

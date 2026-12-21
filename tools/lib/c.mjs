@@ -873,6 +873,57 @@ function compile(args) {
   if (result.stderr.trim()) console.log(result.stderr.trim());
 }
 
+function compileAsync(args) {
+  const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+  return new Promise((resolve, reject) => {
+    const child = spawn(compiler, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const err = [];
+    child.stderr.on('data', chunk => err.push(chunk));
+    child.on('error', error => {
+      if (error?.code === 'ENOENT') reject(new Error(`There's no C compiler here (${compiler}): tools/README.md says how to get one.`));
+      else reject(error);
+    });
+    child.on('close', status => {
+      const text = Buffer.concat(err).toString('utf8').trim();
+      if (status !== 0) reject(new Error(`The C didn't build: ${text}`));
+      else {
+        if (text) console.log(text);
+        resolve();
+      }
+    });
+  });
+}
+
+function wasm2cOutputs(modulePath) {
+  try {
+    if (statSync(modulePath).size < 128 * 1024) return 1;
+  } catch {
+    return 1;
+  }
+  return hardwareJobs({ wanted: 8, max: 8, bytesEach: 256 * 1024 * 1024 });
+}
+
+async function compileMany(argLists, concurrency) {
+  if (concurrency <= 1 || argLists.length <= 1) {
+    for (const args of argLists) compile(args);
+    return;
+  }
+  let next = 0;
+  let firstErr = null;
+  const worker = async () => {
+    while (next < argLists.length && !firstErr) {
+      const args = argLists[next++];
+      try {
+        await compileAsync(args);
+      } catch (err) {
+        firstErr ??= err;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, argLists.length) }, () => worker()));
+  if (firstErr) throw firstErr;
+}
+
 // A game's own WebAssembly module, the one the page runs, built for this computer (buildNative's `module`): wasm2c
 // turns it into C (wasm2c.mjs), which is built as wasm2c's own guide builds it, with nothing said of how it's
 // written as it isn't the project's, beside its runtime, whose default is a read or write outside the module's memory
@@ -907,13 +958,18 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
   const work = `${out}.module`;
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  await wasm2c(module, join(work, 'game.c'));
+  const numOutputs = wasm2cOutputs(module);
+  await wasm2c(module, join(work, 'game.c'), undefined, { numOutputs });
   if (!fingerprint) fingerprint = computeFingerprint();
   writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
   const rtCacheDir = join(LOCAL, 'c', 'wasm2c-rt');
   mkdirSync(rtCacheDir, { recursive: true });
-  const gameObj = join(work, 'game.o');
-  compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', join(work, 'game.c'), '-o', gameObj]);
+  const gameSources = readdirSync(work).filter(n => /^game(?:_\d+)?\.c$/.test(n)).sort().map(n => join(work, n));
+  const gameObjects = gameSources.map(src => join(work, `${basename(src, '.c')}.o`));
+  await compileMany(
+    gameSources.map((src, i) => [...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', src, '-o', gameObjects[i]]),
+    numOutputs,
+  );
   const rtObjects = rtSources.map(source => {
     const rtKey = sha1(JSON.stringify([compiler, SAME_FLAGS, COMPUTER_FLAGS, basename(source)]) + sha1(readFileSync(source)));
     const cachedObj = join(rtCacheDir, `${rtKey}.o`);
@@ -929,7 +985,7 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
     return cachedObj;
   });
   compile([...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, '-DKIT_MODULE', ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
-    '-o', out, ...sources, gameObj, ...rtObjects, '-lm']);
+    '-o', out, ...sources, ...gameObjects, ...rtObjects, '-lm']);
   writeFileSync(metaFile, JSON.stringify({ fingerprint }) + '\n');
   return out;
 }
@@ -1232,14 +1288,17 @@ export async function buildModule(sources, out, { folders, computerFlags = [], m
   mkdirSync(work, { recursive: true });
   writeFileSync(join(work, 'module-meta.h'), moduleMetaHeader(meta));
   if (module) {
-    await wasm2c(module, join(work, 'game.c'));
+    const numOutputs = wasm2cOutputs(module);
+    await wasm2c(module, join(work, 'game.c'), undefined, { numOutputs });
     writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
     const pic = hostTarget === 'win32' ? [] : ['-fPIC', '-fvisibility=hidden'];
-    const objects = [join(work, 'game.c'), ...runtimeSources()].map(source => {
-      const object = join(work, `${basename(source, '.c')}.o`);
-      compile([...SAME_FLAGS, ...COMPUTER_FLAGS, ...pic, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', object]);
-      return object;
-    });
+    const gameSources = readdirSync(work).filter(n => /^game(?:_\d+)?\.c$/.test(n)).sort().map(n => join(work, n));
+    const allSources = [...gameSources, ...runtimeSources()];
+    const objects = allSources.map(source => join(work, `${basename(source, '.c')}.o`));
+    await compileMany(
+      allSources.map((source, i) => [...SAME_FLAGS, ...COMPUTER_FLAGS, ...pic, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', objects[i]]),
+      Math.max(numOutputs, 1),
+    );
     compile([...FLAGS, ...COMPUTER_FLAGS, ...sharedFlags, ...computerFlags, '-DKIT_MODULE', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, '-I', work, ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
       '-o', out, ...sources, ...objects, '-lm']);
     return out;
@@ -1452,7 +1511,7 @@ function stackedGame(folder, kit) {
 async function stackedOf(folder, { kit, own, libraries, sources, flags, all }, onlyFiles = null) {
   const game = stackedGame(folder, kit);
   if (!game) return null;
-  const { stackSources } = await import('../gba/stack.mjs');
+  const { stackSources, staleCopyCount } = await import('../gba/stack.mjs');
   const withSrc = [...all, join(folder, 'src')];
   const args = [...WASM_FLAGS, ...FLAGS, ...flags.filter(f => !f.startsWith('-Wl')), ...withSrc.flatMap(f => ['-I', inRepo(f)])];
   const allStackable = [...own, ...libraries.flatMap(library => library.files)];
@@ -1461,23 +1520,15 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }, o
   // A copy takes seconds to make, nearly all of them one compiler writing the file's syntax tree, and a game has
   // well over a hundred files, so from nothing they are made several at once, each run of this taking its share
   // (DP_STACK_SHARE, read by stackSources), and this run then finds each one kept (#2507).
-  // Only spawn parallel child processes when many copies are missing or potentially stale (newer source/header/tool
-  // than kept record); when warm or editing 1-3 files, running in-process avoids spawning N full Node + agbcc passes.
+  // Use exact `copyKey` staleness (never mtime, which breaks after `actions/cache/restore` and misses helper tool edits).
   const stackOut = join(LOCAL, 'c', 'stack', ...game.split('/'));
-  const keptDir = join(stackOut, 'kept');
-  const newestInputMtime = Math.max(
-    statSync(join(REPO, 'tools', 'gba', 'stack.mjs')).mtimeMs,
-    ...withSrc.flatMap(dir => (existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.h') && n !== 'twins.h').map(n => statSync(join(dir, n)).mtimeMs) : [])),
-  );
-  let staleCount = 0;
-  for (const file of stackable) {
-    const rec = join(keptDir, `${basename(file)}.json`);
-    if (!existsSync(rec)) { staleCount++; continue; }
-    const recMtime = statSync(rec).mtimeMs;
-    if (statSync(file).mtimeMs > recMtime || newestInputMtime > recMtime) staleCount++;
-  }
+  const filesTree = filesFor(sources, withSrc);
+  const clang = compilerVersion();
+  const staleCount = !onlyFiles && !process.env.DP_STACK_SHARE
+    ? await staleCopyCount({ game, folder, own: stackable, args, filesTree, out: stackOut, repo: REPO, clang })
+    : 0;
   const needsParallel = !onlyFiles && staleCount >= 4;
-  const jobs = process.env.DP_STACK_SHARE || !needsParallel ? 1 : Math.min(buildJobs(), Math.floor(stackable.length / 8));
+  const jobs = process.env.DP_STACK_SHARE || !needsParallel ? 1 : Math.min(buildJobs(), Math.max(2, Math.ceil(staleCount / 4)));
   if (jobs > 1) {
     const { buildCompilers, isCompilerBuilt } = await import('../gba/agbcc.mjs');
     const { withBuildTools } = await import('../gba/build.mjs');
@@ -1495,7 +1546,7 @@ async function stackedOf(folder, { kit, own, libraries, sources, flags, all }, o
       await Promise.all(Array.from({ length: jobs }, (_, share) => run(share)));
     }
   }
-  const made = await stackSources({ game, folder, own: stackable, args, filesTree: filesFor(sources, withSrc), out: join(LOCAL, 'c', 'stack', ...game.split('/')), repo: REPO, clang: compilerVersion() });
+  const made = await stackSources({ game, folder, own: stackable, args, filesTree, out: stackOut, repo: REPO, clang });
   return { copies: new Map(stackable.map((file, i) => [file, made.sources[i]])), folders: withSrc };
 }
 

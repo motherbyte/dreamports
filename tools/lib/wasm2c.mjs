@@ -95,12 +95,15 @@ const SELF = fileURLToPath(import.meta.url);
  * called `game`, so its functions are w2c_game_<name>. Gets wasm2c first if it isn't here. Says why, in words, when
  * wasm2c says the module can't be turned.
  */
-export async function wasm2c(module, out, log) {
-  await ensureWasm2c(log);
+export async function wasm2c(module, out, log, options = {}) {
+  const opts = log && typeof log === 'object' ? log : options;
+  const logger = typeof log === 'function' ? log : opts.log;
+  const outputs = Number.isInteger(opts.numOutputs) && opts.numOutputs > 1 ? opts.numOutputs : 1;
+  await ensureWasm2c(logger);
   mkdirSync(resolve(dirname(out)), { recursive: true });
   let stopped;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { status, signal, said } = await apart(resolve(module), resolve(out));
+    const { status, signal, said } = await apart(resolve(module), resolve(out), outputs);
     if (status === 0) return out;
     // one that ended by itself has said why: only one stopped by a signal, as Node.js's crash stops it, is asked again
     if (!signal) throw new Error(`wasm2c couldn't turn ${basename(module)} into C${said ? `: ${said}` : ''}.`);
@@ -110,9 +113,9 @@ export async function wasm2c(module, out, log) {
 }
 
 // wasm2c in a process of its own: its status, or the signal that stopped it, and what it said on its standard error
-function apart(module, out) {
+function apart(module, out, outputs = 1) {
   return new Promise((done, failed) => {
-    const running = spawn(process.execPath, ['--no-warnings', SELF, module, out], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const running = spawn(process.execPath, ['--no-warnings', SELF, module, out, String(outputs)], { stdio: ['ignore', 'ignore', 'pipe'] });
     let said = '';
     running.stderr.setEncoding('utf8').on('data', text => { said += text; });
     running.on('error', failed);
@@ -123,14 +126,15 @@ function apart(module, out) {
 /** WABT's licence, as its repository has it, or null before it's got. */
 export const wasm2cLicence = () => (hasWasm2c() ? readFileSync(join(FOLDER, 'LICENSE'), 'utf8') : null);
 
-// This file run as a program, `node wasm2c.mjs <module> <out>`, as wasm2c() above runs it: turns the one module, with
+// This file run as a program, `node wasm2c.mjs <module> <out> [numOutputs]`, as wasm2c() above runs it: turns the one module, with
 // what wasm2c says on the process's own standard error, and ends with wasm2c's status.
 if (process.argv[1] && resolve(process.argv[1]) === SELF) {
-  const [module, out] = process.argv.slice(2);
+  const [module, out, numArg] = process.argv.slice(2);
+  const outputs = Number.isInteger(Number(numArg)) && Number(numArg) > 1 ? Number(numArg) : 1;
   const { WASI } = await import('node:wasi');
   const run = new WASI({
     version: 'preview1', returnOnExit: true,
-    args: ['wasm2c', `/in/${basename(module)}`, '-o', `/out/${basename(out)}`, '--module-name=game'],
+    args: ['wasm2c', `/in/${basename(module)}`, '-o', `/out/${basename(out)}`, '--module-name=game', ...(outputs > 1 ? [`--num-outputs=${outputs}`] : [])],
     preopens: { '/in': dirname(module), '/out': dirname(out) },
   });
   // Wrap each WASI import in a plain JS function so V8 uses a normal JS exit frame instead of Node's C++ fast-API

@@ -81,6 +81,12 @@ jobs:
           key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
           restore-keys: c-stack-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.c_modules.outputs.cache-hit != 'true'
+        with:
+          path: .dreamports/c/objects/
+          key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
+          restore-keys: c-objects-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: gba_mgba
         with:
           path: |
@@ -193,6 +199,11 @@ jobs:
         with:
           path: .dreamports/c/stack/
           key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.c_modules.outputs.cache-hit != 'true' && steps.warm_c.outputs.ready == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: .dreamports/c/objects/
+          key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
 
       - name: Warm FCEUmm
         if: steps.fceumm.outputs.cache-hit != 'true'
