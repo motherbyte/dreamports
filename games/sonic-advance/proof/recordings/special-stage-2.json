@@ -1,6 +1,6 @@
 {
   "about": "From power-on with nothing saved: the menus, Sonic in the character select with Secret Base Zone act 1 cleared, the course select down to Secret Base Zone act 2 and A on it, and the act's title card, all played in both; then at frame 2350 Sonic is put in the air over the act's special spring with the camera on it, as the start point puts the Dreamport's: he lands on it and rises into special stage 2, played with the direction pad and jumping and then left alone to its end and its results, after which Secret Base Zone act 2 comes back with its title card and Sonic by the spring, left alone.",
-  "start": "unlocked=3&select=1&put=2350&put-x=3696&put-y=206&put-camera-x=3576&put-camera-y=156",
+  "start": "unlocked=3&select=1&given=1710&put=2350&put-x=3696&put-y=206&put-camera-x=3576&put-camera-y=156",
   "frames": 7556,
   "held": [
     [0,[]],
