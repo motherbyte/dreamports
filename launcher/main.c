@@ -101,6 +101,7 @@ typedef struct launcher_opts {
   const char *dump_settings_path;
   const char *dump_pause_path;
   const char *dump_stopped_path;
+  long long stop_at; /* for tests: the game is taken to have stopped before this frame, once; -1 for never */
   const char *dump_about_path;
   const char *dump_profile_path;
   const char *dump_report_path;
@@ -704,7 +705,7 @@ static void usage(const char *prog) {
     "          [--capture-keys <list>]\n"
     "          [--dump-catalog <path>] [--dump-setup <path>] [--dump-controls <path>]\n"
     "          [--dump-achievements <path>] [--dump-settings <path>] [--dump-pause <path>]\n"
-    "          [--dump-stopped <path>]\n"
+    "          [--dump-stopped <path>] [--stop-at <frame>]\n"
     "          [--dump-report <path>] [--dump-viewer <path>]\n"
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--display-scale 1x|2x|3x|4x|auto|fit]\n"
@@ -3256,6 +3257,11 @@ static int stop_is_shown(const launcher_opts *opts) {
  * picks. Returns 0 when the game went back to an earlier moment and plays on, 1 when the player left it, and -1 when
  * nothing was shown and the run ends with the game's error, as it does with nobody there.
  */
+/* How many samples of sound the frame numbered `frame` of a game has, so that the frames add up to its rate. */
+static int sound_count(uint64_t frame, double samples_per_frame) {
+  return (int)(floor_of((double)(frame + 1u) * samples_per_frame) - floor_of((double)frame * samples_per_frame));
+}
+
 static int offer_after_stop(
   dp_host *host,
   const dp_loaded_module *mod,
@@ -3264,6 +3270,7 @@ static int offer_after_stop(
   int has_game_frame,
   dp_report_session *rec,
   dp_rewind *rewind,
+  double samples_per_frame,
   const dp_input *stopped_input,
   const char *why,
   launcher_opts *opts,
@@ -3321,15 +3328,27 @@ static int offer_after_stop(
     api->clear_error();
     dp_report_session_truncate(rec, rewind->frames);
     int went = 1;
-    for (uint32_t i = 0u; i < replay; i++) {
+    /* each frame's sound is made again too, and thrown away: the game's sound moves on only as it is made, and one
+       left behind the frames would play late and wrong from there on */
+    int unheard_room = (int)floor_of(samples_per_frame) + 2;
+    float *unheard = (float *)calloc((size_t)unheard_room * 2u, sizeof(float));
+    if (!unheard) went = 0;
+    for (uint32_t i = 0u; went && i < replay; i++) {
       dp_input again = *dp_rewind_replay_input(rewind);
+      int count = sound_count(rewind->frames, samples_per_frame);
       if (!api->step(&again) || api->stopped()) {
+        went = 0;
+        break;
+      }
+      if (count > unheard_room) count = unheard_room;
+      if (!api->sound_render(unheard, unheard + unheard_room, count) || api->stopped()) {
         went = 0;
         break;
       }
       dp_rewind_played(rewind, &again);
       (void)dp_report_session_record_frame(rec, again.buttons);
     }
+    free(unheard);
     /* a game that stops again on the way is said again, with the moments still behind it */
     if (!went) continue;
     result = 0;
@@ -3783,6 +3802,7 @@ static int run_game_module(
   float *right = NULL;
   int sample_room = 0;
   long long frame_no = 0;
+  uint64_t sound_frame = 0u; /* the game's own frame, which a rewind takes back, for how many samples it has */
   exit_code = 0;
   if (!opts->headless) dp_host_set_vsync(host, 0);
 
@@ -3970,6 +3990,11 @@ static int run_game_module(
     }
     const dp_input *stop_input = NULL;
     const char *stop_fallback = NULL;
+    if (opts->stop_at >= 0 && frame_no == opts->stop_at) {
+      opts->stop_at = -1;
+      stop_fallback = "The game stopped, as the test asked";
+      goto game_stopped;
+    }
     if (rewind && dp_rewind_due(rewind)) {
       dp_state_part parts[DP_REWIND_MOST_PARTS];
       int part_count = mod.state_fn(parts, DP_REWIND_MOST_PARTS);
@@ -4066,7 +4091,7 @@ static int run_game_module(
       break;
     }
 
-    int count = (int)(floor_of((double)(frame_no + 1) * samples_per_frame) - floor_of((double)frame_no * samples_per_frame));
+    int count = sound_count(sound_frame, samples_per_frame);
     if (count > sample_room) {
       free(left);
       free(right);
@@ -4091,6 +4116,7 @@ static int run_game_module(
     if (sound_out) write_sound_samples(sound_out, left, right, count);
 
     frame_no++;
+    sound_frame++;
     if (!opts->headless) {
       next_frame_at += frame_ns;
       uint64_t now = dp_host_now_ns();
@@ -4108,7 +4134,7 @@ static int run_game_module(
       unlock_ctx.toast_active = 0;
       int stop_closed = 0;
       int after = offer_after_stop(
-        host, &mod, copies, &last_frame, has_last_frame, rec, rewind, stop_input, why, opts, profile, auth,
+        host, &mod, copies, &last_frame, has_last_frame, rec, rewind, samples_per_frame, stop_input, why, opts, profile, auth,
         use_profile, controls, &resolved_cc, achievements, theme, sync_game, pause_script_pos, stopped_dump,
         catalog_mode, &stop_closed
       );
@@ -4119,6 +4145,7 @@ static int run_game_module(
         break;
       }
       if (after > 0) break;
+      sound_frame = rewind->frames;
       fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
       if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
         record_game_error(out_err, out_err_size, err);
@@ -6726,6 +6753,7 @@ static int dp_launcher_main(int argc, char **argv) {
   opts->touch_mode = DP_TOUCH_MODE_AUTO;
   opts->touch_opacity = DP_TOUCH_OPACITY_DEFAULT;
   opts->max_frames = -1;
+  opts->stop_at = -1;
 
   int rc = 0;
   dp_controls_store *controls = NULL;
@@ -7043,6 +7071,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->buttons_path = argv[++i];
     } else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
       opts->dump_path = argv[++i];
+    } else if (strcmp(argv[i], "--stop-at") == 0 && i + 1 < argc) {
+      opts->stop_at = atoll(argv[++i]);
     } else if (strcmp(argv[i], "--dump-sound") == 0 && i + 1 < argc) {
       opts->dump_sound_path = argv[++i];
     } else if (argv[i][0] != '-') {
