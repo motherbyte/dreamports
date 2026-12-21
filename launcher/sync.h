@@ -103,17 +103,37 @@ int dp_sync_achievements(
   size_t err_size
 );
 
-/**
- * Best-effort single-unlock push while signed in with `sync_enabled != 0`.
- * Performs ZERO network I/O when sync is disabled or signed out. Returns 1 on HTTP 200.
+/*
+ * Sending behind the game and the menu, which never wait for a server. A thread of its own sends, and knows only
+ * the address, the sign-in and the words of each request; the calls below are all made by the launcher's thread.
+ * What doesn't arrive is lost only to the server: it's in the list on this device, and goes with the next whole one.
  */
-int dp_sync_push_unlock(
+
+/**
+ * Starts sending one unlock, which `store` already holds, and returns at once. Returns 1 when it's on its way, and 0
+ * with nothing sent when syncing is off, nobody is signed in or it isn't an unlock.
+ */
+int dp_sync_send_unlock(
   const dp_profile *profile,
-  dp_profile_auth *auth,
+  const dp_profile_auth *auth,
+  const dp_achievements_store *store,
   const char *game_id,
   const char *ach_id,
   int64_t timestamp_ms
 );
+
+/** Starts a whole sync, both ways, and returns at once; `dp_sync_take_answer` joins what comes back. Returns as above. */
+int dp_sync_send_achievements(const dp_profile *profile, const dp_profile_auth *auth, const dp_achievements_store *store);
+
+/**
+ * Takes in what has been answered since the last call: joins the player's list to `store`, or forgets a sign-in the
+ * site no longer takes. With syncing off, or nobody signed in, what still waited to be sent is dropped instead.
+ * Never waits. Returns 1 when `store` gained something.
+ */
+int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_achievements_store *store);
+
+/** Waits up to `wait_ms` for what is being sent. Returns 1 when nothing is, with its thread gone. */
+int dp_sync_wait_sent(int wait_ms);
 
 /** Signs out on the server (best-effort) and clears local `auth.tsv`. */
 int dp_sync_sign_out(const dp_profile *profile, dp_profile_auth *auth, char *err, size_t err_size);

@@ -5,12 +5,29 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "sync.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <process.h>
+#else
+#include <pthread.h>
+#include <time.h>
+#endif
 
 #define MAX_JSON_DEPTH 16
 
@@ -794,6 +811,50 @@ void dp_sync_flow_cancel(dp_sync_flow *flow) {
   memset(flow, 0, sizeof *flow);
 }
 
+/** The server these syncs go to, in its one spelling; 0 when it isn't an address the launcher takes. */
+static int sync_server(const dp_profile *profile, char *out, size_t out_size) {
+  const char *srv = profile->settings.server_url[0] ? profile->settings.server_url : DP_PROFILE_DEFAULT_SERVER;
+  return dp_profile_normalize_server_url(srv, out, out_size);
+}
+
+/** Every unlock in `store`, as the server takes them; `out` stays empty when there are none. 0 when memory ran out. */
+static int whole_list_body(const dp_achievements_store *store, str_buf *out) {
+  if (!store || store->count == 0u) return 1;
+  if (!sb_append_cstr(out, "{\"games\":{")) return 0;
+  uint32_t games_written = 0u;
+  for (uint32_t i = 0u; i < store->count; i++) {
+    const char *gid = store->items[i].game_id;
+    int seen = 0;
+    for (uint32_t j = 0u; j < i; j++) {
+      if (strcmp(store->items[j].game_id, gid) == 0) {
+        seen = 1;
+        break;
+      }
+    }
+    if (seen) continue;
+    if (games_written > 0u && !sb_append_cstr(out, ",")) return 0;
+    if (!sb_append_json_str(out, gid) || !sb_append_cstr(out, ":{")) return 0;
+    uint32_t items_written = 0u;
+    for (uint32_t k = i; k < store->count; k++) {
+      if (strcmp(store->items[k].game_id, gid) != 0) continue;
+      char num[32];
+      snprintf(num, sizeof num, "%lld", (long long)store->items[k].timestamp_ms);
+      if (items_written > 0u && !sb_append_cstr(out, ",")) return 0;
+      if (!sb_append_json_str(out, store->items[k].id) || !sb_append_cstr(out, ":") || !sb_append_cstr(out, num)) return 0;
+      items_written++;
+    }
+    if (!sb_append_cstr(out, "}")) return 0;
+    games_written++;
+  }
+  return sb_append_cstr(out, "}}");
+}
+
+/** The site no longer takes this sign-in: it is forgotten here too. */
+static void sign_in_revoked(const dp_profile *profile, dp_profile_auth *auth) {
+  (void)dp_profile_clear_auth(profile, NULL, 0u);
+  if (auth) memset(auth, 0, sizeof *auth);
+}
+
 int dp_sync_achievements(
   dp_profile *profile,
   dp_profile_auth *auth,
@@ -808,8 +869,7 @@ int dp_sync_achievements(
   }
 
   char norm[256];
-  const char *srv = profile->settings.server_url[0] ? profile->settings.server_url : DP_PROFILE_DEFAULT_SERVER;
-  if (!dp_profile_normalize_server_url(srv, norm, sizeof norm)) {
+  if (!sync_server(profile, norm, sizeof norm)) {
     set_err(err, err_size, "Server address is invalid.");
     return 0;
   }
@@ -818,81 +878,30 @@ int dp_sync_achievements(
     return 0;
   }
 
-  str_buf req_json = { NULL, 0u, 0u };
+  str_buf body = { NULL, 0u, 0u };
+  if (!whole_list_body(store, &body)) {
+    free(body.data);
+    set_err(err, err_size, "Out of memory.");
+    return 0;
+  }
+
   dp_http_req req;
   memset(&req, 0, sizeof req);
+  req.method = body.data ? "POST" : "GET";
   req.server_url = norm;
   req.path_query = "/api/app/achievements";
   req.bearer_token = auth->token;
-
-  if (store && store->count > 0u) {
-    if (!sb_append_cstr(&req_json, "{\"games\":{")) {
-      free(req_json.data);
-      set_err(err, err_size, "Out of memory.");
-      return 0;
-    }
-    uint32_t games_written = 0u;
-    for (uint32_t i = 0u; i < store->count; i++) {
-      const char *gid = store->items[i].game_id;
-      int seen = 0;
-      for (uint32_t j = 0u; j < i; j++) {
-        if (strcmp(store->items[j].game_id, gid) == 0) {
-          seen = 1;
-          break;
-        }
-      }
-      if (seen) continue;
-      if (games_written > 0u && !sb_append_cstr(&req_json, ",")) {
-        free(req_json.data);
-        return 0;
-      }
-      if (!sb_append_json_str(&req_json, gid) || !sb_append_cstr(&req_json, ":{")) {
-        free(req_json.data);
-        return 0;
-      }
-      uint32_t items_written = 0u;
-      for (uint32_t k = i; k < store->count; k++) {
-        if (strcmp(store->items[k].game_id, gid) != 0) continue;
-        char num[32];
-        snprintf(num, sizeof num, "%lld", (long long)store->items[k].timestamp_ms);
-        if (items_written > 0u && !sb_append_cstr(&req_json, ",")) {
-          free(req_json.data);
-          return 0;
-        }
-        if (!sb_append_json_str(&req_json, store->items[k].id) ||
-            !sb_append_cstr(&req_json, ":") ||
-            !sb_append_cstr(&req_json, num)) {
-          free(req_json.data);
-          return 0;
-        }
-        items_written++;
-      }
-      if (!sb_append_cstr(&req_json, "}")) {
-        free(req_json.data);
-        return 0;
-      }
-      games_written++;
-    }
-    if (!sb_append_cstr(&req_json, "}}")) {
-      free(req_json.data);
-      return 0;
-    }
-    req.method = "POST";
-    req.json_body = req_json.data;
-    req.body_len = req_json.len;
-  } else {
-    req.method = "GET";
-  }
+  req.json_body = body.data;
+  req.body_len = body.len;
 
   dp_http_res res;
   int net_ok = dp_http_request(&req, &res, err, err_size);
-  free(req_json.data);
+  free(body.data);
   if (!net_ok) return 0;
 
   if (res.status_code == 401) {
     dp_http_res_free(&res);
-    (void)dp_profile_clear_auth(profile, NULL, 0u);
-    if (auth) memset(auth, 0, sizeof *auth);
+    sign_in_revoked(profile, auth);
     if (out_res) out_res->signed_out_401 = 1;
     set_err(err, err_size, "App sign-in was revoked. Sign in again.");
     return 0;
@@ -917,48 +926,263 @@ int dp_sync_achievements(
   return 1;
 }
 
-int dp_sync_push_unlock(
+/* --- Sending behind the game and the menu ------------------------------------------------- */
+
+/*
+ * One thread sends, and it only ever sees a request's own copies: the address, the sign-in and the words. The
+ * profile, the sign-in and the list of unlocks are read and changed by the launcher's thread alone.
+ *
+ * At most one request waits behind the one on its way. An unlock that finds one waiting takes its place with the
+ * whole list, which holds them both, so a server that never answers leaves no queue behind it.
+ */
+typedef struct sync_request {
+  int whole; /* the whole list, whose answer is joined to the list here; otherwise one unlock */
+  char server_url[256];
+  char token[128];
+  char *body; /* NULL asks for the player's list and has nothing to add to it */
+  size_t body_len;
+  dp_http_res res;
+} sync_request;
+
+static struct {
+#ifdef _WIN32
+  SRWLOCK lock;
+  HANDLE thread;
+#else
+  pthread_mutex_t lock;
+  pthread_t thread;
+#endif
+  int has_thread; /* `thread` was started and not yet joined; only the launcher's thread reads or writes it */
+  int sending;    /* the thread has something to send still */
+  sync_request *waiting;
+  sync_request *answer; /* the last answer that matters, until it's taken in */
+} s_behind = {
+#ifdef _WIN32
+  .lock = SRWLOCK_INIT,
+#else
+  .lock = PTHREAD_MUTEX_INITIALIZER,
+#endif
+};
+
+static void behind_lock(void) {
+#ifdef _WIN32
+  AcquireSRWLockExclusive(&s_behind.lock);
+#else
+  pthread_mutex_lock(&s_behind.lock);
+#endif
+}
+
+static void behind_unlock(void) {
+#ifdef _WIN32
+  ReleaseSRWLockExclusive(&s_behind.lock);
+#else
+  pthread_mutex_unlock(&s_behind.lock);
+#endif
+}
+
+static void request_free(sync_request *one) {
+  if (!one) return;
+  dp_http_res_free(&one->res);
+  free(one->body);
+  memset(one, 0, sizeof *one); /* the sign-in goes too */
+  free(one);
+}
+
+static void send_waiting(void) {
+  for (;;) {
+    behind_lock();
+    sync_request *one = s_behind.waiting;
+    s_behind.waiting = NULL;
+    if (!one) s_behind.sending = 0;
+    behind_unlock();
+    if (!one) return;
+
+    dp_http_req req;
+    memset(&req, 0, sizeof req);
+    req.method = one->body ? "POST" : "GET";
+    req.server_url = one->server_url;
+    req.path_query = "/api/app/achievements";
+    req.bearer_token = one->token;
+    req.json_body = one->body;
+    req.body_len = one->body_len;
+    char err[256];
+    int answered = dp_http_request(&req, &one->res, err, sizeof err);
+
+    /* What didn't arrive is still in the list on this device and goes with the next whole one. */
+    int matters = answered &&
+                  (one->res.status_code == 401 || (one->whole && one->res.status_code >= 200 && one->res.status_code < 300));
+    if (matters) {
+      behind_lock();
+      sync_request *older = s_behind.answer;
+      s_behind.answer = one;
+      behind_unlock();
+      one = older;
+    }
+    request_free(one);
+  }
+}
+
+#ifdef _WIN32
+static unsigned __stdcall behind_thread(void *arg) {
+  (void)arg;
+  send_waiting();
+  return 0u;
+}
+#else
+static void *behind_thread(void *arg) {
+  (void)arg;
+  send_waiting();
+  return NULL;
+}
+#endif
+
+/** Waits for a thread that has nothing left to send to be gone. */
+static void behind_join(void) {
+  if (!s_behind.has_thread) return;
+#ifdef _WIN32
+  (void)WaitForSingleObject(s_behind.thread, INFINITE);
+  CloseHandle(s_behind.thread);
+#else
+  (void)pthread_join(s_behind.thread, NULL);
+#endif
+  s_behind.has_thread = 0;
+}
+
+static int behind_start(void) {
+  behind_join();
+#ifdef _WIN32
+  uintptr_t h = _beginthreadex(NULL, 0u, behind_thread, NULL, 0u, NULL);
+  if (h == 0u) return 0;
+  s_behind.thread = (HANDLE)h;
+#else
+  if (pthread_create(&s_behind.thread, NULL, behind_thread, NULL) != 0) return 0;
+#endif
+  s_behind.has_thread = 1;
+  return 1;
+}
+
+/** Puts `one` in line, in the place of the one that waited there, and has a thread send it. */
+static int send_behind(sync_request *one) {
+  behind_lock();
+  sync_request *older = s_behind.waiting;
+  int already = s_behind.sending;
+  s_behind.waiting = one;
+  s_behind.sending = 1;
+  behind_unlock();
+  request_free(older);
+  if (already || behind_start()) return 1;
+
+  behind_lock();
+  s_behind.waiting = NULL;
+  s_behind.sending = 0;
+  behind_unlock();
+  request_free(one);
+  return 0;
+}
+
+/** A request with the player's sign-in and no words yet; NULL when syncing is off or nobody is signed in. */
+static sync_request *request_new(const dp_profile *profile, const dp_profile_auth *auth) {
+  char norm[256];
+  if (!profile || !profile->settings.sync_enabled || !sync_server(profile, norm, sizeof norm) ||
+      !dp_sync_is_signed_in_for_server(auth, norm)) {
+    return NULL;
+  }
+  sync_request *one = (sync_request *)calloc(1u, sizeof *one);
+  if (!one) return NULL;
+  snprintf(one->server_url, sizeof one->server_url, "%s", norm);
+  snprintf(one->token, sizeof one->token, "%s", auth->token);
+  return one;
+}
+
+int dp_sync_send_achievements(const dp_profile *profile, const dp_profile_auth *auth, const dp_achievements_store *store) {
+  sync_request *one = request_new(profile, auth);
+  if (!one) return 0;
+  str_buf body = { NULL, 0u, 0u };
+  if (!whole_list_body(store, &body)) {
+    free(body.data);
+    request_free(one);
+    return 0;
+  }
+  one->whole = 1;
+  one->body = body.data;
+  one->body_len = body.len;
+  return send_behind(one);
+}
+
+int dp_sync_send_unlock(
   const dp_profile *profile,
-  dp_profile_auth *auth,
+  const dp_profile_auth *auth,
+  const dp_achievements_store *store,
   const char *game_id,
   const char *ach_id,
   int64_t timestamp_ms
 ) {
-  if (!profile || !profile->settings.sync_enabled) return 0;
   if (!dp_achievement_id_valid(game_id) || !dp_achievement_id_valid(ach_id) || timestamp_ms <= 0) return 0;
-  const char *srv = profile->settings.server_url[0] ? profile->settings.server_url : DP_PROFILE_DEFAULT_SERVER;
-  if (!dp_sync_is_signed_in_for_server(auth, srv)) return 0;
+  behind_lock();
+  int one_waits = s_behind.waiting != NULL;
+  behind_unlock();
+  if (one_waits) return dp_sync_send_achievements(profile, auth, store);
 
-  char body[512];
-  int blen = snprintf(
-    body, sizeof body,
-    "{\"game\":\"%s\",\"earned\":{\"%s\":%lld}}",
-    game_id, ach_id, (long long)timestamp_ms
-  );
-  if (blen <= 0 || (size_t)blen >= sizeof body) return 0;
-
-  dp_http_req req;
-  memset(&req, 0, sizeof req);
-  req.method = "POST";
-  req.server_url = srv;
-  req.path_query = "/api/app/achievements";
-  req.bearer_token = auth->token;
-  req.json_body = body;
-  req.body_len = (size_t)blen;
-  req.timeout_ms = 2500;
-
-  dp_http_res res;
-  char err[128];
-  if (!dp_http_request(&req, &res, err, sizeof err)) return 0;
-  if (res.status_code == 401) {
-    (void)dp_profile_clear_auth(profile, NULL, 0u);
-    if (auth) memset(auth, 0, sizeof *auth);
-    dp_http_res_free(&res);
+  sync_request *one = request_new(profile, auth);
+  if (!one) return 0;
+  char num[32];
+  snprintf(num, sizeof num, "%lld", (long long)timestamp_ms);
+  str_buf body = { NULL, 0u, 0u };
+  if (!sb_append_cstr(&body, "{\"game\":") || !sb_append_json_str(&body, game_id) ||
+      !sb_append_cstr(&body, ",\"earned\":{") || !sb_append_json_str(&body, ach_id) ||
+      !sb_append_cstr(&body, ":") || !sb_append_cstr(&body, num) || !sb_append_cstr(&body, "}}")) {
+    free(body.data);
+    request_free(one);
     return 0;
   }
-  int ok = res.status_code >= 200 && res.status_code < 300;
-  dp_http_res_free(&res);
-  return ok;
+  one->body = body.data;
+  one->body_len = body.len;
+  return send_behind(one);
+}
+
+int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_achievements_store *store) {
+  char norm[256];
+  int syncing = profile && profile->settings.sync_enabled && sync_server(profile, norm, sizeof norm) &&
+                dp_sync_is_signed_in_for_server(auth, norm);
+  behind_lock();
+  sync_request *answer = s_behind.answer;
+  sync_request *unsent = syncing ? NULL : s_behind.waiting;
+  s_behind.answer = NULL;
+  if (unsent) s_behind.waiting = NULL;
+  behind_unlock();
+  request_free(unsent);
+
+  int gained = 0;
+  /* an answer to a sign-in that isn't the one in use any more says nothing about this one */
+  if (answer && syncing && strcmp(answer->token, auth->token) == 0 && strcmp(answer->server_url, norm) == 0) {
+    if (answer->res.status_code == 401) {
+      sign_in_revoked(profile, auth);
+    } else {
+      char err[256];
+      (void)dp_sync_merge_json_response(store, answer->res.body, answer->res.body_len, &gained, err, sizeof err);
+    }
+  }
+  request_free(answer);
+  return gained > 0;
+}
+
+int dp_sync_wait_sent(int wait_ms) {
+  for (int waited = 0;; waited += 10) {
+    behind_lock();
+    int sending = s_behind.sending;
+    behind_unlock();
+    if (!sending) {
+      behind_join();
+      return 1;
+    }
+    if (waited >= wait_ms) return 0;
+#ifdef _WIN32
+    Sleep(10u);
+#else
+    struct timespec ts = { 0, 10L * 1000000L };
+    (void)nanosleep(&ts, NULL);
+#endif
+  }
 }
 
 int dp_sync_sign_out(const dp_profile *profile, dp_profile_auth *auth, char *err, size_t err_size) {

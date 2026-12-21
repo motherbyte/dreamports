@@ -27,6 +27,35 @@ function runCompile(args) {
   assert.equal((res.stderr || '').trim(), '', `unexpected compiler warnings:\n${res.stderr}`);
 }
 
+/** A profile folder that is signed in to the server at `url`, with syncing on. */
+function signedInProfile(dir, url) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'settings.tsv'), `dp-profile-v1\nsync_enabled\t1\nserver_url\t${url}\n`);
+  writeFileSync(join(dir, 'auth.tsv'),
+    `dp-auth-v1\nserver_url\t${url}\nplayer_name\ttester\ntoken\tdpa_MADE_UP_FOR_A_LOCAL_TEST_0000\n`, { mode: 0o600 });
+  return dir;
+}
+
+/** Runs the launcher with no window, giving how long it took to say how the game went, if it did, and to end.
+ *  `onOver` is called with its process as soon as it has said it. */
+function runTimed(launcher, args, onOver = () => {}) {
+  return new Promise(done => {
+    const started = Date.now();
+    let over = null, stdout = '', stderr = '';
+    const child = spawn(launcher, ['--allow-unsigned', '--headless', ...args], {
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', chunk => {
+      stdout += chunk;
+      if (over !== null || !stdout.includes('unlocks=')) return;
+      over = Date.now() - started;
+      onOver(child);
+    });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('close', (status, signal) => done({ over, ended: Date.now() - started, status, signal, stdout, stderr }));
+  });
+}
+
 function buildTestLoader(dir) {
   const out = join(dir, process.platform === 'win32' ? 'test_loader.exe' : 'test_loader');
   const libs = process.platform === 'linux' ? ['-ldl'] : [];
@@ -1781,6 +1810,39 @@ void game_sound(float *left, float *right, int count) {
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rd.status, 0, rd.stderr);
     assert.ok(statSync(achDirectOut).size >= 8 + 640 * 400 * 4);
+
+    // The player's profile is told behind the game and the menu: a server that never answers holds up neither. Each of
+    // the game's two trophies used to stop it for 2.5 seconds here, and the way back to the menu took 10 more.
+    const told = [];
+    const silent = createServer(req => {
+      let body = '';
+      req.on('data', chunk => { body += chunk; }).on('end', () => told.push(body));
+    });
+    await new Promise(ready => silent.listen(0, '127.0.0.1', ready));
+    try {
+      const url = `http://127.0.0.1:${silent.address().port}`;
+      const played = signedInProfile(join(work, 'signed-in'), url);
+      // the signal a server that hangs up raises comes while the launcher waits a last moment for this one
+      const game = await runTimed(launcher, [directLib, romPath, '--profile', played, '--frames', '3'],
+        child => { if (process.platform !== 'win32') child.kill('SIGPIPE'); });
+      assert.deepEqual([game.status, game.signal], [0, null], game.stderr);
+      assert.ok(game.stdout.includes('unlocks=2'), game.stdout);
+      assert.ok(game.over < 4000, `the game waited for the server: ${game.over} ms`);
+      const menuStore = join(work, 'menu.jsonl');
+      const menu = await runTimed(launcher, [
+        '--modules-dir', modDir, '--profile', played, '--achievements-store', menuStore, '--frames', '3', '--ui-keys', 'APBB',
+      ]);
+      assert.deepEqual([menu.status, menu.signal], [0, null], menu.stderr);
+      assert.equal(readFileSync(menuStore, 'utf8').trim().split(/\r?\n/).length, 2, 'both trophies were won from the menu');
+      assert.ok(menu.ended < 9000, `the menu waited for the server: ${menu.ended} ms`);
+      // one is on its way each time, and the other waits behind it
+      const first = /^\{"game":"ach-demo","earned":\{"first-step":\d+\}\}$/;
+      assert.equal(told.length, 2, told.join('\n'));
+      assert.ok(told.every(body => first.test(body)), told.join('\n'));
+    } finally {
+      silent.closeAllConnections();
+      silent.close();
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -2207,6 +2269,20 @@ test('HTTPS/loopback sync signs in via loopback and device code, joins unlocks b
     assert.ok(existsSync(join(p2, 'auth.tsv')), 'auth.tsv created after device sign-in');
     const p2Ach = readFileSync(join(p2, 'achievements.jsonl'), 'utf8');
     assert.ok(p2Ach.includes('"zone-one"') && p2Ach.includes('"cut-man"'), 'device profile received all remote achievements');
+
+    // 3b. What a game wins, and the whole list after it, sent behind the launcher: both reach the profile, and what
+    // was won elsewhere meanwhile comes back
+    const p3 = join(work, 'prof3');
+    mkdirSync(p3, { recursive: true });
+    copyFileSync(join(p2, 'auth.tsv'), join(p3, 'auth.tsv'));
+    sqlite.prepare('DELETE FROM achievements WHERE player = ? AND game = ?').run('p_alice', 'mega-man');
+    const behind = await runAsync(testSyncBin, ['--e2e-behind', p3, serverOrigin, 'mega-man', 'cut-man']);
+    assert.equal(behind.status, 0, behind.stderr || behind.stdout);
+    assert.ok(behind.stdout.includes('SENT_ONE=0') && behind.stdout.includes('SENT_LIST=1 GAINED=2 SIGNED_IN=1'), behind.stdout);
+    const rowCutMan = sqlite.prepare('SELECT earned FROM achievements WHERE player = ? AND game = ? AND id = ?').get('p_alice', 'mega-man', 'cut-man');
+    assert.equal(rowCutMan?.earned, 1770000500000, 'the unlock sent behind the game reached the profile');
+    const p3Ach = readFileSync(join(p3, 'achievements.jsonl'), 'utf8');
+    assert.ok(p3Ach.includes('"first-ring"') && p3Ach.includes('"zone-one"'), 'what the profile had came back');
 
     // 4. Full dreamports-launcher CLI sync, offline guard, Settings scroll render, and 401 revocation
     if (sdl3Flags()) {
