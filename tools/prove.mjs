@@ -30,7 +30,7 @@ import { copyWith } from './lib/copies.mjs';
 import { originalPlay, namesNeverInPlay, readRecording, startSavesOf } from './lib/recording.mjs';
 import { serveRepository } from './lib/server.mjs';
 import { joinChrome, openChrome } from './lib/chrome.mjs';
-import { buildForComputer, buildIfC, hasC, openDreamport } from './lib/dreamport.mjs';
+import { buildForComputer, buildIfC, buildQuickly, canPlayQuickly, givesNextKeys, hasC, openDreamport, openQuickly, playsQuickly, serveQuickly } from './lib/dreamport.mjs';
 import { openNativeRunner } from './lib/native-prove.mjs';
 import { atOnce } from './lib/at-once.mjs';
 import { mp4 } from './lib/mp4.mjs';
@@ -239,10 +239,18 @@ export async function run(args) {
     if (waiting.length) {
       if (computer) setup.program = await buildForComputer(game);
       else {
-        // the game's C is built before anything plays, so every page finds it built (lib/c.mjs)
-        await buildIfC(game);
+        // the game's C is built before anything plays, so every page finds it built (lib/c.mjs). A quick round plays a
+        // game that waits inside its own functions from a build with no pass over it, on a page of the tools' own, in a
+        // browser that can put such a game away by itself (lib/quick-page.js)
+        const module = quick && !paced && recordings.every(recording => playsQuickly(game, recording)) ? await buildQuickly(game) : null;
         // one browser for all of them, with each recording's page starting from nothing
-        browser = await openChrome({ profile: join(LOCAL, 'chrome', 'prove'), headless: true });
+        const opened = () => openChrome({ profile: join(LOCAL, 'chrome', 'prove'), headless: true });
+        if (module) {
+          browser = await opened();
+          if (await canPlayQuickly(browser)) setup.quickly = module;
+        }
+        if (!setup.quickly) await buildIfC(game);
+        browser ??= await opened();
       }
       if (lanes === 1) {
         // alone, each line shows as it's found, with what it's doing on a line that changes in a terminal
@@ -415,7 +423,7 @@ export function partsItCouldProve(name, parts) {
  * `wrong`, how many things its name says that the original doesn't show. `log` takes each line it has to say, and
  * `say` what it's doing now. `close()` ends it.
  */
-async function laneFor({ game, quick, paced, computer = false, program = null, asked, askedState, time = null, before, prepared = false, skipUnchangedClips = false }) {
+async function laneFor({ game, quick, paced, computer = false, program = null, quickly = null, asked, askedState, time = null, before, prepared = false, skipUnchangedClips = false }) {
   const original = readOriginal(game);
   // what main's proof had, which tells the frames this step changed, where each clip starts (lib/clips.mjs)
   const main = quick ? null : mainProof(game);
@@ -429,6 +437,7 @@ async function laneFor({ game, quick, paced, computer = false, program = null, a
   // what the game says of its original, for the parts that name what they reach (src/lib/reaches.mjs)
   const route = parts.some(part => part.reaches !== undefined) ? readRoute(game, reference.KEY) : null;
   const server = computer ? null : await serveRepository();
+  if (quickly) serveQuickly(server, quickly, copy);
   return {
     close: () => server?.close(),
     async play(name, page, { log, say, file = null }) {
@@ -439,7 +448,7 @@ async function laneFor({ game, quick, paced, computer = false, program = null, a
         if (recording.players && own.some(part => part.reaches !== undefined)) throw new Error('A recording that links several consoles can\'t prove a part that names what it reaches yet, as only one console\'s memory is read.');
         if (recording.players && memory) log(`\n${name} links several consoles, whose work memory isn't compared yet: only its pictures and sound are.`);
         const result = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, log, say })
-          : await prove({ page, computer, program, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, keysLate: original.keysAfterVBlank === true, drawLists: (original.provenBy ?? reference.machine.provenBy) === 'draw lists', soundLists: (original.soundBy ?? reference.machine.soundBy) === 'sound lists', paced, quick, time, skipUnchangedClips, log, say });
+          : await prove({ page, computer, program, quickly, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, keysLate: original.keysAfterVBlank === true, drawLists: (original.provenBy ?? reference.machine.provenBy) === 'draw lists', soundLists: (original.soundBy ?? reference.machine.soundBy) === 'sound lists', paced, quick, time, skipUnchangedClips, log, say });
         // what the original shows is checked however the frames compare, and a linked recording, played by more than one
         // console, isn't read
         const wrong = showsProblems(name, result.shows, recording.players ? [] : kinds);
@@ -546,7 +555,7 @@ async function pageRunner(page, server, machine, { CLIP_RATE, CLIP_TARGET, CLIP_
   };
 }
 
-async function prove({ page, computer = false, program = null, reference, game, recording, copy, server, codeMap, main, before, asked, askedState, parts, couldProve, kinds, route, memory, keysLate, drawLists, soundLists, paced, quick, time = null, skipUnchangedClips = false, log, say }) {
+async function prove({ page, computer = false, program = null, quickly = null, reference, game, recording, copy, server, codeMap, main, before, asked, askedState, parts, couldProve, kinds, route, memory, keysLate, drawLists, soundLists, paced, quick, time = null, skipUnchangedClips = false, log, say }) {
   const { name, frames } = recording;
   const { machine, KEY, runOriginal } = reference;
   const out = resultFolder(game, name);
@@ -576,13 +585,13 @@ async function prove({ page, computer = false, program = null, reference, game, 
   say('starting the Dreamport and playing the original…');
   let runner = null, first = null, soundOpen = false;
   try {
+    const query = `?proof${recording.start ? `&${recording.start}` : ''}`;
     const startRunner = async () => {
       if (computer) {
-        const mainJs = join(gameFolder(game), 'src', 'main.js');
-        const usesVblankKeys = machine.id === 'gba' && existsSync(mainJs) && readFileSync(mainJs, 'utf8').includes('nextGbaKeys');
-        return openNativeRunner({ program, copy, start: `?proof${recording.start ? `&${recording.start}` : ''}`, startSave, machine, keyMap: machine.id === 'gba' ? KEY : null, usesVblankKeys, quick: quick && !asked.length, asked, drawLists, soundLists, memory });
+        return openNativeRunner({ program, copy, start: query, startSave, machine, keyMap: machine.id === 'gba' ? KEY : null, usesVblankKeys: machine.id === 'gba' && givesNextKeys(game), quick: quick && !asked.length, asked, drawLists, soundLists, memory });
       }
-      await openDreamport(page, server, game, copy, { built: true, query: `?proof${recording.start ? `&${recording.start}` : ''}`, saves: startSaves && Object.fromEntries(Object.entries(startSaves).map(([key, save]) => [key, save.bytes])) });
+      if (quickly) await openQuickly(page, server, game, { query });
+      else await openDreamport(page, server, game, copy, { built: true, query, saves: startSaves && Object.fromEntries(Object.entries(startSaves).map(([key, save]) => [key, save.bytes])) });
       await page.evaluate(`window.__makeFilter = ${makeFilter}`);
       await page.evaluate(`window.__quick = ${quick && !asked.length}; window.__paced = ${paced}; window.__drawLists = ${!!drawLists}; window.__soundLists = ${!!soundLists}; window.__memory = ${JSON.stringify(memory)}; window.__console = ${JSON.stringify({ id: machine.id, screen: machine.screen, frame: machine.frame, sound: machine.sound })};`);
       await page.evaluate(IN_PAGE);
@@ -663,7 +672,7 @@ async function prove({ page, computer = false, program = null, reference, game, 
     // a frame's sound, by the loudness of its pitches, or for a game proven by sound lists, as a PlayStation 2's is,
     // what it gave its sound chip and every sample the chip mixed (lib/sound.mjs)
     if (soundLists && !first.soundLists) throw new Error(`${machine.name}'s emulator keeps no sound lists, which this game's sound is proven by.`);
-    const compareSound = soundLists ? soundListsOf(first.soundLists) : soundOf(first.sound, machine), heardOf = Array.from(originalOf, g => g + 1);
+    const compareSound = soundLists ? soundListsOf(first.soundLists) : soundOf(first.sound, machine, { ahead: BATCH }), heardOf = Array.from(originalOf, g => g + 1);
     // the frames next to a stretch only the original has, whose sound isn't compared: the original's runs into or out
     // of the screen the Dreamport skips
     const unheard = new Set(recording.onlyInOriginal.flatMap(({ at }) => Array.from({ length: 2 * NEAR }, (_, i) => at - NEAR + i)).filter(f => f >= 0 && f < frames));
@@ -695,7 +704,15 @@ async function prove({ page, computer = false, program = null, reference, game, 
       say(`frame ${from + count} of ${frames}`);
       const batch = held.slice(from, from + count).map(list => list.map(b => named.get(b)));
       const after = from + count < frames ? held[from + count].map(b => named.get(b)) : null;
-      const played = await runner.run(from, batch, expected.slice(from, from + count), quick ? lastAsked : Infinity, after, expectedMemory?.slice(from, from + count) ?? null);
+      const playing = runner.run(from, batch, expected.slice(from, from + count), quick ? lastAsked : Infinity, after, expectedMemory?.slice(from, from + count) ?? null);
+      if (compareSound.ahead) {
+        // while they play, the original's sound is gone through for them, which takes as long as a sixth of the play.
+        // What stops the play is thrown where it's waited for, once the frames have been asked for
+        playing.catch(() => {});
+        await new Promise(resolve => setImmediate(resolve));
+        compareSound.ahead(heardOf, sounds.length, from + count - 1);
+      }
+      const played = await playing;
       hashes.push(...played.hashes);
       ownMemory.push(...played.memory);
       heard.push(...played.sound);

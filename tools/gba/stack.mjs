@@ -30,31 +30,36 @@
 // decompilation writes it, which stack-map.mjs reads (routineMap), and the twin's frame is the routine's
 // (routineFrame): its stores to the stack written at the points of its C the table pairs with the routine's.
 //
-// A copy takes seconds to make, most of them clang writing the file's whole syntax tree, and a version has dozens of
-// files, so each copy is kept from one run to the next (stackedCopy, #2070): it's made again only when something it's
-// made from changes, and what that is, is all in its key. When in doubt it's made again.
+// A copy takes clang writing the file's whole syntax tree, and a version has dozens or hundreds of files, so each copy is
+// kept from one run to the next (stackedCopy, #2070): it's made again only when something it's made from changes, and
+// what that is, is all in its key. When in doubt it's made again. Those to make are made several at once, on threads
+// that share one compiler and what a version's copies are all made from (openStacks, #2666).
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { filesIn, preprocess } from './match.mjs';
 import { buildCompilers, compilerPath, isCompilerBuilt } from './agbcc.mjs';
 import { withBuildTools } from './build.mjs';
 import { routineMap, stackMap } from './stack-map.mjs';
+import { loadClang } from '../lib/clang.mjs';
+import { buildJobs } from '../lib/jobs.mjs';
 import { isTwinsHeaderPath, scopedTwinsHeader } from '../lib/twins.mjs';
 
 const REGISTER = { r0: 0, r1: 1, r2: 2, r3: 3, r4: 4, r5: 5, r6: 6, r7: 7, r8: 8, r9: 9, r10: 10, r11: 11, ip: 12, r12: 12, lr: 14 };
 const hex = n => `0x${(n >>> 0).toString(16).toUpperCase()}u`;
 
 /** agbcc's stack map of `file`'s C, as the console's compiler builds it, with debugging lines: { functions }, or
- *  { error }. `includes` are the folders it includes from, `work` where its files go. */
-export async function stackOfFile({ file, root, includes, compiler, work, keeps = new Map() }) {
+ *  { error }. `includes` are the folders it includes from, `work` where its files go, and `files` the root's, as
+ *  filesIn gives them, for a caller that has them. */
+export async function stackOfFile({ file, root, includes, compiler, work, keeps = new Map(), files = null }) {
   mkdirSync(dirname(work), { recursive: true });
   let preprocessed;
   try {
-    preprocessed = await preprocess(file, root, includes, { lines: true });
+    preprocessed = await preprocess(file, root, includes, { lines: true, files });
   } catch (error) {
     return { error: error.message };
   }
@@ -69,10 +74,10 @@ export async function stackOfFile({ file, root, includes, compiler, work, keeps 
 /** Clang's tree of `file` (a path inside `root`) as JSON, read with `args`, the build's own flags and folders. One
  *  clang can't read throws what clang said of it (#2240). */
 export async function syntaxOf(file, root, args, filesTree) {
-  const { runClang, runLLVM } = await import('@yowasp/clang');
-  await runLLVM(null, {}, { fetchProgress: () => {} });
-  let out = '', said = '';
-  const sink = bytes => { if (bytes) out += Buffer.from(bytes).toString('utf8'); };
+  const { runClang } = await loadClang(), out = [];
+  let said = '';
+  // the tree's bytes, read as text once they're all here, as a piece of it can end in the middle of a letter
+  const sink = bytes => { if (bytes) out.push(Buffer.from(bytes)); };
   const errors = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
   try {
     await runClang(['clang', ...args, '-fsyntax-only', '-Xclang', '-ast-dump=json', relative(root, file).split('\\').join('/')], filesTree, { stdout: sink, stderr: errors });
@@ -80,7 +85,7 @@ export async function syntaxOf(file, root, args, filesTree) {
     // what clang said, which is all that tells a file it can't read from any other
     throw new Error(`Clang didn't read ${basename(file)}:\n${said.trim() || error.message}`);
   }
-  return JSON.parse(out);
+  return JSON.parse(Buffer.concat(out).toString('utf8'));
 }
 
 // Clang writes a place's file only where it differs from the last place written, in the order it writes them, so
@@ -980,8 +985,8 @@ function render(text, edits) {
 // --- a copy kept from one run to the next
 
 const sha1 = bytes => createHash('sha1').update(bytes).digest('hex');
-// the tools a copy is made by: this file and what it reads the two compilers' work with
-const TOOLS = ['stack.mjs', 'stack-map.mjs', 'thumb.mjs', 'match.mjs'].map(name => fileURLToPath(new URL(`./${name}`, import.meta.url)));
+// the tools a copy is made by: this file, what it reads the two compilers' work with, and what loads clang
+const TOOLS = ['stack.mjs', 'stack-map.mjs', 'thumb.mjs', 'match.mjs', '../lib/clang.mjs'].map(name => fileURLToPath(new URL(`./${name}`, import.meta.url)));
 
 // A folder of names and bytes, as the compilers are given them, as a Map of each file's path to its bytes.
 function flat(folder, under, into) {
@@ -1041,7 +1046,7 @@ export function reachedFrom(start, files) {
 // be said: the tools, the two compilers and what each is asked, the file and every file it can take in, of those
 // clang's tree is read from (`filesTree`) and those the console's compiler's preprocessor is given (`root`), and what
 // the version's proofs say of the functions the file defines. `seen` keeps what was read for the next file's key.
-function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen, keeps = new Map() }) {
+function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same = new Map(), routines = null, routinesFrom, seen = new Map(), keeps = new Map() }) {
   const inRepo = path => relative(repo, path).split('\\').join('/');
   const once = (what, make) => {
     if (!seen.has(what)) seen.set(what, make());
@@ -1087,18 +1092,32 @@ function copyKey({ file, repo, root, includes, compiler, args, filesTree, clang,
  * made }: the copy's path, what its stack can't hold, and whether it was made now; or { error }, when the console's
  * compiler didn't build the file.
  */
-export async function stackedCopy({ file, repo, out, root, includes, compiler, args, filesTree, clang = null, defined, matched, same = new Map(), routines = null, routinesFrom, addressOf, valueOf = () => null, seen = new Map(), keeps = new Map() }) {
-  const name = basename(file), copy = join(out, name), record = join(out, 'kept', `${name}.json`);
-  const key = copyKey({ file, repo, root, includes, compiler, args, filesTree, clang, defined, matched, same, routines, routinesFrom, seen, keeps });
-  if (key && existsSync(record) && existsSync(copy)) {
-    let kept = null;
-    try {
-      kept = JSON.parse(readFileSync(record, 'utf8'));
-    } catch {}
-    const asks = (list, ask) => Array.isArray(list) && list.every(([asked, answer]) => ask(asked) === answer);
-    if (kept?.key === key && Array.isArray(kept.gaps) && asks(kept.address, addressOf) && asks(kept.value, valueOf) && sha1(readFileSync(copy)) === kept.copy) return { copy, gaps: kept.gaps, made: false };
-  }
-  const map = await stackOfFile({ file, root, includes, compiler, work: join(out, 'work', basename(file, '.c')), keeps });
+export async function stackedCopy(asked) {
+  const key = copyKey(asked);
+  return keptCopy(asked, key) ?? makeCopy(asked, key);
+}
+
+// where a file's copy goes, and the note of what it was made from
+const copyPlace = ({ file, out }) => ({ copy: join(out, basename(file)), record: join(out, 'kept', `${basename(file)}.json`) });
+
+// the copy kept from the run before, when it's the one this would make, or null
+function keptCopy({ file, out, addressOf, valueOf = () => null }, key) {
+  const { copy, record } = copyPlace({ file, out });
+  if (!key || !existsSync(record) || !existsSync(copy)) return null;
+  let kept = null;
+  try {
+    kept = JSON.parse(readFileSync(record, 'utf8'));
+  } catch {}
+  const asks = (list, ask) => Array.isArray(list) && list.every(([asked, answer]) => ask(asked) === answer);
+  if (kept?.key !== key || !Array.isArray(kept.gaps) || !asks(kept.address, addressOf) || !asks(kept.value, valueOf) || sha1(readFileSync(copy)) !== kept.copy) return null;
+  return { copy, gaps: kept.gaps, made: false };
+}
+
+/** The copy made now, asked for as stackedCopy is, with `key` what its note says it was made from, or null to keep no
+ *  note, and `files` the root's, as filesIn gives them, for a caller that has them. */
+export async function makeCopy({ file, repo, out, root, includes, compiler, args, filesTree, defined, matched, same = new Map(), routines = null, addressOf, valueOf = () => null, keeps = new Map(), files = null }, key) {
+  const name = basename(file), { copy, record } = copyPlace({ file, out });
+  const map = await stackOfFile({ file, root, includes, compiler, work: join(out, 'work', basename(file, '.c')), keeps, files });
   if (map.error) return { error: map.error };
   const text = readFileSync(file, 'utf8');
   const tree = await syntaxOf(file, repo, args, filesTree);
@@ -1116,12 +1135,179 @@ export async function stackedCopy({ file, repo, out, root, includes, compiler, a
   };
   const made = withStack({ file: relative(repo, file).split('\\').join('/'), text, tree, map, matched, addressOf: noting(address, addressOf), starts, routines, valueOf: noting(value, valueOf), keeps });
   const written = `${made.header}\n#line 1 "${name}"\n${made.text}`;
+  mkdirSync(out, { recursive: true });
   writeFileSync(copy, written);
   if (key) {
     mkdirSync(dirname(record), { recursive: true });
     writeFileSync(record, `${JSON.stringify({ key, copy: sha1(written), address: [...address], value: [...value], gaps: made.gaps })}\n`);
   }
   return { copy, gaps: made.gaps, made: true };
+}
+
+/**
+ * What the copies of a version's files are made from, read once however many of them are asked for (#2666): `game`,
+ * such as 'sonic-advance/c', whose folder is `folder`. `args` are the build's own flags and folders and `filesTree` its
+ * files, both as from `repo`, for clang's tree, `out` where the copies go, and `clang` the version of the compiler that
+ * writes the tree, or null, with which nothing is kept.
+ * Null when there's nothing to read the stack from: no function proven by the same bytes, or no compiler named to build
+ * one with. Otherwise { stale(files), each(files), copies(files) }: those of `files` whose copies aren't there or aren't
+ * what they'd be now; a Map of each of `files` to its copy, as stackedCopy gives it, or a promise of it where it has to
+ * be made, or null for a file with no twin, which is built as it is; and the same once all of them are made. Copies to
+ * make are made several at once where the computer has the room.
+ */
+export async function openStacks({ game, folder, args, filesTree, out, repo, clang = null }) {
+  const { readOriginal } = await import('../lib/proof-files.mjs');
+  const { readProofs } = await import('../lib/proofs.mjs');
+  const { versionTwins } = await import('../lib/twins.mjs');
+  const { readCompiler, compilerAt } = await import('./match.mjs');
+  const original = readOriginal(game), proofs = readProofs(game);
+  const bytes = new Set([...(proofs?.functions ?? new Map())].filter(([, p]) => p.kind === 'bytes').map(([key]) => key.slice(0, 8)));
+  if (!bytes.size || !original.compiler) return null;
+  const compiler = readCompiler(original, `games/${game.split('/')[0]}/proof/original.json`);
+  // the console's compilers the stack is read with are built here if they aren't yet, as match builds them: a build
+  // without them would leave the stack out and say nothing, and the game would play another way, as the site's did
+  // (#2507)
+  const needed = [...new Set([compiler.name, ...(compiler.stretches ?? []).map(stretch => stretch.name)])].filter(name => !isCompilerBuilt(name));
+  if (needed.length) withBuildTools(console.log, tools => buildCompilers(needed, console.log, tools));
+  const { twinsOf, twins, named, libraries } = versionTwins(game);
+  // where the original has each function, odd as its Thumb code is kept, and each value
+  const addresses = new Map([...twins].filter(([, at]) => at.size === 1).map(([name, at]) => [name, [...at][0] | 1]));
+  const addressOf = name => addresses.get(name) ?? null, valueOf = name => named.get(name) ?? null;
+  // the routines of each library's table, for its files
+  const routinesOf = new Map();
+  for (const { library, files } of libraries) {
+    if (!library.frames) continue;
+    const table = readFileSync(library.frames, 'utf8'), { routines } = routineMap(table);
+    for (const each of files) routinesOf.set(each, { routines, routinesFrom: table });
+  }
+  mkdirSync(out, { recursive: true });
+  const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
+  // what each function of a shared library proven by the same bytes, the original's own code, leaves of r1 to r3, as a
+  // BIOS stub leaves r2 for its swi and after it, for the calls of it in the version's files (#2120)
+  const keeps = new Map(), seen = new Map(), folders = new Map();
+  const filesOf = root => {
+    if (!folders.has(root)) folders.set(root, filesIn(root));
+    return folders.get(root);
+  };
+  for (const file of new Set(libraries.flatMap(l => l.files))) {
+    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null && bytes.has(keyOf(t)));
+    if (!defined.length) continue;
+    const map = await stackOfFile({ file, root: dirname(file), includes: [dirname(file)], compiler: compilerAt(compiler, defined[0].address), work: join(out, 'work', `library-${basename(file, '.c')}`), files: filesOf(dirname(file)) });
+    if (map.error) continue;
+    for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
+  }
+  // what one file's copy is made from, and the key that says it, or null for a file with no twin
+  const asks = new Map();
+  const askOf = file => {
+    if (asks.has(file)) return asks.get(file);
+    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
+    if (!defined.length) {
+      asks.set(file, null);
+      return null;
+    }
+    // a shared library's file is built from its own folder, as match builds it
+    const inside = !relative(folder, file).startsWith('..');
+    const asked = {
+      file, repo, out, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)], compiler: compilerAt(compiler, defined[0].address),
+      args, filesTree, clang, defined, matched: new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name)), addressOf, valueOf, seen, keeps, ...(routinesOf.get(file) ?? {}),
+      // how many of each function's first bytes `match` found the same
+      same: new Map(defined.map(t => [t.name, proofs.starts?.get(keyOf(t))?.bytes ?? 0])),
+    };
+    asks.set(file, { asked, key: copyKey(asked) });
+    return asks.get(file);
+  };
+  const keptOf = file => {
+    const ask = askOf(file);
+    return ask && keptCopy(ask.asked, ask.key);
+  };
+  // in this program itself, one after another, as each holds its file's whole syntax tree
+  let last = Promise.resolve();
+  const makeHere = file => {
+    const { asked, key } = askOf(file), making = last.then(() => makeCopy({ ...asked, files: filesOf(asked.root) }, key));
+    last = making.catch(() => {});
+    return making;
+  };
+  let threads = null;
+  // one a thread didn't make is made here, where what stops it is said
+  const makeThere = async file => {
+    const { asked, key } = askOf(file), { root, includes, compiler: built, defined, matched, same, routines = null } = asked;
+    await threads({ key, file, root, includes, compiler: built, defined, matched, same, routines });
+    const kept = keptCopy(asked, key);
+    return kept ? { ...kept, made: true } : makeHere(file);
+  };
+  const each = files => {
+    const found = new Map(files.map(file => [file, keptOf(file)]));
+    // the longest first, so none starts last
+    const stale = files.filter(file => askOf(file) && !found.get(file)).map(file => ({ file, size: statSync(file).size })).sort((a, b) => b.size - a.size);
+    // one by itself is made here, as a thread takes as long only to start, unless there are some already
+    if (!threads && stale.length > 1 && buildJobs() > 1) threads = copyThreads({ repo, out, args, filesTree, addresses, named, keeps }, buildJobs());
+    // a copy with no key keeps no note for this program to read it back by
+    for (const { file } of stale) found.set(file, threads && askOf(file).key ? makeThere(file) : makeHere(file));
+    return found;
+  };
+  return {
+    stale: files => files.filter(file => askOf(file) && !keptOf(file)),
+    each,
+    async copies(files) {
+      const found = each(files);
+      for (const [file, copied] of found) found.set(file, await copied);
+      return found;
+    },
+  };
+}
+
+// The threads that make copies (stack-worker.mjs), up to `most` at once, started as there's work for them, as a function
+// that takes one file's work and gives a promise of its end. Each thread is handed what openStacks read (`shared`), so
+// it reads none of it again, and they share one compiled compiler, which a program each would compile for itself. One
+// with nothing to do rests a moment before it goes, as a check finds the files it needs one from another.
+const RESTS = 3000;
+function copyThreads(shared, most) {
+  const waiting = [], resting = new Set();
+  let threads = 0;
+  const start = () => {
+    threads++;
+    const worker = new Worker(new URL('./stack-worker.mjs', import.meta.url), { workerData: shared });
+    let doing = null, rest = null, gone = false;
+    const next = () => {
+      resting.delete(next);
+      clearTimeout(rest);
+      doing?.done();
+      doing = waiting.shift() ?? null;
+      if (doing) {
+        worker.ref();
+        worker.postMessage(doing.work);
+        return;
+      }
+      // the program can end while a thread rests, and not while one works
+      worker.unref();
+      resting.add(next);
+      rest = setTimeout(() => {
+        resting.delete(next);
+        worker.terminate();
+      }, RESTS);
+      rest.unref();
+    };
+    // one that stops leaves what it was making to the program itself, and the rest to the others
+    const stop = () => {
+      if (gone) return;
+      gone = true;
+      threads--;
+      resting.delete(next);
+      clearTimeout(rest);
+      doing?.done();
+      if (waiting.length && threads < most) start();
+    };
+    worker.on('message', next);
+    worker.on('error', stop);
+    worker.on('exit', stop);
+    next();
+  };
+  return work => new Promise(done => {
+    waiting.push({ work, done });
+    const [free] = resting;
+    if (free) free();
+    else if (threads < most) start();
+  });
 }
 
 /**
@@ -1133,133 +1319,18 @@ export async function stackedCopy({ file, repo, out, root, includes, compiler, a
  * Gives { sources, gaps, made }: the files to build, what the stack can't hold, each as a line, and the files whose
  * copies were made in this run.
  */
-export async function stackSources({ game, folder, own, args, filesTree, out, repo, clang = null }) {
-  const { readOriginal } = await import('../lib/proof-files.mjs');
-  const { readProofs } = await import('../lib/proofs.mjs');
-  const { versionTwins } = await import('../lib/twins.mjs');
-  const { readCompiler, compilerAt } = await import('./match.mjs');
-  const original = readOriginal(game), proofs = readProofs(game);
-  const bytes = new Set([...(proofs?.functions ?? new Map())].filter(([, p]) => p.kind === 'bytes').map(([key]) => key.slice(0, 8)));
-  // with no function proven by the same bytes, or no compiler to build one with, there's nothing to read the stack from
-  if (!bytes.size || !original.compiler) return { sources: own, gaps: [], made: [] };
-  const compiler = readCompiler(original, `games/${game.split('/')[0]}/proof/original.json`);
-  // the console's compilers the stack is read with are built here if they aren't yet, as match builds them: a build
-  // without them would leave the stack out and say nothing, and the game would play another way, as the site's did
-  // (#2507)
-  const needed = [...new Set([compiler.name, ...(compiler.stretches ?? []).map(stretch => stretch.name)])].filter(name => !isCompilerBuilt(name));
-  if (needed.length) withBuildTools(console.log, tools => buildCompilers(needed, console.log, tools));
-  const { twinsOf, twins, named, libraries } = versionTwins(game);
-  const addressOf = name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null);
-  const valueOf = name => named.get(name) ?? null;
-  // the routines of each library's table, for its files
-  const routinesOf = new Map();
-  for (const { library, files } of libraries) {
-    if (!library.frames) continue;
-    const table = readFileSync(library.frames, 'utf8'), { routines } = routineMap(table);
-    for (const each of files) routinesOf.set(each, { routines, routinesFrom: table });
-  }
-  const sources = [], gaps = [], made = [], seen = new Map();
-  mkdirSync(out, { recursive: true });
-  const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
-  // what each function of a shared library proven by the same bytes, the original's own code, leaves of r1 to r3, as a
-  // BIOS stub leaves r2 for its swi and after it, for the calls of it in the version's files (#2120)
-  const share = /^(\d+)\/(\d+)$/.exec(process.env.DP_STACK_SHARE ?? '');
-  const keeps = new Map();
-  for (const file of new Set(libraries.flatMap(l => l.files))) {
-    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null && bytes.has(keyOf(t)));
-    if (!defined.length) continue;
-    const map = await stackOfFile({ file, root: dirname(file), includes: [dirname(file)], compiler: compilerAt(compiler, defined[0].address), work: join(out, 'work', `library-${basename(file, '.c')}${share ? `-${share[1]}` : ''}`) });
-    if (map.error) continue;
-    for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
-  }
-  // one of several runs that make the copies at once makes only its share of them (stackedOf in ../lib/c.mjs), and
-  // the run that started them then finds every copy kept
-  for (const [at, file] of own.entries()) {
-    if (share && at % Number(share[2]) !== Number(share[1])) continue;
-    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
-    const matched = new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name));
-    if (!defined.length) {
-      sources.push(file);
-      continue;
-    }
-    // a shared library's file is built from its own folder, as match builds it
-    const inside = !relative(folder, file).startsWith('..');
-    const copied = await stackedCopy({
-      file, repo, out, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)], compiler: compilerAt(compiler, defined[0].address),
-      args, filesTree, clang, defined, matched, addressOf, valueOf, seen, keeps, ...(routinesOf.get(file) ?? {}),
-      // how many of each function's first bytes `match` found the same
-      same: new Map(defined.map(t => [t.name, proofs.starts?.get(keyOf(t))?.bytes ?? 0])),
-    });
-    if (copied.error) {
-      gaps.push(`${basename(file)}: ${copied.error}`);
-      sources.push(file);
-      continue;
-    }
-    if (copied.made) made.push(file);
-    sources.push(copied.copy);
-    gaps.push(...copied.gaps.map(g => `${basename(file)}: ${g}`));
-  }
-  if (!share) writeFileSync(join(out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
-  return { sources, gaps, made };
-}
-
-/**
- * Counts how many files in `own` defining at least one twin are missing or stale under `copyKey`,
- * without invoking `stackOfFile` on game files or `syntaxOf` (`@yowasp/clang`).
- */
-export async function staleCopyCount({ game, folder, own, args, filesTree, out, repo, clang = null }) {
-  const { readOriginal } = await import('../lib/proof-files.mjs');
-  const { readProofs } = await import('../lib/proofs.mjs');
-  const { versionTwins } = await import('../lib/twins.mjs');
-  const { readCompiler, compilerAt } = await import('./match.mjs');
-  const original = readOriginal(game), proofs = readProofs(game);
-  const bytes = new Set([...(proofs?.functions ?? new Map())].filter(([, p]) => p.kind === 'bytes').map(([key]) => key.slice(0, 8)));
-  if (!bytes.size || !original.compiler) return 0;
-  const compiler = readCompiler(original, `games/${game.split('/')[0]}/proof/original.json`);
-  const needed = [...new Set([compiler.name, ...(compiler.stretches ?? []).map(stretch => stretch.name)])].filter(name => !isCompilerBuilt(name));
-  if (needed.length) return own.length;
-  const { twinsOf, twins, named, libraries } = versionTwins(game);
-  const addressOf = name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null);
-  const valueOf = name => named.get(name) ?? null;
-  const routinesOf = new Map();
-  for (const { library, files } of libraries) {
-    if (!library.frames) continue;
-    const table = readFileSync(library.frames, 'utf8'), { routines } = routineMap(table);
-    for (const each of files) routinesOf.set(each, { routines, routinesFrom: table });
-  }
-  const keyOf = t => t.address.toString(16).toUpperCase().padStart(8, '0');
-  const keeps = new Map();
-  for (const file of new Set(libraries.flatMap(l => l.files))) {
-    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null && bytes.has(keyOf(t)));
-    if (!defined.length) continue;
-    const map = await stackOfFile({ file, root: dirname(file), includes: [dirname(file)], compiler: compilerAt(compiler, defined[0].address), work: join(out, 'work', `library-${basename(file, '.c')}`) });
-    if (map.error) continue;
-    for (const t of defined) if (map.functions[t.name]?.leaves?.length) keeps.set(t.name, map.functions[t.name].leaves);
-  }
-  const seen = new Map();
-  const asks = (list, ask) => Array.isArray(list) && list.every(([asked, answer]) => ask(asked) === answer);
-  let stale = 0;
+export async function stackSources({ own, ...version }) {
+  const stacks = await openStacks(version);
+  // with nothing to read the stack from, each file is built as it is
+  if (!stacks) return { sources: own, gaps: [], made: [] };
+  const copies = await stacks.copies(own), sources = [], gaps = [], made = [];
   for (const file of own) {
-    const defined = (twinsOf.get(file) ?? []).filter(t => t.address !== null);
-    if (!defined.length) continue;
-    const name = basename(file), copy = join(out, name), record = join(out, 'kept', `${name}.json`);
-    if (!existsSync(record) || !existsSync(copy)) { stale++; continue; }
-    const matched = new Set(defined.filter(t => bytes.has(keyOf(t))).map(t => t.name));
-    const inside = !relative(folder, file).startsWith('..');
-    const key = copyKey({
-      file, repo, root: inside ? folder : dirname(file), includes: inside ? [dirname(file), join(folder, 'src')] : [dirname(file)],
-      compiler: compilerAt(compiler, defined[0].address), args, filesTree, clang, defined, matched,
-      same: new Map(defined.map(t => [t.name, proofs.starts?.get(keyOf(t))?.bytes ?? 0])),
-      ...(routinesOf.get(file) ?? {}), seen, keeps,
-    });
-    if (!key) { stale++; continue; }
-    let kept = null;
-    try {
-      kept = JSON.parse(readFileSync(record, 'utf8'));
-    } catch {}
-    if (!(kept?.key === key && Array.isArray(kept.gaps) && asks(kept.address, addressOf) && asks(kept.value, valueOf) && sha1(readFileSync(copy)) === kept.copy)) {
-      stale++;
-    }
+    const copied = copies.get(file);
+    if (copied?.made) made.push(file);
+    if (copied?.error) gaps.push(`${basename(file)}: ${copied.error}`);
+    sources.push(copied?.copy ?? file);
+    gaps.push(...(copied?.gaps ?? []).map(g => `${basename(file)}: ${g}`));
   }
-  return stale;
+  writeFileSync(join(version.out, 'gaps.txt'), gaps.length ? `${gaps.join('\n')}\n` : '');
+  return { sources, gaps, made };
 }

@@ -27,7 +27,7 @@
 // which copies what it pushed itself: the register the check's call starts with and where it goes back to, which the
 // program that calls the original says (#1896).
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
@@ -37,7 +37,7 @@ import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { withBuildTools } from '../gba/build.mjs';
 import { ensureOriginal, runOriginal } from '../gba/original.mjs';
 import { memorySpec } from '../lib/memory.mjs';
-import { reachedFrom, stackedCopy, stackOfFile, syntaxOf, withStack } from '../gba/stack.mjs';
+import { openStacks, reachedFrom, stackedCopy, stackOfFile, syntaxOf, withStack } from '../gba/stack.mjs';
 import { routineMap } from '../gba/stack-map.mjs';
 import { checkFile, ensureCaller, openBuild, openOriginal } from '../gba/twin.mjs';
 import { madeUpGame } from './made-up-game.mjs';
@@ -465,6 +465,59 @@ console.log('A copy kept from one run to the next:');
   check(reachedFrom('src/a.c', map({ 'src/a.c': '#if defined(__has_include)\n#if __has_include("e.h") && __has_include(<g.h>)\n#endif\n#endif\n', 'src/e.h': '', 'src/f.h': '' })).join() === 'src/a.c,src/e.h', 'a file asked after with __has_include is taken like one included, and one that isn\'t there yet is none');
   check(reachedFrom('src/a.c', map({ 'src/a.c': '#if __has_include(NAME)\n#endif\n', 'src/e.h': '', 'src/f.h': '' })).length === 3 && reachedFrom('src/a.c', map({ 'src/a.c': '#define HAS __has_include\n', 'src/e.h': '', 'src/f.h': '' })).length === 3, 'and with one a macro asks after, or the question under another name, every file there is');
   check(reachedFrom('src/a.c', map({ 'src/a.c': '#inc\\\nlude "e.h"\n', 'src/e.h': '', 'src/f.h': '' })).join() === 'src/a.c,src/e.h', 'a directive split over two lines is read as the compiler joins it');
+}
+
+// A version's copies are made several at once, on threads that are handed what they're all made from (openStacks, #2666):
+// a version of its own, with a file for each of three functions, one with none, and one the console's compiler refuses
+console.log('A version\'s copies, made several at once:');
+{
+  const GAME = 'test-stacked-copies', VERSION = `${GAME}/c`, game = join(REPO, 'games', GAME), folder = join(game, 'c'), src = join(folder, 'src');
+  const FILES = {
+    'first.c': ['First', 0x08001000, 'int First(int a) {\n  int b = Second(a + 1);\n  return Second(b) + a;\n}'],
+    'second.c': ['Second', 0x08001040, 'int Second(int a) { int out[2]; Third(out, a); return out[0] + out[1]; }'],
+    'third.c': ['Third', 0x08001080, 'void Third(int *out, int a) { out[0] = a; out[1] = gCount; }'],
+    'plain.c': [null, null, 'int plain(int a) { return a; }'],
+    'refused.c': ['Refused', 0x080010C0, 'void Refused(void) { this is no C }'],
+  };
+  const written = (name, more = '') => {
+    const [function_, address, code] = FILES[name];
+    return `extern int gCount;\nint Second(int a);\nvoid Third(int *out, int a);\n${address === null ? '' : `/** ${function_}, 0x0${address.toString(16).toUpperCase()}: made up. */\n`}${code}\n${more}`;
+  };
+  const own = Object.keys(FILES).map(name => join(src, name)), sha = 'a'.repeat(40);
+  const opened = where => {
+    const tree = { kit: { c: {}, gba: { c: { 'stack.h': readFileSync(join(REPO, 'kit', 'gba', 'c', 'stack.h')) } } }, games: { [GAME]: { c: { src: Object.fromEntries(readdirSync(src).map(name => [name, readFileSync(join(src, name))])) } } } };
+    return openStacks({ game: VERSION, folder, args: [...args, '-I', inRepo(src)], filesTree: tree, out: join(WORK, where), repo: REPO, clang: 'made up' });
+  };
+  const kept = where => own.map(file => ['', 'kept/'].map(under => {
+    const path = join(WORK, where, `${under}${file.slice(src.length + 1)}${under ? '.json' : ''}`);
+    try { return readFileSync(path, 'utf8'); } catch { return null; }
+  }));
+  const tidy = () => { for (const path of [game, join(WORK, 'at-once'), join(WORK, 'one-by-one')]) rmSync(path, { recursive: true, force: true }); };
+  tidy();
+  try {
+    for (const path of [src, join(game, 'proof'), join(folder, 'proof')]) mkdirSync(path, { recursive: true });
+    for (const name of Object.keys(FILES)) writeFileSync(join(src, name), written(name));
+    writeFileSync(join(folder, 'index.html'), '<!doctype html>\n');
+    writeFileSync(join(game, 'proof', 'original.json'), JSON.stringify({ console: 'gba', name: 'Made up', title: 'MADE UP', code: 'MADE', sha1: sha, compiler: { name: compiler.name, flags: compiler.flags }, workMemory: [{ address: '02000000', bytes: 4 }] }));
+    writeFileSync(join(folder, 'proof', 'proofs.json'), JSON.stringify({ original: sha, from: 'test', functions: Object.values(FILES).filter(([, address]) => address).map(([, address]) => [address.toString(16).toUpperCase().padStart(8, '0'), 'bytes', '0123456789abcdef', 'fedcba9876543210']) }));
+    const names = files => files.map(file => file.slice(src.length + 1)).join(', ');
+    const stacks = await opened('at-once');
+    check(names(stacks.stale(own)) === 'first.c, second.c, third.c, refused.c', `before any is made, those with a function are to be: ${names(stacks.stale(own))}`);
+    const copies = await stacks.copies(own);
+    check(own.slice(0, 3).every(file => copies.get(file).made) && copies.get(own[3]) === null, 'those with a function are made, and the one with none is built as it is');
+    check(/refused\.c/.test(copies.get(own[4]).error ?? ''), `and one the console's compiler refuses says why: ${copies.get(own[4]).error?.split('\n').find(line => line.includes('refused.c'))}`);
+    // one asked for by itself is made in the program, with no thread
+    for (const file of own.slice(0, 3)) await (await opened('one-by-one')).copies([file]);
+    check(kept('at-once').slice(0, 3).flat().every(text => text?.length > 100) && JSON.stringify(kept('at-once')) === JSON.stringify(kept('one-by-one')), 'each copy and its note are the ones made one at a time');
+    check(/gba_stack_call\(/.test(kept('at-once')[0][0]), `with the stack\'s calls in them: ${/gba_stack_call\([^)]*\)/.exec(kept('at-once')[0][0])?.[0]}`);
+    // an edit is found by what the file holds and not by when it was written, as a cache put back is newer than the edit (#2664)
+    const later = new Date(Date.now() + 60_000);
+    for (const file of own.slice(0, 3)) utimesSync(join(WORK, 'at-once', 'kept', `${file.slice(src.length + 1)}.json`), later, later);
+    writeFileSync(own[0], written('first.c', '// a line more\n'));
+    check(names((await opened('at-once')).stale(own)) === 'first.c, refused.c', 'and after an edit to one of them, that one is to be made again, whatever their dates say');
+  } finally {
+    tidy();
+  }
 }
 
 // The function check builds a version's twins as its build does, from the copies with the stack's calls in, and starts

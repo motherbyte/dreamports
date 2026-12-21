@@ -67,17 +67,22 @@
 //                       A call that didn't come back is taken back at once, and changes nothing.
 //   't' top             the stack the calls after it start on: an address, or 0 for the game's own. Answers 0.
 //   'w' count [address] the functions to see start in play, each by its address. Answers 0.
+//   'k' rest [starts]   which of the starts a play answers come with their memory from now on, a word for each function
+//                       of 'w', which has them all come with it: bit n is its 3^n-th start, and the top bit its starts
+//                       in the play's last frame. The others are answered with none, or with `rest` 0 not at all.
+//                       Answers 0.
 //   'p' frames [buttons] sets [frame address bytes value]
 //                       starts the console again and plays that many frames from power-on, as the proof tools play a
 //                       recording (original.c): the buttons held at each frame, a bit a button as KEYINPUT has them,
 //                       and values written to the work memory as a frame starts, in the order of their frames. Each
 //                       time the processor reaches a function of 'w', it counts, and at its 1st, 3rd, 9th time and so
-//                       on, by threes, it answers a memory of play: which function, the frame, how many times it
-//                       had started, what r0 to r7 and the stack held, and the image as it was just then. In the
-//                       last frame it answers each function's first start too, whatever its count: a recording
-//                       ends where it got to, and a path play takes on one frame alone is there (#2150). After the
-//                       last frame it answers 0xFFFFFFFF and how many frames it played. The save memory is as the
-//                       plays before left it, so the check plays each recording in a program of its own.
+//                       on, by threes, it answers that start: which function, the frame, how many times it had
+//                       started, and whether its memory of play comes with it (1) or not (0), and then what r0 to r7
+//                       and the stack held and the image as it was just then. In the last frame it answers each
+//                       function's first start too, whatever its count: a recording ends where it got to, and a path
+//                       play takes on one frame alone is there (#2150). After the last frame it answers 0xFFFFFFFF
+//                       and how many frames it played. The save memory is as the plays before left it, so the check
+//                       plays each recording in a program of its own.
 //
 // A memory of play is what a function was really given: the image it started from, its arguments in the registers
 // and, in the image, on the stack, which is why 't' lets a call start on the stack the game had then. They are the
@@ -1144,6 +1149,18 @@ static void watchMemory(void) {
 	cpu->memory.storeMultiple = storeMultiple;
 }
 
+// and straight to the emulator, as in a play
+static void leaveMemory(void) {
+	cpu->memory.load32 = memory.load32;
+	cpu->memory.load16 = memory.load16;
+	cpu->memory.load8 = memory.load8;
+	cpu->memory.store32 = memory.store32;
+	cpu->memory.store16 = memory.store16;
+	cpu->memory.store8 = memory.store8;
+	cpu->memory.loadMultiple = memory.loadMultiple;
+	cpu->memory.storeMultiple = memory.storeMultiple;
+}
+
 // The functions to see start in play: for every two bytes code can run from, which of them starts there, counted
 // from 1, and how many times each has started.
 static struct { uint32_t base, size; uint32_t* starts; } places[] = {
@@ -1155,9 +1172,15 @@ static struct { uint32_t base, size; uint32_t* starts; } places[] = {
 static uint32_t* started;
 static uint32_t* nextTime;
 static uint8_t* endSeen;   // whether each has started in the play's last frame yet
+static uint8_t* nthTime;   // which power of three nextTime is
+static uint32_t* withMemory;   // which of its starts come with their memory, as 'k' has it
+static int sayRest;        // whether the others are said too
+static uint32_t watchedCount;
 
 static void watchFunctions(void) {
 	uint32_t count = in32();
+	watchedCount = count;
+	sayRest = 1;
 	places[0].size = romSize;
 	for (size_t i = 0; i < PLACES_SEEN; i++) {
 		free(places[i].starts);
@@ -1167,13 +1190,18 @@ static void watchFunctions(void) {
 	free(started);
 	free(nextTime);
 	free(endSeen);
+	free(nthTime);
+	free(withMemory);
 	started = calloc(count + 1, sizeof(uint32_t));
 	nextTime = calloc(count + 1, sizeof(uint32_t));
 	endSeen = calloc(count + 1, sizeof(uint8_t));
-	if (!started || !nextTime || !endSeen) exit(1);
+	nthTime = calloc(count + 1, sizeof(uint8_t));
+	withMemory = calloc(count + 1, sizeof(uint32_t));
+	if (!started || !nextTime || !endSeen || !nthTime || !withMemory) exit(1);
 	for (uint32_t which = 0; which < count; which++) {
 		uint32_t address = in32() & ~1u;
 		nextTime[which] = 1;
+		withMemory[which] = ~0u;
 		for (size_t i = 0; i < PLACES_SEEN; i++) {
 			if (address - places[i].base < places[i].size) places[i].starts[(address - places[i].base) / 2] = which + 1;
 		}
@@ -1193,7 +1221,8 @@ static void play(void) {
 	for (uint32_t i = 0; i < setCount * 4; i++) sets[i] = in32();
 
 	core->reset(core);
-	watchMemory();
+	// nothing of a play's reads and writes is looked at, and it runs the same without
+	leaveMemory();
 	// no frame is drawn, which only the picture would show: the game runs the same
 	gba->video.frameskip = gba->video.frameskipCounter = 1 << 30;
 	uint32_t nextSet = 0;
@@ -1201,6 +1230,7 @@ static void play(void) {
 		started[which] = 0;
 		nextTime[which] = 1;
 		endSeen[which] = 0;
+		nthTime[which] = 0;
 	}
 	for (uint32_t frame = 0; frame < frames; frame++) {
 		core->setKeys(core, buttons[frame]);
@@ -1224,10 +1254,17 @@ static void play(void) {
 				// its 1st, 3rd, 9th start and so on, and its first in the last frame, where the recording got to
 				int counted = ++started[which - 1] == nextTime[which - 1];
 				int ending = frame + 1 == frames && !endSeen[which - 1];
-				if (counted) nextTime[which - 1] *= 3;
+				// the 3^n-th is bit n of the starts that come with their memory, and any in the last frame the top one
+				const uint32_t bits = (counted && nthTime[which - 1] < 31 ? 1u << nthTime[which - 1] : 0) | (frame + 1 == frames ? 1u << 31 : 0);
+				if (counted) {
+					nextTime[which - 1] *= 3;
+					nthTime[which - 1]++;
+				}
 				if (ending) endSeen[which - 1] = 1;
-				if (counted || ending) {
-					out32(which - 1); out32(frame); out32(started[which - 1]);
+				const int whole = (withMemory[which - 1] & bits) != 0;
+				if ((counted || ending) && (whole || sayRest)) {
+					out32(which - 1); out32(frame); out32(started[which - 1]); out32((uint32_t) whole);
+					if (!whole) break;
 					for (int r = 0; r < 8; r++) out32((uint32_t) cpu->gprs[r]);
 					out32((uint32_t) cpu->gprs[ARM_SP]);
 					takeImage(after);
@@ -1241,6 +1278,7 @@ static void play(void) {
 	}
 	free(buttons);
 	free(sets);
+	watchMemory();
 	out32(0xFFFFFFFFu);
 	out32(frames);
 	answer();
@@ -1341,6 +1379,11 @@ int main(int argc, char** argv) {
 			answer();
 		} else if (command == 'w') {
 			watchFunctions();
+		} else if (command == 'k') {
+			sayRest = in32() != 0;
+			for (uint32_t which = 0; which < watchedCount; which++) withMemory[which] = in32();
+			out32(0);
+			answer();
 		} else if (command == 'p') {
 			play();
 		} else {

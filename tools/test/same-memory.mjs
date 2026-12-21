@@ -181,10 +181,18 @@ async function main() {
   }
 
   console.log('A line of the Dreamport written wrong');
+  // a quick round plays a build of its own, with no pass for the waits, on a page of its own (lib/quick-page.js, #2666),
+  // and has to say of each what prove says from the game a player gets, which it leaves as it was
+  const played = join(gameFolder(C_GAME), 'src', 'game.wasm'), lineOf = (out, words) => out.split('\n').find(line => line.includes(words))?.trim();
   const wrong = async (what, change, expects) => {
     writeProgram(change);
+    const left = createHash('sha1').update(readFileSync(played)).digest('hex'), quickly = dp('prove', C_GAME, 'buttons', '--quick');
+    const untouched = createHash('sha1').update(readFileSync(played)).digest('hex') === left;
     run = dp('prove', C_GAME, 'buttons');
     found = report();
+    const at = found.firstDifference?.frame, held = lineOf(run.out, 'The work memory first differs'), why = found.stopped?.error;
+    check(untouched && quickly.status !== 0 && at !== undefined && new RegExp(`frames that differs is frame ${at}\\b`).test(quickly.out) && lineOf(quickly.out, 'The work memory first differs') === held
+      && (!why || quickly.out.includes(why)), `--quick stops at the same frame, ${at}, and says the same of it: ${lineOf(quickly.out, 'buttons:')}`);
     if (found.frames !== 600) console.log(run.out);
     check(run.status !== 0 && found.frames === 600 && expects(found), `${what}: ${JSON.stringify({ frame: found.firstDifference?.frame, pixels: found.firstDifference?.pixels, memory: found.memory?.firstDifference && { frame: found.memory.firstDifference.frame, bytes: found.memory.firstDifference.bytes, first: found.memory.firstDifference.first?.address } })}`);
   };
