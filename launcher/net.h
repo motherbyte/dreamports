@@ -118,6 +118,20 @@ int dp_loopback_poll(
 void dp_loopback_close(dp_loopback_server *srv);
 
 /**
+ * Serves `page`, `len` bytes of HTML copied here, to the browser that's about to be opened at `out_url`: an address of
+ * 127.0.0.1 with a word in it nobody can guess. A thread of its own answers for two minutes at most, as a browser
+ * takes seconds to start and a phone stops the rest of the app once the browser is in front. One page at a time:
+ * another takes its place. Returns 1 on success.
+ */
+int dp_net_serve_page(const char *page, size_t len, char *out_url, size_t out_url_size, char *err, size_t err_size);
+
+/**
+ * Stops serving the page, once a browser has it or `wait_ms` have passed. Returns 1 when a browser has it, or when
+ * there was none to serve. Call it before the program ends.
+ */
+int dp_net_serve_end(int wait_ms);
+
+/**
  * Platform HTTPS transport callback (used on Android via JNI HttpsURLConnection
  * so `net.c` keeps zero SDL3/JNI header dependencies and remains unit-testable).
  * Receives the full target URL (for example `"https://host:port/path"`), request

@@ -2490,6 +2490,8 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
   let useTurnstile = false;
   let serverHits = 0;
   let reportPosts = 0;
+  // the built page a launcher's report is sent from (src/pages/report.astro), as far as the Worker is concerned
+  const ASSETS = { fetch: async () => new Response('<!doctype html><body><h1>Report a problem</h1></body>', { headers: { 'Content-Type': 'text/html' } }) };
   let serverOrigin = '';
   const server = createServer(async (req, res) => {
     serverHits++;
@@ -2508,6 +2510,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
     });
     const env = {
       DB,
+      ASSETS,
       REPORTS_KEY: 'test-report-key-0123456789abcdef',
       ...(useTurnstile ? { TURNSTILE_SITEKEY: '1x00000000000000000000AA' } : { REPORTS_UNCHECKED: 'on this computer' }),
     };
@@ -2616,6 +2619,67 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       assert.notEqual(gatedRes.status, 0);
       assert.equal(reportPosts, postsBeforeTurnstile, 'must not POST when Turnstile sitekey is required');
       assert.match(gatedRes.stdout, /^report_sent=3 /m, 'reported NEEDS_BROWSER cleanly');
+
+      // 3b. A signed-in player's report goes with their sign-in in place of the check, to the server it was made for
+      const token = `dpa_${'r'.repeat(43)}`, now = Date.now();
+      sqlite.prepare('INSERT INTO players (id, name, name_key, public, created) VALUES (?, ?, ?, 0, ?)').run('p_reporter', 'reporter', 'reporter', now);
+      sqlite.prepare('INSERT INTO app_tokens (id, hash, player, label, created, used, expires) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+        .run('t_reporter', createHash('sha256').update(token).digest('base64url'), 'p_reporter', 'Test', now, now + 86_400_000);
+      const signedIn = (server) => writeFileSync(join(prof, 'auth.tsv'), `dp-auth-v1\nserver_url\t${server}\nplayer_name\treporter\ntoken\t${token}\n`);
+      const sendWith = async (reason, args = ['--headless'], opts = {}) => {
+        writeFileSync(saveFile, initialSaveBytes);
+        return runAsync(launcher, [modPath, '--allow-unsigned', ...args, '--profile', prof, '--server-url', serverOrigin,
+          '--buttons', btnScript, '--frames', '310', '--send-report', reason], { env: { ...envDummy, ...opts.env } });
+      };
+      const kept = () => sqlite.prepare('SELECT reason, sender FROM reports ORDER BY created').all();
+      signedIn(serverOrigin);
+      const signedRes = await sendWith('looked');
+      assert.equal(signedRes.status, 0, signedRes.stderr || signedRes.stdout);
+      assert.match(signedRes.stdout, /^report_sent=0 /m);
+      assert.equal(kept().length, 2, 'the signed-in report was kept');
+      assert.ok(!JSON.stringify(kept()).includes('p_reporter'), 'with nothing of who sent it');
+      signedIn('https://dreamports.net');
+      const postsElsewhere = reportPosts;
+      assert.match((await sendWith('looked')).stdout, /^report_sent=3 /m, 'a sign-in to another server stays at home');
+      assert.equal(reportPosts, postsElsewhere);
+      signedIn(serverOrigin);
+      sqlite.prepare('DELETE FROM app_tokens').run();
+      assert.match((await sendWith('looked')).stdout, /^report_sent=3 /m, 'one the site no longer takes leaves the report for the browser');
+      assert.equal(kept().length, 2);
+      rmSync(join(prof, 'auth.tsv'));
+
+      // 3c. Without one, the player's browser is opened on a page here that hands the report to the site's own, which
+      // sends it. The browser is a stand-in, found where Linux looks for the player's
+      if (process.platform === 'linux') {
+        const bin = join(work, 'bin'), opened = join(work, 'opened');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(bin, 'xdg-open'), '#!/bin/sh\nprintf %s "$1" > "$OPENED.new" && mv "$OPENED.new" "$OPENED"\n', { mode: 0o755 });
+        const running = sendWith('stopped', [], { env: { PATH: `${bin}:${process.env.PATH}`, OPENED: opened } });
+        for (let i = 0; i < 600 && !existsSync(opened); i++) await new Promise((r) => setTimeout(r, 50));
+        const pageUrl = readFileSync(opened, 'utf8');
+        assert.match(pageUrl, /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{22}$/);
+        const page = await fetch(pageUrl);
+        assert.equal(page.headers.get('referrer-policy'), 'strict-origin', 'no-referrer would hide the page from the site');
+        const html = await page.text(), taken = Date.now();
+        const browserRes = await running;
+        assert.ok(Date.now() - taken < 3000, 'a launcher that closes only waits for a browser that has not come yet');
+        assert.equal(browserRes.status, 0, browserRes.stderr || browserRes.stdout);
+        assert.match(browserRes.stdout, /^report_sent=6 /m);
+        const field = /<form method="post" action="([^"]+)"><input type="hidden" name="report" value="([^"]+)">/.exec(html);
+        assert.equal(field?.[1], `${serverOrigin}/report/`);
+        const report = JSON.parse(field[2].replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+        assert.equal(readReport(report).reason, 'stopped');
+        const handOver = (from, value = JSON.stringify(report)) => fetch(field[1], { method: 'POST', headers: { Origin: from }, body: new URLSearchParams({ report: value }) });
+        const sitePage = await handOver(new URL(pageUrl).origin);
+        assert.equal(sitePage.status, 200);
+        assert.equal(sitePage.headers.get('cache-control'), 'no-store');
+        const inPage = JSON.parse(/<script type="application\/json" id="dp-report">(.*?)<\/script><\/body>/.exec(await sitePage.text())[1]);
+        assert.deepEqual(inPage, { report: readReport(report) });
+        const evilPage = await handOver('https://evil.example');
+        assert.equal(evilPage.status, 403);
+        assert.ok(!(await evilPage.text()).includes('"held"'), 'another site has nobody send a report of its making');
+        assert.equal(kept().length, 2, 'and the page alone keeps nothing');
+      }
 
       // 4. Cross-origin POST /api/reports still blocked (403)
       const evilPost = await fetch(`${serverOrigin}/api/reports`, {

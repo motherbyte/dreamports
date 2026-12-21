@@ -1687,10 +1687,47 @@ static const char *effective_server_url(
   return DP_PROFILE_DEFAULT_SERVER;
 }
 
+/* How long a browser on its way to a report is waited for once the launcher closes, its window already gone. */
+#define REPORT_LAST_WAIT_MS 10000
+
+/**
+ * Sends a report the player asked to: with their sign-in, when they have one with this server, or else through their
+ * browser where the site checks that a person sends it. Returns 1 when it went or their browser has it to send, and
+ * `out_res` says how it went either way.
+ */
+static int send_report(
+  dp_host *host,
+  const launcher_opts *opts,
+  const dp_report_session *session,
+  dp_report_reason reason,
+  const dp_profile *profile,
+  const dp_profile_auth *auth,
+  int use_profile,
+  dp_report_send_result *out_res
+) {
+  const char *srv = effective_server_url(opts, profile, use_profile);
+  const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
+  const char *token = (use_profile && dp_sync_is_signed_in_for_server(auth, srv)) ? auth->token : NULL;
+  if (dp_report_send(session, reason, srv, token, dir, out_res)) return 1;
+  if (out_res->status != DP_REPORT_SEND_NEEDS_BROWSER || opts->headless) return 0;
+
+  char url[96];
+  char err[256];
+  if (!dp_report_hand_over(session, reason, srv, url, sizeof url, err, sizeof err)) return 0;
+  if (!dp_host_open_url(host, url)) {
+    (void)dp_net_serve_end(0);
+    return 0;
+  }
+  out_res->status = DP_REPORT_SEND_IN_BROWSER;
+  snprintf(out_res->message, sizeof out_res->message, "Your browser is opening to send it. Saved on this computer too.");
+  return 1;
+}
+
 static int run_report_screen(
   dp_host *host,
   const dp_report_session *session,
   dp_profile *profile,
+  const dp_profile_auth *auth,
   int use_profile,
   launcher_theme_state *theme,
   const launcher_opts *opts,
@@ -1787,12 +1824,17 @@ static int run_report_screen(
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
       }
     } else if (act == DP_REPORT_ACT_SEND) {
+      /* it can take a few seconds to go, so the screen says so first */
+      dp_frame going;
+      dp_report_ui_set_note(ui, "Sending your report", 0);
+      dp_report_ui_render(ui, session, &going);
+      (void)ui_present(host, &going);
       dp_report_send_result sres;
-      const char *srv = effective_server_url(opts, profile, use_profile);
-      const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
-      (void)dp_report_send(session, ui->reason, srv, dir, &sres);
-      dp_report_ui_set_note(ui, sres.message, sres.status != DP_REPORT_SEND_OK);
-      play_ui_sound(host, s_menu_sounds, opts, sres.status == DP_REPORT_SEND_OK ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
+      int went = send_report(host, opts, session, ui->reason, profile, auth, use_profile, &sres);
+      dp_report_ui_set_note(ui, sres.message, !went);
+      play_ui_sound(host, s_menu_sounds, opts, went ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
     } else if (act == DP_REPORT_ACT_BACK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
       if (animate_view) dp_report_ui_begin_close(ui, current_ui_motion());
@@ -3098,14 +3140,17 @@ static int run_pause_sheet(
     if (act == DP_PAUSE_ACT_REWIND_PICK) {
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_SEND_REPORT && stopped) {
-      /* one press: the reason is known, and what it sends is written under the button */
+      /* one press: the reason is known, and what it sends is written under the button. It can take a few seconds to
+         go, so the sheet says so first */
+      dp_frame going;
+      dp_pause_ui_set_note(ui, "Sending your report", 0);
+      dp_pause_ui_render(ui, &going);
+      (void)ui_present(host, &going);
       dp_report_send_result sres;
-      const char *srv = effective_server_url(opts, profile, use_profile);
-      const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
-      (void)dp_report_send(rec, DP_REPORT_REASON_STOPPED, srv, dir, &sres);
-      dp_pause_ui_set_note(ui, sres.message, sres.status != DP_REPORT_SEND_OK);
+      int went = send_report(host, opts, rec, DP_REPORT_REASON_STOPPED, profile, auth, use_profile, &sres);
+      dp_pause_ui_set_note(ui, sres.message, !went);
       dp_pause_ui_set_report_sent(ui, sres.status == DP_REPORT_SEND_OK);
-      play_ui_sound(host, s_menu_sounds, opts, sres.status == DP_REPORT_SEND_OK ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
+      play_ui_sound(host, s_menu_sounds, opts, went ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
       last_frame_ns = 0ULL;
       dt_ms = 16u;
     }
@@ -3204,7 +3249,7 @@ static int run_pause_sheet(
       } else if (act == DP_PAUSE_ACT_VIEWER) {
         sres = run_viewer_screen(host, info, copies, mod->assets_fn, theme, opts, io_script_pos, NULL, &sub_closed);
       } else if (act == DP_PAUSE_ACT_REPORT) {
-        sres = run_report_screen(host, rec, profile, use_profile, theme, opts, 1, io_script_pos, NULL, &sub_closed);
+        sres = run_report_screen(host, rec, profile, auth, use_profile, theme, opts, 1, io_script_pos, NULL, &sub_closed);
       } else {
         sres = run_settings_screen(
           host, opts, profile, auth, use_profile, controls, achievements, NULL, NULL,
@@ -3924,7 +3969,7 @@ static int run_game_module(
       int rep_closed = 0;
       FILE *rdump = opts->dump_report_path ? fopen(opts->dump_report_path, "wb") : NULL;
       int rres = run_report_screen(
-        host, rec, profile, use_profile, theme, opts, 1, &rep_pos, rdump, &rep_closed
+        host, rec, profile, auth, use_profile, theme, opts, 1, &rep_pos, rdump, &rep_closed
       );
       if (rdump) fclose(rdump);
       if (rep_closed) {
@@ -4199,9 +4244,7 @@ static int run_game_module(
   }
   if (exit_code == 0 && opts->send_report_set) {
     dp_report_send_result sres;
-    const char *srv = effective_server_url(opts, profile, use_profile);
-    const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : NULL;
-    if (!dp_report_send(rec, opts->send_report_reason, srv, dir, &sres)) {
+    if (!send_report(host, opts, rec, opts->send_report_reason, profile, auth, use_profile, &sres)) {
       record_game_error(out_err, out_err_size, sres.message[0] ? sres.message : "failed to send report");
       exit_code = 1;
     }
@@ -6583,7 +6626,7 @@ static int run_catalog_mode(
         int closed = 0;
         s_next_underlay = &frame;
         int rres = run_report_screen(
-          host, last_session, profile, use_profile, theme, opts, 0, &script_pos, report_dump, &closed
+          host, last_session, profile, auth, use_profile, theme, opts, 0, &script_pos, report_dump, &closed
         );
         if (closed || rres < 0) {
           if (rres < 0) exit_code = 1;
@@ -7545,6 +7588,8 @@ static int dp_launcher_main(int argc, char **argv) {
   }
 
 done:
+  /* a browser still on its way to the report it was opened for */
+  (void)dp_net_serve_end(REPORT_LAST_WAIT_MS);
   if (achievements_inited) dp_achievements_free(&achievements);
   memset(auth, 0, sizeof *auth);
   free(auth);

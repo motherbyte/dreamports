@@ -9,6 +9,7 @@
 #include "report.h"
 #include "report_ui.h"
 #include "controls.h"
+#include "net.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "theme.h"
@@ -27,6 +28,56 @@ static int fail(const char *msg) {
 }
 
 #define CHECK(cond, msg) do { if (!(cond)) return fail(msg); } while (0)
+
+/** Asks the page server for `path` as a browser does, into `res`. Returns 1 when it answered. */
+static int ask_page(const char *url, const char *path, dp_http_res *res) {
+  char origin[64];
+  const char *slash = strchr(url + strlen("http://"), '/');
+  if (!slash || (size_t)(slash - url) >= sizeof origin) return 0;
+  memcpy(origin, url, (size_t)(slash - url));
+  origin[slash - url] = '\0';
+  dp_http_req req;
+  memset(&req, 0, sizeof req);
+  req.method = "GET";
+  req.server_url = origin;
+  req.path_query = path ? path : slash;
+  req.timeout_ms = 3000;
+  char err[256];
+  memset(res, 0, sizeof *res);
+  return dp_http_request(&req, res, err, sizeof err);
+}
+
+static int test_hand_over(const dp_report_session *rec) {
+  char url[96], other[96], err[256];
+  dp_http_res res;
+  CHECK(dp_net_serve_end(0) == 1, "nothing is being served");
+  CHECK(dp_report_hand_over(rec, DP_REPORT_REASON_STOPPED, "https://dreamports.net/", url, sizeof url, err, sizeof err), "page served");
+  CHECK(strncmp(url, "http://127.0.0.1:", 17u) == 0 && strlen(strrchr(url, '/')) == 23u, "at this computer, by a word of 22 letters");
+  CHECK(ask_page(url, "/", &res) && res.status_code == 404 && !strstr(res.body, "report"), "nothing without the word");
+  dp_http_res_free(&res);
+  CHECK(ask_page(url, "/callback?code=1&state=2", &res) && res.status_code == 404, "nor at the sign-in's address");
+  dp_http_res_free(&res);
+  for (int i = 0; i < 2; i++) {
+    CHECK(ask_page(url, NULL, &res) && res.status_code == 200, "the page, as often as it's asked for");
+    CHECK(strstr(res.body, "<form method=\"post\" action=\"https://dreamports.net/report/\">") != NULL, "its form goes to the site");
+    CHECK(strstr(res.body, "&quot;reason&quot;:&quot;stopped&quot;") != NULL && !strstr(res.body, "\"reason\""), "with the report inside a field");
+    dp_http_res_free(&res);
+  }
+  /* another report takes the place of the one before */
+  CHECK(dp_report_hand_over(rec, DP_REPORT_REASON_LOOKED, "https://dreamports.net", other, sizeof other, err, sizeof err), "another page");
+  CHECK(strcmp(strrchr(url, '/'), strrchr(other, '/')) != 0, "at another address");
+  CHECK(!ask_page(url, NULL, &res) || res.status_code == 404, "the first is gone");
+  dp_http_res_free(&res);
+  CHECK(dp_net_serve_end(50) == 0, "no browser took it in the time given");
+  CHECK(!ask_page(other, NULL, &res), "and nobody answers any more");
+  CHECK(dp_report_hand_over(rec, DP_REPORT_REASON_LOOKED, "http://127.0.0.1:8787", other, sizeof other, err, sizeof err) &&
+          ask_page(other, NULL, &res) && res.status_code == 200, "a third");
+  dp_http_res_free(&res);
+  CHECK(dp_net_serve_end(5000) == 1, "taken, so there's nothing to wait for");
+  CHECK(!dp_report_hand_over(rec, DP_REPORT_REASON_LOOKED, "http://dreamports.net", other, sizeof other, err, sizeof err) && !other[0],
+        "never to a site that isn't secure");
+  return 0;
+}
 
 static int pack_save_cli(const char *path) {
   FILE *f = fopen(path, "rb");
@@ -321,6 +372,9 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(dp_report_ui_step_input(ui, 0u, 595, 28, 1) == DP_REPORT_ACT_SOUND, "click top-right sound button");
   CHECK(dp_report_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_REPORT_ACT_BACK, "back returns act_back");
   free(ui);
+
+  /* 7. The page that hands a report to the player's browser, which nobody else can find */
+  if (test_hand_over(rec) != 0) return 1;
 
   dp_report_session_free(rec);
   free(rec);
