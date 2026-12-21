@@ -18,9 +18,26 @@
   const keptStates = new Map(), wantedStates = new Set();
   // the frames whose sound differs, which the stills and the clip mark
   const soundDiffers = new Set();
-  const filter = __makeFilter(__console.sound);
+  // the sound's filter runs on a thread of its own, beside the game, as nothing in a batch of frames waits for it: it's
+  // sent each frame's samples as they come, and answers with the batch's, 16 numbers a frame. It's told of the batch's
+  // end by a null
+  const ear = new Worker(URL.createObjectURL(new Blob([`const filter = (${__makeFilter})(${__console.sound}), energies = [];
+    onmessage = ({ data }) => {
+      if (!data) { postMessage(energies.splice(0)); return; }
+      energies.push(new Float64Array(16));
+      filter(data, energies.at(-1));
+    };`], { type: 'text/javascript' })));
+  const measured = async sound => {
+    const energies = await new Promise((resolve, reject) => {
+      ear.onmessage = ({ data }) => resolve(data);
+      ear.onerror = error => reject(new Error(`The sound's filter stopped: ${error.message}`));
+      ear.postMessage(null);
+    });
+    for (const frame of sound) frame.energies ??= Array.from(energies.shift());
+    return sound;
+  };
   // how many samples a frame with no sound stands for
-  const SILENCE = Math.floor(__console.sound * __console.frame[0] / __console.frame[1]);
+  const SILENCE = Math.floor(__console.sound * __console.frame[0] / __console.frame[1]), NO_ENERGIES = Array(16).fill(0);
   let heard = false, pictureDiffered = false, ownWidth = 0, ownHeight = 0, savesSeen = false;
   // for a game that keeps its memory at the console's addresses, the stretches of work memory to hash after each frame
   // (lib/memory.mjs), and their bytes at the first frame whose hash isn't the original's
@@ -219,7 +236,7 @@
           image = await played({ held: held[i], next: held[i + 1] ?? after ?? undefined });
         } catch (error) {
           // the game stopped, as one does on a path it hasn't ported yet: this frame and the rest differ
-          return { hashes, sound, neverInPlay, sizes, saves, memory, stopped: String(error) };
+          return { hashes, sound: await measured(sound), neverInPlay, sizes, saves, memory, stopped: String(error) };
         }
         if (!image) throw new Error('The game handed over no picture.');
         if (__console.id === 'gba' && (image.width !== WIDTH || image.height !== HEIGHT)) {
@@ -252,9 +269,9 @@
         // what the game wrote to its save memory in this frame, the last if more than once (kit/gba/save.js)
         if (dreamportsProof.saved) saves.push({ frame, bytes: toBase64(dreamportsProof.saved) });
         // a game with no sound, or a kit from before the tools heard it, is silent
-        const samples = dreamportsProof.heard ?? null, energies = new Float64Array(16);
-        if (samples) { filter(samples, energies); heard = true; }
-        const frameSound = { energies: Array.from(energies), samples: samples ? samples.length / 2 : SILENCE };
+        const samples = dreamportsProof.heard ?? null;
+        if (samples) { ear.postMessage(samples); heard = true; }
+        const frameSound = { energies: samples ? null : NO_ENERGIES, samples: samples ? samples.length / 2 : SILENCE };
         // a game whose sound is proven by sound lists, as a PlayStation 2's is, gives what it gave its sound chip, and
         // its samples exactly, hashed as lib/sound.mjs's samplesHash hashes the original's
         if (__soundLists && typeof dreamportsProof.soundList === 'number') {
@@ -268,7 +285,7 @@
         if (first) kept.set(frame, fromRing(frame));
         if (frame >= stopsFrom && (hash !== expected[i] || (stretches && expectedMemory && memory.at(-1) !== expectedMemory[i]))) break;
       }
-      return { hashes, sound, neverInPlay, sizes, saves, memory };
+      return { hashes, sound: await measured(sound), neverInPlay, sizes, saves, memory };
     },
 
     /** The frames whose state to keep as they're played, besides the first whose picture differs. */
