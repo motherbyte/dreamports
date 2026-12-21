@@ -51,7 +51,9 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  *   number was added to what it loaded since (#2445),
  *   base the register it read through as it was then, { reg, value, writers, loaded? }, loaded where one load of a
  *   word from a name's own address, { symbol, add }, wrote it last on every path, as a pointer kept in memory is read
- *   (#2218).
+ *   (#2218). sets has, for each of r4 to r11 the paths to the call disagree about, where each instruction that can
+ *   have written it last left a number in it and runs exactly when its line's statement does, those numbers by their
+ *   lines: [{ line, file, value }].
  * - stores: [{ offset, line, file, bytes, fbreg, slot, value }], every store to the stack after the prologue, fbreg
  *   from the frame base and slot from the sp at entry (both null where the address in the frame isn't known).
  * - lines: [{ section, at, line, file }], the rows of .debug_line, by their place in the code.
@@ -1200,13 +1202,52 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
     if (address && 'symbol' in address) load.base.loaded = { symbol: address.symbol, add: address.add };
     return load;
   };
+  // Where the paths to a call disagree about a register and each instruction that can have written it last left a
+  // number in it, those numbers by their writers' lines, for the C to say which line ran last; or null. Each writer has
+  // to run exactly when its line's statement does, which the code shows only where it's certain: every instruction of
+  // the line is in one run, in one block with the writer, the block is entered one way only, so it's no tail two ways
+  // share, and nothing leads from it back to itself, so it's in no loop.
+  const flow = states.map((state, i) => (state ? transfer(ctx, i, state, null).next : []));
+  const into = states.map(() => []);
+  flow.forEach((next, i) => { for (const to of next) into[to]?.push(i); });
+  const leads = i => i === 0 || into[i].length !== 1 || into[i][0] !== i - 1 || flow[i - 1].length !== 1;
+  const leaderOf = i => { while (!leads(i)) i--; return i; };
+  const loops = k => {
+    const seen = new Set(), todo = [...flow[k]];
+    while (todo.length) {
+      const i = todo.pop();
+      if (i === k) return true;
+      if (seen.has(i)) continue;
+      seen.add(i);
+      todo.push(...flow[i]);
+    }
+    return false;
+  };
+  const sameLine = (a, b) => a.line === b.line && a.file === b.file;
+  const pathSets = (n, writers, callLine) => {
+    if (writers.length < 2 || writers.some(k => k < 0)) return null;
+    const sets = [];
+    for (const k of writers) {
+      const v = transfer(ctx, k, states[k], null).state.r[n], at = lineOf(k);
+      if (!('const' in v) || at.line === null || sameLine(at, callLine)) return null;
+      const leader = leaderOf(k);
+      if (into[leader].length > 1 || loops(k)) return null;
+      const on = fn.instrs.map((_, j) => j).filter(j => states[j] && sameLine(lineOf(j), at));
+      if (on.at(-1) - on[0] + 1 !== on.length || on.some(j => leaderOf(j) !== leader)) return null;
+      const set = { ...at, value: { const: v.const } };
+      const other = sets.find(o => sameLine(o, at));
+      if (other && !same(other.value, set.value)) return null;
+      if (!other) sets.push(set);
+    }
+    return sets.length > 1 ? sets : null;
+  };
   const record = event => {
     if (event.kind === 'push' && event.i <= last) {
       const push = { reg: 'caller' in event.value ? event.value.caller : nameOf(event.from), slot: event.slot };
       if (!('caller' in event.value)) push.value = exported(event.value, base, params);
       pushes.push(push);
     } else if (event.kind === 'call') {
-      const at = placeOf(event.i), regs = {}, args = {}, writers = {}, loads = {};
+      const at = placeOf(event.i), regs = {}, args = {}, writers = {}, loads = {}, sets = {};
       for (let n = 4; n <= 11; n++) {
         if (same(event.r[n], caller(nameOf(n)))) continue;
         regs[nameOf(n)] = exported(event.r[n], base, params);
@@ -1214,11 +1255,13 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
         const load = event.d[n].length === 1 && event.d[n][0] >= 0 && (!isKnown(event.r[n]) || 'read' in event.r[n]) && !('caller' in event.r[n]) ? loadOf(sourceOf(event.r[n].added?.from ?? event.d[n][0])) : null;
         if (load && event.r[n].added) load.plus = event.r[n].added.by;
         if (load) loads[nameOf(n)] = load;
+        const set = event.r[n].unknown === 'the paths to here disagree' ? pathSets(n, event.d[n], lineOf(event.i)) : null;
+        if (set) sets[nameOf(n)] = set;
       }
       for (let n = 0; n < 4; n++) args[nameOf(n)] = exported(event.r[n], base, params);
       const call = { offset: at.offset, returnOffset: at.offset + 4, line: at.line, file: at.file, callee: event.callee };
       if (event.through) Object.assign(call, { through: event.through, target: exported(event.target, base, params) });
-      calls.push(Object.assign(call, { regs, writers, loads, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
+      calls.push(Object.assign(call, { regs, writers, loads, sets, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
     } else if (event.kind === 'store' || event.kind === 'push') {
       const at = placeOf(event.i);
       stores.push({ offset: at.offset, line: at.line, file: at.file, bytes: event.bytes, fbreg: event.slot !== null && base !== null ? event.slot - base : null, slot: event.slot, value: exported(event.value, base, params, event.bytes), ...(event.i > last && event.i < entryEnd ? { entry: true } : {}) });

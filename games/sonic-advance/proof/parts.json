@@ -18,7 +18,7 @@
     { "name": "Ice Mountain Zone act 2", "recording": "sonic-ice-mountain-act-2", "frames": [2219, 16581], "reaches": "act-end", "needs": ["Ice Mountain Zone act 1"] },
     { "name": "Angel Island Zone act 1", "recording": "sonic-angel-island", "frames": [2243, 9555], "reaches": "act-end" },
     { "name": "Angel Island Zone act 2", "recording": "angel-island-act-2", "frames": [2277, 15130], "reaches": "act-end", "needs": ["Angel Island Zone act 1"] },
-    { "name": "Egg Rocket Zone", "recording": "egg-rocket", "frames": [2125, 38382], "reaches": "act-end" },
+    { "name": "Egg Rocket Zone", "recording": "egg-rocket", "frames": [2291, 38548], "reaches": "act-end" },
     { "name": "Cosmic Angel Zone", "recording": "sonic-cosmic-angel", "frames": [2111, 16892], "reaches": "act-end" },
     { "name": "X Zone", "recording": "x-zone-the-moon-opens", "frames": [2173, 9609], "reaches": "act-end" },
     { "name": "The Moon Zone", "recording": "sonic-the-moon", "frames": [9736, 11039] },

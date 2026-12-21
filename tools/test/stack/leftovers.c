@@ -43,6 +43,8 @@ extern const struct ShiftInfo gShiftInfo;
 extern int gShifted, gShiftLeft[6], gSpilled, gSpill, gSpillLeft[6];
 // what Lift keeps and left (#2408)
 extern int gLifted, gLiftLeft[6];
+// what Fork keeps and left, each way (#2661)
+extern int gForked, gForkLeft[6], gForkLeft2[6];
 
 void Inner(void);
 void Push(void);
@@ -420,7 +422,19 @@ void Lift(unsigned short count) {
   gLifted = count << 8;
 }
 
-/** More, 0x08001400: runs Shift, Spill and Lift and looks at what each left on the stack (#2316). */
+/** Fork, 0x08001580: keeps one of two numbers across a call, by the way it went, in a local too small for the
+ *  debugging records to name its register, so only the numbers say what the register holds (#2661). */
+void Fork(int way) {
+  unsigned short kept;
+  kept = 0x480;
+  if (way) {
+    kept = 0x1234;
+  }
+  Deep();
+  gForked = kept;
+}
+
+/** More, 0x08001400: runs Shift, Spill, Lift and Fork, each way, and looks at what each left on the stack (#2316). */
 void More(void) {
   Shift(3);
   Look(gShiftLeft);
@@ -428,6 +442,10 @@ void More(void) {
   Low(gSpillLeft);
   Lift(3);
   Look(gLiftLeft);
+  Fork(1);
+  Look(gForkLeft);
+  Fork(0);
+  Look(gForkLeft2);
 }
 
 /** Senses, 0x080010C0: Beside, then Sense the way that stores offset in its frame, then the way that keeps it in a

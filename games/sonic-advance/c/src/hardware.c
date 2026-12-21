@@ -104,8 +104,9 @@ u16 console_read16(u32 at) {
     if (!console_handling) console_in_vblank = 0;
     return (gba_io[IO_DISPSTAT >> 1] & ~7) | status;
   }
-  // with no clock going, as in the function check, the line the call started on, as console_vcount_at gives it
-  if (at == IO_VCOUNT) return console_blank_timed ? gba_clock_vcount() : !gba_clock_running() ? console_io[IO_VCOUNT >> 1] : (u16)console_line;
+  // with no clock going, as in the function check, the line the call started on, as console_vcount_at gives it; with
+  // one, the line the console's time is on, which in a line's H-blank is still that line, as its interrupt reads it
+  if (at == IO_VCOUNT) return gba_clock_running() ? gba_clock_vcount() : console_io[IO_VCOUNT >> 1];
   if (at == IO_KEYINPUT) return ~console_keys & 0x3FF;
   if (at < sizeof gba_io) return gba_io[at >> 1];
   return at < sizeof console_io ? console_io[at >> 1] : 0;
