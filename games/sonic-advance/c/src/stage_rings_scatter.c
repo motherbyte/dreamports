@@ -184,6 +184,121 @@ static struct OamData *OamMallocTimed(u8 order) {
 #define OAM_MALLOC(order) OamMalloc(order)
 #endif
 
+/** PlayerCollisionHelperA, 0x08040D28: the task of the rings a hit scatters, in flipped gravity: each flies and falls
+ *  upward, bounces on the ceiling and, when the task says so, on the floor, is caught again by the player or its
+ *  partner, and is drawn, the first as the ring sprite and the rest as copies of it, blinking as its time runs out. */
+void PlayerCollisionHelperA(void) {
+  // a ring's move in flipped gravity, in a block of its own as the original's compiler counted it
+#define RING_MOVE_FLIPPED(ring, ringX, ringY)                                                                         \
+  do {                                                                                                               \
+    (ring)->x += (ring)->velX;                                                                                       \
+    (ring)->y += (ring)->velY;                                                                                       \
+    (ringX) = (ring)->x >> 8;                                                                                        \
+    (ringY) = (ring)->y >> 8;                                                                                        \
+  } while (0)
+
+  struct RingsScatterTask *rs = TASK_DATA(gCurTask);
+  struct ScatterRing *ring = &rs->rings[0];
+  struct Sprite *s = &rs->s;
+  s32 gravity = rs->gravity;
+  s32 catchable = rs->catchable;
+  s32 drawn = 0;
+  s32 i;
+  struct StageCamera *camera = &gStageCamera;
+
+  UpdateSpriteAnimation(s);
+
+  for (i = 47; i >= 0; ring++, i--) {
+    s32 ringX, ringY, screenX, screenY;
+    struct StagePlayer *p;
+    struct Hitbox *hb;
+
+    if (ring->timer == 0) {
+      continue;
+    }
+
+    RING_MOVE_FLIPPED(ring, ringX, ringY);
+
+    screenX = ringX - camera->x;
+    screenY = ringY - camera->y;
+
+    p = &gStagePlayer;
+    hb = &p->bodySprite->s.hitboxes[0];
+    if (ring->timer <= catchable && ((s8)p->unk40 != 15 || (s16)p->unk1C == 0) && (s8)p->unk40 != 40
+        && !(p->moveState & 0x80)) {
+      struct HitboxSides *sides = (struct HitboxSides *)&hb->left;
+
+      if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
+        CreateCollectRingEffect(ringX, ringY);
+        COLLECT_ONE_RING();
+        ring->timer = 0;
+        continue;
+      }
+    }
+
+    if ((s8)gUnknown_03005088 == 2) {
+      p = &gStagePartner;
+      hb = &p->bodySprite->s.hitboxes[0];
+      if (ring->timer <= catchable && ((s8)p->unk40 != 15 || (s16)p->unk1C == 0) && (s8)p->unk40 != 40
+          && !(p->moveState & 0x80)) {
+        struct HitboxSides *sides = (struct HitboxSides *)&hb->left;
+
+        if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
+          CreateCollectRingEffect(ringX, ringY);
+          COLLECT_ONE_RING();
+          ring->timer = 0;
+          continue;
+        }
+      }
+    }
+
+    // the ceiling is this gravity's floor
+    if (ring->velY < 0) {
+      s32 res = sa2__sub_801F100(ringY - 16, ringX, ring->layer, -8, CODE(sa2__sub_801EC3C));
+      if (res <= 0) {
+        ring->y -= res << 8;
+        ring->velY = (ring->velY >> 2) - ring->velY;
+      }
+    }
+
+    if ((rs->flags & 1) && ring->velY > 0) {
+      s32 res = sa2__sub_801F100(ringY, ringX, ring->layer, 8, CODE(sa2__sub_801EC3C));
+      if (res <= 0) {
+        ring->y += res << 8;
+        ring->velY = (ring->velY >> 2) - ring->velY;
+      }
+    }
+
+    ring->velY -= gravity;
+
+    if (screenX + 8 > 0 && screenX + 8 < 256 && screenY > -8 && screenY < 168) {
+      if (ring->timer > 31 || !(gUnknown_03005120 & 2)) {
+        if (!drawn || s->oamBaseIndex == 0xFF) {
+          s->oamBaseIndex = 0xFF;
+          s->x = screenX;
+          s->y = screenY;
+          DisplaySprite(s);
+          drawn = 1;
+        } else {
+          struct OamData *first = &gOamMallocBuffer[s->oamBaseIndex];
+          struct OamData *copy = OamMalloc((s->oamFlags & 0x7C0) >> 6);
+
+          if (iwram_end != copy) {
+            DMA3_COPY16(first, copy, 6);
+            copy->attr0 &= 0xFF00;
+            copy->attr0 += (screenY - (u16)s->dimensions->offsetY) & 0xFF;
+            copy->attr1 &= 0xFE00;
+            copy->attr1 += (screenX - (u16)s->dimensions->offsetX) & 0x1FF;
+          }
+        }
+      }
+    }
+
+    ring->timer--;
+  }
+#undef RING_MOVE_FLIPPED
+}
+
 /** PlayerCollisionHelperB, 0x08041154: the task of the rings a hit scatters, in normal gravity: each flies and falls,
  *  bounces on the floor and, when the task says so, on the ceiling, is caught again by the player or its partner, and is
  *  drawn, the first as the ring sprite and the rest as copies of it, blinking as its time runs out. */
