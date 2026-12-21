@@ -6,6 +6,7 @@
 extern const u16 gUnknown_084A6F04[];
 extern const s16 gUnknown_08480104[4];
 extern const s16 gUnknown_0848010C[4];
+extern const s16 gUnknown_08480230[][2];
 
 void SpStageObjectUnk_802C01C(struct SpStageObject *obj);
 void Task_SpStageObjectUnk_802C09C(void);
@@ -504,6 +505,75 @@ void CreateSpStageMessage(u8 kind) {
   s->palId = 0;
   s->animCursor = 0;
   s->hitboxes[0].index = -1;
+}
+
+/** Task_SpStageLostRingInit, 0x0802C694: sends a lost ring out from the player on its own way, slowing, and sets up
+ *  its sprite. */
+void Task_SpStageLostRingInit(void) {
+  struct SpStageObject *obj = TASK_DATA(gCurTask);
+  struct Sprite *s;
+  struct SpSpriteTransform *tf;
+
+  obj->depth = 0;
+  obj->vx = gUnknown_08480230[obj->index][0];
+  obj->vy = gUnknown_08480230[obj->index][1];
+  obj->vz = 0x800;
+  obj->ax = -(obj->vx / 32);
+  obj->ay = -(obj->vy / 32);
+  obj->az = -(obj->vz / 64);
+
+  obj->anim = gUnknown_0848018C[0][0];
+  obj->variant = gUnknown_0848018C[0][1];
+  obj->flags = 0;
+  obj->matrix = SpStageAllocDepthMatrix((gUnknown_03005690.depth >> 8) - (obj->z >> 8));
+
+  s = &obj->s;
+  tf = &obj->tf;
+  s->graphics.dest = (void *)(OBJ_VRAM0 + (gUnknown_084801C4[obj->kind] << 5));
+  s->graphics.size = 0;
+  s->graphics.anim = obj->anim;
+  s->variant = obj->variant;
+  s->prevVariant = -1;
+  s->qAnimDelay = 0;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->x = (obj->x >> 8) + 120;
+  s->y = 80 - (obj->y >> 8);
+  s->oamFlags = 0x180;
+  s->qAnimDelay = 0;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->frameFlags = 0x2020 | obj->matrix;
+
+  tf->rotation = 0;
+  tf->scaleX = 0x100;
+  tf->scaleY = 0x100;
+  tf->x = s->x;
+  tf->y = s->y;
+
+  gCurTask->main = CODE(Task_SpStageLostRing);
+
+  SpStageShareGraphics(s);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+}
+
+/** Task_SpStageLostRing, 0x0802C86C: a lost ring flying off and slowing, drawn every other frame. */
+void Task_SpStageLostRing(void) {
+  struct SpStageObject *obj = TASK_DATA(gCurTask);
+  struct Sprite *s = &obj->s;
+  struct SpSpriteTransform *tf = &obj->tf;
+
+  obj->ax = -(obj->vx / 32);
+  obj->ay = -(obj->vy / 32);
+
+  SpStageObjectMove();
+
+  if (SpStageObjectProject()) {
+    SpStageShareGraphics(s);
+    UpdateSpriteAnimation(s);
+    SpStageTransformSprite(s, tf);
+    if (obj->blink++ & 1) DisplaySprite(s);
+  }
 }
 
 /** Task_SpStageEndMarker, 0x0802D30C: triggers the checkpoint or stage end once the player reaches the marker depth. */

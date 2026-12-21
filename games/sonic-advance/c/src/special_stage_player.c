@@ -23,7 +23,6 @@ extern const u16 gUnknown_0848005C[10][2];
 
 void MPlayStop(struct MP2KPlayerState *mplayInfo);
 void CreateSpStageTrickSoundTask(u16 songA, u16 songB);
-void SpStagePlayerHit(void);
 void SpStagePlayerDash(void);
 void SpStagePlayerTrick(void);
 void SpStagePlayerBumperTrick(void);
@@ -367,6 +366,107 @@ void Task_SpStagePlayerFly(void) {
   UpdateSpriteAnimation(s);
   SpStageTransformSprite(s, tf);
   DisplaySprite(s);
+}
+
+/** SpStagePlayerHit, 0x0802A958: drops up to ten rings, puts the player in the hurt pose at a standstill, and starts
+ *  the hurt task. */
+void SpStagePlayerHit(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  if (gUnknown_03005078 != 0) {
+    SpStageScatterRings();
+    if (!gUnknown_03005730) m4aSongNumStart(118);
+  }
+
+  p->anim = gUnknown_084A6F04[p->character] + 32;
+  p->variant = 0;
+  s->graphics.anim = p->anim;
+  s->variant = p->variant;
+  s->prevVariant = -1;
+
+  p->vx = 0;
+  p->vy = 0;
+  p->speed = 0x800;
+  p->ax = 0;
+  p->ay = 0;
+  p->accel = 0;
+  p->flags &= ~1;
+  p->blink = 60;
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+
+  gCurTask->main = CODE(Task_SpStagePlayerHurt);
+}
+
+/** Task_SpStagePlayerHurt, 0x0802AA18: the player blinking after a hit, steered again from its second half, until the
+ *  flight task takes over. */
+void Task_SpStagePlayerHurt(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  p->held = gInput;
+  p->pressed = gPressedKeys;
+
+  if (p->window != 0) p->window--;
+
+  if (--p->blink == 0) {
+    gCurTask->main = CODE(Task_SpStagePlayerFly);
+    p->state = 0;
+    p->cooldown = 0;
+  }
+
+  if (p->blink <= 30) SpStagePlayerSteer(p);
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+
+  if (!(p->blink & 2)) DisplaySprite(s);
+}
+
+/** SpStageScatterRings, 0x0802AAC0: takes up to ten rings from the count and makes a lost ring for each at the
+ *  player's place. */
+void SpStageScatterRings(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  u16 n;
+  u16 count;
+
+  if (gUnknown_03005078 > 9) {
+    n = 10;
+    gUnknown_03005078 -= 10;
+  } else {
+    n = gUnknown_03005078;
+    gUnknown_03005078 = 0;
+  }
+
+  count = n;
+  while (n != 0) {
+    struct Task *t = TaskCreate(CODE(Task_SpStageLostRingInit), sizeof(struct SpStageObject), 0x1500, 0, NULL);
+    struct SpStageObject *obj = TASK_DATA(t);
+
+    obj->index = n - 1;
+    obj->count = count;
+    obj->x = p->x;
+    obj->y = p->y;
+    obj->z = p->depth;
+    obj->vx = 0;
+    obj->vy = 0;
+    obj->vz = 0;
+    obj->ax = 0;
+    obj->ay = 0;
+    obj->az = 0;
+    obj->kind = 0;
+    obj->layoutId = 0xFFFF;
+    n--;
+  }
 }
 
 void Task_SpStagePlayerUnk_802B04C(void);
