@@ -156,6 +156,8 @@ The kit keeps its state in plain variables, one set for a whole program, so two 
 
 **Recommendation: a module per game on desktops and Android, and a program per game on the handhelds, both built from the same source.** The launcher starts either through the same handful of functions. Whether the module was built directly or from the game's WebAssembly (question 2) is the build's business.
 
+Since [#2676](https://github.com/motherbyte/dreamports/issues/2676) the launcher's modules are all built from the game's WebAssembly, on desktops and Android. A module runs inside the launcher's own process, so a game built directly closed the launcher when it read outside its memory or came to a part with no code yet, while one built from its WebAssembly stops alone, says why and can go back. All 188 recordings of the six games that were built directly gave the same pictures and sound both ways, in about the same time a frame.
+
 **What the module tells the launcher, besides how to run it:** the copies it reads and the extras it has. A game can need more than one copy: Sonic Advance's Boost Mode needs the player's Sonic Advance 2 as well. So a module lists each copy it takes, whether the game needs it or only an extra does, and the versions it supports; and each extra, with its name, the copy it needs if any, and a way to turn it on and off. The launcher asks for the copies and draws the switches, as the page does.
 
 An extra written only in a game's JavaScript version isn't in the app until it's written in C too. The app shows the extras the module lists and no others.

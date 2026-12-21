@@ -3349,17 +3349,13 @@ static int offer_after_stop(
   fprintf(stderr, "%s\n", (why && why[0]) ? why : "The game stopped unexpectedly.");
   /* the frame that stopped it is part of what a report plays again */
   if (stopped_input) (void)dp_report_session_record_frame(rec, stopped_input->buttons);
-  int unfinished = (why && strstr(why, "which has no code in it yet")) ? 1 : 0;
   int result = -1;
 
   for (;;) {
     stopped_sheet sheet;
     memset(&sheet, 0, sizeof sheet);
     sheet.rewind = (rewind && mod->state_fn) ? rewind : NULL;
-    int can_go_back = sheet.rewind && dp_rewind_can(rewind, dp_rewind_choice_seconds[0]);
-    sheet.text = !unfinished ? "Something went wrong in the game."
-      : can_go_back ? "This part of the game isn't finished yet. It will stop here again."
-      : "This part of the game isn't finished yet.";
+    sheet.text = dp_pause_stopped_line(why, sheet.rewind && dp_rewind_can(rewind, dp_rewind_choice_seconds[0]));
     int closed = 0;
     int res = run_pause_sheet(
       host, mod, copies, last_game_frame, has_game_frame, rec, opts, profile, auth, use_profile,

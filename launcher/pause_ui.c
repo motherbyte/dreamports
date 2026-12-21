@@ -810,6 +810,15 @@ void dp_pause_ui_set_note(dp_pause_ui *ui, const char *note, int is_error) {
   ui->note_ms = (note && note[0]) ? 4000u : 0u;
 }
 
+const char *dp_pause_stopped_line(const char *why, int can_go_back) {
+  /* a call to a function nobody has written yet, and a place where the game's C stops itself, which the runtime says
+     in words of its own (kit/c/host-module.c) */
+  int unfinished = why && (strstr(why, "which has no code in it yet") || strstr(why, "Unreachable instruction executed"));
+  if (!unfinished) return "Something went wrong in the game.";
+  return can_go_back ? "This part of the game isn't finished yet. It will stop here again."
+                     : "This part of the game isn't finished yet.";
+}
+
 void dp_pause_ui_set_stopped(dp_pause_ui *ui, const char *text, const char *promise, const int *seconds, int count) {
   if (!ui) return;
   snprintf(ui->stopped_promise, sizeof ui->stopped_promise, "%s", promise ? promise : "");

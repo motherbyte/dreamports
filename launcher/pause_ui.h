@@ -198,6 +198,13 @@ void dp_pause_ui_set_note(dp_pause_ui *ui, const char *note, int is_error);
  */
 void dp_pause_ui_set_stopped(dp_pause_ui *ui, const char *text, const char *promise, const int *seconds, int count);
 
+/**
+ * The stopped view's line for a game that stopped for the reason `why`, its own words for it: a part of the game with
+ * no code yet, where the game stops itself (docs/STANDARD.md, Stops), or anything else that went wrong. `can_go_back`
+ * is whether the view has Rewind.
+ */
+const char *dp_pause_stopped_line(const char *why, int can_go_back);
+
 /** How many seconds back the player picked in the stopped view, or 0 when the game can't go back. */
 int dp_pause_ui_rewind_seconds(const dp_pause_ui *ui);
 

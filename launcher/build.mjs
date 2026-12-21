@@ -7,6 +7,13 @@ import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 
 const GAMES_DIR = join(REPO, 'games');
 
+/**
+ * How the launcher's games are built, whatever their console: each from its own module turned into C. A game runs
+ * inside the launcher's own process, and one built so stops alone at a read outside its memory or a part with no code
+ * yet, where a game built straight from its C would take the launcher down with it (#2676).
+ */
+export const MODULE_WAY = 'module';
+
 function moduleExt() {
   if (process.platform === 'win32') return '.dll';
   if (process.platform === 'darwin') return '.dylib';
@@ -44,14 +51,14 @@ if (isCliEntry()) {
     const outIdx = args.indexOf('--out');
     const outDir = join(LOCAL, 'launcher', 'modules');
     const out = outIdx >= 0 && args[outIdx + 1] ? args[outIdx + 1] : join(outDir, `${game}${moduleExt()}`);
-    console.log(await buildGameModule(folder, out));
+    console.log(await buildGameModule(folder, out, { way: MODULE_WAY }));
   } else if (args[0] === '--all-modules') {
     const outDir = args[1] || join(LOCAL, 'launcher', 'modules');
     const entries = readdirSync(GAMES_DIR, { withFileTypes: true }).filter(e => e.isDirectory() && gameFolderFor(e.name));
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       const folder = gameFolderFor(e.name);
       const out = join(outDir, `${e.name}${moduleExt()}`);
-      console.log(await buildGameModule(folder, out));
+      console.log(await buildGameModule(folder, out, { way: MODULE_WAY }));
     }
   } else {
     const defaultOut = join(LOCAL, 'launcher', process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher');

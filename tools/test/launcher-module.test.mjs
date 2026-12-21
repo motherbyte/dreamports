@@ -5951,6 +5951,54 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     const report = JSON.parse(readFileSync(join(prof, 'reports', reports[0]), 'utf8'));
     assert.match(JSON.stringify(report), /stopped/);
 
+    // whatever a game does wrong, it stops alone: the launcher stays open, twice over, as the game goes wrong again
+    // after Rewind, and Quit ends it. A game built straight from C would take the launcher down with it (#2676)
+    const wrongSrc = join(work, 'wrong.c');
+    writeFileSync(wrongSrc, [
+      '#include "console.h"',
+      'static uint32_t frames, how;',
+      'static volatile uint32_t none, sum;',
+      // each call needs its own place on the stack, so no compiler turns them into a loop
+      'static __attribute__((noinline)) uint32_t deeper(uint32_t n) { volatile uint32_t mine[256]; mine[n % 256u] = n; sum += deeper(n + 1u); return mine[(n + sum) % 256u]; }',
+      'void game_start(void) { frames = 0; how = (uint32_t)kit_start_number("how", 0); }',
+      'void game_step(uint32_t buttons) {',
+      '  (void)buttons;',
+      '  if (++frames < 600u) return;',
+      '  if (how == 1u) sum = *(volatile uint32_t *)(uintptr_t)(0xFFFFFFF0u - none);',
+      '  if (how == 2u) sum = deeper(none);',
+      '  if (how == 3u) ((void (*)(void))(uintptr_t)(0x00ABCDEFu + none))();',
+      '  if (how == 4u) sum = 600u / none;',
+      '  if (how == 5u) __builtin_trap();',
+      '}',
+      'void game_draw(void) { uint32_t *px = kit_screen(SCREEN_W, SCREEN_H); for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF000000u | frames; }',
+      'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) left[i] = right[i] = 0.0f; }',
+    ].join('\n'));
+    const wrongWasm = await buildWasm([wrongSrc, ...kit.sources], join(work, 'wrong.wasm'), { ...kit, folders: kit.folders });
+    const wrongPath = join(work, `wrong${ext}`);
+    await buildModule(kit.launcherHost.module, wrongPath, { folders: kit.folders, module: wrongWasm, meta: { ...meta, gameId: 'wrong-test', title: 'Wrong Test' } });
+    const wrongs = [
+      ['a read outside its memory', /Out-of-bounds access/], ['calls with no end', /Call stack exhausted|Out-of-bounds access/],
+      ['a call to a function that is not there', /Invalid call_indirect/], ['a division by zero', /divide by zero/], ['a stop of its own', /Unreachable instruction/],
+    ];
+    await Promise.all(wrongs.map(async ([what, reason], i) => {
+      const dumped = join(work, `wrong-${i}.bin`);
+      const run = await new Promise(done => {
+        const child = spawn(launcher, [
+          wrongPath, copyPath, '--allow-unsigned', '--headless', '--profile', join(work, `wrong-prof-${i}`), '--server-url', 'http://127.0.0.1:1',
+          '--start-point', `how=${i + 1}`, '--dump', dumped, '--dump-stopped', `${dumped}.stopped`, '--ui-keys', 'ADDA',
+        ], { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
+        let out = '', err = '';
+        child.stdout.on('data', data => { out += data; });
+        child.stderr.on('data', data => { err += data; });
+        child.on('close', (status, signal) => done({ status, signal, out, err }));
+      });
+      assert.deepEqual([run.status, run.signal], [0, null], `${what} should leave the launcher open: ${run.err}`);
+      const said = run.err.split('\n').filter(line => line.startsWith('The game stopped'));
+      assert.equal(said.length, 2, `${what} stops the game, and again after Rewind: ${run.err}`);
+      assert.ok(said.every(line => reason.test(line)), `${what}: ${run.err}`);
+      assert.deepEqual(counts(readFileSync(dumped)), expected, `${what}: every frame before it is shown, and again from the one gone back to`);
+    }));
+
     // a game that can't give its state back, built straight from C, still says it stopped, with no Rewind: A sends
     // the report, which is too short to send, and D, A quits
     const errSrc = join(work, 'err.c');

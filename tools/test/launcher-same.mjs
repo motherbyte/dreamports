@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { MODULE_WAY } from '../../launcher/build.mjs';
 import { LAUNCHER_DIR, buildGameModule, buildLauncher, buildModule, buildWasm, cKit, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { madeUpGame } from './made-up-game.mjs';
@@ -112,13 +113,13 @@ async function runSuite() {
     const inspector = compileInspector(work);
 
     const realModule = join(work, `ghosts-n-goblins${ext}`);
-    await buildGameModule(REAL_MODULE_FOLDER, realModule);
+    await buildGameModule(REAL_MODULE_FOLDER, realModule, { way: MODULE_WAY });
     const inspectOut = execFileSync(inspector, ['--allow-unsigned', '--inspect', realModule], { cwd: REPO, encoding: 'utf8' });
     const realFields = parseInspectOutput(inspectOut);
     assert.equal(realFields.abi, '2');
     assert.equal(realFields.game_id, 'ghosts-n-goblins');
     assert.equal(realFields.console_id, 'nes');
-    assert.equal(realFields.build_way, 'direct');
+    assert.equal(realFields.build_way, 'module', 'a game is built so that it stops alone, never the launcher with it');
 
     const { rom } = madeUpGame({ title: 'LAUNCHER SAM', code: 'LSAM', size: 0x400 });
     const palette = [0x0421, 0x7C00, 0x03E0, 0x001F, 0x7FFF, 0x7FE0, 0x7C1F, 0x03FF];
