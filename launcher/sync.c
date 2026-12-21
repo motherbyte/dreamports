@@ -26,7 +26,6 @@
 #include <process.h>
 #else
 #include <pthread.h>
-#include <time.h>
 #endif
 
 #define MAX_JSON_DEPTH 16
@@ -1167,7 +1166,8 @@ int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_ach
 }
 
 int dp_sync_wait_sent(int wait_ms) {
-  for (int waited = 0;; waited += 10) {
+  const uint64_t until = dp_net_clock_ms() + (uint64_t)(wait_ms > 0 ? wait_ms : 0);
+  for (;;) {
     behind_lock();
     int sending = s_behind.sending;
     behind_unlock();
@@ -1175,13 +1175,8 @@ int dp_sync_wait_sent(int wait_ms) {
       behind_join();
       return 1;
     }
-    if (waited >= wait_ms) return 0;
-#ifdef _WIN32
-    Sleep(10u);
-#else
-    struct timespec ts = { 0, 10L * 1000000L };
-    (void)nanosleep(&ts, NULL);
-#endif
+    if (dp_net_clock_ms() >= until) return 0;
+    dp_net_rest_ms(10);
   }
 }
 

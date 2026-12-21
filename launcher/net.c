@@ -1653,7 +1653,7 @@ typedef struct page_server {
 
 static page_server *s_page;
 
-static uint64_t clock_ms(void) {
+uint64_t dp_net_clock_ms(void) {
 #ifdef _WIN32
   return (uint64_t)GetTickCount64();
 #else
@@ -1663,7 +1663,7 @@ static uint64_t clock_ms(void) {
 #endif
 }
 
-static void rest_ms(int ms) {
+void dp_net_rest_ms(int ms) {
 #ifdef _WIN32
   Sleep((DWORD)ms);
 #else
@@ -1697,8 +1697,8 @@ static void answer_browser(page_server *srv, dp_sock_t client) {
   char line[128];
   size_t llen = 0u, total = 0u;
   int ended = 0, line_over = 0;
-  const uint64_t until = clock_ms() + 3000u;
-  while (ended < 2 && total < 65536u && clock_ms() < until) {
+  const uint64_t until = dp_net_clock_ms() + 3000u;
+  while (ended < 2 && total < 65536u && dp_net_clock_ms() < until) {
     char part[1024];
     int n = sock_read_cb(&client, part, sizeof part);
     if (n == -2) continue;
@@ -1732,8 +1732,8 @@ static void answer_browser(page_server *srv, dp_sock_t client) {
 }
 
 static void serve_until_over(page_server *srv) {
-  const uint64_t until = clock_ms() + PAGE_SERVED_MS;
-  while (!atomic_load(&srv->stop) && clock_ms() < until) {
+  const uint64_t until = dp_net_clock_ms() + PAGE_SERVED_MS;
+  while (!atomic_load(&srv->stop) && dp_net_clock_ms() < until) {
     int asked = sock_asked(srv->sock, 100);
     if (asked < 0) break;
     if (!asked) continue;
@@ -1839,8 +1839,8 @@ int dp_net_serve_end(int wait_ms) {
   page_server *srv = s_page;
   if (!srv) return 1;
   s_page = NULL;
-  const uint64_t until = clock_ms() + (uint64_t)(wait_ms > 0 ? wait_ms : 0);
-  while (!atomic_load(&srv->taken) && !atomic_load(&srv->over) && clock_ms() < until) rest_ms(20);
+  const uint64_t until = dp_net_clock_ms() + (uint64_t)(wait_ms > 0 ? wait_ms : 0);
+  while (!atomic_load(&srv->taken) && !atomic_load(&srv->over) && dp_net_clock_ms() < until) dp_net_rest_ms(20);
   atomic_store(&srv->stop, 1);
 #ifdef _WIN32
   (void)WaitForSingleObject(srv->thread, INFINITE);

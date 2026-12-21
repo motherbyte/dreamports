@@ -131,6 +131,12 @@ int dp_net_serve_page(const char *page, size_t len, char *out_url, size_t out_ur
  */
 int dp_net_serve_end(int wait_ms);
 
+/** Milliseconds on a clock that only goes forward, for measuring a wait: a nap can last much longer than was asked. */
+uint64_t dp_net_clock_ms(void);
+
+/** Rests for `ms` milliseconds, or for as long as the system makes of them. */
+void dp_net_rest_ms(int ms);
+
 /**
  * Platform HTTPS transport callback (used on Android via JNI HttpsURLConnection
  * so `net.c` keeps zero SDL3/JNI header dependencies and remains unit-testable).
