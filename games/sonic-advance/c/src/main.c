@@ -241,6 +241,7 @@ void StageInit_Zone4Act1(void);
 void StageInit_Zone4Act2(void);
 void StageInit_Zone5Act1(void);
 void StageInit_Zone5Act2(void);
+void StageInit_Zone6Act1(void);
 void StageInit_Zone7Act1(void);
 void TaskDestructor_SmallAirBubble(struct Task *t);
 void WaterVBlankCallback(void);

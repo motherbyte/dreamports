@@ -5,6 +5,7 @@
 #include "stage.h"
 #include "stage_init.h"
 #include "egg_rocket_bg.h"
+#include "time.h"
 
 s32 Div(s32 num, s32 denom);
 
@@ -233,11 +234,21 @@ void StageBgUpdate_Zone6Act1(s32 x, s32 y) {
 /** HBlankCallback_803FA1C, 0x0803F9E8: on the screen's line 100 makes background 0 its map's lower half, from its
  *  top, and on the 32 lines from 102 makes the sky less bright by a step each two lines. */
 void HBlankCallback_803FA1C(u8 vcount) {
+  // (timed a store at a time, as where in its line each lands is what the picture shows)
+  TIME(0x0803F9E8, 0x0803F9F0, vcount == GLOW_LINE ? 0x0803F9F3 : 0x0803FA21);
   if (vcount == GLOW_LINE) {
     REG_WRITE16(REG_BG0CNT, REG_READ16(REG_BG0CNT) & ~BGCNT_SIZE_MASK);
+    TIME(0x0803F9F2, 0x0803F9FA, 0x0803F9FD, 0x04000008, 0x04000008);
     REG_WRITE16(REG_BG0CNT, REG_READ16(REG_BG0CNT) | BGCNT_SIZE_256x512);
+    TIME(0x0803F9FC, 0x0803FA06, 0x0803FA09, 0x04000008, 0x04000008);
     REG_WRITE32(REG_BG0HOFS, DISPLAY_HEIGHT << 16);
+    TIME(0x0803FA08, 0x0803FA10, 0x0803FA39, 0x04000010);
   } else if (vcount > GLOW_LINE + 1 && vcount < GLOW_LINE + 34) {
+    TIME(0x0803FA20, 0x0803FA2A, 0x0803FA2D);
     REG_WRITE16(REG_BLDY, 16 - ((vcount - (GLOW_LINE + 1)) >> 1));
+    TIME(0x0803FA2C, 0x0803FA36, 0x0803FA39, 0x04000054);
+  } else {
+    TIME(0x0803FA20, 0x0803FA2A, 0x0803FA39);
   }
+  TIME(0x0803FA38, 0x0803FA38, BACK);
 }

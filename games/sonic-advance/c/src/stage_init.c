@@ -144,6 +144,62 @@ void StageInit_Zone5Act2(void) {
   TIME(0x0803DE8A, 0x0803DE8C, BACK);
 }
 
+/** StageInit_Zone6Act1, 0x0803D9C4: Egg Rocket Zone's own start: its four background animations, its song, and, from
+ *  each of its three checkpoints up, the camera's edge for that stage of the rocket, with the background over the
+ *  sprites no more, and in a game of one player the clock counting down from five minutes. */
+void StageInit_Zone6Act1(void) {
+  TIME(0x0803D9C4, 0x0803D9D2, 0x0800CF05);
+  sub_800CF04(0x2000, 0x347, 0, NULL);
+  TIME(0x0803D9D6, 0x0803D9E0, 0x0800CF05);
+  sub_800CF04(0x2000, 0x348, 0, NULL);
+  TIME(0x0803D9E4, 0x0803D9EC, 0x0800CF05);
+  sub_800CF04(0x2000, 0x349, 0, NULL);
+  TIME(0x0803D9F0, 0x0803D9F8, 0x0800CF05);
+  sub_800CF04(0x2000, 0x34A, 0, NULL);
+  TIME(0x0803D9FC, 0x0803D9FE, 0x080977E5);
+  m4aSongNumStart(22);
+
+  TIME(0x0803DA02, 0x0803DA08, gUnknown_03005148 != 0 ? 0x0803DA0B : 0x0803DA3F, IW);
+  if (gUnknown_03005148 != 0) {
+    gStageCamera.minX = 0x422;
+    gStageCamera.unk26 = (u16)gStageCamera.unk26 | 0x8000;
+    gBgCntRegs[3] &= 0x3FFF;
+    TIME(0x0803DA0A, 0x0803DA2C, gGameMode == 0 ? 0x0803DA2F : 0x0803DA3F, IW, IW, IW, IW, IW, IW);
+    if (gGameMode == 0) {
+      gStageFlags |= 4;
+      gUnknown_03005034 = 18000;
+      TIME(0x0803DA2E, 0x0803DA3C, 0x0803DA3F, IW, IW, IW);
+    }
+  }
+
+  TIME(0x0803DA3E, 0x0803DA46, gUnknown_03005148 > 1 ? 0x0803DA49 : 0x0803DA7F, IW);
+  if (gUnknown_03005148 > 1) {
+    gStageCamera.maxY = 0x15C0;
+    gStageCamera.unk26 = (u16)gStageCamera.unk26 | 0x8000;
+    gBgCntRegs[3] &= 0x3FFF;
+    TIME(0x0803DA48, 0x0803DA6C, gGameMode == 0 ? 0x0803DA6F : 0x0803DA7F, IW, IW, IW, IW, IW, IW);
+    if (gGameMode == 0) {
+      gStageFlags |= 4;
+      gUnknown_03005034 = 18000;
+      TIME(0x0803DA6E, 0x0803DA7C, 0x0803DA7F, IW, IW, IW);
+    }
+  }
+
+  TIME(0x0803DA7E, 0x0803DA82, gUnknown_03005148 > 2 ? 0x0803DA85 : 0x0803DABF, IW);
+  if (gUnknown_03005148 > 2) {
+    gBgCntRegs[3] &= 0x3FFF;
+    gStageCamera.unk26 |= 0x4000; gStageCamera.unk26 &= 0x7FFF;
+    gStageCamera.maxY = 0xCC0;
+    TIME(0x0803DA84, 0x0803DAAC, gGameMode == 0 ? 0x0803DAAF : 0x0803DABF, IW, IW, IW, IW, IW, IW);
+    if (gGameMode == 0) {
+      gStageFlags |= 4;
+      gUnknown_03005034 = 18000;
+      TIME(0x0803DAAE, 0x0803DABC, 0x0803DABF, IW, IW, IW);
+    }
+  }
+  TIME(0x0803DABE, 0x0803DAC2, BACK);
+}
+
 /** StageInit_Zone7Act1, 0x0803DF24: X Zone's own start: its song. */
 void StageInit_Zone7Act1(void) {
   TIME(0x0803DF24, 0x0803DF2A, 0x080977E5);
