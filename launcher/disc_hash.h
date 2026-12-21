@@ -31,6 +31,9 @@ void dp_sha1_update(dp_sha1_ctx *ctx, const uint8_t *data, size_t len);
 /** Finalizes `ctx` into `out_hex` as 40 lowercase hex digits plus NUL. */
 void dp_sha1_final_hex(dp_sha1_ctx *ctx, char out_hex[41]);
 
+/** Bytes a copy's mark takes: 40 lowercase hex digits plus NUL. */
+#define DP_IMAGE_MARK_SIZE 41
+
 /** Output metadata produced by dp_hash_file_image(). */
 typedef struct dp_hash_result {
   char sha1[41];
@@ -38,6 +41,7 @@ typedef struct dp_hash_result {
   int is_disc;
   char format[16];
   char detail[128];
+  char mark[DP_IMAGE_MARK_SIZE]; /* The file as it was read, as dp_image_mark() gives it, or empty when none can be trusted. */
 } dp_hash_result;
 
 /** Bounded metadata returned by dp_copy_read_window(). */
@@ -66,6 +70,16 @@ int dp_hash_file_image(
   char *error_buf,
   size_t error_size
 );
+
+/**
+ * Marks the file at `path` as it stands on the disk: from its size and when it was last written, and for a .cue those
+ * of every track it names too. While the mark stays the same nothing of it was written, so a copy that was hashed once
+ * is known without reading it again, as the site knows one by its name, size and date (kit/copy/page.js).
+ *
+ * Returns 1 with the mark in `out`, or 0 with `out` empty when there is none to trust: a file that can't be read, or
+ * one written in the last few seconds, which could be written again within the same second.
+ */
+int dp_image_mark(const char *path, int is_disc, char out[DP_IMAGE_MARK_SIZE]);
 
 /**
  * Inspects `cue_path` to see if it is a .cue sheet and extracts the resolved

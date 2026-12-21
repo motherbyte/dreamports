@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 static void set_err(char *buf, size_t size, const char *msg) {
   if (!buf || !size) return;
@@ -2436,14 +2437,58 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
   return 1;
 }
 
+/* --- A file's mark, so it is read once ------------------------------------------------------ */
+
+/* How long a file has to have been left alone for its mark to count. FAT keeps the time of a writing in steps of two seconds. */
+#define DP_MARK_SETTLED_S 3
+
+static int mark_one_file(dp_sha1_ctx *sha, const char *path, int64_t now) {
+  uint64_t size = 0;
+  int64_t written = 0;
+#ifdef _WIN32
+  struct _stat64 st;
+  if (_stat64(path, &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG) return 0;
+#else
+  struct stat st;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+#endif
+  size = st.st_size >= 0 ? (uint64_t)st.st_size : 0u;
+  written = (int64_t)st.st_mtime;
+  if (now - written < DP_MARK_SETTLED_S && written - now < DP_MARK_SETTLED_S) return 0;
+  uint8_t bytes[16];
+  for (int i = 0; i < 8; i++) {
+    bytes[i] = (uint8_t)(size >> (8 * i));
+    bytes[8 + i] = (uint8_t)((uint64_t)written >> (8 * i));
+  }
+  dp_sha1_update(sha, bytes, sizeof bytes);
+  return 1;
+}
+
+int dp_image_mark(const char *path, int is_disc, char out[DP_IMAGE_MARK_SIZE]) {
+  if (!out) return 0;
+  out[0] = '\0';
+  if (!path || !path[0]) return 0;
+  int64_t now = (int64_t)time(NULL);
+  dp_sha1_ctx sha;
+  dp_sha1_init(&sha);
+  if (!mark_one_file(&sha, path, now)) return 0;
+  if (is_disc) {
+    char (*tracks)[4096] = calloc(99, sizeof *tracks);
+    if (!tracks) return 0;
+    int count = 0, ok = 1;
+    if (dp_cue_list_tracks(path, tracks, 99, &count, NULL, 0u)) {
+      for (int i = 0; ok && i < count; i++) ok = mark_one_file(&sha, tracks[i], now);
+    }
+    free(tracks);
+    if (!ok) return 0;
+  }
+  dp_sha1_final_hex(&sha, out);
+  return 1;
+}
+
 /* --- Public image hashing entrypoint -------------------------------------------------------- */
 
-int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_hash_result *out, char *error_buf, size_t error_size) {
-  if (!out) {
-    set_err(error_buf, error_size, "Internal error: NULL hash output.");
-    return 0;
-  }
-  memset(out, 0, sizeof *out);
+static int hash_image(const char *path, int is_disc, uint64_t max_bytes, dp_hash_result *out, char *error_buf, size_t error_size) {
 
   uint64_t fsize = 0;
   if (!file_stat_regular(path, &fsize, error_buf, error_size)) return 0;
@@ -2508,6 +2553,22 @@ int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_has
   out->is_disc = is_disc ? 1 : 0;
   snprintf(out->format, sizeof out->format, "%s", is_disc ? "disc" : "rom");
   out->detail[0] = '\0';
+  return 1;
+}
+
+int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_hash_result *out, char *error_buf, size_t error_size) {
+  if (!out) {
+    set_err(error_buf, error_size, "Internal error: NULL hash output.");
+    return 0;
+  }
+  memset(out, 0, sizeof *out);
+  char before[DP_IMAGE_MARK_SIZE], after[DP_IMAGE_MARK_SIZE];
+  int marked = dp_image_mark(path, is_disc, before);
+  if (!hash_image(path, is_disc, max_bytes, out, error_buf, error_size)) return 0;
+  /* a file written while it was being read has no mark, so it is read again next time */
+  if (marked && dp_image_mark(path, is_disc, after) && strcmp(before, after) == 0) {
+    memcpy(out->mark, before, sizeof before);
+  }
   return 1;
 }
 
