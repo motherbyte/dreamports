@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { loadClang } from '../lib/clang.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 import { namesOf } from '../portmap.mjs';
 import { snesTwinsIn } from '../snes/contracts.mjs';
@@ -296,27 +297,19 @@ export function filesIn(folder) {
   return files;
 }
 
-let clang;
 // The file as the compiler reads it, with every #include and #define done. The console's compiler has no preprocessor
 // of its own, and the one a computer has isn't the same everywhere, so this is the one `npm ci` brings, clang's, told
 // to define nothing of its own. With `lines`, it keeps the markers saying which file and line each line comes from, so
 // the compiler's debugging lines are the source's own (stack.mjs).
 export async function preprocess(file, root, includes, { lines = false, files = null } = {}) {
-  if (!clang) {
-    try {
-      clang = await import('@yowasp/clang');
-    } catch {
-      throw new Error('The C preprocessor isn\'t here: run npm ci in the repository\'s folder first.');
-    }
-    await clang.runLLVM(null, {}, { fetchProgress: () => {} });
-  }
+  const { runClang } = await loadClang();
   const inRoot = path => relative(root, path).split(sep).join('/') || '.';
   let said = '';
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
   const args = ['clang', '-E', ...(lines ? [] : ['-P']), '-undef', '-nostdinc', '-w', `-D${DEFINE}`, ...includes.flatMap(folder => ['-I', inRoot(folder)]), '-o', 'out.i', inRoot(file)];
   let made;
   try {
-    made = await clang.runClang(args, files ?? filesIn(root), { stdout: stderr, stderr });
+    made = await runClang(args, files ?? filesIn(root), { stdout: stderr, stderr });
   } catch (error) {
     throw new Error(said.trim() || String(error.message ?? error).trim());
   }

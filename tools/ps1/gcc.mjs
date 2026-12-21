@@ -31,6 +31,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { loadClang } from '../lib/clang.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 import { binaryen, filesIn } from '../lib/binaryen.mjs';
 import { fetchChecked } from '../lib/download.mjs';
@@ -121,17 +122,8 @@ const FLAGS = ['--target=wasm32-wasip1', '-std=gnu89', '-O1', '-w', '-fno-strict
 // each file's own: toplev.c defines main and the varying error functions, and calls.c calls gen_call_value with five
 const OWN_FLAGS = { 'toplev.c': ['-Dmain=gcc_main', '-DDP_DEFINES_VARIADIC'], 'calls.c': ['-Dgen_call_value=dp_gen_call_value5'] };
 
-let clang = null;
-async function compiler() {
-  if (!clang) {
-    clang = await import('@yowasp/clang');
-    await clang.runLLVM(null, {}, { fetchProgress: () => {} });
-  }
-  return clang;
-}
-
 async function runClang(args, files, out) {
-  const { runClang: run } = await compiler();
+  const { runClang: run } = await loadClang();
   let said = '';
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString(); };
   try {
