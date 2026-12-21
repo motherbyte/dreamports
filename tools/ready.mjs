@@ -175,7 +175,7 @@ export async function run(args) {
     return 1;
   }
   // When every changed and untracked file relative to main sits inside this single game folder,
-  // skip the native desktop launcher test suite and let untouched sibling games reuse warm builds.
+  // skip the native desktop launcher test suites and let untouched sibling games reuse warm builds.
   const baseGame = game.split('/')[0];
   const onlyThisGame = isOnlyThisGame(REPO, game, main);
   // Run `check` (skipping notes which just passed) before `build` so unit tests' timing assertions
@@ -185,7 +185,7 @@ export async function run(args) {
     [
       join(REPO, 'tools', 'check.mjs'),
       '--skip=notes',
-      ...(onlyThisGame ? ['--exclude-test=tools/test/launcher-module.test.mjs'] : []),
+      ...(onlyThisGame ? ['--exclude-test=tools/test/launcher-module.test.mjs,tools/test/launcher-parity.test.mjs'] : []),
     ],
   ];
   step('check', checkCmd);
