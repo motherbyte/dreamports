@@ -42,6 +42,9 @@ typedef SOCKET test_sock_t;
 typedef int test_sock_t;
 #define TEST_INVALID_SOCK (-1)
 #endif
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 
 #define CHECK(cond, msg)                                                       \
   do {                                                                         \
@@ -499,6 +502,19 @@ static int test_sending_behind(const char *tmp_dir) {
   CHECK(!dp_sync_take_answer(p, &auth, store), "no answer yet");
   CHECK(!dp_sync_wait_sent(60), "still being sent");
   CHECK(now_ms_wall() - from < 4000, "none of it waited for the server");
+
+  /* a moment for what is still being sent lasts as long as was asked, though a Mac makes a nap of 10 ms last about 56 */
+#ifdef __linux__
+  CHECK(prctl(PR_SET_TIMERSLACK, 50000000UL) == 0, "naps as long as a Mac's");
+#endif
+  from = now_ms_wall();
+  CHECK(!dp_sync_wait_sent(500), "still being sent");
+  int64_t lasted = now_ms_wall() - from;
+#ifdef __linux__
+  CHECK(prctl(PR_SET_TIMERSLACK, 0UL) == 0, "naps as they were");
+#endif
+  if (lasted < 500 || lasted > 2000) fprintf(stderr, "half a second lasted %lld ms\n", (long long)lasted);
+  CHECK(lasted >= 500 && lasted <= 2000, "half a second is half a second, or little more");
 
   /* it answers: the four that waited come as one list, and what the player has elsewhere is joined to the one here */
   answer_request(first, "200 OK", "{\"game\":\"made-up\",\"earned\":{},\"saved\":1}");
