@@ -544,6 +544,48 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       }
       return read.pointer ? pointer(reread.get(read.key)) : reread.get(read.key);
     };
+    // a register the paths to a call disagree about, each having left a number in it on a line of its own: a variable
+    // of the copy's own takes each number just before that line's statement, so at the call it holds the number of
+    // the line that ran last, as the register does. Only where each line starts with one statement of a block the
+    // file writes, in no loop, and nothing in the function jumps to a label.
+    const paths = new Map();
+    const loopKinds = new Set(['ForStmt', 'WhileStmt', 'DoStmt']);
+    let statements = null;
+    const pathOf = sets => {
+      if (without.has('paths') || !sets) return null;
+      if (!statements) {
+        statements = [];
+        let jumps = false;
+        const walk = (node, looped) => {
+          if (node.kind === 'LabelStmt' || node.kind === 'GotoStmt' || node.kind === 'IndirectGotoStmt') jumps = true;
+          if (node.kind === 'CompoundStmt' && node.place?.file === file) {
+            for (const stmt of kids(node)) if (stmt.written?.file === file) statements.push({ begin: stmt.written.begin, line: lines.at(stmt.written.begin), looped });
+          }
+          // a macro's own loop, as `do { } while (0)` is, is one statement where the file uses the macro
+          const loop = loopKinds.has(node.kind) && !!node.place;
+          for (const inner of kids(node)) walk(inner, looped || loop);
+        };
+        walk(body, false);
+        if (jumps) statements = [];
+      }
+      const key = JSON.stringify(sets);
+      if (paths.has(key)) return paths.get(key);
+      const at = [];
+      for (const set of sets) {
+        const here = statements.filter(stmt => stmt.line === set.line);
+        const mine = !set.file || set.file.split('/').pop() === file.split('/').pop();
+        if (!mine || here.length !== 1 || here[0].looped || text.slice(lines.start(set.line), here[0].begin).trim() !== '') {
+          paths.set(key, null);
+          return null;
+        }
+        at.push({ at: lines.start(set.line), value: hex(set.value.const) });
+      }
+      const name = `gba_path_${[...paths.values()].filter(Boolean).length}`;
+      edits.push({ at: body.place.begin + 1, cut: 0, put: ` uint32_t ${name} = 0;` });
+      for (const set of at) edits.push({ at: set.at, cut: 0, put: `${name} = ${set.value}; ` });
+      paths.set(key, name);
+      return name;
+    };
     // the calls through a pointer, each by its line, to tell one from another
     const through = [...everything(body)].filter(node => node.kind === 'CallExpr' && calleeName(node) === null);
     // its stack locals, kept where the console keeps them, with every use of each there, but for one the console's
@@ -626,9 +668,10 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
         const field = local.length !== 1 && !known && v.caller === undefined ? fieldOf(site.loads?.[reg]) : null;
         // with the number added to it since, where one was (#2445)
         const read = field && site.loads[reg].plus ? `((uint32_t)(${field}) + 0x${(site.loads[reg].plus >>> 0).toString(16).toUpperCase()}u)` : field;
+        const path = local.length !== 1 && !read && !known && v.caller === undefined ? pathOf(site.sets?.[reg]) : null;
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)
-          : read ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers, shadowed);
+          : read ?? path ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers, shadowed);
         hooks.push(c === null ? `gba_stack_unknown(${REGISTER[reg]});` : `gba_stack_reg(${REGISTER[reg]}, ${c});`);
       }
       // r2 as the call leaves it to a function that hands it on as it is, as a BIOS stub does to its swi (#2120)
