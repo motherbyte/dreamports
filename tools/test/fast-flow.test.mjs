@@ -7,10 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { LOCAL } from '../lib/paths.mjs';
+import { dirname, join, relative, sep } from 'node:path';
+import { LOCAL, REPO } from '../lib/paths.mjs';
 import { draftC } from '../lib/draft-c.mjs';
 import { candidateMutations, extractFunctionSpan, permuteFunction, scoreMatch } from '../lib/permute-c.mjs';
 import { callsInBytes, planCallWaves } from '../lib/call-waves.mjs';
@@ -23,6 +23,10 @@ import { shortHash } from '../gba/libraries.mjs';
 import { isTwinsHeaderPath, scopedTwinsHeader } from '../lib/twins.mjs';
 import { isOnlyThisGame } from '../ready.mjs';
 import { openBuild } from '../gba/twin.mjs';
+import { hasWasm2c, wasm2c } from '../lib/wasm2c.mjs';
+import { stackSources, staleCopyCount } from '../gba/stack.mjs';
+import { isCompilerBuilt } from '../gba/agbcc.mjs';
+import { WASM_FLAGS } from '../lib/c.mjs';
 
 test('draftC lifts GBA Thumb, MIPS delay slots, PowerPC, and NES 6502 into structured C', () => {
   // GBA Thumb with literal pool, I/O register, loop, and unmapped data pointer.
@@ -787,5 +791,90 @@ test('openBuild skips full-game sequential fallback when definedIn metadata is p
     assert.equal(linked.error, undefined, `must not compile unrelated bad.c: ${linked.error}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('staleCopyCount uses exact copyKey rather than mtime and detects edited sources even when cache records are newer (#2664)', async () => {
+  const baseGame = `_stale-copy-test-${process.pid}`;
+  const game = `${baseGame}/c`;
+  const gRoot = join(REPO, 'games', baseGame);
+  const cDir = join(gRoot, 'c');
+  const srcDir = join(cDir, 'src');
+  const proofDir = join(gRoot, 'proof');
+  const cProofDir = join(cDir, 'proof');
+  const out = join(LOCAL, 'tmp', `stale-out-${process.pid}`);
+  const sha = createHash('sha1').update('fake-stale-rom').digest('hex');
+  rmSync(gRoot, { recursive: true, force: true });
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(srcDir, { recursive: true });
+  mkdirSync(proofDir, { recursive: true });
+  mkdirSync(cProofDir, { recursive: true });
+
+  const fileA = join(srcDir, 'a.c');
+  const relA = relative(REPO, fileA).split(sep).join('/');
+  const relSrc = relative(REPO, srcDir).split(sep).join('/');
+  const text1 = '/** Foo, 0x08001000: sample. */\nvoid Foo(void) {}\n';
+  writeFileSync(fileA, text1);
+  writeFileSync(join(cDir, 'index.html'), '<!doctype html>\n');
+  writeFileSync(join(proofDir, 'original.json'), JSON.stringify({
+    console: 'gba',
+    name: 'StaleTest',
+    title: 'STALE',
+    code: 'STAL',
+    sha1: sha,
+    compiler: { name: 'agbcc', flags: ['-O2'] },
+    workMemory: { ewram: true },
+  }));
+  writeFileSync(join(cProofDir, 'proofs.json'), JSON.stringify({
+    original: sha,
+    from: 'test',
+    functions: [['08001000', 'bytes', '0123456789abcdef', 'fedcba9876543210']],
+  }));
+
+  try {
+    const filesTree = { games: { [baseGame]: { c: { src: { 'a.c': Buffer.from(text1) } } } } };
+    const args = [...WASM_FLAGS, '-std=c11', '-O2', '-fwrapv', '-I', relSrc];
+    let clang = null;
+    try {
+      clang = JSON.parse(readFileSync(join(REPO, 'node_modules', '@yowasp', 'clang', 'package.json'), 'utf8')).version;
+    } catch {}
+    const initial = await staleCopyCount({ game, folder: cDir, own: [fileA], args, filesTree, out, repo: REPO, clang });
+    assert.equal(initial, 1);
+
+    if (!isCompilerBuilt('agbcc') || !clang) return;
+
+    await stackSources({ game, folder: cDir, own: [fileA], args, filesTree, out, repo: REPO, clang });
+    assert.equal(await staleCopyCount({ game, folder: cDir, own: [fileA], args, filesTree, out, repo: REPO, clang }), 0);
+
+    // Simulate actions/cache/restore giving the cached record a newer timestamp than the edited source.
+    const text2 = '/** Foo, 0x08001000: sample. */\nvoid Foo(void) { int x = 1; (void)x; }\n';
+    writeFileSync(fileA, text2);
+    const future = new Date(Date.now() + 60_000);
+    const rec = join(out, 'kept', 'a.c.json');
+    utimesSync(rec, future, future);
+    const filesTree2 = { games: { [baseGame]: { c: { src: { 'a.c': Buffer.from(text2) } } } } };
+    assert.equal(await staleCopyCount({ game, folder: cDir, own: [fileA], args, filesTree: filesTree2, out, repo: REPO, clang }), 1);
+    assert.ok(relA.endsWith('a.c'));
+  } finally {
+    rmSync(gRoot, { recursive: true, force: true });
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('wasm2c splits output with numOutputs (#2664)', async t => {
+  if (!hasWasm2c()) return t.skip('wasm2c not installed');
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const dir = mkdtempSync(join(LOCAL, 'tmp', 'w2c-split-'));
+  try {
+    const mod = join(dir, 'm.wasm');
+    writeFileSync(mod, Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x0a, 0x01, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00]));
+    await wasm2c(mod, join(dir, 'game.c'), undefined, { numOutputs: 2 });
+    const files = readdirSync(dir).sort();
+    assert.ok(files.includes('game.h'), files);
+    assert.ok(files.includes('game-impl.h'), files);
+    assert.ok(files.includes('game_0.c'), files);
+    assert.ok(files.includes('game_1.c'), files);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
