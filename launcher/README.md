@@ -8,7 +8,7 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 
 | File | Purpose |
 | :--- | :--- |
-| [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `2`) shared by direct C modules and `wasm2c`-compiled modules |
+| [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `2`) shared by direct C modules and `wasm2c`-compiled modules. `build.mjs` builds every game the second way, so a game that goes wrong stops alone and the launcher stays open |
 | [`loader.h`](loader.h), [`loader.c`](loader.c) | Cross-platform dynamic loader (`dlopen`/`dlsym`/`dlclose` on POSIX, `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows) with strict ABI version and handshake validation |
 | [`gpu.h`](gpu.h), [`gpu.c`](gpu.c) | Console-agnostic 3D draw-list decoder (bounded PS2 GS stream parser and structured GPU frames), primitive expansion, and deterministic perspective-correct C11 software rasterizer |
 | [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c), [`host/sdl3_gpu.c`](host/sdl3_gpu.c), [`host/gles2.c`](host/gles2.c) | Isolated platform host interface, SDL3 2D/audio/input backend, SDL3 GPU API 3D backend (embedded SPIR-V + MSL), and OpenGL ES 2.0 / handheld backend (`--gpu auto|sdl3|gles2|software`) |

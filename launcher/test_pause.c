@@ -324,6 +324,21 @@ int main(void) {
     dp_pause_ui_render(ui, &frame);
     if (!frame_has_variance(&frame)) return fail("expected a drawn stopped view with its slider");
 
+    /* what the view says is the game's own reason in plain words: a part with no code yet, named or not, or a fault */
+    const struct { const char *why; int can_go_back; const char *line; } lines[] = {
+      { "The game called 0x0801FF94, which has no code in it yet", 1, "This part of the game isn't finished yet. It will stop here again." },
+      { "The game stopped: Unreachable instruction executed", 1, "This part of the game isn't finished yet. It will stop here again." },
+      { "The game stopped: Unreachable instruction executed", 0, "This part of the game isn't finished yet." },
+      { "The game stopped: Out-of-bounds access in linear memory or a table", 1, "Something went wrong in the game." },
+      { "", 0, "Something went wrong in the game." },
+      { NULL, 1, "Something went wrong in the game." },
+    };
+    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+      if (strcmp(dp_pause_stopped_line(lines[i].why, lines[i].can_go_back), lines[i].line) != 0) {
+        return fail("the stopped view should say why in plain words");
+      }
+    }
+
     /* none: Send report is first, and there is no Rewind to pick */
     dp_pause_ui_set_stopped(ui, NULL, "Sends.", NULL, 0);
     if (ui->focus != 0 || dp_pause_ui_rewind_seconds(ui) != 0 || !ui->stopped_text[0]) {

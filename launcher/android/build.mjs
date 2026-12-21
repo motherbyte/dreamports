@@ -25,6 +25,7 @@ import { fetchChecked } from '../../tools/lib/download.mjs';
 import { buildJobs } from '../../tools/lib/jobs.mjs';
 import { LOCAL, REPO } from '../../tools/lib/paths.mjs';
 import { renderIconPng } from '../packaging/icons.mjs';
+import { MODULE_WAY } from '../build.mjs';
 import { SDL3_SOURCE_SHA256, SDL3_SOURCE_URL, SDL3_VERSION } from '../sdl3.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -666,7 +667,7 @@ export async function buildAndroidApk({
     const prevCc = process.env.CC;
     process.env.CC = tools.clang;
     try {
-      await buildGameModule(gameDir, modOut, { target: 'android' });
+      await buildGameModule(gameDir, modOut, { way: MODULE_WAY, target: 'android' });
     } finally {
       if (prevCc === undefined) delete process.env.CC;
       else process.env.CC = prevCc;
