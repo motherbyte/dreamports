@@ -350,7 +350,8 @@ test('copy verification, streaming SHA-1 across cartridges and discs, and store 
       '-lm',
     ]);
 
-    const selfDir = join(work, 'self');
+    // a backslash in the folder's name, as every path on Windows has, so what breaks there breaks here
+    const selfDir = join(work, process.platform === 'win32' ? 'self' : 'self\\tried');
     mkdirSync(selfDir, { recursive: true });
     const selfRes = spawnSync(bin, ['--self-test', selfDir], { encoding: 'utf8' });
     assert.equal(selfRes.status, 0, selfRes.stderr || selfRes.stdout);

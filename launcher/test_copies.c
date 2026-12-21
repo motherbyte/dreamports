@@ -91,9 +91,17 @@ static int read_text(const char *path, char *out, size_t out_size) {
   return 1;
 }
 
+/* A store of one line. A backslash in the copy's path is written twice, as the store writes it: on Windows they part its folders. */
 static int write_store(const char *path, const char *game, const char *sha1, const char *copy, const char *size_and_mark) {
-  char text[8192];
-  int n = snprintf(text, sizeof text, "dp-copies-v1\n%s\tmain\t%s\tUSA\t%s%s\n", game, sha1, copy, size_and_mark);
+  char kept[4096], text[8192];
+  size_t len = 0u;
+  for (const char *p = copy; *p; p++) {
+    if (len + 3u > sizeof kept) return 0;
+    if (*p == '\\') kept[len++] = '\\';
+    kept[len++] = *p;
+  }
+  kept[len] = '\0';
+  int n = snprintf(text, sizeof text, "dp-copies-v1\n%s\tmain\t%s\tUSA\t%s%s\n", game, sha1, kept, size_and_mark);
   return n > 0 && (size_t)n < sizeof text && write_bytes(path, (const uint8_t *)text, (size_t)n);
 }
 
