@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2635-special-stage-2-c",
+  "commit": "37fcfefdbc5cb2814c1c3051999a2f94b5d456b7",
+  "made": "2026-12-21T02:38:31.930Z",
+  "about": "Special stage 2 now plays in C: the five functions for the player getting hit and dropping rings are written from the original, and every frame of the stage matches."
+}

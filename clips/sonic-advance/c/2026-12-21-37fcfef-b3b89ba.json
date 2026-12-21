@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "special-stage-2",
+  "recordingFile": "games/sonic-advance/proof/recordings/special-stage-2.json",
+  "recordingSha1": "833b111f077a0d683d856f57130b49a5c355d563",
+  "commit": "37fcfefdbc5cb2814c1c3051999a2f94b5d456b7",
+  "base": "0263b3e616920e0ec518158be99bfbf053b34410",
+  "sideBySide": true,
+  "video": "b3b89baf0e0fd926b1d535a33f0582c8ca340249",
+  "measures": {
+    "from": 3230,
+    "to": 3529,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2406,
+      "why": "where Special stage 2 starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "0263b3e616920e0ec518158be99bfbf053b34410"
+  }
+}
