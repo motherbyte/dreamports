@@ -16,6 +16,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,7 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <bcrypt.h>
+#include <process.h>
 typedef SOCKET dp_sock_t;
 #define DP_INVALID_SOCK INVALID_SOCKET
 #else
@@ -37,10 +39,12 @@ typedef SOCKET dp_sock_t;
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 typedef int dp_sock_t;
 #define DP_INVALID_SOCK (-1)
@@ -260,16 +264,28 @@ int dp_net_consttime_eq(const char *a, const char *b) {
 
 /* --- Socket Helpers & Origin Parsing ------------------------------------------------------ */
 
+#ifdef _WIN32
+static int s_sockets_ready;
+
+static BOOL CALLBACK start_sockets(PINIT_ONCE once, PVOID param, PVOID *context) {
+  (void)once;
+  (void)param;
+  (void)context;
+  WSADATA wsa;
+  s_sockets_ready = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
+  return TRUE;
+}
+#endif
+
+/* once, whichever thread asks first: a request can be on its way behind the menu while another starts */
 static int ensure_net_init(void) {
 #ifdef _WIN32
-  static int initialized = 0;
-  if (!initialized) {
-    WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
-    initialized = 1;
-  }
-#endif
+  static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+  (void)InitOnceExecuteOnce(&once, start_sockets, NULL, NULL);
+  return s_sockets_ready;
+#else
   return 1;
+#endif
 }
 
 static void sock_close(dp_sock_t s) {
@@ -1030,6 +1046,10 @@ static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *use
   return total;
 }
 
+static void start_curl(void) {
+  (void)curl_global_init(CURL_GLOBAL_DEFAULT);
+}
+
 static int https_request_curl(
   const dp_http_req *req,
   const char *norm_origin,
@@ -1042,11 +1062,8 @@ static int https_request_curl(
   size_t err_size
 ) {
   if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
-  static int curl_inited = 0;
-  if (!curl_inited) {
-    curl_global_init(CURL_GLOBAL_DEFAULT);
-    curl_inited = 1;
-  }
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  (void)pthread_once(&once, start_curl);
 
   char *full_url = (char *)malloc(4608u);
   if (!full_url) {
@@ -1613,4 +1630,225 @@ void dp_loopback_close(dp_loopback_server *srv) {
   if (!srv) return;
   sock_close(srv->sock);
   free(srv);
+}
+
+/* --- A Page for the Player's Browser ------------------------------------------------------ */
+
+#define PAGE_SERVED_MS 120000u
+
+typedef struct page_server {
+  dp_sock_t sock;
+  char path[32];
+  char *answer;     /* the page, with its headers before it */
+  size_t answer_len;
+  atomic_int stop;  /* asked of the thread */
+  atomic_int taken; /* the thread's word: a browser has the whole page */
+  atomic_int over;  /* the thread's word: it answers nobody any more */
+#ifdef _WIN32
+  HANDLE thread;
+#else
+  pthread_t thread;
+#endif
+} page_server;
+
+static page_server *s_page;
+
+static uint64_t clock_ms(void) {
+#ifdef _WIN32
+  return (uint64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+#endif
+}
+
+static void rest_ms(int ms) {
+#ifdef _WIN32
+  Sleep((DWORD)ms);
+#else
+  struct timespec ts = { ms / 1000, (long)(ms % 1000) * 1000000L };
+  (void)nanosleep(&ts, NULL);
+#endif
+}
+
+/** Whether somebody asks at `s` within `ms`: 1, 0 when nobody does, or -1 when nobody can any more. */
+static int sock_asked(dp_sock_t s, int ms) {
+#ifdef _WIN32
+  WSAPOLLFD p;
+  memset(&p, 0, sizeof p);
+  p.fd = s;
+  p.events = POLLRDNORM;
+  int n = WSAPoll(&p, 1, ms);
+  return n > 0 ? 1 : (n == 0 ? 0 : -1);
+#else
+  struct pollfd p = { s, POLLIN, 0 };
+  int n = poll(&p, 1, ms);
+  return n > 0 ? 1 : ((n == 0 || errno == EINTR) ? 0 : -1);
+#endif
+}
+
+static void answer_browser(page_server *srv, dp_sock_t client) {
+  (void)sock_set_nonblock(client, 0);
+  sock_set_timeouts(client, 1000);
+
+  /* The whole request is read, though its first line says it all: closing on one still being read would take the
+     answer back. A browser also opens connections it may not use, which say nothing. */
+  char line[128];
+  size_t llen = 0u, total = 0u;
+  int ended = 0, line_over = 0;
+  const uint64_t until = clock_ms() + 3000u;
+  while (ended < 2 && total < 65536u && clock_ms() < until) {
+    char part[1024];
+    int n = sock_read_cb(&client, part, sizeof part);
+    if (n == -2) continue;
+    if (n <= 0) return;
+    total += (size_t)n;
+    for (int i = 0; i < n && ended < 2; i++) {
+      if (part[i] == '\n') {
+        ended++;
+        line_over = 1;
+      } else if (part[i] != '\r') {
+        ended = 0;
+        if (!line_over && llen + 1u < sizeof line) line[llen++] = part[i];
+      }
+    }
+  }
+  line[llen] = '\0';
+
+  size_t plen = strlen(srv->path);
+  if (strncmp(line, "GET ", 4u) != 0 || strncmp(line + 4, srv->path, plen) != 0 || line[4u + plen] != ' ') {
+    send_loopback_reply(client, 404, "Not found", "Return to Dreamports.");
+    return;
+  }
+  size_t sent = 0u;
+  while (sent < srv->answer_len && !atomic_load(&srv->stop)) {
+    size_t left = srv->answer_len - sent;
+    int n = sock_write_cb(&client, srv->answer + sent, left < 65536u ? left : 65536u);
+    if (n < 0) return;
+    sent += (size_t)n;
+  }
+  if (sent == srv->answer_len) atomic_store(&srv->taken, 1);
+}
+
+static void serve_until_over(page_server *srv) {
+  const uint64_t until = clock_ms() + PAGE_SERVED_MS;
+  while (!atomic_load(&srv->stop) && clock_ms() < until) {
+    int asked = sock_asked(srv->sock, 100);
+    if (asked < 0) break;
+    if (!asked) continue;
+    dp_sock_t client = accept(srv->sock, NULL, NULL);
+    if (client == DP_INVALID_SOCK) continue;
+    answer_browser(srv, client);
+    sock_close(client);
+  }
+  atomic_store(&srv->over, 1);
+}
+
+#ifdef _WIN32
+static unsigned __stdcall page_thread_main(void *arg) {
+  serve_until_over((page_server *)arg);
+  return 0u;
+}
+#else
+static void *page_thread_main(void *arg) {
+  serve_until_over((page_server *)arg);
+  return NULL;
+}
+#endif
+
+static void free_page(page_server *srv) {
+  if (!srv) return;
+  sock_close(srv->sock);
+  free(srv->answer);
+  free(srv);
+}
+
+int dp_net_serve_page(const char *page, size_t len, char *out_url, size_t out_url_size, char *err, size_t err_size) {
+  if (out_url && out_url_size) out_url[0] = '\0';
+  if (!page || !len || !out_url) return 0;
+  (void)dp_net_serve_end(0);
+
+  uint16_t port = 0;
+  dp_loopback_server *listener = dp_loopback_start(&port, err, err_size);
+  if (!listener) return 0;
+  page_server *srv = (page_server *)calloc(1u, sizeof *srv);
+  if (!srv) {
+    dp_loopback_close(listener);
+    set_err(err, err_size, "Out of memory.");
+    return 0;
+  }
+  srv->sock = listener->sock;
+  free(listener);
+  atomic_init(&srv->stop, 0);
+  atomic_init(&srv->taken, 0);
+  atomic_init(&srv->over, 0);
+
+  uint8_t word[16];
+  srv->path[0] = '/';
+  if (!dp_net_random_bytes(word, sizeof word) ||
+      !dp_net_base64url_encode(word, sizeof word, srv->path + 1, sizeof srv->path - 1u)) {
+    free_page(srv);
+    set_err(err, err_size, "Could not make the page's address.");
+    return 0;
+  }
+
+  /* A site knows a page of this computer by its origin, which `no-referrer` would hide from it. */
+  char head[512];
+  int hlen = snprintf(
+    head, sizeof head,
+    "HTTP/1.1 200 OK\r\n"
+    "Content-Type: text/html; charset=utf-8\r\n"
+    "Content-Length: %lu\r\n"
+    "Cache-Control: no-store\r\n"
+    "Referrer-Policy: strict-origin\r\n"
+    "X-Content-Type-Options: nosniff\r\n"
+    "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'\r\n"
+    "Connection: close\r\n\r\n",
+    (unsigned long)len
+  );
+  int ulen = snprintf(out_url, out_url_size, "http://127.0.0.1:%u%s", (unsigned)port, srv->path);
+  srv->answer = (hlen > 0 && (size_t)hlen < sizeof head) ? (char *)malloc((size_t)hlen + len) : NULL;
+  if (!srv->answer || ulen <= 0 || (size_t)ulen >= out_url_size) {
+    free_page(srv);
+    out_url[0] = '\0';
+    set_err(err, err_size, "Could not make the page.");
+    return 0;
+  }
+  memcpy(srv->answer, head, (size_t)hlen);
+  memcpy(srv->answer + hlen, page, len);
+  srv->answer_len = (size_t)hlen + len;
+
+#ifdef _WIN32
+  srv->thread = (HANDLE)_beginthreadex(NULL, 0, page_thread_main, srv, 0, NULL);
+  int started = srv->thread != NULL;
+#else
+  int started = pthread_create(&srv->thread, NULL, page_thread_main, srv) == 0;
+#endif
+  if (!started) {
+    free_page(srv);
+    out_url[0] = '\0';
+    set_err(err, err_size, "Could not start serving the page.");
+    return 0;
+  }
+  s_page = srv;
+  return 1;
+}
+
+int dp_net_serve_end(int wait_ms) {
+  page_server *srv = s_page;
+  if (!srv) return 1;
+  s_page = NULL;
+  const uint64_t until = clock_ms() + (uint64_t)(wait_ms > 0 ? wait_ms : 0);
+  while (!atomic_load(&srv->taken) && !atomic_load(&srv->over) && clock_ms() < until) rest_ms(20);
+  atomic_store(&srv->stop, 1);
+#ifdef _WIN32
+  (void)WaitForSingleObject(srv->thread, INFINITE);
+  CloseHandle(srv->thread);
+#else
+  (void)pthread_join(srv->thread, NULL);
+#endif
+  int taken = atomic_load(&srv->taken);
+  free_page(srv);
+  return taken;
 }

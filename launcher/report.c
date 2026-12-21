@@ -1347,10 +1347,73 @@ static void parse_error_field(const char *body, size_t len, char *out, size_t ou
   }
 }
 
+/** Posts the report to the site, with the player's sign-in when `token` isn't NULL, and fills `out_res` with how it went. */
+static void post_report(
+  const char *norm_url,
+  const char *token,
+  const char *report_json,
+  size_t report_len,
+  dp_report_send_result *out_res
+) {
+  out_res->status = DP_REPORT_SEND_ERROR;
+  out_res->http_status = 0;
+
+  str_buf payload;
+  memset(&payload, 0, sizeof payload);
+  if (!sb_append_cstr(&payload, "{\"report\":") || !sb_append(&payload, report_json, report_len) ||
+      !sb_append_cstr(&payload, ",\"token\":\"\"}")) {
+    free(payload.data);
+    snprintf(out_res->message, sizeof out_res->message, "Out of memory. Saved on this computer.");
+    return;
+  }
+
+  dp_http_req post_req;
+  memset(&post_req, 0, sizeof post_req);
+  post_req.method = "POST";
+  post_req.server_url = norm_url;
+  post_req.path_query = "/api/reports";
+  post_req.bearer_token = token;
+  post_req.json_body = payload.data;
+  post_req.body_len = payload.len;
+  post_req.timeout_ms = DP_NET_DEFAULT_TIMEOUT_MS;
+
+  dp_http_res post_res;
+  memset(&post_res, 0, sizeof post_res);
+  char net_err[256];
+  int req_ok = dp_http_request(&post_req, &post_res, net_err, sizeof net_err);
+  free(payload.data);
+  if (!req_ok) {
+    snprintf(out_res->message, sizeof out_res->message, "Couldn't reach the site. Saved on this computer.");
+    return;
+  }
+
+  out_res->http_status = post_res.status_code;
+  char srv_err[192];
+  parse_error_field(post_res.body, post_res.body_len, srv_err, sizeof srv_err);
+  dp_http_res_free(&post_res);
+
+  if (out_res->http_status == 200 || out_res->http_status == 201) {
+    out_res->status = DP_REPORT_SEND_OK;
+    snprintf(out_res->message, sizeof out_res->message, "Report sent. Saved on this computer too.");
+  } else if (out_res->http_status == 429) {
+    out_res->status = DP_REPORT_SEND_RATE_LIMITED;
+    if (srv_err[0]) {
+      snprintf(out_res->message, sizeof out_res->message, "%.180s Saved on this computer.", srv_err);
+    } else {
+      snprintf(out_res->message, sizeof out_res->message, "Too many reports right now. Saved on this computer.");
+    }
+  } else if (srv_err[0]) {
+    snprintf(out_res->message, sizeof out_res->message, "%.180s", srv_err);
+  } else {
+    snprintf(out_res->message, sizeof out_res->message, "Site returned HTTP %d. Saved on this computer.", out_res->http_status);
+  }
+}
+
 int dp_report_send(
   const dp_report_session *session,
   dp_report_reason reason,
   const char *server_url,
+  const char *app_token,
   const char *reports_dir,
   dp_report_send_result *out_res
 ) {
@@ -1391,6 +1454,17 @@ int dp_report_send(
     return 0;
   }
 
+  if (app_token && app_token[0]) {
+    post_report(norm_url, app_token, report_json, report_len, out_res);
+    /* a sign-in the site no longer takes leaves the report to go as anyone's */
+    if (out_res->http_status != 401 && out_res->http_status != 403) {
+      free(report_json);
+      return out_res->status == DP_REPORT_SEND_OK;
+    }
+    out_res->status = DP_REPORT_SEND_ERROR;
+    out_res->http_status = 0;
+  }
+
   dp_http_req open_req;
   memset(&open_req, 0, sizeof open_req);
   open_req.method = "GET";
@@ -1425,72 +1499,62 @@ int dp_report_send(
     return 0;
   }
   if (out_res->sitekey[0] != '\0') {
-    /* Turnstile gate is active on this site; keep local file instead of bypassing any check. */
+    /* The check that a person sends it only runs in a browser, and is never gone around. */
     free(report_json);
     out_res->status = DP_REPORT_SEND_NEEDS_BROWSER;
-    snprintf(
-      out_res->message, sizeof out_res->message,
-      "This site asks for a browser check to send reports. Saved on this computer."
-    );
+    snprintf(out_res->message, sizeof out_res->message, "Sending it takes a browser, or a sign-in. Saved on this computer.");
     return 0;
   }
 
-  str_buf payload;
-  memset(&payload, 0, sizeof payload);
-  int pok = sb_append_cstr(&payload, "{\"report\":") &&
-            sb_append(&payload, report_json, report_len) &&
-            sb_append_cstr(&payload, ",\"token\":\"\"}");
+  post_report(norm_url, NULL, report_json, report_len, out_res);
   free(report_json);
-  if (!pok) {
-    free(payload.data);
-    snprintf(out_res->message, sizeof out_res->message, "Out of memory. Saved on this computer.");
+  return out_res->status == DP_REPORT_SEND_OK;
+}
+
+static int sb_append_html_attribute(str_buf *sb, const char *text, size_t len) {
+  for (size_t i = 0u; i < len; i++) {
+    const char *as = text[i] == '&' ? "&amp;" : text[i] == '"' ? "&quot;" : text[i] == '<' ? "&lt;" : text[i] == '>' ? "&gt;" : NULL;
+    if (!(as ? sb_append_cstr(sb, as) : sb_append(sb, text + i, 1u))) return 0;
+  }
+  return 1;
+}
+
+int dp_report_hand_over(
+  const dp_report_session *session,
+  dp_report_reason reason,
+  const char *server_url,
+  char *out_url,
+  size_t out_url_size,
+  char *err,
+  size_t err_size
+) {
+  if (out_url && out_url_size) out_url[0] = '\0';
+  char norm_url[256];
+  if (!dp_profile_normalize_server_url((server_url && server_url[0]) ? server_url : DP_PROFILE_DEFAULT_SERVER, norm_url, sizeof norm_url)) {
+    if (err && err_size) snprintf(err, err_size, "Invalid server URL.");
     return 0;
   }
+  char *json = NULL;
+  size_t len = 0u;
+  if (!dp_report_build_json(session, reason, 1, &json, &len, err, err_size)) return 0;
 
-  dp_http_req post_req;
-  memset(&post_req, 0, sizeof post_req);
-  post_req.method = "POST";
-  post_req.server_url = norm_url;
-  post_req.path_query = "/api/reports";
-  post_req.json_body = payload.data;
-  post_req.body_len = payload.len;
-  post_req.timeout_ms = DP_NET_DEFAULT_TIMEOUT_MS;
-
-  dp_http_res post_res;
-  memset(&post_res, 0, sizeof post_res);
-  int req_ok = dp_http_request(&post_req, &post_res, net_err, sizeof net_err);
-  free(payload.data);
-
-  if (!req_ok) {
-    snprintf(out_res->message, sizeof out_res->message, "Couldn't reach the site. Saved on this computer.");
+  /* The report is too long for an address, so a form takes it, which sends itself. */
+  str_buf page;
+  memset(&page, 0, sizeof page);
+  int ok = sb_append_cstr(&page, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\">"
+                                 "<title>Dreamports</title></head><body><form method=\"post\" action=\"") &&
+           sb_append_html_attribute(&page, norm_url, strlen(norm_url)) &&
+           sb_append_cstr(&page, "/report/\"><input type=\"hidden\" name=\"report\" value=\"") &&
+           sb_append_html_attribute(&page, json, len) &&
+           sb_append_cstr(&page, "\"><noscript><button>Send report</button></noscript></form>"
+                                 "<script>document.forms[0].submit()</script></body></html>");
+  free(json);
+  if (!ok) {
+    free(page.data);
+    if (err && err_size) snprintf(err, err_size, "Out of memory.");
     return 0;
   }
-
-  out_res->http_status = post_res.status_code;
-  char srv_err[192];
-  parse_error_field(post_res.body, post_res.body_len, srv_err, sizeof srv_err);
-  dp_http_res_free(&post_res);
-
-  if (out_res->http_status == 200 || out_res->http_status == 201) {
-    out_res->status = DP_REPORT_SEND_OK;
-    snprintf(out_res->message, sizeof out_res->message, "Report sent. Saved on this computer too.");
-    return 1;
-  }
-  if (out_res->http_status == 429) {
-    out_res->status = DP_REPORT_SEND_RATE_LIMITED;
-    if (srv_err[0]) {
-      snprintf(out_res->message, sizeof out_res->message, "%.180s Saved on this computer.", srv_err);
-    } else {
-      snprintf(out_res->message, sizeof out_res->message, "Too many reports right now. Saved on this computer.");
-    }
-    return 0;
-  }
-
-  out_res->status = DP_REPORT_SEND_ERROR;
-  if (srv_err[0]) {
-    snprintf(out_res->message, sizeof out_res->message, "%.180s", srv_err);
-  } else {
-    snprintf(out_res->message, sizeof out_res->message, "Site returned HTTP %d. Saved on this computer.", out_res->http_status);
-  }
-  return 0;
+  ok = dp_net_serve_page(page.data, page.len, out_url, out_url_size, err, err_size);
+  free(page.data);
+  return ok;
 }

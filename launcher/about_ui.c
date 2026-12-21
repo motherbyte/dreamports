@@ -101,7 +101,7 @@ static const about_block ABOUT_BLOCKS[] = {
   { DP_ABOUT_SEC_PRIVACY, BLK_PARA, 0,
     "A [profile|profile:] is up to you, for players aged 13 or older. It keeps the name you pick, your achievements with the day you earned each one, and only the id that your sign-in service gives it. Cloud sync stays off unless you switch it on and sign in, and your saves, remembered copy paths, and controls stay locally on your device. Your profile is private unless you make it public." },
   { DP_ABOUT_SEC_PRIVACY, BLK_PARA, 0,
-    "When something in a game looks wrong, \"Report a problem\" sends only what you just played: the buttons you pressed since the game started, which reason you picked, and your pre-session save so we can play the same thing again. It sends no game files, no message and nothing else about you, and only when you press Send. Reports are deleted after 90 days." },
+    "When something in a game looks wrong, \"Report a problem\" sends only what you just played: the buttons you pressed since the game started, which reason you picked, and your pre-session save so we can play the same thing again. It sends no game files, no message and nothing else about you, and only when you press Send. If you're signed in, your sign-in goes with it to keep robots out, and isn't kept. If not, your browser opens to send it, where [Cloudflare Turnstile|https://www.cloudflare.com/products/turnstile/] checks that you're a person. Reports are deleted after 90 days." },
 
   { DP_ABOUT_SEC_CREDITS, BLK_HEADING, 0, "Credits" },
   { DP_ABOUT_SEC_CREDITS, BLK_BULLET, 0,

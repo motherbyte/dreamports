@@ -12,11 +12,19 @@ As Send report is pressed the view shows the report going, then how it ended: se
 
 The kit keeps the presses in memory while the game runs (`kit/gba/session.js`) and sends nothing until the player presses Send (`kit/gba/ui/report-view.js`). What a report may hold, how its presses are packed and how one is checked are in one file all sides share, `kit/gba/report.js`.
 
-In the native C launcher (`launcher/report.c`, `launcher/report_ui.c`), pressing `F9` during play or opening **Report** (`R`) from the Game Catalog saves the same replayable recording JSON and starting save into `<profile>/reports/` (or via `--save-report <reason> <path>`), excluded from `.dpprofile` exports, and sends to `/api/reports` only when the player chooses **Send report** (or `--send-report <reason>`), keeping the local file if offline or when the site requires a browser Turnstile check. A game that stops by itself there says so over its last frame, in the in-game sheet's stopped view, where **Send report** sends the visit in one press with the reason `stopped`, what it sends written under the button; a visit that went back to an earlier moment first (`launcher/rewind.c`) is recorded as if the frames after that moment had never been played, so its report still plays the same.
+In the native C launcher (`launcher/report.c`, `launcher/report_ui.c`), pressing `F9` during play or opening **Report** (`R`) from the Game Catalog saves the same replayable recording JSON and starting save into `<profile>/reports/` (or via `--save-report <reason> <path>`), excluded from `.dpprofile` exports, and sends it only when the player chooses **Send report** (or `--send-report <reason>`), as [From the launcher](#from-the-launcher) says, keeping that copy however it goes. A game that stops by itself there says so over its last frame, in the in-game sheet's stopped view, where **Send report** sends the visit in one press with the reason `stopped`, what it sends written under the button; a visit that went back to an earlier moment first (`launcher/rewind.c`) is recorded as if the frames after that moment had never been played, so its report still plays the same.
 
 ## What the site does with one
 
-The Worker (`worker/index.ts`) takes a report at `POST /api/reports`. It reads it with the same check the tools use, and refuses anything that isn't presses for a named game: a change out of order, a button the report doesn't name, or more than about two hours of play. A save has to unpack to no more than a cartridge's biggest save memory, 128 KB, and is kept beside its report and deleted with it. It keeps it in the accounts' database, in a table of its own, with no address: the sender is kept only as a hash of their address with the day and a secret, so one sender can be counted for a day and never followed past it.
+The Worker (`worker/index.ts`) takes a report at `POST /api/reports`. It reads it with the same check the tools use, and refuses anything that isn't presses for a named game: a change out of order, a button the report doesn't name, or more than about two hours of play. A save has to unpack to no more than a cartridge's biggest save memory, 128 KB, and is kept beside its report and deleted with it. It keeps it in the accounts' database, in a table of its own, with no address and no player: the sender is kept only as a hash of their address, or of the player signed in to the launcher it came from, with the day and a secret, so one sender can be counted for a day and never followed past it.
+
+## From the launcher
+
+The site takes no report before Turnstile has checked that a person sends it, and that check only runs in a browser, which the launcher doesn't have. So a report leaves it one of two ways.
+
+A player signed in to the site from the launcher is someone it knows already, and their sign-in stands in for the check. It goes with the report, only to the server it was made for, and the Worker counts that player's reports by the player, wherever they send from.
+
+For anyone else, or when the site no longer takes the sign-in, the launcher opens the player's browser on a page it serves itself, at `127.0.0.1` and an address nobody can guess, for two minutes at most (`dp_net_serve_page` in `launcher/net.c`). The page is a form with the report in it, too long for an address, which posts itself to `/report/`. The Worker gives the report back inside that page (`src/pages/report.astro`), whose script has it checked, sends it and says how it went (`src/scripts/report.ts`). The player already pressed Send report, so there's nothing more to press unless Turnstile has something to ask. `/report/` keeps nothing itself, and takes a report from `127.0.0.1` alone, which a browser says of every form: another site's page could otherwise have everyone who opens it send a report of its making. A launcher closed right after waits up to 10 seconds for the browser, its window already gone.
 
 ## Keeping robots and floods out
 
@@ -26,13 +34,13 @@ The site runs on Cloudflare's free plan, where the Worker runs at most 100,000 t
 | :--- | :--- |
 | Cloudflare's edge, before the Worker runs | One address can send 5 reports in 10 seconds, and is then blocked for 10 |
 | Cloudflare Turnstile | Checks, out of sight, that a person is sending, and shows itself only when it has to |
-| One sender | 5 reports an hour and 20 a day |
+| One sender, an address or a player signed in to the launcher | 5 reports an hour and 20 a day |
 | The whole site | 200 reports a day and 500 MB kept in all |
 | Each report | At least five seconds of play, the same report kept once, deleted after 90 days |
 
 The edge rule is the zone's one free rate limiting rule. Since #2166 it counts sign-ins and sign-ups with the reports, as the free plan has no second rule: anything under `/api/oauth/` and `POST /api/sign-up`, 5 in 10 seconds from one address across all three.
 
-No limit is the player's to wait out. Where the site can't take a report at that moment, because it has had too many, the check didn't pass or the connection is down, the game keeps the report in the browser's own storage on the player's device and says **Report saved**. The next time a Dreamport opens it sends what waited, out of sight (`kit/gba/report-outbox.js`). Three reports wait at most, for a week at most, and nothing leaves the device until it's sent. Only a report the site says isn't one is turned down for good. A copy of a Dreamport run somewhere that takes no reports saves the presses as a file from the same button.
+No limit is the player's to wait out on the site. Where it can't take a report at that moment, because it has had too many, the check didn't pass or the connection is down, the game keeps the report in the browser's own storage on the player's device and says **Report saved**. The next time a Dreamport opens it sends what waited, out of sight (`kit/gba/report-outbox.js`). Three reports wait at most, for a week at most, and nothing leaves the device until it's sent. Only a report the site says isn't one is turned down for good. A copy of a Dreamport run somewhere that takes no reports saves the presses as a file from the same button. The launcher keeps its copy of every report, and sends none again by itself.
 
 A preview at Cloudflare, while previews are on (they're off since #1659), uses the keys Cloudflare publishes for testing Turnstile, which always pass, and its own database, so the whole way can be tried there and nothing of it reaches the live site.
 

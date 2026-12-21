@@ -1,6 +1,7 @@
 // How Cloudflare serves dreamports.net. `npm run build` writes the site's pages and the games in games/
 // to dist/, and Cloudflare serves that folder as plain files. A small Worker, worker/index.ts, answers
-// only the addresses in `run_worker_first`: the accounts API and players' public profiles.
+// only the addresses in `run_worker_first`: the accounts API, players' public profiles and the page a
+// launcher's report is sent from.
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "dreamports",
@@ -14,7 +15,7 @@
     // Only these run the Worker. The games under /play/ stay plain files: Cloudflare's free plan serves
     // those without limit but runs the Worker at most 100,000 times a day, and Sonic Advance Dreamport
     // alone loads over 200 files each time it starts.
-    "run_worker_first": ["/api/*", "/players/*"]
+    "run_worker_first": ["/api/*", "/players/*", "/report/*"]
   },
   // The accounts' database (docs/ACCOUNTS.md). The Worker makes its tables itself the first time.
   "d1_databases": [

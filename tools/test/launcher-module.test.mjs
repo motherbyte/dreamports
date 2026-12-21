@@ -27,6 +27,35 @@ function runCompile(args) {
   assert.equal((res.stderr || '').trim(), '', `unexpected compiler warnings:\n${res.stderr}`);
 }
 
+/** A profile folder that is signed in to the server at `url`, with syncing on. */
+function signedInProfile(dir, url) {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'settings.tsv'), `dp-profile-v1\nsync_enabled\t1\nserver_url\t${url}\n`);
+  writeFileSync(join(dir, 'auth.tsv'),
+    `dp-auth-v1\nserver_url\t${url}\nplayer_name\ttester\ntoken\tdpa_MADE_UP_FOR_A_LOCAL_TEST_0000\n`, { mode: 0o600 });
+  return dir;
+}
+
+/** Runs the launcher with no window, giving how long it took to say how the game went, if it did, and to end.
+ *  `onOver` is called with its process as soon as it has said it. */
+function runTimed(launcher, args, onOver = () => {}) {
+  return new Promise(done => {
+    const started = Date.now();
+    let over = null, stdout = '', stderr = '';
+    const child = spawn(launcher, ['--allow-unsigned', '--headless', ...args], {
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', chunk => {
+      stdout += chunk;
+      if (over !== null || !stdout.includes('unlocks=')) return;
+      over = Date.now() - started;
+      onOver(child);
+    });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    child.on('close', (status, signal) => done({ over, ended: Date.now() - started, status, signal, stdout, stderr }));
+  });
+}
+
 function buildTestLoader(dir) {
   const out = join(dir, process.platform === 'win32' ? 'test_loader.exe' : 'test_loader');
   const libs = process.platform === 'linux' ? ['-ldl'] : [];
@@ -1781,6 +1810,39 @@ void game_sound(float *left, float *right, int count) {
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rd.status, 0, rd.stderr);
     assert.ok(statSync(achDirectOut).size >= 8 + 640 * 400 * 4);
+
+    // The player's profile is told behind the game and the menu: a server that never answers holds up neither. Each of
+    // the game's two trophies used to stop it for 2.5 seconds here, and the way back to the menu took 10 more.
+    const told = [];
+    const silent = createServer(req => {
+      let body = '';
+      req.on('data', chunk => { body += chunk; }).on('end', () => told.push(body));
+    });
+    await new Promise(ready => silent.listen(0, '127.0.0.1', ready));
+    try {
+      const url = `http://127.0.0.1:${silent.address().port}`;
+      const played = signedInProfile(join(work, 'signed-in'), url);
+      // the signal a server that hangs up raises comes while the launcher waits a last moment for this one
+      const game = await runTimed(launcher, [directLib, romPath, '--profile', played, '--frames', '3'],
+        child => { if (process.platform !== 'win32') child.kill('SIGPIPE'); });
+      assert.deepEqual([game.status, game.signal], [0, null], game.stderr);
+      assert.ok(game.stdout.includes('unlocks=2'), game.stdout);
+      assert.ok(game.over < 4000, `the game waited for the server: ${game.over} ms`);
+      const menuStore = join(work, 'menu.jsonl');
+      const menu = await runTimed(launcher, [
+        '--modules-dir', modDir, '--profile', played, '--achievements-store', menuStore, '--frames', '3', '--ui-keys', 'APBB',
+      ]);
+      assert.deepEqual([menu.status, menu.signal], [0, null], menu.stderr);
+      assert.equal(readFileSync(menuStore, 'utf8').trim().split(/\r?\n/).length, 2, 'both trophies were won from the menu');
+      assert.ok(menu.ended < 9000, `the menu waited for the server: ${menu.ended} ms`);
+      // one is on its way each time, and the other waits behind it
+      const first = /^\{"game":"ach-demo","earned":\{"first-step":\d+\}\}$/;
+      assert.equal(told.length, 2, told.join('\n'));
+      assert.ok(told.every(body => first.test(body)), told.join('\n'));
+    } finally {
+      silent.closeAllConnections();
+      silent.close();
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -2208,6 +2270,20 @@ test('HTTPS/loopback sync signs in via loopback and device code, joins unlocks b
     const p2Ach = readFileSync(join(p2, 'achievements.jsonl'), 'utf8');
     assert.ok(p2Ach.includes('"zone-one"') && p2Ach.includes('"cut-man"'), 'device profile received all remote achievements');
 
+    // 3b. What a game wins, and the whole list after it, sent behind the launcher: both reach the profile, and what
+    // was won elsewhere meanwhile comes back
+    const p3 = join(work, 'prof3');
+    mkdirSync(p3, { recursive: true });
+    copyFileSync(join(p2, 'auth.tsv'), join(p3, 'auth.tsv'));
+    sqlite.prepare('DELETE FROM achievements WHERE player = ? AND game = ?').run('p_alice', 'mega-man');
+    const behind = await runAsync(testSyncBin, ['--e2e-behind', p3, serverOrigin, 'mega-man', 'cut-man']);
+    assert.equal(behind.status, 0, behind.stderr || behind.stdout);
+    assert.ok(behind.stdout.includes('SENT_ONE=0') && behind.stdout.includes('SENT_LIST=1 GAINED=2 SIGNED_IN=1'), behind.stdout);
+    const rowCutMan = sqlite.prepare('SELECT earned FROM achievements WHERE player = ? AND game = ? AND id = ?').get('p_alice', 'mega-man', 'cut-man');
+    assert.equal(rowCutMan?.earned, 1770000500000, 'the unlock sent behind the game reached the profile');
+    const p3Ach = readFileSync(join(p3, 'achievements.jsonl'), 'utf8');
+    assert.ok(p3Ach.includes('"first-ring"') && p3Ach.includes('"zone-one"'), 'what the profile had came back');
+
     // 4. Full dreamports-launcher CLI sync, offline guard, Settings scroll render, and 401 revocation
     if (sdl3Flags()) {
       const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
@@ -2490,6 +2566,8 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
   let useTurnstile = false;
   let serverHits = 0;
   let reportPosts = 0;
+  // the built page a launcher's report is sent from (src/pages/report.astro), as far as the Worker is concerned
+  const ASSETS = { fetch: async () => new Response('<!doctype html><body><h1>Report a problem</h1></body>', { headers: { 'Content-Type': 'text/html' } }) };
   let serverOrigin = '';
   const server = createServer(async (req, res) => {
     serverHits++;
@@ -2508,6 +2586,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
     });
     const env = {
       DB,
+      ASSETS,
       REPORTS_KEY: 'test-report-key-0123456789abcdef',
       ...(useTurnstile ? { TURNSTILE_SITEKEY: '1x00000000000000000000AA' } : { REPORTS_UNCHECKED: 'on this computer' }),
     };
@@ -2616,6 +2695,67 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
       assert.notEqual(gatedRes.status, 0);
       assert.equal(reportPosts, postsBeforeTurnstile, 'must not POST when Turnstile sitekey is required');
       assert.match(gatedRes.stdout, /^report_sent=3 /m, 'reported NEEDS_BROWSER cleanly');
+
+      // 3b. A signed-in player's report goes with their sign-in in place of the check, to the server it was made for
+      const token = `dpa_${'r'.repeat(43)}`, now = Date.now();
+      sqlite.prepare('INSERT INTO players (id, name, name_key, public, created) VALUES (?, ?, ?, 0, ?)').run('p_reporter', 'reporter', 'reporter', now);
+      sqlite.prepare('INSERT INTO app_tokens (id, hash, player, label, created, used, expires) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+        .run('t_reporter', createHash('sha256').update(token).digest('base64url'), 'p_reporter', 'Test', now, now + 86_400_000);
+      const signedIn = (server) => writeFileSync(join(prof, 'auth.tsv'), `dp-auth-v1\nserver_url\t${server}\nplayer_name\treporter\ntoken\t${token}\n`);
+      const sendWith = async (reason, args = ['--headless'], opts = {}) => {
+        writeFileSync(saveFile, initialSaveBytes);
+        return runAsync(launcher, [modPath, '--allow-unsigned', ...args, '--profile', prof, '--server-url', serverOrigin,
+          '--buttons', btnScript, '--frames', '310', '--send-report', reason], { env: { ...envDummy, ...opts.env } });
+      };
+      const kept = () => sqlite.prepare('SELECT reason, sender FROM reports ORDER BY created').all();
+      signedIn(serverOrigin);
+      const signedRes = await sendWith('looked');
+      assert.equal(signedRes.status, 0, signedRes.stderr || signedRes.stdout);
+      assert.match(signedRes.stdout, /^report_sent=0 /m);
+      assert.equal(kept().length, 2, 'the signed-in report was kept');
+      assert.ok(!JSON.stringify(kept()).includes('p_reporter'), 'with nothing of who sent it');
+      signedIn('https://dreamports.net');
+      const postsElsewhere = reportPosts;
+      assert.match((await sendWith('looked')).stdout, /^report_sent=3 /m, 'a sign-in to another server stays at home');
+      assert.equal(reportPosts, postsElsewhere);
+      signedIn(serverOrigin);
+      sqlite.prepare('DELETE FROM app_tokens').run();
+      assert.match((await sendWith('looked')).stdout, /^report_sent=3 /m, 'one the site no longer takes leaves the report for the browser');
+      assert.equal(kept().length, 2);
+      rmSync(join(prof, 'auth.tsv'));
+
+      // 3c. Without one, the player's browser is opened on a page here that hands the report to the site's own, which
+      // sends it. The browser is a stand-in, found where Linux looks for the player's
+      if (process.platform === 'linux') {
+        const bin = join(work, 'bin'), opened = join(work, 'opened');
+        mkdirSync(bin, { recursive: true });
+        writeFileSync(join(bin, 'xdg-open'), '#!/bin/sh\nprintf %s "$1" > "$OPENED.new" && mv "$OPENED.new" "$OPENED"\n', { mode: 0o755 });
+        const running = sendWith('stopped', [], { env: { PATH: `${bin}:${process.env.PATH}`, OPENED: opened } });
+        for (let i = 0; i < 600 && !existsSync(opened); i++) await new Promise((r) => setTimeout(r, 50));
+        const pageUrl = readFileSync(opened, 'utf8');
+        assert.match(pageUrl, /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{22}$/);
+        const page = await fetch(pageUrl);
+        assert.equal(page.headers.get('referrer-policy'), 'strict-origin', 'no-referrer would hide the page from the site');
+        const html = await page.text(), taken = Date.now();
+        const browserRes = await running;
+        assert.ok(Date.now() - taken < 3000, 'a launcher that closes only waits for a browser that has not come yet');
+        assert.equal(browserRes.status, 0, browserRes.stderr || browserRes.stdout);
+        assert.match(browserRes.stdout, /^report_sent=6 /m);
+        const field = /<form method="post" action="([^"]+)"><input type="hidden" name="report" value="([^"]+)">/.exec(html);
+        assert.equal(field?.[1], `${serverOrigin}/report/`);
+        const report = JSON.parse(field[2].replaceAll('&quot;', '"').replaceAll('&amp;', '&'));
+        assert.equal(readReport(report).reason, 'stopped');
+        const handOver = (from, value = JSON.stringify(report)) => fetch(field[1], { method: 'POST', headers: { Origin: from }, body: new URLSearchParams({ report: value }) });
+        const sitePage = await handOver(new URL(pageUrl).origin);
+        assert.equal(sitePage.status, 200);
+        assert.equal(sitePage.headers.get('cache-control'), 'no-store');
+        const inPage = JSON.parse(/<script type="application\/json" id="dp-report">(.*?)<\/script><\/body>/.exec(await sitePage.text())[1]);
+        assert.deepEqual(inPage, { report: readReport(report) });
+        const evilPage = await handOver('https://evil.example');
+        assert.equal(evilPage.status, 403);
+        assert.ok(!(await evilPage.text()).includes('"held"'), 'another site has nobody send a report of its making');
+        assert.equal(kept().length, 2, 'and the page alone keeps nothing');
+      }
 
       // 4. Cross-origin POST /api/reports still blocked (403)
       const evilPost = await fetch(`${serverOrigin}/api/reports`, {

@@ -155,8 +155,11 @@ jobs:
           path: .dreamports/tmp/launcher-look-test/*.png
           if-no-files-found: ignore
           retention-days: 7
+      # it opens the launcher's pages and plays nothing, so no game is built for the web, which took most of the job
       - name: Check native and website launcher parity
         if: matrix.arch == 'x64'
+        env:
+          DP_READY_GAME: none
         run: |
           npm run build
           node launcher/parity.mjs
