@@ -272,7 +272,7 @@ static int test_auth_origin_and_archive_exclusion(const char *tmp_dir) {
   dp_sync_result sres;
   CHECK(dp_sync_achievements(p, &loaded, store, &sres, err, sizeof err) == 1, "sync disabled returns 1");
   CHECK(sres.synced == 0, "zero sync performed when disabled");
-  CHECK(dp_sync_push_unlock(p, &loaded, "sonic-advance", "first-ring", 1770000000000LL) == 0, "push disabled");
+  CHECK(dp_sync_send_unlock(p, &loaded, NULL, "sonic-advance", "first-ring", 1770000000000LL) == 0, "push disabled");
 
   test_sock_t unexpected = accept(dummy_srv, NULL, NULL);
   CHECK(unexpected == TEST_INVALID_SOCK, "sync_enabled=0 made zero TCP connections");
@@ -395,6 +395,166 @@ static int test_json_parser_safety(const char *tmp_dir) {
   return 0;
 }
 
+/* --- Sending behind the game: a server of the test's own, answered when the test says so --------------------- */
+
+/** Reads the next request into `req`, waiting at most `wait_ms` for one. Its connection, to be answered with
+ *  answer_request, or TEST_INVALID_SOCK when none came. */
+static test_sock_t next_request(test_sock_t server, char *req, size_t req_size, int wait_ms) {
+  test_sock_t c = TEST_INVALID_SOCK;
+  for (int waited = 0; c == TEST_INVALID_SOCK && waited <= wait_ms; waited += 5) {
+    c = accept(server, NULL, NULL);
+    if (c == TEST_INVALID_SOCK) sleep_ms(5);
+  }
+  if (c == TEST_INVALID_SOCK) return c;
+#ifdef _WIN32
+  u_long nb = 0UL;
+  ioctlsocket(c, FIONBIO, &nb);
+#else
+  int fl = fcntl(c, F_GETFL, 0);
+  if (fl >= 0) fcntl(c, F_SETFL, fl & ~O_NONBLOCK);
+#endif
+  size_t len = 0u;
+  for (;;) {
+    int n = (int)recv(c, req + len, (int)(req_size - 1u - len), 0);
+    if (n <= 0) break;
+    len += (size_t)n;
+    req[len] = '\0';
+    const char *head_end = strstr(req, "\r\n\r\n");
+    if (!head_end) continue;
+    const char *cl = strstr(req, "Content-Length: ");
+    size_t body = cl && cl < head_end ? (size_t)strtoul(cl + 16, NULL, 10) : 0u;
+    if (len >= (size_t)(head_end + 4 - req) + body || len + 1u >= req_size) break;
+  }
+  req[len] = '\0';
+  return c;
+}
+
+static void answer_request(test_sock_t c, const char *status, const char *body) {
+  char res[1024];
+  int n = snprintf(res, sizeof res, "HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %u\r\nConnection: close\r\n\r\n%s",
+                   status, (unsigned)strlen(body), body);
+  (void)send(c, res, n, 0);
+  t_sock_close(c);
+}
+
+static int64_t now_ms_wall(void) {
+#ifdef _WIN32
+  return (int64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000L;
+#endif
+}
+
+static int test_sending_behind(const char *tmp_dir) {
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  dp_achievements_store *store = (dp_achievements_store *)calloc(1u, sizeof *store);
+  char *req = (char *)malloc(16384u);
+  CHECK(p && store && req, "alloc");
+  char dir[1024];
+  snprintf(dir, sizeof dir, "%s/behind", tmp_dir);
+  char err[256];
+  CHECK(dp_profile_init(p, dir, 1, err, sizeof err) && dp_profile_load_settings(p, err, sizeof err), "a profile");
+  uint16_t port = 0u;
+  test_sock_t server = listen_loopback_nonblock(&port);
+  CHECK(server != TEST_INVALID_SOCK, "a server");
+  snprintf(p->settings.server_url, sizeof p->settings.server_url, "http://127.0.0.1:%u", (unsigned)port);
+  dp_profile_auth auth;
+  memset(&auth, 0, sizeof auth);
+  snprintf(auth.server_url, sizeof auth.server_url, "%s", p->settings.server_url);
+  snprintf(auth.player_name, sizeof auth.player_name, "made-up");
+  snprintf(auth.token, sizeof auth.token, "dpa_madeupmadeup1");
+  CHECK(dp_profile_save_auth(p, &auth, err, sizeof err), "a sign-in");
+  dp_achievements_init(store, p->achievements_path);
+
+  /* syncing off, nobody signed in, or not an unlock: nothing is sent */
+  CHECK(dp_achievements_merge_unlock(store, "made-up", "one", 1770000000001LL, err, sizeof err) == 1, "one unlock");
+  p->settings.sync_enabled = 0;
+  CHECK(!dp_sync_send_unlock(p, &auth, store, "made-up", "one", 1770000000001LL), "off: no unlock");
+  CHECK(!dp_sync_send_achievements(p, &auth, store), "off: no list");
+  p->settings.sync_enabled = 1;
+  dp_profile_auth nobody;
+  memset(&nobody, 0, sizeof nobody);
+  CHECK(!dp_sync_send_unlock(p, &nobody, store, "made-up", "one", 1770000000001LL), "signed out: no unlock");
+  CHECK(!dp_sync_send_achievements(p, &nobody, store), "signed out: no list");
+  CHECK(!dp_sync_send_unlock(p, &auth, store, "made-up", "Not An Id", 1770000000001LL), "not an unlock");
+  CHECK(dp_sync_wait_sent(0), "nothing is being sent");
+  CHECK(next_request(server, req, 16384u, 50) == TEST_INVALID_SOCK, "nothing arrived");
+
+  /* the server doesn't answer: the game goes on, however many unlocks there are */
+  int64_t from = now_ms_wall();
+  CHECK(dp_sync_send_unlock(p, &auth, store, "made-up", "one", 1770000000001LL), "the first is on its way");
+  test_sock_t first = next_request(server, req, 16384u, 5000);
+  CHECK(first != TEST_INVALID_SOCK, "it arrived");
+  CHECK(strstr(req, "POST /api/app/achievements ") == req, "where unlocks go");
+  CHECK(strstr(req, "Bearer dpa_madeupmadeup1\r\n") != NULL, "with the sign-in");
+  CHECK(strstr(req, "\r\n\r\n{\"game\":\"made-up\",\"earned\":{\"one\":1770000000001}}") != NULL, "one unlock's words");
+  const char *more[] = { "two", "three", "four", "five" };
+  for (int i = 0; i < 4; i++) {
+    int64_t ts = 1770000000002LL + i;
+    CHECK(dp_achievements_merge_unlock(store, "made-up", more[i], ts, err, sizeof err) == 1, "another unlock");
+    CHECK(dp_sync_send_unlock(p, &auth, store, "made-up", more[i], ts), "another on its way");
+  }
+  CHECK(!dp_sync_take_answer(p, &auth, store), "no answer yet");
+  CHECK(!dp_sync_wait_sent(60), "still being sent");
+  CHECK(now_ms_wall() - from < 4000, "none of it waited for the server");
+
+  /* it answers: the four that waited come as one list, and what the player has elsewhere is joined to the one here */
+  answer_request(first, "200 OK", "{\"game\":\"made-up\",\"earned\":{},\"saved\":1}");
+  test_sock_t second = next_request(server, req, 16384u, 5000);
+  CHECK(second != TEST_INVALID_SOCK, "the list arrived");
+  CHECK(strstr(req, "{\"games\":{\"made-up\":{\"one\":1770000000001,\"two\":1770000000002,\"three\":1770000000003,"
+                    "\"four\":1770000000004,\"five\":1770000000005}}}") != NULL, "every unlock in one list");
+  answer_request(second, "200 OK", "{\"saved\":4,\"achievements\":{\"elsewhere\":{\"six\":1770000000006}}}");
+  CHECK(dp_sync_wait_sent(5000), "all sent");
+  CHECK(next_request(server, req, 16384u, 50) == TEST_INVALID_SOCK, "and nothing more");
+  CHECK(dp_sync_take_answer(p, &auth, store), "the list here gained one");
+  CHECK(dp_achievements_earned_at(store, "elsewhere", "six", NULL), "the one from elsewhere");
+  CHECK(!dp_sync_take_answer(p, &auth, store), "taken in once");
+
+  /* an answer to an older sign-in says nothing about the one in use */
+  CHECK(dp_sync_send_achievements(p, &auth, store), "a whole list");
+  second = next_request(server, req, 16384u, 5000);
+  CHECK(second != TEST_INVALID_SOCK, "it arrived");
+  snprintf(auth.token, sizeof auth.token, "dpa_madeupmadeup2");
+  answer_request(second, "401 Unauthorized", "{\"error\":\"no\"}");
+  CHECK(dp_sync_wait_sent(5000), "answered");
+  CHECK(!dp_sync_take_answer(p, &auth, store) && auth.token[0], "the new sign-in stays");
+
+  /* syncing turned off with one waiting: it's never sent */
+  CHECK(dp_sync_send_achievements(p, &auth, store), "one on its way");
+  second = next_request(server, req, 16384u, 5000);
+  CHECK(second != TEST_INVALID_SOCK, "it arrived");
+  CHECK(dp_sync_send_achievements(p, &auth, store), "one waits");
+  p->settings.sync_enabled = 0;
+  CHECK(!dp_sync_take_answer(p, &auth, store), "nothing to take in");
+  answer_request(second, "200 OK", "{\"saved\":0,\"achievements\":{\"elsewhere\":{\"seven\":1770000000007}}}");
+  CHECK(dp_sync_wait_sent(5000), "the thread is done");
+  CHECK(next_request(server, req, 16384u, 50) == TEST_INVALID_SOCK, "the one that waited never came");
+  CHECK(!dp_sync_take_answer(p, &auth, store), "an answer after turning it off is dropped");
+  CHECK(!dp_achievements_earned_at(store, "elsewhere", "seven", NULL), "and nothing of it stays");
+  p->settings.sync_enabled = 1;
+
+  /* a sign-in the site no longer takes is forgotten here too */
+  CHECK(dp_sync_send_unlock(p, &auth, store, "made-up", "one", 1770000000001LL), "one more unlock");
+  second = next_request(server, req, 16384u, 5000);
+  CHECK(second != TEST_INVALID_SOCK, "it arrived");
+  answer_request(second, "401 Unauthorized", "{\"error\":\"no\"}");
+  CHECK(dp_sync_wait_sent(5000), "answered");
+  CHECK(!dp_sync_take_answer(p, &auth, store) && !auth.token[0], "signed out");
+  FILE *f = fopen(p->auth_path, "rb");
+  if (f) fclose(f);
+  CHECK(!f, "and its file is gone");
+
+  t_sock_close(server);
+  dp_achievements_free(store);
+  free(req);
+  free(store);
+  free(p);
+  return 0;
+}
+
 static int run_e2e_loopback(const char *prof_dir, const char *server_url) {
   dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
   dp_profile_auth *auth = (dp_profile_auth *)calloc(1u, sizeof *auth);
@@ -493,12 +653,42 @@ static int run_e2e_device(const char *prof_dir, const char *server_url) {
   return rc;
 }
 
+/** Sends one unlock behind, as a game does, then the whole list, as the way back to the menu does, from a profile that
+ *  is signed in already, and prints what the list here gained. */
+static int run_e2e_behind(const char *prof_dir, const char *server_url, const char *game, const char *id) {
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  dp_profile_auth *auth = (dp_profile_auth *)calloc(1u, sizeof *auth);
+  dp_achievements_store *store = (dp_achievements_store *)calloc(1u, sizeof *store);
+  CHECK(p && auth && store, "alloc");
+  char err[256];
+  CHECK(dp_profile_init(p, prof_dir, 1, err, sizeof err) && dp_profile_load_settings(p, err, sizeof err) &&
+          dp_profile_normalize_server_url(server_url, p->settings.server_url, sizeof p->settings.server_url) &&
+          dp_profile_load_auth(p, auth, err, sizeof err),
+        "a profile that is signed in");
+  p->settings.sync_enabled = 1;
+  dp_achievements_init(store, p->achievements_path);
+  CHECK(dp_achievements_load(store, p->achievements_path, err, sizeof err), "its list");
+  uint32_t before = store->count;
+  CHECK(dp_achievements_merge_unlock(store, game, id, 1770000500000LL, err, sizeof err) == 1, "one unlock");
+  CHECK(dp_sync_send_unlock(p, auth, store, game, id, 1770000500000LL) && dp_sync_wait_sent(10000), "the unlock went");
+  printf("SENT_ONE=%d\n", dp_sync_take_answer(p, auth, store));
+  CHECK(dp_sync_send_achievements(p, auth, store) && dp_sync_wait_sent(10000), "the list went");
+  int gained = dp_sync_take_answer(p, auth, store);
+  printf("SENT_LIST=%d GAINED=%u SIGNED_IN=%d\n", gained, store->count - before - 1u, auth->token[0] != 0);
+  dp_achievements_free(store);
+  free(store);
+  free(auth);
+  free(p);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (argc >= 3 && strcmp(argv[1], "--self-test") == 0) {
     if (test_url_normalization_and_pkce() != 0) return 1;
     if (test_auth_origin_and_archive_exclusion(argv[2]) != 0) return 1;
     if (test_redirect_refusal_and_loopback(argv[2]) != 0) return 1;
     if (test_json_parser_safety(argv[2]) != 0) return 1;
+    if (test_sending_behind(argv[2]) != 0) return 1;
     printf("sync tests passed\n");
     return 0;
   }
@@ -508,9 +698,12 @@ int main(int argc, char **argv) {
   if (argc >= 4 && strcmp(argv[1], "--e2e-device") == 0) {
     return run_e2e_device(argv[2], argv[3]);
   }
+  if (argc >= 6 && strcmp(argv[1], "--e2e-behind") == 0) {
+    return run_e2e_behind(argv[2], argv[3], argv[4], argv[5]);
+  }
   if (argc >= 3 && strcmp(argv[1], "--check-redirect") == 0) {
     return run_check_redirect(argv[2]);
   }
-  fprintf(stderr, "Usage: test_sync --self-test <dir> | --e2e-loopback <dir> <url> | --e2e-device <dir> <url> | --check-redirect <url>\n");
+  fprintf(stderr, "Usage: test_sync --self-test <dir> | --e2e-loopback <dir> <url> | --e2e-device <dir> <url> | --e2e-behind <dir> <url> <game> <id> | --check-redirect <url>\n");
   return 2;
 }

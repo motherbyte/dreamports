@@ -50,6 +50,7 @@
 #include <process.h>
 #else
 #include <pthread.h>
+#include <signal.h>
 #endif
 
 #define MAX_OPTIONALS 32
@@ -59,6 +60,7 @@
 #define MAX_MODULE_DIRS 16
 #define MAX_HOLDS 16
 #define MAX_CAPTURES 32
+#define SYNC_LAST_WAIT_MS 3000 /* for what is still on its way to the player's profile once the window is gone */
 
 typedef struct kv_arg {
   char key[128];
@@ -2217,6 +2219,15 @@ static int run_about_screen(
   int *out_window_closed
 );
 
+/** Takes in what the player's profile answered behind the screens (sync.h), and shows on the cards what it brought. */
+static void take_sync_answer(
+  const dp_profile *profile, int use_profile, dp_profile_auth *auth, dp_achievements_store *achievements, dp_catalog *cat
+) {
+  if (use_profile && dp_sync_take_answer(profile, auth, achievements) && cat) {
+    dp_catalog_sync_achievements(cat, achievements);
+  }
+}
+
 static int run_settings_screen(
   dp_host *host,
   launcher_opts *opts,
@@ -2360,6 +2371,7 @@ static int run_settings_screen(
       dp_host_clear_dialog(host);
     }
 
+    take_sync_answer(profile, use_profile, auth, achievements, cat);
     if (use_profile && flow->kind == DP_SYNC_FLOW_LOOPBACK) {
       dp_sync_result sres;
       int pr = dp_sync_poll_loopback(flow, profile, auth, achievements, &sres, err, sizeof err);
@@ -2835,7 +2847,7 @@ static void on_game_unlock(const char *id, void *userdata) {
       dp_sync_is_signed_in_for_server(ctx->auth, ctx->profile->settings.server_url)) {
     int64_t ts = 0;
     if (dp_achievements_earned_at(ctx->store, ctx->info->game_id, id, &ts) && ts > 0) {
-      (void)dp_sync_push_unlock(ctx->profile, ctx->auth, ctx->info->game_id, id, ts);
+      (void)dp_sync_send_unlock(ctx->profile, ctx->auth, ctx->store, ctx->info->game_id, id, ts);
     }
   }
   if (ctx->host && ctx->toast_pixels) {
@@ -5704,6 +5716,7 @@ static int run_profile_screen(
       dp_host_clear_dialog(host);
     }
 
+    take_sync_answer(profile, use_profile, auth, achievements, cat);
     if (use_profile && flow->kind == DP_SYNC_FLOW_LOOPBACK) {
       dp_sync_result sres;
       int pr = dp_sync_poll_loopback(flow, profile, auth, achievements, &sres, err, sizeof err);
@@ -6076,11 +6089,7 @@ static int play_catalog_game_and_return(
     host, &cat->games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
     game_dump, game_sound, io_last_session, &closed, game_err, sizeof game_err, io_script_pos
   );
-  if (use_profile && profile->settings.sync_enabled &&
-      dp_sync_is_signed_in_for_server(auth, profile->settings.server_url)) {
-    char serr[512];
-    (void)dp_sync_achievements(profile, auth, achievements, NULL, serr, sizeof serr);
-  }
+  if (use_profile) (void)dp_sync_send_achievements(profile, auth, achievements);
   dp_catalog_sync_achievements(cat, achievements);
   if (closed) return 0;
   if (rc != 0) {
@@ -6361,6 +6370,7 @@ static int run_catalog_mode(
       dp_host_window_size(host, &ww, &wh);
       dp_catalog_ui_set_size(ui, ww, wh);
     }
+    take_sync_answer(profile, use_profile, auth, achievements, &cat);
     dp_catalog_ui_set_status(ui, local_menu_sounds, dp_host_gamepad_connected(host));
   dp_catalog_ui_set_input_mode(ui, dp_host_input_mode(host));
 
@@ -6771,7 +6781,18 @@ static int parse_window_size_arg(const char *arg, int *out_w, int *out_h) {
   return 1;
 }
 
+#ifndef _WIN32
+static void on_hang_up(int sig) {
+  (void)sig;
+}
+#endif
+
 static int dp_launcher_main(int argc, char **argv) {
+#ifndef _WIN32
+  /* A server that hangs up while it's written to is an error to read, not the end of the launcher. SIG_IGN would do
+     too, but the programs the launcher opens, such as the browser, would start with it. */
+  (void)signal(SIGPIPE, on_hang_up);
+#endif
   dp_host_init_platform();
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
@@ -7588,9 +7609,15 @@ static int dp_launcher_main(int argc, char **argv) {
   }
 
 done:
-  /* a browser still on its way to the report it was opened for */
+  /* the window is gone by now: a browser still on its way to the report it was opened for gets a moment to take it */
+  (void)fflush(stdout);
   (void)dp_net_serve_end(REPORT_LAST_WAIT_MS);
-  if (achievements_inited) dp_achievements_free(&achievements);
+  if (achievements_inited) {
+    /* and so does an unlock still on its way */
+    (void)dp_sync_wait_sent(SYNC_LAST_WAIT_MS);
+    take_sync_answer(profile, use_profile, auth, &achievements, NULL);
+    dp_achievements_free(&achievements);
+  }
   memset(auth, 0, sizeof *auth);
   free(auth);
   free(controls);
@@ -7605,6 +7632,12 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char **argv) {
 }
 #else
 int main(int argc, char **argv) {
-  return dp_launcher_main(argc, argv);
+  int rc = dp_launcher_main(argc, argv);
+  if (!dp_sync_wait_sent(0)) {
+    /* a server that hasn't answered still holds the thread that sends: everything is saved, so end without its libraries being closed under it */
+    (void)fflush(NULL);
+    _Exit(rc);
+  }
+  return rc;
 }
 #endif
