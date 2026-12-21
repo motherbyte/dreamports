@@ -5,6 +5,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "copies.h"
 #include "disc_hash.h"
 #include "setup_ui.h"
@@ -12,6 +18,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#ifdef _WIN32
+#include <sys/utime.h>
+#else
+#include <utime.h>
+#endif
 
 #define ASSERT_TRUE(cond)                                                     \
   do {                                                                        \
@@ -58,8 +70,136 @@ static int test_sha1_vectors(void) {
   return 0;
 }
 
+/* Writes `path` and dates it `at`, so a test can change what's in a file without its size or date showing it. */
+static int write_dated(const char *path, const uint8_t *data, size_t len, time_t at) {
+  if (!write_bytes(path, data, len)) return 0;
+#ifdef _WIN32
+  struct _utimbuf times = {at, at};
+  return _utime(path, &times) == 0;
+#else
+  struct utimbuf times = {at, at};
+  return utime(path, &times) == 0;
+#endif
+}
+
+static int read_text(const char *path, char *out, size_t out_size) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  size_t n = fread(out, 1, out_size - 1u, f);
+  fclose(f);
+  out[n] = '\0';
+  return 1;
+}
+
+static int write_store(const char *path, const char *game, const char *sha1, const char *copy, const char *size_and_mark) {
+  char text[8192];
+  int n = snprintf(text, sizeof text, "dp-copies-v1\n%s\tmain\t%s\tUSA\t%s%s\n", game, sha1, copy, size_and_mark);
+  return n > 0 && (size_t)n < sizeof text && write_bytes(path, (const uint8_t *)text, (size_t)n);
+}
+
+/* A remembered copy is read whole once, and again only when its size or its date has changed. */
+static int test_read_once(const char *dir) {
+  char p_copy[4096], p_store[4096], p_cue[4096], p_one[4096], p_two[4096], text[8192], tail[128], err[256];
+  snprintf(p_copy, sizeof p_copy, "%s/once.gba", dir);
+  snprintf(p_store, sizeof p_store, "%s/once.tsv", dir);
+  snprintf(p_cue, sizeof p_cue, "%s/once.cue", dir);
+  snprintf(p_one, sizeof p_one, "%s/once-1.bin", dir);
+  snprintf(p_two, sizeof p_two, "%s/once-2.bin", dir);
+  const uint8_t right[16] = {'R', 'I', 'G', 'H', 'T', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  const uint8_t wrong[16] = {'W', 'R', 'O', 'N', 'G', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+  char right_sha1[41], wrong_sha1[41], mark[DP_IMAGE_MARK_SIZE], other[DP_IMAGE_MARK_SIZE];
+  sha1_buf_hex(right, sizeof right, right_sha1);
+  sha1_buf_hex(wrong, sizeof wrong, wrong_sha1);
+  const time_t old = time(NULL) - 100;
+
+  dp_copy_version vers[1] = {{"USA", right_sha1, "ONCE", "ONCE", sizeof right}};
+  dp_copy_slot slot = {"main", "Once", DP_COPY_CARTRIDGE, 1, ".gba", 32u, vers, 1u};
+  dp_module_info info;
+  memset(&info, 0, sizeof info);
+  info.game_id = "once";
+  info.copy_count = 1u;
+  info.copies = &slot;
+
+  /* No mark for a file that isn't there, or for one written a moment ago */
+  ASSERT_TRUE(!dp_image_mark(p_copy, 0, mark) && mark[0] == '\0');
+  ASSERT_TRUE(write_bytes(p_copy, right, sizeof right));
+  ASSERT_TRUE(!dp_image_mark(p_copy, 0, mark) && mark[0] == '\0');
+
+  /* A line from before marks: the copy is read, and what was read goes in the store */
+  ASSERT_TRUE(write_dated(p_copy, right, sizeof right, old));
+  ASSERT_TRUE(dp_image_mark(p_copy, 0, mark));
+  ASSERT_TRUE(write_store(p_store, "once", right_sha1, p_copy, ""));
+  dp_copies_state st;
+  dp_copies_init(&st, &info, p_store);
+  ASSERT_TRUE(dp_copies_load_remembered(&st, err, sizeof err) && dp_copies_ready(&st));
+  ASSERT_TRUE(strcmp(st.slots[0].mark, mark) == 0);
+  snprintf(tail, sizeof tail, "\t16\t%s\n", mark);
+  ASSERT_TRUE(read_text(p_store, text, sizeof text) && strstr(text, tail) != NULL);
+
+  /* The store's mark is enough: this file holds other bytes, and nothing in this run has read it */
+  char p_kept[4096];
+  snprintf(p_kept, sizeof p_kept, "%s/kept.gba", dir);
+  ASSERT_TRUE(write_dated(p_kept, wrong, sizeof wrong, old));
+  ASSERT_TRUE(dp_image_mark(p_kept, 0, mark));
+  snprintf(tail, sizeof tail, "\t16\t%s", mark);
+  ASSERT_TRUE(write_store(p_store, "once", right_sha1, p_kept, tail));
+  dp_copies_init(&st, &info, p_store);
+  ASSERT_TRUE(dp_copies_load_remembered(&st, err, sizeof err) && dp_copies_ready(&st));
+  ASSERT_TRUE(st.slots[0].size_bytes == 16u && strcmp(st.slots[0].sha1, right_sha1) == 0);
+
+  /* With another date it's read, found changed, and said so */
+  ASSERT_TRUE(write_dated(p_kept, wrong, sizeof wrong, old + 10));
+  dp_copies_init(&st, &info, p_store);
+  ASSERT_TRUE(dp_copies_load_remembered(&st, err, sizeof err) && !dp_copies_ready(&st));
+  ASSERT_TRUE(st.slots[0].missing_saved && strstr(st.slots[0].status, "changed") != NULL);
+  ASSERT_TRUE(read_text(p_store, text, sizeof text) && strstr(text, wrong_sha1) != NULL && strstr(text, right_sha1) == NULL);
+
+  /* A copy that no longer fits isn't read at every start either, but is once it changes again */
+  ASSERT_TRUE(write_dated(p_kept, right, sizeof right, old + 10));
+  dp_copies_init(&st, &info, p_store);
+  ASSERT_TRUE(dp_copies_load_remembered(&st, err, sizeof err) && !dp_copies_ready(&st));
+  ASSERT_TRUE(write_dated(p_kept, right, sizeof right, old + 20));
+  dp_copies_init(&st, &info, p_store);
+  ASSERT_TRUE(dp_copies_load_remembered(&st, err, sizeof err) && dp_copies_ready(&st));
+
+  /* A line whose mark or SHA-1 isn't one is read as a line without a mark */
+  ASSERT_TRUE(write_dated(p_kept, wrong, sizeof wrong, old + 30));
+  ASSERT_TRUE(write_store(p_store, "once", right_sha1, p_kept, "\t16\tnot-a-mark"));
+  dp_copies_init(&st, &info, p_store);
+  ASSERT_TRUE(dp_copies_load_remembered(&st, err, sizeof err) && !dp_copies_ready(&st));
+
+  /* A copy kept for this visit only is read once a run too, and a size the slot doesn't allow still counts */
+  const char *once = p_copy;
+  dp_copies_init(&st, &info, NULL);
+  ASSERT_TRUE(dp_copies_add_files(&st, &once, 1, "main", 0, NULL, 0u) == 1);
+  ASSERT_TRUE(write_dated(p_copy, wrong, sizeof wrong, old));
+  dp_copies_init(&st, &info, NULL);
+  ASSERT_TRUE(dp_copies_add_files(&st, &once, 1, "main", 0, NULL, 0u) == 1);
+  dp_copy_slot small = slot;
+  small.max_bytes = 8u;
+  dp_hash_result hr;
+  ASSERT_TRUE(!dp_copies_verify_slot(&small, p_copy, &hr, NULL, 0u, err, sizeof err));
+  ASSERT_TRUE(strstr(err, "larger") != NULL);
+
+  /* A disc in several files is marked by every one of them */
+  const char *cue = "FILE \"once-1.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n"
+                    "FILE \"once-2.bin\" BINARY\n  TRACK 02 AUDIO\n    INDEX 01 00:00:00\n";
+  ASSERT_TRUE(write_dated(p_cue, (const uint8_t *)cue, strlen(cue), old));
+  ASSERT_TRUE(write_dated(p_one, right, sizeof right, old) && write_dated(p_two, right, sizeof right, old));
+  ASSERT_TRUE(dp_image_mark(p_cue, 1, mark));
+  ASSERT_TRUE(dp_hash_file_image(p_cue, 1, 0u, &hr, err, sizeof err) && strcmp(hr.mark, mark) == 0);
+  ASSERT_TRUE(write_dated(p_two, right, sizeof right, old + 10));
+  ASSERT_TRUE(dp_image_mark(p_cue, 1, other) && strcmp(other, mark) != 0);
+  ASSERT_TRUE(write_dated(p_two, right, sizeof right - 1u, old));
+  ASSERT_TRUE(dp_image_mark(p_cue, 1, other) && strcmp(other, mark) != 0);
+  ASSERT_TRUE(remove(p_two) == 0);
+  ASSERT_TRUE(!dp_image_mark(p_cue, 1, other) && other[0] == '\0');
+  return 0;
+}
+
 static int run_self_tests(const char *dir) {
   ASSERT_TRUE(test_sha1_vectors() == 0);
+  ASSERT_TRUE(test_read_once(dir) == 0);
 
   char p_main[4096], p_addon[4096], p_wrong[4096], p_big[4096], p_empty[4096];
   char p_cue[4096], p_tr1[4096], p_tr2[4096], p_badcue[4096], p_store[4096], p_tmp[4096];

@@ -33,6 +33,7 @@ typedef struct dp_copy_slot_state {
   char path[DP_COPIES_PATH_MAX];
   char sha1[41];
   uint64_t size_bytes;
+  char mark[DP_IMAGE_MARK_SIZE];
   char version_name[256];
   char status[256];
   int status_is_error;
@@ -76,7 +77,11 @@ int dp_copies_verify_slot(
   size_t err_size
 );
 
-/** Loads and re-verifies remembered paths for `st->info->game_id` from `st->store_path`. Returns 1 if file opened or absent, 0 on read/parse error. */
+/**
+ * Loads and checks the remembered paths for `st->info->game_id` from `st->store_path`. A copy is read whole only when its
+ * size or date isn't what the store last kept (dp_image_mark()), and what was read is kept for next time.
+ * Returns 1 if file opened or absent, 0 on read/parse error.
+ */
 int dp_copies_load_remembered(dp_copies_state *st, char *err, size_t err_size);
 
 /** Saves all ready slots (when st->remember is set) atomically into `st->store_path`, preserving other games' entries. */
