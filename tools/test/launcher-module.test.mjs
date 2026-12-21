@@ -5738,7 +5738,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     writeFileSync(modSrc, [
       '#include "console.h"',
       'static uint32_t frames;',
-      'static uint32_t *far;',
+      'static uint32_t *far, sung;',
       'void game_start(void) { frames = 0; }',
       'void game_step(uint32_t buttons) {',
       '  (void)buttons;',
@@ -5748,7 +5748,8 @@ test('a game that stops opens the stopped view in the game, sends its report in 
       '  if (frames == 600u) __builtin_trap();',
       '}',
       'void game_draw(void) { uint32_t *px = kit_screen(SCREEN_W, SCREEN_H); for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF000000u | frames; }',
-      'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) { left[i] = 0.0f; right[i] = 0.0f; } }',
+      // its sound counts the samples made so far, as a console's sound moves on only as it is made
+      'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++, sung++) { left[i] = (float)(sung % 499u) / 512.0f; right[i] = (float)(frames % 499u) / 512.0f; } }',
     ].join('\n'));
     const meta = {
       gameId: 'stops-test',
@@ -5784,10 +5785,10 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     // Rewind (A), which goes back 10 seconds, 500 frames, from the 599 played to frame 99; the game stops at 600
     // again; then Send report (D, A), which a site that can't be reached leaves on this computer; then Quit (D, A)
     const prof = join(work, 'prof');
-    const gameDump = join(work, 'game.bin'), stoppedDump = join(work, 'stopped.bin');
+    const gameDump = join(work, 'game.bin'), stoppedDump = join(work, 'stopped.bin'), soundDump = join(work, 'sound.bin');
     const run = spawnSync(launcher, [
       modPath, copyPath, '--allow-unsigned', '--headless', '--profile', prof, '--server-url', 'http://127.0.0.1:1',
-      '--dump', gameDump, '--dump-stopped', stoppedDump, '--ui-keys', 'ADADA',
+      '--dump', gameDump, '--dump-sound', soundDump, '--dump-stopped', stoppedDump, '--ui-keys', 'ADADA',
     ], { encoding: 'utf8', env, timeout: 120000 });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stderr.match(/The game stopped/g)?.length, 2, run.stderr);
@@ -5795,6 +5796,12 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     const expected = [...Array.from({ length: 599 }, (_, i) => i + 1), ...Array.from({ length: 500 }, (_, i) => i + 100)];
     assert.deepEqual(seen, expected, 'every frame shown counts on from the frame gone back to');
     assert.match(run.stdout, /^frames=1099 /m);
+    // and sounds the same as the first time through: the frames played again unseen made their sound too
+    const sound = readFileSync(soundDump);
+    const perFrame = sound.length / 1099;
+    assert.ok(Number.isInteger(perFrame) && perFrame > 0, `sound: ${sound.length} bytes`);
+    assert.ok(sound.subarray(599 * perFrame).equals(sound.subarray(99 * perFrame, 599 * perFrame)), 'the sound after going back is the sound those frames had');
+    assert.ok(!sound.subarray(99 * perFrame, 100 * perFrame).equals(sound.subarray(100 * perFrame, 101 * perFrame)), 'the made-up sound changes from frame to frame');
     // the sheet was drawn each time it was up: once before Rewind, four times before Quit
     const sheetFrame = statSync(stoppedDump).size / 5;
     assert.ok(Number.isInteger(sheetFrame) && sheetFrame > frameBytes, `stopped view pictures: ${statSync(stoppedDump).size} bytes`);
