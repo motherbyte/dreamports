@@ -48,6 +48,9 @@ typedef struct dp_viewer_ui {
   int pic_scroll_y;
   int sound_idx;
   int sound_scroll;
+  int pull_on;    /* what a finger pulls: 1 the list of parts, 2 what is shown of the picked one */
+  int pull_rest;  /* how far it pulled a list short of its next row */
+  int lists_free; /* a finger moved a list, which may leave what is picked out of sight until a key is pressed */
   int playing_sound;
   int palette_idx;
   int bpp_mode;
@@ -96,6 +99,13 @@ void dp_viewer_ui_set_bar(
 
 /** Sets the footer status message rendered on the Asset Viewer screen. */
 void dp_viewer_ui_set_note(dp_viewer_ui *ui, const char *note, int is_error);
+
+/**
+ * Lets a finger pull the list of parts, or the picture, the facts or the sounds beside it: whichever it was put down on,
+ * at `from_x`, `from_y`, as `landed` says it was just now. `dx` and `dy` are how much further it goes, in pixels.
+ * Returns 0 once that is at its end.
+ */
+int dp_viewer_ui_pull(dp_viewer_ui *ui, const dp_viewer_doc *doc, int landed, int from_x, int from_y, int dx, int dy);
 
 /** Marks which sound index is currently playing (`-1` when stopped). */
 void dp_viewer_ui_set_playing(dp_viewer_ui *ui, int sound_index);

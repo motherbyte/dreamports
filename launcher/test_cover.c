@@ -544,10 +544,167 @@ static void check_window_keys(void) {
   dp_host_close(host);
 }
 
+/* What a system with a touch screen tells for a finger in the window at `x`, `y`: the finger's own event, after one of a
+   mouse it makes of it. `made_of_mouse` is the other way round, a finger the system makes of the mouse. */
+static void system_touch(Uint32 type, float x, float y, int win_w, int win_h, int made_of_mouse) {
+  SDL_Event ev;
+  SDL_zero(ev);
+  if (type == SDL_EVENT_FINGER_MOTION) {
+    ev.type = SDL_EVENT_MOUSE_MOTION;
+    ev.motion.which = made_of_mouse ? 1 : SDL_TOUCH_MOUSEID;
+    ev.motion.x = x;
+    ev.motion.y = y;
+  } else {
+    ev.type = type == SDL_EVENT_FINGER_DOWN ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    ev.button.which = made_of_mouse ? 1 : SDL_TOUCH_MOUSEID;
+    ev.button.button = SDL_BUTTON_LEFT;
+    ev.button.down = type == SDL_EVENT_FINGER_DOWN;
+    ev.button.x = x;
+    ev.button.y = y;
+  }
+  CHECK(SDL_PushEvent(&ev), "a mouse's event");
+  SDL_zero(ev);
+  ev.type = type;
+  ev.tfinger.touchID = made_of_mouse ? SDL_MOUSE_TOUCHID : 5;
+  ev.tfinger.fingerID = 9;
+  ev.tfinger.x = x / (float)win_w;
+  ev.tfinger.y = y / (float)win_h;
+  CHECK(SDL_PushEvent(&ev), "and a finger's");
+}
+
+/* A finger on a menu, on a screen that asks for everything `scale` times as large: it presses as it lifts, where it landed, and one that
+   moves scrolls instead, by the menu's pixels. The mouse stays as it was. */
+static void check_menu_finger(float scale, int win_w, int win_h) {
+  enum { X = 200, Y = 150 };
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "finger";
+  cfg.screen_width = GW;
+  cfg.screen_height = GH;
+  cfg.sound_rate = 48000.0;
+  cfg.headless = 1;
+  cfg.headless_win_w = win_w;
+  cfg.headless_win_h = win_h;
+  cfg.ui_scale = scale;
+  cfg.native_ui = 1;
+  char err[256];
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for a finger");
+  if (!host) return;
+  const float k = dp_host_menu_scale(host);
+  const float nx = ((float)X + 0.5f) * k / (float)win_w, step = k / (float)win_h, ny = ((float)Y + 0.5f) * step;
+  dp_host_events ev;
+
+  /* a tap */
+  dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+  dp_host_poll(host, &ev);
+  CHECK(ev.finger.landed && ev.finger.down && ev.finger.from_x == X && ev.finger.from_y == Y, "a finger lands on a menu");
+  CHECK(ev.mouse_down && !ev.mouse_clicked && ev.mouse_x == X && ev.mouse_y == Y && !ev.pointer_away, "and is where the pointer would be, pressing nothing yet");
+  CHECK(dp_host_input_mode(host) == DP_UI_INPUT_TOUCH, "the hints are a finger's");
+  dp_host_inject_touch(host, 7, DP_TOUCH_MOVE, nx, ny - 5.0f * step);
+  dp_host_poll(host, &ev);
+  CHECK(!ev.finger.landed && ev.finger.y == Y - 5 && ev.mouse_y == Y - 5 && !ev.mouse_clicked && ev.finger.scroll_y == 0, "it moves a little");
+  dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny - 5.0f * step);
+  dp_host_poll(host, &ev);
+  CHECK(ev.mouse_clicked && ev.mouse_x == X && ev.mouse_y == Y && ev.menu_mouse_x == X && ev.menu_mouse_y == Y, "lifting, it presses where it landed");
+  CHECK(!ev.mouse_down && !ev.finger.down, "and is gone");
+  dp_host_poll(host, &ev);
+  CHECK(!ev.mouse_clicked && ev.finger.scroll_y == 0, "having pressed once");
+
+  /* a pull that ends still, and one that lets go while moving */
+  for (int flick = 0; flick < 2; flick++) {
+    int went = 0, went_on = 0, clicks = 0;
+    dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+    for (int i = 0; i <= 10; i++) {
+      if (i > 0) dp_host_inject_touch(host, 7, DP_TOUCH_MOVE, nx, ny - 8.0f * (float)i * step);
+      dp_host_poll(host, &ev);
+      went += ev.finger.scroll_y;
+      clicks += ev.mouse_clicked;
+      CHECK(ev.finger.scroll_x == 0 && ev.pointer_away == (i >= 2), "a finger pulls the rows");
+    }
+    for (int i = 0; i < 5 && !flick; i++) dp_host_poll(host, &ev);
+    dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny - 80.0f * step);
+    for (int i = 0; i < 200; i++) {
+      dp_host_poll(host, &ev);
+      went_on += ev.finger.scroll_y;
+      clicks += ev.mouse_clicked;
+      CHECK(ev.pointer_away && !ev.mouse_down, "and points at nothing after");
+    }
+    CHECK(went >= 71 && went <= 73, "as far as it goes, in the menu's pixels");
+    CHECK(clicks == 0, "and presses nothing");
+    CHECK(flick ? went_on > 140 && went_on < 170 : went_on == 0, "they go on only when it lets go while moving");
+  }
+
+  /* whatever else moves in the menu ends that, and so do the rows' end and the next menu */
+  for (int how = 0; how < 5; how++) {
+    dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+    for (int i = 0; i <= 10; i++) {
+      dp_host_inject_touch(host, 7, DP_TOUCH_MOVE, nx, ny - 8.0f * (float)i * step);
+      dp_host_poll(host, &ev);
+    }
+    dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny - 80.0f * step);
+    dp_host_poll(host, &ev);
+    dp_host_poll(host, &ev);
+    CHECK(ev.finger.scroll_y > 0, "the rows glide");
+    if (how == 0) dp_host_inject_ui_key_name(host, "ArrowUp");
+    else if (how == 1) dp_host_inject_mouse_click(host, X, Y);
+    else if (how == 2) dp_host_stop_glide(host);
+    else if (how == 3) dp_host_hold_finger(host);
+    else CHECK(dp_host_reconfigure(host, &cfg, err, sizeof err), "another menu");
+    dp_host_poll(host, &ev);
+    CHECK(ev.mouse_clicked == (how == 1), "a click is still one");
+    dp_host_poll(host, &ev);
+    CHECK(ev.finger.scroll_y == 0, "until something ends it");
+    dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+    dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny);
+    dp_host_poll(host, &ev);
+    CHECK(ev.mouse_clicked, "and then a tap is a tap");
+  }
+
+  /* a finger still down as another menu opens is none of that one's */
+  dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+  dp_host_poll(host, &ev);
+  CHECK(dp_host_reconfigure(host, &cfg, err, sizeof err), "a menu opens under a finger");
+  dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny);
+  dp_host_poll(host, &ev);
+  CHECK(!ev.mouse_clicked && !ev.finger.landed && !ev.finger.down, "which presses nothing in it");
+
+  /* a system that tells of a mouse too for each finger */
+  const float wx = ((float)X + 0.5f) * k, wy = ((float)Y + 0.5f) * k;
+  int clicks = 0, went = 0;
+  for (int i = 0; i <= 12; i++) {
+    system_touch(i == 0 ? SDL_EVENT_FINGER_DOWN : i == 12 ? SDL_EVENT_FINGER_UP : SDL_EVENT_FINGER_MOTION, wx, wy - 6.0f * k * (float)(i < 12 ? i : 11), win_w, win_h, 0);
+    dp_host_poll(host, &ev);
+    clicks += ev.mouse_clicked;
+    went += ev.finger.scroll_y;
+  }
+  CHECK(clicks == 0 && went >= 57, "a pull is a pull there too");
+  dp_host_stop_glide(host);
+  for (int i = 0; i < 2; i++) {
+    system_touch(i ? SDL_EVENT_FINGER_UP : SDL_EVENT_FINGER_DOWN, wx, wy, win_w, win_h, 0);
+    dp_host_poll(host, &ev);
+    CHECK(ev.mouse_clicked == i && ev.finger.down == !i, "and a tap one press, as it lifts");
+  }
+  /* and one that tells of a finger too for the mouse, which presses at once and pulls nothing */
+  clicks = went = 0;
+  for (int i = 0; i <= 12; i++) {
+    system_touch(i == 0 ? SDL_EVENT_FINGER_DOWN : i == 12 ? SDL_EVENT_FINGER_UP : SDL_EVENT_FINGER_MOTION, wx, wy - 6.0f * k * (float)(i < 12 ? i : 11), win_w, win_h, 1);
+    dp_host_poll(host, &ev);
+    CHECK(ev.mouse_clicked == (i == 0) && !ev.finger.down && !ev.pointer_away, "the mouse is a mouse");
+    went += ev.finger.scroll_y;
+  }
+  CHECK(went == 0 && dp_host_input_mode(host) == DP_UI_INPUT_KEYS, "all the way");
+  dp_host_close(host);
+}
+
 int main(void) {
   /* whoever runs this: the windows it opens, one of them not hidden, are on SDL's own made-up screen */
   SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
   check_window_keys();
+  check_menu_finger(1.0f, 900, 600);
+  check_menu_finger(1.5f, 1600, 1000);
+  check_menu_finger(2.625f, 1080, 2400);
   check_large_screen(2.0f, 1600, 1000, 800, 500, 2.0f, 2);
   check_large_screen(1.5f, 1600, 1000, 1067, 667, 1.5f, 2);
   check_large_screen(1.25f, 1000, 700, 800, 560, 1.25f, 1);

@@ -345,6 +345,75 @@ static void test_iso_tim_vag(const char *dir) {
   free(doc);
 }
 
+/* A finger on a phone's viewer pulls what it landed on: the parts at `y` 170, or what is shown of the picked one at 300,
+   whichever part it is. */
+static int pull(dp_viewer_ui *ui, const dp_viewer_doc *doc, int y, int dx, int dy) {
+  return dp_viewer_ui_pull(ui, doc, 1, 190, y, 0, 0) && dp_viewer_ui_pull(ui, doc, 0, 190, y, dx, dy);
+}
+
+static void test_finger(const dp_viewer_doc *from) {
+  dp_viewer_doc *doc = (dp_viewer_doc *)malloc(sizeof *doc);
+  dp_viewer_ui *ui = (dp_viewer_ui *)malloc(sizeof *ui);
+  CHECK(doc != NULL && ui != NULL, "alloc a viewer for a finger");
+  *doc = *from; /* its pictures and sounds, never freed here */
+  dp_viewer_sound beep = doc->sounds[0];
+  while (doc->sound_count < 12u) doc->sounds[doc->sound_count++] = beep;
+  dp_frame f;
+  dp_viewer_ui_init(ui, doc);
+  dp_viewer_ui_set_viewport(ui, 384, 480);
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(!dp_viewer_ui_pull(ui, doc, 1, 190, 60, 0, 0) && !dp_viewer_ui_pull(ui, doc, 0, 190, 60, 0, 200), "the title isn't a list");
+
+  /* four parts, two of them seen: a finger moves them by whole ones of 34 pixels, and keeps what is left over */
+  CHECK(ui->part_idx == 0 && ui->part_scroll == 0, "the first part is picked");
+  CHECK(pull(ui, doc, 170, 0, 30) && ui->part_scroll == 0, "not a whole part yet");
+  CHECK(dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, 4) && ui->part_scroll == 1, "then one");
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->part_scroll == 1 && ui->part_idx == 0, "which stays so, with the picked one out of sight");
+  CHECK(!dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, 500) && ui->part_scroll == 2, "up to the last");
+  CHECK(!pull(ui, doc, 170, 0, 40) && ui->part_scroll == 2, "and no further");
+  CHECK(!dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, 30), "the same finger still going on");
+  CHECK(dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, -34) && ui->part_scroll == 1, "its way back starts at once");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0) == DP_VIEWER_ACT_NONE && ui->part_idx == 1, "a key picks the next part");
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_PREV_PART, 0, 0, 0, 0);
+  CHECK(ui->part_idx == 0 && ui->part_scroll == 0, "and brings the picked one back in sight");
+
+  /* the facts, a whole one at a time, each as high as its words */
+  CHECK(pull(ui, doc, 300, 0, 10) && ui->fact_scroll == 0 && ui->part_scroll == 0, "not a whole fact yet");
+  CHECK(dp_viewer_ui_pull(ui, doc, 0, 190, 300, 0, 90) && ui->fact_scroll >= 1, "then some");
+  CHECK(!dp_viewer_ui_pull(ui, doc, 0, 190, 300, 0, 9000), "up to the last");
+  int most = ui->fact_scroll;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->fact_scroll == most && most > 1 && most < (int)doc->fact_count, "that fills the panel");
+  CHECK(!pull(ui, doc, 300, 0, -9000) && ui->fact_scroll == 0, "and back to the first");
+
+  /* a picture, both ways, as far as its edges */
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0);
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0);
+  ui->zoom = 4;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->part_idx == 2 && ui->pic_scroll_x == 0 && ui->pic_scroll_y == 0, "on a picture larger than its place");
+  CHECK(pull(ui, doc, 330, 13, 21) && ui->pic_scroll_x == 13 && ui->pic_scroll_y == 21, "which goes as the finger does");
+  CHECK(pull(ui, doc, 330, 9000, 9000), "up to its far corner");
+  const int far_x = ui->pic_scroll_x, far_y = ui->pic_scroll_y;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(far_x > 13 && far_y > 21 && ui->pic_scroll_x == far_x && ui->pic_scroll_y == far_y, "where it is drawn");
+  CHECK(!pull(ui, doc, 330, 5, 5) && ui->pic_scroll_x == far_x && ui->pic_scroll_y == far_y, "and no further");
+
+  /* and the sounds, with the one that plays still picked */
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0);
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->part_idx == 3 && ui->sound_scroll == 0, "on the sounds");
+  CHECK(!pull(ui, doc, 330, 0, 9000) && ui->sound_scroll > 0 && ui->sound_idx == 0, "they go up to the last, the first still picked");
+  most = ui->sound_scroll;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->sound_scroll == most, "and stay there");
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_DOWN, 0, 0, 0, 0);
+  CHECK(ui->sound_idx == 1 && ui->sound_scroll <= 1, "until a key goes on from it");
+  free(ui);
+  free(doc);
+}
+
 static void test_corrupt_and_ui(const char *dir) {
   char bad_path[512];
   snprintf(bad_path, sizeof bad_path, "%s/empty.gba", dir);
@@ -394,6 +463,8 @@ static void test_corrupt_and_ui(const char *dir) {
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_PLAY, 0, 0, 0, 0) == DP_VIEWER_ACT_TOGGLE_PLAY, "play toggles audio");
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, 0, 0, 0, 0) == DP_VIEWER_ACT_TOGGLE_PLAY, "activate toggles audio");
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_SECONDARY, 0, 0, 0, 0) == DP_VIEWER_ACT_STOP_AUDIO, "secondary stops audio");
+
+  test_finger(doc);
 
   dp_viewer_free(doc);
   free(ui);

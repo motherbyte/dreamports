@@ -73,6 +73,9 @@ void dp_report_ui_free(dp_report_ui *ui);
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_report_ui_set_viewport(dp_report_ui *ui, int w, int h);
 
+/** Moves the rows by `dy` pixels, down to what is below when positive, as a finger that pulls them does. */
+int dp_report_ui_scroll_pixels(dp_report_ui *ui, int dy);
+
 /** Scrolls Report screen content by mouse wheel delta (`wheel_y > 0` scrolls up). */
 int dp_report_ui_scroll_wheel(dp_report_ui *ui, int wheel_y);
 

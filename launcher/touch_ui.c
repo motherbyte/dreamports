@@ -19,6 +19,20 @@
 /* What stays free on each side of Select, upright, where a phone's own strips leave the buttons little room. */
 #define DP_TOUCH_SELECT_GAP 8
 
+/* How far a finger goes, in a menu's pixels, before it's a pull and no longer a tap: as far as on Android. */
+#define DP_PULL_SLOP 8.0f
+/* A pull at least this many times as far one way as the other goes only that way. */
+#define DP_PULL_STRAIGHT 2.0f
+/* How fast a finger went as it let go is read over its last moments, and is nothing when it stood still in them. */
+#define DP_PULL_TRAIL_MS 100u
+#define DP_PULL_STILL_MS 50u
+/* A glide: the least and the most speed it starts with and the least it goes on with, in pixels per millisecond, and
+   how many milliseconds it takes to lose nearly two thirds of it. */
+#define DP_GLIDE_START 0.05f
+#define DP_GLIDE_MOST 6.0f
+#define DP_GLIDE_END 0.02f
+#define DP_GLIDE_MS 325.0f
+
 static int clamp_int(int v, int lo, int hi) {
   if (v < lo) return lo;
   if (v > hi) return hi;
@@ -512,6 +526,142 @@ void dp_touch_ui_handle_pointer(
     f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
   }
   recompute_held_state(ui, layout);
+}
+
+static void add_to_trail(dp_touch_pull *p, float x, float y, uint64_t now_ms) {
+  if (p->trail_count == DP_TOUCH_PULL_TRAIL) {
+    memmove(&p->trail[0], &p->trail[1], sizeof p->trail - sizeof p->trail[0]);
+    p->trail_count--;
+  }
+  p->trail[p->trail_count].x = x;
+  p->trail[p->trail_count].y = y;
+  p->trail[p->trail_count].ms = now_ms;
+  p->trail_count++;
+}
+
+/* The rows go on as fast as the finger went in its last moments. */
+static void start_glide(dp_touch_pull *p, uint64_t now_ms) {
+  const uint32_t n = p->trail_count;
+  if (n < 2u || now_ms > p->trail[n - 1u].ms + DP_PULL_STILL_MS) return;
+  uint32_t first = n - 1u;
+  while (first > 0u && p->trail[first - 1u].ms + DP_PULL_TRAIL_MS >= p->trail[n - 1u].ms) first--;
+  /* places told all at once say nothing of how fast it went from one to the other */
+  const float ms = (float)(p->trail[n - 1u].ms - p->trail[first].ms);
+  if (ms <= 0.0f) return;
+  const float vx = p->along_x ? (p->trail[first].x - p->trail[n - 1u].x) / ms : 0.0f;
+  const float vy = p->along_y ? (p->trail[first].y - p->trail[n - 1u].y) / ms : 0.0f;
+  const float v = sqrtf(vx * vx + vy * vy);
+  if (v < DP_GLIDE_START) return;
+  const float k = v > DP_GLIDE_MOST ? DP_GLIDE_MOST / v : 1.0f;
+  p->speed_x = vx * k;
+  p->speed_y = vy * k;
+  p->glide_ms = now_ms;
+}
+
+static int is_gliding(const dp_touch_pull *p) {
+  return p->speed_x != 0.0f || p->speed_y != 0.0f;
+}
+
+void dp_touch_pull_stop(dp_touch_pull *pull) {
+  if (!pull) return;
+  pull->speed_x = pull->speed_y = 0.0f;
+}
+
+void dp_touch_pull_upright(dp_touch_pull *pull) {
+  if (!pull) return;
+  pull->along_x = 0;
+  pull->due_x = pull->speed_x = 0.0f;
+}
+
+void dp_touch_pull_hold(dp_touch_pull *pull) {
+  if (!pull) return;
+  pull->held = pull->down;
+  pull->due_x = pull->due_y = 0.0f;
+  dp_touch_pull_stop(pull);
+}
+
+void dp_touch_pull_pointer(dp_touch_pull *pull, uint64_t finger_id, float x, float y, dp_touch_event_kind kind, uint64_t now_ms) {
+  if (!pull) return;
+  if (kind == DP_TOUCH_DOWN) {
+    if (pull->down) {
+      pull->no_tap = 1;
+      return;
+    }
+    const int stops = is_gliding(pull), tapped = pull->tapped;
+    const float due_x = pull->due_x, due_y = pull->due_y;
+    memset(pull, 0, sizeof *pull);
+    pull->tapped = tapped;
+    pull->due_x = due_x;
+    pull->due_y = due_y;
+    pull->down = pull->landed = 1;
+    pull->no_tap = stops;
+    pull->finger_id = finger_id;
+    pull->from_x = pull->x = x;
+    pull->from_y = pull->y = y;
+    add_to_trail(pull, x, y, now_ms);
+    return;
+  }
+  if (!pull->down || pull->finger_id != finger_id) return;
+
+  if (x != pull->x || y != pull->y) {
+    float dx = pull->x - x, dy = pull->y - y;
+    if (!pull->pulled) {
+      const float fx = pull->from_x - x, fy = pull->from_y - y;
+      const float far = sqrtf(fx * fx + fy * fy);
+      dx = dy = 0.0f;
+      if (far > DP_PULL_SLOP) {
+        /* the rows start from under the finger, without a jump over what it took to tell */
+        const float ax = fabsf(fx), ay = fabsf(fy), past = (far - DP_PULL_SLOP) / far;
+        pull->pulled = 1;
+        pull->along_x = ay < DP_PULL_STRAIGHT * ax;
+        pull->along_y = ax < DP_PULL_STRAIGHT * ay;
+        dx = fx * past;
+        dy = fy * past;
+      }
+    }
+    if (pull->pulled && !pull->held) {
+      if (pull->along_x) pull->due_x += dx;
+      if (pull->along_y) pull->due_y += dy;
+    }
+    pull->x = x;
+    pull->y = y;
+    add_to_trail(pull, x, y, now_ms);
+  }
+
+  if (kind == DP_TOUCH_UP || kind == DP_TOUCH_CANCEL) {
+    pull->down = 0;
+    if (kind == DP_TOUCH_UP && !pull->pulled && !pull->no_tap) pull->tapped = 1;
+    if (kind == DP_TOUCH_UP && pull->pulled && !pull->held) start_glide(pull, now_ms);
+  }
+}
+
+/* The whole pixels of `due`, which keeps the rest. */
+static int take_whole(float *due) {
+  const int whole = (int)*due;
+  *due -= (float)whole;
+  return whole;
+}
+
+void dp_touch_pull_step(dp_touch_pull *pull, uint64_t now_ms, dp_touch_pull_news *out) {
+  if (out) memset(out, 0, sizeof *out);
+  if (!pull) return;
+  if (is_gliding(pull) && now_ms > pull->glide_ms) {
+    const float left = expf(-(float)(now_ms - pull->glide_ms) / DP_GLIDE_MS);
+    pull->due_x += pull->speed_x * DP_GLIDE_MS * (1.0f - left);
+    pull->due_y += pull->speed_y * DP_GLIDE_MS * (1.0f - left);
+    pull->speed_x *= left;
+    pull->speed_y *= left;
+    pull->glide_ms = now_ms;
+    if (fabsf(pull->speed_x) < DP_GLIDE_END && fabsf(pull->speed_y) < DP_GLIDE_END) dp_touch_pull_stop(pull);
+  }
+  const int sx = take_whole(&pull->due_x), sy = take_whole(&pull->due_y);
+  if (out) {
+    out->landed = pull->landed;
+    out->tapped = pull->tapped;
+    out->scroll_x = sx;
+    out->scroll_y = sy;
+  }
+  pull->landed = pull->tapped = 0;
 }
 
 int dp_touch_ui_step_input(

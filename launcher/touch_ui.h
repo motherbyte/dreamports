@@ -155,6 +155,63 @@ typedef struct dp_touch_ui {
   int32_t screen_touch_y;
 } dp_touch_ui;
 
+#define DP_TOUCH_PULL_TRAIL 8u
+
+/**
+ * A finger on a menu, everything in a menu's pixels. One that lifts where it landed has tapped what is there. One that
+ * goes further is a pull: it presses nothing, the rows follow it, and they glide on when it lets go while moving. A
+ * finger put on gliding rows only stops them. The first finger counts, and one put beside it only makes it no tap.
+ */
+typedef struct dp_touch_pull {
+  int down;
+  uint64_t finger_id;
+  float from_x; /* where it landed */
+  float from_y;
+  float x; /* where it is, or was as it lifted */
+  float y;
+  int landed; /* since the last dp_touch_pull_step() */
+  int tapped;
+  int pulled;  /* it went further than a tap does */
+  int no_tap;  /* it stopped a glide, or isn't alone */
+  int held;    /* it's on something it moves itself, so it scrolls nothing */
+  int along_x; /* the ways it may scroll: a pull that is nearly straight is quite straight */
+  int along_y;
+  float due_x; /* how far the rows still have to go */
+  float due_y;
+  float speed_x; /* the glide's, in pixels per millisecond */
+  float speed_y;
+  uint64_t glide_ms; /* when the glide was last moved on */
+  struct {
+    float x;
+    float y;
+    uint64_t ms;
+  } trail[DP_TOUCH_PULL_TRAIL]; /* its last places, for how fast it went as it let go */
+  uint32_t trail_count;
+} dp_touch_pull;
+
+/** What a finger on a menu did since the last step. */
+typedef struct dp_touch_pull_news {
+  int landed;
+  int tapped;
+  int scroll_x; /* how much further the rows go: down and to the right when positive */
+  int scroll_y;
+} dp_touch_pull_news;
+
+/** Takes one touch event of a menu, `x` and `y` in the menu's pixels. */
+void dp_touch_pull_pointer(dp_touch_pull *pull, uint64_t finger_id, float x, float y, dp_touch_event_kind kind, uint64_t now_ms);
+
+/** Moves a glide on to `now_ms`, and tells what the finger did since the last step. */
+void dp_touch_pull_step(dp_touch_pull *pull, uint64_t now_ms, dp_touch_pull_news *out);
+
+/** The finger is on something it moves itself, such as a slider: it scrolls nothing until it lifts, nor after. */
+void dp_touch_pull_hold(dp_touch_pull *pull);
+
+/** Nothing under the finger goes sideways, so neither does a pull or its glide. */
+void dp_touch_pull_upright(dp_touch_pull *pull);
+
+/** Stops a glide where it is, as when the rows have come to their end: the next finger's tap is a tap again. */
+void dp_touch_pull_stop(dp_touch_pull *pull);
+
 /** Parses `--touch-controls` mode (`auto`, `on`, `off`). Returns 1 on valid string. */
 int dp_touch_parse_mode(const char *text, dp_touch_mode *out_mode);
 
