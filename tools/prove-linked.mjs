@@ -187,5 +187,8 @@ export async function proveLinked({ page, game, recording, copy, server, main = 
     // matched: the part's functions, for a version whose tasks are its parts (lib/part-functions.mjs)
     partsRan = partsRanIn(readParts(game).filter(p => p.recording === name && Array.isArray(p.frames) && p.frames.length === 2 && p.frames.every(Number.isInteger)), frames, codeMap, first.played.records, find);
   }
-  return { frames, matched: quick ? matched : matched, differs: stretches, soundDiffers: [], neverInPlay: [], ...(played ? { played } : {}), changed: !!changed, ...(partsRan.length ? { partsRan } : {}), functions: played ? startedIn(played.set, codeMap) : [] };
+  // what a kept result is judged by when it's asked again, as prove's is (lib/follow.mjs): what this step changed is
+  // said only of one that played to its end, by the frames that differ alone
+  const seen = quick ? null : { hashes, stopped: stopped && { frame: stopped.frame, error: stopped.threw }, change: clipFile ? { ran: null, differs: stretches, sound: null, picture: null } : null, clip: clipAt.length ? [clipAt[0], clipAt.at(-1)] : null };
+  return { frames, matched, differs: stretches, soundDiffers: [], neverInPlay: [], ...(played ? { played } : {}), changed: !!changed, ...(partsRan.length ? { partsRan } : {}), functions: played ? startedIn(played.set, codeMap) : [], seen };
 }

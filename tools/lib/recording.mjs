@@ -88,6 +88,24 @@ function checkSaves(saves, file) {
   }
 }
 
+/**
+ * The recording's buttons, as `held` has them for each frame, by the names the Dreamport's page has for them,
+ * `buttons` (kit/gba/proof.js): a Map from the console's name, or the Dreamport's own for a button only it has.
+ */
+export function buttonNames(buttons, held, { machine, KEY }) {
+  const named = new Map(), used = new Set(held.flat());
+  for (const b of buttons) {
+    const own = b.console ?? b.gba;
+    if (own && !named.has(own)) named.set(own, b.name);
+    if (!own) named.set(b.name, b.name);
+  }
+  // a touch on a console with a touched screen goes to the page as the recording has it (kit/gba/input.js)
+  if (machine.touch !== undefined) for (const b of used) if (!named.has(b) && KEY[b] !== undefined) named.set(b, b);
+  const unknown = [...used].filter(b => !named.has(b));
+  if (unknown.length) throw new Error(`The recording holds ${unknown.join(', ')}, which the game doesn't have: it has ${[...named.keys()].join(', ')}.`);
+  return named;
+}
+
 /** The saves a recording starts from, each key's bytes, read from beside its file, or null when it has none. */
 export function startSavesOf(recording) {
   const entries = Object.entries(recording.saves ?? {});

@@ -13,20 +13,23 @@ export const MOST = 8;
 // what one recording being played takes, as measured on that game, the largest there is: a core and a half, between
 // its page, its thread of the tool and its original, and 360 MB of memory, with some to spare
 const CORES_EACH = 1.5, BYTES_EACH = 500e6;
+// and what its second play takes more, another page's: on the same game a core, and up to 1.5 while its proof's first
+// frames are compared, and 170 MB of memory with eight at once, 270 with one
+const CORES_TWICE = 1, BYTES_TWICE = 250e6;
 // left alone for whatever else is running
 const BYTES_KEPT = 1e9;
 
 /**
  * How many to play at once, of `wanted` recordings, on a computer with `cores`, of which `load` are busy, and `free`
- * bytes of memory. `asked`, from --at-once, is taken as it is. Always at least one.
+ * bytes of memory, each `twice` when it has a second play. `asked`, from --at-once, is taken as it is. Always at least one.
  */
-export function roomFor({ cores, load, free, wanted, asked }) {
+export function roomFor({ cores, load, free, wanted, asked, twice = false }) {
   if (asked !== undefined) {
     if (!/^[1-9]\d*$/.test(String(asked))) throw new Error('--at-once takes how many recordings to play at the same time, such as 4.');
     return Math.max(1, Math.min(Number(asked), wanted));
   }
-  const byCores = Math.floor(Math.max(0, cores - load) / CORES_EACH);
-  const byMemory = Math.floor((free - BYTES_KEPT) / BYTES_EACH);
+  const byCores = Math.floor(Math.max(0, cores - load) / (CORES_EACH + (twice ? CORES_TWICE : 0)));
+  const byMemory = Math.floor((free - BYTES_KEPT) / (BYTES_EACH + (twice ? BYTES_TWICE : 0)));
   return Math.max(1, Math.min(MOST, wanted, byCores, byMemory));
 }
 
@@ -71,5 +74,6 @@ export function hardwareJobs({
   return Math.max(1, Math.min(max, wanted, byCores, byMemory));
 }
 
-/** How many of `wanted` recordings to play at once on this computer, as it is now. */
-export const atOnce = ({ wanted, asked }) => roomFor({ cores: os.availableParallelism(), load: process.platform === 'win32' ? 0 : os.loadavg()[0], free: freeMemory(), wanted, asked });
+/** How many of `wanted` recordings to play at once on this computer, as it is now, each with a second play beside it
+ *  when `twice` (follow.mjs). */
+export const atOnce = ({ wanted, asked, twice = false }) => roomFor({ cores: os.availableParallelism(), load: process.platform === 'win32' ? 0 : os.loadavg()[0], free: freeMemory(), wanted, asked, twice });

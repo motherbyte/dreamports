@@ -1,7 +1,7 @@
 // Plays the original in the reference emulator (original.c): the buttons held at each frame in, and out what
 // each frame shows, what it sounds like and which of the code map's functions ran in it.
 
-import { ORIGINAL, isBuilt, build } from './build.mjs';
+import { LINKED, ORIGINAL, isBuilt, build } from './build.mjs';
 import { playReference, runReference } from '../lib/run-reference.mjs';
 import { STATE_BYTES } from '../lib/state.mjs';
 
@@ -30,6 +30,9 @@ export const startsFromSave = true;
 
 /** A file's size that is a Game Boy Advance cartridge's save memory: its EEPROM, SRAM or flash. */
 export const isSaveMemory = size => [0x200, 0x2000, 0x8000, 0x10000, 0x20000].includes(size);
+
+/** What its plays come from: this program, and the one that plays several linked (linked.mjs). */
+export const playedBy = () => [ORIGINAL, LINKED];
 
 /** Builds the reference emulator if it isn't built yet. */
 export function ensureOriginal(log) {

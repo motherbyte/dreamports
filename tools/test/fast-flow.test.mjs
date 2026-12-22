@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { loadClang } from '../lib/clang.mjs';
@@ -322,6 +322,58 @@ test('runReference caches validated runs and honors cache:false and DP_NO_REF_CA
   } finally {
     delete process.env.DP_NO_REF_CACHE;
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a kept play of the original is found from another folder, by what its programs hold, and by no name a run alone has', async () => {
+  const root = join(LOCAL, 'tmp', `ref-shared-test-${process.pid}`), outside = mkdtempSync(join(tmpdir(), 'dreamports-copy-'));
+  rmSync(root, { recursive: true, force: true });
+  const counter = join(root, 'runs.txt'), copy = join(outside, 'game.gba');
+  // a program of the tools' own, as each folder has its own copy of, a folder of its files, and a person's copy of a game
+  const folderWith = (name, core, system) => {
+    const folder = join(root, name);
+    mkdirSync(join(folder, 'system'), { recursive: true });
+    writeFileSync(join(folder, 'core.cjs'), core);
+    writeFileSync(join(folder, 'system', 'bios.bin'), system);
+    const when = new Date(Date.now() - 1000 * (1 + readdirSync(root).length));
+    utimesSync(join(folder, 'core.cjs'), when, when);
+    return folder;
+  };
+  const core = `const fs = require('node:fs'), counter = ${JSON.stringify(counter)};
+    fs.appendFileSync(counter, 'x');
+    const head = Buffer.alloc(12);
+    head.writeUInt32LE(0x1234, 0);
+    head.writeInt32LE(-1, 4);
+    process.stdout.write(head, () => process.stderr.write('{"rate":1,"fps":1,"sizes":[]}\\n'));`;
+  const runs = () => readFileSync(counter, 'utf8').length;
+  let run = 0;
+  const play = (folder, extra = {}) => {
+    const link = `copy-${++run}.gba`, saves = join(root, 'saves', String(run));
+    return runReference({
+      program: process.execPath, args: () => [join(folder, 'core.cjs'), link], env: { DP_SYSTEM: join(folder, 'system'), DP_SAVE_FOLDER: saves, ...extra },
+      stands: { [link]: copy, [saves]: 'saves' }, width: 4, height: 2, frames: 1, buttons: [0],
+    });
+  };
+  try {
+    mkdirSync(root, { recursive: true });
+    writeFileSync(copy, 'one copy');
+    const first = folderWith('first', core, 'bios'), second = folderWith('second', core, 'bios');
+    assert.deepEqual([...(await play(first)).hashes], [0x1234]);
+    assert.deepEqual([...(await play(second)).hashes], [0x1234]);
+    assert.equal(runs(), 1, 'the same programs in another folder, by another run, play nothing again');
+    await play(folderWith('newer', `${core}\n// built again`, 'bios'));
+    assert.equal(runs(), 2, 'a program that holds something else plays again');
+    await play(folderWith('other-system', core, 'another bios'));
+    assert.equal(runs(), 3, 'so does one whose own files hold something else');
+    writeFileSync(copy, 'another copy');
+    await play(first);
+    assert.equal(runs(), 4, 'and another copy of the game');
+    await play(first, { DP_STARTS: join(root, 'starts.bin') });
+    await play(first, { DP_STARTS: join(root, 'starts.bin') });
+    assert.equal(runs(), 6, 'a run that writes a file of its own is never taken from a kept one');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
   }
 });
 

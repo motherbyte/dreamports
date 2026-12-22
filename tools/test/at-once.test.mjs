@@ -19,6 +19,14 @@ test('busy cores leave fewer, as a second prove on the same computer finds', () 
   assert.equal(roomFor({ cores: 28, load: 20, free: 12 * GB, wanted: 72 }), 5);
 });
 
+test('fewer play at once when each plays twice, a second time beside its proof (#2666)', () => {
+  assert.equal(roomFor({ cores: 28, load: 1, free: 12 * GB, wanted: 72, twice: true }), MOST);
+  assert.equal(roomFor({ cores: 28, load: 15, free: 12 * GB, wanted: 72 }), 8);
+  assert.equal(roomFor({ cores: 28, load: 15, free: 12 * GB, wanted: 72, twice: true }), 5);
+  assert.equal(roomFor({ cores: 28, load: 0, free: 3 * GB, wanted: 72, twice: true }), 2);
+  assert.equal(roomFor({ cores: 28, load: 1, free: 12 * GB, wanted: 72, asked: 6, twice: true }), 6);
+});
+
 test('little free memory leaves fewer', () => {
   assert.equal(roomFor({ cores: 28, load: 0, free: 3 * GB, wanted: 72 }), 4);
   assert.equal(roomFor({ cores: 28, load: 0, free: 1.6 * GB, wanted: 72 }), 1);

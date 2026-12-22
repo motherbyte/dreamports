@@ -5,13 +5,15 @@ import { threadId } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import { LOCAL } from './paths.mjs';
 import { samplesHash } from './sound.mjs';
 
 const REF_CACHE_DIR = join(LOCAL, 'reference');
 const REF_CACHE_DAYS = 14;
-const REF_CACHE_VERSION = 'REF_CACHE_V1';
+const REF_CACHE_VERSION = 'REF_CACHE_V2';
+// what asks a program to write a file of its own too, which a kept play wouldn't
+const WRITES_ITS_OWN = ['DP_TIME', 'DP_TIME_CLOCK', 'DP_STARTS', 'DP_DRAW_DUMP', 'DP_WHY'];
 let refCachePruned = false;
 
 function pruneRefCache() {
@@ -29,16 +31,39 @@ function pruneRefCache() {
   } catch {}
 }
 
-function statSignature(path) {
-  try {
-    const st = statSync(path);
-    return st.isFile() ? [st.size, Math.trunc(st.mtimeMs)] : null;
-  } catch {
-    return null;
-  }
+// what a file of the tools' own holds, read once for as long as it's the same file
+const contents = new Map();
+function contentOf(path, { size, mtimeMs }) {
+  const key = `${path}\0${size}\0${mtimeMs}`;
+  if (!contents.has(key)) contents.set(key, createHash('sha1').update(readFileSync(path)).digest('hex'));
+  return contents.get(key);
 }
 
-function buildRefCacheKey({ program, args, env, width, height, stateBytes, buttonBytes, frames, ramCode, played, saves, sound, draws, soundLists, entries, registers, buffers }) {
+/**
+ * What a program is told, or the program itself, as a kept play's name has it. Every folder of the repository has its
+ * own copy of the tools' programs, made at another time, so a file of the tools' own is known by its name and what it
+ * holds, and a folder of theirs by its files', and every folder on the computer finds the plays any of them kept
+ * (#2666). Any other file, as a person's copy of a game, which can be a disc of several gigabytes, is known by where it
+ * is, its size and its date, and what names no file by its text.
+ */
+export function toldAs(text) {
+  let at = null;
+  try {
+    if (typeof text === 'string' && isAbsolute(text)) at = statSync(text);
+  } catch {
+    // it names no file
+  }
+  if (!at) return text;
+  const own = !/^\.\.|^[A-Za-z]:/.test(relative(LOCAL, text));
+  if (at.isFile()) return own ? [basename(text), contentOf(text, at)] : [text, at.size, Math.trunc(at.mtimeMs)];
+  if (!own || !at.isDirectory()) return text;
+  return [basename(text), readdirSync(text, { recursive: true }).map(String).sort().map(name => {
+    const file = join(text, name), inside = statSync(file, { throwIfNoEntry: false });
+    return inside?.isFile() ? [name, contentOf(file, inside)] : name;
+  })];
+}
+
+function buildRefCacheKey({ program, args, env, stands, width, height, stateBytes, buttonBytes, frames, ramCode, played, saves, sound, draws, soundLists, entries, registers, buffers }) {
   const canonical = {
     buttons: '__dp_buttons__', functions: '__dp_functions__', pictures: '__dp_pictures__',
     sound: sound ? '__dp_sound__' : '-', sets: '__dp_sets__', states: '__dp_states__',
@@ -47,14 +72,9 @@ function buildRefCacheKey({ program, args, env, width, height, stateBytes, butto
     saves: '__dp_saves__', memory: '__dp_memory__', memoryOut: '__dp_memoryOut__',
     entries: '__dp_entries__', registers: '__dp_registers__', soundLists: '__dp_soundLists__', exact: '__dp_exact__',
   };
-  const canonicalSet = new Set(Object.values(canonical));
-  const canonArgs = args(canonical);
-  const argStats = canonArgs.map(a => {
-    if (typeof a !== 'string' || canonicalSet.has(a) || a.startsWith('-')) return null;
-    return statSignature(a);
-  });
+  const told = text => toldAs(Object.hasOwn(stands ?? {}, text) ? stands[text] : text);
   const hash = createHash('sha1').update(JSON.stringify([
-    REF_CACHE_VERSION, program, statSignature(program), canonArgs, argStats, env ?? null,
+    REF_CACHE_VERSION, toldAs(program), args(canonical).map(told), Object.entries(env ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, value]) => [name, told(value)]),
     width, height, stateBytes, buttonBytes, frames, Boolean(ramCode), Boolean(played),
     Boolean(saves), Boolean(sound), Boolean(draws), Boolean(soundLists), Boolean(entries), Boolean(registers),
   ]));
@@ -202,7 +222,8 @@ function soundListsIn(listsFile, exactFile, frames) {
  * the work RAM as a frame starts ({ frame, address, bytes, value }), in the order of their frames, and `states` the
  * frames whose state is wanted, in order, and `reads` the values to read from the work RAM as a frame ends
  * ({ frame, address, bytes }), in the order of their frames. `program` and `args(files)` say what to run, and `width`, `height`,
- * `stateBytes` and `buttonBytes` what it writes and reads.
+ * `stateBytes` and `buttonBytes` what it writes and reads. What a run finds is kept, for the next that's asked the same (toldAs):
+ * `stands` says what each name this run alone has for something, among `args` and `env`, stands for, and `cache` false keeps nothing.
  * Resolves to { hashes, plain, ran, pictures, states, sound, outside }: each frame's picture hash, its one colour when every
  * pixel has the same (15-bit) or else -1, the places in `functions` of those that ran in it, the pictures asked for
  * (15-bit colour, width x height), the states asked for (bytes), with `sound` { lengths, read(frame), close() }, each
@@ -225,7 +246,7 @@ function soundListsIn(listsFile, exactFile, frames) {
  * pointer or 'returned' to, and `mode` the processor's mode there as its emulator says it, 0 on a console with none. With `registers`, there too, also `registers`: what the processor held as functions of
  * `functions` started, each { index, a, x, y, s, p, frame }, a few for each function.
  */
-export async function runReference({ program, args, env, width, height, stateBytes = 0, buttonBytes = 2, frames, buttons, functions = [], ramCode = false, played = false, saves = false, pictures = [], sound = false, sets = [], states = [], reads = [], draws = false, soundLists = false, memory = null, entries = false, registers = false, progress = null, cache = true }) {
+export async function runReference({ program, args, env, stands = null, width, height, stateBytes = 0, buttonBytes = 2, frames, buttons, functions = [], ramCode = false, played = false, saves = false, pictures = [], sound = false, sets = [], states = [], reads = [], draws = false, soundLists = false, memory = null, entries = false, registers = false, progress = null, cache = true }) {
   const folder = join(LOCAL, 'tmp');
   mkdirSync(folder, { recursive: true });
   const id = `${process.pid}-${threadId}-${Date.now()}-${++runs}`;
@@ -247,9 +268,9 @@ export async function runReference({ program, args, env, width, height, stateByt
   const statesBuf = new Uint8Array(Uint32Array.from(states).buffer);
   const readsBuf = new Uint8Array(Uint32Array.from(reads.flatMap(({ frame, address, bytes }) => [frame, address, bytes])).buffer);
   const size = functions.length ? 0 : frames * 12 + pictures.length * width * height * 2 + states.length * stateBytes;
-  const cacheEnabled = cache !== false && !process.env.DP_TIME && !process.env.DP_TIME_CLOCK && !process.env.DP_NO_REF_CACHE;
+  const cacheEnabled = cache !== false && !process.env.DP_NO_REF_CACHE && !WRITES_ITS_OWN.some(name => env?.[name] ?? process.env[name]);
   const cacheKey = cacheEnabled ? buildRefCacheKey({
-    program, args, env, width, height, stateBytes, buttonBytes, frames, ramCode, played, saves, sound, draws, soundLists, entries, registers,
+    program, args, env, stands, width, height, stateBytes, buttonBytes, frames, ramCode, played, saves, sound, draws, soundLists, entries, registers,
     buffers: [buttonsBuf, functionsBuf, picturesBuf, setsBuf, statesBuf, readsBuf, memory?.spec ?? null],
   }) : null;
   const cacheDir = cacheKey ? join(REF_CACHE_DIR, cacheKey) : null;

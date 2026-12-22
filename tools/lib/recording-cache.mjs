@@ -451,12 +451,13 @@ function tryReuseFromGitBaseline({ game, name, recordingSha1, ctx, baseline, pla
 
 /**
  * Checks whether a cached recording result (full pass, unchanged partial, or git-baseline pass)
- * can be reused safely. Returns `{ result, reportText }` on hit, or null on miss.
+ * can be reused safely. Returns `{ result, reportText }` on hit, or null on miss. With no `mode`, only the git
+ * baseline is looked at, as a game in a browser keeps its own plays by what they ran (played-before.mjs).
  */
 export function tryReuseRecording({ game, mode, name, recordingSha1, mainBase, ctx, progress, playedJson, followsData, baseline = null }) {
   if (!ctx) return null;
-  const file = cachePathOf(game, mode, name);
-  if (existsSync(file)) {
+  const file = mode ? cachePathOf(game, mode, name) : null;
+  if (file && existsSync(file)) {
     let cached;
     try {
       cached = JSON.parse(readFileSync(file, 'utf8'));

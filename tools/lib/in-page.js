@@ -288,6 +288,30 @@
       return { hashes, sound: await measured(sound), neverInPlay, sizes, saves, memory };
     },
 
+    /** Plays frames as `run` does, with nothing of them compared or kept: for a play that only says which of the game's
+     *  functions ran (follow.mjs). It resolves to every `every`th frame's hash, and its work memory's, and to where the
+     *  game stopped, { frame, error }, or null. Everything `run` asks of the game is asked here too, so it's run. */
+    async follow(from, held, after, every) {
+      const hashes = [], memory = [];
+      for (let i = 0; i < held.length; i++) {
+        const frame = from + i;
+        let image;
+        try {
+          image = await played({ held: held[i], next: held[i + 1] ?? after ?? undefined });
+        } catch (error) {
+          return { hashes, memory, stopped: { frame, error: String(error) } };
+        }
+        if ((frame + 1) % every) continue;
+        const pictured = reduce(image, frame);
+        keepState(frame);
+        keptStates.delete(frame);
+        if (__drawLists) dreamportsProof.drawListBytes?.();
+        hashes.push(__drawLists ? dreamportsProof.drawList : pictured);
+        if (stretches) memory.push(memoryNow(false).hash);
+      }
+      return { hashes, memory, stopped: null };
+    },
+
     /** The frames whose state to keep as they're played, besides the first whose picture differs. */
     wantStates(frames) { for (const frame of frames) wantedStates.add(frame); },
 

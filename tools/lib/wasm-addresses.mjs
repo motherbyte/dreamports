@@ -90,18 +90,21 @@ export function sectionsOf(bytes) {
   return sections;
 }
 
-const CUSTOM = 0, TYPE = 1, IMPORT = 2, FUNCTION_SEC = 3, GLOBAL = 6, EXPORT = 7, ELEMENT = 9, CODE = 10, DATA = 11;
+/** A section's kind, by its number. */
+export const CUSTOM = 0, TYPE = 1, IMPORT = 2, FUNCTION_SEC = 3, MEMORY = 5, GLOBAL = 6, EXPORT = 7, ELEMENT = 9, CODE = 10, DATA = 11;
 const SYMBOL_TABLE = 8, LOCAL = 0x02, UNDEFINED = 0x10, EXPLICIT_NAME = 0x40;
-const FUNCTION = 0, DATA_SYMBOL = 1, GLOBAL_SYMBOL = 2, SECTION_SYMBOL = 3;
-// the kinds of place a linker fills in: a function's number in the table, as a signed number or as four bytes, and an
-// address in memory, as an unsigned or a signed number or as four bytes
-const FUNCTION_INDEX_LEB = 0, TABLE_INDEX_SLEB = 1, TABLE_INDEX_I32 = 2, MEMORY_ADDR_LEB = 3, MEMORY_ADDR_SLEB = 4, MEMORY_ADDR_I32 = 5, TYPE_INDEX_LEB = 6, GLOBAL_INDEX_LEB = 7;
-// the kinds that carry a number to add
-const WITH_ADDEND = new Set([3, 4, 5, 8, 9, 11, 14, 15, 16, 17, 21, 22, 23, 25]);
+/** What a name of the "linking" section is of. */
+export const FUNCTION = 0, DATA_SYMBOL = 1, GLOBAL_SYMBOL = 2, SECTION_SYMBOL = 3;
+/** The kinds of place a linker fills in: a function's number in the table, as a signed number or as four bytes, and an
+ *  address in memory, as an unsigned or a signed number or as four bytes. */
+export const FUNCTION_INDEX_LEB = 0, TABLE_INDEX_SLEB = 1, TABLE_INDEX_I32 = 2, MEMORY_ADDR_LEB = 3, MEMORY_ADDR_SLEB = 4, MEMORY_ADDR_I32 = 5, TYPE_INDEX_LEB = 6, GLOBAL_INDEX_LEB = 7;
+/** The kinds that carry a number to add. */
+export const WITH_ADDEND = new Set([3, 4, 5, 8, 9, 11, 14, 15, 16, 17, 21, 22, 23, 25]);
 
-// the functions a module takes from outside, in order, and the functions it gives out by name
-function importsAndExports(bytes, sections) {
+/** The functions a module takes from outside, in order, and the functions it gives out by name, with how many globals it takes from outside. */
+export function importsAndExports(bytes, sections) {
   const imported = [], exported = new Map();
+  let globals = 0;
   const imports = sections.find(s => s.id === IMPORT);
   if (imports) {
     const r = reader(bytes, imports.from);
@@ -118,8 +121,10 @@ function importsAndExports(bytes, sections) {
       } else if (kind === 2) {
         if (r.byte() & 1) r.skip();
         r.skip();
-      } else if (kind === 3) r.at += 2;
-      else throw new Error(`The module takes something from outside this can't read (kind ${kind}).`);
+      } else if (kind === 3) {
+        r.at += 2;
+        globals++;
+      } else throw new Error(`The module takes something from outside this can't read (kind ${kind}).`);
     }
   }
   const exports = sections.find(s => s.id === EXPORT);
@@ -130,11 +135,11 @@ function importsAndExports(bytes, sections) {
       if (kind === 0) exported.set(name, index);
     }
   }
-  return { imported, exported };
+  return { imported, exported, globals };
 }
 
-// the names a module's places are filled in for, as its "linking" section lists them
-function symbolsOf(bytes, sections, imported) {
+/** The names a module's places are filled in for, as its "linking" section lists them. */
+export function symbolsOf(bytes, sections, imported) {
   const linking = sections.find(s => s.id === CUSTOM && s.name === 'linking');
   if (!linking) throw new Error('The module doesn\'t say which names its addresses are for: it has to be linked with --emit-relocs.');
   const r = reader(bytes, linking.content);
@@ -216,7 +221,8 @@ function callsThroughPointers(bytes, from, to) {
   return scanBody(bytes, from, to).indirectOffsets;
 }
 
-function parseTypeSlices(bytes, section) {
+/** Each function type of a module, as its bytes. */
+export function parseTypeSlices(bytes, section) {
   const out = [];
   if (!section) return out;
   const r = reader(bytes, section.from);
@@ -230,7 +236,8 @@ function parseTypeSlices(bytes, section) {
   return out;
 }
 
-function parseFunctionTypes(bytes, section) {
+/** Which type each function with code has. */
+export function parseFunctionTypes(bytes, section) {
   const out = [];
   if (!section) return out;
   const r = reader(bytes, section.from);
@@ -251,7 +258,8 @@ function skipInitExpr(r) {
   }
 }
 
-function parseDataSegments(bytes, section) {
+/** What each of a module's data segments holds. */
+export function parseDataSegments(bytes, section) {
   const out = [];
   if (!section) return out;
   const r = reader(bytes, section.from);
