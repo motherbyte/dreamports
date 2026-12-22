@@ -20,7 +20,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 static void fail_msg(const char *msg) {
   fprintf(stderr, "FAIL: %s\n", msg);
@@ -622,15 +621,11 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
   dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
   dp_catalog_ui_render(ui, cat, &f0);
   uint64_t cached_h0 = hash_pixels(f0.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
-  clock_t t0 = clock();
   for (int rep = 0; rep < 60; rep++) {
     dp_catalog_ui_render(ui, cat, &f1);
   }
-  clock_t t1 = clock();
   uint64_t cached_h1 = hash_pixels(f1.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
   CHECK(cached_h0 == cached_h1, "cached catalog renders stay bit-identical");
-  double ms_per_frame = ((double)(t1 - t0) * 1000.0 / (double)CLOCKS_PER_SEC) / 60.0;
-  (void)ms_per_frame;
 
   dp_catalog_free(cat);
   free(cat);

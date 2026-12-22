@@ -5036,6 +5036,33 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
       #include <stdlib.h>
       #include <string.h>
       #include <time.h>
+      #ifdef _WIN32
+      #include <windows.h>
+      #endif
+
+      /* The processor's work this program has used, in no unit: clock() on Windows is the time on the wall, which counts
+         the programs beside this one too */
+      static double used(void) {
+      #ifdef _WIN32
+        ULONG64 cycles = 0;
+        assert(QueryThreadCycleTime(GetCurrentThread(), &cycles));
+        return (double)cycles;
+      #else
+        return (double)clock();
+      #endif
+      }
+
+      /* Mixes a frame into another, a pixel at a time, as much of the drawing does. Volatile, so that no compiler does
+         several pixels at once and makes the pass cost less than another compiler's */
+      static volatile uint32_t mixed[1280 * 760];
+      static void plain_pass(const uint32_t *pixels) {
+        for (uint32_t i = 0; i < 1280u * 760u; i++) {
+          uint32_t a = mixed[i], b = pixels[i], w = i & 255u;
+          uint32_t rb = ((a & 0xFF00FFu) * (256u - w) + (b & 0xFF00FFu) * w) >> 8;
+          uint32_t g = ((a & 0xFF00u) * (256u - w) + (b & 0xFF00u) * w) >> 8;
+          mixed[i] = (rb & 0xFF00FFu) | (g & 0xFF00u);
+        }
+      }
 
       int main(int argc, char **argv) {
         const char *media_dir = (argc > 1) ? argv[1] : "";
@@ -5157,15 +5184,22 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
 
         /* Steady-state 1280x760 render benchmark with cached glow/thumbs/labels */
         dp_catalog_ui_render(ui, cat, &frame);
-        clock_t t0 = clock();
+        /* What a frame costs is judged against a plain pass over as many pixels, one made right after each frame, so a
+           busy or slow computer slows both alike. It was 2.6 to 3.8 passes on every computer measured, quiet or busy,
+           and 5.03 or more with each frame drawn twice (#2723) */
+        double drawing = 0.0, passes = 0.0;
         for (int i = 0; i < 60; i++) {
+          double t0 = used();
           dp_catalog_ui_tick(ui, cat, 16u);
           dp_catalog_ui_render(ui, cat, &frame);
+          double t1 = used();
+          plain_pass(frame.pixels);
+          drawing += t1 - t0;
+          passes += used() - t1;
         }
-        clock_t t1 = clock();
-        double ms_per_frame = ((double)(t1 - t0) * 1000.0 / (double)CLOCKS_PER_SEC) / 60.0;
-        printf("1280x760 render %.3f ms/frame\\n", ms_per_frame);
-        assert(ms_per_frame < 10.0);
+        printf("1280x760 render costs %.2f plain passes a frame\\n", drawing / passes);
+        fflush(stdout);
+        assert(drawing < 5.0 * passes);
 
         /* a game's page opens and closes as the site's does: its picture flies in 560 ms and back in 380, its parts
            come in 60 ms apart over 480 each and leave in 160 from wherever they are, and the menu fades under them */
