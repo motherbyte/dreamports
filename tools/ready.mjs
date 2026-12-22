@@ -1,6 +1,6 @@
 // npm run dp -- ready <game> [--no-worse] [--task <function or task>]: everything a step has to pass before it goes out, in one go: the port map,
 // the notes' check, before anything is played, every recording, `npm run check` and `npm run build`. For a version made a function at a time (lib/proofs.mjs) it
-// goes by each function's proof too: every proof kept has to hold still, and with --task, a function's address or a
+// goes by each function's proof too: every proof kept has to hold still, none that main has can be lost, and with --task, a function's address or a
 // task's name, each function of that task has to have its proof (`npm run dp -- proofs <version> --check`). Such a
 // version with no recording yet, as a new game has while its first functions are proven, has nothing to play, which is said. With --no-worse, which `update` gives it for a merge, and for a version made a function at a time, which plays its game's recordings only as far as its proven functions go, recordings
 // may differ as long as no frame that matched before does (lib/as-before.mjs). It prints what prove found and, of the rest, only what's wrong, with
@@ -126,7 +126,7 @@ export async function run(args) {
     preOut.set(name, `${preResults[i].stdout}\n${preResults[i].stderr}`);
   });
   const part = task && readCodeMap(game) ? groupNamed(tasksOf(game, readCodeMap(game)), task) : null;
-  const proofsStale = failed.includes('proofs') && /changed since/.test(preOut.get('proofs') ?? '');
+  const proofsStale = failed.includes('proofs') && /changed since|proven on main/.test(preOut.get('proofs') ?? '');
   const stopOnProofs = failed.includes('proofs') && (!task || !part?.part || proofsStale);
   if (failed.includes('notes') || failed.includes('port map') || failed.includes('credit') || stopOnProofs) {
     console.log('Nothing was played: fix what failed above and run it again.');

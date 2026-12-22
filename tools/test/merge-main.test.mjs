@@ -110,6 +110,23 @@ test('a proof the branch left as it was is main\'s when main made it again, and 
   assert.equal(read(PROOFS), formatProofs(merged), 'and the file is as the tools write it');
 });
 
+test('a function either side says it removed loses the line the other left as it was, and keeps one proven since', () => {
+  const PROOFS = 'games/one/c/proof/proofs.json', mark = letter => letter.repeat(16);
+  const bytes = letter => ({ kind: 'bytes', twin: mark(letter), original: mark('0') });
+  const file = (functions, removed = []) => formatProofs({ original: 'x', functions: new Map(functions), removed: new Set(removed) });
+  const [one, two, three, four] = ['08000100', '08000200', '08000300', '08000400'];
+  put({ [PROOFS]: file([[one, bytes('a')], [two, bytes('b')], [three, bytes('c')], [four, bytes('d')]]) });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+  // the branch takes out the first two, and main the third, and proves the second again
+  both({ [PROOFS]: file([[three, bytes('c')], [four, bytes('1')]], [one, two]) }, { [PROOFS]: file([[one, bytes('a')], [two, bytes('2')], [four, bytes('3')]], [three]) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  const merged = parseProofs(JSON.parse(read(PROOFS)));
+  assert.deepEqual([[...merged.functions], [...merged.removed]], [[[two, bytes('2')], [four, bytes('1')]], [one, three]]);
+  assert.equal(read(PROOFS), formatProofs(merged), 'and the file is as the tools write it');
+});
+
 test('with no proofs where the two parted, the branch\'s own line stays where both have one', () => {
   const PROOFS = 'games/one/c/proof/proofs.json';
   const proofs = lines => `{\n  "original": "x",\n  "from": "the tools",\n  "functions": [\n${lines.map(line => `    ${JSON.stringify(line)}`).join(',\n')}\n  ]\n}\n`;
