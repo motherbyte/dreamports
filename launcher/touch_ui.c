@@ -13,6 +13,11 @@
 
 #define DP_PI 3.14159265358979323846
 #define DP_TOUCH_COMBO_WAIT 4
+/* The fewest of their own pixels the buttons need on a window's shorter side: upright, the pad, Select and the face
+   buttons then stand side by side. */
+#define DP_TOUCH_LEAST_SIDE 312
+/* What stays free on each side of Select, upright, where a phone's own strips leave the buttons little room. */
+#define DP_TOUCH_SELECT_GAP 8
 
 static int clamp_int(int v, int lo, int hi) {
   if (v < lo) return lo;
@@ -31,10 +36,26 @@ static int point_in_rect(float x, float y, const dp_touch_rect *r) {
          y >= (float)r->y && y < (float)(r->y + r->h);
 }
 
-static int rects_overlap(const dp_touch_rect *a, const dp_touch_rect *b) {
+/* Whether buttons, in their own pixels, lie over the game's picture, in the window's. */
+static int covers_game(const dp_touch_rect *a, const dp_touch_layout *layout) {
+  const dp_touch_rect *b = &layout->game_rect;
+  const float k = layout->scale;
   if (a->w <= 0 || a->h <= 0 || b->w <= 0 || b->h <= 0) return 0;
-  return a->x < b->x + b->w && a->x + a->w > b->x &&
-         a->y < b->y + b->h && a->y + a->h > b->y;
+  return (float)a->x * k < (float)(b->x + b->w) && (float)(a->x + a->w) * k > (float)b->x &&
+         (float)a->y * k < (float)(b->y + b->h) && (float)(a->y + a->h) * k > (float)b->y;
+}
+
+/* How many of the window's pixels one of the buttons' takes: what the screen asks for, or less in a small window. */
+static float buttons_scale(int win_w, int win_h, float screen_step) {
+  float k = screen_step > 1.0f && screen_step < 16.0f ? screen_step : 1.0f;
+  float shorter = (float)(win_w < win_h ? win_w : win_h);
+  while (k > 1.0f && shorter < (float)DP_TOUCH_LEAST_SIDE * k) k -= 0.25f;
+  return k > 1.0f ? k : 1.0f;
+}
+
+/* A part of the screen to keep clear, from the window's pixels to the buttons': never less than all of it. */
+static int inset_in_area(int inset, float k) {
+  return inset > 0 ? (int)ceil((double)inset / (double)k) : 0;
 }
 
 static int ci_eq(const char *a, const char *b) {
@@ -160,6 +181,7 @@ static dp_touch_rect fit_in_box(int bx, int by, int bw, int bh, int gw, int gh) 
 void dp_touch_ui_compute_layout(
   int win_w,
   int win_h,
+  float screen_step,
   const dp_touch_safe_area *safe,
   int game_w,
   int game_h,
@@ -173,14 +195,20 @@ void dp_touch_ui_compute_layout(
   if (game_w <= 0) game_w = 240;
   if (game_h <= 0) game_h = 160;
 
-  dp_touch_safe_area sa = { 0, 0, 0, 0 };
-  if (safe) sa = *safe;
-  if (sa.top < 0) sa.top = 0;
-  if (sa.bottom < 0) sa.bottom = 0;
-  if (sa.left < 0) sa.left = 0;
-  if (sa.right < 0) sa.right = 0;
+  /* The buttons are laid out in their own pixels, whole ones only, so the last of them never leaves the window. */
+  const float k = buttons_scale(win_w, win_h, screen_step);
+  const int area_w = (int)((float)win_w / k);
+  const int area_h = (int)((float)win_h / k);
 
-  int min_dim = win_w < win_h ? win_w : win_h;
+  dp_touch_safe_area sa = { 0, 0, 0, 0 };
+  if (safe) {
+    sa.top = inset_in_area(safe->top, k);
+    sa.bottom = inset_in_area(safe->bottom, k);
+    sa.left = inset_in_area(safe->left, k);
+    sa.right = inset_in_area(safe->right, k);
+  }
+
+  int min_dim = area_w < area_h ? area_w : area_h;
   int pad = (int)(0.32 * (double)min_dim + 0.5);
   pad = clamp_int(pad, 104, 148);
   const int edge = 14;
@@ -191,16 +219,32 @@ void dp_touch_ui_compute_layout(
 
   out->win_w = win_w;
   out->win_h = win_h;
+  out->area_w = area_w;
+  out->area_h = area_h;
+  out->scale = k;
   out->portrait = win_h > win_w ? 1 : 0;
   out->controls_visible = controls_visible ? 1 : 0;
   out->pad_size = pad;
+
+  /* Upright, the pad and the face buttons stand on either side of Select. A phone that keeps a strip at each side for
+     its own gestures, as Android does for going back, leaves less room than they take: they reach into the strips then,
+     rather than under Select, and never nearer the edge than with no strips. A screen that asks for nothing isn't a
+     phone's, and every button stays where it was there. */
+  int pad_left = edge_left;
+  int pad_right = edge_right;
+  if (out->portrait && k > 1.0f) {
+    int most = (area_w - 72) / 2 - DP_TOUCH_SELECT_GAP - pad;
+    if (most < edge) most = edge;
+    if (pad_left > most) pad_left = most;
+    if (pad_right > most) pad_right = most;
+  }
 
   /* Settings / Menu button (44x44 with 2px margin for outward 2px pixel frame). */
   out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 2, 44, 44 };
 
   /* D-pad (bottom left) and face diamond (bottom right). */
-  out->dpad = (dp_touch_rect){ edge_left, win_h - edge_bottom - pad, pad, pad };
-  out->face = (dp_touch_rect){ win_w - edge_right - pad, win_h - edge_bottom - pad, pad, pad };
+  out->dpad = (dp_touch_rect){ pad_left, area_h - edge_bottom - pad, pad, pad };
+  out->face = (dp_touch_rect){ area_w - pad_right - pad, area_h - edge_bottom - pad, pad, pad };
 
   int btn_d = (int)(0.38 * (double)pad + 0.5);
   int off31 = (int)(0.31 * (double)pad + 0.5);
@@ -211,40 +255,41 @@ void dp_touch_ui_compute_layout(
   out->a_btn = (dp_touch_rect){ out->face.x + off31, out->face.y + off62, btn_d, btn_d };
 
   /* Shoulders above dpad and face (bottom = edge_bottom + pad + 16, height 30, 8px gap). */
-  int sh_y = win_h - edge_bottom - pad - 16 - 30;
+  int sh_y = area_h - edge_bottom - pad - 16 - 30;
   int pill_w = (pad - 8) / 2;
   int right_x = out->face.x;
-  out->shoulders_left = (dp_touch_rect){ edge_left, sh_y, pad, 30 };
+  out->shoulders_left = (dp_touch_rect){ pad_left, sh_y, pad, 30 };
   out->shoulders_right = (dp_touch_rect){ right_x, sh_y, pad, 30 };
-  out->lt_btn = (dp_touch_rect){ edge_left + 2, sh_y + 2, pill_w - 4, 26 };
-  out->lb_btn = (dp_touch_rect){ edge_left + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
+  out->lt_btn = (dp_touch_rect){ pad_left + 2, sh_y + 2, pill_w - 4, 26 };
+  out->lb_btn = (dp_touch_rect){ pad_left + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
   out->rb_btn = (dp_touch_rect){ right_x + 2, sh_y + 2, pill_w - 4, 26 };
   out->rt_btn = (dp_touch_rect){ right_x + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
 
   /* Select & Start pills (72x30). */
   if (out->portrait) {
-    int cx = (win_w - 72) / 2;
-    int sel_y = win_h - (edge_bottom + pad / 2 + 6) - 30;
-    int st_y = win_h - (edge_bottom + pad / 2 - 40) - 30;
+    int cx = (area_w - 72) / 2;
+    int sel_y = area_h - (edge_bottom + pad / 2 + 6) - 30;
+    int st_y = area_h - (edge_bottom + pad / 2 - 40) - 30;
     out->select_btn = (dp_touch_rect){ cx, sel_y, 72, 30 };
     out->start_btn = (dp_touch_rect){ cx, st_y, 72, 30 };
   } else {
     out->select_btn = (dp_touch_rect){ edge_left, edge_top + 60, 72, 30 };
-    out->start_btn = (dp_touch_rect){ win_w - edge_right - 72, edge_top, 72, 30 };
+    out->start_btn = (dp_touch_rect){ area_w - edge_right - 72, edge_top, 72, 30 };
   }
 
-  /* Game room() and integer fit(). */
+  /* Game room() and integer fit(), in the window's pixels: the room is what the buttons leave of them. */
   if (out->controls_visible && out->portrait) {
-    int room_top = edge_top + 60;
+    int room_top = (int)ceil((double)(edge_top + 60) * (double)k);
     int min_bot = out->dpad.y;
     if (out->face.y < min_bot) min_bot = out->face.y;
     if (out->shoulders_left.y < min_bot) min_bot = out->shoulders_left.y;
     if (out->shoulders_right.y < min_bot) min_bot = out->shoulders_right.y;
     if (out->select_btn.y < min_bot) min_bot = out->select_btn.y;
     if (out->start_btn.y < min_bot) min_bot = out->start_btn.y;
-    int bottom = min_bot - 16;
+    int bottom = (int)floor((double)(min_bot - 16) * (double)k);
+    int least_h = (int)ceil((double)game_h * (double)k);
     int room_h = bottom - room_top;
-    if (room_h < game_h) room_h = game_h;
+    if (room_h < least_h) room_h = least_h;
     if (room_top + room_h > win_h) room_top = clamp_int(win_h - room_h, 0, win_h);
     out->game_rect = fit_in_box(0, room_top, win_w, room_h, game_w, game_h);
   } else {
@@ -252,12 +297,12 @@ void dp_touch_ui_compute_layout(
   }
 
   if (out->controls_visible) {
-    out->dpad_covers = rects_overlap(&out->dpad, &out->game_rect);
-    out->left_shoulders_covers = rects_overlap(&out->shoulders_left, &out->game_rect);
-    out->right_shoulders_covers = rects_overlap(&out->shoulders_right, &out->game_rect);
-    out->select_covers = rects_overlap(&out->select_btn, &out->game_rect);
-    out->start_covers = rects_overlap(&out->start_btn, &out->game_rect);
-    out->face_covers = rects_overlap(&out->face, &out->game_rect);
+    out->dpad_covers = covers_game(&out->dpad, out);
+    out->left_shoulders_covers = covers_game(&out->shoulders_left, out);
+    out->right_shoulders_covers = covers_game(&out->shoulders_right, out);
+    out->select_covers = covers_game(&out->select_btn, out);
+    out->start_covers = covers_game(&out->start_btn, out);
+    out->face_covers = covers_game(&out->face, out);
   }
 }
 
@@ -313,6 +358,7 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
   }
 }
 
+/* `x` and `y` in the buttons' own pixels. */
 static dp_touch_target hit_test_controls(const dp_touch_layout *layout, float x, float y) {
   dp_touch_rect menu_hit = {
     layout->menu_btn.x - 2, layout->menu_btn.y - 2,
@@ -352,6 +398,10 @@ void dp_touch_ui_handle_pointer(
   dp_touch_event_kind kind
 ) {
   if (!ui || !layout) return;
+  /* the same place in the buttons' own pixels: `x` and `y` stay in the window's, as the game's picture is */
+  const float k = layout->scale > 0.0f ? layout->scale : 1.0f;
+  const float bx = x / k;
+  const float by = y / k;
 
   int slot = -1;
   int free_slot = -1;
@@ -371,7 +421,7 @@ void dp_touch_ui_handle_pointer(
           layout->menu_btn.x - 2, layout->menu_btn.y - 2,
           layout->menu_btn.w + 4, layout->menu_btn.h + 4
         };
-        if (point_in_rect(x, y, &menu_hit)) ui->menu_pressed = 1;
+        if (point_in_rect(bx, by, &menu_hit)) ui->menu_pressed = 1;
       }
       memset(f, 0, sizeof *f);
     }
@@ -383,7 +433,7 @@ void dp_touch_ui_handle_pointer(
     if (slot < 0) slot = free_slot;
     if (slot < 0) return;
 
-    dp_touch_target tgt = hit_test_controls(layout, x, y);
+    dp_touch_target tgt = hit_test_controls(layout, bx, by);
     if (tgt == DP_TOUCH_TGT_NONE && ui->has_game_touch &&
         layout->game_rect.w > 0 && layout->game_rect.h > 0 &&
         point_in_rect(x, y, &layout->game_rect)) {
@@ -414,7 +464,7 @@ void dp_touch_ui_handle_pointer(
     if (tgt == DP_TOUCH_TGT_DPAD) {
       float cx = (float)layout->dpad.x + (float)layout->dpad.w * 0.5f;
       float cy = (float)layout->dpad.y + (float)layout->dpad.h * 0.5f;
-      f->dpad_mask = dp_touch_eval_dpad(x - cx, y - cy, (float)layout->dpad.w);
+      f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
     }
     recompute_held_state(ui, layout);
     return;
@@ -428,7 +478,7 @@ void dp_touch_ui_handle_pointer(
   if (f->target == DP_TOUCH_TGT_DPAD) {
     float cx = (float)layout->dpad.x + (float)layout->dpad.w * 0.5f;
     float cy = (float)layout->dpad.y + (float)layout->dpad.h * 0.5f;
-    f->dpad_mask = dp_touch_eval_dpad(x - cx, y - cy, (float)layout->dpad.w);
+    f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
   }
   recompute_held_state(ui, layout);
 }

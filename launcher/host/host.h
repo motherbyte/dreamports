@@ -304,7 +304,7 @@ void dp_host_init_platform(void);
 /** Updates live on-screen touch button opacity cleanly (clamped 20..100). */
 void dp_host_set_touch_opacity(dp_host *host, int opacity_pct);
 
-/** Copies the current computed touch overlay layout into `out`. Returns 1 when valid. */
+/** Copies the current computed touch overlay layout into `out`, for the window's own pixels. Returns 1 when valid. */
 int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out);
 
 /** Injects a synthetic touch pointer event (`0.0f..1.0f` window coordinates) for `--headless` testing. */
