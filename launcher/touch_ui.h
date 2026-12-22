@@ -65,7 +65,7 @@ typedef struct dp_touch_safe_area {
 /**
  * Where everything lies in a window of `win_w` by `win_h` of its own pixels. The buttons, the Menu button too, lie in
  * pixels of their own, as large as the website's: `area_w` by `area_h` of them from the window's top left corner, each
- * `scale` of the window's pixels across. Only `game_rect` is in the window's pixels.
+ * `scale` of the window's pixels across. Only `room`, `screen_rect` and `game_rect` are in the window's pixels.
  */
 typedef struct dp_touch_layout {
   int win_w;
@@ -93,7 +93,10 @@ typedef struct dp_touch_layout {
   dp_touch_rect select_btn;
   dp_touch_rect start_btn;
 
-  dp_touch_rect game_rect;
+  dp_touch_rect room;        /* what the buttons leave for the game's picture */
+  float game_scale;          /* how many of the window's pixels each of the game's takes in it */
+  dp_touch_rect screen_rect; /* the original screen, in the middle of the room */
+  dp_touch_rect game_rect;   /* all the game shows: the original screen, or a wider view with it in the middle */
 
   int dpad_covers;
   int left_shoulders_covers;
@@ -202,6 +205,26 @@ void dp_touch_ui_compute_layout(
   int controls_visible,
   dp_touch_layout *out
 );
+
+/**
+ * How much of a game the room of `layout` shows, each of its pixels as large as the original screen's there: even sides,
+ * from the original's `game_w` by `game_h` up to `max_w` by `max_h`, as the site's fitScreen() has them.
+ */
+void dp_touch_ui_view_size(
+  const dp_touch_layout *layout,
+  int game_w,
+  int game_h,
+  int max_w,
+  int max_h,
+  int *out_w,
+  int *out_h
+);
+
+/**
+ * Makes what the game shows in `layout` a view of `view_w` by `view_h` of its pixels, each as large as before, around the
+ * original screen, which stays where it is. Which buttons lie over it is told again.
+ */
+void dp_touch_ui_place_view(dp_touch_layout *layout, int view_w, int view_h);
 
 /** Evaluates kit/gba/input.js D-pad direction bitmask (`DP_PAD_DPAD_*`) from normalized offset. */
 uint32_t dp_touch_eval_dpad(float dx, float dy, float pad_size);

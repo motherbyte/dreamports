@@ -212,6 +212,156 @@ static void check_touch_buttons(float scale, int win_w, int win_h, float step, i
   dp_host_close(host);
 }
 
+/* The window made another size, as when a phone is turned. */
+static void turn_window(int win_w, int win_h) {
+  int n = 0;
+  SDL_Window **windows = SDL_GetWindows(&n);
+  CHECK(windows != NULL && n == 1, "there's one window");
+  if (windows && n == 1) CHECK(SDL_SetWindowSize(windows[0], win_w, win_h) && SDL_SyncWindow(windows[0]), "which can be turned");
+  SDL_free(windows);
+}
+
+/* A game that shows more than its original screen under the touch buttons, in a window that's then turned: that screen
+   stays where it is without the rest and as large, each pixel of the picture is a whole square of the window's, and a
+   finger and the mouse land on what's drawn there. `on` holds for both ways the window's sides, how large the game's
+   pixels are in it, and how much of the game there's room for. The game is as large as a Game Boy Advance's. */
+static void check_wide_view(float scale, const int on[2][5]) {
+  static const char *const BUTTONS[] = { "A", "B" };
+  enum { SW = 240, SH = 160, MOST_W = 480, MOST_H = 270, DOT_X = 5, DOT_Y = 7 };
+  const uint32_t GREEN = pack(0x20, 0xC0, 0x40), SEA = pack(0x1F, 0x5F, 0xD0), RED = pack(0xFF, 0x00, 0x00);
+  const uint32_t LETTER = rgb(DP_TOUCH_COL_A);
+  static uint32_t game[SW * SH], wide[MOST_W * MOST_H];
+  dp_console_controls controls;
+  dp_controls_resolve(NULL, "gba", "Game Boy Advance", BUTTONS, 2, &controls);
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "wide";
+  cfg.screen_width = SW;
+  cfg.screen_height = SH;
+  cfg.sound_rate = 48000.0;
+  cfg.headless = 1;
+  cfg.headless_win_w = on[0][0];
+  cfg.headless_win_h = on[0][1];
+  cfg.ui_scale = scale;
+  cfg.controls = &controls;
+  cfg.touch_mode = DP_TOUCH_MODE_ON;
+  cfg.touch_opacity = 100;
+  cfg.touch_controls_active = 1;
+  cfg.has_touch = 1;
+  char err[256];
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for a wider view");
+  if (!host) return;
+  for (int i = 0; i < SW * SH; i++) game[i] = GREEN | 0xFF000000u;
+
+  SDL_Rect alone = { 0, 0, 0, 0 }, box;
+  dp_frame frame = { game, SW, SH, SW };
+  int w = 0, h = 0;
+  for (int way = 0; way < 2; way++) {
+    const int win_w = on[way][0], win_h = on[way][1], px = on[way][2], view_w = on[way][3], view_h = on[way][4];
+    const int side_w = (view_w - SW) / 2, side_h = (view_h - SH) / 2, on_its_side = win_w > win_h;
+    dp_host_events ev;
+    if (way == 1) turn_window(win_w, win_h);
+    dp_host_poll(host, &ev);
+
+    CHECK(dp_host_fit_view(host, SW, SH, &w, &h) && w == SW && h == SH, "a game with nothing more to show is told so");
+    frame = (dp_frame){ game, SW, SH, SW };
+    free(shot);
+    shot = NULL;
+    CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h) && shot_w == win_w && shot_h == win_h,
+          "its original screen alone");
+    (void)find(GREEN, &alone);
+    CHECK(alone.w == SW * px && alone.h == SH * px, "is as many whole times its size as fit");
+    CHECK(find(LETTER, &box) > 0, "with the buttons beside it as solid as asked");
+
+    CHECK(dp_host_fit_view(host, MOST_W, MOST_H, &w, &h) && w == view_w && h == view_h, "one with more is told what there's room for");
+    CHECK(!dp_host_fit_view(host, MOST_W, MOST_H, &w, &h) && w == view_w && h == view_h, "and not again until that changes");
+    if (w != view_w || h != view_h) break;
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        const int gx = x - side_w, gy = y - side_h, inside = gx >= 0 && gx < SW && gy >= 0 && gy < SH;
+        wide[y * w + x] = (gx == DOT_X && gy == DOT_Y ? RED : inside ? GREEN : SEA) | 0xFF000000u;
+      }
+    }
+    frame = (dp_frame){ wide, w, h, w };
+    free(shot);
+    shot = NULL;
+    CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h), "all it shows");
+    CHECK(find(GREEN, &box) == (SW * SH - 1) * px * px && SDL_RectsEqual(&box, &alone), "has the original screen where it was, as large");
+    const SDL_Rect dot = { alone.x + DOT_X * px, alone.y + DOT_Y * px, px, px };
+    CHECK(find(RED, &box) == px * px && SDL_RectsEqual(&box, &dot), "with each of its pixels a whole square");
+    const SDL_Rect all = { alone.x - side_w * px, alone.y - side_h * px, w * px, h * px };
+    CHECK(find(SEA, &box) > 0 && SDL_RectsEqual(&box, &all), "and the rest around it as large");
+    CHECK(all.x >= 0 && all.x < px && all.x + all.w <= win_w, "from one side of the window to the other");
+    CHECK((find(LETTER, &box) == 0) == on_its_side, "the buttons that lie over it are fainter");
+
+    const int at_x = dot.x + px / 2, at_y = dot.y + px / 2;
+    const float nx = ((float)at_x + 0.5f) / (float)win_w, ny = ((float)at_y + 0.5f) / (float)win_h;
+    dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+    dp_host_poll(host, &ev);
+    CHECK(ev.input.touch_down && ev.input.touch_x == DOT_X && ev.input.touch_y == DOT_Y, "a finger on that pixel touches it on the game's own screen");
+    dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny);
+    dp_host_inject_mouse_click(host, at_x, at_y);
+    dp_host_poll(host, &ev);
+    dp_host_poll(host, &ev);
+    CHECK(!ev.input.touch_down && ev.mouse_x == side_w + DOT_X && ev.mouse_y == side_h + DOT_Y, "and the mouse is on it in all the game shows");
+  }
+
+  /* the next game in the window: one that isn't asked for more, whose frame is only its original screen drawn finer */
+  cfg.headless_win_w = on[1][0];
+  cfg.headless_win_h = on[1][1];
+  CHECK(dp_host_reconfigure(host, &cfg, err, sizeof err), "another game in the same window");
+  free(shot);
+  shot = NULL;
+  CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h), "with a frame larger than its screen");
+  CHECK(find(SEA, &box) > 0 && SDL_RectsEqual(&box, &alone), "which stays in that screen's place");
+  CHECK(dp_host_fit_view(host, MOST_W, MOST_H, &w, &h) && w == on[1][3] && h == on[1][4], "and one that has more is told anew");
+  dp_host_close(host);
+}
+
+/* A notice in the corner of a wider view, where Start is on a phone on its side: it can be read, over the button. */
+static void check_wide_notice(void) {
+  enum { VIEW_W = 400, VIEW_H = 180, NW = 260, NH = 44 };
+  const uint32_t GREEN = pack(0x20, 0xC0, 0x40), PINK = pack(0xFF, 0x40, 0xC0);
+  static uint32_t wide[VIEW_W * VIEW_H], note[NW * NH];
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "notice";
+  cfg.screen_width = 240;
+  cfg.screen_height = 160;
+  cfg.sound_rate = 48000.0;
+  cfg.headless_win_w = 2400;
+  cfg.headless_win_h = 1080;
+  cfg.ui_scale = 2.625f;
+  cfg.touch_mode = DP_TOUCH_MODE_ON;
+  cfg.touch_opacity = 100;
+  cfg.touch_controls_active = 1;
+  char err[256];
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for a notice");
+  if (!host) return;
+  int w = 0, h = 0;
+  CHECK(dp_host_fit_view(host, 480, 270, &w, &h) && w == VIEW_W && h == VIEW_H, "a view as wide as the window");
+  for (int i = 0; i < VIEW_W * VIEW_H; i++) wide[i] = GREEN | 0xFF000000u;
+  for (int i = 0; i < NW * NH; i++) note[i] = PINK | 0xFF000000u;
+  dp_frame frame = { wide, VIEW_W, VIEW_H, VIEW_W }, notice = { note, NW, NH, NW };
+  free(shot);
+  shot = NULL;
+  CHECK(dp_host_set_overlay(host, &notice, 10, 10) && dp_host_present(host, &frame) &&
+        dp_host_snapshot(host, &shot, &shot_w, &shot_h) && shot_w == 2400 && shot_h == 1080, "with a notice in it");
+  dp_touch_layout lay;
+  CHECK(dp_host_touch_layout(host, &lay), "over the buttons");
+  SDL_Rect box;
+  const int shown = find(PINK, &box);
+  const int start_x = (int)(((float)lay.start_btn.x + (float)lay.start_btn.w * 0.5f) * lay.scale);
+  const int start_y = (int)(((float)lay.start_btn.y + (float)lay.start_btn.h * 0.5f) * lay.scale);
+  CHECK(start_x > box.x && start_x < box.x + box.w && start_y > box.y && start_y < box.y + box.h, "Start is under it");
+  CHECK(shown > 0 && shown == box.w * box.h, "and none of it is hidden");
+  dp_host_close(host);
+}
+
 /* One key going down, as the system tells it, and what the launcher made of it. */
 static dp_host_events press(dp_host *host, SDL_Scancode code, SDL_Keycode key, SDL_Keymod mod, int again) {
   SDL_Event down;
@@ -301,6 +451,8 @@ static void check_window_keys(void) {
 }
 
 int main(void) {
+  /* whoever runs this: the windows it opens, one of them not hidden, are on SDL's own made-up screen */
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
   check_window_keys();
   check_large_screen(2.0f, 1600, 1000, 800, 500, 2.0f, 2);
   check_large_screen(1.5f, 1600, 1000, 1067, 667, 1.5f, 2);
@@ -310,6 +462,12 @@ int main(void) {
   check_touch_buttons(2.625f, 1080, 2400, 2.75f, 115, 16);
   check_touch_buttons(2.625f, 2400, 1080, 2.75f, 115, 22);
   check_touch_buttons(1.0f, 3840, 2160, 1.0f, 50, 45);
+  /* that phone turned on its side, and a window that asks for nothing turned upright */
+  static const int PHONE[2][5] = { { 1080, 2400, 4, 270, 270 }, { 2400, 1080, 6, 400, 180 } };
+  static const int PLAIN[2][5] = { { 1440, 720, 4, 360, 180 }, { 720, 1440, 3, 240, 270 } };
+  check_wide_view(2.625f, PHONE);
+  check_wide_view(1.0f, PLAIN);
+  check_wide_notice();
   const uint32_t GREEN = pack(0x20, 0xC0, 0x40), CLEAR = pack(0x10, 0x20, 0x30);
   const uint32_t NIGHT = pack(0x05, 0x0A, 0x24), SKY = pack(0x8F, 0xD1, 0xFF), BLUE = pack(0x1F, 0x5F, 0xD0);
   const uint32_t BEAM = pack(0xBF, 0xE6, 0xFF), RED = pack(0xFF, 0x00, 0x00);

@@ -177,6 +177,15 @@ float dp_host_menu_scale(const dp_host *host);
 /** Returns the step a game's picked size counts in on the window's screen (`dp_screen_scale_step`). */
 float dp_host_screen_step(const dp_host *host);
 
+/**
+ * Works out how much a game with a wider view can show in the window now, from its original screen up to `max_w` by
+ * `max_h` of its pixels: at its picked size (`dp_display_wideview_size`), or under touch buttons at the size its original
+ * screen has in the room they leave (`dp_touch_ui_view_size`). Returns 1 when the game is to be told: that isn't what the
+ * last call said, or it's the first one since the host was opened or reconfigured. From then on a frame larger than the
+ * original screen is more of the game around it, where any other game's is the same screen drawn finer.
+ */
+int dp_host_fit_view(dp_host *host, int max_w, int max_h, int *out_w, int *out_h);
+
 /** Returns 1 where the launcher's window can go into full screen, and 0 where it always fills the screen (Android). */
 int dp_host_can_fullscreen(void);
 

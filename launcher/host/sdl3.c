@@ -149,6 +149,8 @@ struct dp_host {
   int touch_controls_visible;
   dp_touch_ui touch_ui;
   dp_touch_layout touch_layout;
+  int view_w; /* how much of the game its frames were last asked to show; 0 by 0 for a game never asked */
+  int view_h;
   const dp_console_controls *controls_ref;
   dp_console_controls controls_copy;
   int has_controls_copy;
@@ -579,8 +581,7 @@ static int touch_overlay_active(const dp_host *host) {
 }
 
 float dp_host_screen_step(const dp_host *host) {
-  /* touch buttons give the game the room they leave, whatever its picked size */
-  return touch_overlay_active(host) ? 1.0f : dp_screen_scale_step(get_system_scale(host));
+  return dp_screen_scale_step(get_system_scale(host));
 }
 
 /* A side to keep clear, from the window's units, which are fewer than its pixels on some dense screens, to its pixels:
@@ -590,7 +591,7 @@ static int real_inset(int inset, int real_side, int win_side) {
 }
 
 /* Lays the touch buttons and the game's picture out in the window's own pixels, the buttons as large as the screen asks
-   for. */
+   for. The room is measured for the game's original screen, and a frame that shows more of the game reaches around it. */
 static void refresh_touch_layout(dp_host *host) {
   if (!host) return;
   int win_w = 0, win_h = 0;
@@ -621,6 +622,26 @@ static void refresh_touch_layout(dp_host *host) {
   int gh = host->touch_ui.game_h > 0 ? host->touch_ui.game_h : (host->tex_height > 0 ? host->tex_height : 160);
   dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, gw, gh, vis,
                              &host->touch_layout);
+  if (host->view_w > 0) dp_touch_ui_place_view(&host->touch_layout, host->tex_width, host->tex_height);
+}
+
+int dp_host_fit_view(dp_host *host, int max_w, int max_h, int *out_w, int *out_h) {
+  if (!host || !out_w || !out_h) return 0;
+  const int game_w = host->touch_ui.game_w, game_h = host->touch_ui.game_h;
+  if (touch_overlay_active(host)) {
+    /* touch buttons give the game the room they leave, whatever its picked size */
+    refresh_touch_layout(host);
+    dp_touch_ui_view_size(&host->touch_layout, game_w, game_h, max_w, max_h, out_w, out_h);
+  } else {
+    int win_w = 0, win_h = 0;
+    get_real_size(host, &win_w, &win_h);
+    dp_display_wideview_size(win_w, win_h, game_w, game_h, max_w, max_h, host->display_scale, host->integer_scale,
+                             dp_host_screen_step(host), out_w, out_h);
+  }
+  int changed = *out_w != host->view_w || *out_h != host->view_h;
+  host->view_w = *out_w;
+  host->view_h = *out_h;
+  return changed;
 }
 
 static void handle_touch_pointer(dp_host *host, uint64_t fid, dp_touch_event_kind kind, float norm_x, float norm_y) {
@@ -1203,6 +1224,8 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   dp_touch_ui_set_game(&host->touch_ui, config->screen_width, config->screen_height,
                        host->has_touch, host->touch_x, host->touch_y, host->touch_w, host->touch_h);
   if (!host->touch_controls_active) dp_touch_ui_release_all(&host->touch_ui);
+  host->view_w = 0;
+  host->view_h = 0;
   host->touch_menu_down = 0;
   host->touch_menu_clicked = 0;
   host->touch_menu_finger = -1;
@@ -1916,10 +1939,14 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         out->mouse_y = iy;
         out->mouse_clicked = click_this_frame ? 1 : 0;
         if (down && !host->suppress_mouse_until_up && !out->input.touch_down && host->has_touch) {
-          if (ix >= host->touch_x && ix < host->touch_x + host->touch_w &&
-              iy >= host->touch_y && iy < host->touch_y + host->touch_h) {
-            out->input.touch_x = ix - host->touch_x;
-            out->input.touch_y = iy - host->touch_y;
+          /* the screen to touch is part of the original one, which a wider view has more of the game around */
+          const dp_touch_rect *sr = &host->touch_layout.screen_rect;
+          int sx = (int)(((px - (float)sr->x) * (float)host->touch_ui.game_w) / (float)sr->w);
+          int sy = (int)(((py - (float)sr->y) * (float)host->touch_ui.game_h) / (float)sr->h);
+          if (sx >= host->touch_x && sx < host->touch_x + host->touch_w &&
+              sy >= host->touch_y && sy < host->touch_y + host->touch_h) {
+            out->input.touch_x = sx - host->touch_x;
+            out->input.touch_y = sy - host->touch_y;
             out->input.touch_down = 1;
           }
         }
@@ -2103,6 +2130,26 @@ static void draw_cover(dp_host *host, int area_w, int area_h) {
   SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &dst);
 }
 
+/* The notice in the top right corner of what a game under the touch buttons shows. */
+static void draw_touch_notice(dp_host *host) {
+  const dp_touch_rect *gr = &host->touch_layout.game_rect;
+  if (!host->overlay_active || !host->overlay_texture || host->overlay_width <= 0 || host->overlay_height <= 0 || gr->w <= 0) return;
+  float k = dp_host_menu_scale(host);
+  float max_w = (float)gr->w > 24.0f * k ? (float)gr->w - 16.0f * k : (float)gr->w;
+  float draw_w = (float)host->overlay_width * k;
+  float draw_h = (float)host->overlay_height * k;
+  if (draw_w > max_w && max_w > 0.0f) {
+    draw_h *= max_w / draw_w;
+    draw_w = max_w;
+  }
+  float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x * k;
+  if (ox < (float)gr->x + 4.0f * k) ox = (float)gr->x + 4.0f * k;
+  float oy = (float)gr->y + (float)host->overlay_margin_y * k;
+  SDL_FRect od = { ox, oy, draw_w, draw_h };
+  SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
+  SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &od);
+}
+
 static int present_texture(dp_host *host, int show) {
   int covered = host->cover_active && host->cover_texture && !host->native_ui;
   if (!host->native_ui) SDL_SetTextureScaleMode(host->texture, SDL_SCALEMODE_NEAREST);
@@ -2118,26 +2165,12 @@ static int present_texture(dp_host *host, int show) {
     SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
     SDL_RenderClear(host->renderer);
 
-    const dp_touch_rect *gr = &host->touch_layout.game_rect;
+    const dp_touch_rect *gr = &host->touch_layout.game_rect, *sr = &host->touch_layout.screen_rect;
     SDL_FRect game_dst = { (float)gr->x, (float)gr->y, (float)gr->w, (float)gr->h };
     SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
-
-    if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0 && gr->w > 0) {
-      float k = dp_host_menu_scale(host);
-      float max_w = (float)gr->w > 24.0f * k ? (float)gr->w - 16.0f * k : (float)gr->w;
-      float draw_w = (float)host->overlay_width * k;
-      float draw_h = (float)host->overlay_height * k;
-      if (draw_w > max_w && max_w > 0.0f) {
-        draw_h *= max_w / draw_w;
-        draw_w = max_w;
-      }
-      float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x * k;
-      if (ox < (float)gr->x + 4.0f * k) ox = (float)gr->x + 4.0f * k;
-      float oy = (float)gr->y + (float)host->overlay_margin_y * k;
-      SDL_FRect od = { ox, oy, draw_w, draw_h };
-      SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
-      SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &od);
-    }
+    /* a wider view reaches under the buttons, and a notice in its corner lies over them, as on the site */
+    const int wider = gr->w > sr->w || gr->h > sr->h;
+    if (!wider) draw_touch_notice(host);
 
     /* the buttons are drawn in their own pixels, and the picture of them enlarged */
     const int area_w = host->touch_layout.area_w, area_h = host->touch_layout.area_h;
@@ -2178,6 +2211,7 @@ static int present_texture(dp_host *host, int show) {
       SDL_SetTextureScaleMode(host->touch_texture, menu_scale_mode(k));
       SDL_RenderTexture(host->renderer, host->touch_texture, NULL, &at);
     }
+    if (wider) draw_touch_notice(host);
     if (covered) draw_cover(host, win_w, win_h);
 
     if (show) SDL_RenderPresent(host->renderer);
