@@ -71,7 +71,7 @@ static void test_layout_safe_area_and_portrait(void) {
   dp_touch_layout lay;
 
   /* Portrait phone screen (e.g. 400x800 with 240x160 GBA game -> integer 1x fits inside room) */
-  dp_touch_ui_compute_layout(400, 800, &sa, 240, 160, 1, &lay);
+  dp_touch_ui_compute_layout(400, 800, 1.0f, &sa, 240, 160, 1, &lay);
   assert(lay.portrait == 1);
   assert(lay.controls_visible == 1);
   assert(lay.pad_size >= 104 && lay.pad_size <= 148);
@@ -87,12 +87,144 @@ static void test_layout_safe_area_and_portrait(void) {
   assert(lay.face_covers == 0);
 
   /* Landscape phone screen (640x360): controls overlap fitted GBA canvas -> .covers = 1 */
-  dp_touch_ui_compute_layout(640, 360, &sa, 240, 160, 1, &lay);
+  dp_touch_ui_compute_layout(640, 360, 1.0f, &sa, 240, 160, 1, &lay);
   assert(lay.portrait == 0);
   assert(lay.dpad_covers == 1);
   assert(lay.face_covers == 1);
   assert(lay.left_shoulders_covers == 1);
   assert(lay.right_shoulders_covers == 1);
+}
+
+static int is_rect(const dp_touch_rect *r, int x, int y, int w, int h) {
+  return r->x == x && r->y == y && r->w == w && r->h == h;
+}
+
+/* The middle of a button in the window's pixels: where it's drawn, and where a finger goes for it. */
+static float mid_x(const dp_touch_layout *lay, const dp_touch_rect *r) {
+  return ((float)r->x + (float)r->w * 0.5f) * lay->scale;
+}
+
+static float mid_y(const dp_touch_layout *lay, const dp_touch_rect *r) {
+  return ((float)r->y + (float)r->h * 0.5f) * lay->scale;
+}
+
+/* Where the system asks for nothing, a button's pixel is the window's, in a window of any size. */
+static void test_layout_plain_screen(void) {
+  dp_touch_safe_area sa = { 24, 36, 12, 20 };
+  dp_touch_layout lay;
+  dp_touch_ui_compute_layout(400, 800, 1.0f, &sa, 240, 160, 1, &lay);
+  assert(lay.scale == 1.0f && lay.area_w == 400 && lay.area_h == 800 && lay.pad_size == 128);
+  assert(is_rect(&lay.menu_btn, 28, 26, 44, 44));
+  assert(is_rect(&lay.dpad, 26, 636, 128, 128) && is_rect(&lay.face, 238, 636, 128, 128));
+  assert(is_rect(&lay.y_btn, 278, 636, 49, 49) && is_rect(&lay.a_btn, 278, 715, 49, 49));
+  assert(is_rect(&lay.lt_btn, 28, 592, 56, 26) && is_rect(&lay.rt_btn, 308, 592, 56, 26));
+  assert(is_rect(&lay.select_btn, 164, 664, 72, 30) && is_rect(&lay.start_btn, 164, 710, 72, 30));
+  assert(is_rect(&lay.game_rect, 80, 249, 240, 160));
+
+  dp_touch_ui_compute_layout(3840, 2160, 1.0f, NULL, 240, 160, 1, &lay);
+  assert(lay.scale == 1.0f && lay.area_w == 3840 && lay.area_h == 2160 && lay.pad_size == 148);
+  assert(is_rect(&lay.menu_btn, 16, 16, 44, 44) && is_rect(&lay.dpad, 14, 1998, 148, 148));
+  assert(is_rect(&lay.select_btn, 14, 74, 72, 30) && is_rect(&lay.start_btn, 3754, 14, 72, 30));
+}
+
+/* A phone of 1080 by 2400 whose system asks for everything 2.625 times as large, 2.75 to the nearest quarter: its pad
+   takes about 32% of the shorter side, as on the website, whichever way it's held. */
+static void test_layout_dense_phone(void) {
+  /* What's kept clear in the screen's pixels, and how far in that puts the buttons in their own: as on the website, the
+     larger of it and their edge of 14 above and below, and both together at the sides. */
+  static const struct { int w, h; dp_touch_safe_area sa, edge; int game_px; } on[] = {
+    { 1080, 2400, { 0, 0, 0, 0 }, { 14, 14, 14, 14 }, 4 },
+    { 1080, 2400, { 118, 55, 0, 0 }, { 43, 20, 14, 14 }, 4 },
+    { 2400, 1080, { 0, 0, 0, 0 }, { 14, 14, 14, 14 }, 6 },
+    { 2400, 1080, { 0, 55, 118, 0 }, { 14, 20, 57, 14 }, 6 },
+    { 2400, 1080, { 0, 55, 0, 118 }, { 14, 20, 14, 57 }, 6 }
+  };
+  static const dp_pad_code CODES[10] = {
+    DP_PAD_Y, DP_PAD_X, DP_PAD_B, DP_PAD_A, DP_PAD_LT, DP_PAD_LB, DP_PAD_RB, DP_PAD_RT, DP_PAD_BACK, DP_PAD_START
+  };
+  for (size_t i = 0u; i < sizeof on / sizeof *on; i++) {
+    const dp_touch_safe_area *sa = &on[i].sa;
+    dp_touch_layout lay;
+    dp_touch_ui_compute_layout(on[i].w, on[i].h, 2.75f, sa, 240, 160, 1, &lay);
+    assert(lay.scale == 2.75f && lay.win_w == on[i].w && lay.win_h == on[i].h);
+    float pad = (float)lay.pad_size * lay.scale;
+    assert(pad > 0.315f * 1080.0f && pad < 0.325f * 1080.0f);
+
+    /* each button, with its frame, is on the screen and clear of the camera and of the system's bar */
+    const dp_touch_rect *btns[12] = {
+      &lay.y_btn, &lay.x_btn, &lay.b_btn, &lay.a_btn, &lay.lt_btn, &lay.lb_btn, &lay.rb_btn, &lay.rt_btn,
+      &lay.select_btn, &lay.start_btn, &lay.menu_btn, &lay.dpad
+    };
+    for (int b = 0; b < 12; b++) {
+      assert((float)btns[b]->x * lay.scale >= (float)sa->left && (float)btns[b]->y * lay.scale >= (float)sa->top);
+      assert((float)(btns[b]->x + btns[b]->w) * lay.scale <= (float)(on[i].w - sa->right));
+      assert((float)(btns[b]->y + btns[b]->h) * lay.scale <= (float)(on[i].h - sa->bottom));
+    }
+    /* and no further in than that takes */
+    const dp_touch_safe_area *edge = &on[i].edge;
+    assert(lay.menu_btn.x == edge->left + 2 && lay.menu_btn.y == edge->top + 2);
+    assert(lay.dpad.x == edge->left && lay.dpad.y + lay.dpad.h == lay.area_h - edge->bottom);
+    assert(lay.face.x + lay.face.w == lay.area_w - edge->right && lay.face.y == lay.dpad.y);
+
+    /* the game's picture keeps to whole pixels of the screen's own, as large as fits in what the buttons leave */
+    const dp_touch_rect *gr = &lay.game_rect;
+    assert(gr->w == 240 * on[i].game_px && gr->h == 160 * on[i].game_px);
+    if (lay.portrait) {
+      assert((float)gr->y >= (float)(lay.menu_btn.y + lay.menu_btn.h) * lay.scale);
+      assert((float)(gr->y + gr->h) <= (float)lay.shoulders_left.y * lay.scale);
+    }
+    /* which the pad and the face buttons lie over only on its side, and only where the camera pushes them to */
+    assert(lay.dpad_covers == (!lay.portrait && (float)(lay.dpad.x + lay.dpad.w) * lay.scale > (float)gr->x));
+    assert(lay.face_covers == (!lay.portrait && (float)lay.face.x * lay.scale < (float)(gr->x + gr->w)));
+    assert(lay.dpad_covers == (sa->left > 0) && lay.face_covers == (sa->right > 0));
+
+    /* a finger in the middle of each presses that one alone */
+    dp_touch_ui ui;
+    dp_touch_ui_init(&ui, 60);
+    for (int b = 0; b < 10; b++) {
+      float x = mid_x(&lay, btns[b]), y = mid_y(&lay, btns[b]);
+      dp_touch_ui_handle_pointer(&ui, &lay, 1u, x, y, DP_TOUCH_DOWN);
+      assert(ui.held_pad_mask == 1u << CODES[b]);
+      dp_touch_ui_handle_pointer(&ui, &lay, 1u, x, y, DP_TOUCH_UP);
+      assert(ui.held_pad_mask == 0u);
+    }
+    float arm = (float)lay.dpad.w * 0.4f * lay.scale;
+    dp_touch_ui_handle_pointer(&ui, &lay, 2u, mid_x(&lay, &lay.dpad) + arm, mid_y(&lay, &lay.dpad), DP_TOUCH_DOWN);
+    assert(ui.held_pad_mask == 1u << DP_PAD_DPAD_RIGHT);
+    dp_touch_ui_handle_pointer(&ui, &lay, 2u, mid_x(&lay, &lay.dpad), mid_y(&lay, &lay.dpad) - arm, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == 1u << DP_PAD_DPAD_UP);
+    dp_touch_ui_handle_pointer(&ui, &lay, 2u, mid_x(&lay, &lay.dpad), mid_y(&lay, &lay.dpad), DP_TOUCH_UP);
+    dp_touch_ui_handle_pointer(&ui, &lay, 3u, mid_x(&lay, &lay.menu_btn), mid_y(&lay, &lay.menu_btn), DP_TOUCH_DOWN);
+    assert(ui.menu_held == 1 && ui.held_pad_mask == 0u);
+    dp_touch_ui_handle_pointer(&ui, &lay, 3u, mid_x(&lay, &lay.menu_btn), mid_y(&lay, &lay.menu_btn), DP_TOUCH_UP);
+    assert(ui.menu_pressed == 1);
+    /* and one beside them presses nothing */
+    dp_touch_ui_handle_pointer(&ui, &lay, 4u, (float)on[i].w * 0.5f, (float)on[i].h * 0.5f, DP_TOUCH_DOWN);
+    assert(ui.held_pad_mask == 0u && ui.menu_held == 0);
+  }
+
+  /* a game with a screen of its own to touch is told where on it a finger is */
+  dp_touch_layout lay;
+  dp_touch_ui ui;
+  dp_touch_ui_init(&ui, 60);
+  dp_touch_ui_set_game(&ui, 256, 384, 1, 0, 192, 256, 192);
+  dp_touch_ui_compute_layout(1080, 2400, 2.75f, NULL, 256, 384, 1, &lay);
+  assert(lay.game_rect.w == 256 * 4 && lay.game_rect.h == 384 * 4);
+  static const int AT[3][2] = { { 0, 0 }, { 100, 50 }, { 255, 191 } };
+  for (int i = 0; i < 3; i++) {
+    dp_touch_ui_handle_pointer(&ui, &lay, 5u, (float)lay.game_rect.x + ((float)AT[i][0] + 0.5f) * 4.0f,
+                               (float)lay.game_rect.y + (192.0f + (float)AT[i][1] + 0.5f) * 4.0f,
+                               i == 0 ? DP_TOUCH_DOWN : DP_TOUCH_MOVE);
+    assert(ui.screen_touch_down == 1 && ui.screen_touch_x == AT[i][0] && ui.screen_touch_y == AT[i][1]);
+  }
+
+  /* and a window too small for buttons that large has smaller ones, down to the window's own pixels */
+  dp_touch_ui_compute_layout(640, 480, 2.0f, NULL, 240, 160, 1, &lay);
+  assert(lay.scale == 1.5f && !rects_overlap_chk(&lay.select_btn, &lay.shoulders_left));
+  dp_touch_ui_compute_layout(1080, 2400, 3.5f, NULL, 240, 160, 1, &lay);
+  assert(lay.scale == 3.25f && !rects_overlap_chk(&lay.select_btn, &lay.dpad) && !rects_overlap_chk(&lay.select_btn, &lay.face));
+  dp_touch_ui_compute_layout(300, 300, 2.0f, NULL, 240, 160, 1, &lay);
+  assert(lay.scale == 1.0f && lay.area_w == 300 && lay.area_h == 300);
 }
 
 static void test_dpad_angles(void) {
@@ -131,7 +263,7 @@ static void test_multitouch_combo_and_game_touch(void) {
   dp_touch_ui_set_game(&ui, 256, 384, 1, 0, 192, 256, 192);
 
   dp_touch_layout lay;
-  dp_touch_ui_compute_layout(800, 480, NULL, 256, 384, 1, &lay);
+  dp_touch_ui_compute_layout(800, 480, 1.0f, NULL, 256, 384, 1, &lay);
 
   /* Simultaneous fingers: D-pad Up+Right, A face button, LB shoulder, and NDS lower screen */
   float dpx = (float)lay.dpad.x + (float)lay.dpad.w * 0.8f;
@@ -208,7 +340,7 @@ static void test_multitouch_combo_and_game_touch(void) {
   /* Corner Menu tap still fires even when gamepad hides game controls */
   dp_touch_ui_release_all(&ui);
   dp_touch_layout hid_lay;
-  dp_touch_ui_compute_layout(800, 480, NULL, 256, 384, 0, &hid_lay);
+  dp_touch_ui_compute_layout(800, 480, 1.0f, NULL, 256, 384, 0, &hid_lay);
   float mx = (float)hid_lay.menu_btn.x + 10.0f;
   float my = (float)hid_lay.menu_btn.y + 10.0f;
   dp_touch_ui_handle_pointer(&ui, &hid_lay, 401u, mx, my, DP_TOUCH_DOWN);
@@ -232,7 +364,7 @@ static void test_render_palette_alpha_and_circles(void) {
   dp_touch_ui ui;
   dp_touch_ui_init(&ui, 100);
   dp_touch_layout lay;
-  dp_touch_ui_compute_layout(400, 800, NULL, 240, 160, 1, &lay);
+  dp_touch_ui_compute_layout(400, 800, 1.0f, NULL, 240, 160, 1, &lay);
 
   /* Solid opaque canvas renders with uniform alpha per pixel (border never bleeds) */
   alloc_fb(400, 800, 0xFF000000u);
@@ -259,7 +391,7 @@ static void test_render_palette_alpha_and_circles(void) {
   assert(alpha >= 152u && alpha <= 154u); /* 60% of 255 = 153 */
 
   /* Landscape .covers scales alpha by 0.65 (60% * 0.65 = 39% -> ~99) */
-  dp_touch_ui_compute_layout(640, 360, NULL, 240, 160, 1, &lay);
+  dp_touch_ui_compute_layout(640, 360, 1.0f, NULL, 240, 160, 1, &lay);
   assert(lay.dpad_covers == 1);
   alloc_fb(640, 360, 0x00000000u);
   dp_touch_ui_render_rgba(&ui, &lay, g_rgba, 640, 360);
@@ -390,6 +522,8 @@ static void test_android_http_hook(void) {
 int main(void) {
   test_modes_and_visibility();
   test_layout_safe_area_and_portrait();
+  test_layout_plain_screen();
+  test_layout_dense_phone();
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
   test_render_palette_alpha_and_circles();
