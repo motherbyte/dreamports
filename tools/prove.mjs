@@ -36,7 +36,7 @@ import { openPlays } from './lib/played-before.mjs';
 import { joinChrome, openChrome } from './lib/chrome.mjs';
 import { buildForComputer, buildIfC, buildQuickly, canPlayQuickly, givesNextKeys, hasC, openDreamport, openQuickly, playsQuickly, serveQuickly } from './lib/dreamport.mjs';
 import { openNativeRunner } from './lib/native-prove.mjs';
-import { atOnce } from './lib/at-once.mjs';
+import { atOnce, busyCores } from './lib/at-once.mjs';
 import { mp4 } from './lib/mp4.mjs';
 import { makeFilter, soundOf, soundListsOf, NEAR } from './lib/sound.mjs';
 import { compareState, describeState } from './lib/state.mjs';
@@ -133,6 +133,8 @@ function timesOf(game, name, frame) {
 }
 
 export async function run(args) {
+  // asked before anything is built, so what this builds isn't taken for other programs' work
+  const busy = busyCores();
   const stillsAt = args.indexOf('--stills'), stateAt = args.indexOf('--state');
   const askedState = stateAt >= 0 ? framesIn(args[stateAt + 1], '--state', STATES) : [];
   // a frame whose state is asked for gets its picture too
@@ -264,7 +266,7 @@ export async function run(args) {
   // plays all that waits, at the same time as far as the computer has room for
   const playWaiting = async () => {
     // one held to the console's speed plays alone, as its page does the timing
-    lanes = atOnce({ wanted: waiting.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined, twice: !!setup.marked });
+    lanes = atOnce({ wanted: waiting.length, asked: paced ? 1 : atOnceAt >= 0 ? args[atOnceAt + 1] : undefined, twice: !!setup.marked, load: busy });
     if (lanes === 1) {
       // alone, each line shows as it's found, with what it's doing on a line that changes in a terminal
       const lane = await laneFor(setup);

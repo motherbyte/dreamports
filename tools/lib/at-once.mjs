@@ -13,9 +13,9 @@ export const MOST = 8;
 // what one recording being played takes, as measured on that game, the largest there is: a core and a half, between
 // its page, its thread of the tool and its original, and 360 MB of memory, with some to spare
 const CORES_EACH = 1.5, BYTES_EACH = 500e6;
-// and what its second play takes more, another page's: on the same game a core, and up to 1.5 while its proof's first
-// frames are compared, and 170 MB of memory with eight at once, 270 with one
-const CORES_TWICE = 1, BYTES_TWICE = 250e6;
+// and what its second play takes more, another page's: half a core, as the two plays take two between them on the same
+// game, with one recording at once, with eight and with twelve (#2701), and 170 MB of memory with eight, 270 with one
+const CORES_TWICE = 0.5, BYTES_TWICE = 250e6;
 // left alone for whatever else is running
 const BYTES_KEPT = 1e9;
 
@@ -32,6 +32,10 @@ export function roomFor({ cores, load, free, wanted, asked, twice = false }) {
   const byMemory = Math.floor((free - BYTES_KEPT) / (BYTES_EACH + (twice ? BYTES_TWICE : 0)));
   return Math.max(1, Math.min(MOST, wanted, byCores, byMemory));
 }
+
+/** How many cores this computer's programs keep busy, by the last minute's average, which Windows doesn't keep. What a
+ *  tool builds counts in it for a while after, so one that builds before it plays asks before it builds anything. */
+export const busyCores = () => (process.platform === 'win32' ? 0 : os.loadavg()[0]);
 
 // the memory programs can still have: on Linux what the kernel says is available, which counts what it would give
 // back from its own caches, and elsewhere what's free
@@ -59,7 +63,7 @@ export function hardwareJobs({
   asked,
   envVar = 'DP_JOBS',
   cores = os.availableParallelism(),
-  load = process.platform === 'win32' ? 0 : os.loadavg()[0],
+  load = busyCores(),
   free = freeMemory(),
   total = os.totalmem(),
 } = {}) {
@@ -75,5 +79,5 @@ export function hardwareJobs({
 }
 
 /** How many of `wanted` recordings to play at once on this computer, as it is now, each with a second play beside it
- *  when `twice` (follow.mjs). */
-export const atOnce = ({ wanted, asked, twice = false }) => roomFor({ cores: os.availableParallelism(), load: process.platform === 'win32' ? 0 : os.loadavg()[0], free: freeMemory(), wanted, asked, twice });
+ *  when `twice` (follow.mjs). `load` is how many of its cores were busy before the tool built anything. */
+export const atOnce = ({ wanted, asked, twice = false, load = busyCores() }) => roomFor({ cores: os.availableParallelism(), load, free: freeMemory(), wanted, asked, twice });
