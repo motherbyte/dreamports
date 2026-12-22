@@ -4,31 +4,49 @@
 import { threadId } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { LOCAL } from './paths.mjs';
 import { samplesHash } from './sound.mjs';
 
 const REF_CACHE_DIR = join(LOCAL, 'reference');
 const REF_CACHE_DAYS = 14;
+// a whole proof of the longest game here takes about 13 GB, and every folder of the repository shares them: they take
+// no more than this, and leave the disk at least this much, looked at again each time so much more has been written
+const REF_CACHE_BYTES = 40e9, REF_DISK_FREE = 40e9, REF_LOOK_AGAIN = 4e9;
 const REF_CACHE_VERSION = 'REF_CACHE_V2';
 // what asks a program to write a file of its own too, which a kept play wouldn't
 const WRITES_ITS_OWN = ['DP_TIME', 'DP_TIME_CLOCK', 'DP_STARTS', 'DP_DRAW_DUMP', 'DP_WHY'];
-let refCachePruned = false;
+let refCacheWritten = Infinity;
 
-function pruneRefCache() {
-  if (refCachePruned) return;
-  refCachePruned = true;
+function pruneRefCache(written) {
+  refCacheWritten += written;
+  if (refCacheWritten < REF_LOOK_AGAIN) return;
+  refCacheWritten = 0;
   try {
-    if (!existsSync(REF_CACHE_DIR)) return;
-    const old = Date.now() - REF_CACHE_DAYS * 24 * 3600 * 1000;
-    for (const name of readdirSync(REF_CACHE_DIR)) {
-      const full = join(REF_CACHE_DIR, name);
-      try {
-        if (statSync(full).mtimeMs < old) rmSync(full, { recursive: true, force: true });
-      } catch {}
-    }
+    const { bavail, bsize } = statfsSync(REF_CACHE_DIR);
+    makeRoom(REF_CACHE_DIR, { days: REF_CACHE_DAYS, bytes: REF_CACHE_BYTES, short: REF_DISK_FREE - bavail * bsize });
   } catch {}
+}
+
+/** Clears the kept plays in `folder`, each a folder of its own, that nothing has used in `days` days, then as many of
+ *  the longest unused as it takes for the rest to hold no more than `bytes`, and to give back the `short` bytes the
+ *  disk needs. One used in the last hour stays, as a proof may be reading it, and so does one that can't be cleared. */
+export function makeRoom(folder, { days, bytes, short = 0, now = Date.now() }) {
+  const plays = readdirSync(folder).flatMap(name => {
+    const path = join(folder, name);
+    try {
+      return [{ path, used: statSync(path).mtimeMs, bytes: readdirSync(path).reduce((sum, file) => sum + statSync(join(path, file)).size, 0) }];
+    } catch { return []; }
+  }).sort((a, b) => a.used - b.used);
+  let over = Math.max(plays.reduce((sum, play) => sum + play.bytes, 0) - bytes, short);
+  for (const play of plays) {
+    if (play.used > now - 3600 * 1000 || (over <= 0 && play.used >= now - days * 24 * 3600 * 1000)) break;
+    try {
+      rmSync(play.path, { recursive: true, force: true });
+      over -= play.bytes;
+    } catch {}
+  }
 }
 
 // what a file of the tools' own holds, read once for as long as it's the same file
@@ -345,7 +363,7 @@ export async function runReference({ program, args, env, stands = null, width, h
           rmSync(tmpCache, { recursive: true, force: true });
         }
         if (sound && existsSync(join(cacheDir, 'sound.bin'))) soundPath = join(cacheDir, 'sound.bin');
-        pruneRefCache();
+        pruneRefCache(Object.values(files).reduce((sum, file) => sum + (existsSync(file) ? statSync(file).size : 0), data.length));
       } catch {
         try { rmSync(tmpCache, { recursive: true, force: true }); } catch {}
       }

@@ -9,6 +9,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 import { buildGame, sourcesOf } from './c.mjs';
 import { joinChrome } from './chrome.mjs';
 import { openDreamport } from './dreamport.mjs';
+import { makeMemoryHash } from './memory-hash.mjs';
 import { LOCAL, gameFolder } from './paths.mjs';
 import { buttonNames, expand, originalPlay, startSavesOf } from './recording.mjs';
 import { serveRepository } from './server.mjs';
@@ -100,7 +101,7 @@ export async function openFollower({ game, copy, module, reference, keysLate, me
   async function alone(recording) {
     const { held } = originalPlay(recording, { keysLate }), saves = Object.entries(startSavesOf(recording) ?? {});
     await openDreamport(page, server, game, copy, { built: true, query: `?proof${recording.start ? `&${recording.start}` : ''}`, saves: saves.length ? Object.fromEntries(saves.map(([key, save]) => [key, save.bytes])) : null });
-    await page.evaluate(`window.__makeFilter = ${makeFilter}; Object.assign(window, ${JSON.stringify({ __quick: true, __paced: false, __drawLists: !!drawLists, __soundLists: !!soundLists, __memory: memory, __console: { id: machine.id, screen: machine.screen, frame: machine.frame, sound: machine.sound } })}); 0`);
+    await page.evaluate(`window.__makeFilter = ${makeFilter}; window.__makeMemoryHash = ${makeMemoryHash}; Object.assign(window, ${JSON.stringify({ __quick: true, __paced: false, __drawLists: !!drawLists, __soundLists: !!soundLists, __memory: memory, __console: { id: machine.id, screen: machine.screen, frame: machine.frame, sound: machine.sound } })}); 0`);
     await page.evaluate(IN_PAGE);
     const named = buttonNames(await page.evaluate('dreamportsProof.buttons'), held, reference), presses = list => list.map(b => named.get(b));
     const found = { hashes: [], memory: [], stopped: null };

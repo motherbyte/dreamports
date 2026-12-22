@@ -42,16 +42,18 @@
   // for a game that keeps its memory at the console's addresses, the stretches of work memory to hash after each frame
   // (lib/memory.mjs), and their bytes at the first frame whose hash isn't the original's
   const stretches = globalThis.__memory ?? null, MEMORY_BYTES = (stretches ?? []).reduce((sum, { bytes }) => sum + bytes, 0);
+  // (lib/memory-hash.mjs, as __makeMemoryHash)
+  const hashMemory = stretches ? __makeMemoryHash() : null;
   let memoryDiffered = false, firstMemory = null;
   function memoryNow(keep) {
     if (typeof dreamportsProof.memory !== 'function') throw new Error('The game\'s original.json lists work memory to compare, and its kit doesn\'t say where the game keeps it.');
     const all = keep ? new Uint8Array(MEMORY_BYTES) : null;
-    let hash = 0x811C9DC5, kept = 0;
+    let hash = 0x811C9DC5, kept = 0, which = 0;
     for (const { address, bytes, memory } of stretches) {
       // a console with several memories says which (lib/memory.mjs)
       const held = dreamportsProof.memory(address, bytes, memory);
       if (!held) throw new Error(`The game's original.json lists work memory to compare, and the game doesn't keep its memory at the console's addresses: nothing of it reaches 0x${address.toString(16).toUpperCase().padStart(8, '0')}. A game does with the kit's ${__console.id === 'ps2' ? 'ps2_console_memory (kit/ps2/c/ps2.h)' : 'gba_console_memory (kit/gba/c/gba.h)'}.`);
-      for (let i = 0; i < bytes; i++) hash = Math.imul(hash ^ held[i], 0x01000193);
+      hash = hashMemory(which++, held, hash);
       all?.set(held, kept);
       kept += bytes;
     }
@@ -102,16 +104,23 @@
   function reduce({ data, width, height }, frame) {
     const at = __quick ? 0 : (frame % RING) * PIXELS, fits = width === WIDTH && height === HEIGHT;
     let hash = 0x811C9DC5;
-    // a screen of another size, as some consoles change theirs, is cut or filled with black to be kept
-    if (!fits) ring.fill(0, at, at + PIXELS);
-    for (let i = 0, p = at, x = 0, y = 0; i < data.length; i += 4, p++) {
-      const colour = data[i] >> 3 | (data[i + 1] >> 3) << 5 | (data[i + 2] >> 3) << 10;
-      if (fits) ring[p] = colour;
-      else {
+    // a pixel's red, green and blue are the first three bytes of its word, from the lowest up
+    const pixels = new Uint32Array(data.buffer, data.byteOffset, data.length >> 2);
+    if (fits) {
+      for (let i = 0; i < pixels.length; i++) {
+        const pixel = pixels[i], colour = pixel >>> 3 & 0x1F | pixel >>> 6 & 0x3E0 | pixel >>> 9 & 0x7C00;
+        ring[at + i] = colour;
+        hash = Math.imul(hash ^ colour, 0x01000193);
+      }
+    } else {
+      // a screen of another size, as some consoles change theirs, is cut or filled with black to be kept
+      ring.fill(0, at, at + PIXELS);
+      for (let i = 0, x = 0, y = 0; i < pixels.length; i++) {
+        const pixel = pixels[i], colour = pixel >>> 3 & 0x1F | pixel >>> 6 & 0x3E0 | pixel >>> 9 & 0x7C00;
         if (x < WIDTH && y < HEIGHT) ring[at + y * WIDTH + x] = colour;
         if (++x === width) { x = 0; y++; }
+        hash = Math.imul(hash ^ colour, 0x01000193);
       }
-      hash = Math.imul(hash ^ colour, 0x01000193);
     }
     // the same pixels in another shape are another picture, on a console whose games choose their size (libretro/host.c)
     if (__console.id !== 'gba') hash = Math.imul(Math.imul(hash ^ width, 0x01000193) ^ height, 0x01000193);

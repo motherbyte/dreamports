@@ -41,6 +41,7 @@ import { mp4 } from './lib/mp4.mjs';
 import { makeFilter, soundOf, soundListsOf, NEAR } from './lib/sound.mjs';
 import { compareState, describeState } from './lib/state.mjs';
 import { compareMemory, describeMemory, memoryBytes, memorySpec, workMemoryOf } from './lib/memory.mjs';
+import { makeMemoryHash } from './lib/memory-hash.mjs';
 import { fromStartPoint, gameplayText, leftToDo, measure, percentText } from '../src/lib/entries.mjs';
 import { readProof } from './readme.mjs';
 import { keepPartFunctions, PART_FUNCTIONS, readPartFunctions } from './lib/part-functions.mjs';
@@ -722,7 +723,7 @@ async function prove({ page, computer = false, program = null, quickly = null, r
       }
       if (quickly) await openQuickly(page, server, game, { query });
       else await openDreamport(page, server, game, copy, { built: true, query, saves: startSaves && Object.fromEntries(Object.entries(startSaves).map(([key, save]) => [key, save.bytes])) });
-      await page.evaluate(`window.__makeFilter = ${makeFilter}`);
+      await page.evaluate(`window.__makeFilter = ${makeFilter}; window.__makeMemoryHash = ${makeMemoryHash}`);
       await page.evaluate(`window.__quick = ${quick && !asked.length}; window.__paced = ${paced}; window.__drawLists = ${!!drawLists}; window.__soundLists = ${!!soundLists}; window.__memory = ${JSON.stringify(memory)}; window.__console = ${JSON.stringify({ id: machine.id, screen: machine.screen, frame: machine.frame, sound: machine.sound })};`);
       await page.evaluate(IN_PAGE);
       return pageRunner(page, server, machine, { CLIP_RATE, CLIP_TARGET, CLIP_LIMIT });
@@ -1006,12 +1007,17 @@ async function prove({ page, computer = false, program = null, quickly = null, r
     await runner.soundDiffers(soundDifferent);
     const kept = [...keptFrames].sort((a, b) => a - b);
     const statesOf = [...stateFrames].filter(f => f < frames).sort((a, b) => a - b);
-    // the original again only for what its first run didn't bring, such as the pictures around the first frame that
-    // differs, and only as far as the last frame wanted, as nothing else comes of the rest
+    // the original again only for what its first run didn't bring, all in one play: the pictures around the first frame
+    // that differs, what the console held there, and the bytes of the work memory at the first frame where that differs.
+    // It goes only as far as the last frame wanted, as nothing else comes of the rest
     const missing = kept.filter(f => !first.pictures.has(originalOf[f] + 1));
-    const statesWanted = statesOf.filter(f => f < reached);
-    const wantedOriginal = [...missing, ...statesWanted].map(f => originalOf[f] + 1);
-    const shown = !wantedOriginal.length ? null : await runOriginal({ copy, startSave, frames: Math.max(...wantedOriginal) + 1, buttons: masks, pictures: missing.map(f => originalOf[f] + 1), sets, states: statesWanted.map(f => originalOf[f] + 1) });
+    const statesWanted = statesOf.filter(f => f < reached), memoryWanted = memoryDifferent.filter(f => f < reached).slice(0, 1);
+    const wantedOriginal = [...missing, ...statesWanted, ...memoryWanted].map(f => originalOf[f] + 1);
+    if (wantedOriginal.length) say('playing the original again to the frames that differ…');
+    const shown = !wantedOriginal.length ? null : await runOriginal({
+      copy, startSave, frames: Math.max(...wantedOriginal) + 1, buttons: masks, pictures: missing.map(f => originalOf[f] + 1), sets, states: statesWanted.map(f => originalOf[f] + 1),
+      ...(memoryWanted.length ? { memory: { spec: memorySpec(memory, originalOf[memoryWanted[0]] + 1) } } : {}),
+    });
     // they reach the page as they are, from this computer's own server, with no copies along the way
     if (kept.length) {
       const pictures = new Map(kept.map(f => [f, first.pictures.get(originalOf[f] + 1) ?? shown.pictures.get(originalOf[f] + 1)]));
@@ -1062,15 +1068,11 @@ async function prove({ page, computer = false, program = null, quickly = null, r
       }
       else states.push({ frame, ...compareState(shown.states.get(originalOf[frame] + 1), ours) });
     }
-    // where the work memory first differs: the original plays to that frame again and hands over the bytes it held,
-    // next to those the page kept of the Dreamport's
+    // where the work memory first differs: the bytes the original held there, next to those the page kept of the Dreamport's
     let memoryApart = null;
-    if (memoryDifferent.length && memoryDifferent[0] < reached) {
-      const frame = memoryDifferent[0], ours = await runner.memory();
-      say('playing the original to the frame whose work memory differs…');
-      const at = originalOf[frame] + 1;
-      const theirs = await runOriginal({ copy, startSave, frames: at + 1, buttons: masks, sets, memory: { spec: memorySpec(memory, at) } });
-      memoryApart = { frame, ...(ours?.frame === frame && theirs.memory.bytes ? compareMemory(memory, theirs.memory.bytes, ours.bytes, machine.id) ?? { unknown: true } : { unknown: true }) };
+    if (memoryWanted.length) {
+      const [frame] = memoryWanted, ours = await runner.memory();
+      memoryApart = { frame, ...(ours?.frame === frame && shown.memory.bytes ? compareMemory(memory, shown.memory.bytes, ours.bytes, machine.id) ?? { unknown: true } : { unknown: true }) };
     }
     // where the first frame whose sound differs is furthest from the original's
     const firstSound = soundDifferent.length ? { frame: soundDifferent[0], ...sounds[soundDifferent[0]] } : null;
