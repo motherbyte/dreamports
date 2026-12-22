@@ -114,8 +114,27 @@ int dp_display_scale_next(int scale);
 int dp_display_scale_prev(int scale);
 
 /**
+ * What a system asks for on a screen (`system_scale`, 1 when it asks for nothing), to the nearest quarter: 1.25 where
+ * everything is to be a quarter larger. A game's picked size counts in it, so `1x` takes as much of a screen that asks
+ * for twice the size as of one that asks for nothing.
+ */
+float dp_screen_scale_step(float system_scale);
+
+/**
+ * How many of the window's pixels one pixel of a menu takes: what the system asks for on its screen, or what a window
+ * as large as a 4K screen needs when that is more. Never so much that a menu would have less than 360 by 400 of its own
+ * pixels, and always enough for it to need no more than the 3840 by 2160 one is drawn at.
+ */
+float dp_menu_scale_for(int win_w, int win_h, float system_scale);
+
+/** A window's side in a menu's own pixels at `menu_scale`, a last pixel cut by the window's edge counted. */
+int dp_menu_side(int win_side, float menu_scale);
+
+/**
  * Computes centered destination rectangle for `game_w x game_h` inside `win_w x win_h`
  * using `display_scale` (falling back to `integer_scale ? AUTO : FIT` when LEGACY).
+ * A picked scale (`1x` to `4x`) counts in steps of `screen_step` (`dp_screen_scale_step`) and comes to a whole number of
+ * the window's pixels; Auto takes the largest whole number of them that fits.
  */
 void dp_display_scale_rect(
   int win_w,
@@ -124,6 +143,7 @@ void dp_display_scale_rect(
   int game_h,
   int display_scale,
   int integer_scale,
+  float screen_step,
   float *out_x,
   float *out_y,
   float *out_w,
@@ -143,9 +163,38 @@ void dp_display_wideview_size(
   int max_h,
   int display_scale,
   int integer_scale,
+  float screen_step,
   int *out_w,
   int *out_h
 );
+
+/**
+ * How the launcher's window stands, as the system counts it: the size and place it has when it is neither maximized
+ * nor in full screen, and whether it is one of the two now.
+ */
+typedef struct dp_window_place {
+  int width; /* 0 when none is known, and the first size is chosen */
+  int height;
+  int has_place; /* 0 where no place is known, as under Wayland, which places windows itself */
+  int x;
+  int y;
+  int maximized;
+  int fullscreen;
+} dp_window_place;
+
+/** One screen's room for windows, as the system counts it. */
+typedef struct dp_screen_room {
+  int x;
+  int y;
+  int w;
+  int h;
+} dp_screen_room;
+
+/**
+ * Makes a remembered `place` one that can be reached on the screens there are, the main one first: no larger than its
+ * screen, and with no place of its own when its top would be out of reach, so the system puts it in view.
+ */
+void dp_window_place_fit(dp_window_place *place, const dp_screen_room *screens, int count);
 
 #ifdef __cplusplus
 }

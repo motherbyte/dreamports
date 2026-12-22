@@ -69,12 +69,17 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_COLOUR_DEEP = 41,
   DP_SETTINGS_ACT_COLOUR_SOFT = 42,
   DP_SETTINGS_ACT_COLOUR_LAGOON = 43,
-  DP_SETTINGS_ACT_PRIVACY = 44
+  DP_SETTINGS_ACT_PRIVACY = 44,
+  DP_SETTINGS_ACT_FULLSCREEN_TOGGLE = 45
 } dp_settings_action;
+
+/* the switches there are, for the slide of their knobs */
+#define DP_SETTINGS_SWITCHES 6
 
 typedef struct dp_settings_view {
   float volume;
   int muted;
+  int fullscreen;
   int integer_scale;
   int menu_sounds;
   dp_motion_pref motion;
@@ -106,6 +111,7 @@ typedef struct dp_settings_ui {
   int dyn_cap;
   dp_ui_bg_cache bg_cache;
   int focus;
+  int no_fullscreen; /* no Full screen row, where the launcher always fills the screen */
   /* how far the page has moved up, in pixels: the title, the box and the note move as one, as the site's do */
   int scroll_px;
   /* whether a key or a controller's button has been pressed here: as on the site, focus shows only after one */
@@ -132,11 +138,11 @@ typedef struct dp_settings_ui {
   dp_transition_kind last_transition;
   dp_logo_pose last_pose;
   dp_logo_colour last_colour;
-  /* 4-step 120 ms knob slide state for the 5 switches (global.css .switch-knob) */
-  uint8_t sw_init[5];
-  uint8_t sw_from[5];
-  uint8_t sw_to[5];
-  uint32_t sw_ms[5];
+  /* 4-step 120 ms knob slide state for the switches (global.css .switch-knob) */
+  uint8_t sw_init[DP_SETTINGS_SWITCHES];
+  uint8_t sw_from[DP_SETTINGS_SWITCHES];
+  uint8_t sw_to[DP_SETTINGS_SWITCHES];
+  uint32_t sw_ms[DP_SETTINGS_SWITCHES];
   /* 760 ms shape morph / 150 ms calm fade / 500 ms colour flow for the 96px Settings logo */
   dp_mark_morph *mark_morph;
   /* site-matching view open/close animation (0 settled, 1 opening, 2 closing, 3 closed) */
@@ -166,6 +172,9 @@ void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_settings_ui_set_mouse_down(dp_settings_ui *ui, int mouse_down);
+
+/** Sets whether the launcher's window can go into full screen; with none, Settings has no row for it. */
+void dp_settings_ui_set_can_fullscreen(dp_settings_ui *ui, int can);
 
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_settings_ui_begin_open(

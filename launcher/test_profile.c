@@ -153,6 +153,31 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(dp_profile_get_extra(&p2.settings, "sonic-advance", "widescreen", &exv) && exv == 1);
   ASSERT_TRUE(dp_profile_get_extra(&p2.settings, "other-game", "palette", &exv) && exv == 1);
 
+  /* how the window stood is kept in a file of its own, and a spoiled one only means it isn't known */
+  dp_window_place kept, back;
+  ASSERT_TRUE(!dp_profile_load_window(&p, &back) && back.width == 0 && !back.has_place);
+  memset(&kept, 0, sizeof kept);
+  ASSERT_TRUE(!dp_profile_save_window(&p, &kept));
+  kept = (dp_window_place){ 1280, 760, 1, -1900, 40, 1, 0 };
+  ASSERT_TRUE(dp_profile_save_window(&p, &kept) && dp_profile_load_window(&p, &back));
+  ASSERT_TRUE(memcmp(&kept, &back, sizeof back) == 0);
+  kept = (dp_window_place){ 900, 700, 0, 0, 0, 0, 1 };
+  ASSERT_TRUE(dp_profile_save_window(&p, &kept) && dp_profile_load_window(&p, &back));
+  ASSERT_TRUE(memcmp(&kept, &back, sizeof back) == 0);
+  char window_path[4096 + 16];
+  snprintf(window_path, sizeof window_path, "%s/window.tsv", pdir);
+  static const char *const spoiled[] = {
+    "", "dp-window-v1\n", "dp-window-v2\nsize\t900\t700\n", "dp-window-v1\nsize\t0\t700\n",
+    "dp-window-v1\nsize\t900\t-700\nplace\t1\t2\n", "dp-window-v1\nsize\t99999999\t700\nfull_screen\n"
+  };
+  for (size_t i = 0; i < sizeof spoiled / sizeof spoiled[0]; i++) {
+    ASSERT_TRUE(write_raw(window_path, (const uint8_t *)spoiled[i], strlen(spoiled[i])));
+    ASSERT_TRUE(!dp_profile_load_window(&p, &back) && back.width == 0 && !back.has_place && !back.fullscreen);
+  }
+  const char *far_off = "dp-window-v1\nsize\t900\t700\nplace\t-99999999\t2\n";
+  ASSERT_TRUE(write_raw(window_path, (const uint8_t *)far_off, strlen(far_off)));
+  ASSERT_TRUE(dp_profile_load_window(&p, &back) && back.width == 900 && !back.has_place);
+
   /* Legacy copies.tsv migration only writes if destination is absent */
   const char *leg_txt = "dp-copies-v1\nsonic-advance\tmain\t0123456789012345678901234567890123456789\tUSA\t/roms/sa.gba\n";
   ASSERT_TRUE(write_raw(legacy, (const uint8_t *)leg_txt, strlen(leg_txt)));

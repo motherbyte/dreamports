@@ -31,19 +31,20 @@ enum {
   ROW_LOGO_COLOUR = 6,
   ROW_VOLUME = 7,
   ROW_MUTE = 8,
-  ROW_SCALE = 9,
-  ROW_TOUCH_OPACITY = 10,
-  ROW_CONTROLS = 11,
-  ROW_FORGET = 12,
-  ROW_PRIVACY = 13,
-  ROW_BACK = 14,
-  SETTINGS_FOCUS_COUNT = 15
+  ROW_FULLSCREEN = 9,
+  ROW_SCALE = 10,
+  ROW_TOUCH_OPACITY = 11,
+  ROW_CONTROLS = 12,
+  ROW_FORGET = 13,
+  ROW_PRIVACY = 14,
+  ROW_BACK = 15,
+  SETTINGS_FOCUS_COUNT = 16
 };
 
 /* The rows of the box: the logo's pose and colour share one. */
 enum {
   BOX_LOGO = 5,
-  BOX_COUNT = 11
+  BOX_COUNT = 12
 };
 
 /* what a row holds on its right */
@@ -140,6 +141,7 @@ static int box_kind(int box) {
     case ROW_MENU_SOUNDS:
     case ROW_EARLY:
     case ROW_MUTE:
+    case ROW_FULLSCREEN:
     case ROW_SCALE:
       return KIND_SWITCH;
     case ROW_THEME:
@@ -229,6 +231,10 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   int y = lay->list_y;
   for (int b = 0; b < BOX_COUNT; b++) {
     int kind = box_kind(b);
+    if (ui && ui->no_fullscreen && focus_of_box(b) == ROW_FULLSCREEN) {
+      lay->box[b] = (set_box){ y, 0, 0 };
+      continue;
+    }
     if (kind == KIND_LOGO) {
       int picks_h = lay->picks_stacked ? (SEG_H + 4) * 2 + 8 : SEG_H + 4;
       lay->box[b].content_h = 0;
@@ -354,6 +360,7 @@ static int switch_slot_for_row(int row) {
     case ROW_EARLY: return 1;
     case ROW_MUTE: return 2;
     case ROW_SCALE: return 3;
+    case ROW_FULLSCREEN: return 5;
     default: return -1;
   }
 }
@@ -471,7 +478,7 @@ void dp_settings_ui_init(dp_settings_ui *ui) {
   ui->last_transition = DP_TRANSITION_PIXELS;
   ui->last_pose = DP_LOGO_POSE_LEAP;
   ui->last_colour = DP_LOGO_COLOUR_DEEP;
-  for (int i = 0; i < 5; i++) ui->sw_ms[i] = SWITCH_ANIM_MS;
+  for (int i = 0; i < DP_SETTINGS_SWITCHES; i++) ui->sw_ms[i] = SWITCH_ANIM_MS;
 }
 
 void dp_settings_ui_free(dp_settings_ui *ui) {
@@ -568,7 +575,7 @@ void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms) {
       ui->view_ms = total;
     }
   }
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < DP_SETTINGS_SWITCHES; i++) {
     if (ui->sw_ms[i] < SWITCH_ANIM_MS) {
       ui->sw_ms[i] += dt_ms;
       if (ui->sw_ms[i] > SWITCH_ANIM_MS) ui->sw_ms[i] = SWITCH_ANIM_MS;
@@ -598,6 +605,10 @@ void dp_settings_ui_set_theme(dp_settings_ui *ui, dp_theme_pref pref, dp_theme_m
   if (!ui) return;
   ui->theme_pref = pref;
   ui->theme_mode = mode;
+}
+
+void dp_settings_ui_set_can_fullscreen(dp_settings_ui *ui, int can) {
+  if (ui) ui->no_fullscreen = !can;
 }
 
 void dp_settings_ui_set_note(dp_settings_ui *ui, const char *note, int is_error) {
@@ -790,6 +801,7 @@ static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, int
       break;
     }
     case ROW_MUTE: t->label = "Mute sound"; t->on = v->muted; break;
+    case ROW_FULLSCREEN: t->label = "Full screen"; t->on = v->fullscreen; break;
     case ROW_SCALE: t->label = "Integer pixel scaling"; t->on = v->integer_scale; break;
     case ROW_TOUCH_OPACITY: {
       int pct = v->touch_opacity;
@@ -1037,7 +1049,7 @@ static void draw_part_box(
   dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->list_y + oy, lay->list_w, lay->list_h, pal->paper, pal->line, 2);
   for (int b = 0; b < BOX_COUNT; b++) {
     const set_box *sb = &lay->box[b];
-    if (sb->y + sb->h + oy < 0 || sb->y + oy > BH) continue;
+    if (!sb->h || sb->y + sb->h + oy < 0 || sb->y + oy > BH) continue;
     if (b > 0) dp_ui_fill_rect(band, W, BH, lay->list_x, sb->y - 2 + oy, lay->list_w, 2, pal->line);
     int kind = box_kind(b);
     row_text t;
@@ -1118,6 +1130,15 @@ static int settings_has_choices(const dp_settings_ui *ui, const dp_settings_view
   if (v->logo_colour != DP_LOGO_COLOUR_DEEP) return 1;
   if (v->touch_opacity > 0 && v->touch_opacity != 60) return 1;
   return 0;
+}
+
+static int settings_forget_visible(const dp_settings_ui *ui);
+
+/* whether focus stops at a row: Forget my choices only shows with something to forget, and Full screen only where
+   there's a window to put in it */
+static int row_shown(const dp_settings_ui *ui, int row) {
+  if (row == ROW_FORGET) return settings_forget_visible(ui);
+  return row != ROW_FULLSCREEN || !ui->no_fullscreen;
 }
 
 static int settings_forget_visible(const dp_settings_ui *ui) {
@@ -1218,14 +1239,15 @@ void dp_settings_ui_render(
   ui->input_mode = v->input_mode;
 
   /* Track switch flips for 4-step 120 ms knob animation */
-  uint8_t sw_vals[5] = {
+  uint8_t sw_vals[DP_SETTINGS_SWITCHES] = {
     (uint8_t)(v->menu_sounds ? 1 : 0),
     (uint8_t)(v->early_dreamports ? 1 : 0),
     (uint8_t)(v->muted ? 1 : 0),
     (uint8_t)(v->integer_scale ? 1 : 0),
-    (uint8_t)(v->sync_enabled ? 1 : 0)
+    (uint8_t)(v->sync_enabled ? 1 : 0),
+    (uint8_t)(v->fullscreen ? 1 : 0)
   };
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < DP_SETTINGS_SWITCHES; i++) {
     if (!ui->sw_init[i]) {
       ui->sw_init[i] = 1;
       ui->sw_from[i] = sw_vals[i];
@@ -1389,6 +1411,7 @@ static int action_for_row(int row, int delta) {
     case ROW_PRIVACY: return DP_SETTINGS_ACT_PRIVACY;
     case ROW_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_VOLUME_DOWN : DP_SETTINGS_ACT_VOLUME_UP;
     case ROW_MUTE: return DP_SETTINGS_ACT_MUTE_TOGGLE;
+    case ROW_FULLSCREEN: return DP_SETTINGS_ACT_FULLSCREEN_TOGGLE;
     case ROW_SCALE: return DP_SETTINGS_ACT_SCALE_TOGGLE;
     case ROW_CONTROLS: return DP_SETTINGS_ACT_CONTROLS;
     case ROW_TOUCH_OPACITY: return delta < 0 ? DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN : DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
@@ -1400,7 +1423,7 @@ static int action_for_row(int row, int delta) {
 static int row_accepts_lr(int row) {
   return row == ROW_MENU_SOUNDS || row == ROW_THEME || row == ROW_MOTION || row == ROW_EARLY ||
          row == ROW_TRANSITION || row == ROW_LOGO_POSE || row == ROW_LOGO_COLOUR ||
-         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_SCALE ||
+         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_FULLSCREEN || row == ROW_SCALE ||
          row == ROW_TOUCH_OPACITY;
 }
 
@@ -1577,18 +1600,14 @@ int dp_settings_ui_step_input(
   }
 
   if (ui_keys & DP_UI_UP) {
-    ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
-    if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) {
-      ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
-    }
+    do ui->focus = (ui->focus + SETTINGS_FOCUS_COUNT - 1) % SETTINGS_FOCUS_COUNT;
+    while (!row_shown(ui, ui->focus));
     show_focus(ui, &lay);
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN || ui_keys & DP_UI_NEXT_PANE) {
-    ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
-    if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) {
-      ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
-    }
+    do ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
+    while (!row_shown(ui, ui->focus));
     show_focus(ui, &lay);
     return DP_SETTINGS_ACT_NONE;
   }

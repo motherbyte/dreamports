@@ -300,10 +300,10 @@ static void test_profile_and_settings_row(void) {
   assert(f.width == DP_SETTINGS_UI_WIDTH && f.height == DP_SETTINGS_UI_HEIGHT);
 
   /* Navigate to Button opacity (after Integer pixel scaling) */
-  for (int i = 0; i < 10; i++) {
+  for (int i = 0; i < 11; i++) {
     assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
   }
-  assert(sui->focus == 10);
+  assert(sui->focus == 11);
   assert(dp_settings_ui_step_input(sui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN);
   assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_OPACITY_UP);
 

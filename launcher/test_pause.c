@@ -26,29 +26,135 @@ static int near_f(float a, float b) {
   return fabsf(a - b) < 0.05f;
 }
 
+/* How large a menu's pixel is on each kind of screen, and what a game's picked size comes to. */
+static int check_menu_scale(void) {
+  static const struct { int w, h; float asks, comes; } on[] = {
+    /* an ordinary screen, and a system that says nothing sensible */
+    { 1280, 760, 1.0f, 1.0f }, { 1920, 1080, 1.0f, 1.0f }, { 2560, 1440, 1.0f, 1.0f }, { 1280, 760, 0.0f, 1.0f },
+    { 1280, 760, -2.0f, 1.0f }, { 1280, 760, 400.0f, 1.0f },
+    /* what the system asks for, to the nearest quarter */
+    { 1920, 1080, 1.04f, 1.0f }, { 1920, 1080, 1.25f, 1.25f }, { 1920, 1080, 1.3333f, 1.25f }, { 1920, 1080, 1.5f, 1.5f },
+    { 2560, 1520, 1.6667f, 1.75f }, { 2560, 1520, 2.0f, 2.0f }, { 3840, 2160, 2.25f, 2.25f }, { 3840, 2160, 3.0f, 3.0f },
+    /* a window as large as a 4K, 5K or 8K screen, and one as wide but no taller than an ordinary one */
+    { 3840, 2160, 1.0f, 2.0f }, { 3840, 2160, 1.25f, 2.0f }, { 3840, 2070, 1.0f, 2.0f }, { 5120, 2880, 1.0f, 3.0f },
+    { 7680, 4320, 1.0f, 4.0f }, { 3840, 1440, 1.0f, 1.0f },
+    /* a phone, upright and on its side */
+    { 1080, 2400, 2.625f, 2.75f }, { 2400, 1080, 2.625f, 2.5f }, { 720, 1600, 2.0f, 2.0f },
+    /* never less than 360 by 400 of a menu's own pixels */
+    { 719, 900, 2.0f, 1.75f }, { 1280, 799, 2.0f, 1.75f }, { 900, 500, 2.0f, 1.25f }, { 320, 240, 3.0f, 1.0f },
+    /* and never more than the 3840 by 2160 one is drawn at: a 4K screen on its side, and a very wide one */
+    { 2160, 3840, 1.0f, 2.0f }, { 1200, 2161, 1.0f, 1.25f }, { 5120, 1440, 1.0f, 1.5f }, { 1080, 2400, 1.0f, 1.25f }
+  };
+  for (size_t i = 0; i < sizeof on / sizeof on[0]; i++) {
+    float k = dp_menu_scale_for(on[i].w, on[i].h, on[i].asks);
+    if (!near_f(k, on[i].comes)) {
+      fprintf(stderr, "%dx%d asking for %g: %g, not %g\n", on[i].w, on[i].h, (double)on[i].asks, (double)k, (double)on[i].comes);
+      return fail("the size of a menu's pixel");
+    }
+  }
+  /* what a game's 1x takes is told by the system alone, whatever the window */
+  static const float step[][2] = {
+    { 0.0f, 1.0f }, { 0.75f, 1.0f }, { 1.0f, 1.0f }, { 1.1f, 1.0f }, { 1.25f, 1.25f }, { 1.3333f, 1.25f }, { 1.5f, 1.5f },
+    { 1.6667f, 1.75f }, { 1.75f, 1.75f }, { 2.0f, 2.0f }, { 2.625f, 2.75f }, { 4.0f, 4.0f }, { 99.0f, 1.0f }
+  };
+  for (size_t i = 0; i < sizeof step / sizeof step[0]; i++) {
+    if (!near_f(dp_screen_scale_step(step[i][0]), step[i][1])) return fail("the step for what a system asks for");
+  }
+  if (dp_menu_side(1280, 1.0f) != 1280 || dp_menu_side(3840, 2.0f) != 1920 || dp_menu_side(1281, 2.0f) != 641 ||
+      dp_menu_side(1920, 1.5f) != 1280 || dp_menu_side(1000, 1.5f) != 667 || dp_menu_side(1920, 1.25f) != 1536 ||
+      dp_menu_side(1601, 1.25f) != 1281 || dp_menu_side(0, 2.0f) != 0) {
+    return fail("a menu should cover its whole window, a cut last pixel counted");
+  }
+
+  static const struct { int w, h, pick; float step, times; } game[] = {
+    { 2560, 1520, DP_DISPLAY_SCALE_1X, 2.0f, 2.0f }, { 3840, 2160, DP_DISPLAY_SCALE_4X, 2.0f, 8.0f },
+    /* a whole number of the window's pixels, so a game is always sharp */
+    { 1920, 1080, DP_DISPLAY_SCALE_1X, 1.25f, 1.0f }, { 1920, 1080, DP_DISPLAY_SCALE_2X, 1.25f, 3.0f },
+    { 1920, 1080, DP_DISPLAY_SCALE_3X, 1.25f, 4.0f }, { 1920, 1080, DP_DISPLAY_SCALE_4X, 1.25f, 5.0f },
+    { 1920, 1080, DP_DISPLAY_SCALE_1X, 1.5f, 2.0f }, { 1920, 1080, DP_DISPLAY_SCALE_3X, 1.5f, 5.0f },
+    /* never past what fits, and Auto takes all that does, whatever the step */
+    { 1280, 800, DP_DISPLAY_SCALE_4X, 2.0f, 5.0f }, { 3840, 2160, DP_DISPLAY_SCALE_AUTO, 2.0f, 13.0f },
+    { 3840, 2160, DP_DISPLAY_SCALE_AUTO, 1.0f, 13.0f }, { 3840, 2160, DP_DISPLAY_SCALE_FIT, 2.0f, 13.5f }
+  };
+  for (size_t i = 0; i < sizeof game / sizeof game[0]; i++) {
+    float x = 0, y = 0, w = 0, h = 0;
+    dp_display_scale_rect(game[i].w, game[i].h, 240, 160, game[i].pick, game[i].pick != DP_DISPLAY_SCALE_FIT, game[i].step, &x, &y, &w, &h);
+    if (!near_f(w, 240.0f * game[i].times) || !near_f(h, 160.0f * game[i].times) ||
+        fabsf(x - ((float)game[i].w - w) * 0.5f) > 1.0f || fabsf(y - ((float)game[i].h - h) * 0.5f) > 1.0f) {
+      fprintf(stderr, "%dx%d, %s at %g: %gx%g\n", game[i].w, game[i].h, dp_display_scale_id(game[i].pick), (double)game[i].step, (double)w, (double)h);
+      return fail("a game's picked size in a screen's steps");
+    }
+  }
+  /* the widest view fills a 4K screen at 4x as it fills a 1920 by 1080 one */
+  int vw = 0, vh = 0;
+  dp_display_wideview_size(3840, 2160, 240, 160, 480, 270, DP_DISPLAY_SCALE_4X, 1, 2.0f, &vw, &vh);
+  if (vw != 480 || vh != 270) return fail("expected the 480x270 view at 4x on a 4K screen");
+  return 0;
+}
+
+/* A remembered window is brought back where it was, or in view when that is nowhere now. */
+static int check_window_place(void) {
+  static const dp_screen_room two[2] = { { 0, 32, 1920, 1048 }, { 1920, 0, 1280, 1024 } };
+  static const struct { dp_window_place kept, comes; } on[] = {
+    /* as it was, on either screen, and with its frame a little above the screen */
+    { { 1280, 760, 1, 100, 80, 0, 0 }, { 1280, 760, 1, 100, 80, 0, 0 } },
+    { { 800, 600, 1, 2200, 100, 1, 0 }, { 800, 600, 1, 2200, 100, 1, 0 } },
+    { { 800, 600, 1, 300, 20, 0, 1 }, { 800, 600, 1, 300, 20, 0, 1 } },
+    /* half off a side is still in reach */
+    { { 1280, 760, 1, -900, 200, 0, 0 }, { 1280, 760, 1, -900, 200, 0, 0 } },
+    /* on a screen that is gone, or with its top out of reach, it has no place of its own */
+    { { 800, 600, 1, 4000, 100, 0, 0 }, { 800, 600, 0, 4000, 100, 0, 0 } },
+    { { 800, 600, 1, 100, -400, 0, 0 }, { 800, 600, 0, 100, -400, 0, 0 } },
+    { { 800, 600, 1, 100, 1060, 0, 0 }, { 800, 600, 0, 100, 1060, 0, 0 } },
+    { { 800, 600, 1, 2147483000, 100, 0, 0 }, { 800, 600, 0, 2147483000, 100, 0, 0 } },
+    /* no larger than its screen, nor too small to use */
+    { { 3840, 2160, 1, 0, 40, 0, 0 }, { 1920, 1048, 1, 0, 40, 0, 0 } },
+    { { 2560, 1440, 0, 0, 0, 0, 1 }, { 1920, 1048, 0, 0, 0, 0, 1 } },
+    { { 10, 10, 1, 100, 100, 0, 0 }, { 10, 10, 0, 100, 100, 0, 0 } },
+    /* none was kept */
+    { { 0, 0, 1, 5, 5, 1, 0 }, { 0, 0, 0, 5, 5, 1, 0 } }
+  };
+  for (size_t i = 0; i < sizeof on / sizeof on[0]; i++) {
+    dp_window_place p = on[i].kept, want = on[i].comes;
+    dp_window_place_fit(&p, two, 2);
+    /* a window too narrow to be found by its top goes back in view at the least size */
+    if (on[i].kept.width == 10) { want.width = 320; want.height = 240; }
+    if (p.width != want.width || p.height != want.height || p.has_place != want.has_place || p.x != want.x || p.y != want.y ||
+        p.maximized != want.maximized || p.fullscreen != want.fullscreen) {
+      fprintf(stderr, "case %d: %dx%d, place %d at %d,%d\n", (int)i, p.width, p.height, p.has_place, p.x, p.y);
+      return fail("a remembered window's place");
+    }
+  }
+  dp_window_place alone = { 900, 700, 1, 50, 60, 0, 0 };
+  dp_window_place_fit(&alone, NULL, 0);
+  if (alone.width != 900 || alone.height != 700 || alone.has_place) return fail("with no screen known, only the size is kept");
+  return 0;
+}
+
 int main(void) {
+  if (check_menu_scale() || check_window_place()) return 1;
   /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
   float rx = 0, ry = 0, rw = 0, rh = 0;
-  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_1X, 0, &rx, &ry, &rw, &rh);
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_1X, 0, 1.0f, &rx, &ry, &rw, &rh);
   if (!near_f(rx, 520.0f) || !near_f(ry, 300.0f) || !near_f(rw, 240.0f) || !near_f(rh, 160.0f)) {
     return fail("expected literal 1x GBA centered at (520, 300, 240, 160) in 1280x760");
   }
-  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_2X, 1, &rx, &ry, &rw, &rh);
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_2X, 1, 1.0f, &rx, &ry, &rw, &rh);
   if (!near_f(rx, 400.0f) || !near_f(ry, 220.0f) || !near_f(rw, 480.0f) || !near_f(rh, 320.0f)) {
     return fail("expected 2x GBA centered at (400, 220, 480, 320)");
   }
-  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_AUTO, 1, &rx, &ry, &rw, &rh);
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_AUTO, 1, 1.0f, &rx, &ry, &rw, &rh);
   if (!near_f(rx, 160.0f) || !near_f(ry, 60.0f) || !near_f(rw, 960.0f) || !near_f(rh, 640.0f)) {
     return fail("expected auto integer GBA at 4x (960x640) in 1280x760");
   }
-  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_FIT, 0, &rx, &ry, &rw, &rh);
+  dp_display_scale_rect(1280, 760, 240, 160, DP_DISPLAY_SCALE_FIT, 0, 1.0f, &rx, &ry, &rw, &rh);
   if (!near_f(rw, 1140.0f) || !near_f(rh, 760.0f)) {
     return fail("expected fit GBA at (1140x760) in 1280x760");
   }
   int vw = 0, vh = 0;
-  dp_display_wideview_size(1280, 760, 240, 160, 368, 208, DP_DISPLAY_SCALE_1X, 1, &vw, &vh);
+  dp_display_wideview_size(1280, 760, 240, 160, 368, 208, DP_DISPLAY_SCALE_1X, 1, 1.0f, &vw, &vh);
   if (vw != 368 || vh != 208) return fail("expected 1x wideview max 368x208 in 1280x760");
-  dp_display_wideview_size(1280, 760, 240, 160, 368, 208, DP_DISPLAY_SCALE_AUTO, 1, &vw, &vh);
+  dp_display_wideview_size(1280, 760, 240, 160, 368, 208, DP_DISPLAY_SCALE_AUTO, 1, 1.0f, &vw, &vh);
   if (vw != 320 || vh != 190) return fail("expected 4x auto wideview 320x190 in 1280x760");
 
   dp_pause_ui *ui = (dp_pause_ui *)calloc(1u, sizeof *ui);
@@ -166,6 +272,29 @@ int main(void) {
   if (!dp_pause_ui_close_done(ui)) return fail("close animation should finish after 380ms");
   ui->close_anim = 0;
   ui->close_finished = 0;
+
+  /* On a large screen the sheet has fewer pixels than its window, and the game behind it stays as large as it was */
+  static const struct { int w, h, pick; float menu, step; int across; } behind[] = {
+    { 2560, 1520, DP_DISPLAY_SCALE_1X, 2.0f, 2.0f, 240 }, { 2560, 1520, DP_DISPLAY_SCALE_1X, 2.0f, 1.0f, 120 },
+    { 2560, 1520, DP_DISPLAY_SCALE_AUTO, 2.0f, 2.0f, 1080 }, { 1280, 760, DP_DISPLAY_SCALE_2X, 1.0f, 1.0f, 480 },
+    { 0, 0, DP_DISPLAY_SCALE_2X, 0.0f, 0.0f, 480 }
+  };
+  const int picked = ui->display_scale;
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  for (size_t i = 0; i < sizeof behind / sizeof behind[0]; i++) {
+    ui->display_scale = behind[i].pick;
+    dp_pause_ui_set_window(ui, behind[i].w, behind[i].h, behind[i].menu, behind[i].step);
+    dp_pause_ui_invalidate_bg(ui);
+    dp_pause_ui_render(ui, &frame);
+    int across = 0;
+    for (int x = 0; ui->bg_sharp && x < 1280; x++) across += ui->bg_sharp[380 * 1280 + x] != 0xFF000000u;
+    if (across != behind[i].across) {
+      fprintf(stderr, "case %d: %d across, not %d\n", (int)i, across, behind[i].across);
+      return fail("the game behind the sheet should be as large as it was in the window");
+    }
+  }
+  ui->display_scale = picked;
+  dp_pause_ui_invalidate_bg(ui);
 
   /* Back to 1280x760 two-column layout for navigation + morph tests */
   dp_pause_ui_set_viewport(ui, 1280, 760);

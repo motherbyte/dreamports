@@ -174,6 +174,7 @@ static int test_path_allowlist(void) {
   CHECK(dp_profile_archive_path_valid("saves/sonic-advance.sav") == 1, "sonic-advance save allowed");
 
   CHECK(dp_profile_archive_path_valid("copies.tsv") == 0, "copies.tsv excluded");
+  CHECK(dp_profile_archive_path_valid("window.tsv") == 0, "window.tsv, which is this computer's, excluded");
   CHECK(dp_profile_archive_path_valid("saves/sonic-advance.sav.bak") == 0, "backup excluded");
   CHECK(dp_profile_archive_path_valid("settings.tsv.tmp") == 0, "tmp excluded");
   CHECK(dp_profile_archive_path_valid("token.txt") == 0, "token excluded");
@@ -559,6 +560,23 @@ static int test_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_VOLUME_UP, "vol up");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move mute row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "mute toggle");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move full screen row");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE, "full screen toggle");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE, "full screen sideways");
+  /* where the launcher always fills the screen, there's no such row: up and down go past it, and the box is shorter */
+  int with_row = dp_settings_ui_scroll_pixels(ui, 100000) ? ui->scroll_px : 0;
+  dp_settings_ui_set_can_fullscreen(ui, 0);
+  (void)dp_settings_ui_scroll_pixels(ui, 100000);
+  CHECK(with_row - ui->scroll_px >= 40, "the page is a row shorter without it");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "up from there is mute");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_SCALE_TOGGLE, "and down from it is past it");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "back up past it too");
+  dp_settings_ui_set_can_fullscreen(ui, 1);
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE, "and here it's back");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move scale row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_SCALE_TOGGLE, "scale toggle");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move button opacity row");

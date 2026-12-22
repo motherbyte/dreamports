@@ -916,15 +916,16 @@ int dp_profile_parse_settings_text(dp_profile_settings *out, const char *text, s
 }
 
 /*
- * The player's sources are kept beside the settings in sources.tsv, not in them: a folder's path names places
- * on this computer, as copies.tsv does, so it stays out of a profile's export, which carries settings.tsv.
+ * What only holds on this computer is kept beside the settings, not in them, so it stays out of a profile's export,
+ * which carries settings.tsv: the player's sources in sources.tsv, as a folder's path names places here just as
+ * copies.tsv does, and how the window stands in window.tsv.
  */
-static int sources_path_of(const dp_profile *profile, char *out, size_t out_size) {
+static int beside_settings(const dp_profile *profile, const char *name, char *out, size_t out_size) {
   static const char FROM[] = "settings.tsv";
   size_t len = strlen(profile->settings_path);
   size_t tail = sizeof FROM - 1u;
   if (len < tail || strcmp(profile->settings_path + len - tail, FROM) != 0) return 0;
-  int n = snprintf(out, out_size, "%.*ssources.tsv", (int)(len - tail), profile->settings_path);
+  int n = snprintf(out, out_size, "%.*s%s", (int)(len - tail), profile->settings_path, name);
   return n > 0 && (size_t)n < out_size;
 }
 
@@ -932,7 +933,7 @@ static void load_sources(dp_profile *profile) {
   dp_profile_settings *s = &profile->settings;
   s->source_count = 0u;
   char path[DP_PROFILE_PATH_MAX + 8u];
-  if (!sources_path_of(profile, path, sizeof path)) return;
+  if (!beside_settings(profile, "sources.tsv", path, sizeof path)) return;
   FILE *f = fopen(path, "r");
   if (!f) return;
   char line[DP_PROFILE_SOURCE_MAX + 64u];
@@ -952,7 +953,7 @@ static int save_sources(const dp_profile *profile) {
   const dp_profile_settings *s = &profile->settings;
   char path[DP_PROFILE_PATH_MAX + 8u];
   char tmp[DP_PROFILE_PATH_MAX + 16u];
-  if (!sources_path_of(profile, path, sizeof path)) return 0;
+  if (!beside_settings(profile, "sources.tsv", path, sizeof path)) return 0;
   if (s->source_count == 0u) {
     return remove(path) == 0 || errno == ENOENT;
   }
@@ -1080,6 +1081,62 @@ int dp_profile_save_sources(const dp_profile *profile, char *err, size_t err_siz
     return 0;
   }
   return 1;
+}
+
+/* Sides and places a screen can have, so a file spoiled by hand asks for nothing out of the ordinary. */
+#define WINDOW_SIDE_MAX 32768
+#define WINDOW_PLACE_MAX 262144
+
+int dp_profile_load_window(const dp_profile *profile, dp_window_place *out) {
+  if (out) memset(out, 0, sizeof *out);
+  char path[DP_PROFILE_PATH_MAX + 8u];
+  if (!profile || !out || !beside_settings(profile, "window.tsv", path, sizeof path)) return 0;
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  char line[128];
+  int known = 0;
+  if (fgets(line, sizeof line, f) && strncmp(line, "dp-window-v1", 12u) == 0) {
+    while (fgets(line, sizeof line, f)) {
+      int a = 0, b = 0;
+      if (sscanf(line, "size\t%d\t%d", &a, &b) == 2 && a > 0 && b > 0 && a <= WINDOW_SIDE_MAX && b <= WINDOW_SIDE_MAX) {
+        out->width = a;
+        out->height = b;
+        known = 1;
+      } else if (sscanf(line, "place\t%d\t%d", &a, &b) == 2 && a >= -WINDOW_PLACE_MAX && b >= -WINDOW_PLACE_MAX &&
+                 a <= WINDOW_PLACE_MAX && b <= WINDOW_PLACE_MAX) {
+        out->has_place = 1;
+        out->x = a;
+        out->y = b;
+      } else if (strncmp(line, "maximized", 9u) == 0) {
+        out->maximized = 1;
+      } else if (strncmp(line, "full_screen", 11u) == 0) {
+        out->fullscreen = 1;
+      }
+    }
+  }
+  fclose(f);
+  if (!known) memset(out, 0, sizeof *out);
+  return known;
+}
+
+int dp_profile_save_window(const dp_profile *profile, const dp_window_place *place) {
+  char path[DP_PROFILE_PATH_MAX + 8u];
+  char tmp[DP_PROFILE_PATH_MAX + 16u];
+  if (!profile || !place || place->width <= 0 || place->height <= 0) return 0;
+  if (!beside_settings(profile, "window.tsv", path, sizeof path)) return 0;
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  FILE *f = fopen(tmp, "wb");
+  if (!f) return 0;
+  fprintf(f, "dp-window-v1\nsize\t%d\t%d\n", place->width, place->height);
+  if (place->has_place) fprintf(f, "place\t%d\t%d\n", place->x, place->y);
+  if (place->maximized) fputs("maximized\n", f);
+  if (place->fullscreen) fputs("full_screen\n", f);
+  /* a game may be running, so it isn't waited for to be on the disk: a spoiled file only gives the first size again */
+  int ok = !ferror(f);
+  if (fclose(f) != 0) ok = 0;
+  if (ok && !atomic_replace_file(tmp, path)) ok = 0;
+  if (!ok) remove(tmp);
+  return ok;
 }
 
 void dp_profile_apply_extras(const dp_profile *profile, dp_copies_state *copies) {

@@ -10,6 +10,7 @@
 
 #include <ctype.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* Exact tokens from launcher/tokens.h (master palette for native launcher and site CSS). */
 static const dp_theme_palette PALETTE_LIGHT = {
@@ -232,7 +233,38 @@ int dp_display_scale_prev(int scale) {
   return (cur <= DP_DISPLAY_SCALE_1X) ? DP_DISPLAY_SCALE_FIT : (cur - 1);
 }
 
-static float scale_factor_for(int win_w, int win_h, int game_w, int game_h, int display_scale, int integer_scale, int *out_eff) {
+/* A window that would show a menu at this many of its own pixels, or more, shows it twice as large, and so on. */
+#define MENU_ROOMY_W 1600
+#define MENU_ROOMY_H 900
+/* The least a menu is laid out in, as wide as a phone held upright, and the most one is drawn at. */
+#define MENU_LEAST_W 360
+#define MENU_LEAST_H 400
+#define MENU_MOST_W 3840
+#define MENU_MOST_H 2160
+
+float dp_screen_scale_step(float system_scale) {
+  if (!(system_scale > 1.0f && system_scale < 16.0f)) return 1.0f;
+  return (float)(int)(system_scale * 4.0f + 0.5f) * 0.25f;
+}
+
+float dp_menu_scale_for(int win_w, int win_h, float system_scale) {
+  float k = dp_screen_scale_step(system_scale);
+  int across = win_w / MENU_ROOMY_W, down = win_h / MENU_ROOMY_H;
+  int roomy = across < down ? across : down;
+  if ((float)roomy > k) k = (float)roomy;
+  while (k > 1.0f && ((float)win_w < (float)MENU_LEAST_W * k || (float)win_h < (float)MENU_LEAST_H * k)) k -= 0.25f;
+  if (!(k > 1.0f)) k = 1.0f;
+  while ((float)win_w > (float)MENU_MOST_W * k || (float)win_h > (float)MENU_MOST_H * k) k += 0.25f;
+  return k;
+}
+
+int dp_menu_side(int win_side, float menu_scale) {
+  if (win_side <= 0 || !(menu_scale > 1.0f)) return win_side;
+  int side = (int)((float)win_side / menu_scale);
+  return (float)side * menu_scale < (float)win_side ? side + 1 : side;
+}
+
+static float scale_factor_for(int win_w, int win_h, int game_w, int game_h, int display_scale, int integer_scale, float screen_step, int *out_eff) {
   int eff = display_scale;
   if (eff == DP_DISPLAY_SCALE_LEGACY) {
     eff = integer_scale ? DP_DISPLAY_SCALE_AUTO : DP_DISPLAY_SCALE_FIT;
@@ -249,7 +281,7 @@ static float scale_factor_for(int win_w, int win_h, int game_w, int game_h, int 
   float max_int = (fit >= 1.0f) ? (float)(int)fit : fit;
   if (eff == DP_DISPLAY_SCALE_AUTO) return max_int;
 
-  float want = (float)eff;
+  float want = screen_step > 1.0f ? (float)(int)((float)eff * screen_step + 0.5f) : (float)eff;
   return (want <= max_int) ? want : max_int;
 }
 
@@ -260,6 +292,7 @@ void dp_display_scale_rect(
   int game_h,
   int display_scale,
   int integer_scale,
+  float screen_step,
   float *out_x,
   float *out_y,
   float *out_w,
@@ -273,7 +306,7 @@ void dp_display_scale_rect(
     return;
   }
   int eff = DP_DISPLAY_SCALE_1X;
-  float k = scale_factor_for(win_w, win_h, game_w, game_h, display_scale, integer_scale, &eff);
+  float k = scale_factor_for(win_w, win_h, game_w, game_h, display_scale, integer_scale, screen_step, &eff);
   float rw = (float)game_w * k;
   float rh = (float)game_h * k;
   float rx = ((float)win_w - rw) * 0.5f;
@@ -297,6 +330,7 @@ void dp_display_wideview_size(
   int max_h,
   int display_scale,
   int integer_scale,
+  float screen_step,
   int *out_w,
   int *out_h
 ) {
@@ -312,7 +346,7 @@ void dp_display_wideview_size(
     if (out_h) *out_h = base_h;
     return;
   }
-  float k = scale_factor_for(win_w, win_h, base_w, base_h, display_scale, integer_scale, NULL);
+  float k = scale_factor_for(win_w, win_h, base_w, base_h, display_scale, integer_scale, screen_step, NULL);
   if (k <= 0.0f) k = 1.0f;
   int w = ((int)((float)win_w / k)) & ~1;
   int h = ((int)((float)win_h / k)) & ~1;
@@ -322,4 +356,49 @@ void dp_display_wideview_size(
   if (h > max_h) h = max_h;
   if (out_w) *out_w = w;
   if (out_h) *out_h = h;
+}
+
+/* What has to stay in view of a window's top edge for a hand to take it by. */
+#define PLACE_GRIP_W 120
+#define PLACE_GRIP_H 40
+/* No window is brought back smaller than this. */
+#define PLACE_LEAST_W 320
+#define PLACE_LEAST_H 240
+
+static int side_within(int side, int least, int most) {
+  if (side > most) side = most;
+  return side < least ? least : side;
+}
+
+void dp_window_place_fit(dp_window_place *place, const dp_screen_room *screens, int count) {
+  if (!place) return;
+  if (place->width <= 0 || place->height <= 0) {
+    place->width = 0;
+    place->height = 0;
+    place->has_place = 0;
+    return;
+  }
+  const dp_screen_room *on = NULL;
+  if (place->has_place) {
+    int most = 0;
+    for (int i = 0; screens && i < count; i++) {
+      const dp_screen_room *s = &screens[i];
+      int64_t left = place->x > s->x ? place->x : s->x;
+      int64_t right = (int64_t)place->x + place->width, edge = (int64_t)s->x + s->w;
+      if (edge < right) right = edge;
+      int64_t seen = right - left;
+      /* a frame's own shadow or border can stand a few pixels above the screen */
+      int top_in_view = place->y >= s->y - 16 && (int64_t)place->y + PLACE_GRIP_H <= (int64_t)s->y + s->h;
+      if (seen >= PLACE_GRIP_W && top_in_view && seen > most) {
+        most = (int)seen;
+        on = s;
+      }
+    }
+    if (!on) place->has_place = 0;
+  }
+  if (!on && screens && count > 0) on = &screens[0];
+  if (on && on->w > 0 && on->h > 0) {
+    place->width = side_within(place->width, PLACE_LEAST_W, on->w);
+    place->height = side_within(place->height, PLACE_LEAST_H, on->h);
+  }
 }

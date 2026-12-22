@@ -134,7 +134,7 @@ export const SCREENS = [
   { name: 'settings-light', theme: 'light', dump: 'settings', keys: '........', words: ['--settings'] },
   { name: 'settings-dark', theme: 'dark', dump: 'settings', keys: '........', words: ['--settings'] },
   // the bottom of Settings, its launcher's own rows, Forget my choices, and Your privacy
-  { name: 'settings-end-light', theme: 'light', dump: 'settings', keys: 'DDDDDDDDDDDD', words: ['--settings'] },
+  { name: 'settings-end-light', theme: 'light', dump: 'settings', keys: 'DDDDDDDDDDDDD', words: ['--settings'] },
   { name: 'about-light', theme: 'light', dump: 'about', keys: '........', words: ['--about'] },
   { name: 'profile-light', theme: 'light', dump: 'profile', keys: '........', words: ['--show-profile'] },
   { name: 'controls-light', theme: 'light', dump: 'controls', keys: '........', words: ['--controls'] },

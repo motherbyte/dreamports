@@ -74,6 +74,12 @@ typedef struct dp_pause_ui {
   int game_h;
   uint32_t *bg_sharp;
   uint32_t *bg_blurred;
+  /* the window as it is under the sheet, when it was told: its size in its own pixels, how many of them one of the
+     sheet's takes, and the step a game's picked size counts in on its screen */
+  struct {
+    int w, h;
+    float menu_scale, screen_step;
+  } win;
   int bg_w;
   int bg_h;
   int bg_mode;
@@ -171,6 +177,13 @@ void dp_pause_ui_free(dp_pause_ui *ui);
 
 /** Sets the native viewport size (in pixels) used for rendering and hit-testing. */
 void dp_pause_ui_set_viewport(dp_pause_ui *ui, int w, int h);
+
+/**
+ * Tells the sheet the window it covers, `w` by `h` of its own pixels: one of the sheet's takes `menu_scale` of them, and a
+ * game's picked size counts in `screen_step` (`dp_display_scale_rect`), so the game stays where it was. Untold, the
+ * window is as large as the sheet.
+ */
+void dp_pause_ui_set_window(dp_pause_ui *ui, int w, int h, float menu_scale, float screen_step);
 
 /** Captures the paused game's framebuffer to show and blur softly behind the sheet. */
 void dp_pause_ui_set_game_frame(dp_pause_ui *ui, const uint32_t *pixels, int width, int height, int stride_pixels);

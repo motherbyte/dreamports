@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "copies.h"
 #include "module.h"
+#include "theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -195,6 +196,15 @@ int dp_profile_parse_radicle_source(
  * folder's path, and saving or importing settings leaves them alone.
  */
 int dp_profile_save_sources(const dp_profile *profile, char *err, size_t err_size);
+
+/**
+ * Reads how the window stood the last time from `<profile>/window.tsv`. Returns 0, with `out` all zeros, when that isn't
+ * known. Like the sources, it's kept out of settings.tsv: another computer has other screens.
+ */
+int dp_profile_load_window(const dp_profile *profile, dp_window_place *out);
+
+/** Writes how the window stands to `<profile>/window.tsv`. */
+int dp_profile_save_window(const dp_profile *profile, const dp_window_place *place);
 
 /** Loads `<profile>/auth.tsv` cleanly; clears `out` and returns 1 when absent/invalid. */
 int dp_profile_load_auth(const dp_profile *profile, dp_profile_auth *out, char *err, size_t err_size);
