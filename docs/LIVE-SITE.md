@@ -22,8 +22,8 @@ The same check runs at the end of every build, on `dist/`, by `src/integrations/
 | :--- | :--- |
 | Up to 10 minutes | It waits for the merge's own build, which takes about five minutes. |
 | At 10 minutes | It asks for another build through the Deploy Hook ([The Make pages](MAKE.md#setting-it-up)). A build that fails to start takes about nine minutes to say so. |
-| At 20 minutes | It builds `main` on GitHub's machines and puts it live with `npx wrangler deploy`, the same two commands Cloudflare runs, if the repository has a `CLOUDFLARE_API_TOKEN` secret. |
-| About 3 minutes later | If the site is still behind, it opens an issue titled "fix: dreamports.net is behind main", assigned to the repository's owner, and the run fails. |
+| At 20 minutes | It builds `main` on GitHub's machines and puts it live with `npx wrangler deploy`, the same two commands Cloudflare runs, if the repository has a `CLOUDFLARE_API_TOKEN` secret. The build starts from the parts of the games' builds that the Warm CI caches workflow keeps after each merge, so it takes a few minutes, or up to half an hour when most of a game has to be made again. |
+| About 3 minutes after that | If the site is still behind, it opens an issue titled "fix: dreamports.net is behind main", assigned to the repository's owner, and the run fails. |
 
 A run every half hour does the same in a shorter time, in case the run after a merge was lost: it asks for a build at once, and after 10 minutes goes on to the next step. Later runs that find the issue open add nothing to it and don't fail, so there's one issue and one failure to read about, however long it lasts. The first run that finds the site up to date closes the issue with a comment.
 
@@ -41,10 +41,12 @@ Everything here is free: GitHub Actions in a public repository, and the Workers 
 
 The Deploy Hook is already set up, and [The Make pages](MAKE.md#setting-it-up) say how. The token is one more step, which only someone with the Cloudflare account can take, as its value must never go through anyone else or any chat:
 
-1. In Cloudflare's dashboard, open [Account API tokens](https://dash.cloudflare.com/?to=/:account/api-tokens) and press Create Token.
-2. Pick the **Edit Cloudflare Workers** template. Under Zone Resources, include only `dreamports.net`.
-3. Create it and copy its value.
-4. In this repository's Settings, Secrets and variables, Actions, add a repository secret named `CLOUDFLARE_API_TOKEN` with that value.
+1. In Cloudflare's dashboard, open [Account API tokens](https://dash.cloudflare.com/?to=/:account/settings/api-tokens) and select **Create token**.
+2. Under **Permission policies**, pick the template **Edit Cloudflare Workers**. It makes more than one policy: in the one for domains, choose **Specified Domains** and only `dreamports.net`.
+3. Leave **Token expiration** at **No expiration**, as the site stops updating itself on the day a token ends, and **Client IP address filtering** empty, as GitHub's machines have no fixed address.
+4. Select **Review token**, then **Create token**, and copy its value, which is shown only once.
+5. In this repository's Settings, Secrets and variables, Actions, [add a repository secret](https://github.com/motherbyte/dreamports/settings/secrets/actions/new) named `CLOUDFLARE_API_TOKEN` with that value.
+6. Run the workflow by hand with its box ticked, as above. It puts `main` live, which shows that the token works.
 
 Without it, the workflow does everything else, and says so in an issue when Cloudflare's builds stay down. The token can change the live site, so it's only in the one step that deploys, on code from `main`, never on a pull request's. If it's ever seen where it shouldn't be, delete it in Cloudflare and make a new one.
 

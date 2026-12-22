@@ -34,7 +34,8 @@ jobs:
     # not in a contributor's fork, which has no site of its own to look after
     if: github.repository == 'motherbyte/dreamports'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # 20 for Cloudflare's builds, about 30 for the longest build seen here, and 3 for the last look, with room to spare
+    timeout-minutes: 75
     env:
       CAN_DEPLOY: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
@@ -55,6 +56,26 @@ jobs:
           # the Deploy Hook that builds dreamports.net, kept in the repository's secrets
           DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
         run: node .github/live-site/watch.mjs
+      # what Warm CI caches keeps of the games' builds after each merge (cache.yml), by the names Check takes it by. With it
+      # the build takes a few minutes, and from nothing up to half an hour, most of it the console's stack (#2507)
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ env.CAN_DEPLOY == 'true' && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
+        with:
+          path: .dreamports/c/modules/
+          key: c-modules-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'tools/lib/c.mjs', 'tools/lib/binaryen.mjs', 'package-lock.json') }}
+          restore-keys: c-modules-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ env.CAN_DEPLOY == 'true' && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
+        with:
+          path: .dreamports/c/stack/
+          key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
+          restore-keys: c-stack-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ env.CAN_DEPLOY == 'true' && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
+        with:
+          path: .dreamports/c/objects/
+          key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
+          restore-keys: c-objects-
       - name: Build main here, as Cloudflare's builds haven't brought the site up to date
         if: ${{ env.CAN_DEPLOY == 'true' && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
         env:
