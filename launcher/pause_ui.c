@@ -1940,8 +1940,10 @@ int dp_pause_ui_step_input(
         const pause_stop *s = &L.stops[i];
         if (pt_in(rel_x, rel_y, s->x, s->y, s->w, s->h)) {
           ui->focus = i;
-          if (s->kind == STOP_REWIND_PICK) return rel_x < L.slider_x - 8 ? DP_PAUSE_ACT_NONE : slide_to(ui, &L, s, rel_x);
-          if (s->kind == STOP_OPACITY) return slide_to(ui, &L, s, rel_x);
+          if (s->kind == STOP_REWIND_PICK || s->kind == STOP_OPACITY) {
+            /* the words beside a slider, and its number, only pick the row */
+            return rel_x < L.slider_x - 8 ? DP_PAUSE_ACT_NONE : slide_to(ui, &L, s, rel_x);
+          }
           if (s->kind == STOP_RES_SCALE) {
             /* Clicking left half of Resolution cycles backward, right half cycles forward */
             if (rel_x < s->x + s->w - 64 && rel_x >= s->x + s->w - 110) {
