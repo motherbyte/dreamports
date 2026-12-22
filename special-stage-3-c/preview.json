@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2636-special-stage-3-c",
+  "commit": "27a327207035960fe6bb8cfd03f42bb98109c422",
+  "made": "2026-12-22T14:36:41.876Z",
+  "about": "Special stage 3 now plays in C: the dash pads that throw Sonic along the tunnel are written from the original, and every frame of the stage matches."
+}
