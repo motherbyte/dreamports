@@ -297,8 +297,12 @@ test('a task that changed after the site read them has main put live again, even
     assert.equal(await look(), 0);
     assert.equal(said.filter(line => /^::warning::Whether a game's tasks changed .* isn't known/.test(line)).length, 2);
     // read after the last change, as when the merge that closed the task put main live first
-    stand.state.runs = [at('2026-12-22T04:09:58Z')];
+    stand.state.runs = [at('2026-12-22T04:09:30Z')];
     assert.equal(await look(), 0);
+    // so soon before that GitHub's lists may not have had it yet
+    stand.state.runs.unshift(at('2026-12-22T04:09:58Z'));
+    assert.equal(await look(), 1);
+    stand.state.runs.shift();
     // what isn't a game's task ran nothing, so it changed nothing
     stand.state.runs.unshift(at('2026-12-22T04:20:00Z', 'skipped'));
     assert.equal(await look(), 0);

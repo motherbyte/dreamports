@@ -15,6 +15,9 @@ const MINUTE = 60_000;
 // how long the last look waits for what the workflow put live to show, and how long between two looks
 const LAST = 3;
 const POLL = 1 / 6;
+// how long before the site read the tasks a change must have come to be sure it's in what the site read, in milliseconds:
+// GitHub's lists lag a change by several seconds
+const LAG = 15_000;
 
 /** Looks at the site until it's up to date or `wait` minutes have passed, and gives what it last found wrong, if anything. */
 export async function watch({ problems, wait = 0, now = Date.now, sleep, minute = MINUTE }) {
@@ -67,7 +70,7 @@ export async function liveProblems(site, head, list, newer = async () => false) 
 async function tasksChanged(site, changed, log) {
   try {
     const [game] = Object.values(JSON.parse(await page(site, '/make/github.json')));
-    return Date.parse(await changed()) > Date.parse(game.read);
+    return Date.parse(await changed()) > Date.parse(game.read) - LAG;
   } catch (error) {
     log(`::warning::Whether a game's tasks changed since dreamports.net read them isn't known: ${error.message}.`);
     return false;
