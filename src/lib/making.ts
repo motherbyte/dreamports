@@ -4,9 +4,10 @@
 // comment resolution (src/lib/pieces.mjs, src/lib/claims-state.mjs) — no GitHub Sub-issues or bot required.
 // A game's page reads its contributors from the same answers, for its credits (#2157): the accounts whose pull
 // requests merged into it, whoever merged the most first. GitHub answers anyone 60 times an hour, and 5,000 with a
-// read-only token in GITHUB_TOKEN, which Cloudflare can keep for the site's builds. When GitHub doesn't answer, the
-// build takes what dreamports.net last read, from /make/github.json. With neither, a build on Cloudflare stops, so
-// dreamports.net keeps the pages it has, and a build on a contributor's computer goes on without steps or pieces.
+// read-only token in GITHUB_TOKEN, which Cloudflare can keep for the site's builds. When GitHub doesn't answer, or
+// leaves out every merged pull request, the build takes what dreamports.net last read, from /make/github.json. With
+// neither, a build on Cloudflare stops, so dreamports.net keeps the pages it has, and a build on a contributor's
+// computer goes on without steps or pieces.
 import { SOURCE_URL, getGames } from './site';
 import { mainLanguageOf, partsFile } from './dreamports';
 import { effectiveAssignees } from './claims-state.mjs';
@@ -128,6 +129,11 @@ async function fromGitHub(games: { game: string; title: string; issue: number | 
       free: whatCanStart(pieces, partsFile(game), new Set(), { main: mainLanguageOf(game), reviewing }).free.length,
       contributors: [...merges].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([login]) => login),
     };
+  }
+  // A token that may not read pull requests gets lists without them, and no error, which would take every Dreamport's
+  // contributors and steps off the site (#2689). A test fork may really have none.
+  if (!ENV.DREAMPORTS_REPOSITORY && !Object.values(data).some((game) => game.steps.length)) {
+    throw new Error('it listed no merged pull request for any Dreamport, as for a token that may not read them');
   }
   return data;
 }

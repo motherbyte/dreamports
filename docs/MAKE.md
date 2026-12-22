@@ -24,7 +24,7 @@ The site is built on Cloudflare, and each build reads GitHub's API through `src/
 
 Both workflows start the build through a **Deploy Hook**, a private address Cloudflare gives that builds `main` when anything sends it a request. A build takes about two minutes, so a page shows a claim a few minutes after it's made. Cloudflare skips a second request while a build is still waiting, so many changes close together make one build.
 
-From the same answers, every Dreamport's own page takes its contributors, for its credits: the accounts whose pull requests merged into it. Every build also publishes what it read, at [dreamports.net/make/github.json](https://dreamports.net/make/github.json). When GitHub doesn't answer a build, the build uses that instead, so the pages keep what they last showed. When neither answers, the build on Cloudflare stops and dreamports.net keeps the pages it has. A build on a contributor's computer goes on without steps or pieces.
+From the same answers, every Dreamport's own page takes its contributors, for its credits: the accounts whose pull requests merged into it. Every build also publishes what it read, at [dreamports.net/make/github.json](https://dreamports.net/make/github.json). When GitHub doesn't answer a build, or lists no merged pull request for any Dreamport, as it does for a token that may not read them, the build uses that instead, so the pages keep what they last showed. When neither answers, the build on Cloudflare stops and dreamports.net keeps the pages it has. A build on a contributor's computer goes on without steps or pieces.
 
 ## Setting it up
 
