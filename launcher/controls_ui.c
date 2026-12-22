@@ -237,18 +237,23 @@ void dp_controls_ui_set_viewport(dp_controls_ui *ui, int w, int h) {
   ui->vp_h = h;
 }
 
-int dp_controls_ui_scroll_wheel(dp_controls_ui *ui, const dp_console_controls *cc, int wheel_y) {
-  if (!ui || !cc || ui->listening || wheel_y == 0) return 0;
+int dp_controls_ui_scroll_pixels(dp_controls_ui *ui, const dp_console_controls *cc, int dy) {
+  if (!ui || !cc || ui->listening || dy == 0) return 0;
   controls_layout lay;
   compute_layout(ui, cc, &lay);
   clamp_state(ui, cc, &lay);
   if (lay.max_scroll <= 0) return 0;
-  int next = ui->scroll_top + (wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
+  int next = ui->scroll_top + dy;
   if (next < 0) next = 0;
   if (next > lay.max_scroll) next = lay.max_scroll;
   if (next == ui->scroll_top) return 0;
   ui->scroll_top = next;
   return 1;
+}
+
+int dp_controls_ui_scroll_wheel(dp_controls_ui *ui, const dp_console_controls *cc, int wheel_y) {
+  if (wheel_y == 0) return 0;
+  return dp_controls_ui_scroll_pixels(ui, cc, wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
 }
 
 void dp_controls_ui_set_theme(dp_controls_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {

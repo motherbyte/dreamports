@@ -363,18 +363,23 @@ void dp_downloads_ui_set_viewport(dp_downloads_ui *ui, int w, int h) {
   ui->vp_h = h;
 }
 
-int dp_downloads_ui_scroll_wheel(dp_downloads_ui *ui, const dp_download_list *list, int wheel_y) {
-  if (!ui || !list || wheel_y == 0) return 0;
+int dp_downloads_ui_scroll_pixels(dp_downloads_ui *ui, const dp_download_list *list, int dy) {
+  if (!ui || !list || dy == 0) return 0;
   dl_layout lay;
   compute_layout(ui, list, &lay);
   clamp_state(ui, list, &lay);
   if (lay.max_scroll <= 0) return 0;
-  int next = ui->scroll + (wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
+  int next = ui->scroll + dy;
   if (next < 0) next = 0;
   if (next > lay.max_scroll) next = lay.max_scroll;
   if (next == ui->scroll) return 0;
   ui->scroll = next;
   return 1;
+}
+
+int dp_downloads_ui_scroll_wheel(dp_downloads_ui *ui, const dp_download_list *list, int wheel_y) {
+  if (wheel_y == 0) return 0;
+  return dp_downloads_ui_scroll_pixels(ui, list, wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
 }
 
 void dp_downloads_ui_set_theme(dp_downloads_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {

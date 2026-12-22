@@ -54,6 +54,18 @@ typedef struct dp_host_config {
   dp_window_place place; /* how the window stood the last time; all zeros when that isn't known */
 } dp_host_config;
 
+/** A finger on a menu (`dp_touch_pull`), its places in a menu's pixels. Never set while a game has the window. */
+typedef struct dp_host_finger {
+  int down;
+  int landed; /* just now */
+  int from_x; /* where it landed */
+  int from_y;
+  int x;
+  int y;
+  int scroll_x; /* how much further the rows under it go, by the finger or gliding on after it */
+  int scroll_y;
+} dp_host_finger;
+
 /** Input and window state produced once per frame by dp_host_poll(). */
 typedef struct dp_host_events {
   int quit;
@@ -68,10 +80,12 @@ typedef struct dp_host_events {
   uint32_t ui_keys;
   dp_key_code captured_key;
   dp_pad_code captured_pad;
-  int mouse_x;
+  int mouse_x; /* the mouse, or a finger on a menu: that one's click is told as it lifts, and only when it was a tap */
   int mouse_y;
   int mouse_down;
   int mouse_clicked;
+  int pointer_away; /* the last finger pulled the rows, so nothing is pointed at until the next one, or the mouse moves */
+  dp_host_finger finger;
   int menu_mouse_x; /* where the mouse is in a menu's pixels, whatever the window shows */
   int menu_mouse_y;
   int mouse_wheel_y;
@@ -106,6 +120,15 @@ void dp_host_clear_audio(dp_host *host);
 
 /** Drains window/input events and samples current keyboard, gamepad, and mouse state. */
 void dp_host_poll(dp_host *host, dp_host_events *out);
+
+/** The finger on the menu is on something it moves itself, such as a slider: it scrolls nothing. */
+void dp_host_hold_finger(dp_host *host);
+
+/** Nothing in this menu goes sideways, so a finger that goes that way moves nothing. For after each dp_host_poll(). */
+void dp_host_finger_upright(dp_host *host);
+
+/** The rows have come to their end: they glide no further, so that the next tap is a tap and not what stops them. */
+void dp_host_stop_glide(dp_host *host);
 
 /** Injects a synthetic key press/release state (for `--headless` testing). */
 void dp_host_inject_key(dp_host *host, dp_key_code key, int down);

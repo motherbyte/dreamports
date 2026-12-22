@@ -158,11 +158,16 @@ struct dp_host {
   int headless_win_w;
   int headless_win_h;
 
-  int touch_menu_down;
-  int touch_menu_clicked;
-  float touch_menu_wx;
-  float touch_menu_wy;
-  int64_t touch_menu_finger;
+  dp_touch_pull menu_pull; /* the finger on a menu */
+  float menu_finger_wx;    /* where it is, in the window's units */
+  float menu_finger_wy;
+  float menu_from_wx; /* where it landed */
+  float menu_from_wy;
+  float menu_tap_wx; /* where the last one that tapped had landed */
+  float menu_tap_wy;
+  int pointer_away;
+  int touch_mouse_held; /* the mouse button is down only because a finger is: the system makes a mouse of the first one */
+  uint64_t polls;
 
   SDL_Texture *touch_texture;
   int touch_tex_w;
@@ -665,29 +670,66 @@ int dp_host_fit_view(dp_host *host, int max_w, int max_h, int *out_w, int *out_h
   return changed;
 }
 
-static void handle_touch_pointer(dp_host *host, uint64_t fid, dp_touch_event_kind kind, float norm_x, float norm_y) {
+/* A place in the window, in the pixels of the menu it shows. */
+static int menu_from_window(const dp_host *host, float wx, float wy, float *out_x, float *out_y) {
+  if (!host->native_ui) return host->renderer && SDL_RenderCoordinatesFromWindow(host->renderer, wx, wy, out_x, out_y);
+  const float k = dp_host_menu_scale(host);
+  real_from_window(host, wx, wy, out_x, out_y);
+  *out_x /= k;
+  *out_y /= k;
+  return 1;
+}
+
+/* The time a finger on a menu and the rows' glide go by: with no window every poll is a sixtieth of a second, so that a
+   run comes out the same every time. */
+static uint64_t menu_clock_ms(const dp_host *host) {
+  return host->headless ? host->polls * 16u : SDL_GetTicks();
+}
+
+/* When a touch event happened, by that clock. */
+static uint64_t touch_event_ms(const dp_host *host, const SDL_Event *ev) {
+  const uint64_t now = menu_clock_ms(host), at = ev->tfinger.timestamp / 1000000u;
+  return host->headless || at > now || at + 1000u < now ? now : at;
+}
+
+void dp_host_hold_finger(dp_host *host) {
+  if (host) dp_touch_pull_hold(&host->menu_pull);
+}
+
+void dp_host_finger_upright(dp_host *host) {
+  if (host) dp_touch_pull_upright(&host->menu_pull);
+}
+
+void dp_host_stop_glide(dp_host *host) {
+  if (host) dp_touch_pull_stop(&host->menu_pull);
+}
+
+static void handle_touch_pointer(dp_host *host, uint64_t fid, dp_touch_event_kind kind, float norm_x, float norm_y, uint64_t ms) {
   if (!host) return;
 
   if (!host->touch_controls_active) {
     /* in a menu a finger is where the pointer would be, in the window's units */
+    dp_touch_pull *pull = &host->menu_pull;
+    const int was_down = pull->down;
     int win_w = 0, win_h = 0;
     get_host_window_size(host, &win_w, &win_h);
-    float px = norm_x * (float)win_w;
-    float py = norm_y * (float)win_h;
-    if (kind == DP_TOUCH_DOWN) {
-      host->touch_menu_finger = (int64_t)fid;
-      host->touch_menu_wx = px;
-      host->touch_menu_wy = py;
-      if (!host->touch_menu_down) host->touch_menu_clicked = 1;
-      host->touch_menu_down = 1;
-    } else if (kind == DP_TOUCH_MOVE && host->touch_menu_down && host->touch_menu_finger == (int64_t)fid) {
-      host->touch_menu_wx = px;
-      host->touch_menu_wy = py;
-    } else if ((kind == DP_TOUCH_UP || kind == DP_TOUCH_CANCEL) && host->touch_menu_finger == (int64_t)fid) {
-      host->touch_menu_wx = px;
-      host->touch_menu_wy = py;
-      host->touch_menu_down = 0;
-      host->touch_menu_finger = -1;
+    const float wx = norm_x * (float)win_w, wy = norm_y * (float)win_h;
+    float x = 0.0f, y = 0.0f;
+    if (!menu_from_window(host, wx, wy, &x, &y)) return;
+    dp_touch_pull_pointer(pull, fid, x, y, kind, ms);
+    if (pull->finger_id != fid || (!was_down && !pull->down)) return;
+    host->menu_finger_wx = wx;
+    host->menu_finger_wy = wy;
+    if (!was_down) {
+      host->menu_from_wx = wx;
+      host->menu_from_wy = wy;
+      host->pointer_away = pull->no_tap;
+    } else if (pull->pulled && !pull->held) {
+      host->pointer_away = 1;
+    }
+    if (!pull->down && pull->tapped) {
+      host->menu_tap_wx = host->menu_from_wx;
+      host->menu_tap_wy = host->menu_from_wy;
     }
     return;
   }
@@ -1162,7 +1204,6 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->touch_controls_active = config->touch_controls_active ? 1 : 0;
   host->headless_win_w = config->headless_win_w;
   host->headless_win_h = config->headless_win_h;
-  host->touch_menu_finger = -1;
   dp_touch_ui_init(&host->touch_ui, config->touch_opacity);
   dp_touch_ui_set_game(&host->touch_ui, config->screen_width, config->screen_height,
                        host->has_touch, host->touch_x, host->touch_y, host->touch_w, host->touch_h);
@@ -1247,9 +1288,8 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   if (!host->touch_controls_active) dp_touch_ui_release_all(&host->touch_ui);
   host->view_w = 0;
   host->view_h = 0;
-  host->touch_menu_down = 0;
-  host->touch_menu_clicked = 0;
-  host->touch_menu_finger = -1;
+  memset(&host->menu_pull, 0, sizeof host->menu_pull);
+  host->pointer_away = 0;
   host->touch_tex_sig = 0u;
   if (config->headless_win_w > 0) host->headless_win_w = config->headless_win_w;
   if (config->headless_win_h > 0) host->headless_win_h = config->headless_win_h;
@@ -1405,6 +1445,9 @@ void dp_host_inject_ui_key_name(dp_host *host, const char *key_name) {
   else if (strcmp(key_name, "p") == 0 || strcmp(key_name, "P") == 0) k = ui_key_from_scancode(SDL_SCANCODE_P);
   else if (strcmp(key_name, "m") == 0 || strcmp(key_name, "M") == 0) k = DP_UI_SOUND;
   else if (strcmp(key_name, "/") == 0) k = ui_key_from_scancode(SDL_SCANCODE_SLASH);
+  else if (strcmp(key_name, "g") == 0 || strcmp(key_name, "G") == 0) k = ui_key_from_scancode(SDL_SCANCODE_G);
+  else if (strcmp(key_name, "t") == 0 || strcmp(key_name, "T") == 0) k = ui_key_from_scancode(SDL_SCANCODE_T);
+  else if (strcmp(key_name, "v") == 0 || strcmp(key_name, "V") == 0) k = ui_key_from_scancode(SDL_SCANCODE_V);
   host->inj_ui_keys |= k;
   host->inj_ui_key_set = 1;
 }
@@ -1436,6 +1479,8 @@ void dp_host_inject_ui_pad(dp_host *host, dp_pad_code pad) {
 void dp_host_inject_mouse_click(dp_host *host, int x, int y) {
   if (!host) return;
   host->inj_mouse_clicked = 1;
+  host->pointer_away = 0;
+  dp_touch_pull_stop(&host->menu_pull);
   host->inj_mouse_x = x;
   host->inj_mouse_y = y;
   /* and there it stays afterwards, in the middle of that pixel, as the system would tell it */
@@ -1582,6 +1627,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   int click_this_frame = 0;
   float click_wx = 0.0f;
   float click_wy = 0.0f;
+  /* in a menu a finger is a finger and the mouse a mouse, though the system may tell each of them as the other too */
+  const int in_menu = !host->touch_controls_active;
+  host->polls++;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
     if (ev.type == SDL_EVENT_QUIT) {
@@ -1642,12 +1690,17 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       }
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
       host->pointer_moved_ms = SDL_GetTicks();
-      if (ev.button.which != SDL_TOUCH_MOUSEID) host->input_mode = DP_UI_INPUT_KEYS;
+      const int by_touch = ev.button.which == SDL_TOUCH_MOUSEID;
+      if (!by_touch) {
+        host->input_mode = DP_UI_INPUT_KEYS;
+        host->pointer_away = 0;
+      }
       if (ev.button.button == SDL_BUTTON_LEFT) {
         host->last_mouse_wx = ev.button.x;
         host->last_mouse_wy = ev.button.y;
         host->mouse_has_pos = 1;
-        if (!host->suppress_mouse_until_up && !click_this_frame) {
+        host->touch_mouse_held = by_touch;
+        if (!(by_touch && in_menu) && !host->suppress_mouse_until_up && !click_this_frame) {
           click_this_frame = 1;
           click_wx = ev.button.x;
           click_wy = ev.button.y;
@@ -1662,6 +1715,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       }
     } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
       host->pointer_moved_ms = SDL_GetTicks();
+      if (ev.motion.which != SDL_TOUCH_MOUSEID) host->pointer_away = 0;
       host->last_mouse_wx = ev.motion.x;
       host->last_mouse_wy = ev.motion.y;
       host->mouse_has_pos = 1;
@@ -1700,15 +1754,18 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         host->gamepad = SDL_OpenGamepad(ev.gdevice.which);
         if (host->gamepad) host->gamepad_id = ev.gdevice.which;
       }
+    } else if (in_menu && ev.type >= SDL_EVENT_FINGER_DOWN && ev.type <= SDL_EVENT_FINGER_CANCELED &&
+               ev.tfinger.touchID == SDL_MOUSE_TOUCHID) {
+      /* the mouse, which has told its own */
     } else if (ev.type == SDL_EVENT_FINGER_DOWN) {
       host->input_mode = DP_UI_INPUT_TOUCH;
-      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_DOWN, ev.tfinger.x, ev.tfinger.y);
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_DOWN, ev.tfinger.x, ev.tfinger.y, touch_event_ms(host, &ev));
     } else if (ev.type == SDL_EVENT_FINGER_MOTION) {
-      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_MOVE, ev.tfinger.x, ev.tfinger.y);
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_MOVE, ev.tfinger.x, ev.tfinger.y, touch_event_ms(host, &ev));
     } else if (ev.type == SDL_EVENT_FINGER_UP) {
-      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_UP, ev.tfinger.x, ev.tfinger.y);
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_UP, ev.tfinger.x, ev.tfinger.y, touch_event_ms(host, &ev));
     } else if (ev.type == SDL_EVENT_FINGER_CANCELED) {
-      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_CANCEL, ev.tfinger.x, ev.tfinger.y);
+      handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_CANCEL, ev.tfinger.x, ev.tfinger.y, touch_event_ms(host, &ev));
     } else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
       if (host->gamepad && ev.gdevice.which == host->gamepad_id) {
         SDL_CloseGamepad(host->gamepad);
@@ -1909,7 +1966,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     float wx = 0.0f, wy = 0.0f;
     SDL_MouseButtonFlags mb = SDL_GetMouseState(&wx, &wy);
     int down = (mb & SDL_BUTTON_LMASK) ? 1 : 0;
+    if (!down) host->touch_mouse_held = 0;
     if (!down && !click_this_frame) host->suppress_mouse_until_up = 0;
+    if (in_menu && host->touch_mouse_held) down = 0;
     if (!click_this_frame && down && !host->prev_mouse_down && !host->suppress_mouse_until_up) {
       click_this_frame = 1;
       click_wx = wx;
@@ -1931,9 +1990,25 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     }
     out->mouse_down = (down && !host->suppress_mouse_until_up) ? 1 : 0;
 
-    int by_finger = !host->touch_controls_active && (host->touch_menu_clicked || host->touch_menu_down);
-    float at_wx = by_finger ? host->touch_menu_wx : use_wx;
-    float at_wy = by_finger ? host->touch_menu_wy : use_wy;
+    dp_touch_pull_news news = { 0, 0, 0, 0 };
+    if (in_menu) {
+      /* anything else that moves in the menu ends a glide */
+      if (out->ui_keys != 0u || out->mouse_wheel_y != 0 || out->pad_scroll_y != 0 || click_this_frame) dp_touch_pull_stop(&host->menu_pull);
+      dp_touch_pull_step(&host->menu_pull, menu_clock_ms(host), &news);
+      out->finger.down = host->menu_pull.down;
+      out->finger.landed = news.landed;
+      out->finger.from_x = (int)host->menu_pull.from_x;
+      out->finger.from_y = (int)host->menu_pull.from_y;
+      out->finger.x = (int)host->menu_pull.x;
+      out->finger.y = (int)host->menu_pull.y;
+      out->finger.scroll_x = news.scroll_x;
+      out->finger.scroll_y = news.scroll_y;
+      out->pointer_away = host->pointer_away;
+      if (host->menu_pull.down) out->mouse_down = 1;
+    }
+    int by_finger = news.tapped || out->finger.down;
+    float at_wx = news.tapped ? host->menu_tap_wx : by_finger ? host->menu_finger_wx : use_wx;
+    float at_wy = news.tapped ? host->menu_tap_wy : by_finger ? host->menu_finger_wy : use_wy;
     {
       float k = dp_host_menu_scale(host), px = 0.0f, py = 0.0f;
       real_from_window(host, at_wx, at_wy, &px, &py);
@@ -1945,10 +2020,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       if (host->native_ui || SDL_RenderCoordinatesFromWindow(host->renderer, at_wx, at_wy, &gx, &gy)) {
         out->mouse_x = (int)gx;
         out->mouse_y = (int)gy;
-        if (by_finger) out->mouse_clicked = (host->touch_menu_clicked && !host->suppress_mouse_until_up) ? 1 : 0;
-        else out->mouse_clicked = click_this_frame ? 1 : 0;
+        out->mouse_clicked = (news.tapped || click_this_frame) ? 1 : 0;
       }
-      if (by_finger) host->touch_menu_clicked = 0;
     } else if (touch_overlay_active(host)) {
       const dp_touch_rect *gr = &host->touch_layout.game_rect;
       if (gr->w > 0 && gr->h > 0 && host->tex_width > 0 && host->tex_height > 0) {
@@ -2697,7 +2770,8 @@ void dp_host_inject_touch(
   float norm_y
 ) {
   if (!host) return;
-  handle_touch_pointer(host, (uint64_t)finger_id, kind, norm_x, norm_y);
+  if (kind == DP_TOUCH_DOWN) host->input_mode = DP_UI_INPUT_TOUCH;
+  handle_touch_pointer(host, (uint64_t)finger_id, kind, norm_x, norm_y, menu_clock_ms(host));
 }
 
 void dp_host_set_lifecycle_hook(dp_host *host, dp_host_lifecycle_fn fn, void *userdata) {

@@ -342,8 +342,8 @@ void dp_achievements_ui_set_viewport(dp_achievements_ui *ui, int w, int h) {
   ui->vp_h = h;
 }
 
-int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_game *game, int wheel_y) {
-  if (!ui || !game || wheel_y == 0) return 0;
+int dp_achievements_ui_scroll_pixels(dp_achievements_ui *ui, const dp_catalog_game *game, int dy) {
+  if (!ui || !game || dy == 0) return 0;
   ach_layout lay;
   compute_layout(ui, &lay);
   ach_entry order[MAX_ORDERED];
@@ -353,12 +353,17 @@ int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_gam
   measure_rows(&lay, game, order, total, heights);
   clamp_state(ui, &lay, heights, total, earned_n, locked_n);
   if (ui->max_scroll <= 0) return 0;
-  int next = ui->scroll + (wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
+  int next = ui->scroll + dy;
   if (next < 0) next = 0;
   if (next > ui->max_scroll) next = ui->max_scroll;
   if (next == ui->scroll) return 0;
   ui->scroll = next;
   return 1;
+}
+
+int dp_achievements_ui_scroll_wheel(dp_achievements_ui *ui, const dp_catalog_game *game, int wheel_y) {
+  if (wheel_y == 0) return 0;
+  return dp_achievements_ui_scroll_pixels(ui, game, wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
 }
 
 void dp_achievements_ui_set_theme(dp_achievements_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {

@@ -650,6 +650,171 @@ static void test_android_http_hook(void) {
   dp_net_set_android_http_fn(NULL);
 }
 
+/* A finger that lands at 100, 100 and goes `n` times by `dx`, `dy`, `ms` milliseconds apart, a step after each: how far
+   the rows went in all. */
+static uint64_t g_ms;
+static dp_touch_pull_news drag(dp_touch_pull *p, int n, float dx, float dy, uint64_t ms) {
+  dp_touch_pull_news all = { 0, 0, 0, 0 }, one;
+  dp_touch_pull_pointer(p, 3u, 100.0f, 100.0f, DP_TOUCH_DOWN, g_ms);
+  for (int i = 0; i <= n; i++) {
+    if (i > 0) {
+      g_ms += ms;
+      dp_touch_pull_pointer(p, 3u, 100.0f + dx * (float)i, 100.0f + dy * (float)i, DP_TOUCH_MOVE, g_ms);
+    }
+    dp_touch_pull_step(p, g_ms, &one);
+    assert(one.landed == (i == 0));
+    all.tapped += one.tapped;
+    all.scroll_x += one.scroll_x;
+    all.scroll_y += one.scroll_y;
+  }
+  return all;
+}
+
+static dp_touch_pull_news lift(dp_touch_pull *p, dp_touch_event_kind kind) {
+  dp_touch_pull_news news;
+  dp_touch_pull_pointer(p, 3u, p->x, p->y, kind, g_ms);
+  dp_touch_pull_step(p, g_ms, &news);
+  assert(!p->down);
+  return news;
+}
+
+/* How far the rows still go by themselves, a step every `ms` milliseconds, and in how many of them. */
+static int glide(dp_touch_pull *p, uint64_t ms, int *steps) {
+  int far = 0, last = 1 << 20;
+  *steps = 0;
+  for (int i = 0; i < 4000; i++) {
+    dp_touch_pull_news news;
+    g_ms += ms;
+    dp_touch_pull_step(p, g_ms, &news);
+    assert(!news.landed && !news.tapped);
+    assert(abs(news.scroll_y) <= last + 1); /* it only slows down */
+    last = abs(news.scroll_y);
+    far += news.scroll_y;
+    if (news.scroll_y != 0) *steps = i + 1;
+  }
+  return far;
+}
+
+static void test_finger_on_a_menu(void) {
+  dp_touch_pull p;
+  dp_touch_pull_news news;
+  int steps = 0;
+  memset(&p, 0, sizeof p);
+  g_ms = 1000u;
+
+  /* it presses as it lifts, once, though it moved a little */
+  news = drag(&p, 4, 1.4f, 1.4f, 16u);
+  assert(!news.tapped && news.scroll_x == 0 && news.scroll_y == 0 && p.down);
+  news = lift(&p, DP_TOUCH_UP);
+  assert(news.tapped && news.scroll_y == 0);
+  assert(p.from_x == 100.0f && p.from_y == 100.0f);
+  assert(glide(&p, 16u, &steps) == 0);
+
+  /* and not when the system takes the finger away */
+  (void)drag(&p, 0, 0.0f, 0.0f, 16u);
+  assert(!lift(&p, DP_TOUCH_CANCEL).tapped);
+
+  /* further than that it's a pull: the rows go as far as it does past those first pixels, in whole pixels that lose
+     nothing, and it presses nothing. One that stood still at the end leaves them there. */
+  for (int up = 0; up < 2; up++) {
+    news = drag(&p, 250, 0.0f, up ? -0.4f : 0.4f, 16u);
+    assert(!news.tapped && news.scroll_x == 0 && abs(news.scroll_y - (up ? 92 : -92)) <= 1);
+    g_ms += 60u;
+    assert(!lift(&p, DP_TOUCH_UP).tapped);
+    assert(glide(&p, 16u, &steps) == 0);
+  }
+
+  /* as fast as it had been going */
+  news = drag(&p, 10, 0.0f, -8.0f, 16u);
+  assert(news.scroll_y == 72);
+  g_ms += 60u;
+  assert(!lift(&p, DP_TOUCH_UP).tapped);
+  assert(glide(&p, 16u, &steps) == 0);
+
+  /* nearly straight is straight, and in between it goes both ways, unless nothing goes sideways */
+  news = drag(&p, 10, 3.0f, -7.0f, 16u);
+  assert(news.scroll_x == 0 && news.scroll_y > 55);
+  (void)lift(&p, DP_TOUCH_CANCEL);
+  assert(glide(&p, 16u, &steps) == 0);
+  news = drag(&p, 10, -7.0f, 3.0f, 16u);
+  assert(news.scroll_x > 55 && news.scroll_y == 0);
+  (void)lift(&p, DP_TOUCH_CANCEL);
+  news = drag(&p, 10, -5.0f, -5.0f, 16u);
+  assert(news.scroll_x > 40 && news.scroll_x == news.scroll_y);
+  dp_touch_pull_upright(&p);
+  dp_touch_pull_pointer(&p, 3u, 0.0f, 40.0f, DP_TOUCH_MOVE, g_ms);
+  dp_touch_pull_step(&p, g_ms, &news);
+  assert(news.scroll_x == 0 && news.scroll_y > 0);
+  (void)lift(&p, DP_TOUCH_CANCEL);
+
+  /* let go while moving, they glide on: from half a pixel in a millisecond about 156, whatever the steps are */
+  for (int k = 0; k < 3; k++) {
+    news = drag(&p, 10, 0.0f, -8.0f, 16u);
+    assert(news.scroll_y == 72);
+    assert(!lift(&p, DP_TOUCH_UP).tapped);
+    const int far = glide(&p, k == 0 ? 4u : k == 1 ? 16u : 40u, &steps);
+    assert(far >= 153 && far <= 158);
+    assert(steps > 10);
+  }
+
+  /* and never faster than 6 pixels in a millisecond, however fast it went */
+  (void)drag(&p, 10, 0.0f, -300.0f, 16u);
+  (void)lift(&p, DP_TOUCH_UP);
+  assert(abs(glide(&p, 16u, &steps) - 1943) <= 3);
+
+  /* one put on them stops them where they are and presses nothing, but pulls on from there */
+  (void)drag(&p, 10, 0.0f, -8.0f, 16u);
+  (void)lift(&p, DP_TOUCH_UP);
+  g_ms += 32u;
+  dp_touch_pull_step(&p, g_ms, &news);
+  assert(news.scroll_y > 10);
+  news = drag(&p, 0, 0.0f, 0.0f, 16u);
+  assert(news.scroll_y == 0);
+  assert(!lift(&p, DP_TOUCH_UP).tapped);
+  assert(glide(&p, 16u, &steps) == 0);
+  (void)drag(&p, 10, 0.0f, -8.0f, 16u);
+  (void)lift(&p, DP_TOUCH_UP);
+  news = drag(&p, 10, 0.0f, 8.0f, 16u);
+  assert(news.scroll_y <= -70);
+  (void)lift(&p, DP_TOUCH_UP);
+
+  /* they stop at their end, after which a tap is a tap */
+  dp_touch_pull_stop(&p);
+  (void)drag(&p, 0, 0.0f, 0.0f, 16u);
+  assert(lift(&p, DP_TOUCH_UP).tapped);
+
+  /* on something it moves itself it scrolls nothing, then or after, and a tap on that is still one */
+  dp_touch_pull_pointer(&p, 3u, 100.0f, 100.0f, DP_TOUCH_DOWN, g_ms);
+  dp_touch_pull_hold(&p);
+  for (int i = 1; i <= 10; i++) {
+    g_ms += 16u;
+    dp_touch_pull_pointer(&p, 3u, 100.0f, 100.0f - 8.0f * (float)i, DP_TOUCH_MOVE, g_ms);
+    dp_touch_pull_step(&p, g_ms, &news);
+    assert(news.scroll_x == 0 && news.scroll_y == 0);
+  }
+  assert(!lift(&p, DP_TOUCH_UP).tapped);
+  assert(glide(&p, 16u, &steps) == 0);
+  dp_touch_pull_pointer(&p, 3u, 100.0f, 100.0f, DP_TOUCH_DOWN, g_ms);
+  dp_touch_pull_hold(&p);
+  assert(lift(&p, DP_TOUCH_UP).tapped);
+
+  /* a second finger moves nothing, and makes it no tap */
+  dp_touch_pull_pointer(&p, 3u, 100.0f, 100.0f, DP_TOUCH_DOWN, g_ms);
+  dp_touch_pull_pointer(&p, 4u, 50.0f, 50.0f, DP_TOUCH_DOWN, g_ms);
+  dp_touch_pull_pointer(&p, 4u, 50.0f, 150.0f, DP_TOUCH_MOVE, g_ms);
+  dp_touch_pull_pointer(&p, 4u, 50.0f, 150.0f, DP_TOUCH_UP, g_ms);
+  dp_touch_pull_step(&p, g_ms, &news);
+  assert(p.down && !news.tapped && news.scroll_y == 0);
+  assert(!lift(&p, DP_TOUCH_UP).tapped);
+
+  /* a tap and the next finger, both between two steps, are both told */
+  dp_touch_pull_pointer(&p, 3u, 100.0f, 100.0f, DP_TOUCH_DOWN, g_ms);
+  dp_touch_pull_pointer(&p, 3u, 100.0f, 100.0f, DP_TOUCH_UP, g_ms);
+  dp_touch_pull_pointer(&p, 5u, 20.0f, 30.0f, DP_TOUCH_DOWN, g_ms);
+  dp_touch_pull_step(&p, g_ms, &news);
+  assert(news.tapped && news.landed && p.down && p.from_x == 20.0f);
+}
+
 int main(void) {
   test_modes_and_visibility();
   test_layout_safe_area_and_portrait();
@@ -659,6 +824,7 @@ int main(void) {
   test_layout_wide_view();
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
+  test_finger_on_a_menu();
   test_render_palette_alpha_and_circles();
   test_profile_and_settings_row();
   test_android_http_hook();

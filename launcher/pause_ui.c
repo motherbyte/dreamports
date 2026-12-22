@@ -994,15 +994,20 @@ void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms) {
   }
 }
 
-int dp_pause_ui_scroll_wheel(dp_pause_ui *ui, int wheel_y) {
-  if (!ui || wheel_y == 0) return 0;
+int dp_pause_ui_scroll_pixels(dp_pause_ui *ui, int dy) {
+  if (!ui || dy == 0) return 0;
   pause_layout L;
   compute_layout(ui, &L);
   if (L.max_scroll <= 0) return 0;
-  int next = clamp_int(ui->scroll_top + (wheel_y < 0 ? 48 : -48), 0, L.max_scroll);
+  int next = clamp_int(ui->scroll_top + dy, 0, L.max_scroll);
   if (next == ui->scroll_top) return 0;
   ui->scroll_top = next;
   return 1;
+}
+
+int dp_pause_ui_scroll_wheel(dp_pause_ui *ui, int wheel_y) {
+  if (wheel_y == 0) return 0;
+  return dp_pause_ui_scroll_pixels(ui, wheel_y < 0 ? 48 : -48);
 }
 
 static void draw_play_triangle(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba) {
@@ -1846,6 +1851,56 @@ static int nearest_in_column(const pause_layout *L, int from_idx, int target_col
   return best;
 }
 
+/* The slider of a stop, put where `rel_x` of the sheet is along it. */
+static int slide_to(dp_pause_ui *ui, const pause_layout *L, const pause_stop *s, int rel_x) {
+  if (s->kind == STOP_REWIND_PICK) {
+    int last = ui->rewind_count - 1;
+    int span_w = L->slider_w - 16;
+    int rx = rel_x - (L->slider_x + 8);
+    if (last <= 0 || span_w <= 0) return DP_PAUSE_ACT_NONE;
+    int pick = (rx * last + span_w / 2) / span_w;
+    pick = clamp_int(rx < 0 ? 0 : pick, 0, last);
+    if (pick == ui->rewind_pick) return DP_PAUSE_ACT_NONE;
+    ui->rewind_pick = pick;
+    return DP_PAUSE_ACT_REWIND_PICK;
+  }
+  int tw = L->slider_w > 1 ? L->slider_w : 1;
+  int rx = clamp_int(rel_x - L->slider_x, 0, tw);
+  int pct = DP_TOUCH_OPACITY_MIN +
+    ((rx * (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN) + tw / 2) / tw);
+  pct = ((pct + 2) / DP_TOUCH_OPACITY_STEP) * DP_TOUCH_OPACITY_STEP;
+  pct = dp_touch_clamp_opacity(pct);
+  if (pct == ui->touch_opacity) return DP_PAUSE_ACT_NONE;
+  ui->touch_opacity = pct;
+  return DP_PAUSE_ACT_OPACITY;
+}
+
+int dp_pause_ui_slide(dp_pause_ui *ui, int landed, int from_x, int from_y, int x, int *out_action) {
+  if (out_action) *out_action = DP_PAUSE_ACT_NONE;
+  if (!ui) return 0;
+  if (landed) ui->sliding = 0;
+  if ((!landed && !ui->sliding) || ui->close_anim || ui->cover_anim) return 0;
+  pause_layout L;
+  compute_layout(ui, &L);
+  int which = -1;
+  for (int i = 0; i < L.stop_count; i++) {
+    if (L.stops[i].kind == STOP_OPACITY || L.stops[i].kind == STOP_REWIND_PICK) which = i;
+  }
+  if (which < 0) return 0;
+  if (landed) {
+    /* its own box, with the frame around it: a finger beside it is on the row */
+    ui->sliding = from_y >= L.body_y && from_y < L.body_y + L.body_h &&
+                  pt_in(from_x - L.sheet_x, from_y - L.body_y + ui->scroll_top, L.slider_x - 2, L.slider_y - 2,
+                        L.slider_w + 4, L.slider_h + 4);
+  }
+  if (!ui->sliding) return 0;
+  ui->keyed = 0;
+  ui->focus = which;
+  const int act = slide_to(ui, &L, &L.stops[which], x - L.sheet_x);
+  if (out_action) *out_action = act;
+  return 1;
+}
+
 int dp_pause_ui_step_input(
   dp_pause_ui *ui,
   uint32_t ui_keys,
@@ -1885,33 +1940,8 @@ int dp_pause_ui_step_input(
         const pause_stop *s = &L.stops[i];
         if (pt_in(rel_x, rel_y, s->x, s->y, s->w, s->h)) {
           ui->focus = i;
-          if (s->kind == STOP_REWIND_PICK) {
-            int last = ui->rewind_count - 1;
-            int span_w = L.slider_w - 16;
-            int rx = rel_x - (L.slider_x + 8);
-            if (last <= 0 || span_w <= 0 || rel_x < L.slider_x - 8) return DP_PAUSE_ACT_NONE;
-            int pick = (rx * last + span_w / 2) / span_w;
-            pick = clamp_int(rx < 0 ? 0 : pick, 0, last);
-            if (pick == ui->rewind_pick) return DP_PAUSE_ACT_NONE;
-            ui->rewind_pick = pick;
-            return DP_PAUSE_ACT_REWIND_PICK;
-          }
-          if (s->kind == STOP_OPACITY) {
-            int tx = L.slider_x;
-            int tw = L.slider_w > 1 ? L.slider_w : 1;
-            int rx = rel_x - tx;
-            if (rx < 0) rx = 0;
-            if (rx > tw) rx = tw;
-            int pct = DP_TOUCH_OPACITY_MIN +
-              ((rx * (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN) + tw / 2) / tw);
-            pct = ((pct + 2) / DP_TOUCH_OPACITY_STEP) * DP_TOUCH_OPACITY_STEP;
-            pct = dp_touch_clamp_opacity(pct);
-            if (pct != ui->touch_opacity) {
-              ui->touch_opacity = pct;
-              return DP_PAUSE_ACT_OPACITY;
-            }
-            return DP_PAUSE_ACT_NONE;
-          }
+          if (s->kind == STOP_REWIND_PICK) return rel_x < L.slider_x - 8 ? DP_PAUSE_ACT_NONE : slide_to(ui, &L, s, rel_x);
+          if (s->kind == STOP_OPACITY) return slide_to(ui, &L, s, rel_x);
           if (s->kind == STOP_RES_SCALE) {
             /* Clicking left half of Resolution cycles backward, right half cycles forward */
             if (rel_x < s->x + s->w - 64 && rel_x >= s->x + s->w - 110) {

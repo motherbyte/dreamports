@@ -5735,6 +5735,166 @@ test('the launcher draws its full-size screens with no window, and each matches 
   }
 });
 
+test('a finger scrolls every panel of the launcher and presses nothing on the way, and a tap still presses', () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', `launcher-finger-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(join(work, 'modules'), { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    // a made-up game with more extras, achievements and facts than a phone shows at once
+    const copy = join(work, 'copy.bin');
+    writeFileSync(copy, Buffer.alloc(1024, 7));
+    const list = (n, line) => Array.from({ length: n }, (_, i) => line(i)).join('\n');
+    const source = join(work, 'finger.c'), module = join(work, 'modules', `finger${ext}`);
+    writeFileSync(source, `
+#include "module.h"
+#include <string.h>
+static const char *BUTTONS[] = { "A", "B", "SELECT", "START", "UP", "DOWN", "LEFT", "RIGHT", "L", "R" };
+static const dp_copy_version VERSIONS[] = { { "Any", "${createHash('sha1').update(readFileSync(copy)).digest('hex')}", "Made up", "MADE", 1024u } };
+static const dp_copy_slot COPIES[] = { { "main", "Made-up copy", DP_COPY_CARTRIDGE, 1, ".bin", 4096u, VERSIONS, 1u } };
+static const dp_extra_desc EXTRAS[] = {
+${list(12, i => `  { "extra-${i}", "Made-up extra ${i}", "What number ${i} adds to the game.", NULL, 0 },`)}
+};
+static const dp_achievement_desc TROPHIES[] = {
+${list(20, i => `  { "trophy-${i}", "Made-up trophy ${i}", "For the thing number ${i}.", 0 },`)}
+};
+static const dp_asset_fact FACTS[] = {
+${list(24, i => `  { "Made-up fact ${i}", "Its value is ${i * 7}" },`)}
+};
+static const dp_module_info INFO = {
+  "finger", "Finger Test", "gba", "Game Boy Advance", "direct",
+  240, 160, 1, 60, 48000.0, 0, 0, BUTTONS, 10u, COPIES, 1u, EXTRAS, 12u, TROPHIES, 20u
+};
+static uint32_t px[240 * 160];
+static const dp_module_info *m_info(void) { return &INFO; }
+static int m_path(const char *p) { (void)p; return 1; }
+static void m_save(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+static void m_unlock(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
+static uint32_t m_none(void) { return 0u; }
+static void m_words(const char *w) { (void)w; }
+static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+static int m_yes(const char *id) { (void)id; return 1; }
+static int m_no(const char *id) { (void)id; return 0; }
+static int m_set(const char *id, int on) { (void)id; (void)on; return 1; }
+static void m_rate(int r, int raw) { (void)r; (void)raw; }
+static int m_start(void) { return 1; }
+static int m_step(const dp_input *in) { (void)in; return 1; }
+static int m_draw(dp_frame *out) { out->pixels = px; out->width = 240; out->height = 160; out->stride_pixels = 240; return 1; }
+static int m_sound(float *l, float *r, int n) { memset(l, 0, (size_t)n * sizeof *l); memset(r, 0, (size_t)n * sizeof *r); return 1; }
+static int m_stopped(void) { return 0; }
+static const char *m_error(void) { return NULL; }
+static void m_nothing(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api), m_info, m_path, m_save, m_unlock, m_none, m_none, m_words, m_attach,
+  m_yes, m_yes, m_no, m_set, m_rate, m_start, m_step, m_draw, m_sound, m_stopped, m_error, m_nothing, m_nothing
+};
+DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) {
+  if (mod) *mod = DP_MODULE_ABI_VERSION;
+  if (api) *api = &API;
+  return host == DP_MODULE_ABI_VERSION ? 1 : 0;
+}
+DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *path) {
+  static dp_asset_bundle bundle;
+  (void)path;
+  bundle.struct_size = sizeof bundle;
+  bundle.facts = FACTS;
+  bundle.fact_count = 24u;
+  return &bundle;
+}
+`);
+    const shared = process.platform === 'win32' ? ['-shared']
+      : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', module, source]);
+
+    const W = 384, PULL = 96, X = 190;
+    const profile = join(work, 'profile');
+    /** Runs a panel with the script's lines, giving its pictures from the last on: what is written in each row of pixels. */
+    const run = (args, dump, lines, H = 480) => {
+      const script = join(work, 'script.txt'), bin = join(work, 'dump.bin');
+      writeFileSync(script, `${lines.join('\n')}\n`);
+      const res = spawnSync(launcher, [
+        ...args, '--allow-unsigned', '--headless', '--frames', '400', '--profile', profile, '--ui-size', `${W}x${H}`,
+        '--ui-scale', '1', '--system-theme', 'light', '--ui-script', script, `--dump-${dump}`, bin,
+      ], { encoding: 'utf8', timeout: 60000, env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' } });
+      assert.equal(res.status, 0, `${args.join(' ')}: ${res.stderr || res.stdout}`);
+      const raw = readFileSync(bin), size = 8 + W * H * 4;
+      rmSync(bin);
+      assert.ok(raw.length > 0 && raw.length % size === 0 && raw.readUInt32LE(0) === W && raw.readUInt32LE(4) === H, `${dump}: ${raw.length} bytes`);
+      return at => {
+        const from = raw.length - (at + 1) * size + 8;
+        return Array.from({ length: H }, (_, y) => {
+          let row = '';
+          for (let x = 20; x < W - 20; x++) row += raw[from + (y * W + x) * 4 + 1] < 110 ? '#' : ' ';
+          return row.trimEnd();
+        });
+      };
+    };
+    /** How far what is written between the title and the bottom bar went up from one picture to the other. */
+    const wentUp = (before, after, top = 110) => {
+      let best = 0, most = 0;
+      for (let d = -200; d <= 200; d++) {
+        let same = 0;
+        for (let y = top; y < after.length - 90; y++) if (after[y] && after[y] === before[y + d]) same++;
+        if (same > most || (same === most && Math.abs(d) < Math.abs(best))) [most, best] = [same, d];
+      }
+      assert.ok(most >= 20, `only ${most} rows of one picture are in the other`);
+      return best;
+    };
+    const settings = () => existsSync(join(profile, 'settings.tsv')) ? readFileSync(join(profile, 'settings.tsv'), 'utf8') : '';
+
+    const game = [module, copy], catalog = ['--modules-dir', join(work, 'modules'), '--entries-dir', join(work, 'none'), '--media-dir', join(work, 'none')];
+    const inGame = [...game, '--hold-key', 'h', '--touch-controls', 'on'];
+    for (const [name, args, dump, { open = [], tall = 480, top, up = PULL - 8 } = {}] of [
+      ['Settings', ['--settings'], 'settings'],
+      ['About', ['--about'], 'about'],
+      ['Profile', ['--show-profile'], 'profile'],
+      ['Controls', ['--controls'], 'controls'],
+      ["Get Dreamports' sources", ['--get-games', '--source', join(work, 'none')], 'downloads', { open: ['key s'], tall: 320 }],
+      ["a game's page", catalog, 'catalog', { open: ['key Enter', 'key Enter', 'wait 60'] }],
+      ['choosing a copy', [...game, '--setup'], 'setup'],
+      ['Achievements', [...game, '--achievements'], 'achievements'],
+      // its facts go by whole ones, of which this takes one with it
+      ['the asset viewer', [...game, '--viewer'], 'viewer', { top: 250, up: 50 }],
+      ['Settings in a game', inGame, 'pause'],
+      ['Report a problem', inGame, 'report', { open: [...Array(5).fill('key ArrowDown'), 'key Enter'], tall: 320, top: 60 }],
+    ]) {
+      rmSync(profile, { recursive: true, force: true });
+      run(args, dump, [...open, 'wait 10'], tall);
+      const kept = settings();
+      rmSync(profile, { recursive: true, force: true });
+      const from = tall - 150;
+      const picture = run(args, dump, [
+        ...open, 'wait 3', `touch down ${X} ${from}`, 'wait 2',
+        ...Array.from({ length: 16 }, (_, i) => `touch move ${X} ${from - (i + 1) * (PULL / 16)}`), 'wait 6',
+        `touch up ${X} ${from - PULL}`, 'wait 6',
+      ], tall);
+      // the rows go as far as the finger, less what it takes to tell a pull from a tap
+      assert.equal(wentUp(picture(2 + 1 + 16 + 6 + 1 + 6), picture(0), top), up, `${name} went up by as much as the finger`);
+      assert.equal(settings(), kept, `${name}: the pull changed a setting`);
+    }
+
+    // a finger that lifts about where it landed presses the row, as it lifts; Menu sounds is the first one in Settings
+    const press = ['wait 3', 'touch down 330 154', 'wait 2', 'touch move 333 156', 'wait 2'];
+    rmSync(profile, { recursive: true, force: true });
+    run(['--settings'], 'settings', press);
+    assert.doesNotMatch(settings(), /^menu_sounds\t1$/m, 'nothing is pressed while the finger is down');
+    run(['--settings'], 'settings', [...press, 'touch up 333 156', 'wait 2']);
+    assert.match(settings(), /^menu_sounds\t1$/m, 'the row is pressed as it lifts');
+
+    // one that lets go while moving sends the rows on, and one put on them then stops them there
+    const flick = ['wait 3', 'touch down 190 330', ...[324, 318, 312, 306, 300].map(y => `touch move 190 ${y}`), 'touch up 190 300'];
+    const glided = run(['--about'], 'about', [...flick, 'wait 150']), far = wentUp(glided(157), glided(0));
+    assert.ok(far > 100 && far < 170, `the rows went ${far} up, of which the finger took them 22`);
+    const stopped = run(['--about'], 'about', [...flick, 'wait 8', 'touch down 190 200', 'wait 9', 'touch up 190 200', 'wait 9']);
+    const before = wentUp(stopped(20 + 7), stopped(20)), after = wentUp(stopped(19), stopped(0));
+    assert.ok(before > 10, `they were still going, ${before} in 7 pictures`);
+    assert.equal(after, 0, 'and went no further');
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('the launcher opens where and as it was left, and a run with no window leaves that alone', () => {
   if (!sdl3Flags()) return;
   const work = join(LOCAL, 'tmp', `launcher-window-${process.pid}`);

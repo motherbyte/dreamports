@@ -423,6 +423,66 @@ static int check_frame_and_notice(dp_pause_ui *ui) {
   return bad;
 }
 
+/* The buttons' opacity under a finger: one that lands on the slider moves it wherever it goes from there, and one that
+   lands anywhere else moves the rows, which stay where they are meanwhile. */
+static int check_slider(dp_pause_ui *ui) {
+  const int was = ui->touch_opacity, focus = ui->focus;
+  const int scroll = scroll_to_the_end(ui);
+  dp_pause_ui_set_viewport(ui, 360, 640);
+  int x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1, on = 0, act = 0;
+  /* the rows end some pixels over the window's foot, and what of the slider is under that takes no finger */
+  int foot = 0, whole = 0;
+  for (int down = 0; down <= scroll; down++) {
+    int seen = 0;
+    ui->scroll_top = down;
+    for (int y = 0; y < ui->vp_h; y++) {
+      if (!dp_pause_ui_slide(ui, 1, 270, y, 270, &act)) continue;
+      seen++;
+      if (y > foot) foot = y;
+    }
+    if (down == 0 && seen) return fail("the slider starts under the sheet's edge");
+    whole += seen == 20;
+  }
+  if (!whole || foot >= ui->vp_h - 2) return fail("a finger past the sheet's edge should be on none of its rows");
+  for (int y = 0; y < ui->vp_h; y++) {
+    for (int x = 0; x < ui->vp_w; x++) {
+      if (!dp_pause_ui_slide(ui, 1, x, y, x, &act)) continue;
+      on++;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  /* its track is a third of the row by 16, with its frame around it */
+  if (on != 105 * 20 || x1 - x0 != 104 || y1 - y0 != 19) return fail("only the slider's own box should take a finger");
+  const int y = (y0 + y1) / 2;
+  int last = -1, steps = 0;
+  if (!dp_pause_ui_slide(ui, 1, x0 + 2, y, x0 + 2, &act) || ui->touch_opacity != DP_TOUCH_OPACITY_MIN) return fail("its left end is the least");
+  for (int x = x0 - 60; x <= x1 + 60; x++) {
+    if (!dp_pause_ui_slide(ui, 0, x0 + 2, y, x, &act)) return fail("a finger that landed on it should keep it wherever it goes");
+    if ((act == DP_PAUSE_ACT_OPACITY) != (last >= 0 && ui->touch_opacity != last)) return fail("and tell of each step");
+    if (ui->touch_opacity < last) return fail("which go one way with it");
+    steps += act == DP_PAUSE_ACT_OPACITY;
+    last = ui->touch_opacity;
+  }
+  if (last != DP_TOUCH_OPACITY_MAX || steps != (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN) / DP_TOUCH_OPACITY_STEP) {
+    return fail("from the least to the most");
+  }
+  if (ui->scroll_top != scroll) return fail("with the rows where they were");
+  if (dp_pause_ui_slide(ui, 1, x0 - 4, y, x1, &act) || dp_pause_ui_slide(ui, 0, x0 - 4, y, x1, &act) || act != DP_PAUSE_ACT_NONE) {
+    return fail("one that landed beside it shouldn't have it, even as it goes over it");
+  }
+  /* and the rows go by the pixel, no further than either end */
+  if (!dp_pause_ui_scroll_pixels(ui, -7) || ui->scroll_top != scroll - 7) return fail("the rows should go down by 7");
+  if (!dp_pause_ui_scroll_pixels(ui, 100) || ui->scroll_top != scroll || dp_pause_ui_scroll_pixels(ui, 1)) return fail("and up to their end");
+  if (!dp_pause_ui_scroll_pixels(ui, -10000) || ui->scroll_top != 0 || dp_pause_ui_scroll_pixels(ui, -1)) return fail("and to their start");
+  ui->touch_opacity = was;
+  ui->focus = focus;
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  return 0;
+}
+
 int main(void) {
   if (check_menu_scale() || check_window_place()) return 1;
   /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
@@ -703,6 +763,7 @@ int main(void) {
     ui->size_settled = 0;
   }
 
+  if (check_slider(ui)) return 1;
   if (check_frame_and_notice(ui)) return 1;
 
   /* Clicking outside the sheet (top-left backdrop corner) resumes game */

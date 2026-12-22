@@ -104,6 +104,7 @@ typedef struct dp_pause_ui {
   int hover_y;
   int mouse_down;
   int scroll_top;
+  int sliding; /* a finger that landed on the slider is still down */
   int max_scroll;
 
   int has_achievements;
@@ -259,6 +260,16 @@ int dp_pause_ui_quit_done(const dp_pause_ui *ui);
 
 /** Advances note, pause-bar blink, and open/close/morph transitions by `dt_ms` milliseconds. */
 void dp_pause_ui_tick(dp_pause_ui *ui, uint32_t dt_ms);
+
+/** Moves the rows by `dy` pixels, down to what is below when positive, as a finger that pulls them does. */
+int dp_pause_ui_scroll_pixels(dp_pause_ui *ui, int dy);
+
+/**
+ * Lets a finger move the sheet's slider: Button opacity's, or how far to rewind. `landed` says it was put down just now,
+ * at `from_x`, `from_y`, and `x` where it is. Returns 1 while a finger that landed on the slider is down, with what the
+ * launcher is to do about it in `out_action`, as dp_pause_ui_step_input() returns it. Call it only while one is down.
+ */
+int dp_pause_ui_slide(dp_pause_ui *ui, int landed, int from_x, int from_y, int x, int *out_action);
 
 /** Scrolls overflowing sheet content via mouse wheel or right stick (`wheel_y > 0` scrolls up). */
 int dp_pause_ui_scroll_wheel(dp_pause_ui *ui, int wheel_y);

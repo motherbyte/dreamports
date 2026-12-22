@@ -367,14 +367,19 @@ void dp_setup_ui_set_viewport(dp_setup_ui *ui, int w, int h) {
   ui->vp_h = h;
 }
 
-int dp_setup_ui_scroll_wheel(dp_setup_ui *ui, int wheel_y) {
-  if (!ui || wheel_y == 0 || ui->max_scroll <= 0) return 0;
-  int next = ui->scroll_top + (wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
+int dp_setup_ui_scroll_pixels(dp_setup_ui *ui, int dy) {
+  if (!ui || dy == 0 || ui->max_scroll <= 0) return 0;
+  int next = ui->scroll_top + dy;
   if (next < 0) next = 0;
   if (next > ui->max_scroll) next = ui->max_scroll;
   if (next == ui->scroll_top) return 0;
   ui->scroll_top = next;
   return 1;
+}
+
+int dp_setup_ui_scroll_wheel(dp_setup_ui *ui, int wheel_y) {
+  if (wheel_y == 0) return 0;
+  return dp_setup_ui_scroll_pixels(ui, wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
 }
 
 void dp_setup_ui_set_theme(dp_setup_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {

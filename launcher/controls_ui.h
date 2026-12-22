@@ -71,6 +71,9 @@ void dp_controls_ui_free(dp_controls_ui *ui);
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_controls_ui_set_viewport(dp_controls_ui *ui, int w, int h);
 
+/** Moves the rows by `dy` pixels, down to what is below when positive, as a finger that pulls them does. */
+int dp_controls_ui_scroll_pixels(dp_controls_ui *ui, const dp_console_controls *cc, int dy);
+
 /** Scrolls visible controls rows by mouse wheel delta (`wheel_y > 0` scrolls up). */
 int dp_controls_ui_scroll_wheel(dp_controls_ui *ui, const dp_console_controls *cc, int wheel_y);
 

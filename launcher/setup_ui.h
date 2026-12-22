@@ -80,6 +80,9 @@ void dp_setup_ui_free(dp_setup_ui *ui);
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_setup_ui_set_viewport(dp_setup_ui *ui, int w, int h);
 
+/** Moves the rows by `dy` pixels, down to what is below when positive, as a finger that pulls them does. */
+int dp_setup_ui_scroll_pixels(dp_setup_ui *ui, int dy);
+
 /** Scrolls setup content vertically by mouse wheel delta (`wheel_y > 0` scrolls up). */
 int dp_setup_ui_scroll_wheel(dp_setup_ui *ui, int wheel_y);
 

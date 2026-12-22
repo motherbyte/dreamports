@@ -264,13 +264,15 @@ typedef enum ui_script_kind {
   UI_SCRIPT_TEXT = 1,
   UI_SCRIPT_PAD = 2,
   UI_SCRIPT_MOUSE = 3,
-  UI_SCRIPT_WAIT = 4
+  UI_SCRIPT_WAIT = 4,
+  UI_SCRIPT_TOUCH = 5
 } ui_script_kind;
 
 typedef struct ui_script_action {
   ui_script_kind kind;
   char arg[64];
   dp_pad_code pad;
+  dp_touch_event_kind touch;
   int x;
   int y;
   int frames;
@@ -307,6 +309,22 @@ static int ui_present(dp_host *host, const dp_frame *frame) {
   last_ns = now;
   dp_ui_motion_tick(dt, current_ui_motion() == DP_MOTION_CALM);
   return dp_host_present(host, frame);
+}
+
+/* dp_host_poll() for a panel, whose rows go up and down, and `sideways` too where it holds a picture. After a finger
+   pulled them nothing is pointed at, wherever the finger is, so no row lights up as they go by under it. */
+static void poll_panel(dp_host *host, dp_host_events *ev, int sideways) {
+  enum { NOWHERE = 32000 };
+  dp_host_poll(host, ev);
+  if (!sideways) dp_host_finger_upright(host);
+  if (!ev->pointer_away || ev->mouse_clicked) return;
+  ev->mouse_x = ev->mouse_y = NOWHERE;
+  ev->mouse_down = 0;
+}
+
+/* After a panel's rows were to go where a finger sent them: rows that didn't move are at their end, or all in view. */
+static void finger_moved(dp_host *host, const dp_host_events *ev, int moved) {
+  if (!moved && !ev->finger.down) dp_host_stop_glide(host);
 }
 
 static dp_pad_code parse_script_pad_name(const char *name) {
@@ -399,6 +417,19 @@ static int ui_script_load(const char *script_path, const char *trace_path, ui_sc
         a.kind = UI_SCRIPT_MOUSE;
         a.x = mx;
         a.y = my;
+      } else if (strncmp(p, "touch ", 6) == 0) {
+        /* touch down|move|up <x> <y>, in a menu's pixels as mouse is */
+        char kind[8] = "";
+        const int read = sscanf(p + 6, "%7s %d %d", kind, &a.x, &a.y);
+        a.kind = UI_SCRIPT_TOUCH;
+        a.touch = strcmp(kind, "down") == 0 ? DP_TOUCH_DOWN : strcmp(kind, "move") == 0 ? DP_TOUCH_MOVE : DP_TOUCH_UP;
+        if (read != 3 || (a.touch == DP_TOUCH_UP && strcmp(kind, "up") != 0)) {
+          fprintf(stderr, "invalid touch line in --ui-script: %s\n", p);
+          free(out->actions);
+          out->actions = NULL;
+          fclose(f);
+          return 0;
+        }
       } else if (strncmp(p, "wait ", 5) == 0) {
         int frames = atoi(p + 5);
         a.kind = UI_SCRIPT_WAIT;
@@ -461,6 +492,12 @@ static int ui_script_before_poll(dp_host *host) {
   else if (a->kind == UI_SCRIPT_TEXT) dp_host_inject_text(host, a->arg);
   else if (a->kind == UI_SCRIPT_PAD) dp_host_inject_ui_pad(host, a->pad);
   else if (a->kind == UI_SCRIPT_MOUSE) dp_host_inject_mouse_click(host, a->x, a->y);
+  else if (a->kind == UI_SCRIPT_TOUCH) {
+    int ww = 0, wh = 0;
+    dp_host_window_size(host, &ww, &wh);
+    const float k = dp_host_menu_scale(host);
+    dp_host_inject_touch(host, 1, a->touch, ((float)a->x + 0.5f) * k / (float)ww, ((float)a->y + 0.5f) * k / (float)wh);
+  }
   if (s_ui_script->trace_file) s_ui_script->pending_trace = 1;
   return 0;
 }
@@ -867,7 +904,7 @@ static int run_setup_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_setup_ui_set_theme(ui, theme->pref, theme->mode);
     dp_setup_ui_set_input_mode(ui, dp_host_input_mode(host));
@@ -930,6 +967,7 @@ static int run_setup_screen(
     }
     if (ev.mouse_wheel_y != 0) (void)dp_setup_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_setup_ui_scroll_wheel(ui, ev.pad_scroll_y > 0 ? -1 : 1);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_setup_ui_scroll_pixels(ui, ev.finger.scroll_y));
 
     int prev_focus = ui->focus;
     int pick_slot = -1;
@@ -1140,6 +1178,10 @@ static int run_controls_screen(
   int result = 0;
 
   for (;;) {
+    if (ui_script_before_poll(host)) {
+      result = 0;
+      break;
+    }
     int injected_now = 0;
     capture_step injected = { DP_KEY_NONE, DP_PAD_NONE };
     if (ui->listening && caps && io_cap_pos && *io_cap_pos < cap_count) {
@@ -1151,7 +1193,7 @@ static int run_controls_screen(
 
     dp_host_events ev;
     dp_host_set_key_pick(host, ui->listening && ui->focus_col == 0);
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
     dp_controls_ui_set_input_mode(ui, dp_host_input_mode(host));
@@ -1185,6 +1227,7 @@ static int run_controls_screen(
     }
     if (ev.mouse_wheel_y != 0) (void)dp_controls_ui_scroll_wheel(ui, &cc, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_controls_ui_scroll_wheel(ui, &cc, ev.pad_scroll_y > 0 ? -1 : 1);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_controls_ui_scroll_pixels(ui, &cc, ev.finger.scroll_y));
 
     int prev_row = ui->focus_row, prev_col = ui->focus_col, prev_listen = ui->listening;
     int act = dp_controls_ui_step_input(
@@ -1324,7 +1367,7 @@ static int run_achievements_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_achievements_ui_set_theme(ui, theme->pref, theme->mode);
     dp_achievements_ui_set_input_mode(ui, dp_host_input_mode(host));
@@ -1352,6 +1395,7 @@ static int run_achievements_screen(
     }
     if (ev.mouse_wheel_y != 0) (void)dp_achievements_ui_scroll_wheel(ui, game, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_achievements_ui_scroll_wheel(ui, game, ev.pad_scroll_y > 0 ? -1 : 1);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_achievements_ui_scroll_pixels(ui, game, ev.finger.scroll_y));
 
     int prev_sel = ui->selected, prev_fb = ui->focus_back;
     int act = dp_achievements_ui_step_input(ui, game, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
@@ -1507,7 +1551,7 @@ static int run_viewer_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 1);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
     dp_viewer_ui_set_input_mode(ui, dp_host_input_mode(host));
@@ -1609,6 +1653,8 @@ static int run_viewer_screen(
     }
 
     int wheel_y = ev.mouse_wheel_y != 0 ? ev.mouse_wheel_y : (ev.pad_scroll_y != 0 ? (ev.pad_scroll_y > 0 ? -1 : 1) : 0);
+    finger_moved(host, &ev, dp_viewer_ui_pull(ui, doc, ev.finger.landed, ev.finger.from_x, ev.finger.from_y,
+                                              ev.finger.scroll_x, ev.finger.scroll_y));
     int prev_part = ui->part_idx, prev_snd = ui->sound_idx, prev_zoom = ui->zoom;
     int act = dp_viewer_ui_step_input(ui, doc, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, wheel_y);
     if (act == DP_VIEWER_ACT_THEME && theme) {
@@ -1792,7 +1838,7 @@ static int run_report_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_report_ui_set_theme(ui, theme->pref, theme->mode);
     dp_report_ui_set_input_mode(ui, dp_host_input_mode(host));
@@ -1820,6 +1866,7 @@ static int run_report_screen(
     }
     if (ev.mouse_wheel_y != 0) (void)dp_report_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_report_ui_scroll_wheel(ui, ev.pad_scroll_y > 0 ? -1 : 1);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_report_ui_scroll_pixels(ui, ev.finger.scroll_y));
 
     int prev_focus = ui->focus;
     dp_report_reason prev_reason = ui->reason;
@@ -2327,7 +2374,7 @@ static int run_settings_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) {
@@ -2433,6 +2480,7 @@ static int run_settings_screen(
     dp_settings_ui_set_mouse_down(ui, ev.mouse_down);
     if (ev.mouse_wheel_y != 0 && ui->view_phase != 2) (void)dp_settings_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0 && ui->view_phase != 2) (void)dp_settings_ui_scroll_pixels(ui, ev.pad_scroll_y);
+    if (ev.finger.scroll_y != 0 && ui->view_phase != 2) finger_moved(host, &ev, dp_settings_ui_scroll_pixels(ui, ev.finger.scroll_y));
 
     int prev_focus = ui->focus;
     int act = (ui->view_phase == 2)
@@ -3113,7 +3161,7 @@ static int run_pause_sheet(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_pause_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) {
@@ -3140,6 +3188,13 @@ static int run_pause_sheet(
 
     if (ev.mouse_wheel_y != 0) (void)dp_pause_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_pause_ui_scroll_wheel(ui, ev.pad_scroll_y > 0 ? -1 : 1);
+    /* a finger moves the slider it was put on, and the rows from anywhere else */
+    int slid = DP_PAUSE_ACT_NONE;
+    if (ev.finger.down && dp_pause_ui_slide(ui, ev.finger.landed, ev.finger.from_x, ev.finger.from_y, ev.finger.x, &slid)) {
+      dp_host_hold_finger(host);
+    } else if (ev.finger.scroll_y != 0) {
+      finger_moved(host, &ev, dp_pause_ui_scroll_pixels(ui, ev.finger.scroll_y));
+    }
 
     uint32_t keys = ev.ui_keys;
     if (ev.captured_key == DP_KEY_Z) keys |= DP_UI_ACTIVATE;
@@ -3157,6 +3212,7 @@ static int run_pause_sheet(
 
     int extra_idx = -1;
     int act = dp_pause_ui_step_input(ui, keys, ev.sheet_toggle, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, &extra_idx);
+    if (act == DP_PAUSE_ACT_NONE) act = slid;
     dp_pause_ui_tick(ui, (opts->headless || opts_script_active(opts)) ? 16u : dt_ms);
 
     dp_frame frame;
@@ -3294,7 +3350,9 @@ static int run_pause_sheet(
       } else if (act == DP_PAUSE_ACT_VIEWER) {
         sres = run_viewer_screen(host, info, copies, mod->assets_fn, theme, opts, io_script_pos, NULL, &sub_closed);
       } else if (act == DP_PAUSE_ACT_REPORT) {
-        sres = run_report_screen(host, rec, profile, auth, use_profile, theme, opts, 1, io_script_pos, NULL, &sub_closed);
+        FILE *rdump = opts->dump_report_path ? fopen(opts->dump_report_path, "wb") : NULL;
+        sres = run_report_screen(host, rec, profile, auth, use_profile, theme, opts, 1, io_script_pos, rdump, &sub_closed);
+        if (rdump) fclose(rdump);
       } else {
         sres = run_settings_screen(
           host, opts, profile, auth, use_profile, controls, achievements, NULL, NULL,
@@ -5022,7 +5080,7 @@ static int run_downloads_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_downloads_ui_set_theme(ui, theme->pref, theme->mode);
     dp_downloads_ui_set_input_mode(ui, dp_host_input_mode(host));
@@ -5100,6 +5158,7 @@ static int run_downloads_screen(
     }
     if (ev.mouse_wheel_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.pad_scroll_y > 0 ? -1 : 1);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_downloads_ui_scroll_pixels(ui, list, ev.finger.scroll_y));
 
     int prev_sel = ui->selected, prev_fb = ui->focus_back, prev_fr = ui->focus_refresh, prev_fs = ui->focus_sources;
     int prev_ssel = ui->source_selected, prev_ssub = ui->source_subbtn;
@@ -5347,7 +5406,7 @@ static int run_about_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_about_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) {
@@ -5372,6 +5431,7 @@ static int run_about_screen(
 
     if (ev.mouse_wheel_y != 0) (void)dp_about_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_about_ui_scroll_pixels(ui, ev.pad_scroll_y * 12);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_about_ui_scroll_pixels(ui, ev.finger.scroll_y));
 
     int act = dp_about_ui_step_input(ui, ui_keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (ui->last_sound >= 0) play_ui_sound(host, look.menu_sounds, opts, ui->last_sound);
@@ -5669,7 +5729,7 @@ static int run_profile_screen(
       break;
     }
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    poll_panel(host, &ev, 0);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_profile_ui_set_theme(ui, theme->pref, theme->mode);
     if (ev.quit) {
@@ -5795,6 +5855,7 @@ static int run_profile_screen(
 
     if (ev.mouse_wheel_y != 0) (void)dp_profile_ui_scroll_wheel(ui, ev.mouse_wheel_y);
     if (ev.pad_scroll_y != 0) (void)dp_profile_ui_scroll_pixels(ui, ev.pad_scroll_y * 12);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_profile_ui_scroll_pixels(ui, ev.finger.scroll_y));
 
     int act = dp_profile_ui_step_input(ui, &view, pview, ui_keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked);
     if (ui->lookup_editing != was_editing) {
@@ -6301,30 +6362,6 @@ static int run_catalog_mode(
     }
   }
 
-  ui_script_state local_script;
-  int has_local_script = (opts->ui_script_path || opts->trace_ui_path) ? 1 : 0;
-  if (has_local_script) {
-    if (!ui_script_load(opts->ui_script_path, opts->trace_ui_path, &local_script)) {
-      if (cat_dump) fclose(cat_dump);
-      if (setup_dump) fclose(setup_dump);
-      if (ctrl_dump) fclose(ctrl_dump);
-      if (ach_dump) fclose(ach_dump);
-      if (settings_dump) fclose(settings_dump);
-      if (about_dump) fclose(about_dump);
-      if (profile_dump) fclose(profile_dump);
-      if (report_dump) fclose(report_dump);
-      if (viewer_dump) fclose(viewer_dump);
-      if (dl_dump) fclose(dl_dump);
-      if (game_dump) fclose(game_dump);
-      if (game_sound) fclose(game_sound);
-      dp_catalog_ui_free(ui);
-      free(ui);
-      dp_host_close(host);
-      dp_catalog_free(&cat);
-      return 1;
-    }
-    s_ui_script = &local_script;
-  }
   s_trace_cat_ui = ui;
   s_trace_cat = &cat;
 
@@ -6342,7 +6379,13 @@ static int run_catalog_mode(
   for (;;) {
     if (ui_script_before_poll(host)) break;
     dp_host_events ev;
-    dp_host_poll(host, &ev);
+    /* the row of games follows the finger itself, and a game's page is a panel */
+    if (ui->pane == DP_CATALOG_VIEW_ROW) {
+      dp_host_poll(host, &ev);
+      dp_host_hold_finger(host);
+    } else {
+      poll_panel(host, &ev, 0);
+    }
     local_menu_sounds = s_menu_sounds;
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
@@ -6401,6 +6444,7 @@ static int run_catalog_mode(
       if (ui->last_sound >= 0) play_ui_sound(host, local_menu_sounds, opts, ui->last_sound);
     }
     if (ev.pad_scroll_y != 0) (void)dp_catalog_ui_scroll_pixels(ui, &cat, ev.pad_scroll_y);
+    if (ev.finger.scroll_y != 0) finger_moved(host, &ev, dp_catalog_ui_scroll_pixels(ui, &cat, ev.finger.scroll_y));
     int eff_clicked = suppress_click ? 0 : ev.mouse_clicked;
 
     int game_idx = -1;
@@ -6764,10 +6808,6 @@ static int run_catalog_mode(
 
   s_trace_cat_ui = NULL;
   s_trace_cat = NULL;
-  if (has_local_script) {
-    ui_script_free(&local_script);
-    s_ui_script = NULL;
-  }
 
   if (cat_dump) fclose(cat_dump);
   if (setup_dump) fclose(setup_dump);
@@ -6842,6 +6882,8 @@ static int dp_launcher_main(int argc, char **argv) {
   dp_controls_store *controls = NULL;
   dp_achievements_store achievements;
   int achievements_inited = 0;
+  ui_script_state ui_script;
+  memset(&ui_script, 0, sizeof ui_script);
 
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
@@ -7483,6 +7525,14 @@ static int dp_launcher_main(int argc, char **argv) {
     goto done;
   }
 
+  if (opts->ui_script_path || opts->trace_ui_path) {
+    if (!ui_script_load(opts->ui_script_path, opts->trace_ui_path, &ui_script)) {
+      rc = 1;
+      goto done;
+    }
+    s_ui_script = &ui_script;
+  }
+
   if (!opts->module_path && opts->show_get_games) {
     char mod_target_dir[4096];
     resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
@@ -7500,25 +7550,11 @@ static int dp_launcher_main(int argc, char **argv) {
     if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
     theme_state_sync_from_host(&theme, host, NULL);
     size_t spos = 0u;
-    ui_script_state local_script;
-    int has_local_script = (opts->ui_script_path || opts->trace_ui_path) ? 1 : 0;
-    if (has_local_script) {
-      if (!ui_script_load(opts->ui_script_path, opts->trace_ui_path, &local_script)) {
-        dp_host_close(host);
-        rc = 1;
-        goto done;
-      }
-      s_ui_script = &local_script;
-    }
     FILE *ddump = opts->dump_downloads_path ? fopen(opts->dump_downloads_path, "wb") : NULL;
     int installed_any = 0, closed = 0;
     int dres = run_downloads_screen(
       host, rurl, mod_target_dir, profile, use_profile, &theme, opts, &spos, ddump, &installed_any, &closed
     );
-    if (has_local_script) {
-      ui_script_free(&local_script);
-      s_ui_script = NULL;
-    }
     if (ddump) fclose(ddump);
     dp_host_close(host);
     rc = dres < 0 ? 1 : 0;
@@ -7637,6 +7673,8 @@ static int dp_launcher_main(int argc, char **argv) {
   }
 
 done:
+  s_ui_script = NULL;
+  ui_script_free(&ui_script);
   /* the window is gone by now: a browser still on its way to the report it was opened for gets a moment to take it */
   (void)fflush(stdout);
   (void)dp_net_serve_end(REPORT_LAST_WAIT_MS);

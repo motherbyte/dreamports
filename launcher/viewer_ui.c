@@ -267,8 +267,12 @@ static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer
   int cnt = (int)doc->part_count;
   if (ui->part_idx < 0) ui->part_idx = 0;
   if (ui->part_idx >= cnt) ui->part_idx = cnt - 1;
-  if (ui->part_idx < ui->part_scroll) ui->part_scroll = ui->part_idx;
-  if (ui->part_idx >= ui->part_scroll + lay->vis_parts) ui->part_scroll = ui->part_idx - lay->vis_parts + 1;
+  if (ui->lists_free) {
+    if (ui->part_scroll > cnt - lay->vis_parts) ui->part_scroll = cnt - lay->vis_parts;
+  } else {
+    if (ui->part_idx < ui->part_scroll) ui->part_scroll = ui->part_idx;
+    if (ui->part_idx >= ui->part_scroll + lay->vis_parts) ui->part_scroll = ui->part_idx - lay->vis_parts + 1;
+  }
   if (ui->part_scroll < 0) ui->part_scroll = 0;
 
   int max_facts = fact_scroll_max(doc, lay);
@@ -282,10 +286,86 @@ static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer
     int scnt = (int)doc->sound_count;
     if (ui->sound_idx < 0) ui->sound_idx = 0;
     if (ui->sound_idx >= scnt) ui->sound_idx = scnt - 1;
-    if (ui->sound_idx < ui->sound_scroll) ui->sound_scroll = ui->sound_idx;
-    if (ui->sound_idx >= ui->sound_scroll + lay->vis_sounds) ui->sound_scroll = ui->sound_idx - lay->vis_sounds + 1;
+    if (ui->lists_free) {
+      if (ui->sound_scroll > scnt - lay->vis_sounds) ui->sound_scroll = scnt - lay->vis_sounds;
+    } else {
+      if (ui->sound_idx < ui->sound_scroll) ui->sound_scroll = ui->sound_idx;
+      if (ui->sound_idx >= ui->sound_scroll + lay->vis_sounds) ui->sound_scroll = ui->sound_idx - lay->vis_sounds + 1;
+    }
     if (ui->sound_scroll < 0) ui->sound_scroll = 0;
   }
+}
+
+/* The picture goes no further than its edges. */
+static void clamp_picture(dp_viewer_ui *ui, const dp_viewer_picture *pic, const viewer_layout *lay) {
+  int max_x = pic->width * ui->zoom - (lay->canvas_w - 8);
+  int max_y = pic->height * ui->zoom - (lay->canvas_h - 8);
+  if (ui->pic_scroll_x > max_x) ui->pic_scroll_x = max_x;
+  if (ui->pic_scroll_y > max_y) ui->pic_scroll_y = max_y;
+  if (ui->pic_scroll_x < 0) ui->pic_scroll_x = 0;
+  if (ui->pic_scroll_y < 0) ui->pic_scroll_y = 0;
+}
+
+int dp_viewer_ui_pull(dp_viewer_ui *ui, const dp_viewer_doc *doc, int landed, int from_x, int from_y, int dx, int dy) {
+  if (!ui || !doc || doc->part_count == 0u) return 0;
+  viewer_layout lay;
+  compute_layout(ui, doc, &lay);
+  if (landed) {
+    ui->pull_rest = 0;
+    ui->pull_on = point_in_box(from_x, from_y, lay.rail_x, lay.rail_y, lay.rail_w, lay.rail_h) ? 1
+      : point_in_box(from_x, from_y, lay.det_x, lay.det_y, lay.det_w, lay.det_h) ? 2 : 0;
+  }
+  if (!ui->pull_on) return 0;
+  if (dx == 0 && dy == 0) return 1;
+  clamp_state(ui, doc, &lay);
+
+  const int kind = doc->parts[ui->part_idx].kind;
+  if (ui->pull_on == 2 && kind == DP_VIEWER_PART_PICTURE) {
+    const dp_viewer_picture *pic = current_picture(ui, doc);
+    if (!pic) return 0;
+    const int was_x = ui->pic_scroll_x, was_y = ui->pic_scroll_y;
+    ui->pic_scroll_x += dx;
+    ui->pic_scroll_y += dy;
+    clamp_picture(ui, pic, &lay);
+    return ui->pic_scroll_x != was_x || ui->pic_scroll_y != was_y;
+  }
+
+  /* the lists go by whole rows, and a finger is owed what is left over */
+  int *top, most, row_h = 0;
+  if (ui->pull_on == 1) {
+    top = &ui->part_scroll;
+    most = (int)doc->part_count - lay.vis_parts;
+    row_h = lay.part_row_h;
+  } else if (kind == DP_VIEWER_PART_SOUNDS) {
+    top = &ui->sound_scroll;
+    most = (int)doc->sound_count - lay.vis_sounds;
+    row_h = lay.snd_row_h;
+  } else if (kind == DP_VIEWER_PART_FACTS) {
+    top = &ui->fact_scroll;
+    most = fact_scroll_max(doc, &lay);
+  } else {
+    return 0;
+  }
+  if (dy == 0) return 0;
+  if (row_h) ui->lists_free = 1;
+  ui->pull_rest += dy;
+  while (*top < most) {
+    const int h = row_h ? row_h : fact_h(&lay, &doc->facts[*top]);
+    if (ui->pull_rest < h) break;
+    ui->pull_rest -= h;
+    ++*top;
+  }
+  while (*top > 0) {
+    const int h = row_h ? row_h : fact_h(&lay, &doc->facts[*top - 1]);
+    if (-ui->pull_rest < h) break;
+    ui->pull_rest += h;
+    --*top;
+  }
+  if ((*top >= most && ui->pull_rest > 0) || (*top == 0 && ui->pull_rest < 0)) {
+    ui->pull_rest = 0; /* past either end nothing is owed: the way back starts at once */
+    return 0;
+  }
+  return 1;
 }
 
 void dp_viewer_ui_init(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
@@ -415,12 +495,7 @@ static void render_picture_canvas(
   int zoom = ui->zoom;
   int scaled_w = pic->width * zoom;
   int scaled_h = pic->height * zoom;
-  int max_sx = scaled_w > (vw - 8) ? scaled_w - (vw - 8) : 0;
-  int max_sy = scaled_h > (vh - 8) ? scaled_h - (vh - 8) : 0;
-  if (ui->pic_scroll_x < 0) ui->pic_scroll_x = 0;
-  if (ui->pic_scroll_x > max_sx) ui->pic_scroll_x = max_sx;
-  if (ui->pic_scroll_y < 0) ui->pic_scroll_y = 0;
-  if (ui->pic_scroll_y > max_sy) ui->pic_scroll_y = max_sy;
+  clamp_picture(ui, pic, lay);
 
   int dst_x0 = (scaled_w < (vw - 8)) ? (vx + (vw - scaled_w) / 2) : (vx + 4);
   int dst_y0 = (scaled_h < (vh - 8)) ? (vy + (vh - scaled_h) / 2) : (vy + 4);
@@ -685,6 +760,7 @@ int dp_viewer_ui_step_input(
   }
   if (ui_keys) ui->keyed = 1;
   if (mouse_clicked) ui->keyed = 0;
+  if (ui_keys || mouse_wheel_y) ui->lists_free = 0;
 
   viewer_layout lay;
   compute_layout(ui, doc, &lay);
