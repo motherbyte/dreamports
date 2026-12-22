@@ -483,6 +483,68 @@ static int check_slider(dp_pause_ui *ui) {
   return 0;
 }
 
+/* Where the sheet's slider is in the window, its frame included, found with a finger. Moves it on the way. */
+static int find_slider(dp_pause_ui *ui, dp_touch_rect *at) {
+  int x0 = -1, y0 = -1, act = 0;
+  /* somewhere on it, and from there out to its edges */
+  for (int y = 0; x0 < 0 && y < ui->vp_h; y += 16) {
+    for (int x = 0; x0 < 0 && x < ui->vp_w; x += 40) {
+      if (dp_pause_ui_slide(ui, 1, x, y, x, &act)) x0 = x, y0 = y;
+    }
+  }
+  if (x0 < 0) return 0;
+  int x1 = x0, y1 = y0;
+  while (dp_pause_ui_slide(ui, 1, x0 - 1, y0, x0, &act)) x0--;
+  while (dp_pause_ui_slide(ui, 1, x1 + 1, y0, x1, &act)) x1++;
+  while (dp_pause_ui_slide(ui, 1, x0, y0 - 1, x0, &act)) y0--;
+  while (dp_pause_ui_slide(ui, 1, x0, y1 + 1, x0, &act)) y1++;
+  *at = (dp_touch_rect){ x0, y0, x1 + 1 - x0, y1 + 1 - y0 };
+  return at->h == 20;
+}
+
+/* A press beside the Button opacity slider, on the row's words or its number, only picks the row, while one on the slider
+   goes from the least to the most: on a computer, and on a phone upright and on its side. */
+static int check_slider_words(dp_pause_ui *ui) {
+  static const struct { int w, h; } on[] = { { 1280, 760 }, { 360, 640 }, { 393, 873 }, { 873, 393 } };
+  const int was = ui->touch_opacity, focus = ui->focus;
+  for (size_t i = 0; i < sizeof on / sizeof on[0]; i++) {
+    int act = 0, extra = -1, words = 0;
+    dp_touch_rect at;
+    dp_pause_ui_set_viewport(ui, on[i].w, on[i].h);
+    for (int turn = 0; turn < 100; turn++) (void)dp_pause_ui_scroll_wheel(ui, -1);
+    if (!find_slider(ui, &at)) return fail("the slider should be whole in sight at the rows' end");
+    const int row = ui->focus;
+    /* the row is 54 high, with the slider in its middle */
+    for (int y = at.y - 17; y < at.y + at.h + 17; y++) {
+      for (int x = 0; x < at.x - 6; x++) {
+        ui->touch_opacity = 60;
+        ui->focus = 0;
+        act = dp_pause_ui_step_input(ui, 0u, 0, x, y, 1, &extra);
+        words += ui->focus == row;
+        ui->view = DP_PAUSE_VIEW_SETTINGS; /* a row in the other column may have opened another */
+        ui->morph_anim = 0;
+        if (act == DP_PAUSE_ACT_OPACITY || ui->touch_opacity != 60) {
+          fprintf(stderr, "%dx%d, at %d, %d\n", on[i].w, on[i].h, x, y);
+          return fail("a press on the words beside the slider shouldn't move it");
+        }
+      }
+    }
+    if (words < 54 * 100) return fail("though it should pick the row");
+    for (int end = 0; end < 2; end++) {
+      ui->touch_opacity = 60;
+      act = dp_pause_ui_step_input(ui, 0u, 0, end ? at.x + at.w - 1 : at.x, at.y + at.h / 2, 1, &extra);
+      if (act != DP_PAUSE_ACT_OPACITY || ui->touch_opacity != (end ? DP_TOUCH_OPACITY_MAX : DP_TOUCH_OPACITY_MIN)) {
+        return fail("a press on either end of the slider should");
+      }
+    }
+  }
+  ui->touch_opacity = was;
+  ui->focus = focus;
+  ui->scroll_top = 0;
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  return 0;
+}
+
 int main(void) {
   if (check_menu_scale() || check_window_place()) return 1;
   /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
@@ -763,7 +825,7 @@ int main(void) {
     ui->size_settled = 0;
   }
 
-  if (check_slider(ui)) return 1;
+  if (check_slider(ui) || check_slider_words(ui)) return 1;
   if (check_frame_and_notice(ui)) return 1;
 
   /* Clicking outside the sheet (top-left backdrop corner) resumes game */
@@ -827,6 +889,19 @@ int main(void) {
         dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
         dp_pause_ui_rewind_seconds(ui) != 300) {
       return fail("the slider's row should pick up to the last moment and stop there");
+    }
+    /* and by a press on the slider, not on the words beside it */
+    dp_touch_rect at;
+    if (!find_slider(ui, &at)) return fail("the slider should be in sight");
+    ui->rewind_pick = 2;
+    if (dp_pause_ui_step_input(ui, 0u, 0, at.x - 7, at.y + 10, 1, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_step_input(ui, 0u, 0, at.x - 90, at.y + 10, 1, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_rewind_seconds(ui) != 300 || ui->focus != 0) {
+      return fail("a press on the words should only pick the slider's row");
+    }
+    if (dp_pause_ui_step_input(ui, 0u, 0, at.x, at.y + 10, 1, &extra_idx) != DP_PAUSE_ACT_REWIND_PICK ||
+        dp_pause_ui_rewind_seconds(ui) != 10) {
+      return fail("a press on the slider's left end should pick the first moment");
     }
     dp_pause_ui_render(ui, &frame);
     if (!frame_has_variance(&frame)) return fail("expected a drawn stopped view with its slider");
