@@ -169,9 +169,11 @@ struct kit_double_parts;
 struct kit_float_parts;
 unsigned long long __pack_d(const struct kit_double_parts *parts);
 void __unpack_d(const unsigned int *words, struct kit_double_parts *parts);
+unsigned long long __muldf3(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow);
 int __fpcmp_parts_d(const struct kit_double_parts *a, const struct kit_double_parts *b);
 int __gtdf2(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow);
 unsigned long long __floatsidf(int value);
+int __fixdfsi(unsigned int high, unsigned int low);
 unsigned int __pack_f(const struct kit_float_parts *parts);
 void __unpack_f(const unsigned int *word, struct kit_float_parts *parts);
 struct kit_float_parts *_fpadd_parts_f(struct kit_float_parts *a, struct kit_float_parts *b,
@@ -179,6 +181,8 @@ struct kit_float_parts *_fpadd_parts_f(struct kit_float_parts *a, struct kit_flo
 unsigned int __subsf3(unsigned int a, unsigned int b);
 unsigned int __floatsisf(int value);
 int __fixsfsi(unsigned int value);
+unsigned long long __lshrdi3(unsigned int low, unsigned int high, int shift);
+unsigned long long __muldi3(unsigned int aLow, unsigned int aHigh, unsigned int bLow, unsigned int bHigh);
 int Div(int num, int denom), Mod(int num, int denom);
 unsigned short ArcTan2(int x, int y);
 // and the cartridge's own start, in ARM code, which does nothing here (crt0.c)

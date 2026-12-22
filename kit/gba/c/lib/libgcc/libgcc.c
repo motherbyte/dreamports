@@ -6,7 +6,8 @@
 //
 // In a Dreamport, the C the game is written in does that work itself: a call through a pointer is C's own, and a
 // division or a float is the processor's. So a twin's C there is the routine's work, for the function check (twin),
-// where one has work it can be checked by.
+// where one has work it can be checked by. The routines for doubles have the console's stack too, from libgcc_frames.s,
+// for a game that calls them by name where the original does and keeps the console's memory.
 // each routine is its instructions alone, with nothing the compiler adds before or after them
 #ifdef MATCHING
 unsigned int _call_via_r0(void) __attribute__((naked));
@@ -609,6 +610,10 @@ void __unpack_d(const unsigned int *words, struct kit_double_parts *parts) __att
 int __fpcmp_parts_d(const struct kit_double_parts *a, const struct kit_double_parts *b) __attribute__((naked));
 int __gtdf2(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow) __attribute__((naked));
 unsigned long long __floatsidf(int value) __attribute__((naked));
+unsigned long long __muldf3(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow) __attribute__((naked));
+int __fixdfsi(unsigned int high, unsigned int low) __attribute__((naked));
+unsigned long long __lshrdi3(unsigned int low, unsigned int high, int shift) __attribute__((naked));
+unsigned long long __muldi3(unsigned int aLow, unsigned int aHigh, unsigned int bLow, unsigned int bHigh) __attribute__((naked));
 unsigned int __pack_f(const struct kit_float_parts *parts) __attribute__((naked));
 void __unpack_f(const unsigned int *word, struct kit_float_parts *parts) __attribute__((naked));
 struct kit_float_parts *_fpadd_parts_f(struct kit_float_parts *a, struct kit_float_parts *b,
@@ -620,12 +625,16 @@ int __fixsfsi(unsigned int value) __attribute__((naked));
 unsigned long long __pack_d(const struct kit_double_parts *parts);
 void __unpack_d(const unsigned int *words, struct kit_double_parts *parts);
 int __fpcmp_parts_d(const struct kit_double_parts *a, const struct kit_double_parts *b);
+unsigned long long __lshrdi3(unsigned int low, unsigned int high, int shift);
+unsigned long long __muldi3(unsigned int aLow, unsigned int aHigh, unsigned int bLow, unsigned int bHigh);
 unsigned int __pack_f(const struct kit_float_parts *parts);
 void __unpack_f(const unsigned int *word, struct kit_float_parts *parts);
 struct kit_float_parts *_fpadd_parts_f(struct kit_float_parts *a, struct kit_float_parts *b,
                                        struct kit_float_parts *sum);
 #endif
 
+/** The double that isn't a number, as an infinity times zero gives: the game keeps it in its own memory. */
+extern const struct kit_double_parts __thenan_df;
 /** The number that isn't one, as a sum of two infinities of opposite signs gives: the game keeps it in its own memory. */
 extern const struct kit_float_parts __thenan_sf;
 
@@ -831,7 +840,7 @@ unsigned long long __pack_d(const struct kit_double_parts *parts)
     } else if (fraction != 0) {
         if (parts->exp < -1022) {
             int shift = -1022 - parts->exp;
-            fraction = shift > 56 ? 0 : fraction >> shift;
+            fraction = shift > 56 ? 0 : __lshrdi3((unsigned int)fraction, (unsigned int)(fraction >> 32), shift);
             fraction >>= 8;
         } else if (parts->exp > 1023) {
             exp = 0x7FF;
@@ -1013,6 +1022,448 @@ void __unpack_d(const unsigned int *words, struct kit_double_parts *parts)
     }
     parts->fraction[0] = (unsigned int)fraction;
     parts->fraction[1] = (unsigned int)(fraction >> 32);
+#endif
+}
+
+/**
+ * __muldf3: a double times another, each given in two words, the high one first, as __floatsidf gives one: their digits
+ * multiplied in full, the product moved to have its top digit at bit 60, and a tie rounded up when its last digit is odd
+ * or anything is left under it. An infinity times zero gives the number that isn't one.
+ */
+unsigned long long __muldf3(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow)
+{
+#ifdef MATCHING
+    asm(
+        "push {r4-r7, lr}\n\t"
+        "mov r7, r10\n\t"
+        "mov r6, r9\n\t"
+        "mov r5, r8\n\t"
+        "push {r5-r7}\n\t"
+        "sub sp, #116\n\t"
+        "str r0, [sp, #60]\n\t"
+        "str r1, [sp, #64]\n\t"
+        "str r2, [sp, #68]\n\t"
+        "str r3, [sp, #72]\n\t"
+        "add r0, sp, #60\n\t"
+        "mov r1, sp\n\t"
+        "bl __unpack_d\n\t"
+        "add r0, sp, #68\n\t"
+        "add r4, sp, #20\n\t"
+        "mov r1, r4\n\t"
+        "bl __unpack_d\n\t"
+        "mov r8, sp\n\t"
+        "add r0, sp, #40\n\t"
+        "mov r10, r0\n\t"
+        "mov r0, #0\n\t"
+        "ldr r1, [sp, #0]\n\t"
+        "cmp r1, #1\n\t"
+        "bhi .Lmuldf3_36\n\t"
+        "mov r0, #1\n\t"
+        ".Lmuldf3_36:\n\t"
+        "cmp r0, #0\n\t"
+        "bne .Lmuldf3_9a\n\t"
+        "mov r2, #0\n\t"
+        "ldr r0, [sp, #20]\n\t"
+        "cmp r0, #1\n\t"
+        "bhi .Lmuldf3_44\n\t"
+        "mov r2, #1\n\t"
+        ".Lmuldf3_44:\n\t"
+        "cmp r2, #0\n\t"
+        "beq .Lmuldf3_4c\n\t"
+        "ldr r0, [sp, #4]\n\t"
+        "b .Lmuldf3_bc\n\t"
+        ".Lmuldf3_4c:\n\t"
+        "mov r2, #0\n\t"
+        "cmp r1, #4\n\t"
+        "bne .Lmuldf3_54\n\t"
+        "mov r2, #1\n\t"
+        ".Lmuldf3_54:\n\t"
+        "cmp r2, #0\n\t"
+        "beq .Lmuldf3_66\n\t"
+        "mov r1, #0\n\t"
+        "cmp r0, #2\n\t"
+        "bne .Lmuldf3_60\n\t"
+        "mov r1, #1\n\t"
+        ".Lmuldf3_60:\n\t"
+        "cmp r1, #0\n\t"
+        "bne .Lmuldf3_7e\n\t"
+        "b .Lmuldf3_9a\n\t"
+        ".Lmuldf3_66:\n\t"
+        "mov r2, #0\n\t"
+        "cmp r0, #4\n\t"
+        "bne .Lmuldf3_6e\n\t"
+        "mov r2, #1\n\t"
+        ".Lmuldf3_6e:\n\t"
+        "cmp r2, #0\n\t"
+        "beq .Lmuldf3_8e\n\t"
+        "mov r0, #0\n\t"
+        "cmp r1, #2\n\t"
+        "bne .Lmuldf3_7a\n\t"
+        "mov r0, #1\n\t"
+        ".Lmuldf3_7a:\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lmuldf3_88\n\t"
+        ".Lmuldf3_7e:\n\t"
+        "ldr r0, .Lmuldf3_84\n\t"
+        "b .Lmuldf3_286\n\t"
+        ".hword 0x0000\n\t"
+        ".Lmuldf3_84:\n\t"
+        ".word __thenan_df\n\t"
+        ".Lmuldf3_88:\n\t"
+        "mov r1, r8\n\t"
+        "ldr r0, [r1, #4]\n\t"
+        "b .Lmuldf3_bc\n\t"
+        ".Lmuldf3_8e:\n\t"
+        "mov r2, #0\n\t"
+        "cmp r1, #2\n\t"
+        "bne .Lmuldf3_96\n\t"
+        "mov r2, #1\n\t"
+        ".Lmuldf3_96:\n\t"
+        "cmp r2, #0\n\t"
+        "beq .Lmuldf3_ac\n\t"
+        ".Lmuldf3_9a:\n\t"
+        "ldr r0, [sp, #4]\n\t"
+        "ldr r1, [sp, #24]\n\t"
+        "eor r0, r1\n\t"
+        "neg r1, r0\n\t"
+        "orr r1, r0\n\t"
+        "lsr r1, r1, #31\n\t"
+        "str r1, [sp, #4]\n\t"
+        "mov r0, sp\n\t"
+        "b .Lmuldf3_286\n\t"
+        ".Lmuldf3_ac:\n\t"
+        "mov r1, #0\n\t"
+        "cmp r0, #2\n\t"
+        "bne .Lmuldf3_b4\n\t"
+        "mov r1, #1\n\t"
+        ".Lmuldf3_b4:\n\t"
+        "cmp r1, #0\n\t"
+        "beq .Lmuldf3_cc\n\t"
+        "mov r2, r8\n\t"
+        "ldr r0, [r2, #4]\n\t"
+        ".Lmuldf3_bc:\n\t"
+        "ldr r1, [sp, #24]\n\t"
+        "eor r0, r1\n\t"
+        "neg r1, r0\n\t"
+        "orr r1, r0\n\t"
+        "lsr r1, r1, #31\n\t"
+        "str r1, [sp, #24]\n\t"
+        "mov r0, r4\n\t"
+        "b .Lmuldf3_286\n\t"
+        ".Lmuldf3_cc:\n\t"
+        "mov r4, r8\n\t"
+        "ldr r0, [r4, #12]\n\t"
+        "ldr r1, [r4, #16]\n\t"
+        "mov r6, r0\n\t"
+        "mov r7, #0\n\t"
+        "str r1, [sp, #76]\n\t"
+        "mov r5, #0\n\t"
+        "str r5, [sp, #80]\n\t"
+        "ldr r0, [sp, #32]\n\t"
+        "ldr r1, [sp, #36]\n\t"
+        "mov r4, r0\n\t"
+        "str r1, [sp, #84]\n\t"
+        "mov r0, #0\n\t"
+        "str r0, [sp, #88]\n\t"
+        "mov r1, r5\n\t"
+        "mov r0, r4\n\t"
+        "mov r3, r7\n\t"
+        "mov r2, r6\n\t"
+        "bl __muldi3\n\t"
+        "str r0, [sp, #92]\n\t"
+        "str r1, [sp, #96]\n\t"
+        "ldr r0, [sp, #84]\n\t"
+        "ldr r1, [sp, #88]\n\t"
+        "mov r3, r7\n\t"
+        "mov r2, r6\n\t"
+        "bl __muldi3\n\t"
+        "mov r7, r1\n\t"
+        "mov r6, r0\n\t"
+        "mov r1, r5\n\t"
+        "mov r0, r4\n\t"
+        "ldr r2, [sp, #76]\n\t"
+        "ldr r3, [sp, #80]\n\t"
+        "bl __muldi3\n\t"
+        "mov r5, r1\n\t"
+        "mov r4, r0\n\t"
+        "ldr r0, [sp, #84]\n\t"
+        "ldr r1, [sp, #88]\n\t"
+        "ldr r2, [sp, #76]\n\t"
+        "ldr r3, [sp, #80]\n\t"
+        "bl __muldi3\n\t"
+        "str r0, [sp, #100]\n\t"
+        "str r1, [sp, #104]\n\t"
+        "mov r1, #0\n\t"
+        "mov r2, #0\n\t"
+        "str r1, [sp, #108]\n\t"
+        "str r2, [sp, #112]\n\t"
+        "mov r3, r7\n\t"
+        "mov r2, r6\n\t"
+        "add r2, r2, r4\n\t"
+        "adc r3, r5\n\t"
+        "cmp r7, r3\n\t"
+        "bhi .Lmuldf3_144\n\t"
+        "cmp r7, r3\n\t"
+        "bne .Lmuldf3_14c\n\t"
+        "cmp r6, r2\n\t"
+        "bls .Lmuldf3_14c\n\t"
+        ".Lmuldf3_144:\n\t"
+        "ldr r5, .Lmuldf3_29c\n\t"
+        "ldr r4, .Lmuldf3_298\n\t"
+        "str r4, [sp, #108]\n\t"
+        "str r5, [sp, #112]\n\t"
+        ".Lmuldf3_14c:\n\t"
+        "mov r1, r2\n\t"
+        "mov r6, #0\n\t"
+        "mov r7, r1\n\t"
+        "ldr r0, [sp, #92]\n\t"
+        "ldr r1, [sp, #96]\n\t"
+        "add r6, r6, r0\n\t"
+        "adc r7, r1\n\t"
+        "cmp r1, r7\n\t"
+        "bhi .Lmuldf3_168\n\t"
+        "ldr r1, [sp, #96]\n\t"
+        "cmp r1, r7\n\t"
+        "bne .Lmuldf3_178\n\t"
+        "cmp r0, r6\n\t"
+        "bls .Lmuldf3_178\n\t"
+        ".Lmuldf3_168:\n\t"
+        "mov r0, #1\n\t"
+        "mov r1, #0\n\t"
+        "ldr r4, [sp, #108]\n\t"
+        "ldr r5, [sp, #112]\n\t"
+        "add r4, r4, r0\n\t"
+        "adc r5, r1\n\t"
+        "str r4, [sp, #108]\n\t"
+        "str r5, [sp, #112]\n\t"
+        ".Lmuldf3_178:\n\t"
+        "mov r0, r3\n\t"
+        "mov r2, r0\n\t"
+        "mov r3, #0\n\t"
+        "mov r5, r3\n\t"
+        "mov r4, r2\n\t"
+        "ldr r0, [sp, #100]\n\t"
+        "ldr r1, [sp, #104]\n\t"
+        "add r4, r4, r0\n\t"
+        "adc r5, r1\n\t"
+        "ldr r1, [sp, #108]\n\t"
+        "ldr r2, [sp, #112]\n\t"
+        "add r4, r4, r1\n\t"
+        "adc r5, r2\n\t"
+        "mov r0, r8\n\t"
+        "ldr r2, [r0, #8]\n\t"
+        "ldr r0, [sp, #28]\n\t"
+        "add r2, r2, r0\n\t"
+        "str r2, [sp, #48]\n\t"
+        "mov r0, r8\n\t"
+        "ldr r1, [r0, #4]\n\t"
+        "ldr r0, [sp, #24]\n\t"
+        "eor r1, r0\n\t"
+        "neg r0, r1\n\t"
+        "orr r0, r1\n\t"
+        "lsr r0, r0, #31\n\t"
+        "str r0, [sp, #44]\n\t"
+        "add r2, #4\n\t"
+        "str r2, [sp, #48]\n\t"
+        "ldr r0, .Lmuldf3_2a0\n\t"
+        "cmp r5, r0\n\t"
+        "bls .Lmuldf3_1fa\n\t"
+        "mov r1, #1\n\t"
+        "mov r9, r1\n\t"
+        "mov r8, r0\n\t"
+        "mov r12, r2\n\t"
+        ".Lmuldf3_1be:\n\t"
+        "mov r2, #1\n\t"
+        "add r12, r2\n\t"
+        "mov r0, r9\n\t"
+        "and r0, r4\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lmuldf3_1e4\n\t"
+        "lsl r3, r7, #31\n\t"
+        "lsr r2, r6, #1\n\t"
+        "mov r0, r3\n\t"
+        "orr r0, r2\n\t"
+        "lsr r1, r7, #1\n\t"
+        "mov r7, r1\n\t"
+        "mov r6, r0\n\t"
+        "mov r0, r6\n\t"
+        "mov r1, #128\n\t"
+        "lsl r1, r1, #24\n\t"
+        "orr r1, r7\n\t"
+        "mov r7, r1\n\t"
+        "mov r6, r0\n\t"
+        ".Lmuldf3_1e4:\n\t"
+        "lsl r3, r5, #31\n\t"
+        "lsr r2, r4, #1\n\t"
+        "mov r0, r3\n\t"
+        "orr r0, r2\n\t"
+        "lsr r1, r5, #1\n\t"
+        "mov r5, r1\n\t"
+        "mov r4, r0\n\t"
+        "cmp r5, r8\n\t"
+        "bhi .Lmuldf3_1be\n\t"
+        "mov r0, r12\n\t"
+        "str r0, [sp, #48]\n\t"
+        ".Lmuldf3_1fa:\n\t"
+        "ldr r0, .Lmuldf3_2a4\n\t"
+        "cmp r5, r0\n\t"
+        "bhi .Lmuldf3_24c\n\t"
+        "mov r1, #128\n\t"
+        "lsl r1, r1, #24\n\t"
+        "mov r9, r1\n\t"
+        "mov r8, r0\n\t"
+        "ldr r2, [sp, #48]\n\t"
+        "mov r12, r2\n\t"
+        ".Lmuldf3_20c:\n\t"
+        "mov r0, #1\n\t"
+        "neg r0, r0\n\t"
+        "add r12, r0\n\t"
+        "lsr r3, r4, #31\n\t"
+        "lsl r2, r5, #1\n\t"
+        "mov r1, r3\n\t"
+        "orr r1, r2\n\t"
+        "lsl r0, r4, #1\n\t"
+        "mov r5, r1\n\t"
+        "mov r4, r0\n\t"
+        "mov r0, #0\n\t"
+        "mov r1, r9\n\t"
+        "and r1, r7\n\t"
+        "orr r0, r1\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lmuldf3_236\n\t"
+        "mov r0, #1\n\t"
+        "orr r0, r4\n\t"
+        "mov r1, r5\n\t"
+        "mov r5, r1\n\t"
+        "mov r4, r0\n\t"
+        ".Lmuldf3_236:\n\t"
+        "lsr r3, r6, #31\n\t"
+        "lsl r2, r7, #1\n\t"
+        "mov r1, r3\n\t"
+        "orr r1, r2\n\t"
+        "lsl r0, r6, #1\n\t"
+        "mov r7, r1\n\t"
+        "mov r6, r0\n\t"
+        "cmp r5, r8\n\t"
+        "bls .Lmuldf3_20c\n\t"
+        "mov r1, r12\n\t"
+        "str r1, [sp, #48]\n\t"
+        ".Lmuldf3_24c:\n\t"
+        "mov r0, #255\n\t"
+        "mov r1, r4\n\t"
+        "and r1, r0\n\t"
+        "mov r2, #0\n\t"
+        "cmp r1, #128\n\t"
+        "bne .Lmuldf3_27a\n\t"
+        "cmp r2, #0\n\t"
+        "bne .Lmuldf3_27a\n\t"
+        "add r0, #1\n\t"
+        "mov r1, r4\n\t"
+        "and r1, r0\n\t"
+        "mov r0, r2\n\t"
+        "orr r0, r1\n\t"
+        "cmp r0, #0\n\t"
+        "bne .Lmuldf3_272\n\t"
+        "mov r0, r7\n\t"
+        "orr r0, r6\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lmuldf3_27a\n\t"
+        ".Lmuldf3_272:\n\t"
+        "mov r0, #128\n\t"
+        "mov r1, #0\n\t"
+        "add r4, r4, r0\n\t"
+        "adc r5, r1\n\t"
+        ".Lmuldf3_27a:\n\t"
+        "str r4, [sp, #52]\n\t"
+        "str r5, [sp, #56]\n\t"
+        "mov r0, #3\n\t"
+        "mov r2, r10\n\t"
+        "str r0, [r2, #0]\n\t"
+        "add r0, sp, #40\n\t"
+        ".Lmuldf3_286:\n\t"
+        "bl __pack_d\n\t"
+        "add sp, #116\n\t"
+        "pop {r3-r5}\n\t"
+        "mov r8, r3\n\t"
+        "mov r9, r4\n\t"
+        "mov r10, r5\n\t"
+        "pop {r4-r7, pc}\n\t"
+        ".hword 0x0000\n\t"
+        ".Lmuldf3_298:\n\t"
+        ".word 0x00000000\n\t"
+        ".Lmuldf3_29c:\n\t"
+        ".word 0x00000001\n\t"
+        ".Lmuldf3_2a0:\n\t"
+        ".word 0x1FFFFFFF\n\t"
+        ".Lmuldf3_2a4:\n\t"
+        ".word 0x0FFFFFFF");
+#else
+    unsigned int aWords[2], bWords[2];
+    struct kit_double_parts aParts, bParts;
+    const struct kit_double_parts *product;
+    unsigned long long least, outer, inner, middle, most = 0, low = 0, high = 0;
+    int digits = 0;
+
+    aWords[0] = aHigh;
+    aWords[1] = aLow;
+    bWords[0] = bHigh;
+    bWords[1] = bLow;
+    __unpack_d(aWords, &aParts);
+    __unpack_d(bWords, &bParts);
+    aParts.sign = bParts.sign = aParts.sign != bParts.sign;
+    if (aParts.kind <= KIT_FP_QUIET_NAN) {
+        product = &aParts;
+    } else if (bParts.kind <= KIT_FP_QUIET_NAN) {
+        product = &bParts;
+    } else if (aParts.kind == KIT_FP_INFINITY) {
+        product = bParts.kind == KIT_FP_ZERO ? &__thenan_df : &aParts;
+    } else if (bParts.kind == KIT_FP_INFINITY) {
+        product = aParts.kind == KIT_FP_ZERO ? &__thenan_df : &bParts;
+    } else if (aParts.kind == KIT_FP_ZERO) {
+        product = &aParts;
+    } else if (bParts.kind == KIT_FP_ZERO) {
+        product = &bParts;
+    } else {
+        // the digits' whole product, 128 bits in two halves, from the four products of their words
+        digits = 1;
+        least = __muldi3(bParts.fraction[0], 0, aParts.fraction[0], 0);
+        outer = __muldi3(bParts.fraction[1], 0, aParts.fraction[0], 0);
+        inner = __muldi3(bParts.fraction[0], 0, aParts.fraction[1], 0);
+        most = __muldi3(bParts.fraction[1], 0, aParts.fraction[1], 0);
+        middle = outer + inner;
+        high = middle < outer ? 1ull << 32 : 0;
+        low = least + (middle << 32);
+        if (low < least) {
+            high++;
+        }
+        high += (middle >> 32) + most;
+
+        aParts.exp += bParts.exp + 4;
+        while ((unsigned int)(high >> 32) > 0x1FFFFFFF) {
+            aParts.exp++;
+            if (high & 1) {
+                low = low >> 1 | 1ull << 63;
+            }
+            high >>= 1;
+        }
+        while ((unsigned int)(high >> 32) <= 0x0FFFFFFF) {
+            aParts.exp--;
+            high <<= 1;
+            if (low & 1ull << 63) {
+                high |= 1;
+            }
+            low <<= 1;
+        }
+        // halfway between two, with an odd last digit or anything left under it, goes up
+        if ((high & 0xFF) == 0x80 && ((high & 0x100) || low != 0)) {
+            high += 0x80;
+        }
+        aParts.fraction[0] = (unsigned int)high;
+        aParts.fraction[1] = (unsigned int)(high >> 32);
+        aParts.kind = KIT_FP_NUMBER;
+        product = &aParts;
+    }
+    return __pack_d(product);
 #endif
 }
 
@@ -1383,6 +1834,99 @@ unsigned long long __floatsidf(int value)
         parts.fraction[1] = (unsigned int)(fraction >> 32);
     }
     return __pack_d(&parts);
+#endif
+}
+
+/** __fixdfsi: a double, given in two words, as a whole number, its digits after the point dropped: 0 for a
+ *  number that isn't one, and the largest or the lowest whole number for one too large either way. */
+int __fixdfsi(unsigned int high, unsigned int low)
+{
+#ifdef MATCHING
+    asm(
+        "push {lr}\n\t"
+        "sub sp, #28\n\t"
+        "str r0, [sp, #20]\n\t"
+        "str r1, [sp, #24]\n\t"
+        "add r0, sp, #20\n\t"
+        "mov r1, sp\n\t"
+        "bl __unpack_d\n\t"
+        "mov r1, #0\n\t"
+        "ldr r0, [sp, #0]\n\t"
+        "cmp r0, #2\n\t"
+        "bne .Lfixdfsi_1a\n\t"
+        "mov r1, #1\n\t"
+        ".Lfixdfsi_1a:\n\t"
+        "cmp r1, #0\n\t"
+        "bne .Lfixdfsi_4e\n\t"
+        "mov r1, #0\n\t"
+        "cmp r0, #1\n\t"
+        "bhi .Lfixdfsi_26\n\t"
+        "mov r1, #1\n\t"
+        ".Lfixdfsi_26:\n\t"
+        "cmp r1, #0\n\t"
+        "bne .Lfixdfsi_4e\n\t"
+        "mov r1, #0\n\t"
+        "cmp r0, #4\n\t"
+        "bne .Lfixdfsi_32\n\t"
+        "mov r1, #1\n\t"
+        ".Lfixdfsi_32:\n\t"
+        "cmp r1, #0\n\t"
+        "beq .Lfixdfsi_48\n\t"
+        ".Lfixdfsi_36:\n\t"
+        "ldr r0, [sp, #4]\n\t"
+        "ldr r1, .Lfixdfsi_44\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lfixdfsi_6c\n\t"
+        "add r1, #1\n\t"
+        "b .Lfixdfsi_6c\n\t"
+        ".hword 0x0000\n\t"
+        ".Lfixdfsi_44:\n\t"
+        ".word 0x7FFFFFFF\n\t"
+        ".Lfixdfsi_48:\n\t"
+        "ldr r0, [sp, #8]\n\t"
+        "cmp r0, #0\n\t"
+        "bge .Lfixdfsi_52\n\t"
+        ".Lfixdfsi_4e:\n\t"
+        "mov r0, #0\n\t"
+        "b .Lfixdfsi_6e\n\t"
+        ".Lfixdfsi_52:\n\t"
+        "cmp r0, #30\n\t"
+        "bgt .Lfixdfsi_36\n\t"
+        "mov r2, #60\n\t"
+        "sub r2, r2, r0\n\t"
+        "ldr r0, [sp, #12]\n\t"
+        "ldr r1, [sp, #16]\n\t"
+        "bl __lshrdi3\n\t"
+        "mov r1, r0\n\t"
+        "ldr r0, [sp, #4]\n\t"
+        "cmp r0, #0\n\t"
+        "beq .Lfixdfsi_6c\n\t"
+        "neg r1, r1\n\t"
+        ".Lfixdfsi_6c:\n\t"
+        "mov r0, r1\n\t"
+        ".Lfixdfsi_6e:\n\t"
+        "add sp, #28\n\t"
+        "pop {pc}");
+#else
+    unsigned int words[2];
+    struct kit_double_parts parts;
+
+    words[0] = high;
+    words[1] = low;
+    __unpack_d(words, &parts);
+    if (parts.kind == KIT_FP_ZERO || parts.kind <= KIT_FP_QUIET_NAN) {
+        return 0;
+    }
+    if (parts.kind != KIT_FP_INFINITY) {
+        if (parts.exp < 0) {
+            return 0;
+        }
+        if (parts.exp <= 30) {
+            unsigned int whole = (unsigned int)__lshrdi3(parts.fraction[0], parts.fraction[1], 60 - parts.exp);
+            return parts.sign ? -(int)whole : (int)whole;
+        }
+    }
+    return parts.sign ? (int)0x80000000 : 0x7FFFFFFF;
 #endif
 }
 
@@ -2177,5 +2721,132 @@ int __fixsfsi(unsigned int value)
         }
     }
     return parts.sign ? (int)0x80000000 : 0x7FFFFFFF;
+#endif
+}
+
+/** __lshrdi3: a number of 64 bits, given in two words, the low one first, moved `shift` bits down, with zeros coming in at the top. */
+unsigned long long __lshrdi3(unsigned int low, unsigned int high, int shift)
+{
+#ifdef MATCHING
+    asm(
+        "push {r4-r6, lr}\n\t"
+        "mov r6, r1\n\t"
+        "mov r5, r0\n\t"
+        "cmp r2, #0\n\t"
+        "beq .Llshrdi3_30\n\t"
+        "mov r0, #32\n\t"
+        "sub r0, r0, r2\n\t"
+        "cmp r0, #0\n\t"
+        "bgt .Llshrdi3_1c\n\t"
+        "mov r4, #0\n\t"
+        "neg r0, r0\n\t"
+        "mov r3, r6\n\t"
+        "lsr r3, r0\n\t"
+        "b .Llshrdi3_2c\n\t"
+        ".Llshrdi3_1c:\n\t"
+        "mov r1, r6\n\t"
+        "lsl r1, r0\n\t"
+        "mov r4, r6\n\t"
+        "lsr r4, r2\n\t"
+        "mov r0, r5\n\t"
+        "lsr r0, r2\n\t"
+        "mov r3, r0\n\t"
+        "orr r3, r1\n\t"
+        ".Llshrdi3_2c:\n\t"
+        "mov r1, r4\n\t"
+        "mov r0, r3\n\t"
+        ".Llshrdi3_30:\n\t"
+        "pop {r4-r6, pc}");
+#else
+    int left = (int)(32u - (unsigned int)shift);
+    // the console's processor takes a shift from its lowest 8 bits, and one past 31 leaves nothing
+    unsigned int down = (unsigned int)shift & 0xFF, up = (unsigned int)left & 0xFF, past = (0u - (unsigned int)left) & 0xFF;
+
+    if (shift == 0) {
+        return (unsigned long long)high << 32 | low;
+    }
+    if (left <= 0) {
+        return past > 31 ? 0 : high >> past;
+    }
+    return (unsigned long long)(down > 31 ? 0 : high >> down) << 32 |
+           ((down > 31 ? 0 : low >> down) | (up > 31 ? 0 : high << up));
+#endif
+}
+
+/** __muldi3: the lowest 64 bits of the product of two numbers of 64, each given in two words, the low one
+ *  first, from the products of their halves. */
+unsigned long long __muldi3(unsigned int aLow, unsigned int aHigh, unsigned int bLow, unsigned int bHigh)
+{
+#ifdef MATCHING
+    asm(
+        "push {r4-r7, lr}\n\t"
+        "sub sp, #16\n\t"
+        "str r0, [sp, #0]\n\t"
+        "str r1, [sp, #4]\n\t"
+        "str r2, [sp, #8]\n\t"
+        "str r3, [sp, #12]\n\t"
+        "ldr r3, [sp, #0]\n\t"
+        "ldr r0, .Lmuldi3_6c\n\t"
+        "mov r12, r0\n\t"
+        "mov r2, r3\n\t"
+        "and r2, r0\n\t"
+        "lsr r3, r3, #16\n\t"
+        "ldr r1, [sp, #8]\n\t"
+        "mov r0, r1\n\t"
+        "mov r4, r12\n\t"
+        "and r0, r4\n\t"
+        "lsr r1, r1, #16\n\t"
+        "mov r5, r2\n\t"
+        "mul r5, r0\n\t"
+        "mov r4, r2\n\t"
+        "mul r4, r1\n\t"
+        "mov r2, r3\n\t"
+        "mul r2, r0\n\t"
+        "mul r3, r1\n\t"
+        "lsr r0, r5, #16\n\t"
+        "add r4, r4, r0\n\t"
+        "add r4, r4, r2\n\t"
+        "cmp r4, r2\n\t"
+        "bcs .Lmuldi3_40\n\t"
+        "mov r0, #128\n\t"
+        "lsl r0, r0, #9\n\t"
+        "add r3, r3, r0\n\t"
+        ".Lmuldi3_40:\n\t"
+        "lsr r0, r4, #16\n\t"
+        "add r7, r3, r0\n\t"
+        "mov r1, r12\n\t"
+        "and r4, r1\n\t"
+        "lsl r0, r4, #16\n\t"
+        "and r5, r1\n\t"
+        "mov r6, r0\n\t"
+        "orr r6, r5\n\t"
+        "mov r1, r7\n\t"
+        "mov r0, r6\n\t"
+        "ldr r3, [sp, #0]\n\t"
+        "ldr r4, [sp, #12]\n\t"
+        "mov r2, r3\n\t"
+        "mul r2, r4\n\t"
+        "ldr r5, [sp, #4]\n\t"
+        "ldr r4, [sp, #8]\n\t"
+        "mov r3, r5\n\t"
+        "mul r3, r4\n\t"
+        "add r2, r2, r3\n\t"
+        "add r1, r7, r2\n\t"
+        "add sp, #16\n\t"
+        "pop {r4-r7, pc}\n\t"
+        ".Lmuldi3_6c:\n\t"
+        ".word 0x0000FFFF");
+#else
+    unsigned int least = (aLow & 0xFFFF) * (bLow & 0xFFFF);
+    unsigned int middle = (aLow & 0xFFFF) * (bLow >> 16) + (least >> 16);
+    unsigned int other = (aLow >> 16) * (bLow & 0xFFFF);
+    unsigned int high = (aLow >> 16) * (bLow >> 16);
+
+    middle += other;
+    if (middle < other) {
+        high += 0x10000;
+    }
+    high += (middle >> 16) + aLow * bHigh + aHigh * bLow;
+    return (unsigned long long)high << 32 | (middle << 16 | (least & 0xFFFF));
 #endif
 }

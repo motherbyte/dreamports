@@ -200,6 +200,8 @@ void SpStagePlayerAnimate(struct SpStagePlayer *p);
 void SpStagePlayerMove(struct SpStagePlayer *p);
 void SpStagePlayerPlace(struct SpStagePlayer *p);
 void Task_SpStagePlayerFly(void);
+void SpStagePlayerDash(void);
+void Task_SpStagePlayerDash(void);
 void SpStagePlayerHit(void);
 void Task_SpStagePlayerHurt(void);
 void SpStageScatterRings(void);
