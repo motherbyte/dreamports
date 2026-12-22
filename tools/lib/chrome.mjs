@@ -31,7 +31,7 @@ const stopUnseenBrowserOf = profile => {
 
 // a browser that has just quit can hold files in its profile for a moment, which Windows won't delete, and one left
 // behind by a run that was stopped partway holds them until it's stopped
-async function emptied(profile) {
+export async function emptied(profile) {
   for (let tries = 100; ; tries--) {
     try {
       return rmSync(profile, { recursive: true, force: true });
