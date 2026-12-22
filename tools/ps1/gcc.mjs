@@ -168,7 +168,11 @@ async function runWasi(module, args, { name = 'gcc', folders, stdin = null, stdo
   const outFd = stdout ? openSync(stdout, 'w') : 1, inFd = stdin ? openSync(stdin, 'r') : 0, errFd = stderr ? openSync(stderr, 'w') : 2;
   try {
     const wasi = new WASI({ version: 'preview1', args: [name, ...args], preopens: folders, stdin: inFd, stdout: outFd, stderr: errFd, returnOnExit: true });
-    const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi.wasiImport });
+    // each of WASI's calls goes through a function here, and not straight to Node.js's own, which V8 calls a faster way:
+    // its garbage collector can run in the middle of a write made that way and crash the whole program, as it did with
+    // wasm2c (#2235), and in three runs of four of this file's test once clang took less time (#2666)
+    const calls = Object.fromEntries(Object.entries(wasi.wasiImport).map(([each, call]) => [each, (...given) => call(...given)]));
+    const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: calls });
     return wasi.start(instance);
   } finally {
     process.emitWarning = emit;
