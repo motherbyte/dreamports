@@ -316,6 +316,14 @@ void dp_host_set_touch_opacity(dp_host *host, int opacity_pct);
 /** Copies the current computed touch overlay layout into `out`, for the window's own pixels. Returns 1 when valid. */
 int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out);
 
+/**
+ * Where a game played in `mode` stands in the window as it is now, in the window's own pixels, for a menu that shows it
+ * behind itself: a game of `game_w` by `game_h`, whose picture is a view of `view_w` by `view_h` when it's asked how much
+ * to show (`dp_host_fit_view`), and 0 by 0 when it isn't. Returns 0 where the touch buttons don't say, and the game's
+ * picked size does.
+ */
+int dp_host_game_behind(dp_host *host, dp_touch_mode mode, int game_w, int game_h, int view_w, int view_h, dp_touch_rect *out);
+
 /** Injects a synthetic touch pointer event (`0.0f..1.0f` window coordinates) for `--headless` testing. */
 void dp_host_inject_touch(
   dp_host *host,

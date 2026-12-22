@@ -549,9 +549,12 @@ static void paint_game_scaled(uint32_t *dst, int w, int h, const dp_pause_ui *ui
   if (!game_px || gw <= 0 || gh <= 0) return;
 
   const float k = ui->win.menu_scale > 1.0f ? ui->win.menu_scale : 1.0f;
-  float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
-  dp_display_scale_rect(ui->win.w > 0 ? ui->win.w : w, ui->win.h > 0 ? ui->win.h : h, gw, gh,
-                        ui->display_scale, ui->integer_scale, ui->win.screen_step, &rx, &ry, &rw, &rh);
+  const dp_touch_rect *at = &ui->game_place;
+  float rx = (float)at->x, ry = (float)at->y, rw = (float)at->w, rh = (float)at->h;
+  if (at->w <= 0) {
+    dp_display_scale_rect(ui->win.w > 0 ? ui->win.w : w, ui->win.h > 0 ? ui->win.h : h, gw, gh,
+                          ui->display_scale, ui->integer_scale, ui->win.screen_step, &rx, &ry, &rw, &rh);
+  }
   if (rw <= 0.0f || rh <= 0.0f) return;
   rx /= k;
   ry /= k;
@@ -748,6 +751,15 @@ void dp_pause_ui_set_window(dp_pause_ui *ui, int w, int h, float menu_scale, flo
   ui->win.h = h;
   ui->win.menu_scale = menu_scale;
   ui->win.screen_step = screen_step;
+  ui->bg_valid = 0;
+}
+
+void dp_pause_ui_set_game_place(dp_pause_ui *ui, const dp_touch_rect *place) {
+  if (!ui) return;
+  const dp_touch_rect next = place && place->w > 0 && place->h > 0 ? *place : (dp_touch_rect){ 0, 0, 0, 0 };
+  const dp_touch_rect *was = &ui->game_place;
+  if (was->x == next.x && was->y == next.y && was->w == next.w && was->h == next.h) return;
+  ui->game_place = next;
   ui->bg_valid = 0;
 }
 

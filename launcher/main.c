@@ -3125,6 +3125,12 @@ static int run_pause_sheet(
       dp_pause_ui_set_viewport(ui, ww, wh);
       dp_host_window_size(host, &ww, &wh);
       dp_pause_ui_set_window(ui, ww, wh, dp_host_menu_scale(host), dp_host_screen_step(host));
+      /* where the game goes on in the window as it is now, turned or not since the sheet opened */
+      const int asked = mod->set_view_fn != NULL;
+      dp_touch_rect place;
+      const int told = dp_host_game_behind(host, opts->touch_mode, ui->base_game_w, ui->base_game_h,
+                                           asked ? ui->game_w : 0, asked ? ui->game_h : 0, &place);
+      dp_pause_ui_set_game_place(ui, told ? &place : NULL);
     }
     dp_pause_ui_set_input_mode(ui, dp_host_input_mode(host), dp_host_gamepad_connected(host));
     dp_pause_ui_set_mouse(ui, ev.mouse_x, ev.mouse_y, ev.mouse_down);

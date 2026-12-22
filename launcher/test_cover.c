@@ -320,6 +320,87 @@ static void check_wide_view(float scale, const int on[2][5]) {
   dp_host_close(host);
 }
 
+/* What a menu over a game is told of where the game is: the very place the window showed it in, and in a window turned
+   while the menu is open, the one it goes on in. `on` is as in check_wide_view. */
+static void check_game_behind(float scale, const int on[2][5]) {
+  enum { SW = 240, SH = 160, MOST_W = 480, MOST_H = 320 };
+  const uint32_t GREEN = pack(0x20, 0xC0, 0x40), INK = pack(0x05, 0x0A, 0x24);
+  static uint32_t game[MOST_W * MOST_H], page[1440 * 1440];
+  for (int i = 0; i < MOST_W * MOST_H; i++) game[i] = GREEN | 0xFF000000u;
+  for (int i = 0; i < 1440 * 1440; i++) page[i] = INK | 0xFF000000u;
+  dp_host_config play, menu;
+  memset(&play, 0, sizeof play);
+  play.title = "behind";
+  play.screen_width = SW;
+  play.screen_height = SH;
+  play.sound_rate = 48000.0;
+  play.headless = 1;
+  play.headless_win_w = on[0][0];
+  play.headless_win_h = on[0][1];
+  play.ui_scale = scale;
+  play.touch_opacity = 100;
+  play.touch_controls_active = 1;
+  menu = play;
+  menu.screen_width = 640;
+  menu.screen_height = 400;
+  menu.native_ui = 1;
+  menu.touch_controls_active = 0;
+  char err[256];
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&play, err, sizeof err);
+  CHECK(host != NULL, "a host for a menu over a game");
+  if (!host) return;
+  dp_host_events ev;
+  dp_touch_rect told;
+  CHECK(!dp_host_game_behind(host, DP_TOUCH_MODE_AUTO, SW, SH, 0, 0, &told), "with no finger seen the picked size says where a game is");
+  dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, 0.5f, 0.5f);
+  dp_host_inject_touch(host, 7, DP_TOUCH_UP, 0.5f, 0.5f);
+  dp_host_poll(host, &ev);
+  CHECK(!dp_host_game_behind(host, DP_TOUCH_MODE_OFF, SW, SH, 0, 0, &told), "and always when the touch buttons are off");
+
+  /* a game that isn't asked how much to show, with a picture twice as fine as its screen, and one that is */
+  for (int asked = 0; asked < 2; asked++) {
+    SDL_Rect goes_on = { 0, 0, 0, 0 };
+    for (int way = 0; way < 2; way++) {
+      play.headless_win_w = menu.headless_win_w = on[way][0];
+      play.headless_win_h = menu.headless_win_h = on[way][1];
+      CHECK(dp_host_reconfigure(host, &play, err, sizeof err), "the game has the window");
+      int w = MOST_W, h = MOST_H;
+      if (asked) CHECK(dp_host_fit_view(host, 480, 270, &w, &h) && w == on[way][3] && h == on[way][4], "and shows as much as there's room for");
+      dp_frame frame = { game, w, h, w };
+      free(shot);
+      shot = NULL;
+      CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h), "in a place of its own");
+      SDL_Rect shown;
+      CHECK(find(GREEN, &shown) > 0, "that can be seen");
+      const SDL_Point middle = { shown.x + shown.w / 2, shown.y + shown.h / 2 };
+      if (way == 1 && asked) CHECK(middle.x == goes_on.x + goes_on.w / 2 && middle.y == goes_on.y + goes_on.h / 2, "around the middle the menu was told");
+      if (way == 1 && !asked) CHECK(SDL_RectsEqual(&shown, &goes_on), "which is where the menu was told");
+
+      CHECK(dp_host_reconfigure(host, &menu, err, sizeof err), "a menu has the window");
+      int menu_w = 0, menu_h = 0;
+      dp_host_menu_size(host, &menu_w, &menu_h);
+      CHECK(menu_w * menu_h <= 1440 * 1440, "of fewer pixels");
+      frame = (dp_frame){ page, menu_w, menu_h, menu_w };
+      free(shot);
+      shot = NULL;
+      CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h), "with a page of its own");
+      SDL_Rect whole;
+      CHECK(find(INK, &whole) == on[way][0] * on[way][1], "all over it, though a finger was seen");
+      const int view_w = asked ? w : 0, view_h = asked ? h : 0;
+      CHECK(dp_host_game_behind(host, DP_TOUCH_MODE_AUTO, SW, SH, view_w, view_h, &told), "and is told where the game is");
+      CHECK(told.x == shown.x && told.y == shown.y && told.w == shown.w && told.h == shown.h, "to the pixel");
+      if (way == 1) break;
+      turn_window(on[1][0], on[1][1]);
+      CHECK(dp_host_game_behind(host, DP_TOUCH_MODE_AUTO, SW, SH, view_w, view_h, &told), "and again as the window is turned");
+      const int px = on[1][2];
+      CHECK(told.w == (asked ? w : SW) * px && told.h == (asked ? h : SH) * px, "with the game as large as it is that way");
+      goes_on = (SDL_Rect){ told.x, told.y, told.w, told.h };
+    }
+  }
+  dp_host_close(host);
+}
+
 /* A notice in the corner of a wider view, where Start is on a phone on its side: it can be read, over the button. */
 static void check_wide_notice(void) {
   enum { VIEW_W = 400, VIEW_H = 180, NW = 260, NH = 44 };
@@ -467,6 +548,8 @@ int main(void) {
   static const int PLAIN[2][5] = { { 1440, 720, 4, 360, 180 }, { 720, 1440, 3, 240, 270 } };
   check_wide_view(2.625f, PHONE);
   check_wide_view(1.0f, PLAIN);
+  check_game_behind(2.625f, PHONE);
+  check_game_behind(1.0f, PLAIN);
   check_wide_notice();
   const uint32_t GREEN = pack(0x20, 0xC0, 0x40), CLEAR = pack(0x10, 0x20, 0x30);
   const uint32_t NIGHT = pack(0x05, 0x0A, 0x24), SKY = pack(0x8F, 0xD1, 0xFF), BLUE = pack(0x1F, 0x5F, 0xD0);
