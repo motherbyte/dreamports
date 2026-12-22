@@ -1,11 +1,10 @@
 // Tests of how the tools open a page in the browser and wait for it (tools/lib/chrome.mjs), in a real one nobody sees.
 // npm run check runs them.
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { findChrome, go, openChrome } from '../lib/chrome.mjs';
+import { emptied, findChrome, go, openChrome } from '../lib/chrome.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 
 const hasChrome = () => {
@@ -46,7 +45,7 @@ describe('a page the tools open', { skip: !process.env.CI && !hasChrome() && 'no
     await page?.close();
     server.closeAllConnections();
     server.close();
-    rmSync(PROFILE, { recursive: true, force: true });
+    await emptied(PROFILE);
   });
 
   // a module a page needs, late enough that a tool that didn't wait for the page would be there before it
