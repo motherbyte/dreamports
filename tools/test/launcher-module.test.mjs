@@ -5619,7 +5619,8 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(wideRaw.readUInt32LE(4), 270);
 
     // (e) Under touch buttons the wider view is what they leave room for at the size the original screen has there: 16 of a phone's
-    // pixels for each of its own held upright, and 22 on its side. Turned on or off in the sheet, it's so from the next frame.
+    // pixels for each of its own held upright, and 22 on its side. Turned on or off in the sheet, it's so from the next frame. The switch
+    // is the third row from the end there, with no Resolution between Sound and Button opacity.
     for (const [size, viewW, viewH] of [['1080x2400', 66, 102], ['2400x1080', 108, 48]]) {
       for (const [atFirst, inSheet, w, h] of [[1, null, viewW, viewH], [0, 1, viewW, viewH], [1, 0, 64, 48]]) {
         const name = `${size} widescreen ${atFirst}${inSheet == null ? '' : `, then ${inSheet} in the sheet`}`;
@@ -5628,7 +5629,7 @@ void game_sound(float *left, float *right, int count) {
           modPath, copyPath,
           '--allow-unsigned', '--headless', '--profile', join(work, 'profile-touch'), '--no-remember',
           '--window-size', size, '--ui-scale', '2.625', '--touch-controls', 'on', '--extra', `widescreen=${atFirst}`,
-          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUUAB']),
+          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUAB']),
           '--dump', touchDump, '--frames', '2',
         ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
         assert.equal(touchRun.status, 0, `${name}: ${touchRun.stderr}`);
@@ -5641,7 +5642,24 @@ void game_sound(float *left, float *right, int count) {
       }
     }
 
-    // (f) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
+    // (f) The second row from the end picks the game's size. Where the touch buttons say how large it is, there's no such row and it's
+    // Sound, and the size picked before is kept for a game played without them.
+    for (const [touch, scale, muted] of [['off', '3x', 0], ['auto', '3x', 0], ['on', '2x', 1]]) {
+      const rowsProf = join(work, `profile-rows-${touch}`);
+      mkdirSync(rowsProf);
+      writeFileSync(join(rowsProf, 'settings.tsv'), 'dp-settings-v1\ndisplay_scale\t2x\n');
+      const rowsRun = spawnSync(launcher, [
+        modPath, copyPath,
+        '--allow-unsigned', '--headless', '--profile', rowsProf, '--no-remember',
+        '--touch-controls', touch, '--hold-key', 'H', '--ui-keys', 'UUAB', '--frames', '1',
+      ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+      assert.equal(rowsRun.status, 0, rowsRun.stderr);
+      const kept = readFileSync(join(rowsProf, 'settings.tsv'), 'utf8');
+      assert.match(kept, new RegExp(`^display_scale\\t${scale}$`, 'm'), `touch buttons ${touch}: the size picked`);
+      assert.match(kept, new RegExp(`^muted\\t${muted}$`, 'm'), `touch buttons ${touch}: sound`);
+    }
+
+    // (g) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
     if (process.platform !== 'win32') {
       const noExtSrc = join(work, 'noext_game.c');
       writeFileSync(noExtSrc, `
