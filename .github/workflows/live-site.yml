@@ -1,12 +1,12 @@
 name: Live site
 
-# Cloudflare builds dreamports.net on every push to main, but a build can fail before it starts, and the site then stays
-# behind with nothing to say so. After every push, and every half hour in case that run is lost, this reads the live
-# site and checks that it was built from main's latest commit and that every Dreamport's cards show the numbers its
-# proof/ folder makes. While it's behind, this asks Cloudflare for another build. If that doesn't bring it up to date, as
-# when Cloudflare's builds are down, this builds main itself and puts it live, once it has a CLOUDFLARE_API_TOKEN secret,
-# and if the site is still behind, it opens an issue, which it closes once the site has caught up (docs/LIVE-SITE.md).
-# It runs only code from main, and each secret is only in the step that needs it.
+# Puts main on dreamports.net (docs/LIVE-SITE.md). After every push, and every half hour in case that run is lost, this
+# reads the live site and checks that it was built from main's latest commit, that every Dreamport's cards show the
+# numbers its proof/ folder makes, and that no game's tasks changed since it read them, for which the Make pages workflow
+# starts this (docs/MAKE.md). When it's behind, as it is after a push, this builds main, puts it live and looks again. If
+# the site is still behind, it opens an issue, which it closes once the site has caught up. Cloudflare only serves the
+# site: its own builds are off, as they'd put it live a second time (#2693). It runs only code from main, and the token
+# that can change the site is only in the step that needs it.
 on:
   push:
     branches: [main]
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy:
-        description: Build main here and put it live now, without waiting for Cloudflare's builds
+        description: Build main and put it live even if the site is up to date
         type: boolean
         default: false
 
@@ -25,25 +25,30 @@ permissions:
   # for the site's credits and steps, from the pull requests that merged: without it GitHub leaves them out of its answers
   # and says nothing (#2689)
   pull-requests: read
+  # to see when a game's tasks last changed, from the Make pages workflow's runs
+  actions: read
 
-# a push takes over from whatever is looking at the commit before it; the half-hourly run waits its turn
+# one at a time, and only the newest waits: a push that stopped the update before it could keep the site behind for as
+# long as changes keep merging
 concurrency:
   group: live-site
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: false
 
 jobs:
   watch:
-    name: Check dreamports.net against main
+    name: Keep dreamports.net at main
     # not in a contributor's fork, which has no site of its own to look after
     if: github.repository == 'motherbyte/dreamports'
     runs-on: ubuntu-24.04
-    # 20 for Cloudflare's builds, about 30 for the longest build seen here, and 3 for the last look, with room to spare
-    timeout-minutes: 75
+    # about 30 for the longest build seen here, and 3 for the last look, with room to spare
+    timeout-minutes: 45
     env:
       CAN_DEPLOY: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # main as it is when this run's turn comes, which can be later than what started it
+          ref: main
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -51,13 +56,11 @@ jobs:
           check-latest: true
           cache: npm
       - run: npm ci
-      - name: Compare the site with main, and ask for a build while it's behind
+      - name: Compare the site with main
         id: watch
         if: ${{ !inputs.deploy }}
         env:
           GH_TOKEN: ${{ github.token }}
-          # the Deploy Hook that builds dreamports.net, kept in the repository's secrets
-          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
         run: node .github/live-site/watch.mjs
       # what Warm CI caches keeps of the games' builds after each merge (cache.yml), by the names Check takes it by. With it
       # the build takes a few minutes, and from nothing up to half an hour, most of it the console's stack (#2507)
@@ -79,18 +82,23 @@ jobs:
           path: .dreamports/c/objects/
           key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
           restore-keys: c-objects-
-      - name: Build main here, as Cloudflare's builds haven't brought the site up to date
+      - name: Build main
+        id: build
         if: ${{ env.CAN_DEPLOY == 'true' && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
+        # the last look says so when the site is left behind, in one issue and one failed run for as long as that lasts. A
+        # run that was asked for has only itself to say so
+        continue-on-error: ${{ !inputs.deploy }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          # stops like a build on Cloudflare if the Make pages have nothing to show from GitHub (docs/MAKE.md)
+          # the build that goes live, which stops if the Make pages have nothing to show from GitHub (docs/MAKE.md)
           WORKERS_CI: '1'
         run: npm run build
       - name: Put it live
-        if: ${{ env.CAN_DEPLOY == 'true' && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
+        if: ${{ steps.build.outcome == 'success' }}
+        continue-on-error: ${{ !inputs.deploy }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler deploy --message "main at ${GITHUB_SHA::7}, from the Live site workflow"
+        run: npx wrangler deploy --message "main at $(git rev-parse --short=7 HEAD), from the Live site workflow"
       - name: Look once more, and open an issue if it's still behind
         if: ${{ !cancelled() && (inputs.deploy || steps.watch.outputs.behind == 'true') }}
         env:

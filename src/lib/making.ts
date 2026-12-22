@@ -3,11 +3,10 @@
 // of its pieces are free to take, discovered portably by game label + "### Game folder" with deterministic /claim
 // comment resolution (src/lib/pieces.mjs, src/lib/claims-state.mjs) — no GitHub Sub-issues or bot required.
 // A game's page reads its contributors from the same answers, for its credits (#2157): the accounts whose pull
-// requests merged into it, whoever merged the most first. GitHub answers anyone 60 times an hour, and 5,000 with a
-// read-only token in GITHUB_TOKEN, which Cloudflare can keep for the site's builds. When GitHub doesn't answer, or
-// leaves out every merged pull request, the build takes what dreamports.net last read, from /make/github.json. With
-// neither, a build on Cloudflare stops, so dreamports.net keeps the pages it has, and a build on a contributor's
-// computer goes on without steps or pieces.
+// requests merged into it, whoever merged the most first. GitHub answers anyone 60 times an hour, and more with a token
+// in GITHUB_TOKEN, as the Live site workflow has. When GitHub doesn't answer, or leaves out every merged pull request,
+// the build takes what dreamports.net last read, from /make/github.json. With neither, the build that goes live stops, so
+// dreamports.net keeps the pages it has, and a build on a contributor's computer goes on without steps or pieces.
 import { SOURCE_URL, getGames } from './site';
 import { mainLanguageOf, partsFile } from './dreamports';
 import { effectiveAssignees } from './claims-state.mjs';
@@ -22,6 +21,8 @@ export interface Step {
 }
 
 export interface Making {
+  // when GitHub was asked, by which the Live site workflow finds tasks that changed later (docs/LIVE-SITE.md)
+  read?: string;
   steps: Step[];
   free: number;
   // the GitHub accounts whose pull requests merged into it, whoever merged the most first; what dreamports.net read
@@ -38,6 +39,9 @@ const ENV = (globalThis as { process?: { env: Record<string, string | undefined>
 const REPOSITORY = ENV.DREAMPORTS_REPOSITORY || new URL(SOURCE_URL).pathname.slice(1);
 const API = `https://api.github.com/repos/${REPOSITORY}`;
 export const LIVE_DATA = 'https://dreamports.net/make/github.json';
+// A job on GitHub shares a thousand answers an hour with the repository's other jobs, the checks of its pull requests
+// among them, and a build takes about 60. With fewer than this left, a build leaves them to the others (#2693).
+const FOR_OTHERS = 250;
 
 interface CommentItem {
   body?: string | null;
@@ -62,14 +66,23 @@ interface Item {
 const isNewDreamportBody = (body?: string | null): boolean =>
   /^###\s*Game folder[ \t]*\r?\n/m.test(body ?? '') && /^###\s*Where it starts[ \t]*\r?\n/m.test(body ?? '');
 
+const headers: Record<string, string> = {
+  Accept: 'application/vnd.github+json',
+  'X-GitHub-Api-Version': '2022-11-28',
+  'User-Agent': 'dreamports.net',
+  ...(ENV.GITHUB_TOKEN ? { Authorization: `Bearer ${ENV.GITHUB_TOKEN}` } : {}),
+};
+
+// stops a job on GitHub that would leave the others too little; asking for this takes none of them
+async function leaveSome(): Promise<void> {
+  if (!ENV.GITHUB_ACTIONS || !ENV.GITHUB_TOKEN) return;
+  const response = await fetch('https://api.github.com/rate_limit', { headers, signal: AbortSignal.timeout(20000) });
+  if (!response.ok) throw new Error(`GitHub answered ${response.status} to /rate_limit`);
+  const left = ((await response.json()) as { resources: { core: { remaining: number } } }).resources.core.remaining;
+  if (left < FOR_OTHERS) throw new Error(`it has ${left} answers left this hour, for the repository's other jobs`);
+}
+
 async function list<T>(path: string): Promise<T[]> {
-  const token = ENV.GITHUB_TOKEN;
-  const headers: Record<string, string> = {
-    Accept: 'application/vnd.github+json',
-    'X-GitHub-Api-Version': '2022-11-28',
-    'User-Agent': 'dreamports.net',
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
   const all: T[] = [];
   let url: string | undefined = `${API}${path}${path.includes('?') ? '&' : '?'}per_page=100`;
   while (url) {
@@ -91,6 +104,8 @@ function stepTitle(title: string): string {
 }
 
 async function fromGitHub(games: { game: string; title: string; issue: number | string }[]): Promise<MakingData> {
+  await leaveSome();
+  const read = new Date().toISOString();
   // Milestones are optional (retained only so historical merged PRs without game labels keep their contributor credits)
   const milestones = await list<{ number: number; title: string }>('/milestones?state=all').catch(() => []);
   // the tasks open pull requests have in review, which a piece can start on top of
@@ -125,6 +140,7 @@ async function fromGitHub(games: { game: string; title: string; issue: number | 
       }
     }
     data[game] = {
+      read,
       steps: [...steps.values()].sort((a, b) => b.merged.localeCompare(a.merged)),
       free: whatCanStart(pieces, partsFile(game), new Set(), { main: mainLanguageOf(game), reviewing }).free.length,
       contributors: [...merges].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([login]) => login),

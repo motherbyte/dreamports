@@ -1,9 +1,10 @@
 name: Make pages
 
 # Each Dreamport's page in the Make row on dreamports.net shows how many of its pieces are free to take, which the
-# site reads from GitHub as it's built (docs/MAKE.md). A merged pull request builds the site anyway. This builds it
-# again whenever a piece is opened, claimed/released by comment, assigned/unassigned, closed, reopened, deleted, or
-# moved. It reads only the issue's labels and comment prefix, and runs nothing from them.
+# site reads from GitHub as it's built (docs/MAKE.md). A merged pull request builds the site anyway. This has the Live
+# site workflow build it and put it live again whenever a piece is opened, claimed/released by comment,
+# assigned/unassigned, closed, reopened, deleted, or moved. It reads only the issue's labels and comment prefix, and runs
+# nothing from them.
 on:
   issues:
     types: [opened, assigned, unassigned, closed, reopened, deleted, transferred]
@@ -21,29 +22,25 @@ concurrency:
 jobs:
   build:
     name: Build dreamports.net again
-    # a piece of a game: a task, a game's issue, a /claim or /release comment, or an issue with a game's label; or anything by hand
+    # a piece of a game: a task, a game's issue, a /claim or /release comment, or an issue with a game's label; or anything by hand.
+    # Not in a contributor's fork, which has no site of its own
     if: >-
-      github.event_name == 'workflow_dispatch'
+      github.repository == 'motherbyte/dreamports' && (github.event_name == 'workflow_dispatch'
       || (github.event_name == 'issue_comment' && !github.event.issue.pull_request
         && (startsWith(github.event.comment.body, '/claim') || startsWith(github.event.comment.body, '/release') || startsWith(github.event.comment.body, '/unclaim')))
       || (github.event_name == 'issues' && (
         contains(github.event.issue.labels.*.name, 'task')
         || contains(github.event.issue.labels.*.name, 'new-dreamport')
         || contains(github.event.issue.body, '### Game folder')
-        || contains(join(github.event.issue.labels.*.description, ' | '), ' in games/')))
+        || contains(join(github.event.issue.labels.*.description, ' | '), ' in games/'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
-    env:
-      # the Deploy Hook that builds dreamports.net, kept in the repository's secrets
-      DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
+    permissions:
+      # only to start the Live site workflow
+      actions: write
     steps:
-      - name: Ask Cloudflare for a build
-        run: |
-          if [ -z "$DEPLOY_HOOK" ]; then
-            echo "::notice::This repository has no CLOUDFLARE_DEPLOY_HOOK secret, so nothing is built."
-          elif curl --fail --silent --show-error --max-time 30 --output /dev/null --request POST "$DEPLOY_HOOK"; then
-            echo 'Cloudflare is building dreamports.net again.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::error::Cloudflare didn't start a build, so the Make pages wait for the next one."
-            exit 1
-          fi
+      # which finds that this ran after the site last read the tasks
+      - name: Start the Live site workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run live-site.yml --repo "$GITHUB_REPOSITORY" --ref main

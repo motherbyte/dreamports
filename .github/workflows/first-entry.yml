@@ -66,6 +66,8 @@ jobs:
       contents: write
       pull-requests: write
       issues: write
+      # to start the Live site workflow after a merge
+      actions: write
     steps:
       - name: Check out the bot, never a pull request's code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -77,3 +79,10 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PLAN: ${{ needs.read.outputs.plan }}
         run: node .github/first-entry/act.mjs
+      # GitHub starts no run for a merge that a job makes, so the new game would wait for the half-hourly look at the site
+      # (docs/LIVE-SITE.md)
+      - name: Start the Live site workflow
+        if: contains(needs.read.outputs.plan, '"kind":"merge"')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run live-site.yml --repo "$GITHUB_REPOSITORY" --ref main

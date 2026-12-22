@@ -1,8 +1,7 @@
-// Keeps dreamports.net up to date with main (docs/LIVE-SITE.md). Cloudflare builds the site on every push to main, but
-// a build can fail before it starts, and then the site stays behind with nothing to say so. This reads the live site:
-// which commit it was built from and what each Dreamport's cards show. While it's behind, it asks Cloudflare for
-// another build through the Deploy Hook. When that doesn't bring it up to date, it says so to the workflow,
-// .github/workflows/live-site.yml, which puts main live itself if it can, and then runs this again with --last, which
+// Keeps dreamports.net up to date with main (docs/LIVE-SITE.md). The workflow, .github/workflows/live-site.yml, builds main
+// and puts it live after every merge. This reads the live site: which commit it was built from, what each Dreamport's
+// cards show and when it last read the games' tasks. The first look says whether the site is behind, for the workflow to
+// put main live. After that the workflow runs this again with --last, which gives what went live a few minutes to show,
 // opens an issue if the site is still behind, and closes it once the site has caught up.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -13,34 +12,35 @@ import { dreamports } from '../../tools/readme.mjs';
 export const SITE = 'https://dreamports.net';
 export const TITLE = 'fix: dreamports.net is behind main';
 const MINUTE = 60_000;
-// how long a build gets before another is asked for: one that fails to start takes about nine minutes to say so
-const BUILD = 10;
-// how long after a commit Cloudflare's builds get to bring the site up to date, how long a later run gives them, and how
-// long the last look waits for what the workflow put live to show
-const LONGEST = 20, LATER = 10, LAST = 3;
-const POLL = 0.5;
+// how long the last look waits for what the workflow put live to show, and how long between two looks
+const LAST = 3;
+const POLL = 1 / 6;
+// how long before the site read the tasks a change must have come to be sure it's in what the site read, in milliseconds:
+// GitHub's lists lag a change by several seconds
+const LAG = 15_000;
 
-/**
- * Looks at the site until it's up to date or its time is up, and gives what it last found wrong, nothing when it's up
- * to date. A run right after a push gives that push's own build time before it asks for another, a run that finds the
- * site long behind asks at once, and the last look asks for nothing.
- */
-export async function watch({ problems, ask, committed, last = false, now = Date.now, sleep, minute = MINUTE }) {
-  const end = last ? now() + LAST * minute : Math.max(now() + LATER * minute, committed + LONGEST * minute);
-  let asked = committed;
+/** Looks at the site until it's up to date or `wait` minutes have passed, and gives what it last found wrong, if anything. */
+export async function watch({ problems, wait = 0, now = Date.now, sleep, minute = MINUTE }) {
+  const end = now() + wait * minute;
   for (;;) {
     const found = await problems();
     if (!found.length || now() >= end) return found;
-    if (!last && now() - asked >= BUILD * minute) {
-      await ask(found);
-      asked = now();
-    }
     await sleep(POLL * minute);
   }
 }
 
 const short = commit => (commit ? commit.slice(0, 7) : null);
 const VALID_COMMIT = /^[A-Za-z0-9-]{1,64}$/;
+
+// what the live site has at `path`, null when it has nothing there or doesn't answer
+async function page(site, path) {
+  try {
+    const response = await fetch(new URL(path, site), { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(30_000) });
+    return response.ok ? await response.text() : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * What's wrong with the live site, from its address: nothing to say when it's up to date with `head`, or when it was
@@ -49,15 +49,7 @@ const VALID_COMMIT = /^[A-Za-z0-9-]{1,64}$/;
  * the run that looks at main next, as its cards show that later commit's numbers.
  */
 export async function liveProblems(site, head, list, newer = async () => false) {
-  const read = async (path) => {
-    try {
-      const response = await fetch(new URL(path, site), { headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(30_000) });
-      return response.ok ? await response.text() : null;
-    } catch {
-      return null;
-    }
-  };
-  const built = await read('/build.json');
+  const built = await page(site, '/build.json');
   let from = null;
   try {
     const raw = JSON.parse(built ?? '{}').commit;
@@ -67,7 +59,22 @@ export async function liveProblems(site, head, list, newer = async () => false) 
     if (from && await newer(from)) return [];
     return [`The site was built from ${short(from) ?? 'a commit it doesn\'t name'}, and main is at ${short(head)}.`];
   }
-  return problemsWith(list, read);
+  return problemsWith(list, path => page(site, path));
+}
+
+/**
+ * Whether a game's tasks changed after the site last read them, which it says in /make/github.json (src/lib/making.ts).
+ * Only one run waits at a time, so the half-hourly one can take the place of the one a claim started, and the site would
+ * then not show the claim until the next merge. `changed()` gives when they last did.
+ */
+async function tasksChanged(site, changed, log) {
+  try {
+    const [game] = Object.values(JSON.parse(await page(site, '/make/github.json')));
+    return Date.parse(await changed()) > Date.parse(game.read) - LAG;
+  } catch (error) {
+    log(`::warning::Whether a game's tasks changed since dreamports.net read them isn't known: ${error.message}.`);
+    return false;
+  }
 }
 
 // the issue that says so, in the repository the run is in, found by its title among the open bugs
@@ -94,6 +101,9 @@ function alerts({ repository = process.env.GITHUB_REPOSITORY, api = process.env.
         return false;
       }
     },
+    // when a game's tasks last changed: when the Make pages workflow last ran with something to do
+    changed: async () => (await github('/actions/workflows/make-pages.yml/runs?per_page=100')).workflow_runs
+      .find(({ conclusion }) => conclusion !== 'skipped')?.created_at,
     // whether this is what first says so
     raise: async (found) => {
       if (await open()) return false;
@@ -103,7 +113,7 @@ function alerts({ repository = process.env.GITHUB_REPOSITORY, api = process.env.
         body: [
           'Milestone: M4 — Sonic Advance Dreamport on dreamports.net',
           '',
-          'dreamports.net doesn\'t show what\'s in `main`, and asking Cloudflare for more builds hasn\'t fixed it. The Live site workflow keeps trying every half hour, and closes this issue by itself once the site is up to date.',
+          'dreamports.net doesn\'t show what\'s in `main`, and putting it live hasn\'t worked. The Live site workflow keeps trying every half hour, and closes this issue by itself once the site is up to date.',
           '',
           '## What it found',
           '',
@@ -111,7 +121,7 @@ function alerts({ repository = process.env.GITHUB_REPOSITORY, api = process.env.
           '',
           '## What to do',
           '',
-          'Look at [Cloudflare\'s status page](https://www.cloudflarestatus.com/), then at the `dreamports` Worker\'s latest builds in its dashboard. [docs/LIVE-SITE.md](../blob/main/docs/LIVE-SITE.md#when-its-issue-opens) says what to do.',
+          'Read the step that failed in the run that opened this. [docs/LIVE-SITE.md](../blob/main/docs/LIVE-SITE.md#when-its-issue-opens) says what each one means.',
           ...(run ? ['', `[The run that opened this](${run})`] : []),
         ].join('\n'),
       });
@@ -131,46 +141,38 @@ function alerts({ repository = process.env.GITHUB_REPOSITORY, api = process.env.
 
 /**
  * A whole run, with its parts given by the workflow's environment: false only when it's what first says the site is
- * behind, so that the runs after it send no more mail. Without `last`, it leaves saying so to the last look, and tells
- * the workflow, which may put main live itself first.
+ * behind, so that the runs after it send no more mail. Without `last`, it looks once and only tells the workflow, which
+ * then puts main live.
  */
 export async function run({
   last = false,
   site = SITE,
-  hook = process.env.DEPLOY_HOOK,
   head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-  committed = Number(execFileSync('git', ['log', '-1', '--format=%ct'], { encoding: 'utf8' }).trim()) * 1000,
   list = dreamports(),
   minute = MINUTE,
   github = {},
   log = console.log,
   behind = () => appendFileSync(process.env.GITHUB_OUTPUT, 'behind=true\n'),
 } = {}) {
-  const { raise, clear, newer } = alerts(github);
+  const { raise, clear, newer, changed } = alerts(github);
   const found = await watch({
     problems: () => liveProblems(site, head, list, later => newer(head, later)),
+    wait: last ? LAST : 0,
     minute,
-    committed,
-    last,
     sleep: time => new Promise(resolve => setTimeout(resolve, time)),
-    ask: async (now) => {
-      log(now.join('\n'));
-      if (!hook) return log('::warning::This repository has no CLOUDFLARE_DEPLOY_HOOK secret, so no build can be asked for.');
-      try {
-        const response = await fetch(hook, { method: 'POST', signal: AbortSignal.timeout(30_000) });
-        log(response.ok ? 'Asked Cloudflare for another build.' : `::warning::Cloudflare answered the request for a build with HTTP ${response.status}.`);
-      } catch {
-        log('::warning::Cloudflare didn\'t answer the request for a build.');
-      }
-    },
   });
+  if (!last && !found.length && await tasksChanged(site, changed, log)) {
+    log('A game\'s tasks changed after dreamports.net last read them.');
+    behind();
+    return true;
+  }
   if (!found.length) {
     if (await clear()) log('Closed the issue that said the site was behind.');
     log(`dreamports.net is up to date with ${short(head)}, and every Dreamport's cards show its proof's numbers.`);
     return true;
   }
   if (!last) {
-    log(`Cloudflare's builds haven't brought dreamports.net up to date. ${found.join(' ')}`);
+    log(`dreamports.net is behind main. ${found.join(' ')}`);
     behind();
     return true;
   }
