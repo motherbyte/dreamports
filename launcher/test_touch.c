@@ -284,6 +284,80 @@ static void test_layout_side_strips(void) {
   }
 }
 
+/* A game that shows more than its original screen, under the buttons: that screen stays where it is and as large, and the
+   rest reaches around it as far as there's room, on the screen's own pixels too. */
+static void test_layout_wide_view(void) {
+  /* the most a game shows, how much of it there's room for, how large each of its pixels is and where that lies */
+  static const struct { int w, h; float step; int top, most_w, most_h, view_w, view_h, game_px; dp_touch_rect at; } on[] = {
+    { 1080, 2400, 2.75f, 0, 480, 270, 270, 270, 4, { 0, 484, 1080, 1080 } },
+    { 1080, 2400, 2.75f, 118, 480, 270, 270, 270, 4, { 0, 524, 1080, 1080 } },
+    { 1080, 2400, 2.75f, 0, 480, 480, 270, 410, 4, { 0, 204, 1080, 1640 } },
+    { 2400, 1080, 2.75f, 0, 480, 270, 400, 180, 6, { 0, 0, 2400, 1080 } },
+    { 2400, 1080, 2.75f, 0, 368, 208, 368, 180, 6, { 96, 0, 2208, 1080 } },
+    { 3840, 2160, 1.0f, 0, 480, 270, 294, 166, 13, { 9, 1, 3822, 2158 } }
+  };
+  for (size_t i = 0u; i < sizeof on / sizeof *on; i++) {
+    dp_touch_safe_area sa = { on[i].top, 0, 0, 0 };
+    dp_touch_layout plain;
+    dp_touch_ui_compute_layout(on[i].w, on[i].h, on[i].step, &sa, 240, 160, 1, &plain);
+    assert(memcmp(&plain.game_rect, &plain.screen_rect, sizeof plain.game_rect) == 0);
+    int view_w = 0, view_h = 0;
+    dp_touch_ui_view_size(&plain, 240, 160, on[i].most_w, on[i].most_h, &view_w, &view_h);
+    assert(view_w == on[i].view_w && view_h == on[i].view_h);
+
+    dp_touch_layout lay = plain;
+    dp_touch_ui_place_view(&lay, view_w, view_h);
+    const int px = on[i].game_px;
+    const dp_touch_rect *gr = &lay.game_rect, *sr = &lay.screen_rect;
+    assert(is_rect(gr, on[i].at.x, on[i].at.y, view_w * px, view_h * px) && gr->w == on[i].at.w && gr->h == on[i].at.h);
+    assert(memcmp(sr, &plain.screen_rect, sizeof *sr) == 0 && sr->w == 240 * px && sr->h == 160 * px);
+    assert(sr->x - gr->x == (view_w - 240) / 2 * px && sr->y - gr->y == (view_h - 160) / 2 * px);
+
+    /* on its side it lies under every button, which they're drawn fainter for; upright it stays between them */
+    const int over = !lay.portrait;
+    assert(lay.dpad_covers == over && lay.face_covers == over && lay.left_shoulders_covers == over && lay.right_shoulders_covers == over);
+    assert(lay.select_covers == over && lay.start_covers == over);
+    assert(!plain.dpad_covers && !plain.face_covers && !plain.select_covers && !plain.start_covers);
+
+    /* a game with nothing more to show has its original screen, and back to that all is as it was */
+    dp_touch_ui_view_size(&plain, 240, 160, 240, 160, &view_w, &view_h);
+    assert(view_w == 240 && view_h == 160);
+    dp_touch_ui_place_view(&lay, view_w, view_h);
+    assert(memcmp(&lay, &plain, sizeof lay) == 0);
+  }
+
+  /* where not even one pixel of the screen fits for each of the game's, the wider view keeps its shape all the same */
+  dp_touch_layout lay;
+  int view_w = 0, view_h = 0;
+  dp_touch_ui_compute_layout(200, 420, 1.0f, NULL, 240, 160, 1, &lay);
+  dp_touch_ui_view_size(&lay, 240, 160, 480, 270, &view_w, &view_h);
+  dp_touch_ui_place_view(&lay, view_w, view_h);
+  assert(view_w == 240 && view_h > 160 && lay.game_rect.w == 200);
+  assert(abs(lay.game_rect.h * view_w - lay.game_rect.w * view_h) <= view_w);
+  assert(lay.game_rect.y >= lay.room.y && lay.game_rect.y + lay.game_rect.h <= lay.room.y + lay.room.h);
+
+  /* a finger on a screen of the game's own lands where it did, goes no further than its edge, and touches nothing on the
+     rest beside it */
+  dp_touch_ui ui;
+  dp_touch_ui_init(&ui, 60);
+  dp_touch_ui_set_game(&ui, 256, 384, 1, 0, 192, 256, 192);
+  dp_touch_ui_compute_layout(2400, 1080, 2.75f, NULL, 256, 384, 1, &lay);
+  dp_touch_ui_place_view(&lay, 384, 512);
+  assert(is_rect(&lay.screen_rect, 944, 156, 512, 768) && is_rect(&lay.game_rect, 816, 28, 768, 1024));
+  static const int AT[3][2] = { { 0, 0 }, { 100, 50 }, { 255, 191 } };
+  for (int i = 0; i < 3; i++) {
+    const float x = 944.0f + ((float)AT[i][0] + 0.5f) * 2.0f, y = 156.0f + (192.0f + (float)AT[i][1] + 0.5f) * 2.0f;
+    dp_touch_ui_handle_pointer(&ui, &lay, 5u, x, y, DP_TOUCH_DOWN);
+    assert(ui.screen_touch_down == 1 && ui.screen_touch_x == AT[i][0] && ui.screen_touch_y == AT[i][1]);
+    dp_touch_ui_handle_pointer(&ui, &lay, 5u, 1500.0f, y, DP_TOUCH_MOVE);
+    assert(ui.screen_touch_down == 1 && ui.screen_touch_x == 255 && ui.screen_touch_y == AT[i][1]);
+    dp_touch_ui_handle_pointer(&ui, &lay, 5u, 1500.0f, y, DP_TOUCH_UP);
+    dp_touch_ui_handle_pointer(&ui, &lay, 6u, i < 2 ? 930.0f : 1470.0f, y, DP_TOUCH_DOWN);
+    assert(ui.screen_touch_down == 0);
+    dp_touch_ui_handle_pointer(&ui, &lay, 6u, 930.0f, y, DP_TOUCH_UP);
+  }
+}
+
 static void test_dpad_angles(void) {
   float pad = 120.0f;
   uint32_t b_right = 1u << DP_PAD_DPAD_RIGHT;
@@ -582,6 +656,7 @@ int main(void) {
   test_layout_plain_screen();
   test_layout_dense_phone();
   test_layout_side_strips();
+  test_layout_wide_view();
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
   test_render_palette_alpha_and_circles();

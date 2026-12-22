@@ -5618,7 +5618,30 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(wideRaw.readUInt32LE(0), 480);
     assert.equal(wideRaw.readUInt32LE(4), 270);
 
-    // (e) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
+    // (e) Under touch buttons the wider view is what they leave room for at the size the original screen has there: 16 of a phone's
+    // pixels for each of its own held upright, and 22 on its side. Turned on or off in the sheet, it's so from the next frame.
+    for (const [size, viewW, viewH] of [['1080x2400', 66, 102], ['2400x1080', 108, 48]]) {
+      for (const [atFirst, inSheet, w, h] of [[1, null, viewW, viewH], [0, 1, viewW, viewH], [1, 0, 64, 48]]) {
+        const name = `${size} widescreen ${atFirst}${inSheet == null ? '' : `, then ${inSheet} in the sheet`}`;
+        const touchDump = join(work, 'game-touch.bin');
+        const touchRun = spawnSync(launcher, [
+          modPath, copyPath,
+          '--allow-unsigned', '--headless', '--profile', join(work, 'profile-touch'), '--no-remember',
+          '--window-size', size, '--ui-scale', '2.625', '--touch-controls', 'on', '--extra', `widescreen=${atFirst}`,
+          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUUAB']),
+          '--dump', touchDump, '--frames', '2',
+        ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
+        assert.equal(touchRun.status, 0, `${name}: ${touchRun.stderr}`);
+        const touchRaw = readFileSync(touchDump);
+        const touchFrameBytes = 8 + w * h * 4;
+        assert.equal(touchRaw.length, 2 * touchFrameBytes, name);
+        for (const at of [0, touchFrameBytes]) {
+          assert.deepEqual([touchRaw.readUInt32LE(at), touchRaw.readUInt32LE(at + 4)], [w, h], name);
+        }
+      }
+    }
+
+    // (f) Extras-support symbol accurately distinguishes modules implementing dp_extra_set from unfinished C ports.
     if (process.platform !== 'win32') {
       const noExtSrc = join(work, 'noext_game.c');
       writeFileSync(noExtSrc, `

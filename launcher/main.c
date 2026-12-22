@@ -2964,14 +2964,15 @@ static void build_module_achievement_view(
   if (out_earned) *out_earned = earned;
 }
 
+/* Asks the game to show what the window has room for now: its original screen, or with Widescreen on more around it.
+   Every frame, as the window's size, the touch buttons, the picked size and the sheet all change that. */
 static void apply_module_view_size(
   const dp_loaded_module *mod,
   const dp_module_info *info,
   const dp_copies_state *copies,
-  dp_host *host,
-  const launcher_opts *opts
+  dp_host *host
 ) {
-  if (!mod || !mod->set_view_fn || !info || !host || !opts) return;
+  if (!mod || !mod->set_view_fn || !info || !host) return;
   int wide_on = 0;
   if (copies) {
     for (uint32_t i = 0u; i < copies->extra_count && i < DP_COPIES_MAX_EXTRAS; i++) {
@@ -2982,21 +2983,15 @@ static void apply_module_view_size(
       }
     }
   }
-  int base_w = info->screen_width > 0 ? info->screen_width : 240;
-  int base_h = info->screen_height > 0 ? info->screen_height : 160;
-  if (!wide_on) {
-    (void)mod->set_view_fn(base_w, base_h);
-    return;
+  int max_w = info->screen_width > 0 ? info->screen_width : 240;
+  int max_h = info->screen_height > 0 ? info->screen_height : 160;
+  if (wide_on) {
+    int is_gba = (info->console_id && strcmp(info->console_id, "gba") == 0);
+    max_w = is_gba ? 480 : (max_w * 3) / 2;
+    max_h = is_gba ? 270 : (max_h * 4) / 3;
   }
-  int win_w = 0, win_h = 0;
-  dp_host_window_size(host, &win_w, &win_h);
-  int is_gba = (info->console_id && strcmp(info->console_id, "gba") == 0);
-  int max_w = is_gba ? 480 : (base_w * 3) / 2;
-  int max_h = is_gba ? 270 : (base_h * 4) / 3;
-  int vw = base_w, vh = base_h;
-  dp_display_wideview_size(win_w, win_h, base_w, base_h, max_w, max_h,
-                           opts->display_scale, opts->integer_scale, dp_host_screen_step(host), &vw, &vh);
-  (void)mod->set_view_fn(vw, vh);
+  int vw = 0, vh = 0;
+  if (dp_host_fit_view(host, max_w, max_h, &vw, &vh)) (void)mod->set_view_fn(vw, vh);
 }
 
 /* What the sheet shows of a game that stopped by itself, in place of Settings (pause_ui.h, the stopped view), and what
@@ -3845,7 +3840,8 @@ static int run_game_module(
     record_game_error(out_err, out_err_size, api->last_error() ? api->last_error() : "game start failed");
     goto cleanup;
   }
-  apply_module_view_size(&mod, info, copies, host, opts);
+  /* a game that can only show its original screen says so, and isn't asked for more */
+  if (mod.set_view_fn && !mod.set_view_fn(hcfg.screen_width, hcfg.screen_height)) mod.set_view_fn = NULL;
   if (catalog_mode && !opts->headless && !opts->ui_keys_script) {
     const char *ltitle = (sync_game && sync_game->title[0]) ? sync_game->title : (info->title ? info->title : "game");
     int cstat = maybe_present_opening_cover(
@@ -3931,8 +3927,6 @@ static int run_game_module(
   int has_last_frame = 0;
   size_t local_pause_script_pos = 0u;
   size_t *pause_script_pos = io_script_pos ? io_script_pos : &local_pause_script_pos;
-  int last_win_w = 0, last_win_h = 0;
-  dp_host_window_size(host, &last_win_w, &last_win_h);
 
   while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
@@ -3949,16 +3943,9 @@ static int run_game_module(
           profile->settings.integer_scale = opts->integer_scale;
           (void)dp_profile_save_settings(profile, err, sizeof err);
         }
-        apply_module_view_size(&mod, info, copies, host, opts);
-      }
-      int cur_ww = 0, cur_wh = 0;
-      dp_host_window_size(host, &cur_ww, &cur_wh);
-      if (cur_ww != last_win_w || cur_wh != last_win_h) {
-        last_win_w = cur_ww;
-        last_win_h = cur_wh;
-        apply_module_view_size(&mod, info, copies, host, opts);
       }
     }
+    apply_module_view_size(&mod, info, copies, host);
     if (theme && !theme->sys_override && ev.system_theme_changed) {
       theme->sys_theme = ev.system_theme;
       theme_state_refresh(theme);
@@ -3993,7 +3980,6 @@ static int run_game_module(
         exit_code = 1;
         break;
       }
-      apply_module_view_size(&mod, info, copies, host, opts);
       if (!opts->headless) dp_host_set_vsync(host, 0);
       next_frame_at = dp_host_now_ns();
       continue;
@@ -4234,7 +4220,6 @@ static int run_game_module(
         exit_code = 1;
         break;
       }
-      apply_module_view_size(&mod, info, copies, host, opts);
       if (!opts->headless) dp_host_set_vsync(host, 0);
       next_frame_at = dp_host_now_ns();
     }

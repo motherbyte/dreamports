@@ -160,22 +160,33 @@ uint32_t dp_touch_eval_dpad(float dx, float dy, float pad_size) {
   return mask;
 }
 
-static dp_touch_rect fit_in_box(int bx, int by, int bw, int bh, int gw, int gh) {
-  dp_touch_rect out = { bx, by, bw, bh };
-  if (bw <= 0 || bh <= 0 || gw <= 0 || gh <= 0) return out;
-  double sx = (double)bw / (double)gw;
-  double sy = (double)bh / (double)gh;
+/* How many of the window's pixels each of a picture's takes to fit in `room`: as many whole ones as there's room for, or
+   a part of one where there isn't room for that. */
+static double scale_in_room(const dp_touch_rect *room, int w, int h) {
+  double sx = (double)room->w / (double)w;
+  double sy = (double)room->h / (double)h;
   double fits = sx < sy ? sx : sy;
-  double scale = fits >= 1.0 ? floor(fits) : fits;
-  int w = (int)floor((double)gw * scale + 0.5);
-  int h = (int)floor((double)gh * scale + 0.5);
-  if (w < 1) w = 1;
-  if (h < 1) h = 1;
-  out.x = bx + (bw - w) / 2;
-  out.y = by + (bh - h) / 2;
-  out.w = w;
-  out.h = h;
-  return out;
+  return fits >= 1.0 ? floor(fits) : fits;
+}
+
+/* A picture of `w` by `h` pixels in the middle of `room`, each of them `scale` of the window's. */
+static dp_touch_rect picture_in_room(const dp_touch_rect *room, int w, int h, double scale) {
+  int pw = (int)floor((double)w * scale + 0.5);
+  int ph = (int)floor((double)h * scale + 0.5);
+  if (pw < 1) pw = 1;
+  if (ph < 1) ph = 1;
+  return (dp_touch_rect){ room->x + (room->w - pw) / 2, room->y + (room->h - ph) / 2, pw, ph };
+}
+
+/* Which of the buttons shown lie over the game's picture. */
+static void tell_covers(dp_touch_layout *layout) {
+  if (!layout->controls_visible) return;
+  layout->dpad_covers = covers_game(&layout->dpad, layout);
+  layout->left_shoulders_covers = covers_game(&layout->shoulders_left, layout);
+  layout->right_shoulders_covers = covers_game(&layout->shoulders_right, layout);
+  layout->select_covers = covers_game(&layout->select_btn, layout);
+  layout->start_covers = covers_game(&layout->start_btn, layout);
+  layout->face_covers = covers_game(&layout->face, layout);
 }
 
 void dp_touch_ui_compute_layout(
@@ -278,6 +289,7 @@ void dp_touch_ui_compute_layout(
   }
 
   /* Game room() and integer fit(), in the window's pixels: the room is what the buttons leave of them. */
+  out->room = (dp_touch_rect){ 0, 0, win_w, win_h };
   if (out->controls_visible && out->portrait) {
     int room_top = (int)ceil((double)(edge_top + 60) * (double)k);
     int min_bot = out->dpad.y;
@@ -291,19 +303,38 @@ void dp_touch_ui_compute_layout(
     int room_h = bottom - room_top;
     if (room_h < least_h) room_h = least_h;
     if (room_top + room_h > win_h) room_top = clamp_int(win_h - room_h, 0, win_h);
-    out->game_rect = fit_in_box(0, room_top, win_w, room_h, game_w, game_h);
-  } else {
-    out->game_rect = fit_in_box(0, 0, win_w, win_h, game_w, game_h);
+    out->room = (dp_touch_rect){ 0, room_top, win_w, room_h };
   }
+  const double scale = scale_in_room(&out->room, game_w, game_h);
+  out->game_scale = (float)scale;
+  out->screen_rect = picture_in_room(&out->room, game_w, game_h, scale);
+  out->game_rect = out->screen_rect;
+  tell_covers(out);
+}
 
-  if (out->controls_visible) {
-    out->dpad_covers = covers_game(&out->dpad, out);
-    out->left_shoulders_covers = covers_game(&out->shoulders_left, out);
-    out->right_shoulders_covers = covers_game(&out->shoulders_right, out);
-    out->select_covers = covers_game(&out->select_btn, out);
-    out->start_covers = covers_game(&out->start_btn, out);
-    out->face_covers = covers_game(&out->face, out);
-  }
+void dp_touch_ui_view_size(
+  const dp_touch_layout *layout,
+  int game_w,
+  int game_h,
+  int max_w,
+  int max_h,
+  int *out_w,
+  int *out_h
+) {
+  if (!layout || !out_w || !out_h) return;
+  *out_w = game_w;
+  *out_h = game_h;
+  if (!(layout->game_scale > 0.0f)) return;
+  int w = (int)((double)layout->room.w / (double)layout->game_scale) & ~1;
+  int h = (int)((double)layout->room.h / (double)layout->game_scale) & ~1;
+  if (max_w > game_w) *out_w = clamp_int(w, game_w, max_w);
+  if (max_h > game_h) *out_h = clamp_int(h, game_h, max_h);
+}
+
+void dp_touch_ui_place_view(dp_touch_layout *layout, int view_w, int view_h) {
+  if (!layout || view_w <= 0 || view_h <= 0) return;
+  layout->game_rect = picture_in_room(&layout->room, view_w, view_h, (double)layout->game_scale);
+  tell_covers(layout);
 }
 
 static dp_pad_code pad_code_for_target(dp_touch_target t) {
@@ -337,9 +368,9 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
     } else if (f->target == DP_TOUCH_TGT_DPAD) {
       mask |= f->dpad_mask;
     } else if (f->target == DP_TOUCH_TGT_GAME_SCREEN) {
-      if (ui->has_game_touch && layout && layout->game_rect.w > 0 && layout->game_rect.h > 0) {
-        int gx = (int)floorf((f->last_x - (float)layout->game_rect.x) * (float)ui->game_w / (float)layout->game_rect.w);
-        int gy = (int)floorf((f->last_y - (float)layout->game_rect.y) * (float)ui->game_h / (float)layout->game_rect.h);
+      if (ui->has_game_touch && layout && layout->screen_rect.w > 0 && layout->screen_rect.h > 0) {
+        int gx = (int)floorf((f->last_x - (float)layout->screen_rect.x) * (float)ui->game_w / (float)layout->screen_rect.w);
+        int gy = (int)floorf((f->last_y - (float)layout->screen_rect.y) * (float)ui->game_h / (float)layout->screen_rect.h);
         sx = (int32_t)clamp_int(gx - ui->game_touch_x, 0, ui->game_touch_w - 1);
         sy = (int32_t)clamp_int(gy - ui->game_touch_y, 0, ui->game_touch_h - 1);
         screen_down = 1;
@@ -435,10 +466,10 @@ void dp_touch_ui_handle_pointer(
 
     dp_touch_target tgt = hit_test_controls(layout, bx, by);
     if (tgt == DP_TOUCH_TGT_NONE && ui->has_game_touch &&
-        layout->game_rect.w > 0 && layout->game_rect.h > 0 &&
-        point_in_rect(x, y, &layout->game_rect)) {
-      int gx = (int)floorf((x - (float)layout->game_rect.x) * (float)ui->game_w / (float)layout->game_rect.w);
-      int gy = (int)floorf((y - (float)layout->game_rect.y) * (float)ui->game_h / (float)layout->game_rect.h);
+        layout->screen_rect.w > 0 && layout->screen_rect.h > 0 &&
+        point_in_rect(x, y, &layout->screen_rect)) {
+      int gx = (int)floorf((x - (float)layout->screen_rect.x) * (float)ui->game_w / (float)layout->screen_rect.w);
+      int gy = (int)floorf((y - (float)layout->screen_rect.y) * (float)ui->game_h / (float)layout->screen_rect.h);
       int tx = gx - ui->game_touch_x;
       int ty = gy - ui->game_touch_y;
       if (tx >= 0 && tx < ui->game_touch_w && ty >= 0 && ty < ui->game_touch_h) {
