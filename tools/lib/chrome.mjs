@@ -85,7 +85,7 @@ const UNSEEN = ['--headless=new', '--hide-scrollbars', '--mute-audio', '--disabl
 
 /**
  * Opens the browser. `profile` is its own folder, emptied first when `fresh`. Resolves to a page to drive:
- * { send, evaluate, once, errors, closed, close }, with `another()`, which closes this page and resolves to a new one
+ * { send, evaluate, listen, once, errors, closed, close }, with `another()`, which closes this page and resolves to a new one
  * with nothing of its own saved, in the same browser, so the next recording needn't start a browser again, and
  * `port`, which `joinChrome` takes to open more pages in it. `close()` ends the browser, with every page.
  */
@@ -219,6 +219,8 @@ function pagesOf(port, { controllers, close, exited, opened = () => {} }) {
     const me = { ...driver, ...ids, port, closed: Promise.race([driver.closed, exited]), another: () => another(me) };
     me.close = close ?? (() => me.disconnect());
     await driver.send('Page.enable');
+    // what go() waits on
+    await driver.send('Page.setLifecycleEventsEnabled', { enabled: true });
     await driver.send('Runtime.enable');
     await driver.send('DOM.enable');
     if (!controllers) await driver.send('Page.addScriptToEvaluateOnNewDocument', { source: NO_CONTROLLERS });
@@ -268,27 +270,55 @@ export async function connect(url) {
     pending.set(++id, { resolve, reject });
     socket.send(JSON.stringify({ id, method, params }));
   });
-  const once = method => new Promise(resolve => {
+  // calls `heard` with each event of a kind, until what it returns is called
+  const listen = (method, heard) => {
     const listener = message => {
-      if (message.method !== method) return;
-      listeners.delete(listener);
-      resolve(message.params);
+      if (message.method === method) heard(message.params);
     };
     listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const once = method => new Promise(resolve => {
+    const stop = listen(method, params => {
+      stop();
+      resolve(params);
+    });
   });
   const evaluate = async expression => {
     const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   };
-  return { send, evaluate, once, errors, closed, disconnect: () => socket.close() };
+  return { send, evaluate, listen, once, errors, closed, disconnect: () => socket.close() };
 }
 
-/** Goes to an address and waits for the page to load. */
+/** Goes to an address and waits for the page to load. The page before can still be loading, and finish first, and
+ *  Page.loadEventFired doesn't say whose load it is, so each page is known by its loader, which Chrome names (#2715). */
 export async function go(page, url) {
-  const loaded = page.once('Page.loadEventFired');
-  await page.send('Page.navigate', { url });
-  await loaded;
+  const early = [];
+  let hear = event => early.push(event);
+  const stop = page.listen('Page.lifecycleEvent', event => hear(event));
+  try {
+    const { frameId, loaderId, errorText } = await page.send('Page.navigate', { url });
+    if (errorText) throw new Error(`The browser couldn't open ${url}: ${errorText}.`);
+    // a place in the page that's already there, whose address ends in #place: nothing loads
+    if (!loaderId) return;
+    // the page asked for, and any it sends the browser on to before it has loaded itself
+    const begun = new Set();
+    const isLoaded = event => {
+      if (event.frameId !== frameId) return false;
+      if (event.name === 'init' && (event.loaderId === loaderId || begun.size)) begun.add(event.loaderId);
+      return event.name === 'load' && begun.has(event.loaderId);
+    };
+    if (early.some(isLoaded)) return;
+    await new Promise(resolve => {
+      hear = event => {
+        if (isLoaded(event)) resolve();
+      };
+    });
+  } finally {
+    stop();
+  }
 }
 
 /** Waits until an expression in the page is true, polling fast at first so ready pages don't stall 100ms per check. */
