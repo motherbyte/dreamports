@@ -428,3 +428,9 @@ test('the workflow builds the site from what Warm CI caches keeps, by the same n
     assert.ok(kept.includes(keyOf(step)), `Warm CI caches keeps nothing by the name ${keyOf(step)}`);
   }
 });
+
+test("the workflow may read pull requests, which the site's credits and steps come from", () => {
+  const workflow = readFileSync(new URL('../workflows/live-site.yml', import.meta.url), 'utf8');
+  const [, allowed] = /^permissions:\n((?: {2}.*\n)+)/m.exec(workflow);
+  assert.match(allowed, /^ {2}pull-requests: read$/m);
+});

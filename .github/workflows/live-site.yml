@@ -22,6 +22,9 @@ on:
 permissions:
   contents: read
   issues: write
+  # for the site's credits and steps, from the pull requests that merged: without it GitHub leaves them out of its answers
+  # and says nothing (#2689)
+  pull-requests: read
 
 # a push takes over from whatever is looking at the commit before it; the half-hourly run waits its turn
 concurrency:
