@@ -34,6 +34,11 @@
 // saves registers and takes its frame, is the original's, which the console's stack goes by (gba/stack.mjs). Only
 // `match` writes it, and the list is left out while it's empty.
 //
+// "removed" lists the functions main had proven whose twin was taken out on purpose, by key, `["08012D4C"]`, which
+// `npm run dp -- proofs <version> --removed <function>` writes, so `proofs --check` doesn't take their proofs for lost
+// (lost-proofs.mjs, #2714). A function whose twin is back goes from it the next time `match` or `twin` keeps a proof,
+// and the list is left out while it's empty.
+//
 // The file is also how a version says it's made this way, a function at a time: with it, the version's tasks are
 // groups of functions from its code map (groupsOf), `find` and `ready` go by each function's proof, and a Dreamport
 // isn't done while a function has none. `npm run dp -- proofs <version> --start` writes an empty one, and a version
@@ -67,6 +72,8 @@ export const KEEPS_PROOFS = ['gba', 'nes', 'snes', 'n64', 'gb', 'gbc', 'ps1', 'p
 export const KINDS = { bytes: 'the same bytes', memory: 'the same memory' };
 const FROM = 'Each function\'s proof, as npm run dp -- match and npm run dp -- twin found it: nothing else writes one';
 const MARK = /^[0-9a-f]{16}$/;
+// a function's key in the code map (proof-files.mjs, functionKey)
+const KEY = /^[0-9A-F]{8}(?:\/[0-9A-F]{16})?(?:@[^~]+)?(?:~vu)?$/;
 
 // how a group of functions is cut from the code map: at most this many, this much code, and never over this much
 // of the cartridge that isn't a function, which is the game's data
@@ -128,11 +135,11 @@ export const proofsFile = version => join(proofFolder(version), PROOFS);
 export const asksForProofs = version => existsSync(proofsFile(version));
 
 /** A proofs.json's JSON read: { original, functions }, `functions` a Map of each key to { kind, twin, original, calls,
- *  runs }, `runs` for a proof over several runs, each [seed, calls]. Throws, saying what's wrong `where`, when it
- *  isn't one. */
+ *  runs }, `runs` for a proof over several runs, each [seed, calls], and with `starts`, a Map, and `removed`, a Set of
+ *  keys, when it has any. Throws, saying what's wrong `where`, when it isn't one. */
 export function parseProofs(found, where = PROOFS) {
   const lines = found?.functions;
-  const good = line => Array.isArray(line) && /^[0-9A-F]{8}(?:\/[0-9A-F]{16})?(?:@[^~]+)?(?:~vu)?$/.test(line[0]) && Object.hasOwn(KINDS, line[1]) && MARK.test(line[2]) && MARK.test(line[3])
+  const good = line => Array.isArray(line) && KEY.test(line[0]) && Object.hasOwn(KINDS, line[1]) && MARK.test(line[2]) && MARK.test(line[3])
     && (line[1] === 'memory' ? (line.length === 5 || (line.length === 6 && goodRuns(line[5], line[4]))) && Number.isInteger(line[4]) && line[4] > 0 : line.length === 4);
   if (!found || typeof found.original !== 'string' || !Array.isArray(lines) || !lines.every(good)) {
     throw new Error(`${where} isn't as npm run dp -- match and npm run dp -- twin write it: only they write a function's proof, so take your changes to it back and run them again.`);
@@ -143,7 +150,11 @@ export function parseProofs(found, where = PROOFS) {
   const goodStart = line => Array.isArray(line) && line.length === 4 && /^[0-9A-F]{8}$/.test(line[0]) && MARK.test(line[1]) && MARK.test(line[2]) && Number.isInteger(line[3]) && line[3] > 0;
   if (!Array.isArray(started) || !started.every(goodStart)) throw new Error(`${where} isn't as npm run dp -- match writes it: only it writes which functions start as the original's do, so take your changes to it back and run it again.`);
   const starts = new Map(started.map(([key, twin, original, bytes]) => [key, { twin, original, bytes }]));
-  return { original: found.original, functions, ...(starts.size ? { starts } : {}) };
+  const out = found.removed ?? [], removed = new Set(Array.isArray(out) ? out : []);
+  if (!Array.isArray(out) || !out.every(key => typeof key === 'string' && KEY.test(key)) || removed.size !== out.length || out.some(key => functions.has(key))) {
+    throw new Error(`${where} isn't as npm run dp -- proofs --removed writes it: only it lists a function whose twin was taken out, so take your changes to it back and run it again.`);
+  }
+  return { original: found.original, functions, ...(starts.size ? { starts } : {}), ...(removed.size ? { removed } : {}) };
 }
 
 // the runs a proof by the same memory over several of them says: two or more, each [seed, calls], no seed twice, as
@@ -167,11 +178,12 @@ export function readProofs(version) {
 }
 
 /** A proofs.json's text, a function to a line, in the code map's order. */
-export function formatProofs({ original, functions, starts = new Map() }) {
+export function formatProofs({ original, functions, starts = new Map(), removed = new Set() }) {
   const lines = [...functions].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     .map(([key, { kind, twin, original: theirs, calls, runs }]) => `    ${JSON.stringify([key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : [])] : [])])}`);
   const started = [...starts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, { twin, original: theirs, bytes }]) => `    ${JSON.stringify([key, twin, theirs, bytes])}`);
-  const after = started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '';
+  const after = (started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '')
+    + (removed.size ? `,\n  "removed": [\n${[...removed].sort().map(key => `    ${JSON.stringify(key)}`).join(',\n')}\n  ]` : '');
   return `{\n  "original": ${JSON.stringify(original)},\n  "from": ${JSON.stringify(FROM)},\n  "functions": [${lines.length ? `\n${lines.join(',\n')}\n  ` : ''}]${after}\n}\n`;
 }
 
@@ -411,10 +423,18 @@ export function keepProofs(version, { kind, proven = [], failed = [], starts = n
   for (const [key, line] of started) {
     if (!byKey.has(key) || marks.get(key)?.mark !== line.twin || mark(byKey.get(key)) !== line.original || functions.get(key)?.kind === 'bytes') started.delete(key);
   }
-  const text = formatProofs({ original: original.sha1, functions, starts: started });
+  const removed = new Set([...proofs.removed ?? []].filter(key => byKey.has(key) && !marks.has(key)));
+  const text = formatProofs({ original: original.sha1, functions, starts: started, removed });
   const changed = readFileSync(proofsFile(version), 'utf8') !== text;
   if (changed) writeFileSync(proofsFile(version), text);
   return { ...result, changed };
+}
+
+/** A version's proofs, as readProofs gives them, with the functions of `keys` listed as removed and no line of them
+ *  left: their twins were taken out on purpose. */
+export function withRemoved({ original, functions, starts = new Map(), removed = new Set() }, keys) {
+  const left = lines => new Map([...lines].filter(([key]) => !keys.includes(key)));
+  return { original, functions: left(functions), starts: left(starts), removed: new Set([...removed, ...keys]) };
 }
 
 /**

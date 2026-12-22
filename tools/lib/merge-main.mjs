@@ -58,7 +58,9 @@ function bothProgress(ours, theirs) {
  * changed it, or when there's no telling how it was, as it's of the branch's own code. A line that no longer holds
  * once the two are together is found by `npm run dp -- proofs --check`, which `ready` runs after the merge. The
  * functions that start as the original's do, its "starts", are kept the same way (#1916), with none for a function
- * the two together prove by the same bytes, as `match` keeps none there. The text is as lib/proofs.mjs writes it.
+ * the two together prove by the same bytes, as `match` keeps none there. A function either side lists as "removed",
+ * its twin taken out on purpose (#2714), loses the line the other side left as it was, and stays proven, and off that
+ * list, where the other side proved it since. The text is as lib/proofs.mjs writes it.
  */
 function bothProofs(base, ours, theirs) {
   const mine = JSON.parse(ours), main = JSON.parse(theirs);
@@ -78,8 +80,14 @@ function bothProofs(base, ours, theirs) {
   const written = lines => [...lines.values()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(line => `    ${JSON.stringify(line)}`);
   const lines = both('functions'), starts = both('starts');
   for (const key of [...starts.keys()]) if (lines.get(key)?.[1] === 'bytes') starts.delete(key);
+  const removed = new Set([...mine.removed ?? [], ...main.removed ?? []]), before = keyed(was?.functions);
+  for (const key of [...removed]) {
+    if (lines.has(key) && !same(lines.get(key), before.get(key))) removed.delete(key);
+    else for (const each of [lines, starts]) each.delete(key);
+  }
   const text = written(lines), started = written(starts);
-  const after = started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '';
+  const after = (started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '')
+    + (removed.size ? `,\n  "removed": [\n${[...removed].sort().map(key => `    ${JSON.stringify(key)}`).join(',\n')}\n  ]` : '');
   return `{\n  "original": ${JSON.stringify(main.original)},\n  "from": ${JSON.stringify(main.from)},\n  "functions": [${text.length ? `\n${text.join(',\n')}\n  ` : ''}]${after}\n}\n`;
 }
 
