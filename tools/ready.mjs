@@ -191,7 +191,8 @@ export async function run(args) {
   step('check', checkCmd);
   if (!failed.length) {
     const [buildProg, buildArgs, buildOpts = {}] = npm('build');
-    const finalOpts = onlyThisGame ? { ...buildOpts, env: { ...process.env, DP_READY_GAME: baseGame } } : buildOpts;
+    // nobody sees this build, so its Make pages show what dreamports.net last read from GitHub (src/lib/making.ts)
+    const finalOpts = { ...buildOpts, env: { ...process.env, DP_LAST_READ: '1', ...(onlyThisGame ? { DP_READY_GAME: baseGame } : {}) } };
     step('build', [buildProg, buildArgs, finalOpts]);
   }
   if (!failed.length) {

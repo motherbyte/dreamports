@@ -7,6 +7,8 @@
 // in GITHUB_TOKEN, as the Live site workflow has. When GitHub doesn't answer, or leaves out every merged pull request,
 // the build takes what dreamports.net last read, from /make/github.json. With neither, the build that goes live stops, so
 // dreamports.net keeps the pages it has, and a build on a contributor's computer goes on without steps or pieces.
+// The build `ready` makes takes what dreamports.net last read first, with DP_LAST_READ, as nobody sees it: it only says
+// whether the site builds, and one build's questions to GitHub are most of those a computer has in an hour (#2666).
 import { SOURCE_URL, getGames } from './site';
 import { mainLanguageOf, partsFile } from './dreamports';
 import { effectiveAssignees } from './claims-state.mjs';
@@ -82,11 +84,30 @@ async function leaveSome(): Promise<void> {
   if (left < FOR_OTHERS) throw new Error(`it has ${left} answers left this hour, for the repository's other jobs`);
 }
 
+// the questions go to GitHub side by side, as each takes a third of a second or more and there are dozens, and no more
+// than this many at a time, well under the hundred it lets anyone have on their way
+const AT_ONCE = 8;
+let asking = 0;
+const waiting: (() => void)[] = [];
+async function inTurn<T>(ask: () => Promise<T>): Promise<T> {
+  if (asking >= AT_ONCE) await new Promise<void>((go) => waiting.push(go));
+  else asking++;
+  try {
+    return await ask();
+  } finally {
+    // the turn goes to the next one waiting, if any
+    const next = waiting.shift();
+    if (next) next();
+    else asking--;
+  }
+}
+
 async function list<T>(path: string): Promise<T[]> {
   const all: T[] = [];
   let url: string | undefined = `${API}${path}${path.includes('?') ? '&' : '?'}per_page=100`;
   while (url) {
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+    const page: string = url;
+    const response = await inTurn(() => fetch(page, { headers, signal: AbortSignal.timeout(20000) }));
     if (!response.ok) {
       const limit = response.headers.get('x-ratelimit-remaining') === '0' ? ', as its hourly limit was reached' : '';
       throw new Error(`GitHub answered ${response.status} to ${path}${limit}`);
@@ -107,14 +128,18 @@ async function fromGitHub(games: { game: string; title: string; issue: number | 
   await leaveSome();
   const read = new Date().toISOString();
   // Milestones are optional (retained only so historical merged PRs without game labels keep their contributor credits)
-  const milestones = await list<{ number: number; title: string }>('/milestones?state=all').catch(() => []);
+  const [milestones, open] = await Promise.all([
+    list<{ number: number; title: string }>('/milestones?state=all').catch(() => []),
+    list<{ number: number; draft?: boolean; body?: string | null }>('/pulls?state=open'),
+  ]);
   // the tasks open pull requests have in review, which a piece can start on top of
-  const reviewing = inReview(await list<{ number: number; draft?: boolean; body?: string | null }>('/pulls?state=open'), REPOSITORY);
-  const data: MakingData = {};
-  for (const { game, title } of games) {
+  const reviewing = inReview(open, REPOSITORY);
+  const made = await Promise.all(games.map(async ({ game, title }): Promise<[string, Making]> => {
     const milestone = milestones.find((m) => m.title === title);
-    const tagged = await list<Item>(`/issues?state=all&labels=${encodeURIComponent(game)}`);
-    const milestoneClosed = milestone ? await list<Item>(`/issues?state=closed&milestone=${milestone.number}`).catch(() => []) : [];
+    const [tagged, milestoneClosed] = await Promise.all([
+      list<Item>(`/issues?state=all&labels=${encodeURIComponent(game)}`),
+      milestone ? list<Item>(`/issues?state=closed&milestone=${milestone.number}`).catch(() => []) : [],
+    ]);
     const closed = [...milestoneClosed, ...tagged.filter((item) => item.state === 'closed')];
     const steps = new Map<number, Step>();
     const authors = new Map<number, string>();
@@ -130,31 +155,38 @@ async function fromGitHub(games: { game: string; title: string; issue: number | 
     // Portable flat task discovery (zero GitHub Sub-issues): every non-PR issue for this game that isn't a
     // New Dreamport lead issue or legacy holder issue, enriched with deterministic /claim comment resolution.
     const rawPieces = tagged.filter((item) => !item.pull_request && !isNewDreamportBody(item.body) && !holdsTasks(item));
-    const pieces: Item[] = [];
-    for (const item of rawPieces) {
-      if (item.state === 'open' && !(item.assignees ?? []).length && (item.comments ?? 0) > 0) {
-        const comments = await list<CommentItem>(`/issues/${item.number}/comments`).catch(() => []);
-        pieces.push({ ...item, assignees: effectiveAssignees(item, comments) });
-      } else {
-        pieces.push(item);
-      }
-    }
-    data[game] = {
+    const pieces = await Promise.all(rawPieces.map(async (item): Promise<Item> => {
+      if (item.state !== 'open' || (item.assignees ?? []).length || !(item.comments ?? 0)) return item;
+      const comments = await list<CommentItem>(`/issues/${item.number}/comments`).catch(() => []);
+      return { ...item, assignees: effectiveAssignees(item, comments) };
+    }));
+    return [game, {
       read,
       steps: [...steps.values()].sort((a, b) => b.merged.localeCompare(a.merged)),
       free: whatCanStart(pieces, partsFile(game), new Set(), { main: mainLanguageOf(game), reviewing }).free.length,
       contributors: [...merges].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([login]) => login),
-    };
-  }
+    }];
+  }));
   // A token that may not read pull requests gets lists without them, and no error, which would take every Dreamport's
   // contributors and steps off the site (#2689). A test fork may really have none.
-  if (!ENV.DREAMPORTS_REPOSITORY && !Object.values(data).some((game) => game.steps.length)) {
+  if (!ENV.DREAMPORTS_REPOSITORY && !made.some(([, game]) => game.steps.length)) {
     throw new Error('it listed no merged pull request for any Dreamport, as for a token that may not read them');
   }
-  return data;
+  return Object.fromEntries(made);
+}
+
+async function lastRead(): Promise<MakingData> {
+  const response = await fetch(LIVE_DATA, { signal: AbortSignal.timeout(20000) });
+  const live = response.ok ? ((await response.json()) as MakingData | null) : null;
+  if (live) return live;
+  throw new Error(`dreamports.net answered ${response.status}${response.ok ? ' with nothing' : ''}`);
 }
 
 async function load(): Promise<MakingData | null> {
+  if (ENV.DP_LAST_READ) {
+    const live = await lastRead().catch(() => null);
+    if (live) return live;
+  }
   // every Dreamport, as a finished one's page still credits its contributors
   const games = (await getGames()).map((game) => ({ game: game.data.game, title: game.data.title, issue: game.data.issue }));
   try {
@@ -163,10 +195,7 @@ async function load(): Promise<MakingData | null> {
     console.warn(`The Make pages couldn't read GitHub (${(error as Error).message}), so they show what dreamports.net last read.`);
   }
   try {
-    const response = await fetch(LIVE_DATA, { signal: AbortSignal.timeout(20000) });
-    const live = response.ok ? ((await response.json()) as MakingData | null) : null;
-    if (live) return live;
-    throw new Error(`dreamports.net answered ${response.status}${response.ok ? ' with nothing' : ''}`);
+    return await lastRead();
   } catch (error) {
     const why = `neither GitHub nor dreamports.net answered (${(error as Error).message})`;
     if (ENV.WORKERS_CI) throw new Error(`The Make pages have no steps or pieces to show: ${why}. dreamports.net keeps the pages it has.`);

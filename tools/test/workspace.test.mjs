@@ -266,6 +266,11 @@ test('prepareWorktree links content-addressed caches and seeds mutable per-game 
     writeFileSync(join(mainLocal, 'reference', 'ref.bin'), 'ref');
     writeFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'stacked-main');
     writeFileSync(join(mainLocal, 'twin', 'demo', 'memories.json'), '{"key":"k1"}');
+    // a Game Boy Advance version's memories of play as they were kept before #2666, and a PlayStation version's
+    for (const kept of [join('demo', 'c'), join('demo', 'c', 'ps1')]) {
+      mkdirSync(join(mainLocal, 'twin', kept), { recursive: true });
+      for (const name of ['memories.json', 'memories.bin']) writeFileSync(join(mainLocal, 'twin', kept, name), '{}');
+    }
 
     const notesDir = join(repo, '.git', 'dreamports-taking');
     const res = prepareWorktree({ repo, noFetch: true, session: 'DREAMPORTS_SESSION:cache-hydrate', dir: notesDir });
@@ -273,7 +278,7 @@ test('prepareWorktree links content-addressed caches and seeds mutable per-game 
     const wtLocal = join(res.folder, '.dreamports');
 
     // Content-addressed caches must be linked/shared with main repo.
-    for (const rel of [join('c', 'modules'), join('c', 'objects'), join('match', 'cache'), 'reference', join('proofs', 'recording-cache'), join('twin', 'proven-cache')]) {
+    for (const rel of [join('c', 'modules'), join('c', 'objects'), join('match', 'cache'), 'reference', join('proofs', 'recording-cache'), join('twin', 'proven-cache'), 'memories']) {
       const dst = join(wtLocal, rel);
       assert.ok(existsSync(dst), `${rel} should exist in worktree`);
       assert.equal(realpathSync(dst), realpathSync(join(mainLocal, rel)), `${rel} should point to main repo cache`);
@@ -288,6 +293,9 @@ test('prepareWorktree links content-addressed caches and seeds mutable per-game 
     assert.equal(lstatSync(wtTwinDemo).isSymbolicLink(), false);
     assert.equal(readFileSync(join(wtStack, 'demo', 'file.c'), 'utf8'), 'stacked-main');
     assert.equal(readFileSync(join(wtTwinDemo, 'memories.json'), 'utf8'), '{"key":"k1"}');
+    // the first are read from the shared folder now, so hundreds of megabytes of them aren't copied
+    assert.equal(existsSync(join(wtTwinDemo, 'c', 'memories.bin')), false);
+    assert.equal(existsSync(join(wtTwinDemo, 'c', 'ps1', 'memories.bin')), true);
     writeFileSync(join(wtStack, 'demo', 'file.c'), 'stacked-wt');
     assert.equal(readFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'utf8'), 'stacked-main');
   } finally {

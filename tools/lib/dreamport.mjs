@@ -3,7 +3,7 @@
 // to run each frame (kit/gba/proof.js). A version whose code is in C is built to WebAssembly first, so the page runs
 // the C as it is now, on its console's kit in C (kit/c/README.md).
 
-import { existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { go, until, giveFile } from './chrome.mjs';
 import { LOCAL, gameFolder } from './paths.mjs';
@@ -21,6 +21,50 @@ export async function buildIfC(game) {
   if (!hasC(game)) return;
   const { buildGame } = await import('./c.mjs');
   await buildGame(gameFolder(game));
+}
+
+/** Builds the game's or version's C for a quick round of prove, with no pass over it for its waits, and returns the
+ *  module, which openQuickly's page plays, or null for a game that has to be played on its own page (c.mjs). */
+export async function buildQuickly(game) {
+  if (!hasC(game)) return null;
+  const { buildGame, buildsQuickly } = await import('./c.mjs');
+  if (!buildsQuickly(gameFolder(game))) return null;
+  const out = join(LOCAL, 'c', 'quick', ...game.split('/'), 'game.wasm');
+  mkdirSync(dirname(out), { recursive: true });
+  return buildGame(gameFolder(game), out, { quick: true });
+}
+
+/** Whether this browser can put WebAssembly that waits away by itself, as openQuickly's page has it do. */
+export const canPlayQuickly = page => page.evaluate(`typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function'`);
+
+// the code of the game's own page
+function pageOf(game) {
+  const page = join(gameFolder(game), 'src', 'main.js');
+  return existsSync(page) ? readFileSync(page, 'utf8') : '';
+}
+
+/** Whether the game's page tells it what each frame's V-blank finds held (kit/gba/input.js nextGbaKeys). */
+export const givesNextKeys = game => pageOf(game).includes('nextGbaKeys');
+
+/** Whether openQuickly's page can play a recording as the game's own page does: one console's, that starts with nothing
+ *  saved, from a start point of which the page itself reads nothing, on a page that tells the proof tools nothing. */
+export function playsQuickly(game, recording) {
+  const page = pageOf(game), start = new URLSearchParams(recording.start ?? '');
+  const reads = [...page.matchAll(/\.(?:has|get|getAll)\(\s*['"]([^'"]+)['"]/g)].map(([, word]) => word);
+  return !recording.players && !Object.keys(recording.saves ?? {}).length && !/\bdreamportsProof\??\.\w+\s*=[^=]/.test(page) && !reads.some(word => start.has(word));
+}
+
+/** Opens the tools' own page for a quick round (quick-page.js) on a game `server` holds as buildQuickly made it, with the
+ *  copy beside it (serveQuickly), and waits for the game. */
+export async function openQuickly(page, server, game, { query = '' } = {}) {
+  await go(page, `${server.url}/tools/lib/quick-page.html${query}`);
+  await page.evaluate(`startQuick(${JSON.stringify({ next: givesNextKeys(game) })})`);
+}
+
+/** Has `server` hold what openQuickly's page asks it for. */
+export function serveQuickly(server, module, copy) {
+  server.serve('/proof/game.wasm', readFileSync(module));
+  server.serve('/proof/copy', readFileSync(copy));
 }
 
 /** Builds the game's or version's C for this computer via buildGameNative and returns the program path. */

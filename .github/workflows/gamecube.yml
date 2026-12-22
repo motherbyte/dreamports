@@ -67,6 +67,8 @@ on:
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/run-reference.mjs'
       - 'tools/lib/taking.mjs'

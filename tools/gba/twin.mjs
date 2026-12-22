@@ -41,6 +41,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { loadClang } from '../lib/clang.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { hex, readCodeMap, readOriginal, readRecordings } from '../lib/proof-files.mjs';
 import { originalPlay } from '../lib/recording.mjs';
@@ -274,9 +275,17 @@ class Original {
     await this.take(4);
   }
 
+  /** Which starts of those functions a play gives with their memory from now on: a number for each, whose bit n is its
+   *  3^n-th start and whose top bit its starts in the play's last frame. The others are given with none, or with
+   *  `rest` false not at all. */
+  async withMemory(starts, rest = true) {
+    this.ask('k', [rest ? 1 : 0, ...starts]);
+    await this.take(4);
+  }
+
   /** Plays from power-on, `buttons` the bits held at each frame and `sets` the values written to the work memory as a
-   *  frame starts, and gives `each` every memory of play call.c answers: { which, frame, time, registers, stack, image },
-   *  the image only until `each` comes back. */
+   *  frame starts, and gives `each` every start call.c answers: { which, frame, time } and, for one that comes with its
+   *  memory, { registers, stack, image }, the image only until `each` comes back. */
   async playFor({ buttons, sets = [] }, each) {
     this.ask('p', [buttons.length, ...buttons, sets.length, ...sets.flatMap(({ frame, address, bytes, value }) => [frame, address, bytes, value])]);
     for (;;) {
@@ -285,8 +294,12 @@ class Original {
         await this.take(4);
         return;
       }
-      const head = await this.take(44);
-      const [frame, time, ...rest] = Array.from({ length: 11 }, (_, i) => head.readUInt32LE(i * 4));
+      const said = await this.take(12), frame = said.readUInt32LE(0), time = said.readUInt32LE(4);
+      if (!said.readUInt32LE(8)) {
+        each({ which, frame, time });
+        continue;
+      }
+      const head = await this.take(36), rest = Array.from({ length: 9 }, (_, i) => head.readUInt32LE(i * 4));
       each({ which, frame, time, registers: rest.slice(0, 8), stack: rest[8], image: await this.take(IMAGE) });
     }
   }
@@ -510,23 +523,9 @@ function treeOf(folder, deep = true) {
   return files;
 }
 
-let clang = null;
-// the compiler `npm ci` brings, ready
-async function compiler() {
-  if (!clang) {
-    try {
-      clang = await import('@yowasp/clang');
-    } catch {
-      throw new Error('The compiler for WebAssembly isn\'t here: run npm ci in the repository\'s folder first.');
-    }
-    await clang.runLLVM(null, {}, { fetchProgress: () => {} });
-  }
-  return clang;
-}
-
 // one run of the compiler: { made }, the file it was asked for, or { error }, what it said
 async function compile(args, files, out) {
-  const { runClang } = await compiler();
+  const { runClang } = await loadClang();
   let said = '', built;
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
   try {
@@ -796,6 +795,20 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
     const linked = [first], defined = new Set(first.names.defines);
     // a value the console has an address for is the console's; anything else is looked for in the version's files
     const wanted = names => [...names.functions, ...names.values.filter(name => addressOf(name) === null)];
+    // The files those names can come from, and theirs in turn, all asked for as soon as they're known, so their copies
+    // are made at the same time (#2666). The walk after it takes each when it comes to it, so which files the module is
+    // made of, and in what order, is as it was.
+    const asked = new Set();
+    const askAhead = names => {
+      for (const name of names) {
+        const hinted = asked.has(name) || kit.defines.has(name) ? null : definedIn?.get(name);
+        asked.add(name);
+        if (!hinted) continue;
+        const [file] = typeof hinted === 'string' ? [hinted] : hinted;
+        unit(file).then(({ names: its }) => { if (its) askAhead(wanted(its)); }).catch(() => {});
+      }
+    };
+    askAhead(wanted(first.names));
     const queue = wanted(first.names);
     while (queue.length) {
       const name = queue.pop();
@@ -2469,9 +2482,11 @@ function whole(f, found, cartridge, ruledOut, earlier = [], seed = DEFAULTS.seed
 /**
  * Takes the memories of play for a version's twins, unless the ones kept are from the same copy, functions and
  * recordings: plays the game's recordings, or those of `names`, in the original, and keeps the console's memory as
- * it was when each function at `addresses` started (twin-memories.mjs). Answers them, as openMemories does.
+ * it was when each function at `addresses` started (twin-memories.mjs). A recording played for this before, by any
+ * check on this computer, isn't played again, and with `others`, the rest of the game's functions, nor is it once one
+ * of those is written (#2666). Answers them, as openMemories does.
  */
-export async function memoriesOfPlay({ game, original, copy, addresses, names = [], folder = join(LOCAL, 'twin', game), log = console.log }) {
+export async function memoriesOfPlay({ game, original, copy, addresses, others = [], names = [], folder = join(LOCAL, 'twin', game), log = console.log }) {
   const keysLate = original.keysAfterVBlank === true;
   const recordings = readRecordings(game, names);
   // one console plays them: a recording of several on a link isn't one's play
@@ -2487,10 +2502,9 @@ export async function memoriesOfPlay({ game, original, copy, addresses, names = 
   const where = inRepo(folder);
   if (hasMemories(folder, key)) log(`The memories of play in ${where}/ are from these recordings and this copy already.`);
   else {
-    const frames = plays.reduce((sum, play) => sum + play.buttons.length, 0);
-    log(`Playing ${plays.length === 1 ? plays[0].name : `${count(plays.length)} recordings`} in the original, ${count(frames)} frames, for the memory each function starts from…`);
     const began = Date.now();
-    const taken = await takeMemories({ open: () => openCaller(copy), addresses, plays, folder, key, log: plays.length > 1 && plays.length <= 12 ? log : () => {} });
+    const playing = ({ plays: some, frames }) => log(`Playing ${plays.length === 1 ? plays[0].name : `${some === plays.length ? '' : `${count(some)} of `}${count(plays.length)} recordings`} in the original, ${count(frames)} frames, for the memory each function starts from…`);
+    const taken = await takeMemories({ open: () => openCaller(copy), sha1: original.sha1, addresses, others, plays, folder, key, playing, log: plays.length > 1 && plays.length <= 12 ? log : () => {} });
     log(`${count(taken.memories)} memories of ${count(taken.functions)} of the ${count(addresses.length)} functions kept in ${where}/, ${(taken.bytes / 1048576).toFixed(1)} MB, in ${count(Math.round((Date.now() - began) / 1000))} seconds. They come from your copy of the game: never put them in a commit, an issue or a pull request.`);
   }
   return openMemories(folder);
@@ -2574,7 +2588,7 @@ export async function twin(game, options = {}) {
   // memories of play, for every twin of the version, so one function asked for by itself starts where it does in a
   // check of them all
   const everyAddress = [...new Set(files.flatMap(file => twinsOf.get(file).map(t => t.address)).filter(address => address !== null))].sort((a, b) => a - b);
-  const memories = all.memories && !again ? await memoriesOfPlay({ game, original, copy: copy.path, addresses: everyAddress, names: Array.isArray(all.memories) ? all.memories : [], log }) : null;
+  const memories = all.memories && !again ? await memoriesOfPlay({ game, original, copy: copy.path, addresses: everyAddress, others: [...starts], names: Array.isArray(all.memories) ? all.memories : [], log }) : null;
   const opened = await openOriginal(copy.path, all.frames);
   // the game's own folders, then the build's twins.h for a game that includes it, on the kit of the game's console
   const header = await twinsFolder(folder);

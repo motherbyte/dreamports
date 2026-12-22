@@ -99,8 +99,12 @@ function narrow(dBs) {
  * how loud each one is there, in the console's 10-bit steps, and `silent`, 'dreamport' or 'original', when that one is
  * silent and the other isn't. `machine` is the console, with its `sound` and `frame` (kit/consoles.js). A dip counts as
  * the same, and `compare.dips` lists the frames that were one.
+ *
+ * `compare.ahead(originalOf, next, last)` goes through the original's sound as far as frame `last` needs it, `next`
+ * being the first frame not compared yet, so prove does it while the Dreamport plays those frames. What `compare` then
+ * finds is the same. `ahead` is how many frames that can be.
  */
-export function soundOf(original, machine = { sound: 65536, frame: [280896, 16777216] }) {
+export function soundOf(original, machine = { sound: 65536, frame: [280896, 16777216] }, { ahead = 0 } = {}) {
   // how far the original's sound is looked for, before or after the frame's, in samples: a frame
   const FRAME = machine.sound * machine.frame[0] / machine.frame[1], REACH = Math.round(FRAME);
   const { lengths } = original, starts = new Float64Array(lengths.length + 1);
@@ -112,8 +116,8 @@ export function soundOf(original, machine = { sound: 65536, frame: [280896, 1677
   for (let g = 0; g < lengths.length; g++) starts[g + 1] = starts[g] + lengths[g];
   const blocks = Math.ceil(starts[lengths.length] / STEP) + 1;
   // the original's energy in each band up to the end of each block of STEP samples. A long recording has millions of
-  // them, and a frame only looks about a frame either way, so only the last few frames' are held
-  const HELD = Math.ceil(16 * FRAME / STEP), gathered = new Float64Array(KEYS * HELD), open = new Float64Array(KEYS), energies = new Float64Array(KEYS);
+  // them, and a frame only looks about a frame either way, so only the last few frames' are held, and those read ahead
+  const HELD = Math.ceil((16 + ahead) * FRAME / STEP), gathered = new Float64Array(KEYS * HELD), open = new Float64Array(KEYS), energies = new Float64Array(KEYS);
   let each = new Float64Array(KEYS * Math.ceil(FRAME + 1)), read = 0, block = 1, ended = 0;
   const close = () => {
     for (let k = 0; k < KEYS; k++) {
@@ -122,26 +126,30 @@ export function soundOf(original, machine = { sound: 65536, frame: [280896, 1677
     }
     ended = block++;
   };
+  // the next frame of the original's sound
+  const gather = () => {
+    const samples = original.read(read), n = lengths[read];
+    if (read === coldFrom) filter = makeFilter(machine.sound);
+    if (each.length < KEYS * n) each = new Float64Array(KEYS * n);
+    filter(samples, energies, each);
+    for (let i = 0; i < n; i++) {
+      const own = Math.floor((starts[read] + i) / STEP) + 1;
+      while (block < own) close();
+      for (let k = 0; k < KEYS; k++) open[k] += each[k * n + i];
+    }
+    read++;
+  };
   // on through the original's sound until `wanted`, the block a frame looks at last, is gathered
   const reach = wanted => {
-    while (ended < wanted && read < lengths.length) {
-      const samples = original.read(read), n = lengths[read];
-      if (read === coldFrom) filter = makeFilter(machine.sound);
-      if (each.length < KEYS * n) each = new Float64Array(KEYS * n);
-      filter(samples, energies, each);
-      for (let i = 0; i < n; i++) {
-        const own = Math.floor((starts[read] + i) / STEP) + 1;
-        while (block < own) close();
-        for (let k = 0; k < KEYS; k++) open[k] += each[k * n + i];
-      }
-      read++;
-    }
+    while (ended < wanted && read < lengths.length) gather();
     if (read === lengths.length && ended < blocks - 1) close();
   };
 
   // the frames let through as dips, and how many in a row the last of them makes
   const dips = [];
   let run = 0, calm = 0, last = -2;
+  // how far on the last frame that was the same found its sound
+  let lately = 0;
   // a dip is let through only in a run of at most DIP_FRAMES that starts after as many frames the same, so the
   // frames around a sound that is wrong aren't taken for dips
   const settle = (f, kind) => {
@@ -167,13 +175,14 @@ export function soundOf(original, machine = { sound: 65536, frame: [280896, 1677
     const ours = Array.from(energies, e => Math.sqrt(e / Math.max(1, n))), oursSilent = ours.every(level => level < 1);
     reach(Math.min(blocks - 1, Math.round((starts[originalOf[first]] + REACH) / STEP) + Math.round(n / STEP)));
     let best = null, dip = false;
-    for (let shift = -REACH; shift <= REACH; shift += STEP) {
+    // how far the original's sound `shift` samples on is from the frame's: 'same', null with none there, or the worst of it
+    const against = shift => {
       const from = Math.round((starts[originalOf[first]] + shift) / STEP), to = from + Math.round(n / STEP);
-      if (from < 0 || to >= blocks) continue;
+      if (from < 0 || to >= blocks) return null;
       if (to - from >= HELD / 2 || ended - from >= HELD) throw new Error(`Frame ${f}'s sound is longer than the tools hold of the original's, ${n} samples.`);
       const theirs = Array.from({ length: KEYS }, (_, k) => Math.sqrt(Math.max(0, gathered[k * HELD + to % HELD] - gathered[k * HELD + from % HELD]) / ((to - from) * STEP)));
       const theirsSilent = theirs.every(level => level < 1);
-      if (oursSilent && theirsSilent) { settle(f, 'same'); return null; }
+      if (oursSilent && theirsSilent) return 'same';
       let worst = null;
       const dBs = new Float64Array(KEYS);
       for (let k = 0; k < KEYS; k++) {
@@ -182,10 +191,16 @@ export function soundOf(original, machine = { sound: 65536, frame: [280896, 1677
       }
       // one silent and the other not always differs; otherwise every band close enough is the same
       const silent = oursSilent ? 'dreamport' : theirsSilent ? 'original' : null;
-      if (!silent && worst.dB <= TOLERANCE) { settle(f, 'same'); return null; }
-      if (!silent && worst.dB <= DIP && narrow(dBs)) dip = true;
-      const score = (silent ? 1000 : 0) + worst.dB;
-      if (!best || score < best.score) best = { ...worst, silent, score };
+      if (!silent && worst.dB <= TOLERANCE) return 'same';
+      return { ...worst, silent, score: (silent ? 1000 : 0) + worst.dB, dip: !silent && worst.dB <= DIP && narrow(dBs) };
+    };
+    // the same anywhere in reach is the same, so where the last frame's was is tried before going through them all
+    if (against(lately) === 'same') { settle(f, 'same'); return null; }
+    for (let shift = -REACH; shift <= REACH; shift += STEP) {
+      const found = against(shift);
+      if (found === 'same') { lately = shift; settle(f, 'same'); return null; }
+      if (found?.dip) dip = true;
+      if (found && (!best || found.score < best.score)) best = found;
     }
     // none of the original's sound to set it against, as an emulator that never gave any
     if (!best && !oursSilent) {
@@ -199,6 +214,12 @@ export function soundOf(original, machine = { sound: 65536, frame: [280896, 1677
     };
   };
   compare.dips = dips;
+  compare.ahead = (originalOf, next, last) => {
+    coldFrom ??= originalOf[0];
+    // never so far that what the next frame looks at first would be let go of
+    const oldest = Math.round((starts[originalOf[Math.max(0, next - WIDE)]] - REACH) / STEP);
+    while (read < lengths.length && read <= originalOf[last] && Math.floor(starts[read + 1] / STEP) + 2 - oldest < HELD) gather();
+  };
   return compare;
 }
 

@@ -4,8 +4,11 @@
 // numbers, and its picture when one is wanted, and on stderr the line that says what it ran at.
 
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { runReference } from '../lib/run-reference.mjs';
+import { LOCAL } from '../lib/paths.mjs';
+import { makeRoom, runReference } from '../lib/run-reference.mjs';
 
 const WIDTH = 4, HEIGHT = 2, FRAMES = 4;
 // Every pixel is 0x0400, the lower screen's colour in the Nintendo DS's test while X is held: two of them read as a
@@ -55,4 +58,33 @@ test('a stream with more than was asked for is one too', async () => {
 test('with no functions, where the stream\'s size is known, a short or a long one is a plain error', async () => {
   await assert.rejects(run({ functions: [], lose: 2 }), /handed over 64 bytes, which don't hold its 4 frames as the tools read them: 80 were wanted/);
   await assert.rejects(run({ functions: [], handed: 3, wanted: 2 }), /handed over 96 bytes, which don't hold its 4 frames as the tools read them: 80 were wanted/);
+});
+
+test('the kept plays take no more than their room, the longest unused going first and one in use never', () => {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const folder = mkdtempSync(join(LOCAL, 'tmp', 'kept-plays-')), now = Date.now(), DAY = 24 * 3600 * 1000;
+  // each play's name says how long ago it was used, and each holds 100 bytes in two files
+  const fill = ages => {
+    for (const [name, ago] of Object.entries(ages)) {
+      mkdirSync(join(folder, name), { recursive: true });
+      writeFileSync(join(folder, name, 'stdout.bin'), Buffer.alloc(60));
+      writeFileSync(join(folder, name, 'sound.bin'), Buffer.alloc(40));
+      utimesSync(join(folder, name), new Date(now - ago), new Date(now - ago));
+    }
+  };
+  const plays = { now: 0, hours: DAY / 8, day: DAY, week: 7 * DAY, month: 30 * DAY }, left = () => readdirSync(folder).sort();
+  try {
+    fill(plays);
+    makeRoom(folder, { days: 14, bytes: 1000, now });
+    assert.deepEqual(left(), ['day', 'hours', 'now', 'week'], 'what nothing has used in 14 days goes, with room or not');
+    makeRoom(folder, { days: 14, bytes: 250, now });
+    assert.deepEqual(left(), ['hours', 'now'], 'then the longest unused, until the rest fits');
+    fill(plays);
+    makeRoom(folder, { days: 14, bytes: 1000, short: 150, now });
+    assert.deepEqual(left(), ['day', 'hours', 'now'], 'a disk with little room left gets back what it needs');
+    makeRoom(folder, { days: 14, bytes: 0, short: 1e12, now });
+    assert.deepEqual(left(), ['now'], 'one used in the last hour stays whatever the disk needs');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

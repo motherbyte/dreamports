@@ -30,6 +30,8 @@ on:
       - 'tools/lib/explore.h'
       - 'tools/lib/jobs.mjs'
       - 'tools/lib/paths.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/wasm2c.mjs'
       - 'tools/libretro/build.mjs'

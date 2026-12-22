@@ -15,13 +15,20 @@
 // after it have to be the module's as WebAssembly, a wait a frame short has to show, and a write outside the game's
 // memory and a call to a function with no C have to stop it in the same frame as WebAssembly stops (#2203).
 //
+// And a whole proof of it plays again only the recordings that run something a step changed, and finds what playing
+// every one of them finds (lib/played-before.mjs, #2666): after a function of one recording's is changed, after a value a
+// function reads is, once a function a recording stopped for has its C, by its name or by its address, and after the
+// page is. A kept result that isn't what the recording plays is found by the one that plays as a check, and none is taken.
+//
 // The Dreamport is in a folder of its own, games/test-same-memory/, which is removed after.
 
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deserialize, serialize } from 'node:v8';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
 import { withBuildTools } from '../gba/build.mjs';
@@ -37,6 +44,7 @@ const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
 const MEDIA = join(REPO, 'public', 'media');
 const PROGRESS = join(REPO, 'docs', 'progress');
+const KEPT_PLAYS = join(LOCAL, 'proofs', 'recording-cache', GAME);
 // the work memory compared: all of the slow one, and the fast one up to where the console's processor keeps its stack,
 // as a Dreamport's C keeps its own elsewhere
 const WORK_MEMORY = [{ address: '02000000', bytes: 0x40000 }, { address: '03000000', bytes: 0x7E00 }];
@@ -59,7 +67,7 @@ const report = () => {
 
 function tidy() {
   const kept = readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file));
-  for (const path of [gameFolder(GAME), WORK, join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(LOCAL, 'c', 'twins', GAME),
+  for (const path of [gameFolder(GAME), WORK, KEPT_PLAYS, ...['results', 'captures', join('c', 'twins'), join('c', 'functions'), join('c', 'marked')].map(folder => join(LOCAL, folder, GAME)),
     join(PROGRESS, `${GAME}.svg`), join(PROGRESS, `${GAME}-c.svg`), ...kept]) rmSync(path, { recursive: true, force: true });
 }
 
@@ -181,10 +189,18 @@ async function main() {
   }
 
   console.log('A line of the Dreamport written wrong');
+  // a quick round plays a build of its own, with no pass for the waits, on a page of its own (lib/quick-page.js, #2666),
+  // and has to say of each what prove says from the game a player gets, which it leaves as it was
+  const played = join(gameFolder(C_GAME), 'src', 'game.wasm'), lineOf = (out, words) => out.split('\n').find(line => line.includes(words))?.trim();
   const wrong = async (what, change, expects) => {
     writeProgram(change);
+    const left = createHash('sha1').update(readFileSync(played)).digest('hex'), quickly = dp('prove', C_GAME, 'buttons', '--quick');
+    const untouched = createHash('sha1').update(readFileSync(played)).digest('hex') === left;
     run = dp('prove', C_GAME, 'buttons');
     found = report();
+    const at = found.firstDifference?.frame, held = lineOf(run.out, 'The work memory first differs'), why = found.stopped?.error;
+    check(untouched && quickly.status !== 0 && at !== undefined && new RegExp(`frames that differs is frame ${at}\\b`).test(quickly.out) && lineOf(quickly.out, 'The work memory first differs') === held
+      && (!why || quickly.out.includes(why)), `--quick stops at the same frame, ${at}, and says the same of it: ${lineOf(quickly.out, 'buttons:')}`);
     if (found.frames !== 600) console.log(run.out);
     check(run.status !== 0 && found.frames === 600 && expects(found), `${what}: ${JSON.stringify({ frame: found.firstDifference?.frame, pixels: found.firstDifference?.pixels, memory: found.memory?.firstDifference && { frame: found.memory.firstDifference.frame, bytes: found.memory.firstDifference.bytes, first: found.memory.firstDifference.first?.address } })}`);
   };
@@ -216,6 +232,8 @@ async function main() {
   writeProgram();
   run = dp('prove', C_GAME, 'buttons', '--quick');
   check(run.status === 0 && run.out.includes('all 600 frames the same'), 'and the program as it is matches again');
+
+  await whatStands();
 
   if (process.platform === 'win32') console.log('Not tried on Windows: prove --computer (#2205)');
   else {
@@ -273,6 +291,94 @@ async function main() {
     run = dpWith(noBrowser, 'prove', GAME, 'buttons', '--computer');
     check(run.status !== 0 && run.out.includes('in JavaScript'), 'prove --computer refuses a JavaScript-only version clearly');
   }
+}
+
+// what a whole proof plays again after a step, and what it finds. The program calls one more function, in a file of its
+// own, as Start's flash ends, and a second recording never presses Start, so it never runs that one
+async function whatStands() {
+  console.log('A whole proof after a step plays the recordings that run what it changed, and no others (#2666)');
+  const progress = join(proofFolder(C_GAME), 'progress.json'), src = join(gameFolder(C_GAME), 'src'), page = join(src, 'main.js');
+  const rowsNow = () => JSON.parse(readFileSync(progress, 'utf8')).recordings;
+  const whole = (...asked) => {
+    const { status, out } = dp('prove', C_GAME, ...asked), said = /^(?:Reused \d+ |All \d+ recordings run what changed).*$/m.exec(out)?.[0] ?? 'nothing kept';
+    return { status, out, reused: Number(/^Reused (\d+) /.exec(said)?.[1] ?? 0), said, rows: rowsNow() };
+  };
+  // whether playing every recording finds the same
+  const asForced = found => {
+    const forced = whole('--force');
+    return forced.reused === 0 && forced.status === found.status && JSON.stringify(forced.rows) === JSON.stringify(found.rows);
+  };
+  // the function's file, with `body` in the function and `rest` beside it
+  const writeMore = (body, rest = '') => writeFileSync(join(src, 'more.c'), `#include "cart.h"\nu16 gSteps[2] = { 0, 0 };\n${rest}void More(void) { ${body} }\n`);
+  const AS_IT_IS = 'gPresses += gSteps[0];';
+  writeProgram({ from: '    Flash();', to: '    Flash();\n    { void More(void); More(); }' });
+  writeMore(AS_IT_IS);
+  writeFileSync(join(proofFolder(GAME), 'recordings', 'arrows.json'), `${JSON.stringify({ about: 'The arrows, and nothing else.', frames: 400, held: [[0, []], [60, ['RIGHT']], [100, ['DOWN']], [160, ['LEFT', 'UP']], [220, []]] }, null, 2)}\n`);
+
+  let found = whole();
+  check(found.status === 0 && found.reused === 0 && found.rows.arrows?.matched === 400 && found.rows.buttons?.matched === 600, `the first time, both play and match: ${found.said}`);
+  const right = JSON.stringify(found.rows);
+  found = whole();
+  check(found.status === 0 && found.reused === 2 && JSON.stringify(found.rows) === right && found.out.includes('buttons: all 600 frames the same'), `with nothing changed, neither plays, and it says the same of them: ${found.said}`);
+
+  const changes = async (what, change, expects) => {
+    await change();
+    found = whole();
+    check(found.reused === 1 && expects(found), `${what}: ${found.said} ${JSON.stringify({ buttons: found.rows.buttons.differs[0], stopped: report().stopped?.error })}`);
+    check(found.rows.arrows.matched === 400 && asForced(found), 'and playing both again finds the same');
+  };
+  await changes('a function changed is found by the recording that runs it', () => writeMore(`${AS_IT_IS} gPresses++;`),
+    r => r.status !== 0 && / The other runs what changed since: More\.$/.test(r.said) && r.rows.buttons.differs[0]?.[0] > 340);
+  await changes('put back, it plays there again', () => writeMore(AS_IT_IS), r => r.status === 0 && JSON.stringify(r.rows) === right);
+  await changes('a value the function reads is changed, and none of its code', () => writeFileSync(join(src, 'more.c'), readFileSync(join(src, 'more.c'), 'utf8').replace('{ 0, 0 }', '{ 1, 0 }')),
+    r => r.status !== 0 && / The other runs what changed since: More\.$/.test(r.said) && r.rows.buttons.differs[0]?.[0] > 340);
+  // a function with no C yet stops the recording that calls it, which stands until the function has some, in a file of its
+  // own, declared where the table of twins is
+  const writeLater = (comment, declared) => {
+    writeFileSync(join(src, 'later.c'), `#include "cart.h"\n${comment}${declared} {}\n`);
+    writeFileSync(join(src, 'cart.h'), header.replace(/#endif\s*$/, `${declared};\n#endif\n`));
+  };
+  const withoutLater = () => {
+    rmSync(join(src, 'later.c'));
+    writeFileSync(join(src, 'cart.h'), header);
+  };
+  await changes('a function with no C yet is called by its name', () => writeMore(`${AS_IT_IS} sub_8000900();`, 'void sub_8000900(void);\n'), () => /sub_8000900, which has no code/.test(report().stopped?.error ?? ''));
+  found = whole();
+  check(found.reused === 2, `and nothing plays while it has none: ${found.said}`);
+  await changes('it plays again once the function has its C', () => writeLater('', 'void sub_8000900(void)'), r => report().stopped === undefined && r.rows.buttons.matched === 600);
+  withoutLater();
+  await changes('one is called by its address', () => writeMore(`${AS_IT_IS} CALL((void (*)(void))0x08000901)();`), () => /0x08000901, which has no code/.test(report().stopped?.error ?? ''));
+  await changes('it plays again once the address has a twin', () => writeLater('/** Later, 0x08000900: nothing the cartridge has there. */\n', 'void Later(void)'), r => report().stopped === undefined && r.rows.buttons.matched === 600);
+  withoutLater();
+
+  writeMore(AS_IT_IS);
+  const before = readFileSync(page, 'utf8');
+  whole();
+  writeFileSync(page, `${before}\n// a line more\n`);
+  found = whole();
+  check(found.status === 0 && /^All 2 recordings run what changed .*\/src\/main\.js\.$/.test(found.said), `the page changed, and both play again: ${found.said}`);
+  writeFileSync(page, before);
+  whole();
+
+  // a kept result that's wrong, as if something it stands by had been left out: on a new build of the game, one
+  // recording that runs nothing that changed plays all the same, and what it finds is held to what was kept of it
+  const folder = join(KEPT_PLAYS, 'c', 'played', 'recordings', 'arrows'), [newest] = readdirSync(folder).map(name => join(folder, name)).sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  const bytes = readFileSync(newest), from = 4 + bytes.readUInt32LE(0), play = deserialize(gunzipSync(bytes.subarray(from))), wrong = { matched: 399, differs: [[399, 399]] };
+  Object.assign(play.found, wrong);
+  writeFileSync(newest, Buffer.concat([bytes.subarray(0, from), gzipSync(serialize(play))]));
+  const rows = JSON.parse(readFileSync(progress, 'utf8'));
+  Object.assign(rows.recordings.arrows, wrong);
+  writeFileSync(progress, `${JSON.stringify(rows, null, 2)}\n`);
+  writeMore(`${AS_IT_IS} gPresses += 2;`);
+  found = whole();
+  check(found.reused === 1 && found.out.includes("arrows doesn't play as its kept result says") && found.rows.arrows.matched === 400 && found.rows.buttons.differs[0]?.[0] > 340, `a kept result that's wrong is found by the one that plays as a check, and none is taken: ${found.out.split('\n').find(line => line.includes('its kept result'))}`);
+  check(asForced(found), 'and playing both again finds the same');
+
+  rmSync(join(src, 'more.c'));
+  rmSync(join(proofFolder(GAME), 'recordings', 'arrows.json'));
+  writeProgram();
+  found = whole();
+  check(found.status === 0 && found.rows.buttons.matched === 600 && !found.rows.arrows, 'and the program as it is matches again');
 }
 
 const kept = { status: readFileSync(STATUS), copies: existsSync(COPIES) ? readFileSync(COPIES) : null };

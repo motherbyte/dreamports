@@ -104,6 +104,7 @@ export function hydrateWorktree(mainRepo, wtPath) {
     'reference',
     join('proofs', 'recording-cache'),
     join('twin', 'proven-cache'),
+    'memories',
   ]) {
     const src = join(mainLocal, relCache);
     const dst = join(wtLocal, relCache);
@@ -114,11 +115,11 @@ export function hydrateWorktree(mainRepo, wtPath) {
     linkOrCopy(src, dst);
   }
   // Seed mutable per-game caches once so linked worktrees start warm without colliding on writes.
-  const seedDirOnce = (src, dst) => {
+  const seedDirOnce = (src, dst, filter) => {
     if (!existsSync(src) || existsSync(dst)) return;
     try {
       mkdirSync(dirname(dst), { recursive: true });
-      cpSync(src, dst, { recursive: true, force: false, errorOnExist: false });
+      cpSync(src, dst, { recursive: true, force: false, errorOnExist: false, ...(filter ? { filter } : {}) });
     } catch {}
   };
   seedDirOnce(join(mainLocal, 'c', 'stack'), join(wtLocal, 'c', 'stack'));
@@ -129,7 +130,9 @@ export function hydrateWorktree(mainRepo, wtPath) {
     try {
       for (const entry of readdirSync(mainTwin, { withFileTypes: true })) {
         if (entry.name === 'proven-cache') continue;
-        seedDirOnce(join(mainTwin, entry.name), join(wtTwin, entry.name));
+        // but not a Game Boy Advance version's memories of play as the tools before #2666 kept them, 200 MB and more of
+        // them: they're read from the shared folder now
+        seedDirOnce(join(mainTwin, entry.name), join(wtTwin, entry.name), path => !(basename(path) === 'memories.bin' && basename(dirname(path)) === 'c' && existsSync(join(dirname(path), 'memories.json'))));
       }
     } catch {}
   }
