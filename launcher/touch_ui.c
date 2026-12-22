@@ -16,6 +16,8 @@
 /* The fewest of their own pixels the buttons need on a window's shorter side: upright, the pad, Select and the face
    buttons then stand side by side. */
 #define DP_TOUCH_LEAST_SIDE 312
+/* What stays free on each side of Select, upright, where a phone's own strips leave the buttons little room. */
+#define DP_TOUCH_SELECT_GAP 8
 
 static int clamp_int(int v, int lo, int hi) {
   if (v < lo) return lo;
@@ -224,12 +226,25 @@ void dp_touch_ui_compute_layout(
   out->controls_visible = controls_visible ? 1 : 0;
   out->pad_size = pad;
 
+  /* Upright, the pad and the face buttons stand on either side of Select. A phone that keeps a strip at each side for
+     its own gestures, as Android does for going back, leaves less room than they take: they reach into the strips then,
+     rather than under Select, and never nearer the edge than with no strips. A screen that asks for nothing isn't a
+     phone's, and every button stays where it was there. */
+  int pad_left = edge_left;
+  int pad_right = edge_right;
+  if (out->portrait && k > 1.0f) {
+    int most = (area_w - 72) / 2 - DP_TOUCH_SELECT_GAP - pad;
+    if (most < edge) most = edge;
+    if (pad_left > most) pad_left = most;
+    if (pad_right > most) pad_right = most;
+  }
+
   /* Settings / Menu button (44x44 with 2px margin for outward 2px pixel frame). */
   out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 2, 44, 44 };
 
   /* D-pad (bottom left) and face diamond (bottom right). */
-  out->dpad = (dp_touch_rect){ edge_left, area_h - edge_bottom - pad, pad, pad };
-  out->face = (dp_touch_rect){ area_w - edge_right - pad, area_h - edge_bottom - pad, pad, pad };
+  out->dpad = (dp_touch_rect){ pad_left, area_h - edge_bottom - pad, pad, pad };
+  out->face = (dp_touch_rect){ area_w - pad_right - pad, area_h - edge_bottom - pad, pad, pad };
 
   int btn_d = (int)(0.38 * (double)pad + 0.5);
   int off31 = (int)(0.31 * (double)pad + 0.5);
@@ -243,10 +258,10 @@ void dp_touch_ui_compute_layout(
   int sh_y = area_h - edge_bottom - pad - 16 - 30;
   int pill_w = (pad - 8) / 2;
   int right_x = out->face.x;
-  out->shoulders_left = (dp_touch_rect){ edge_left, sh_y, pad, 30 };
+  out->shoulders_left = (dp_touch_rect){ pad_left, sh_y, pad, 30 };
   out->shoulders_right = (dp_touch_rect){ right_x, sh_y, pad, 30 };
-  out->lt_btn = (dp_touch_rect){ edge_left + 2, sh_y + 2, pill_w - 4, 26 };
-  out->lb_btn = (dp_touch_rect){ edge_left + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
+  out->lt_btn = (dp_touch_rect){ pad_left + 2, sh_y + 2, pill_w - 4, 26 };
+  out->lb_btn = (dp_touch_rect){ pad_left + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
   out->rb_btn = (dp_touch_rect){ right_x + 2, sh_y + 2, pill_w - 4, 26 };
   out->rt_btn = (dp_touch_rect){ right_x + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
 

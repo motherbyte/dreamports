@@ -227,6 +227,63 @@ static void test_layout_dense_phone(void) {
   assert(lay.scale == 1.0f && lay.area_w == 300 && lay.area_h == 300);
 }
 
+/* A phone held upright that keeps a strip at each side for its own gestures, as Android does for going back: the pad and
+   the face buttons stay as large, and stand clear of Select and Start. */
+static void test_layout_side_strips(void) {
+  /* the strips in the screen's pixels, and how far in the pad and the face buttons then stand, in their own */
+  static const struct { int w, h; float step; int left, right, pad_in, face_in; } on[] = {
+    { 1080, 2400, 2.75f, 79, 79, 27, 27 },
+    { 1080, 2400, 2.75f, 105, 105, 27, 27 },
+    { 1080, 2400, 2.75f, 79, 0, 27, 14 },
+    { 1080, 2400, 2.75f, 0, 79, 14, 27 },
+    { 1080, 2400, 2.75f, 22, 22, 22, 22 },
+    { 720, 1600, 2.0f, 60, 60, 21, 21 },
+    { 1080, 2400, 3.5f, 101, 101, 16, 16 },
+    { 640, 1136, 2.0f, 60, 60, 14, 14 },   /* never nearer the edge than with no strips */
+    { 2400, 1080, 2.75f, 79, 79, 43, 43 }, /* on its side Select isn't between them */
+    { 990, 960, 2.75f, 110, 110, 54, 54 }
+  };
+  for (size_t i = 0u; i < sizeof on / sizeof *on; i++) {
+    dp_touch_safe_area sa = { 0, 21, on[i].left, on[i].right };
+    dp_touch_safe_area none = { 0, 21, 0, 0 };
+    dp_touch_layout lay, plain;
+    dp_touch_ui_compute_layout(on[i].w, on[i].h, on[i].step, &sa, 240, 160, 1, &lay);
+    dp_touch_ui_compute_layout(on[i].w, on[i].h, on[i].step, &none, 240, 160, 1, &plain);
+    assert(lay.pad_size == plain.pad_size && lay.scale == plain.scale);
+    assert(lay.dpad.x == on[i].pad_in && lay.face.x + lay.face.w == lay.area_w - on[i].face_in);
+    /* the shoulders go with them, Menu stays out of the strips, and the game's picture is where it was */
+    assert(lay.shoulders_left.x == lay.dpad.x && lay.shoulders_right.x == lay.face.x);
+    assert(lay.lt_btn.x - lay.dpad.x == plain.lt_btn.x - plain.dpad.x && lay.lb_btn.x - lay.dpad.x == plain.lb_btn.x - plain.dpad.x);
+    assert(lay.rb_btn.x - lay.face.x == plain.rb_btn.x - plain.face.x && lay.rt_btn.x - lay.face.x == plain.rt_btn.x - plain.face.x);
+    assert((float)(lay.menu_btn.x - 2) * lay.scale >= (float)on[i].left);
+    assert(memcmp(&lay.game_rect, &plain.game_rect, sizeof lay.game_rect) == 0);
+    if (!lay.portrait) continue;
+
+    /* Select and Start are where they were too, with room on both sides */
+    assert(memcmp(&lay.select_btn, &plain.select_btn, sizeof lay.select_btn) == 0);
+    assert(memcmp(&lay.start_btn, &plain.start_btn, sizeof lay.start_btn) == 0);
+    int gap = plain.select_btn.x - (plain.dpad.x + plain.dpad.w);
+    if (gap > 8) gap = 8;
+    assert(lay.select_btn.x - (lay.dpad.x + lay.dpad.w) >= gap && lay.x_btn.x - (lay.select_btn.x + lay.select_btn.w) >= gap);
+    /* a finger at either end of Select and of Start presses that one alone, as do the pad's arm and the X beside them */
+    const struct { float x, y; dp_pad_code code; } at[6] = {
+      { (float)lay.select_btn.x + 1.0f, (float)lay.select_btn.y + 27.0f, DP_PAD_BACK },
+      { (float)lay.select_btn.x + 71.0f, (float)lay.select_btn.y + 27.0f, DP_PAD_BACK },
+      { (float)lay.start_btn.x + 1.0f, (float)lay.start_btn.y + 3.0f, DP_PAD_START },
+      { (float)lay.start_btn.x + 71.0f, (float)lay.start_btn.y + 3.0f, DP_PAD_START },
+      { (float)(lay.dpad.x + lay.dpad.w) - 1.0f, (float)lay.dpad.y + (float)lay.dpad.h * 0.5f, DP_PAD_DPAD_RIGHT },
+      { (float)lay.x_btn.x + 1.0f, (float)lay.x_btn.y + (float)lay.x_btn.h * 0.5f, DP_PAD_X }
+    };
+    dp_touch_ui ui;
+    dp_touch_ui_init(&ui, 60);
+    for (int f = 0; f < 6; f++) {
+      dp_touch_ui_handle_pointer(&ui, &lay, 1u, at[f].x * lay.scale, at[f].y * lay.scale, DP_TOUCH_DOWN);
+      assert(ui.held_pad_mask == 1u << at[f].code);
+      dp_touch_ui_handle_pointer(&ui, &lay, 1u, at[f].x * lay.scale, at[f].y * lay.scale, DP_TOUCH_UP);
+    }
+  }
+}
+
 static void test_dpad_angles(void) {
   float pad = 120.0f;
   uint32_t b_right = 1u << DP_PAD_DPAD_RIGHT;
@@ -524,6 +581,7 @@ int main(void) {
   test_layout_safe_area_and_portrait();
   test_layout_plain_screen();
   test_layout_dense_phone();
+  test_layout_side_strips();
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
   test_render_palette_alpha_and_circles();
