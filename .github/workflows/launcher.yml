@@ -164,7 +164,7 @@ jobs:
           DP_READY_GAME: none
         run: |
           npm run build
-          node launcher/parity.mjs
+          node --test tools/test/launcher-parity.test.mjs
       - run: node --test tools/test/launcher-handhelds.test.mjs
       - run: node --test tools/test/launcher-package.test.mjs
       - run: node launcher/package.mjs --out .dreamports/packages --verify

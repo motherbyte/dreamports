@@ -23,8 +23,9 @@ const hasChrome = () => {
     return false;
   }
 };
-// with no website built, or no browser to open it in, the native launcher plays the presses alone
-const withWebsite = existsSync(join(DIST, 'index.html')) && hasChrome();
+// with no website built, or no browser to open it in, the native launcher plays the presses alone: on GitHub's
+// machines, which have a browser, a missing one is an error
+const withWebsite = existsSync(join(DIST, 'index.html')) && (Boolean(process.env.CI) || hasChrome());
 
 let program;
 const launcher = () => {
@@ -55,10 +56,10 @@ function visitsEveryScreen(states) {
 }
 
 // Two games games/ doesn't have, each first in its row: one for a console with games already, and one for a console
-// with none, whose place among the systems comes first too.
+// with none and never any, whose place among the systems comes first too.
 const MADE_UP = [
   { id: 'a-made-up-game', title: 'A Made-up Game', console: 'gba', platform: 'Game Boy Advance' },
-  { id: 'another-made-up-game', title: 'Another Made-up Game', console: 'gb', platform: 'Game Boy' },
+  { id: 'another-made-up-game', title: 'Another Made-up Game', console: 'a-made-up-console', platform: 'A Made-up Console' },
 ];
 
 /** A games/ with the games compared and the made-up ones. */
@@ -90,14 +91,14 @@ function websiteWithMore() {
         .replace('data-of="gba"', `data-of="${console}"`)).join('') + slot;
     })
     .replace(place('system="gba'), slot => slot
-      .replaceAll('#gba', '#gb')
-      .replace('data-system="gba"', 'data-system="gb"')
-      .replaceAll('Game Boy Advance', 'Game Boy') + slot);
+      .replace('#gba', '#a-made-up-console')
+      .replace('data-system="gba"', 'data-system="a-made-up-console"')
+      .replaceAll('Game Boy Advance', 'A Made-up Console') + slot);
   assert.equal(rows, 3, 'the row on the page and the two rows it can show each have the made-up games');
   for (const { id, console } of MADE_UP) {
     assert.equal(html.split(`data-game="${id}-dreamport" data-of="${console}"`).length - 1, rows, `${id} is in every row`);
   }
-  assert.equal(html.split('data-system="gb"').length - 1, rows, 'the console with no game before is in every row');
+  assert.equal(html.split('data-system="a-made-up-console"').length - 1, rows, 'the console with no game before is in every row');
   writeFileSync(page, html);
   return folder;
 }
