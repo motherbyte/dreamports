@@ -3,9 +3,12 @@
 // map and every console's workflow has the paths the map gives it, and how Check's workflow reads the answer.
 // npm run check runs them, against the repository as it is and against made-up ones.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
 import { BUILT, IDS, OWN_TESTS, PARTS, COMPUTER_ONLY, computerOnly, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
@@ -422,4 +425,43 @@ test('Check takes its parts from the map, after Stack, and its last job waits fo
   const last = check.steps.at(-1);
   assert.equal(last.env.PARTS, '${{ needs.parts.result }}');
   assert.ok(last.run.includes('test "$STACK" = success && test "$PARTS" = success && test "$RESULT" = success && test "$CREDIT" = success'));
+});
+
+test('the light part alone has the main it would merge into, so proofs --check says there when a proof main has was lost (#2719)', () => {
+  const { steps } = parse(repo.text('.github/workflows/check.yml')).jobs.tests;
+  const [checkout, names] = steps;
+  assert.deepEqual(checkout.with, { 'persist-credentials': false, 'fetch-depth': '${{ matrix.part == \'light\' && 2 || 1 }}' });
+  assert.deepEqual(names, { if: 'matrix.part == \'light\'', env: { BASE: '${{ github.base_ref }}' }, run: 'git update-ref "refs/remotes/origin/$BASE" HEAD^1' });
+  assert.ok(steps.findIndex(step => step.run === '${{ matrix.run }}') > 1);
+  // in a folder as deep as the job's, of a pull request main went on without, those two leave main where the tools look
+  // for it, with the merge base they ask git for
+  const folder = mkdtempSync(join(tmpdir(), 'dp-light-')), origin = join(folder, 'origin'), job = join(folder, 'job');
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    mkdirSync(origin);
+    git(origin, 'init', '-q', '-b', 'main');
+    for (const [name, value] of [['user.name', 'Test'], ['user.email', '1+test@users.noreply.github.com'], ['core.autocrlf', 'false'], ['core.hooksPath', '.git/hooks'], ['commit.gpgsign', 'false']]) git(origin, 'config', name, value);
+    const commit = (file, text) => { writeFileSync(join(origin, file), text); git(origin, 'add', file); git(origin, 'commit', '-qm', file); };
+    commit('proofs', 'as the branch found it');
+    git(origin, 'switch', '-qc', 'branch');
+    commit('branch', 'its own');
+    git(origin, 'switch', '-q', 'main');
+    commit('proofs', 'as main has it');
+    const main = git(origin, 'rev-parse', 'HEAD');
+    git(origin, 'switch', '-q', '--detach');
+    git(origin, 'merge', '-q', '--no-ff', '-m', 'merge', 'branch');
+    git(origin, 'update-ref', 'refs/pull/1/merge', 'HEAD');
+    git(origin, 'switch', '-q', 'main');
+    mkdirSync(job);
+    git(job, 'init', '-q');
+    git(job, 'remote', 'add', 'origin', pathToFileURL(origin).href);
+    git(job, 'fetch', '-q', '--no-tags', '--depth=2', 'origin', '+refs/pull/1/merge:refs/remotes/pull/1/merge');
+    git(job, 'checkout', '-q', '--detach', 'refs/remotes/pull/1/merge');
+    git(job, ...names.run.replaceAll('"', '').replace('$BASE', 'main').split(' ').slice(1));
+    assert.equal(git(job, 'rev-parse', '--is-shallow-repository'), 'true');
+    assert.equal(git(job, 'merge-base', 'HEAD', 'refs/remotes/origin/main'), main);
+    assert.equal(git(job, 'show', `${main}:proofs`), 'as main has it');
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

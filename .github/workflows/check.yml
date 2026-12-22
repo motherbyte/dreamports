@@ -112,6 +112,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # the light part has the commit the pull request merges into too, the merge's first parent (#2719)
+          fetch-depth: ${{ matrix.part == 'light' && 2 || 1 }}
+      # named as the branch it is, which is where proofs --check looks for the proofs main has (tools/lib/clips.mjs, mainBase)
+      - if: matrix.part == 'light'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: git update-ref "refs/remotes/origin/$BASE" HEAD^1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
