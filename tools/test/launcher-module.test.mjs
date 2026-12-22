@@ -6072,11 +6072,17 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     writeFileSync(errSrc, `
       #include "module.h"
       #include <string.h>
-      static uint32_t fb[64 * 48];
+      #ifdef FINER
+      static int wide = 192, high = 144;
+      #else
+      static int wide = 64, high = 48;
+      #endif
+      static uint32_t fb[192 * 144];
       static const char *err_msg;
       static int steps;
       static const char *const BUTTONS[] = { "A" };
-      static const dp_module_info INFO = { "err-test", "Err Test", "made-up", "Made-up", "direct", 64, 48, 1, 50, 44100.0, 0, 0, BUTTONS, 1u, NULL, 0u, NULL, 0u, NULL, 0u };
+      static const dp_extra_desc EXTRAS[] = { { "widescreen", "Widescreen", "More around it.", NULL, 0 } };
+      static const dp_module_info INFO = { "err-test", "Err Test", "made-up", "Made-up", "direct", 64, 48, 1, 50, 44100.0, 0, 0, BUTTONS, 1u, NULL, 0u, EXTRAS, 1u, NULL, 0u };
       static const dp_module_info *m_info(void) { return &INFO; }
       static int m_save_path(const char *p) { (void)p; return 1; }
       static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
@@ -6086,7 +6092,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
       static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
       static int m_attached(const char *id) { (void)id; return 0; }
       static int m_eavail(const char *id) { (void)id; return 0; }
-      static int m_eset(const char *id, int on) { (void)id; (void)on; return 0; }
+      static int m_eset(const char *id, int on) { (void)id; (void)on; return 1; }
       static void m_srate(int r, int raw) { (void)r; (void)raw; }
       static int m_start(void) { steps = 0; err_msg = NULL; return 1; }
       static int m_step(const dp_input *in) {
@@ -6095,10 +6101,17 @@ test('a game that stops opens the stopped view in the game, sends its report in 
         return 1;
       }
       static int m_draw(dp_frame *out) {
-        for (int i = 0; i < 64 * 48; i++) fb[i] = 0xFF00FF00u;
-        out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64;
+        for (int i = 0; i < wide * high; i++) fb[i] = 0xFF00FF00u;
+        out->pixels = fb; out->width = wide; out->height = high; out->stride_pixels = wide;
         return 1;
       }
+      #ifdef WIDER
+      DP_MODULE_API int dp_module_set_view(int width, int height) {
+        if (width < 64 || height < 48 || width * height > 192 * 144) return 0;
+        wide = width; high = height;
+        return 1;
+      }
+      #endif
       static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
       static int m_stop(void) { return err_msg != NULL; }
       static const char *m_err(void) { return err_msg; }
@@ -6118,7 +6131,8 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     `);
     const errMod = join(work, `err${ext}`);
     const sharedFlags = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC'] : ['-shared', '-fPIC'];
-    runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', errSrc, '-o', errMod]);
+    const buildErr = (out, ...flags) => runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', ...flags, errSrc, '-o', out]);
+    buildErr(errMod);
     const errDump = join(work, 'err-stopped.bin');
     const errRun = spawnSync(launcher, [
       errMod, '--allow-unsigned', '--headless', '--profile', join(work, 'err-prof'), '--server-url', 'http://127.0.0.1:1',
@@ -6129,6 +6143,46 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     assert.match(errRun.stdout, /^frames=19 /m);
     assert.equal(statSync(errDump).size, sheetFrame * 3);
     assert.ok(!existsSync(join(work, 'err-prof', 'reports')) || readdirSync(join(work, 'err-prof', 'reports')).length === 0, 'a visit too short to report sends and keeps nothing');
+
+    // Behind the sheet the game is where the window had it. Under a phone's touch buttons that's in the room they leave, 22 of the phone's
+    // pixels for each of the game's on its side and 16 held upright, whatever the picked size: a wider view reaches around the original
+    // screen, and a finer picture of that screen doesn't. Without them the picked size says it, so small here that the sheet hides it.
+    const finerMod = join(work, `finer${ext}`), widerMod = join(work, `wider${ext}`);
+    buildErr(finerMod, '-DFINER');
+    buildErr(widerMod, '-DWIDER');
+    await Promise.all([
+      ['plain, on its side', errMod, '2400x1080', 'on', [496, 1904]], ['finer, on its side', finerMod, '2400x1080', 'on', [496, 1904]],
+      ['wider, on its side', widerMod, '2400x1080', 'on', [144, 2256]], ['no touch buttons, on its side', errMod, '2400x1080', 'off', null],
+      ['plain, upright', errMod, '1080x2400', 'on', [640, 1408]], ['finer, upright', finerMod, '1080x2400', 'on', [640, 1408]],
+      ['wider, upright', widerMod, '1080x2400', 'on', [512, 1536]], ['no touch buttons, upright', errMod, '1080x2400', 'off', null],
+    ].map(async ([what, mod, size, touch, place], i) => {
+      const dumped = join(work, `behind-${i}.bin`);
+      const run = await new Promise(done => {
+        const child = spawn(launcher, [
+          mod, '--allow-unsigned', '--headless', '--profile', join(work, `behind-prof-${i}`), '--no-remember', '--server-url', 'http://127.0.0.1:1',
+          '--ui-size', size, '--ui-scale', '2.625', '--touch-controls', touch, '--extra', 'widescreen=1', '--dump-stopped', dumped, '--ui-keys', 'DA',
+        ], { env, stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000 });
+        let err = '';
+        child.stderr.on('data', data => { err += data; });
+        child.on('close', status => done({ status, err }));
+      });
+      assert.equal(run.status, 0, `${what}: ${run.err}`);
+      // how much more green than blue there is along a line beside the sheet: across under it, or down over it
+      const raw = readFileSync(dumped), w = raw.readUInt32LE(0), h = raw.readUInt32LE(4), upright = h > w;
+      const line = Array.from({ length: upright ? Math.floor(h * 0.3) : w }, (_, n) => {
+        const px = 8 + 4 * (upright ? n * w + (w >> 1) : (h - 20) * w + n);
+        return raw[px + 1] - raw[px + 2];
+      });
+      const most = Math.max(...line);
+      if (!place) return assert.ok(most < 20, `${what}: something green shows beside the sheet, ${most}`);
+      // the sheet draws the game blurred, and 1.04 times as large around its middle; its edge is where half the green is left
+      const step = upright ? 2.75 : 2.5, middle = (place[0] + place[1]) / 2;
+      const edges = [line.findIndex(green => green > most / 2), ...(upright ? [] : [line.findLastIndex(green => green > most / 2) + 1])];
+      edges.forEach((edge, side) => {
+        const expected = middle + (place[side] - middle) * 1.04;
+        assert.ok(most > 80 && Math.abs(edge * step - expected) <= step, `${what}: the game's edge is at ${edge * step}, not ${expected}`);
+      });
+    }));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

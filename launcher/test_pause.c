@@ -131,6 +131,65 @@ static int check_window_place(void) {
   return 0;
 }
 
+/* Where the game is behind the sheet as it opens, in the sheet's pixels: what isn't black there. */
+static dp_touch_rect seen_behind(dp_pause_ui *ui) {
+  dp_frame frame;
+  dp_pause_ui_render(ui, &frame);
+  int left = ui->bg_w, top = ui->bg_h, right = 0, bottom = 0;
+  for (int y = 0; ui->bg_sharp && y < ui->bg_h; y++) {
+    for (int x = 0; x < ui->bg_w; x++) {
+      if (ui->bg_sharp[y * ui->bg_w + x] == 0xFF000000u) continue;
+      if (x < left) left = x;
+      if (x >= right) right = x + 1;
+      if (y < top) top = y;
+      if (y >= bottom) bottom = y + 1;
+    }
+  }
+  return (dp_touch_rect){ left, top, right - left, bottom - top };
+}
+
+static int same_place(dp_touch_rect a, dp_touch_rect b) {
+  if (a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h) return 1;
+  fprintf(stderr, "at %d,%d, %dx%d, not at %d,%d, %dx%d\n", a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h);
+  return 0;
+}
+
+/* With the touch buttons the window tells the sheet where the game is, whatever its picked size. The game is 240 by 160
+   and tells its pixels apart by their colours. */
+static int check_told_place(dp_pause_ui *ui) {
+  static const struct { int w, h; float menu; dp_touch_rect at, seen; } told[] = {
+    /* a phone on its side, and upright */
+    { 2400, 1080, 2.5f, { 480, 60, 1440, 960 }, { 192, 24, 576, 384 } },
+    { 1080, 2400, 2.75f, { 60, 704, 960, 640 }, { 21, 256, 350, 233 } },
+    /* nothing new there but a game further down, then one that reached both sides before the phone was turned: it's cut */
+    { 1080, 2400, 2.75f, { 60, 748, 960, 640 }, { 21, 272, 350, 233 } },
+    { 1080, 2400, 2.75f, { -260, 664, 1600, 720 }, { 0, 241, 393, 262 } }
+  };
+  const size_t n = sizeof told / sizeof told[0];
+  ui->display_scale = DP_DISPLAY_SCALE_1X;
+  for (size_t i = 0; i < n; i++) {
+    const float k = told[i].menu;
+    const dp_touch_rect *at = &told[i].at;
+    dp_pause_ui_set_viewport(ui, dp_menu_side(told[i].w, k), dp_menu_side(told[i].h, k));
+    dp_pause_ui_set_window(ui, told[i].w, told[i].h, k, 2.75f);
+    dp_pause_ui_set_game_place(ui, at);
+    if (!same_place(seen_behind(ui), told[i].seen)) return fail("the game behind the sheet should be where the window told");
+    const int x = (int)((float)(at->x + at->w / 2) / k), y = (int)((float)(at->y + at->h / 2) / k);
+    const uint32_t middle = ui->bg_sharp[y * ui->bg_w + x];
+    if (abs((int)(middle & 0xFFu) - 240) > 2 || abs((int)((middle >> 8) & 0xFFu) - 240) > 3) return fail("with its middle in the middle of it");
+    dp_pause_ui_set_game_place(ui, at);
+    if (!ui->bg_valid) return fail("being told the same again should paint nothing again");
+  }
+  ui->display_scale = DP_DISPLAY_SCALE_4X;
+  if (!same_place(seen_behind(ui), told[n - 1].seen)) return fail("and stay there when another size is picked");
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  dp_pause_ui_set_window(ui, 1280, 760, 1.0f, 1.0f);
+  ui->display_scale = DP_DISPLAY_SCALE_2X;
+  dp_pause_ui_set_game_place(ui, NULL);
+  if (!same_place(seen_behind(ui), (dp_touch_rect){ 400, 220, 480, 320 })) return fail("a game nothing is told of should be at its picked size");
+  return 0;
+}
+
 int main(void) {
   if (check_menu_scale() || check_window_place()) return 1;
   /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
@@ -293,6 +352,7 @@ int main(void) {
       return fail("the game behind the sheet should be as large as it was in the window");
     }
   }
+  if (check_told_place(ui)) return 1;
   ui->display_scale = picked;
   dp_pause_ui_invalidate_bg(ui);
 

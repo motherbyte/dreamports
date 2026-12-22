@@ -80,6 +80,8 @@ typedef struct dp_pause_ui {
     int w, h;
     float menu_scale, screen_step;
   } win;
+  /* where the game is in that window, when something else than its picked size says so; empty when nothing does */
+  dp_touch_rect game_place;
   int bg_w;
   int bg_h;
   int bg_mode;
@@ -184,6 +186,12 @@ void dp_pause_ui_set_viewport(dp_pause_ui *ui, int w, int h);
  * window is as large as the sheet.
  */
 void dp_pause_ui_set_window(dp_pause_ui *ui, int w, int h, float menu_scale, float screen_step);
+
+/**
+ * Tells the sheet where the game is in that window, in the window's own pixels, when the touch buttons say so and not its
+ * picked size. With NULL the picked size says it again.
+ */
+void dp_pause_ui_set_game_place(dp_pause_ui *ui, const dp_touch_rect *place);
 
 /** Captures the paused game's framebuffer to show and blur softly behind the sheet. */
 void dp_pause_ui_set_game_frame(dp_pause_ui *ui, const uint32_t *pixels, int width, int height, int stride_pixels);

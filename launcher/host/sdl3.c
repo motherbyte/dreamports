@@ -574,10 +574,19 @@ void dp_host_set_native_ui(dp_host *host, int enabled) {
   (void)update_logical_presentation(host);
 }
 
+/* Whether a game played in `mode` shows the touch buttons now. */
+static int touch_buttons_shown(const dp_host *host, dp_touch_mode mode) {
+  return dp_touch_ui_should_show(mode, is_android_platform(), host->touch_seen, host->gamepad != NULL);
+}
+
+/* Whether a game played in `mode` stands in the room of the touch buttons, whatever its picked size: always on a touch
+   screen, also while they're put away for a controller. */
+static int touch_room_used(const dp_host *host, dp_touch_mode mode) {
+  return mode == DP_TOUCH_MODE_ON || (mode != DP_TOUCH_MODE_OFF && (is_android_platform() || host->touch_seen));
+}
+
 static int touch_overlay_active(const dp_host *host) {
-  if (!host || !host->touch_controls_active) return 0;
-  if (host->touch_mode == DP_TOUCH_MODE_OFF) return 0;
-  return host->touch_controls_visible || is_android_platform() || host->touch_seen || host->touch_mode == DP_TOUCH_MODE_ON;
+  return host && host->touch_controls_active && touch_room_used(host, host->touch_mode);
 }
 
 float dp_host_screen_step(const dp_host *host) {
@@ -590,21 +599,11 @@ static int real_inset(int inset, int real_side, int win_side) {
   return inset > 0 && win_side > 0 ? (int)SDL_ceil((double)inset * (double)real_side / (double)win_side) : 0;
 }
 
-/* Lays the touch buttons and the game's picture out in the window's own pixels, the buttons as large as the screen asks
-   for. The room is measured for the game's original screen, and a frame that shows more of the game reaches around it. */
-static void refresh_touch_layout(dp_host *host) {
-  if (!host) return;
+/* Lays the touch buttons, when they're `shown`, and a game of `game_w` by `game_h` out in the window as it is now, in its
+   own pixels, the buttons as large as the screen asks for. */
+static void lay_touch_out(dp_host *host, int game_w, int game_h, int shown, dp_touch_layout *out) {
   int win_w = 0, win_h = 0;
   get_real_size(host, &win_w, &win_h);
-
-  int vis = host->touch_controls_active
-    ? dp_touch_ui_should_show(host->touch_mode, is_android_platform(), host->touch_seen, host->gamepad != NULL)
-    : 0;
-  if (!vis && host->prev_touch_controls_visible) {
-    dp_touch_ui_release_all(&host->touch_ui);
-  }
-  host->prev_touch_controls_visible = vis;
-  host->touch_controls_visible = vis;
 
   dp_touch_safe_area sa;
   memset(&sa, 0, sizeof sa);
@@ -618,11 +617,33 @@ static void refresh_touch_layout(dp_host *host) {
     sa.bottom = real_inset(units_h - (srect.y + srect.h), win_h, units_h);
   }
 
+  dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, game_w, game_h, shown, out);
+}
+
+/* Lays the touch buttons and the game's picture out. The room is measured for the game's original screen, and a frame
+   that shows more of the game reaches around it. */
+static void refresh_touch_layout(dp_host *host) {
+  if (!host) return;
+  int vis = host->touch_controls_active && touch_buttons_shown(host, host->touch_mode);
+  if (!vis && host->prev_touch_controls_visible) {
+    dp_touch_ui_release_all(&host->touch_ui);
+  }
+  host->prev_touch_controls_visible = vis;
+  host->touch_controls_visible = vis;
+
   int gw = host->touch_ui.game_w > 0 ? host->touch_ui.game_w : (host->tex_width > 0 ? host->tex_width : 240);
   int gh = host->touch_ui.game_h > 0 ? host->touch_ui.game_h : (host->tex_height > 0 ? host->tex_height : 160);
-  dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, gw, gh, vis,
-                             &host->touch_layout);
+  lay_touch_out(host, gw, gh, vis, &host->touch_layout);
   if (host->view_w > 0) dp_touch_ui_place_view(&host->touch_layout, host->tex_width, host->tex_height);
+}
+
+int dp_host_game_behind(dp_host *host, dp_touch_mode mode, int game_w, int game_h, int view_w, int view_h, dp_touch_rect *out) {
+  if (!host || !out || game_w <= 0 || game_h <= 0 || !touch_room_used(host, mode)) return 0;
+  dp_touch_layout layout;
+  lay_touch_out(host, game_w, game_h, touch_buttons_shown(host, mode), &layout);
+  dp_touch_ui_place_view(&layout, view_w, view_h);
+  *out = layout.game_rect;
+  return 1;
 }
 
 int dp_host_fit_view(dp_host *host, int max_w, int max_h, int *out_w, int *out_h) {
