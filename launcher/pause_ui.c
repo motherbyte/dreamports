@@ -407,8 +407,10 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     L->pref_grp_y = ry;
     add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, 48, 3, 1, 0);
     ry += 48 + 2;
-    add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, 54, 3, 0, 0);
-    ry += 54 + 2;
+    if (!ui->size_settled) {
+      add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, 54, 3, 0, 0);
+      ry += 54 + 2;
+    }
 
     int op_h = 54;
     add_stop(L, STOP_OPACITY, -1, COL_RIGHT, L->right_x, ry, L->right_w, op_h, 3, 0, 1);

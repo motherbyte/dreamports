@@ -3081,6 +3081,9 @@ static int run_pause_sheet(
   ui->display_scale = opts->display_scale;
   ui->integer_scale = opts->integer_scale;
   ui->touch_opacity = opts->touch_opacity;
+  /* only a finger on the game itself brings the touch buttons out, so this can't change while the sheet is open */
+  dp_touch_rect in_room;
+  ui->size_settled = dp_host_game_behind(host, opts->touch_mode, ui->base_game_w, ui->base_game_h, 0, 0, &in_room);
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_pause_ui_set_theme(ui, theme->pref, theme->mode);
   if (stopped) {

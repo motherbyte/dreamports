@@ -190,6 +190,30 @@ static int check_told_place(dp_pause_ui *ui) {
   return 0;
 }
 
+/* A press on every pixel down the right column at 1280 by 760, near its end, where a row's control is: how many of them
+   pick a size, and how many say how solid the touch buttons are. */
+static void press_down_the_rows(dp_pause_ui *ui, int *sizes, int *opacities) {
+  *sizes = *opacities = 0;
+  for (int y = 0; y < 760; y++) {
+    int extra = -1;
+    ui->touch_opacity = DP_TOUCH_OPACITY_MIN;
+    const int act = dp_pause_ui_step_input(ui, 0u, 0, 956, y, 1, &extra);
+    *sizes += act == DP_PAUSE_ACT_SCALE_NEXT || act == DP_PAUSE_ACT_SCALE_PREV;
+    *opacities += act == DP_PAUSE_ACT_OPACITY;
+  }
+}
+
+/* How far the sheet's rows scroll on a small phone held upright, which can't show them all at once. */
+static int scroll_to_the_end(dp_pause_ui *ui) {
+  dp_pause_ui_set_viewport(ui, 360, 640);
+  ui->scroll_top = 0;
+  for (int turn = 0; turn < 100; turn++) (void)dp_pause_ui_scroll_wheel(ui, -1);
+  const int end = ui->scroll_top;
+  ui->scroll_top = 0;
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  return end;
+}
+
 int main(void) {
   if (check_menu_scale() || check_window_place()) return 1;
   /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
@@ -446,6 +470,28 @@ int main(void) {
   if (dp_pause_ui_step_input(ui, DP_UI_LEFT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
       ui->touch_opacity != DP_TOUCH_OPACITY_MIN) {
     return fail("opacity should clamp cleanly at min");
+  }
+
+  /* Resolution is there only where the picked size counts. Where the touch buttons say how large the game is, Button opacity
+     comes right after Sound, by key and by press, and on a phone the sheet is a row shorter. */
+  {
+    int sizes = 0, opacities = 0;
+    press_down_the_rows(ui, &sizes, &opacities);
+    if (sizes != 54 || opacities != 54) return fail("expected a row to pick a size in and one for the buttons' opacity");
+    const int scroll = scroll_to_the_end(ui);
+    ui->size_settled = 1;
+    if (scroll <= 56 || scroll_to_the_end(ui) != scroll - 56) return fail("without Resolution the rows should close up");
+    press_down_the_rows(ui, &sizes, &opacities);
+    if (sizes != 0 || opacities != 54) return fail("no press should pick a size that says nothing");
+    ui->focus = 9;
+    if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND ||
+        dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+        dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY) {
+      return fail("Button opacity should come right after Sound");
+    }
+    dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+    if (ui->focus != 0) return fail("and be the last row");
+    ui->size_settled = 0;
   }
 
   /* Clicking outside the sheet (top-left backdrop corner) resumes game */

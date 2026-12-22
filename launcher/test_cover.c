@@ -398,6 +398,19 @@ static void check_game_behind(float scale, const int on[2][5]) {
       goes_on = (SDL_Rect){ told.x, told.y, told.w, told.h };
     }
   }
+
+  /* a controller puts the buttons away, and the game keeps a touch screen's room */
+  SDL_VirtualJoystickDesc pad;
+  SDL_INIT_INTERFACE(&pad);
+  pad.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+  pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
+  pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+  const SDL_JoystickID id = SDL_AttachVirtualJoystick(&pad);
+  for (int turn = 0; turn < 20 && !dp_host_gamepad_connected(host); turn++) dp_host_poll(host, &ev);
+  CHECK(id != 0 && dp_host_gamepad_connected(host), "a controller is connected");
+  CHECK(dp_host_game_behind(host, DP_TOUCH_MODE_AUTO, SW, SH, 0, 0, &told), "and a menu is told where the game is all the same");
+  CHECK(told.w == SW * on[1][2] && told.h == SH * on[1][2], "as large as with the touch buttons");
+  SDL_DetachVirtualJoystick(id);
   dp_host_close(host);
 }
 

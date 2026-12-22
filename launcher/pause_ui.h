@@ -122,6 +122,7 @@ typedef struct dp_pause_ui {
   int sound_on;
   int display_scale;
   int integer_scale;
+  int size_settled; /* the touch buttons say how large the game is, so there's no size to pick */
   int touch_opacity;
 
   char note[256];
