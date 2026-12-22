@@ -79,7 +79,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PLAN: ${{ needs.read.outputs.plan }}
         run: node .github/first-entry/act.mjs
-      # GitHub starts no run for a merge that a job makes, so the new game would wait for the half-hourly look at the site
+      # GitHub starts no run for a merge that a job makes, so the new game would wait hours for the next look at the site
       # (docs/LIVE-SITE.md)
       - name: Start the Live site workflow
         if: contains(needs.read.outputs.plan, '"kind":"merge"')

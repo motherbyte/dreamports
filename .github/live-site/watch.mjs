@@ -64,7 +64,7 @@ export async function liveProblems(site, head, list, newer = async () => false) 
 
 /**
  * Whether a game's tasks changed after the site last read them, which it says in /make/github.json (src/lib/making.ts).
- * Only one run waits at a time, so the half-hourly one can take the place of the one a claim started, and the site would
+ * Only one run waits at a time, so one on a clock can take the place of the one a claim started, and the site would
  * then not show the claim until the next merge. `changed()` gives when they last did.
  */
 async function tasksChanged(site, changed, log) {
@@ -113,7 +113,7 @@ function alerts({ repository = process.env.GITHUB_REPOSITORY, api = process.env.
         body: [
           'Milestone: M4 — Sonic Advance Dreamport on dreamports.net',
           '',
-          'dreamports.net doesn\'t show what\'s in `main`, and putting it live hasn\'t worked. The Live site workflow keeps trying every half hour, and closes this issue by itself once the site is up to date.',
+          'dreamports.net doesn\'t show what\'s in `main`, and putting it live hasn\'t worked. The Live site workflow tries again after every merge and every few hours, and closes this issue by itself once the site is up to date.',
           '',
           '## What it found',
           '',

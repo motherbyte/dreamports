@@ -1,6 +1,6 @@
 name: Live site
 
-# Puts main on dreamports.net (docs/LIVE-SITE.md). After every push, and every half hour in case that run is lost, this
+# Puts main on dreamports.net (docs/LIVE-SITE.md). After every push, and every few hours in case that run is lost, this
 # reads the live site and checks that it was built from main's latest commit, that every Dreamport's cards show the
 # numbers its proof/ folder makes, and that no game's tasks changed since it read them, for which the Make pages workflow
 # starts this (docs/MAKE.md). When it's behind, as it is after a push, this builds main, puts it live and looks again. If
@@ -11,6 +11,7 @@ on:
   push:
     branches: [main]
   schedule:
+    # GitHub starts only some of these, a few hours apart (#2696)
     - cron: '11,41 * * * *'
   workflow_dispatch:
     inputs:

@@ -4,7 +4,7 @@
 
 ## In plain words
 
-Everything merged into `main` is on [dreamports.net](https://dreamports.net) within a few minutes. After every merge, a workflow builds the site on GitHub's machines and puts it live on Cloudflare, which serves it. Then it compares the live site with `main`, and it does that again every half hour, in case a run was lost. If the site is behind and can't be brought up to date, it opens an issue, and closes it again once the site has caught up. So a number on a card can't quietly be out of date.
+Everything merged into `main` is on [dreamports.net](https://dreamports.net) within a few minutes. After every merge, a workflow builds the site on GitHub's machines and puts it live on Cloudflare, which serves it. Then it compares the live site with `main`, and it does that again every few hours, in case a run was lost. If the site is behind and can't be brought up to date, it opens an issue, and closes it again once the site has caught up. So a number on a card can't quietly be out of date.
 
 Cloudflare used to build the site itself. Its builds could fail before they started, through no fault of the code, and nothing told anyone, as with [#274](https://github.com/motherbyte/dreamports/pull/274): its numbers were right in `main`, while both of Sonic Battle Dreamport's cards kept showing the old ones. They also stopped for days whenever a month's free build minutes were used up ([#2632](https://github.com/motherbyte/dreamports/issues/2632)). GitHub's machines have no such limit in a public repository, so they do it now, and Cloudflare's own builds are off ([#2693](https://github.com/motherbyte/dreamports/issues/2693)).
 
@@ -24,19 +24,19 @@ The cards' check runs at the end of every build too, on `dist/`, by `src/integra
 | :--- | :--- |
 | After a merge | It builds `main` and puts it live with `npx wrangler deploy`, in about a minute. The build starts from the parts of the games' builds that the Warm CI caches workflow keeps after each merge, so it takes longer when a game's C has changed, and up to half an hour when most of a game has to be made again. |
 | Right after that | It looks at the live site for up to 3 minutes. If the site is still behind, it opens an issue titled "fix: dreamports.net is behind main", assigned to the repository's owner, and the run fails. |
-| Every half hour | It compares the site with `main` and with the games' tasks, and does the same if it's behind. |
+| Every few hours | It compares the site with `main` and with the games' tasks, and does the same if it's behind. The workflow asks for this every half hour, and GitHub starts only some of the runs that are on a clock: 14 in the three days to 21 December 2026, three to ten hours apart. |
 | When a game's tasks change | [The Make pages](MAKE.md#how-it-stays-current) workflow starts it, and it does the same, as the site read the tasks before that. |
 | When the bot merges [a new game's first files](TEAMS.md) | The First entry workflow starts it, as GitHub starts nothing by itself for a merge a workflow makes. |
 
 Runs that find the issue open add nothing to it and don't fail, so there's one issue and one failure to read about, however long it lasts. The first run that finds the site up to date closes the issue with a comment.
 
-One update runs at a time. A merge waits for the update before it to end, and the workflow then builds `main` as it is by then, so many merges close together make one or two updates, and the site keeps moving. A site built from a later commit of `main`'s than the one a run looks at counts as up to date (#1530). The Readme workflow's commits start no run, and change nothing a visitor sees, so they go live with the next merge or half-hourly look.
+One update runs at a time. A merge waits for the update before it to end, and the workflow then builds `main` as it is by then, so many merges close together make one or two updates, and the site keeps moving. A site built from a later commit of `main`'s than the one a run looks at counts as up to date (#1530). The Readme workflow's commits start no run, and change nothing a visitor sees, so they go live with the next merge or look.
 
 ## When its issue opens
 
 Open the run it links to, and read the step that failed. An error in **Build main** is this repository's, and is fixed with a pull request. One in **Put it live** is Cloudflare's side or the token's: look at [Cloudflare's status page](https://www.cloudflarestatus.com/) first, and if it shows nothing and the log says the token was refused, make a new one, as below. If both steps were skipped, the repository has no token, and needs one.
 
-The workflow keeps trying every half hour. To put `main` live at once, open the Live site workflow in the repository's Actions tab, press Run workflow and tick the box.
+The workflow tries again after the next merge, and when it next looks at the site, which can be hours later. To put `main` live at once, open the Live site workflow in the repository's Actions tab, press Run workflow and tick the box.
 
 ## Setting it up
 
