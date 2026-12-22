@@ -2,6 +2,7 @@
 // a build is asked for and when an issue opens, and a whole run against a stand-in for the site, Cloudflare and GitHub.
 // npm run check runs them. The games are made up.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { problemsWith } from '../../src/lib/cards.mjs';
@@ -412,5 +413,18 @@ test('an outage issue opened by someone other than the bot is ignored, and malfo
     assert.equal(stand.state.issues[1].state, 'closed');
   } finally {
     stand.close();
+  }
+});
+
+test('the workflow builds the site from what Warm CI caches keeps, by the same names', () => {
+  const workflow = name => readFileSync(new URL(`../workflows/${name}.yml`, import.meta.url), 'utf8');
+  const steps = text => text.split(/\n {6}- /).filter(step => step.startsWith('uses: actions/cache/'));
+  const keyOf = step => /^ +key: (.+)$/m.exec(step)[1];
+  const taken = steps(workflow('live-site'));
+  const kept = steps(workflow('cache')).filter(step => step.startsWith('uses: actions/cache/save@')).map(keyOf);
+  assert.deepEqual(taken.map(step => /^ +path: (.+)$/m.exec(step)[1]), ['.dreamports/c/modules/', '.dreamports/c/stack/', '.dreamports/c/objects/']);
+  for (const step of taken) {
+    assert.ok(step.startsWith('uses: actions/cache/restore@'), 'it only takes them');
+    assert.ok(kept.includes(keyOf(step)), `Warm CI caches keeps nothing by the name ${keyOf(step)}`);
   }
 });
