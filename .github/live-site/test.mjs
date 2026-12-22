@@ -1,6 +1,6 @@
 // Tests of what keeps dreamports.net up to date with main (docs/LIVE-SITE.md): what's wrong with a page's cards, when
-// a build is asked for and when an issue opens, and a whole run against a stand-in for the site, Cloudflare and GitHub.
-// npm run check runs them. The games are made up.
+// main is put live and when an issue opens, a whole run against a stand-in for the site and GitHub, and what the
+// workflows themselves say. npm run check runs them. The games are made up.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -157,52 +157,40 @@ test('a number not measured yet shows as that', async () => {
   assert.deepEqual(await problemsWith([none], reader(pages)), []);
 });
 
-// a run of watch on a made-up clock, in minutes after the commit, with what the site shows at each moment
-async function clocked({ start = 0, behindUntil = Infinity, committed = 0, last = false }) {
-  let time = start;
-  const asked = [];
+// a run of watch on a made-up clock, in minutes, with what the site shows at each moment
+async function clocked({ behindUntil = Infinity, ...rest }) {
+  let time = 0, looks = 0;
   const found = await watch({
     minute: 1,
-    committed,
-    last,
     now: () => time,
     sleep: async (by) => { time += by; },
-    problems: async () => (time >= behindUntil ? [] : ['behind']),
-    ask: async () => asked.push(time),
+    problems: async () => {
+      looks++;
+      return time >= behindUntil ? [] : ['behind'];
+    },
+    ...rest,
   });
-  return { found: found.length > 0, ended: time, asked };
+  return { found: found.length > 0, minutes: Math.round(time), looks };
 }
 
-test('a build that goes live in time means no request for another', async () => {
-  assert.deepEqual(await clocked({ behindUntil: 5 }), { found: false, ended: 5, asked: [] });
+test('the first look is a single one, so a merge goes live with no wait', async () => {
+  assert.deepEqual(await clocked({}), { found: true, minutes: 0, looks: 1 });
+  assert.deepEqual(await clocked({ behindUntil: 0 }), { found: false, minutes: 0, looks: 1 });
 });
 
-test('a build that fails is asked for again, and the second going live ends it', async () => {
-  assert.deepEqual(await clocked({ behindUntil: 15 }), { found: false, ended: 15, asked: [10] });
+test('the last look gives what went live a few minutes to show, and ends as soon as it does', async () => {
+  const never = await clocked({ wait: 3 });
+  assert.deepEqual([never.found, never.minutes], [true, 3]);
+  const soon = await clocked({ wait: 3, behindUntil: 0.9 });
+  assert.deepEqual([soon.found, soon.minutes], [false, 1]);
+  assert.ok(soon.looks < never.looks);
 });
 
-test('twenty minutes behind is as long as Cloudflare\'s builds get after a commit', async () => {
-  assert.deepEqual(await clocked({}), { found: true, ended: 20, asked: [10] });
-});
-
-test('a later run that finds the site long behind asks at once, and looks for ten minutes', async () => {
-  assert.deepEqual(await clocked({ start: 600 }), { found: true, ended: 610, asked: [600] });
-  assert.deepEqual(await clocked({ start: 600, behindUntil: 605 }), { found: false, ended: 605, asked: [600] });
-});
-
-test('a later run soon after a commit still gives it its time', async () => {
-  assert.deepEqual(await clocked({ start: 5 }), { found: true, ended: 20, asked: [10] });
-  assert.deepEqual(await clocked({ start: 15 }), { found: true, ended: 25, asked: [15] });
-});
-
-test('the last look asks for nothing, and only waits a little', async () => {
-  assert.deepEqual(await clocked({ start: 600, last: true }), { found: true, ended: 603, asked: [] });
-  assert.deepEqual(await clocked({ start: 600, last: true, behindUntil: 601 }), { found: false, ended: 601, asked: [] });
-});
-
-// a stand-in for dreamports.net, its Deploy Hook and GitHub's API
-async function standIn({ head, stale = 'old', buildsThatFail = 0 }) {
-  const state = { commit: stale, hooks: 0, issues: [], comments: [], left: buildsThatFail };
+// a stand-in for dreamports.net, built from the commit `stale`, and GitHub's API; from the look numbered `shows` on, the
+// site is built from the commit `new`, `read` is when it read the games' tasks, and `runs` are the Make pages workflow's
+// runs, the newest first
+async function standIn({ stale = 'old' } = {}) {
+  const state = { commit: stale, looks: 0, issues: [], comments: [] };
   const server = createServer((request, response) => {
     let text = '';
     request.on('data', (part) => { text += part; });
@@ -212,13 +200,12 @@ async function standIn({ head, stale = 'old', buildsThatFail = 0 }) {
         response.writeHead(status, { 'Content-Type': 'application/json' });
         response.end(typeof body === 'string' ? body : JSON.stringify(body));
       };
-      if (pathname === '/hook') {
-        assert.equal(request.method, 'POST');
-        state.hooks++;
-        if (state.left-- <= 0) state.commit = head;
-        return send({});
+      if (pathname === '/build.json') {
+        if (++state.looks === state.shows) state.commit = 'new';
+        return send({ commit: state.commit });
       }
-      if (pathname === '/build.json') return send({ commit: state.commit });
+      if (pathname === '/make/github.json' && state.read) return send({ one: { read: state.read, steps: [], free: 0 } });
+      if (pathname === '/repos/x/y/actions/workflows/make-pages.yml/runs' && state.runs) return send({ workflow_runs: state.runs });
       // main's commits in order, oldest first, as GitHub's compare answers for two of them
       const compare = /^\/repos\/x\/y\/compare\/([^.]+)\.\.\.([^.]+)$/.exec(pathname);
       if (compare) {
@@ -263,10 +250,8 @@ async function standIn({ head, stale = 'old', buildsThatFail = 0 }) {
 
 const options = (stand, head, extra = {}) => ({
   site: stand.url,
-  hook: `${stand.url}/hook`,
   head,
   list: [one],
-  committed: Date.now() - 60 * 60_000,
   minute: 20,
   log: () => {},
   behind: () => { stand.state.behind = (stand.state.behind ?? 0) + 1; },
@@ -274,12 +259,21 @@ const options = (stand, head, extra = {}) => ({
   ...extra,
 });
 
-test('a site behind main gets a build from the hook, and then shows nothing wrong, with no issue', async () => {
-  const stand = await standIn({ head: 'new' });
+test('a site behind main is left at once for the workflow to put main live, with no issue', async () => {
+  const stand = await standIn();
   try {
     assert.equal(await run(options(stand, 'new')), true);
-    assert.equal(stand.state.hooks, 1);
-    assert.equal(stand.state.behind, undefined);
+    assert.equal(stand.state.behind, 1);
+    assert.equal(stand.state.looks, 1);
+    assert.deepEqual(stand.state.issues, []);
+
+    // what the workflow put live takes a moment to show, for which the last look waits: no issue at all, and nothing more
+    // to do on the next first look
+    Object.assign(stand.state, { looks: 0, shows: 3 });
+    assert.equal(await run(options(stand, 'new', { last: true, minute: 1000 })), true);
+    assert.equal(stand.state.looks, 3);
+    assert.equal(await run(options(stand, 'new')), true);
+    assert.equal(stand.state.behind, 1);
     assert.deepEqual(stand.state.issues, []);
     assert.deepEqual(await liveProblems(stand.url, 'new', [one]), []);
   } finally {
@@ -287,14 +281,50 @@ test('a site behind main gets a build from the hook, and then shows nothing wron
   }
 });
 
+test('a task that changed after the site read them has main put live again, even if its own run never came', async () => {
+  const stand = await standIn({ stale: 'same' });
+  const said = [];
+  const look = async (extra) => {
+    stand.state.behind = 0;
+    assert.equal(await run(options(stand, 'same', { log: line => said.push(line), ...extra })), true);
+    return stand.state.behind;
+  };
+  const at = (created_at, conclusion = 'success') => ({ created_at, conclusion });
+  try {
+    // the site has nothing to say of them, or GitHub refuses to: the run goes on, and says so
+    assert.equal(await look(), 0);
+    stand.state.read = '2026-12-22T04:10:00.500Z';
+    assert.equal(await look(), 0);
+    assert.equal(said.filter(line => /^::warning::Whether a game's tasks changed .* isn't known/.test(line)).length, 2);
+    // read after the last change, as when the merge that closed the task put main live first
+    stand.state.runs = [at('2026-12-22T04:09:58Z')];
+    assert.equal(await look(), 0);
+    // what isn't a game's task ran nothing, so it changed nothing
+    stand.state.runs.unshift(at('2026-12-22T04:20:00Z', 'skipped'));
+    assert.equal(await look(), 0);
+    // a claim since then, whose run still goes on, or failed to start this one
+    stand.state.runs.unshift(at('2026-12-22T04:21:00Z', null));
+    assert.equal(await look(), 1);
+    stand.state.runs[0].conclusion = 'failure';
+    assert.equal(await look(), 1);
+    // the last look is about main, and says nothing of tasks
+    assert.equal(await look({ last: true }), 0);
+    stand.state.read = '2026-12-22T04:22:00.000Z';
+    assert.equal(await look(), 0);
+    assert.equal(said.filter(line => line.startsWith('::warning::')).length, 2);
+    assert.deepEqual(stand.state.issues, []);
+  } finally {
+    stand.close();
+  }
+});
+
 test('a site built from a later commit of main\'s is up to date, and closes the issue a run for an earlier one opened', async () => {
   // a run looks at a merge, and a bot's commit, which starts no run, lands after it and goes live first (#1530)
-  const stand = await standIn({ head: 'merge', stale: 'bot-commit', buildsThatFail: 99 });
+  const stand = await standIn({ stale: 'bot-commit' });
   stand.state.main = ['older', 'merge', 'bot-commit'];
   stand.state.issues.push({ number: 1, state: 'open', title: TITLE, labels: ['bug'], user: { login: 'github-actions[bot]' } });
   try {
-    assert.equal(await run(options(stand, 'merge', { last: true })), true);
-    assert.equal(stand.state.hooks, 0);
+    assert.equal(await run(options(stand, 'merge')), true);
     assert.equal(stand.state.behind, undefined);
     assert.equal(stand.state.issues[0].state, 'closed');
 
@@ -309,29 +339,10 @@ test('a site built from a later commit of main\'s is up to date, and closes the 
   }
 });
 
-test('builds that keep failing are left for the workflow, which can put main live itself, with no issue yet', async () => {
-  const stand = await standIn({ head: 'new', buildsThatFail: 99 });
-  try {
-    assert.equal(await run(options(stand, 'new')), true);
-    assert.ok(stand.state.hooks >= 1);
-    assert.equal(stand.state.behind, 1);
-    assert.deepEqual(stand.state.issues, []);
-
-    // what the workflow put live shows on the last look: no issue at all
-    stand.state.commit = 'new';
-    assert.equal(await run(options(stand, 'new', { last: true })), true);
-    assert.deepEqual(stand.state.issues, []);
-  } finally {
-    stand.close();
-  }
-});
-
 test('a site still behind on the last look opens one issue, which says what it found, and no more after it', async () => {
-  const stand = await standIn({ head: 'new-commit', stale: 'old-commit', buildsThatFail: 99 });
+  const stand = await standIn({ stale: 'old-commit' });
   try {
-    const hooks = stand.state.hooks;
     assert.equal(await run(options(stand, 'new-commit', { last: true })), false);
-    assert.equal(stand.state.hooks, hooks);
     assert.equal(stand.state.issues.length, 1);
     const [issue] = stand.state.issues;
     assert.equal(issue.title, TITLE);
@@ -344,8 +355,8 @@ test('a site still behind on the last look opens one issue, which says what it f
     assert.equal(await run(options(stand, 'new-commit', { last: true })), true);
     assert.equal(stand.state.issues.length, 1);
 
-    // Cloudflare recovers: the issue closes itself, with a word to say so
-    stand.state.left = 0;
+    // an update goes live: the issue closes itself, with a word to say so
+    stand.state.commit = 'new-commit';
     assert.equal(await run(options(stand, 'new-commit')), true);
     assert.equal(stand.state.issues[0].state, 'closed');
     assert.equal(stand.state.issues[0].state_reason, 'completed');
@@ -356,7 +367,7 @@ test('a site still behind on the last look opens one issue, which says what it f
 });
 
 test('an issue opens even when its owner can\'t be assigned', async () => {
-  const stand = await standIn({ head: 'new', buildsThatFail: 99 });
+  const stand = await standIn();
   stand.state.unassignable = true;
   try {
     assert.equal(await run(options(stand, 'new', { last: true })), false);
@@ -368,7 +379,7 @@ test('an issue opens even when its owner can\'t be assigned', async () => {
 });
 
 test('a site at the right commit that shows the wrong numbers is still behind', async () => {
-  const stand = await standIn({ head: 'same', stale: 'same' });
+  const stand = await standIn({ stale: 'same' });
   try {
     const wrong = made('one', 40.26, 13.89);
     const found = await liveProblems(stand.url, 'same', [wrong]);
@@ -383,21 +394,8 @@ test('a site that doesn\'t answer, or a build with no commit, counts as behind',
   assert.match(found[0], /built from a commit it doesn't name, and main is at abcdef1/);
 });
 
-test('without a Deploy Hook it says so, and doesn\'t stop', async () => {
-  const stand = await standIn({ head: 'new', buildsThatFail: 99 });
-  const said = [];
-  try {
-    assert.equal(await run(options(stand, 'new', { hook: undefined, log: line => said.push(line) })), true);
-    assert.ok(said.some(line => /no CLOUDFLARE_DEPLOY_HOOK secret/.test(line)));
-    assert.equal(stand.state.hooks, 0);
-    assert.equal(stand.state.behind, 1);
-  } finally {
-    stand.close();
-  }
-});
-
 test('an outage issue opened by someone other than the bot is ignored, and malformed build commits are rejected', async () => {
-  const stand = await standIn({ head: 'new-commit', stale: '../../evil', buildsThatFail: 99 });
+  const stand = await standIn({ stale: '../../evil' });
   stand.state.issues.push({ number: 1, state: 'open', title: TITLE, labels: ['bug'], user: { login: 'attacker' } });
   try {
     // non-bot spoofed issue does not suppress opening the real bot alert, and invalid commit is rejected
@@ -416,8 +414,9 @@ test('an outage issue opened by someone other than the bot is ignored, and malfo
   }
 });
 
+const workflow = name => readFileSync(new URL(`../workflows/${name}.yml`, import.meta.url), 'utf8');
+
 test('the workflow builds the site from what Warm CI caches keeps, by the same names', () => {
-  const workflow = name => readFileSync(new URL(`../workflows/${name}.yml`, import.meta.url), 'utf8');
   const steps = text => text.split(/\n {6}- /).filter(step => step.startsWith('uses: actions/cache/'));
   const keyOf = step => /^ +key: (.+)$/m.exec(step)[1];
   const taken = steps(workflow('live-site'));
@@ -430,7 +429,26 @@ test('the workflow builds the site from what Warm CI caches keeps, by the same n
 });
 
 test("the workflow may read pull requests, which the site's credits and steps come from", () => {
-  const workflow = readFileSync(new URL('../workflows/live-site.yml', import.meta.url), 'utf8');
-  const [, allowed] = /^permissions:\n((?: {2}.*\n)+)/m.exec(workflow);
+  const [, allowed] = /^permissions:\n((?: {2}.*\n)+)/m.exec(workflow('live-site'));
   assert.match(allowed, /^ {2}pull-requests: read$/m);
+});
+
+test('an update is never stopped by the one after it, builds main as it is by then, and only goes live once built', () => {
+  const live = workflow('live-site');
+  assert.match(live, /^concurrency:\n {2}group: live-site\n {2}cancel-in-progress: false$/m);
+  assert.match(live, /^ {10}ref: main$/m);
+  const [build] = /- name: Build main\n[^]*?run: npm run build\n/.exec(live);
+  assert.match(build, /^ {8}id: build$/m);
+  assert.match(live, /- name: Put it live\n {8}if: \$\{\{ steps\.build\.outcome == 'success' \}\}\n/);
+});
+
+test('a change to a game\'s tasks starts the workflow, which may see when it was, and so does the bot\'s merge', () => {
+  const started = /^ {8}run: gh workflow run live-site\.yml --repo "\$GITHUB_REPOSITORY" --ref main$/m;
+  assert.match(workflow('make-pages'), started);
+  assert.match(workflow('make-pages'), /^ {6}actions: write$/m);
+  assert.match(workflow('live-site'), /^ {2}actions: read$/m);
+  // GitHub starts no run for a merge that a job makes, so the job starts this one, and it's allowed to
+  const [act] = /\n {2}act:\n[^]*$/.exec(workflow('first-entry'));
+  assert.match(act, /^ {6}actions: write$/m);
+  assert.match(act.split('node .github/first-entry/act.mjs')[1], started);
 });

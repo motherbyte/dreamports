@@ -15,26 +15,20 @@ A game's tasks are opened with the game's label by `npm run dp -- tasks`, and pu
 
 ## How it stays current
 
-The site is built on Cloudflare, and each build reads GitHub's API through `src/lib/making.ts`. So the pages are as current as the last build, and each of these starts one:
+The [Live site workflow](LIVE-SITE.md) builds the site on GitHub's machines and puts it live, and each build reads GitHub's API through `src/lib/making.ts`. So the pages are as current as the last build, and each of these starts one:
 
 | What happens | What starts the build |
 | :--- | :--- |
-| A pull request merges | Cloudflare builds every change to `main`, and [the Live site workflow](LIVE-SITE.md) makes sure it went live |
-| A task is opened, closed, reopened, assigned, unassigned, deleted, moved, or receives a `/claim` or `/release` comment | The Make pages workflow, `.github/workflows/make-pages.yml` |
+| A pull request merges | The Live site workflow itself, `.github/workflows/live-site.yml` |
+| A task is opened, closed, reopened, assigned, unassigned, deleted, moved, or receives a `/claim` or `/release` comment | The Make pages workflow, `.github/workflows/make-pages.yml`, which starts the Live site workflow |
 
-Both workflows start the build through a **Deploy Hook**, a private address Cloudflare gives that builds `main` when anything sends it a request. A build takes about two minutes, so a page shows a claim a few minutes after it's made. Cloudflare skips a second request while a build is still waiting, so many changes close together make one build.
+An update takes a minute or two, so a page shows a claim a few minutes after it's made. While one runs, only the newest waits, so many changes close together make one or two.
 
-From the same answers, every Dreamport's own page takes its contributors, for its credits: the accounts whose pull requests merged into it. Every build also publishes what it read, at [dreamports.net/make/github.json](https://dreamports.net/make/github.json). When GitHub doesn't answer a build, or lists no merged pull request for any Dreamport, as it does for a token that may not read them, the build uses that instead, so the pages keep what they last showed. When neither answers, the build on Cloudflare stops and dreamports.net keeps the pages it has. A build on a contributor's computer goes on without steps or pieces.
+From the same answers, every Dreamport's own page takes its contributors, for its credits: the accounts whose pull requests merged into it. Every build also publishes what it read, at [dreamports.net/make/github.json](https://dreamports.net/make/github.json). When GitHub doesn't answer a build, or lists no merged pull request for any Dreamport, as it does for a token that may not read them, the build uses that instead, so the pages keep what they last showed. When neither answers, the build stops and dreamports.net keeps the pages it has. A build on a contributor's computer goes on without steps or pieces.
 
 ## Setting it up
 
-Everything here is free: GitHub Actions in a public repository, and Workers Builds on Cloudflare's free plan, which builds for up to 3,000 minutes a month. Nothing secret goes in the repository.
-
-1. **The Deploy Hook.** In Cloudflare's dashboard, open Workers & Pages, then the `dreamports` Worker, then Settings, Builds, Deploy Hooks. Make one named `GitHub` for the branch `main` and copy its address.
-2. **Its secret.** In this repository's Settings, Secrets and variables, Actions, add a repository secret named `CLOUDFLARE_DEPLOY_HOOK` with that address. Without it, the workflows say so and build nothing, as in a fork.
-3. **A token, only if needed.** GitHub answers anyone 60 times an hour, which is plenty for a few builds an hour. If a build's log says the Make pages couldn't read GitHub because its hourly limit was reached, make a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with read-only access to public repositories and nothing else, and add it in Cloudflare's dashboard under the Worker's Settings, Builds, Variables and secrets, as a secret named `GITHUB_TOKEN`. It then gets 5,000 an hour.
-
-The Deploy Hook's address works like a password: anyone who has it can start builds. If it's ever seen where it shouldn't be, delete the hook in Cloudflare, make a new one and put its address in the secret.
+There's nothing to set up beyond [the Live site workflow](LIVE-SITE.md#setting-it-up). It reads GitHub with the token every GitHub job gets, which may ask a thousand things an hour, together with the repository's other jobs. A build asks about 60. When fewer than 250 are left in that hour, a build leaves them to the others, says so in its log, and shows what dreamports.net last read.
 
 ## Trying a change
 
