@@ -6,7 +6,7 @@
 // names (kit/c/README.md). A game that started in C, with no JavaScript version, has no page of its own, so its address,
 // /play/<game>/, gets one that sends players on to its version's, /play/<game>/c/. The build stops and names every problem if a folder breaks one of the rules in
 // games/README.md, if a note breaks the rules for notes, or if the site grows past what Cloudflare's free plan takes.
-import { copyFile, cp, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,20 +53,6 @@ export default function games() {
         // each version in C, built from its source rather than from a game.wasm someone left in it
         const built = [];
         const C = LANGUAGES.c.folder;
-        // Cloudflare's build starts with nothing the last one made, but for the folders its build cache keeps, of
-        // which Astro's is one (node_modules/.astro). What the games' builds keep is carried there and back, so a
-        // game nothing has changed in is taken as it was built, and the console's stack, which takes minutes to
-        // read from nothing, is read again only for the files that changed (#2507).
-        const carried = process.env.WORKERS_CI ? join(root, 'node_modules', '.astro', 'dreamports') : null;
-        const CARRY = ['c/modules', 'c/objects', 'c/stack', 'gba/agbcc', 'gba/old_agbcc', 'gba/agbcc.json'];
-        const carry = async (from, to) => {
-          for (const each of CARRY) {
-            if (!(await exists(join(from, each)))) continue;
-            await mkdir(dirname(join(to, each)), { recursive: true });
-            await cp(join(from, each), join(to, each), { recursive: true, force: true, preserveTimestamps: true });
-          }
-        };
-        if (carried) await carry(carried, join(root, '.dreamports'));
         const readyGame = process.env.DP_READY_GAME || null;
         for (const name of found.find(({ kind }) => kind === GAMES).names) {
           const version = join(root, 'games', name, C);
@@ -83,7 +69,6 @@ export default function games() {
           built.push(`${name}/${C}`);
         }
         if (built.length) logger.info(`Built to WebAssembly: ${built.join(', ')}`);
-        if (carried) await carry(join(root, '.dreamports'), carried);
         // a game with no JavaScript version plays at its own address all the same, in its version in another language
         const sent = [];
         for (const name of found.find(({ kind }) => kind === GAMES).names) {
