@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: MIT
  *
  * The cover the host lays over a running game, and the game's half of each launch transition drawn through it:
- * a hidden window is opened, a game's frame presented under each layer, and what the window shows read back.
+ * a hidden window is opened, a game's frame presented under each layer, and what the window shows read back. The menus
+ * and the touch buttons are looked at the same way, on screens that ask for everything to be larger.
  */
 #include "host/host.h"
 #include "mark.h"
@@ -131,6 +132,86 @@ static void check_large_screen(float scale, int win_w, int win_h, int menu_w, in
   dp_host_close(host);
 }
 
+/* How many pixels of the window show `colour`, and the box they lie in. */
+static int find(uint32_t colour, SDL_Rect *box) {
+  int n = 0, x0 = shot_w, y0 = shot_h, x1 = -1, y1 = -1;
+  for (int y = 0; y < shot_h; y++) {
+    for (int x = 0; x < shot_w; x++) {
+      if (!near(at(x, y), colour)) continue;
+      n++;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  *box = (SDL_Rect){ x0, y0, n ? x1 - x0 + 1 : 0, n ? y1 - y0 + 1 : 0 };
+  return n;
+}
+
+/* A game under the touch buttons, on a screen that asks for everything `scale` times as large: a pressed button lights
+   up `lit_px` of the window's pixels across, under the finger that was put on its letter where the window shows it, and
+   the game's picture is a whole `game_px` times as large. */
+static void check_touch_buttons(float scale, int win_w, int win_h, float step, int lit_px, int game_px) {
+  static const char *const BUTTONS[] = { "A", "B" };
+  const uint32_t GREEN = pack(0x20, 0xC0, 0x40), HELD = rgb(DP_TOUCH_COL_HELD);
+  const uint32_t LETTERS[2] = { rgb(DP_TOUCH_COL_A), rgb(DP_TOUCH_COL_B) };
+  dp_console_controls controls;
+  dp_controls_resolve(NULL, "gba", "Game Boy Advance", BUTTONS, 2, &controls);
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "touch";
+  cfg.screen_width = GW;
+  cfg.screen_height = GH;
+  cfg.sound_rate = 48000.0;
+  cfg.headless = 1;
+  cfg.headless_win_w = win_w;
+  cfg.headless_win_h = win_h;
+  cfg.ui_scale = scale;
+  cfg.controls = &controls;
+  cfg.touch_mode = DP_TOUCH_MODE_ON;
+  cfg.touch_opacity = 100;
+  cfg.touch_controls_active = 1;
+  char err[256];
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for the touch buttons");
+  if (!host) return;
+  static uint32_t game[GW * GH];
+  for (int i = 0; i < GW * GH; i++) game[i] = GREEN | 0xFF000000u;
+  dp_frame frame = { game, GW, GH, GW };
+  free(shot);
+  shot = NULL;
+  CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h) && shot_w == win_w && shot_h == win_h,
+        "a game under them");
+  dp_touch_layout lay;
+  CHECK(dp_host_touch_layout(host, &lay) && lay.win_w == win_w && lay.win_h == win_h && lay.scale == step,
+        "the buttons are as large as the screen asks");
+  SDL_Rect box, letter[2];
+  (void)find(GREEN, &box);
+  CHECK(box.w == GW * game_px && box.h == GH * game_px, "as many whole times its size as fit in what they leave");
+  CHECK(find(HELD, &box) == 0, "none of them is pressed");
+  for (int b = 0; b < 2; b++) CHECK(find(LETTERS[b], &letter[b]) > 0, "each has its letter");
+
+  for (int b = 0; b < 2; b++) {
+    const int x = letter[b].x + letter[b].w / 2, y = letter[b].y + letter[b].h / 2;
+    const float nx = ((float)x + 0.5f) / (float)win_w, ny = ((float)y + 0.5f) / (float)win_h;
+    dp_host_events ev;
+    dp_host_inject_touch(host, 7, DP_TOUCH_DOWN, nx, ny);
+    dp_host_poll(host, &ev);
+    CHECK(ev.input.buttons == 1u << b, "a finger on the letter presses that button");
+    free(shot);
+    shot = NULL;
+    CHECK(dp_host_snapshot(host, &shot, &shot_w, &shot_h) && find(HELD, &box) > 0, "which lights up");
+    CHECK(x > box.x && x < box.x + box.w && y > box.y && y < box.y + box.h, "under the finger");
+    CHECK(box.w >= lit_px - 1 && box.w <= lit_px + 1 && box.h >= lit_px - 1 && box.h <= lit_px + 1, "as large as it should be");
+    dp_host_inject_touch(host, 7, DP_TOUCH_UP, nx, ny);
+    dp_host_poll(host, &ev);
+    CHECK(ev.input.buttons == 0u, "until it's lifted");
+  }
+  dp_host_close(host);
+}
+
 /* One key going down, as the system tells it, and what the launcher made of it. */
 static dp_host_events press(dp_host *host, SDL_Scancode code, SDL_Keycode key, SDL_Keymod mod, int again) {
   SDL_Event down;
@@ -225,6 +306,10 @@ int main(void) {
   check_large_screen(1.5f, 1600, 1000, 1067, 667, 1.5f, 2);
   check_large_screen(1.25f, 1000, 700, 800, 560, 1.25f, 1);
   check_large_screen(1.0f, 900, 600, 900, 600, 1.0f, 1);
+  /* a phone, upright and on its side, and a large screen that asks for nothing, where a button's pixel is the window's */
+  check_touch_buttons(2.625f, 1080, 2400, 2.75f, 115, 16);
+  check_touch_buttons(2.625f, 2400, 1080, 2.75f, 115, 22);
+  check_touch_buttons(1.0f, 3840, 2160, 1.0f, 50, 45);
   const uint32_t GREEN = pack(0x20, 0xC0, 0x40), CLEAR = pack(0x10, 0x20, 0x30);
   const uint32_t NIGHT = pack(0x05, 0x0A, 0x24), SKY = pack(0x8F, 0xD1, 0xFF), BLUE = pack(0x1F, 0x5F, 0xD0);
   const uint32_t BEAM = pack(0xBF, 0xE6, 0xFF), RED = pack(0xFF, 0x00, 0x00);

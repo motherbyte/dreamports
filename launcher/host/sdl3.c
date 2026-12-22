@@ -583,10 +583,18 @@ float dp_host_screen_step(const dp_host *host) {
   return touch_overlay_active(host) ? 1.0f : dp_screen_scale_step(get_system_scale(host));
 }
 
+/* A side to keep clear, from the window's units, which are fewer than its pixels on some dense screens, to its pixels:
+   never less than all of it. */
+static int real_inset(int inset, int real_side, int win_side) {
+  return inset > 0 && win_side > 0 ? (int)SDL_ceil((double)inset * (double)real_side / (double)win_side) : 0;
+}
+
+/* Lays the touch buttons and the game's picture out in the window's own pixels, the buttons as large as the screen asks
+   for. */
 static void refresh_touch_layout(dp_host *host) {
   if (!host) return;
   int win_w = 0, win_h = 0;
-  get_host_window_size(host, &win_w, &win_h);
+  get_real_size(host, &win_w, &win_h);
 
   int vis = host->touch_controls_active
     ? dp_touch_ui_should_show(host->touch_mode, is_android_platform(), host->touch_seen, host->gamepad != NULL)
@@ -601,27 +609,29 @@ static void refresh_touch_layout(dp_host *host) {
   memset(&sa, 0, sizeof sa);
   SDL_Rect srect;
   if (host->window && SDL_GetWindowSafeArea(host->window, &srect)) {
-    sa.left = srect.x > 0 ? srect.x : 0;
-    sa.top = srect.y > 0 ? srect.y : 0;
-    int r = win_w - (srect.x + srect.w);
-    int b = win_h - (srect.y + srect.h);
-    sa.right = r > 0 ? r : 0;
-    sa.bottom = b > 0 ? b : 0;
+    int units_w = 0, units_h = 0;
+    get_host_window_size(host, &units_w, &units_h);
+    sa.left = real_inset(srect.x, win_w, units_w);
+    sa.top = real_inset(srect.y, win_h, units_h);
+    sa.right = real_inset(units_w - (srect.x + srect.w), win_w, units_w);
+    sa.bottom = real_inset(units_h - (srect.y + srect.h), win_h, units_h);
   }
 
   int gw = host->touch_ui.game_w > 0 ? host->touch_ui.game_w : (host->tex_width > 0 ? host->tex_width : 240);
   int gh = host->touch_ui.game_h > 0 ? host->touch_ui.game_h : (host->tex_height > 0 ? host->tex_height : 160);
-  dp_touch_ui_compute_layout(win_w, win_h, &sa, gw, gh, vis, &host->touch_layout);
+  dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, gw, gh, vis,
+                             &host->touch_layout);
 }
 
 static void handle_touch_pointer(dp_host *host, uint64_t fid, dp_touch_event_kind kind, float norm_x, float norm_y) {
   if (!host) return;
-  int win_w = 0, win_h = 0;
-  get_host_window_size(host, &win_w, &win_h);
-  float px = norm_x * (float)win_w;
-  float py = norm_y * (float)win_h;
 
   if (!host->touch_controls_active) {
+    /* in a menu a finger is where the pointer would be, in the window's units */
+    int win_w = 0, win_h = 0;
+    get_host_window_size(host, &win_w, &win_h);
+    float px = norm_x * (float)win_w;
+    float py = norm_y * (float)win_h;
     if (kind == DP_TOUCH_DOWN) {
       host->touch_menu_finger = (int64_t)fid;
       host->touch_menu_wx = px;
@@ -643,7 +653,8 @@ static void handle_touch_pointer(dp_host *host, uint64_t fid, dp_touch_event_kin
   if (kind == DP_TOUCH_DOWN) host->touch_seen = 1;
   refresh_touch_layout(host);
   if (touch_overlay_active(host)) {
-    dp_touch_ui_handle_pointer(&host->touch_ui, &host->touch_layout, fid, px, py, kind);
+    dp_touch_ui_handle_pointer(&host->touch_ui, &host->touch_layout, fid, norm_x * (float)host->touch_layout.win_w,
+                               norm_y * (float)host->touch_layout.win_h, kind);
   }
 }
 
@@ -1897,8 +1908,10 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     } else if (touch_overlay_active(host)) {
       const dp_touch_rect *gr = &host->touch_layout.game_rect;
       if (gr->w > 0 && gr->h > 0 && host->tex_width > 0 && host->tex_height > 0) {
-        int ix = (int)(((use_wx - (float)gr->x) * (float)host->tex_width) / (float)gr->w);
-        int iy = (int)(((use_wy - (float)gr->y) * (float)host->tex_height) / (float)gr->h);
+        float px = 0.0f, py = 0.0f;
+        real_from_window(host, use_wx, use_wy, &px, &py);
+        int ix = (int)(((px - (float)gr->x) * (float)host->tex_width) / (float)gr->w);
+        int iy = (int)(((py - (float)gr->y) * (float)host->tex_height) / (float)gr->h);
         out->mouse_x = ix;
         out->mouse_y = iy;
         out->mouse_clicked = click_this_frame ? 1 : 0;
@@ -2026,26 +2039,14 @@ static uint64_t touch_sig_mix(uint64_t h, uint64_t v) {
   return h;
 }
 
-static uint64_t compute_touch_sig(const dp_host *host, int win_w, int win_h) {
+/* What the picture of the touch buttons is drawn from: a button pressed, or any of them somewhere else, draws it anew. */
+static uint64_t compute_touch_sig(const dp_host *host) {
   uint64_t h = 14695981039346656037ull;
-  h = touch_sig_mix(h, (uint64_t)win_w);
-  h = touch_sig_mix(h, (uint64_t)win_h);
+  const unsigned char *layout = (const unsigned char *)&host->touch_layout;
+  for (size_t i = 0u; i < sizeof host->touch_layout; i++) h = touch_sig_mix(h, (uint64_t)layout[i]);
   h = touch_sig_mix(h, (uint64_t)host->touch_ui.opacity);
   h = touch_sig_mix(h, (uint64_t)host->touch_ui.held_pad_mask);
   h = touch_sig_mix(h, (uint64_t)host->touch_ui.menu_held);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.controls_visible);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.x);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.y);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.w);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.game_rect.h);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.menu_btn.x);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.menu_btn.y);
-  h = touch_sig_mix(h, (uint64_t)host->touch_layout.dpad_covers |
-                       ((uint64_t)host->touch_layout.left_shoulders_covers << 1) |
-                       ((uint64_t)host->touch_layout.right_shoulders_covers << 2) |
-                       ((uint64_t)host->touch_layout.select_covers << 3) |
-                       ((uint64_t)host->touch_layout.start_covers << 4) |
-                       ((uint64_t)host->touch_layout.face_covers << 5));
   return h;
 }
 
@@ -2108,8 +2109,7 @@ static int present_texture(dp_host *host, int show) {
 
   if (touch_overlay_active(host)) {
     refresh_touch_layout(host);
-    int win_w = 0, win_h = 0;
-    get_host_window_size(host, &win_w, &win_h);
+    const int win_w = host->touch_layout.win_w, win_h = host->touch_layout.win_h;
     SDL_SetRenderLogicalPresentation(host->renderer, win_w, win_h, SDL_LOGICAL_PRESENTATION_STRETCH);
     host->touch_present_mode = 1;
 
@@ -2123,24 +2123,27 @@ static int present_texture(dp_host *host, int show) {
     SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
 
     if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0 && gr->w > 0) {
-      int max_w = gr->w > 24 ? gr->w - 16 : gr->w;
-      float draw_w = (float)host->overlay_width;
-      float draw_h = (float)host->overlay_height;
-      if (draw_w > (float)max_w && max_w > 0) {
-        float scale = (float)max_w / draw_w;
-        draw_w = (float)max_w;
-        draw_h *= scale;
+      float k = dp_host_menu_scale(host);
+      float max_w = (float)gr->w > 24.0f * k ? (float)gr->w - 16.0f * k : (float)gr->w;
+      float draw_w = (float)host->overlay_width * k;
+      float draw_h = (float)host->overlay_height * k;
+      if (draw_w > max_w && max_w > 0.0f) {
+        draw_h *= max_w / draw_w;
+        draw_w = max_w;
       }
-      float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x;
-      if (ox < (float)gr->x + 4.0f) ox = (float)gr->x + 4.0f;
-      float oy = (float)gr->y + (float)host->overlay_margin_y;
+      float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x * k;
+      if (ox < (float)gr->x + 4.0f * k) ox = (float)gr->x + 4.0f * k;
+      float oy = (float)gr->y + (float)host->overlay_margin_y * k;
       SDL_FRect od = { ox, oy, draw_w, draw_h };
+      SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
       SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &od);
     }
 
-    uint64_t sig = compute_touch_sig(host, win_w, win_h);
-    if (!host->touch_texture || host->touch_tex_w != win_w || host->touch_tex_h != win_h || host->touch_tex_sig != sig) {
-      size_t npx = (size_t)win_w * (size_t)win_h;
+    /* the buttons are drawn in their own pixels, and the picture of them enlarged */
+    const int area_w = host->touch_layout.area_w, area_h = host->touch_layout.area_h;
+    uint64_t sig = compute_touch_sig(host);
+    if (!host->touch_texture || host->touch_tex_w != area_w || host->touch_tex_h != area_h || host->touch_tex_sig != sig) {
+      size_t npx = (size_t)area_w * (size_t)area_h;
       if (npx > host->touch_rgba_cap) {
         uint32_t *nbuf = (uint32_t *)realloc(host->touch_rgba_buf, npx * sizeof(uint32_t));
         if (nbuf) {
@@ -2148,30 +2151,32 @@ static int present_texture(dp_host *host, int show) {
           host->touch_rgba_cap = npx;
         }
       }
-      if (!host->touch_texture || host->touch_tex_w != win_w || host->touch_tex_h != win_h) {
+      if (!host->touch_texture || host->touch_tex_w != area_w || host->touch_tex_h != area_h) {
         if (host->touch_texture) {
           SDL_DestroyTexture(host->touch_texture);
           host->touch_texture = NULL;
         }
         host->touch_texture = SDL_CreateTexture(host->renderer, SDL_PIXELFORMAT_RGBA32,
-                                                SDL_TEXTUREACCESS_STREAMING, win_w, win_h);
+                                                SDL_TEXTUREACCESS_STREAMING, area_w, area_h);
         if (host->touch_texture) {
-          SDL_SetTextureScaleMode(host->touch_texture, SDL_SCALEMODE_NEAREST);
           SDL_SetTextureBlendMode(host->touch_texture, SDL_BLENDMODE_BLEND);
-          host->touch_tex_w = win_w;
-          host->touch_tex_h = win_h;
+          host->touch_tex_w = area_w;
+          host->touch_tex_h = area_h;
         }
       }
       if (host->touch_texture && host->touch_rgba_buf && host->touch_rgba_cap >= npx) {
-        memset(host->touch_rgba_buf, 0, npx * sizeof(uint32_t));
-        dp_touch_ui_render_rgba(&host->touch_ui, &host->touch_layout, host->touch_rgba_buf, win_w, win_h);
-        SDL_UpdateTexture(host->touch_texture, NULL, host->touch_rgba_buf, win_w * (int)sizeof(uint32_t));
+        /* clear, in the colour of the buttons' edges, so an enlarged edge blends into nothing darker */
+        for (size_t i = 0u; i < npx; i++) host->touch_rgba_buf[i] = DP_TOUCH_COL_FRAME & 0x00FFFFFFu;
+        dp_touch_ui_render_rgba(&host->touch_ui, &host->touch_layout, host->touch_rgba_buf, area_w, area_h);
+        SDL_UpdateTexture(host->touch_texture, NULL, host->touch_rgba_buf, area_w * (int)sizeof(uint32_t));
         host->touch_tex_sig = sig;
       }
     }
     if (host->touch_texture) {
-      SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
-      SDL_RenderTexture(host->renderer, host->touch_texture, NULL, &full);
+      const float k = host->touch_layout.scale;
+      SDL_FRect at = { 0.0f, 0.0f, (float)area_w * k, (float)area_h * k };
+      SDL_SetTextureScaleMode(host->touch_texture, menu_scale_mode(k));
+      SDL_RenderTexture(host->renderer, host->touch_texture, NULL, &at);
     }
     if (covered) draw_cover(host, win_w, win_h);
 

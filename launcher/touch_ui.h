@@ -62,9 +62,17 @@ typedef struct dp_touch_safe_area {
   int right;
 } dp_touch_safe_area;
 
+/**
+ * Where everything lies in a window of `win_w` by `win_h` of its own pixels. The buttons, the Menu button too, lie in
+ * pixels of their own, as large as the website's: `area_w` by `area_h` of them from the window's top left corner, each
+ * `scale` of the window's pixels across. Only `game_rect` is in the window's pixels.
+ */
 typedef struct dp_touch_layout {
   int win_w;
   int win_h;
+  int area_w;
+  int area_h;
+  float scale;
   int portrait;
   int controls_visible;
   int pad_size;
@@ -179,10 +187,15 @@ void dp_touch_ui_set_game(
 /** Clears all held fingers and edges (for example when a physical gamepad connects). */
 void dp_touch_ui_release_all(dp_touch_ui *ui);
 
-/** Computes widget bounds, portrait room(), integer game_rect fit, and .covers overlap flags. */
+/**
+ * Computes widget bounds, portrait room(), integer game_rect fit, and .covers overlap flags. `win_w`, `win_h` and `safe`
+ * are in the window's own pixels. A pixel of the buttons takes `screen_step` of them, what the system asks for on the
+ * screen (`dp_screen_scale_step`, 1 when it asks for nothing), or fewer in a window too small to hold the buttons so.
+ */
 void dp_touch_ui_compute_layout(
   int win_w,
   int win_h,
+  float screen_step,
   const dp_touch_safe_area *safe,
   int game_w,
   int game_h,
@@ -193,7 +206,7 @@ void dp_touch_ui_compute_layout(
 /** Evaluates kit/gba/input.js D-pad direction bitmask (`DP_PAD_DPAD_*`) from normalized offset. */
 uint32_t dp_touch_eval_dpad(float dx, float dy, float pad_size);
 
-/** Processes one multi-touch pointer event (`down`, `move`, `up`, `cancel`) against `layout`. */
+/** Processes one multi-touch pointer event (`down`, `move`, `up`, `cancel`), in the window's pixels, against `layout`. */
 void dp_touch_ui_handle_pointer(
   dp_touch_ui *ui,
   const dp_touch_layout *layout,
@@ -214,6 +227,8 @@ int dp_touch_ui_step_input(
  * Composites the Menu button (`opacity * 0.70`) and visible Xbox touch controls
  * (normal `opacity`, overlapping `.covers` `opacity * 0.65`) onto top-down `rgba`
  * without mutating game frame pixels. Frame borders never bleed through fills.
+ * They're drawn in their own pixels: a picture of `area_w` by `area_h`, to show
+ * `scale` times as large from the window's top left corner.
  */
 void dp_touch_ui_render_rgba(
   const dp_touch_ui *ui,
