@@ -541,23 +541,22 @@ static int box_blur_rgba(uint32_t *buf, int w, int h, int radius) {
   return 1;
 }
 
-static void paint_game_scaled(
-  uint32_t *dst,
-  int w,
-  int h,
-  const uint32_t *game_px,
-  int gw,
-  int gh,
-  int display_scale,
-  int integer_scale,
-  float zoom
-) {
+/* The game where it stands in the window, in the sheet's own pixels: `w` by `h` of them. */
+static void paint_game_scaled(uint32_t *dst, int w, int h, const dp_pause_ui *ui, float zoom) {
+  const uint32_t *game_px = ui->game_bg;
+  const int gw = ui->game_w, gh = ui->game_h;
   for (int i = 0; i < w * h; i++) dst[i] = 0xFF000000u;
   if (!game_px || gw <= 0 || gh <= 0) return;
 
+  const float k = ui->win.menu_scale > 1.0f ? ui->win.menu_scale : 1.0f;
   float rx = 0.0f, ry = 0.0f, rw = 0.0f, rh = 0.0f;
-  dp_display_scale_rect(w, h, gw, gh, display_scale, integer_scale, &rx, &ry, &rw, &rh);
+  dp_display_scale_rect(ui->win.w > 0 ? ui->win.w : w, ui->win.h > 0 ? ui->win.h : h, gw, gh,
+                        ui->display_scale, ui->integer_scale, ui->win.screen_step, &rx, &ry, &rw, &rh);
   if (rw <= 0.0f || rh <= 0.0f) return;
+  rx /= k;
+  ry /= k;
+  rw /= k;
+  rh /= k;
 
   if (zoom != 1.0f) {
     float cx = rx + rw * 0.5f;
@@ -614,12 +613,10 @@ static void ensure_backdrop(dp_pause_ui *ui, int w, int h) {
   ui->bg_int_scale = ui->integer_scale;
   ui->bg_valid = 1;
 
-  paint_game_scaled(sharp, w, h, ui->game_bg, ui->game_w, ui->game_h,
-                    ui->display_scale, ui->integer_scale, 1.0f);
+  paint_game_scaled(sharp, w, h, ui, 1.0f);
 
   /* Web .stage.sheet-open :is(#screen, .screens): scale(1.04) blur(12px) brightness(.7) saturate(1.1). */
-  paint_game_scaled(blurred, w, h, ui->game_bg, ui->game_w, ui->game_h,
-                    ui->display_scale, ui->integer_scale, 1.04f);
+  paint_game_scaled(blurred, w, h, ui, 1.04f);
   (void)box_blur_rgba(blurred, w, h, 5);
   (void)box_blur_rgba(blurred, w, h, 5);
   (void)box_blur_rgba(blurred, w, h, 4);
@@ -742,6 +739,16 @@ void dp_pause_ui_set_viewport(dp_pause_ui *ui, int w, int h) {
     ui->vp_h = h;
     ui->bg_valid = 0;
   }
+}
+
+void dp_pause_ui_set_window(dp_pause_ui *ui, int w, int h, float menu_scale, float screen_step) {
+  if (!ui) return;
+  if (ui->win.w == w && ui->win.h == h && ui->win.menu_scale == menu_scale && ui->win.screen_step == screen_step) return;
+  ui->win.w = w;
+  ui->win.h = h;
+  ui->win.menu_scale = menu_scale;
+  ui->win.screen_step = screen_step;
+  ui->bg_valid = 0;
 }
 
 void dp_pause_ui_set_game_frame(dp_pause_ui *ui, const uint32_t *pixels, int width, int height, int stride_pixels) {

@@ -438,8 +438,8 @@ static void test_forget_choices_and_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move to motion");
   CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MOTION_TOGGLE, "row 2 motion");
   /* Forget my choices is under the box, after every setting, as on the site */
-  for (int i = 0; i < 10; i++) dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
-  CHECK(sui->focus == 12, "focus on Forget my choices");
+  for (int i = 0; i < 11; i++) dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
+  CHECK(sui->focus == 13, "focus on Forget my choices");
   CHECK(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FORGET_CHOICES,
         "Forget my choices triggers forget choices");
 
@@ -448,13 +448,13 @@ static void test_forget_choices_and_settings_ui(void) {
   sview.volume = 1.0f;
   sview.touch_opacity = 60;
   dp_frame f;
-  /* All defaults -> Forget my choices is hidden (#forget-wrap[hidden]), Down from 11 skips 12 to 13 (Your privacy) */
+  /* All defaults -> Forget my choices is hidden (#forget-wrap[hidden]), Down from 12 skips 13 to 14 (Your privacy) */
   dp_settings_ui_render(sui, &sview, &f);
   CHECK(sui->has_choices == 0, "default settings hide Forget my choices");
-  sui->focus = 11;
+  sui->focus = 12;
   (void)dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
-  CHECK(sui->focus == 13, "Down skips hidden Forget my choices to Your privacy");
-  /* Changing any choice reveals Forget my choices at row 12 */
+  CHECK(sui->focus == 14, "Down skips hidden Forget my choices to Your privacy");
+  /* Changing any choice reveals Forget my choices at row 13 */
   sview.menu_sounds = 1;
   sview.motion = DP_MOTION_CALM;
   sview.early_dreamports = 1;
@@ -463,9 +463,9 @@ static void test_forget_choices_and_settings_ui(void) {
   sview.logo_colour = DP_LOGO_COLOUR_LAGOON;
   dp_settings_ui_render(sui, &sview, &f);
   CHECK(sui->has_choices == 1, "changed settings reveal Forget my choices");
-  sui->focus = 11;
+  sui->focus = 12;
   (void)dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0);
-  CHECK(sui->focus == 12, "Down lands on visible Forget my choices");
+  CHECK(sui->focus == 13, "Down lands on visible Forget my choices");
   CHECK(f.width == DP_SETTINGS_UI_WIDTH && f.height == DP_SETTINGS_UI_HEIGHT && f.pixels != NULL,
         "settings frame rendered");
   dp_settings_ui_free(sui);

@@ -7,6 +7,7 @@
 #include "host/host.h"
 #include "mark.h"
 
+#include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +44,187 @@ static int show(dp_host *host, uint32_t *layer, const dp_media_frame *pic, dp_tr
   return dp_host_set_cover(host, &cover) && dp_host_snapshot(host, &shot, &shot_w, &shot_h) && shot_w == WW && shot_h == WH;
 }
 
+/* A screen that asks for everything `scale` times as large, in a window of `win_w` by `win_h`: a menu is drawn at fewer
+   pixels and fills the window with them, a cover lies over a game the same way, and a game's picked size counts in the
+   same measure. */
+static void check_large_screen(float scale, int win_w, int win_h, int menu_w, int menu_h, float step, int game_px) {
+  const uint32_t GREEN = pack(0x20, 0xC0, 0x40), RED = pack(0xFF, 0x00, 0x00), INK = pack(0x05, 0x0A, 0x24);
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "large";
+  cfg.screen_width = GW;
+  cfg.screen_height = GH;
+  cfg.sound_rate = 48000.0;
+  cfg.headless = 1;
+  cfg.headless_win_w = win_w;
+  cfg.headless_win_h = win_h;
+  cfg.native_ui = 1;
+  cfg.ui_scale = scale;
+  char err[256];
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for a large screen");
+  if (!host) return;
+  int w = 0, h = 0;
+  dp_host_window_size(host, &w, &h);
+  CHECK(w == win_w && h == win_h, "the window is as large as it was asked");
+  dp_host_menu_size(host, &w, &h);
+  CHECK(w == menu_w && h == menu_h, "and a menu has fewer pixels");
+  CHECK(dp_host_menu_scale(host) == step && dp_host_screen_step(host) == step, "each as large as the screen asks");
+
+  /* a menu: red, with one dark pixel in its last corner but one */
+  uint32_t *menu = (uint32_t *)malloc((size_t)menu_w * (size_t)menu_h * sizeof(uint32_t));
+  if (!menu) return;
+  for (int i = 0; i < menu_w * menu_h; i++) menu[i] = RED | 0xFF000000u;
+  const int mx = menu_w - 3, my = menu_h - 3;
+  menu[(size_t)my * (size_t)menu_w + (size_t)mx] = INK | 0xFF000000u;
+  dp_frame frame = { menu, menu_w, menu_h, menu_w };
+  free(shot);
+  shot = NULL;
+  CHECK(dp_host_present(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h) && shot_w == win_w && shot_h == win_h,
+        "the menu is drawn in the window's own pixels");
+  CHECK(near(at(0, 0), RED) && near(at(win_w - 1, win_h - 1), RED) && near(at(win_w - 1, 0), RED), "all over it");
+  const int cx = (int)(((float)mx + 0.5f) * step), cy = (int)(((float)my + 0.5f) * step);
+  CHECK(near(at(cx, cy), INK), "with each of its pixels where it belongs");
+  int dark = 0;
+  for (int i = 0; i < win_w * win_h; i++) dark += near(rgb(shot[i]), INK);
+  CHECK(dark >= 1 && dark <= (int)(step * step) + 3, "and as large as it should be");
+
+  /* where the mouse is, is told in a menu's pixels, whatever the window shows */
+  dp_host_events ev;
+  dp_host_inject_mouse_click(host, mx, my);
+  dp_host_poll(host, &ev);
+  CHECK(ev.mouse_clicked && ev.mouse_x == mx && ev.mouse_y == my && ev.menu_mouse_x == mx && ev.menu_mouse_y == my, "a click on that pixel lands on it");
+  dp_host_poll(host, &ev);
+  CHECK(!ev.mouse_clicked && ev.mouse_x == mx && ev.mouse_y == my, "and the mouse stays there");
+
+  /* then a game, at the smallest of its picked sizes, under a cover with a hole in it */
+  cfg.native_ui = 0;
+  cfg.touch_controls_active = 0;
+  cfg.display_scale = DP_DISPLAY_SCALE_1X;
+  CHECK(dp_host_reconfigure(host, &cfg, err, sizeof err), "a game in the same window");
+  static uint32_t game[GW * GH];
+  for (int i = 0; i < GW * GH; i++) game[i] = GREEN | 0xFF000000u;
+  dp_frame gframe = { game, GW, GH, GW };
+  free(shot);
+  shot = NULL;
+  CHECK(dp_host_present(host, &gframe) && dp_host_snapshot(host, &shot, &shot_w, &shot_h) && shot_w == win_w, "the game is drawn");
+  int across = 0, down = 0;
+  for (int x = 0; x < win_w; x++) across += near(at(x, win_h / 2), GREEN);
+  for (int y = 0; y < win_h; y++) down += near(at(win_w / 2, y), GREEN);
+  CHECK(across == GW * game_px && down == GH * game_px, "every one of its pixels whole, and as large as the screen asks");
+  dp_host_poll(host, &ev);
+  CHECK(ev.menu_mouse_x == mx && ev.menu_mouse_y == my, "with the mouse still told in a menu's pixels");
+  menu[(size_t)(menu_h / 2) * (size_t)menu_w + (size_t)(menu_w / 2)] = 0u;
+  free(shot);
+  shot = NULL;
+  CHECK(dp_host_set_cover(host, &frame) && dp_host_snapshot(host, &shot, &shot_w, &shot_h), "a cover over it");
+  CHECK(near(at(0, 0), RED) && near(at(win_w - 1, win_h - 1), RED) && near(at(cx, cy), INK), "fills the window as a menu does");
+  CHECK(near(at((int)(((float)(menu_w / 2) + 0.5f) * step), (int)(((float)(menu_h / 2) + 0.5f) * step)), GREEN),
+        "and shows the game where it's clear");
+  CHECK(!dp_host_fullscreen(host), "it isn't in full screen");
+  dp_host_set_fullscreen(host, 1);
+  CHECK(dp_host_fullscreen(host) == dp_host_can_fullscreen(), "until it's asked");
+  dp_host_set_fullscreen(host, 0);
+  CHECK(!dp_host_fullscreen(host), "and back");
+  free(menu);
+  dp_host_close(host);
+}
+
+/* One key going down, as the system tells it, and what the launcher made of it. */
+static dp_host_events press(dp_host *host, SDL_Scancode code, SDL_Keycode key, SDL_Keymod mod, int again) {
+  SDL_Event down;
+  SDL_zero(down);
+  down.type = SDL_EVENT_KEY_DOWN;
+  down.key.scancode = code;
+  down.key.key = key;
+  down.key.mod = mod;
+  down.key.down = true;
+  down.key.repeat = again ? true : false;
+  dp_host_events ev;
+  dp_host_poll(host, &ev);
+  CHECK(SDL_PushEvent(&down), "a key goes down");
+  dp_host_poll(host, &ev);
+  return ev;
+}
+
+/* The keys for full screen and for a game's picture size, in a menu and in a game, and in one whose player gave them to
+   its own buttons. */
+static void check_window_keys(void) {
+  static const char *const BUTTONS[] = { "A", "B" };
+  const int can = dp_host_can_fullscreen();
+  dp_console_controls own;
+  dp_controls_store store;
+  char note[128], err[256];
+  dp_controls_store_init(&store);
+  dp_controls_resolve(&store, "gba", "Game Boy Advance", BUTTONS, 2, &own);
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "keys";
+  cfg.screen_width = GW;
+  cfg.screen_height = GH;
+  cfg.sound_rate = 48000.0;
+  cfg.headless = 1;
+  cfg.native_ui = 1;
+  cfg.display_scale = DP_DISPLAY_SCALE_1X;
+  cfg.controls = &own;
+  err[0] = '\0';
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for the keys");
+  if (!host) return;
+
+  dp_host_events ev = press(host, SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_KMOD_NONE, 0);
+  CHECK((ev.ui_keys & DP_UI_ACTIVATE) && !dp_host_fullscreen(host), "Enter picks what is in a menu");
+  ev = press(host, SDL_SCANCODE_F11, SDLK_F11, SDL_KMOD_NONE, 0);
+  CHECK(dp_host_fullscreen(host) == can, "F11 fills the screen");
+  CHECK(!can || ev.captured_key == DP_KEY_NONE, "and does nothing else");
+  (void)press(host, SDL_SCANCODE_F11, SDLK_F11, SDL_KMOD_NONE, 1);
+  CHECK(dp_host_fullscreen(host) == can, "once, however long it's held");
+  ev = press(host, SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_KMOD_LALT, 0);
+  CHECK(!dp_host_fullscreen(host) && (!can || !(ev.ui_keys & DP_UI_ACTIVATE)), "Alt and Enter come out of it, and pick nothing");
+  ev = press(host, SDL_SCANCODE_KP_ENTER, SDLK_KP_ENTER, SDL_KMOD_RALT, 0);
+  CHECK(dp_host_fullscreen(host) == can, "either Alt, and the other Enter too");
+  dp_host_set_fullscreen(host, 0);
+  (void)press(host, SDL_SCANCODE_F8, SDLK_F8, SDL_KMOD_NONE, 0);
+  CHECK(dp_host_display_scale(host) == DP_DISPLAY_SCALE_1X, "F8 does nothing in a menu");
+  dp_host_set_key_pick(host, 1);
+  ev = press(host, SDL_SCANCODE_F11, SDLK_F11, SDL_KMOD_NONE, 0);
+  CHECK(!dp_host_fullscreen(host) && ev.captured_key == DP_KEY_F11, "a player picking a key for a game's button can pick F11");
+  dp_host_set_key_pick(host, 0);
+
+  cfg.native_ui = 0;
+  CHECK(dp_host_reconfigure(host, &cfg, err, sizeof err), "then a game");
+  (void)press(host, SDL_SCANCODE_F8, SDLK_F8, SDL_KMOD_NONE, 0);
+  CHECK(dp_host_display_scale(host) == DP_DISPLAY_SCALE_2X, "where F8 changes how large it is");
+  (void)press(host, SDL_SCANCODE_F11, SDLK_F11, SDL_KMOD_NONE, 0);
+  CHECK(dp_host_fullscreen(host) == can && dp_host_display_scale(host) == DP_DISPLAY_SCALE_2X, "and F11 only fills the screen");
+  dp_host_set_fullscreen(host, 0);
+
+  CHECK(dp_controls_rebind_key(&store, &own, 0, DP_KEY_F11, note, sizeof note) &&
+        dp_controls_rebind_key(&store, &own, 1, DP_KEY_F8, note, sizeof note), "a player gives both to a game's buttons");
+  CHECK(dp_host_reconfigure(host, &cfg, err, sizeof err), "which the game then has");
+  int scale = dp_host_display_scale(host);
+  (void)press(host, SDL_SCANCODE_F11, SDLK_F11, SDL_KMOD_NONE, 0);
+  (void)press(host, SDL_SCANCODE_F8, SDLK_F8, SDL_KMOD_NONE, 0);
+  CHECK(!dp_host_fullscreen(host) && dp_host_display_scale(host) == scale, "and they're the game's alone");
+  (void)press(host, SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_KMOD_LALT, 0);
+  CHECK(dp_host_fullscreen(host) == can, "with Alt and Enter still there");
+  dp_host_set_fullscreen(host, 0);
+  CHECK(dp_controls_rebind_key(&store, &own, 0, DP_KEY_LALT, note, sizeof note) &&
+        dp_host_reconfigure(host, &cfg, err, sizeof err), "then the left Alt is a game's button");
+  (void)press(host, SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_KMOD_LALT, 0);
+  CHECK(!dp_host_fullscreen(host), "so Enter with it is the game's too");
+  (void)press(host, SDL_SCANCODE_RETURN, SDLK_RETURN, SDL_KMOD_RALT, 0);
+  CHECK(dp_host_fullscreen(host) == can, "and with the right one it isn't");
+  dp_host_close(host);
+}
+
 int main(void) {
+  check_window_keys();
+  check_large_screen(2.0f, 1600, 1000, 800, 500, 2.0f, 2);
+  check_large_screen(1.5f, 1600, 1000, 1067, 667, 1.5f, 2);
+  check_large_screen(1.25f, 1000, 700, 800, 560, 1.25f, 1);
+  check_large_screen(1.0f, 900, 600, 900, 600, 1.0f, 1);
   const uint32_t GREEN = pack(0x20, 0xC0, 0x40), CLEAR = pack(0x10, 0x20, 0x30);
   const uint32_t NIGHT = pack(0x05, 0x0A, 0x24), SKY = pack(0x8F, 0xD1, 0xFF), BLUE = pack(0x1F, 0x5F, 0xD0);
   const uint32_t BEAM = pack(0xBF, 0xE6, 0xFF), RED = pack(0xFF, 0x00, 0x00);

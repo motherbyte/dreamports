@@ -172,8 +172,9 @@ typedef struct launcher_opts {
   dp_touch_mode touch_mode;
   int touch_opacity;
   int touch_opacity_set;
-  int headless_win_w;
+  int headless_win_w; /* --window-size or --ui-size: the window's size */
   int headless_win_h;
+  float ui_scale; /* --ui-scale: what the system would ask for on its screen, 0 to ask it */
   int ui_native;
   dp_ui_input_mode input_mode;
   int input_mode_set;
@@ -714,7 +715,7 @@ static void usage(const char *prog) {
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
     "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
     "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
-    "          [--input-mode keys|pad|touch]\n"
+    "          [--ui-scale <1..8>] [--input-mode keys|pad|touch]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
     "          [--buttons <path>] [--dump <path>] [--dump-sound <path>]\n",
     prog ? prog : "dreamports-launcher"
@@ -924,7 +925,7 @@ static int run_setup_screen(
 
     if (native_ui) {
       int ww = DP_SETUP_WIDTH, wh = DP_SETUP_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_setup_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_setup_ui_scroll_wheel(ui, ev.mouse_wheel_y);
@@ -1044,6 +1045,24 @@ static int opts_native_ui(const launcher_opts *opts, int has_dump) {
   return (!opts->headless && !has_dump) ? 1 : 0;
 }
 
+/* Keeps how the window stands, for the next start. */
+static void keep_window_place(const dp_window_place *place, void *userdata) {
+  (void)dp_profile_save_window((const dp_profile *)userdata, place);
+}
+
+/*
+ * Opens the launcher's window, for whatever it shows first, as `cfg` says and where it was left the last time. A run
+ * with no window, or without a profile's folder, neither knows nor keeps that.
+ */
+static dp_host *open_window(dp_host_config *cfg, const launcher_opts *opts, char *err, size_t err_size) {
+  int kept = s_ui_use_profile && s_ui_profile && !opts->headless && dp_host_can_fullscreen();
+  cfg->ui_scale = opts->ui_scale;
+  if (kept) (void)dp_profile_load_window(s_ui_profile, &cfg->place);
+  dp_host *host = dp_host_open(cfg, err, err_size);
+  if (host && kept) dp_host_set_window_hook(host, keep_window_place, s_ui_profile);
+  return host;
+}
+
 static void menu_host_config(
   const launcher_opts *opts,
   const launcher_theme_state *theme,
@@ -1131,6 +1150,7 @@ static int run_controls_screen(
     }
 
     dp_host_events ev;
+    dp_host_set_key_pick(host, ui->listening && ui->focus_col == 0);
     dp_host_poll(host, &ev);
     theme_state_sync_from_host(theme, host, &ev);
     if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
@@ -1160,7 +1180,7 @@ static int run_controls_screen(
 
     if (mcfg.native_ui) {
       int ww = DP_CONTROLS_WIDTH, wh = DP_CONTROLS_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_controls_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_controls_ui_scroll_wheel(ui, &cc, ev.mouse_wheel_y);
@@ -1208,6 +1228,7 @@ static int run_controls_screen(
     if (!opts_script_active(opts)) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
+  dp_host_set_key_pick(host, 0);
   dp_controls_ui_free(ui);
   free(ui);
   return result;
@@ -1326,7 +1347,7 @@ static int run_achievements_screen(
 
     if (mcfg.native_ui) {
       int ww = DP_ACHIEVEMENTS_UI_WIDTH, wh = DP_ACHIEVEMENTS_UI_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_achievements_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_achievements_ui_scroll_wheel(ui, game, ev.mouse_wheel_y);
@@ -1583,7 +1604,7 @@ static int run_viewer_screen(
 
     if (mcfg.native_ui) {
       int ww = DP_VIEWER_UI_WIDTH, wh = DP_VIEWER_UI_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_viewer_ui_set_viewport(ui, ww, wh);
     }
 
@@ -1794,7 +1815,7 @@ static int run_report_screen(
 
     if (mcfg.native_ui) {
       int ww = DP_REPORT_UI_WIDTH, wh = DP_REPORT_UI_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_report_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_report_ui_scroll_wheel(ui, ev.mouse_wheel_y);
@@ -2006,7 +2027,7 @@ static int maybe_present_opening_cover(
   if (elapsed_ms < 700ULL) return 0;
 
   int w = 0, h = 0;
-  dp_host_window_size(host, &w, &h);
+  dp_host_menu_size(host, &w, &h);
   if (w <= 0 || h <= 0) return 0;
   size_t need = (size_t)w * (size_t)h;
   if (need > *io_cap) {
@@ -2043,8 +2064,8 @@ static int maybe_present_opening_cover(
   if (ems >= 6000u) {
     if (ev.escape_pressed || (ev.ui_keys & DP_UI_BACK) != 0u) return 1;
     if (ev.mouse_clicked && back_rect[2] > 0 && back_rect[3] > 0 &&
-        ev.mouse_x >= back_rect[0] && ev.mouse_x < back_rect[0] + back_rect[2] &&
-        ev.mouse_y >= back_rect[1] && ev.mouse_y < back_rect[1] + back_rect[3]) {
+        ev.menu_mouse_x >= back_rect[0] && ev.menu_mouse_x < back_rect[0] + back_rect[2] &&
+        ev.menu_mouse_y >= back_rect[1] && ev.menu_mouse_y < back_rect[1] + back_rect[3]) {
       return 1;
     }
   }
@@ -2062,7 +2083,7 @@ static int game_fx_cover(
   float t
 ) {
   int w = 0, h = 0;
-  dp_host_window_size(host, &w, &h);
+  dp_host_menu_size(host, &w, &h);
   if (w <= 0 || h <= 0) return 0;
   size_t need = (size_t)w * (size_t)h;
   if (need > *io_cap) {
@@ -2266,6 +2287,7 @@ static int run_settings_screen(
     return -1;
   }
   dp_settings_ui_init(ui);
+  dp_settings_ui_set_can_fullscreen(ui, dp_host_can_fullscreen());
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_settings_ui_set_theme(ui, theme->pref, theme->mode);
 
@@ -2405,7 +2427,7 @@ static int run_settings_screen(
 
     if (mcfg.native_ui) {
       int ww = DP_SETTINGS_UI_WIDTH, wh = DP_SETTINGS_UI_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_settings_ui_set_viewport(ui, ww, wh);
     }
     dp_settings_ui_set_mouse_down(ui, ev.mouse_down);
@@ -2462,6 +2484,10 @@ static int run_settings_screen(
       }
       if (!opts->muted) play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
       dp_settings_ui_set_note(ui, opts->muted ? "Sound muted" : "Sound unmuted", 0);
+    } else if (act == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE) {
+      dp_host_set_fullscreen(host, !dp_host_fullscreen(host));
+      play_ui_sound(host, look.menu_sounds, opts, dp_host_fullscreen(host) ? DP_UI_SND_ON : DP_UI_SND_OFF);
+      dp_settings_ui_set_note(ui, dp_host_fullscreen(host) ? "Full screen: ON" : "Full screen: OFF", 0);
     } else if (act == DP_SETTINGS_ACT_SCALE_TOGGLE) {
       opts->integer_scale = !opts->integer_scale;
       if (opts->integer_scale && opts->display_scale == DP_DISPLAY_SCALE_FIT) {
@@ -2762,6 +2788,7 @@ static int run_settings_screen(
     memset(&view, 0, sizeof view);
     view.volume = opts->volume;
     view.muted = opts->muted;
+    view.fullscreen = dp_host_fullscreen(host);
     view.integer_scale = opts->integer_scale;
     view.menu_sounds = look.menu_sounds;
     view.motion = look.motion;
@@ -2968,7 +2995,7 @@ static void apply_module_view_size(
   int max_h = is_gba ? 270 : (base_h * 4) / 3;
   int vw = base_w, vh = base_h;
   dp_display_wideview_size(win_w, win_h, base_w, base_h, max_w, max_h,
-                           opts->display_scale, opts->integer_scale, &vw, &vh);
+                           opts->display_scale, opts->integer_scale, dp_host_screen_step(host), &vw, &vh);
   (void)mod->set_view_fn(vw, vh);
 }
 
@@ -3099,8 +3126,10 @@ static int run_pause_sheet(
 
     if (mcfg.native_ui) {
       int ww = 0, wh = 0;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_pause_ui_set_viewport(ui, ww, wh);
+      dp_host_window_size(host, &ww, &wh);
+      dp_pause_ui_set_window(ui, ww, wh, dp_host_menu_scale(host), dp_host_screen_step(host));
     }
     dp_pause_ui_set_input_mode(ui, dp_host_input_mode(host), dp_host_gamepad_connected(host));
     dp_pause_ui_set_mouse(ui, ev.mouse_x, ev.mouse_y, ev.mouse_down);
@@ -3580,7 +3609,7 @@ static int run_game_module(
                         need_setup || opts->show_controls || opts->show_achievements || opts->show_viewer, &hcfg);
 
   if (!*host_inout) {
-    *host_inout = dp_host_open(&hcfg, err, sizeof err);
+    *host_inout = open_window(&hcfg, opts, err, sizeof err);
     if (!*host_inout) {
       record_game_error(out_err, out_err_size, err);
       goto cleanup;
@@ -5072,7 +5101,7 @@ static int run_downloads_screen(
 
     if (mcfg.native_ui) {
       int ww = DP_DOWNLOADS_UI_WIDTH, wh = DP_DOWNLOADS_UI_HEIGHT;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_downloads_ui_set_viewport(ui, ww, wh);
     }
     if (ev.mouse_wheel_y != 0) (void)dp_downloads_ui_scroll_wheel(ui, list, ev.mouse_wheel_y);
@@ -5334,7 +5363,7 @@ static int run_about_screen(
     }
 
     int ww = 0, wh = 0;
-    dp_host_window_size(host, &ww, &wh);
+    dp_host_menu_size(host, &ww, &wh);
     if (mcfg.native_ui && ww > 0 && wh > 0) dp_about_ui_set_viewport(ui, ww, wh);
     dp_about_ui_set_input_mode(ui, dp_host_input_mode(host));
     dp_about_ui_set_mouse_down(ui, ev.mouse_down);
@@ -5735,7 +5764,7 @@ static int run_profile_screen(
     }
 
     int ww = 0, wh = 0;
-    dp_host_window_size(host, &ww, &wh);
+    dp_host_menu_size(host, &ww, &wh);
     if (mcfg.native_ui && ww > 0 && wh > 0) dp_profile_ui_set_viewport(ui, ww, wh);
     dp_profile_ui_set_mouse_down(ui, ev.mouse_down);
 
@@ -6100,7 +6129,7 @@ static int play_catalog_game_and_return(
   }
   if (hcfg->native_ui) {
     int ww = 0, wh = 0;
-    dp_host_window_size(host, &ww, &wh);
+    dp_host_menu_size(host, &ww, &wh);
     dp_catalog_ui_set_size(ui, ww, wh);
   }
   dp_catalog_ui_render(ui, cat, frame);
@@ -6183,7 +6212,7 @@ static int run_catalog_mode(
   dp_host_config hcfg;
   catalog_host_config(opts, theme, &hcfg);
   char err[512];
-  dp_host *host = dp_host_open(&hcfg, err, sizeof err);
+  dp_host *host = open_window(&hcfg, opts, err, sizeof err);
   if (!host) {
     fprintf(stderr, "%s\n", err);
     dp_catalog_free(&cat);
@@ -6204,7 +6233,7 @@ static int run_catalog_mode(
   if (ui->labels_bg) load_catalog_labels(ui->labels_bg, argv0, opts);
   if (hcfg.native_ui) {
     int ww = 0, wh = 0;
-    dp_host_window_size(host, &ww, &wh);
+    dp_host_menu_size(host, &ww, &wh);
     dp_catalog_ui_set_size(ui, ww, wh);
   }
   int local_menu_sounds = (use_profile && profile) ? (profile->settings.menu_sounds ? 1 : 0) : 0;
@@ -6363,7 +6392,7 @@ static int run_catalog_mode(
 
     if (hcfg.native_ui) {
       int ww = 0, wh = 0;
-      dp_host_window_size(host, &ww, &wh);
+      dp_host_menu_size(host, &ww, &wh);
       dp_catalog_ui_set_size(ui, ww, wh);
     }
     take_sync_answer(profile, use_profile, auth, achievements, &cat);
@@ -7099,6 +7128,15 @@ static int dp_launcher_main(int argc, char **argv) {
         rc = 2;
         goto done;
       }
+    } else if (strcmp(argv[i], "--ui-scale") == 0 && i + 1 < argc) {
+      char *end = NULL;
+      double val = strtod(argv[++i], &end);
+      if (end == argv[i] || *end != '\0' || !(val >= 1.0 && val <= 8.0)) {
+        fprintf(stderr, "invalid --ui-scale value (expected 1 to 8)\n");
+        rc = 2;
+        goto done;
+      }
+      opts->ui_scale = (float)val;
     } else if (strcmp(argv[i], "--ui-size") == 0 && i + 1 < argc) {
       if (!parse_window_size_arg(argv[++i], &opts->headless_win_w, &opts->headless_win_h)) {
         fprintf(stderr, "invalid --ui-size (expected WxH between 1 and 8192)\n");
@@ -7457,7 +7495,7 @@ static int dp_launcher_main(int argc, char **argv) {
     const char *rurl = sources_spec(opts, profile, use_profile);
     dp_host_config mcfg;
     menu_host_config(opts, &theme, "Get Dreamports", &mcfg);
-    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    dp_host *host = open_window(&mcfg, opts, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
       rc = 1;
@@ -7493,7 +7531,7 @@ static int dp_launcher_main(int argc, char **argv) {
   } else if (!opts->module_path && opts->show_settings) {
     dp_host_config mcfg;
     menu_host_config(opts, &theme, "Settings - Dreamports", &mcfg);
-    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    dp_host *host = open_window(&mcfg, opts, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
       rc = 1;
@@ -7521,7 +7559,7 @@ static int dp_launcher_main(int argc, char **argv) {
   } else if (!opts->module_path && opts->show_about) {
     dp_host_config mcfg;
     menu_host_config(opts, &theme, "About - Dreamports", &mcfg);
-    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    dp_host *host = open_window(&mcfg, opts, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
       rc = 1;
@@ -7543,7 +7581,7 @@ static int dp_launcher_main(int argc, char **argv) {
   } else if (!opts->module_path && (opts->show_profile || opts->player_arg)) {
     dp_host_config mcfg;
     menu_host_config(opts, &theme, opts->player_arg ? "Player - Dreamports" : "Profile - Dreamports", &mcfg);
-    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    dp_host *host = open_window(&mcfg, opts, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
       rc = 1;
@@ -7570,7 +7608,7 @@ static int dp_launcher_main(int argc, char **argv) {
     const char *cname = dp_controls_console_name(cid);
     dp_host_config mcfg;
     menu_host_config(opts, &theme, cname, &mcfg);
-    dp_host *host = dp_host_open(&mcfg, err, sizeof err);
+    dp_host *host = open_window(&mcfg, opts, err, sizeof err);
     if (!host) {
       fprintf(stderr, "%s\n", err);
       rc = 1;

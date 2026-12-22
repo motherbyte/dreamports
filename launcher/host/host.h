@@ -47,9 +47,11 @@ typedef struct dp_host_config {
   dp_touch_mode touch_mode;
   int touch_opacity;
   int touch_controls_active;
-  int headless_win_w;
+  int headless_win_w; /* the window's size, when one was asked for by hand: with no window it's always taken */
   int headless_win_h;
   int native_ui;
+  float ui_scale;        /* what the system asks for on its screen (dp_screen_scale_step), told by hand; 0 asks it */
+  dp_window_place place; /* how the window stood the last time; all zeros when that isn't known */
 } dp_host_config;
 
 /** Input and window state produced once per frame by dp_host_poll(). */
@@ -70,6 +72,8 @@ typedef struct dp_host_events {
   int mouse_y;
   int mouse_down;
   int mouse_clicked;
+  int menu_mouse_x; /* where the mouse is in a menu's pixels, whatever the window shows */
+  int menu_mouse_y;
   int mouse_wheel_y;
   int pad_scroll_y;
   int drag_hover;
@@ -116,8 +120,9 @@ int dp_host_present(dp_host *host, const dp_frame *frame);
 int dp_host_present_again(dp_host *host);
 
 /**
- * Sets or clears a cover: an RGBA picture with alpha, stretched over the whole window and drawn over the game
- * and its bars from the next present on, as a launch transition's night is (never mutating `frame->pixels`).
+ * Sets or clears a cover: an RGBA picture with alpha, as large as a menu (`dp_host_menu_size`) or stretched over the
+ * whole window when it's any other size, and drawn over the game and its bars from the next present on, as a launch
+ * transition's night is (never mutating `frame->pixels`).
  */
 int dp_host_set_cover(dp_host *host, const dp_frame *cover);
 
@@ -141,7 +146,8 @@ int dp_host_render_3d(
 /** Returns the active 3D GPU backend name (or `"none"` before first 3D frame). */
 const char *dp_host_gpu_backend_name(const dp_host *host);
 
-/** Sets or clears a transient top-right RGBA overlay drawn on the window only (never mutating `frame->pixels`). */
+/** Sets or clears a transient top-right RGBA overlay drawn on the window only (never mutating `frame->pixels`), its
+    size and margins in a menu's pixels. */
 int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y);
 
 /** Returns the latest OS system theme reported by the host backend. */
@@ -156,8 +162,40 @@ dp_ui_input_mode dp_host_input_mode(const dp_host *host);
 /** Overrides the host's active input hint mode (used by `--input-mode` for headless testing). */
 void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode);
 
-/** Returns the current host window pixel dimensions (`out_w`, `out_h`). */
+/** Returns the current host window pixel dimensions (`out_w`, `out_h`): the screen's own pixels, on a dense one too. */
 void dp_host_window_size(const dp_host *host, int *out_w, int *out_h);
+
+/**
+ * Returns the size a menu is drawn at to fill the window, in a menu's pixels: the window's own on an ordinary screen,
+ * and fewer and larger ones where everything is to be larger (`dp_menu_scale_for`).
+ */
+void dp_host_menu_size(const dp_host *host, int *out_w, int *out_h);
+
+/** Returns how many of the window's pixels one of a menu's takes now. */
+float dp_host_menu_scale(const dp_host *host);
+
+/** Returns the step a game's picked size counts in on the window's screen (`dp_screen_scale_step`). */
+float dp_host_screen_step(const dp_host *host);
+
+/** Returns 1 where the launcher's window can go into full screen, and 0 where it always fills the screen (Android). */
+int dp_host_can_fullscreen(void);
+
+/** Returns 1 while the window is in full screen, or on its way there. */
+int dp_host_fullscreen(const dp_host *host);
+
+/** Puts the window in full screen or takes it out, as `F11` and Alt+Enter do. */
+void dp_host_set_fullscreen(dp_host *host, int on);
+
+/** With `on`, the next key is the one a player gives to a game's button: `F11` and Alt+Enter are only told, as any is. */
+void dp_host_set_key_pick(dp_host *host, int on);
+
+typedef void (*dp_host_window_fn)(const dp_window_place *place, void *userdata);
+
+/**
+ * Registers an optional callback told how the window stands once it has moved, changed its size or gone into full
+ * screen and stayed so for a moment, and as it closes. Never called in headless mode.
+ */
+void dp_host_set_window_hook(dp_host *host, dp_host_window_fn fn, void *userdata);
 
 /** Enables (`1`) or disables (`0`) native 1:1 window-resolution UI presentation. */
 void dp_host_set_native_ui(dp_host *host, int enabled);
@@ -284,7 +322,7 @@ void dp_host_inject_ui_key_name(dp_host *host, const char *key_name);
 /** Queues a one-frame menu controller button press (`DP_PAD_*`) for scripted testing. */
 void dp_host_inject_ui_pad(dp_host *host, dp_pad_code pad);
 
-/** Queues a one-frame primary mouse click at viewport coordinates `(x, y)` for scripted testing. */
+/** Queues a one-frame primary mouse click at viewport coordinates `(x, y)`, in a menu's pixels, for scripted testing. */
 void dp_host_inject_mouse_click(dp_host *host, int x, int y);
 
 /** Queues UTF-8 text characters for search or text fields on the next poll frame. */

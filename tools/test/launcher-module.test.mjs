@@ -3140,10 +3140,10 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     assert.match(setTsv1, /\blogo_pose\tjump\n/);
     assert.match(setTsv1, /\blogo_colour\tsoft\n/);
 
-    // 3. Forget my choices (after the 12 settings) resets look choices to defaults while preserving saves and trophies.
+    // 3. Forget my choices (after the 13 settings) resets look choices to defaults while preserving saves and trophies.
     const forgetRes = spawnSync(launcher, [
       '--headless', '--settings', '--profile', prof,
-      '--ui-keys', `${'D'.repeat(12)}AB`,
+      '--ui-keys', `${'D'.repeat(13)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(forgetRes.status, 0, forgetRes.stderr || forgetRes.stdout);
     const setTsv2 = readFileSync(join(prof, 'settings.tsv'), 'utf8');
@@ -4701,14 +4701,14 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
     const profDir = join(work, 'profile');
     const setRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(10)}RRRB`,
+      '--ui-keys', `${'D'.repeat(11)}RRRB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(setRes.status, 0, setRes.stderr || setRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t75$/m);
 
     const fgtRes = spawnSync(launcher, [
       '--headless', '--profile', profDir, '--settings',
-      '--ui-keys', `${'D'.repeat(12)}AB`,
+      '--ui-keys', `${'D'.repeat(13)}AB`,
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(fgtRes.status, 0, fgtRes.stderr || fgtRes.stdout);
     assert.match(readFileSync(join(profDir, 'settings.tsv'), 'utf8'), /^touch_opacity\t60$/m);
@@ -5691,6 +5691,49 @@ test('the launcher draws its full-size screens with no window, and each matches 
     assert.equal(compare({ width: 640, height: 400, rgba: new Uint8Array(640 * 400 * 4) }, kept).same, false);
   } finally {
     if (!differs) rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('the launcher opens where and as it was left, and a run with no window leaves that alone', () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', `launcher-window-${process.pid}`);
+  const modules = join(work, 'modules');
+  const profile = join(work, 'profile');
+  const kept = join(profile, 'window.tsv');
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(modules, { recursive: true });
+  try {
+    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    // the window is a shown one on SDL's own made-up screen, 1024 by 768, so nothing opens on the desktop
+    const settings = (keys, ...words) => {
+      const run = spawnSync(launcher, ['--allow-unsigned', '--modules-dir', modules, '--profile', profile, '--settings', '--ui-keys', keys, ...words], {
+        encoding: 'utf8',
+        timeout: 60_000,
+        env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy', SDL_RENDER_DRIVER: 'software' },
+      });
+      assert.equal(run.status, 0, run.stderr);
+      return existsSync(kept) ? readFileSync(kept, 'utf8') : '';
+    };
+    const fullScreen = 'DDDDDDDDDA....'; // down to Full screen, and pressed
+    assert.equal(settings('....'), '', 'a window nobody touched has nothing to keep');
+    const filled = settings(fullScreen);
+    assert.match(filled, /^dp-window-v1\nsize\t\d+\t\d+\nplace\t-?\d+\t-?\d+\nfull_screen\n$/);
+    assert.equal(settings('....'), filled, 'the next start fills the screen too');
+    const out = settings(fullScreen);
+    assert.equal(out, filled.replace('full_screen\n', ''), 'and out of it the window is as large as it was, and where it was');
+    assert.equal(settings(fullScreen, '--headless'), out, 'a run with no window neither knows nor keeps it');
+
+    // left on a screen that's gone, and larger than the one there is
+    writeFileSync(kept, 'dp-window-v1\nsize\t4000\t3000\nplace\t9000\t-4000\n');
+    const back = settings(fullScreen);
+    const [w, h, x, y] = /size\t(\d+)\t(\d+)\nplace\t(-?\d+)\t(-?\d+)/.exec(back).slice(1).map(Number);
+    assert.ok(w >= 640 && h >= 400 && x >= 0 && y >= 0 && x + w <= 1024 && y + h <= 768, `it comes back into view: ${back}`);
+
+    // and a file that says nothing sensible is as none
+    writeFileSync(kept, 'dp-window-v1\nsize\t-5\tmany\nplace\t\n');
+    assert.equal(settings(fullScreen), filled);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });
 

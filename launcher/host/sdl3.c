@@ -183,6 +183,18 @@ struct dp_host {
   int inj_pad_combo_before;
   SDL_Texture *settings_btn_tex;
   int settings_btn_hover;
+
+  float ui_scale; /* what the system asks for, when it was told by hand; 0 asks the system */
+  int fullscreen;
+  uint64_t fullscreen_asked_ms;
+  SDL_Scancode spent_key; /* a key the launcher took for itself, which the game doesn't see until it's let go */
+  int picking_key; /* the next key is the one a player gives to a game's button, whatever it does otherwise */
+  int pointer_hidden;
+  uint64_t pointer_moved_ms;
+  dp_window_place place; /* how the window stands, as last told to window_fn */
+  uint64_t window_changed_ms; /* when it last moved or changed its size, or 0 once that has been told */
+  dp_host_window_fn window_fn;
+  void *window_userdata;
 };
 
 static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
@@ -382,11 +394,29 @@ static int choose_scale(int w, int h, int requested) {
   return scale;
 }
 
+static int is_android_platform(void) {
+#if defined(__ANDROID__)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+/* Whether a size for the window was asked for by hand, which goes before the one it had the last time. */
+static int window_size_asked(const dp_host_config *config) {
+  return config->window_scale > 0 || (config->headless_win_w > 0 && config->headless_win_h > 0);
+}
+
 static void choose_initial_window_size(const dp_host_config *config, int *out_w, int *out_h) {
   if (config->headless) {
     int scale = choose_scale(config->screen_width, config->screen_height, config->window_scale);
     *out_w = config->headless_win_w > 0 ? config->headless_win_w : config->screen_width * scale;
     *out_h = config->headless_win_h > 0 ? config->headless_win_h : config->screen_height * scale;
+    return;
+  }
+  if (config->headless_win_w > 0 && config->headless_win_h > 0) {
+    *out_w = config->headless_win_w;
+    *out_h = config->headless_win_h;
     return;
   }
   if (config->window_scale > 0) {
@@ -395,10 +425,12 @@ static void choose_initial_window_size(const dp_host_config *config, int *out_w,
     *out_h = config->screen_height * scale;
     return;
   }
-  int w = 1280;
-  int h = 760;
   SDL_Rect usable;
   SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+  /* larger where the system counts windows in pixels and asks for larger ones; in points it asks for nothing here */
+  float step = dp_screen_scale_step(config->ui_scale > 0.0f ? config->ui_scale : primary ? SDL_GetDisplayContentScale(primary) : 1.0f);
+  int w = (int)(1280.0f * step);
+  int h = (int)(760.0f * step);
   if (primary && SDL_GetDisplayUsableBounds(primary, &usable)) {
     int max_w = (usable.w * 85) / 100;
     int max_h = (usable.h * 85) / 100;
@@ -443,14 +475,6 @@ static int open_audio_stream(dp_host *host, double sound_rate, float volume, int
   return 1;
 }
 
-static int is_android_platform(void) {
-#if defined(__ANDROID__)
-  return 1;
-#else
-  return 0;
-#endif
-}
-
 static void get_host_window_size(const dp_host *host, int *out_w, int *out_h) {
   int w = 0, h = 0;
   if (host && host->window) SDL_GetWindowSize(host->window, &w, &h);
@@ -462,11 +486,82 @@ static void get_host_window_size(const dp_host *host, int *out_w, int *out_h) {
   *out_h = h;
 }
 
+/* The window's size in its own pixels: a system that counts windows in points (macOS, Wayland) has more of them than
+   points on a dense screen, and one that counts in pixels has as many. */
+static void get_real_size(const dp_host *host, int *out_w, int *out_h) {
+  int w = 0, h = 0;
+  if (host && host->window && SDL_GetWindowSizeInPixels(host->window, &w, &h) && w > 0 && h > 0) {
+    *out_w = w;
+    *out_h = h;
+    return;
+  }
+  get_host_window_size(host, out_w, out_h);
+}
+
+/* What the system asks for on the window's screen: 2 where everything is to be twice as large, 1 for nothing. */
+static float get_system_scale(const dp_host *host) {
+  if (!host) return 1.0f;
+  if (host->ui_scale > 0.0f) return host->ui_scale;
+  if (host->headless || !host->window) return 1.0f;
+  float asked = SDL_GetWindowDisplayScale(host->window);
+  return asked > 0.0f ? asked : 1.0f;
+}
+
 void dp_host_window_size(const dp_host *host, int *out_w, int *out_h) {
   int w = 0, h = 0;
-  get_host_window_size(host, &w, &h);
+  get_real_size(host, &w, &h);
   if (out_w) *out_w = w;
   if (out_h) *out_h = h;
+}
+
+float dp_host_menu_scale(const dp_host *host) {
+  int w = 0, h = 0;
+  get_real_size(host, &w, &h);
+  return dp_menu_scale_for(w, h, get_system_scale(host));
+}
+
+void dp_host_menu_size(const dp_host *host, int *out_w, int *out_h) {
+  int w = 0, h = 0;
+  get_real_size(host, &w, &h);
+  float k = dp_menu_scale_for(w, h, get_system_scale(host));
+  if (out_w) *out_w = dp_menu_side(w, k);
+  if (out_h) *out_h = dp_menu_side(h, k);
+}
+
+/* A place in the window as the system tells it, in the window's own pixels. */
+static void real_from_window(const dp_host *host, float wx, float wy, float *out_x, float *out_y) {
+  int ww = 0, wh = 0, rw = 0, rh = 0;
+  get_host_window_size(host, &ww, &wh);
+  get_real_size(host, &rw, &rh);
+  *out_x = wx * (float)rw / (float)ww;
+  *out_y = wy * (float)rh / (float)wh;
+}
+
+/* How a picture made of a menu's pixels is enlarged: a whole number of times it stays as it is, and otherwise only the
+   edges of its pixels are blended. */
+static SDL_ScaleMode menu_scale_mode(float k) {
+  if (k == (float)(int)k) return SDL_SCALEMODE_NEAREST;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+  return SDL_SCALEMODE_PIXELART;
+#else
+  return SDL_SCALEMODE_LINEAR;
+#endif
+}
+
+/* Where a picture of a menu's size lies in a window drawn as `area_w` by `area_h`: from its top left corner at the
+   menus' scale, or stretched over all of it when the window has changed since the picture was drawn. */
+static void menu_picture_rect(const dp_host *host, int pic_w, int pic_h, int area_w, int area_h, SDL_FRect *out) {
+  int rw = 0, rh = 0;
+  get_real_size(host, &rw, &rh);
+  float k = dp_menu_scale_for(rw, rh, get_system_scale(host));
+  out->x = 0.0f;
+  out->y = 0.0f;
+  out->w = (float)area_w;
+  out->h = (float)area_h;
+  if (pic_w == dp_menu_side(rw, k) && pic_h == dp_menu_side(rh, k)) {
+    out->w = (float)pic_w * k * (float)area_w / (float)rw;
+    out->h = (float)pic_h * k * (float)area_h / (float)rh;
+  }
 }
 
 void dp_host_set_native_ui(dp_host *host, int enabled) {
@@ -481,6 +576,11 @@ static int touch_overlay_active(const dp_host *host) {
   if (!host || !host->touch_controls_active) return 0;
   if (host->touch_mode == DP_TOUCH_MODE_OFF) return 0;
   return host->touch_controls_visible || is_android_platform() || host->touch_seen || host->touch_mode == DP_TOUCH_MODE_ON;
+}
+
+float dp_host_screen_step(const dp_host *host) {
+  /* touch buttons give the game the room they leave, whatever its picked size */
+  return touch_overlay_active(host) ? 1.0f : dp_screen_scale_step(get_system_scale(host));
 }
 
 static void refresh_touch_layout(dp_host *host) {
@@ -783,12 +883,33 @@ static uint32_t sample_gamepad_ui_dir(SDL_Gamepad *pad) {
   return 0u;
 }
 
+/* Takes in what the system says of the window itself. Returns 1 when `ev` was such news. */
+static int take_window_event(dp_host *host, const SDL_Event *ev) {
+  switch (ev->type) {
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+      host->fullscreen = ev->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+      host->pointer_moved_ms = SDL_GetTicks();
+      break;
+    case SDL_EVENT_WINDOW_MOVED:
+    case SDL_EVENT_WINDOW_RESIZED:
+    case SDL_EVENT_WINDOW_MAXIMIZED:
+    case SDL_EVENT_WINDOW_RESTORED:
+      break;
+    default:
+      return 0;
+  }
+  host->window_changed_ms = SDL_GetTicks();
+  return 1;
+}
+
 static void sync_held_input_state(dp_host *host) {
   if (!host) return;
   SDL_Event kept[16];
   int kept_count = 0;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
+    if (take_window_event(host, &ev)) continue;
     int keep = (ev.type == SDL_EVENT_QUIT ||
                 ev.type == SDL_EVENT_SYSTEM_THEME_CHANGED ||
                 ev.type == SDL_EVENT_GAMEPAD_ADDED ||
@@ -840,6 +961,122 @@ static void sync_held_input_state(dp_host *host) {
   host->suppress_mouse_until_up = mouse_down;
 }
 
+/* Whether the system lets a program place its own windows: Wayland does it by itself, and never says where. */
+static int windows_have_places(void) {
+  const char *driver = SDL_GetCurrentVideoDriver();
+  return driver && strcmp(driver, "wayland") != 0;
+}
+
+/* The rooms windows have on the screens there are, the main one first. */
+static int screen_rooms(dp_screen_room *out, int most) {
+  int found = 0, count = 0;
+  SDL_DisplayID primary = SDL_GetPrimaryDisplay();
+  SDL_DisplayID *ids = SDL_GetDisplays(&count);
+  for (int first = 1; first >= 0; first--) {
+    for (int i = 0; ids && i < count && found < most; i++) {
+      SDL_Rect r;
+      if ((ids[i] == primary) != first || !SDL_GetDisplayUsableBounds(ids[i], &r)) continue;
+      out[found++] = (dp_screen_room){ r.x, r.y, r.w, r.h };
+    }
+  }
+  SDL_free(ids);
+  return found;
+}
+
+/* The window is made hidden and shown once it can be drawn in, so it appears where and as it's to stay. */
+static int open_window(dp_host *host, const dp_host_config *config) {
+  int win_w = 0, win_h = 0;
+  choose_initial_window_size(config, &win_w, &win_h);
+  dp_window_place at = config->place;
+  if (host->headless || window_size_asked(config)) memset(&at, 0, sizeof at);
+  if (at.width > 0 && at.height > 0) {
+    dp_screen_room rooms[16];
+    dp_window_place_fit(&at, rooms, screen_rooms(rooms, 16));
+  }
+  if (at.width > 0 && at.height > 0) {
+    win_w = at.width;
+    win_h = at.height;
+  }
+
+  SDL_WindowFlags flags = SDL_WINDOW_HIDDEN;
+  if (!host->headless) {
+    flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (at.maximized) flags |= SDL_WINDOW_MAXIMIZED;
+    if (at.fullscreen) flags |= SDL_WINDOW_FULLSCREEN;
+  }
+  const int placed = at.has_place && windows_have_places();
+  SDL_PropertiesID props = SDL_CreateProperties();
+  if (!props) return 0;
+  SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, config->title && config->title[0] ? config->title : "Dreamports");
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, win_w);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, win_h);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, placed ? at.x : (Sint64)SDL_WINDOWPOS_UNDEFINED);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, placed ? at.y : (Sint64)SDL_WINDOWPOS_UNDEFINED);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)flags);
+  host->window = SDL_CreateWindowWithProperties(props);
+  SDL_DestroyProperties(props);
+  if (!host->window) return 0;
+  host->renderer = SDL_CreateRenderer(host->window, NULL);
+  if (!host->renderer) return 0;
+  if (!host->headless) SDL_ShowWindow(host->window);
+
+  host->fullscreen = at.fullscreen;
+  host->fullscreen_asked_ms = SDL_GetTicks();
+  host->pointer_moved_ms = SDL_GetTicks();
+  host->place = at;
+  host->place.width = win_w;
+  host->place.height = win_h;
+  return 1;
+}
+
+/* How the window stands now. The size and the place it goes back to stay as they were while it's maximized or in full
+   screen, or put away. */
+static void read_window_place(dp_host *host) {
+  if (!host->window || host->headless) return;
+  SDL_WindowFlags flags = SDL_GetWindowFlags(host->window);
+  if (flags & SDL_WINDOW_MINIMIZED) return;
+  host->place.fullscreen = (flags & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
+  if (host->place.fullscreen) return;
+  host->place.maximized = (flags & SDL_WINDOW_MAXIMIZED) ? 1 : 0;
+  if (host->place.maximized) return;
+  (void)SDL_GetWindowSize(host->window, &host->place.width, &host->place.height);
+  host->place.has_place = windows_have_places() && SDL_GetWindowPosition(host->window, &host->place.x, &host->place.y);
+}
+
+/* Tells how the window stands once it has stayed so for a moment, or at once with `now`: while a hand moves it, and
+   while a system is still making it larger or smaller, there's nothing worth keeping yet. */
+static void tell_window_place(dp_host *host, int now) {
+  if (!host->window_changed_ms || (!now && SDL_GetTicks() - host->window_changed_ms < 700u)) return;
+  host->window_changed_ms = 0u;
+  read_window_place(host);
+  if (host->window_fn) host->window_fn(&host->place, host->window_userdata);
+}
+
+void dp_host_set_window_hook(dp_host *host, dp_host_window_fn fn, void *userdata) {
+  if (!host) return;
+  host->window_fn = host->headless ? NULL : fn;
+  host->window_userdata = userdata;
+}
+
+int dp_host_can_fullscreen(void) {
+  return !is_android_platform();
+}
+
+int dp_host_fullscreen(const dp_host *host) {
+  return host ? host->fullscreen : 0;
+}
+
+void dp_host_set_fullscreen(dp_host *host, int on) {
+  if (!host || !dp_host_can_fullscreen() || host->fullscreen == (on ? 1 : 0)) return;
+  if (!host->headless && host->window) {
+    /* what it goes back to, before it's gone */
+    if (on) read_window_place(host);
+    if (!SDL_SetWindowFullscreen(host->window, on != 0)) return;
+  }
+  host->fullscreen = on ? 1 : 0;
+  host->fullscreen_asked_ms = SDL_GetTicks();
+}
+
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid screen dimensions", NULL);
@@ -880,19 +1117,9 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
   init_button_map(host, config);
 
-  int win_w = 0, win_h = 0;
-  choose_initial_window_size(config, &win_w, &win_h);
-  SDL_WindowFlags win_flags = host->headless ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
-  const char *title = config->title && config->title[0] ? config->title : "Dreamports";
-  if (!SDL_CreateWindowAndRenderer(
-    title,
-    win_w,
-    win_h,
-    win_flags,
-    &host->window,
-    &host->renderer
-  )) {
-    set_err(error_buf, error_size, "SDL_CreateWindowAndRenderer failed", SDL_GetError());
+  host->ui_scale = config->ui_scale;
+  if (!open_window(host, config)) {
+    set_err(error_buf, error_size, "The window could not be opened", SDL_GetError());
     dp_host_close(host);
     return NULL;
   }
@@ -1156,8 +1383,15 @@ void dp_host_inject_mouse_click(dp_host *host, int x, int y) {
   host->inj_mouse_clicked = 1;
   host->inj_mouse_x = x;
   host->inj_mouse_y = y;
+  /* and there it stays afterwards, in the middle of that pixel, as the system would tell it */
   host->last_mouse_wx = (float)x;
   host->last_mouse_wy = (float)y;
+  if (host->native_ui) {
+    float k = dp_host_menu_scale(host), per_x = 1.0f, per_y = 1.0f;
+    real_from_window(host, 1.0f, 1.0f, &per_x, &per_y);
+    host->last_mouse_wx = ((float)x + 0.5f) * k / per_x;
+    host->last_mouse_wy = ((float)y + 0.5f) * k / per_y;
+  }
   host->mouse_has_pos = 1;
   host->input_mode = DP_UI_INPUT_KEYS;
 }
@@ -1180,8 +1414,35 @@ static int is_key_bound(const dp_host *host, dp_key_code key) {
   return 0;
 }
 
-static int point_in_settings_btn(float wx, float wy) {
-  return wx >= 12.0f && wx < 56.0f && wy >= 12.0f && wy < 56.0f;
+/* Whether a place in the window is on a game's corner button, 44 of a menu's pixels wide and 12 from the corner. */
+static int point_in_settings_btn(const dp_host *host, float wx, float wy) {
+  float k = dp_host_menu_scale(host), x = 0.0f, y = 0.0f;
+  real_from_window(host, wx, wy, &x, &y);
+  return x >= 12.0f * k && x < 56.0f * k && y >= 12.0f * k && y < 56.0f * k;
+}
+
+/* F11 and Alt+Enter: into full screen and out of it, wherever the launcher is. A game's button on F11 or on that Alt
+   goes first, and so does a player who is picking a key for one. */
+static int is_fullscreen_key(const dp_host *host, const SDL_KeyboardEvent *key) {
+  if (!dp_host_can_fullscreen() || host->picking_key) return 0;
+  if (key->scancode == SDL_SCANCODE_F11) return !is_key_bound(host, DP_KEY_F11);
+  if (key->scancode != SDL_SCANCODE_RETURN && key->scancode != SDL_SCANCODE_KP_ENTER) return 0;
+  return ((key->mod & SDL_KMOD_LALT) != 0 && !is_key_bound(host, DP_KEY_LALT)) ||
+         ((key->mod & SDL_KMOD_RALT) != 0 && !is_key_bound(host, DP_KEY_RALT));
+}
+
+void dp_host_set_key_pick(dp_host *host, int on) {
+  if (host) host->picking_key = on ? 1 : 0;
+}
+
+/* In full screen the pointer goes away once it has stayed still for three seconds, and comes back as it moves. */
+static void pace_pointer(dp_host *host) {
+  if (host->headless) return;
+  int hide = host->fullscreen && SDL_GetTicks() - host->pointer_moved_ms > 3000u;
+  if (hide == host->pointer_hidden) return;
+  host->pointer_hidden = hide;
+  if (hide) (void)SDL_HideCursor();
+  else (void)SDL_ShowCursor();
 }
 
 static void draw_desktop_settings_button(dp_host *host) {
@@ -1190,7 +1451,6 @@ static void draw_desktop_settings_button(dp_host *host) {
     SDL_Texture *tex = SDL_CreateTexture(host->renderer, SDL_PIXELFORMAT_RGBA32,
                                          SDL_TEXTUREACCESS_STREAMING, 44, 44);
     if (!tex) return;
-    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     uint32_t px[44 * 44];
     for (int y = 0; y < 44; y++) {
@@ -1239,12 +1499,23 @@ static void draw_desktop_settings_button(dp_host *host) {
   if (restore_logical) {
     (void)SDL_SetRenderLogicalPresentation(host->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
   }
+  float k = dp_host_menu_scale(host);
+  SDL_SetTextureScaleMode(host->settings_btn_tex, menu_scale_mode(k));
   SDL_SetTextureAlphaMod(host->settings_btn_tex, alpha);
-  SDL_FRect dst = { 12.0f, 12.0f, 44.0f, 44.0f };
+  SDL_FRect dst = { 12.0f * k, 12.0f * k, 44.0f * k, 44.0f * k };
   SDL_RenderTexture(host->renderer, host->settings_btn_tex, NULL, &dst);
   if (restore_logical) {
     (void)update_logical_presentation(host);
   }
+}
+
+/* Where the game stands in a window of `win_w` by `win_h` pixels: at its picked scale or integer/fit fallback, centered. */
+static void game_rect_in_window(const dp_host *host, int win_w, int win_h, SDL_FRect *out) {
+  dp_display_scale_rect(
+    win_w, win_h, host->tex_width, host->tex_height,
+    host->display_scale, host->integer_scale, dp_host_screen_step(host),
+    &out->x, &out->y, &out->w, &out->h
+  );
 }
 
 void dp_host_poll(dp_host *host, dp_host_events *out) {
@@ -1260,7 +1531,15 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   while (SDL_PollEvent(&ev)) {
     if (ev.type == SDL_EVENT_QUIT) {
       out->quit = 1;
+    } else if (take_window_event(host, &ev)) {
+      /* the window's own news */
+    } else if (ev.type == SDL_EVENT_KEY_DOWN && is_fullscreen_key(host, &ev.key)) {
+      if (!ev.key.repeat) dp_host_set_fullscreen(host, !host->fullscreen);
+      host->spent_key = ev.key.scancode;
+    } else if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.scancode == host->spent_key && ev.key.repeat) {
+      /* still held since it did something else */
     } else if (ev.type == SDL_EVENT_KEY_DOWN) {
+      if (ev.key.scancode == host->spent_key) host->spent_key = SDL_SCANCODE_UNKNOWN;
       host->input_mode = DP_UI_INPUT_KEYS;
       if (!ev.key.repeat) {
         if (ev.key.scancode == SDL_SCANCODE_M) {
@@ -1268,7 +1547,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         } else {
           event_edges |= ui_key_from_scancode(ev.key.scancode);
         }
-        if (ev.key.scancode == SDL_SCANCODE_F && (ev.key.mod & SDL_KMOD_CTRL)) {
+        if (ev.key.scancode == SDL_SCANCODE_F && (ev.key.mod & SDL_KMOD_CTRL) && !(ev.key.mod & SDL_KMOD_GUI)) {
           event_edges |= DP_UI_SEARCH;
         }
         if (ev.key.scancode == SDL_SCANCODE_BACKSPACE) {
@@ -1286,7 +1565,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
           out->report_pressed = 1;
         } else if (ev.key.key == SDLK_F10) {
           out->viewer_pressed = 1;
-        } else if (ev.key.key == SDLK_F11) {
+        } else if (ev.key.key == SDLK_F8 && !host->native_ui && !is_key_bound(host, DP_KEY_F8)) {
           if (host->display_scale != DP_DISPLAY_SCALE_LEGACY) {
             host->display_scale = dp_display_scale_next(host->display_scale);
             host->integer_scale = (host->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
@@ -1307,6 +1586,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         }
       }
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+      host->pointer_moved_ms = SDL_GetTicks();
       if (ev.button.which != SDL_TOUCH_MOUSEID) host->input_mode = DP_UI_INPUT_KEYS;
       if (ev.button.button == SDL_BUTTON_LEFT) {
         host->last_mouse_wx = ev.button.x;
@@ -1326,6 +1606,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         host->mouse_has_pos = 1;
       }
     } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
+      host->pointer_moved_ms = SDL_GetTicks();
       host->last_mouse_wx = ev.motion.x;
       host->last_mouse_wy = ev.motion.y;
       host->mouse_has_pos = 1;
@@ -1383,8 +1664,16 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     }
   }
 
+  /* a system that never went into full screen, or left it by itself, is believed after a moment */
+  if (!host->headless && host->window && SDL_GetTicks() - host->fullscreen_asked_ms > 1500u) {
+    host->fullscreen = (SDL_GetWindowFlags(host->window) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
+  }
+  pace_pointer(host);
+  tell_window_place(host, 0);
+
   int numkeys = 0;
   const bool *keys = SDL_GetKeyboardState(&numkeys);
+  if (keys && (int)host->spent_key < numkeys && !keys[host->spent_key]) host->spent_key = SDL_SCANCODE_UNKNOWN;
 
   int16_t lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
   uint32_t pad_ui = 0u;
@@ -1525,7 +1814,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   for (uint32_t i = 0; i < host->button_count; i++) {
     const button_map *m = &host->buttons[i];
     int down = 0;
-    if (keys && m->key != SDL_SCANCODE_UNKNOWN && (int)m->key < numkeys && keys[m->key]) down = 1;
+    if (keys && m->key != SDL_SCANCODE_UNKNOWN && m->key != host->spent_key && (int)m->key < numkeys && keys[m->key]) down = 1;
     if (!down && m->dp_key > DP_KEY_NONE && m->dp_key < DP_KEY_COUNT && host->inj_keys[m->dp_key]) down = 1;
     if (!down && m->dp_pad > DP_PAD_NONE && m->dp_pad < DP_PAD_COUNT && (cur_pad_mask & (1u << (uint32_t)m->dp_pad))) down = 1;
     if (!down && host->gamepad && !host->has_stick_buttons && m->is_dpad != 0) {
@@ -1578,32 +1867,33 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     float use_wx = click_this_frame ? click_wx : wx;
     float use_wy = click_this_frame ? click_wy : wy;
     host->settings_btn_hover = (host->touch_controls_active && !host->headless && !touch_overlay_active(host) &&
-                                point_in_settings_btn(use_wx, use_wy)) ? 1 : 0;
+                                point_in_settings_btn(host, use_wx, use_wy)) ? 1 : 0;
     if (click_this_frame && host->touch_controls_active && !host->headless && !touch_overlay_active(host) &&
-        point_in_settings_btn(click_wx, click_wy)) {
+        point_in_settings_btn(host, click_wx, click_wy)) {
       out->sheet_toggle = 1;
       click_this_frame = 0;
       host->suppress_mouse_until_up = 1;
     }
     out->mouse_down = (down && !host->suppress_mouse_until_up) ? 1 : 0;
 
+    int by_finger = !host->touch_controls_active && (host->touch_menu_clicked || host->touch_menu_down);
+    float at_wx = by_finger ? host->touch_menu_wx : use_wx;
+    float at_wy = by_finger ? host->touch_menu_wy : use_wy;
+    {
+      float k = dp_host_menu_scale(host), px = 0.0f, py = 0.0f;
+      real_from_window(host, at_wx, at_wy, &px, &py);
+      out->menu_mouse_x = (int)(px / k);
+      out->menu_mouse_y = (int)(py / k);
+    }
     if (!host->touch_controls_active) {
-      if (host->touch_menu_clicked || host->touch_menu_down) {
-        float gx = 0.0f, gy = 0.0f;
-        if (SDL_RenderCoordinatesFromWindow(host->renderer, host->touch_menu_wx, host->touch_menu_wy, &gx, &gy)) {
-          out->mouse_x = (int)gx;
-          out->mouse_y = (int)gy;
-          out->mouse_clicked = (host->touch_menu_clicked && !host->suppress_mouse_until_up) ? 1 : 0;
-        }
-        host->touch_menu_clicked = 0;
-      } else {
-        float gx = 0.0f, gy = 0.0f;
-        if (SDL_RenderCoordinatesFromWindow(host->renderer, use_wx, use_wy, &gx, &gy)) {
-          out->mouse_x = (int)gx;
-          out->mouse_y = (int)gy;
-          out->mouse_clicked = click_this_frame ? 1 : 0;
-        }
+      float gx = (float)out->menu_mouse_x, gy = (float)out->menu_mouse_y;
+      if (host->native_ui || SDL_RenderCoordinatesFromWindow(host->renderer, at_wx, at_wy, &gx, &gy)) {
+        out->mouse_x = (int)gx;
+        out->mouse_y = (int)gy;
+        if (by_finger) out->mouse_clicked = (host->touch_menu_clicked && !host->suppress_mouse_until_up) ? 1 : 0;
+        else out->mouse_clicked = click_this_frame ? 1 : 0;
       }
+      if (by_finger) host->touch_menu_clicked = 0;
     } else if (touch_overlay_active(host)) {
       const dp_touch_rect *gr = &host->touch_layout.game_rect;
       if (gr->w > 0 && gr->h > 0 && host->tex_width > 0 && host->tex_height > 0) {
@@ -1626,14 +1916,14 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       int ix = 0, iy = 0;
       if (host->touch_present_mode && host->tex_width > 0 && host->tex_height > 0) {
         int win_w = 0, win_h = 0;
-        get_host_window_size(host, &win_w, &win_h);
+        get_real_size(host, &win_w, &win_h);
         SDL_FRect gd;
-        dp_display_scale_rect(win_w, win_h, host->tex_width, host->tex_height,
-                              host->display_scale, host->integer_scale,
-                              &gd.x, &gd.y, &gd.w, &gd.h);
+        game_rect_in_window(host, win_w, win_h, &gd);
         if (gd.w > 0.0f && gd.h > 0.0f) {
-          ix = (int)(((use_wx - gd.x) * (float)host->tex_width) / gd.w);
-          iy = (int)(((use_wy - gd.y) * (float)host->tex_height) / gd.h);
+          float px = 0.0f, py = 0.0f;
+          real_from_window(host, use_wx, use_wy, &px, &py);
+          ix = (int)(((px - gd.x) * (float)host->tex_width) / gd.w);
+          iy = (int)(((py - gd.y) * (float)host->tex_height) / gd.h);
           mapped_ok = 1;
         }
       } else {
@@ -1665,6 +1955,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     host->input_mode = DP_UI_INPUT_KEYS;
     out->mouse_x = host->inj_mouse_x;
     out->mouse_y = host->inj_mouse_y;
+    out->menu_mouse_x = host->inj_mouse_x;
+    out->menu_mouse_y = host->inj_mouse_y;
     out->mouse_clicked = 1;
     host->inj_mouse_clicked = 0;
   }
@@ -1802,17 +2094,17 @@ int dp_host_set_cover(dp_host *host, const dp_frame *cover) {
   return host->cover_active;
 }
 
-/* Where the game stands in a window of `win_w` by `win_h`: at its picked scale or integer/fit fallback, centered. */
-static void game_rect_in_window(const dp_host *host, int win_w, int win_h, SDL_FRect *out) {
-  dp_display_scale_rect(
-    win_w, win_h, host->tex_width, host->tex_height,
-    host->display_scale, host->integer_scale,
-    &out->x, &out->y, &out->w, &out->h
-  );
+/* The cover over a window drawn as `area_w` by `area_h`: it's drawn at a menu's size, as the screen it leads to is. */
+static void draw_cover(dp_host *host, int area_w, int area_h) {
+  SDL_FRect dst;
+  menu_picture_rect(host, host->cover_width, host->cover_height, area_w, area_h, &dst);
+  SDL_SetTextureScaleMode(host->cover_texture, menu_scale_mode(dp_host_menu_scale(host)));
+  SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &dst);
 }
 
 static int present_texture(dp_host *host, int show) {
   int covered = host->cover_active && host->cover_texture && !host->native_ui;
+  if (!host->native_ui) SDL_SetTextureScaleMode(host->texture, SDL_SCALEMODE_NEAREST);
 
   if (touch_overlay_active(host)) {
     refresh_touch_layout(host);
@@ -1881,10 +2173,7 @@ static int present_texture(dp_host *host, int show) {
       SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
       SDL_RenderTexture(host->renderer, host->touch_texture, NULL, &full);
     }
-    if (covered) {
-      SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
-      SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &full);
-    }
+    if (covered) draw_cover(host, win_w, win_h);
 
     if (show) SDL_RenderPresent(host->renderer);
     return 1;
@@ -1894,7 +2183,7 @@ static int present_texture(dp_host *host, int show) {
     /* the cover lies over the bars beside the game too, so the whole window is drawn in its own measures, as it
        is under the touch controls, and the game put where the usual presentation would have it */
     int win_w = 0, win_h = 0;
-    get_host_window_size(host, &win_w, &win_h);
+    get_real_size(host, &win_w, &win_h);
     SDL_SetRenderLogicalPresentation(host->renderer, win_w, win_h, SDL_LOGICAL_PRESENTATION_STRETCH);
     host->touch_present_mode = 1;
     uint8_t cr = 0, cg = 0, cb = 0;
@@ -1904,15 +2193,14 @@ static int present_texture(dp_host *host, int show) {
     SDL_FRect game_dst;
     game_rect_in_window(host, win_w, win_h, &game_dst);
     SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
-    SDL_FRect full = { 0.0f, 0.0f, (float)win_w, (float)win_h };
-    SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &full);
+    draw_cover(host, win_w, win_h);
     if (show) SDL_RenderPresent(host->renderer);
     return 1;
   }
 
   if (!host->native_ui && !covered && host->display_scale != DP_DISPLAY_SCALE_LEGACY) {
     int win_w = 0, win_h = 0;
-    get_host_window_size(host, &win_w, &win_h);
+    get_real_size(host, &win_w, &win_h);
     SDL_SetRenderLogicalPresentation(host->renderer, win_w, win_h, SDL_LOGICAL_PRESENTATION_STRETCH);
     host->touch_present_mode = 1;
 
@@ -1926,18 +2214,19 @@ static int present_texture(dp_host *host, int show) {
     SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
 
     if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0) {
-      int max_w = win_w > 24 ? win_w - 16 : win_w;
-      float draw_w = (float)host->overlay_width;
-      float draw_h = (float)host->overlay_height;
-      if (draw_w > (float)max_w && max_w > 0) {
-        float scale = (float)max_w / draw_w;
-        draw_w = (float)max_w;
-        draw_h *= scale;
+      float k = dp_host_menu_scale(host);
+      float max_w = (float)win_w > 24.0f * k ? (float)win_w - 16.0f * k : (float)win_w;
+      float margin_x = (float)host->overlay_margin_x * k;
+      float draw_w = (float)host->overlay_width * k;
+      float draw_h = (float)host->overlay_height * k;
+      if (draw_w > max_w && max_w > 0.0f) {
+        draw_h *= max_w / draw_w;
+        draw_w = max_w;
       }
-      float ox = (float)win_w - draw_w - (float)host->overlay_margin_x;
-      if (ox < (float)host->overlay_margin_x) ox = (float)host->overlay_margin_x;
-      float oy = (float)host->overlay_margin_y;
-      SDL_FRect dst = { ox, oy, draw_w, draw_h };
+      float ox = (float)win_w - draw_w - margin_x;
+      if (ox < margin_x) ox = margin_x;
+      SDL_FRect dst = { ox, (float)host->overlay_margin_y * k, draw_w, draw_h };
+      SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
       SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
     }
     draw_desktop_settings_button(host);
@@ -1954,6 +2243,16 @@ static int present_texture(dp_host *host, int show) {
   dp_theme_rgba_to_rgb(host->clear_rgba, &cr, &cg, &cb);
   SDL_SetRenderDrawColor(host->renderer, cr, cg, cb, 255);
   SDL_RenderClear(host->renderer);
+  if (host->native_ui) {
+    int win_w = 0, win_h = 0;
+    get_real_size(host, &win_w, &win_h);
+    SDL_FRect menu_dst;
+    menu_picture_rect(host, host->tex_width, host->tex_height, win_w, win_h, &menu_dst);
+    SDL_SetTextureScaleMode(host->texture, menu_scale_mode(dp_host_menu_scale(host)));
+    SDL_RenderTexture(host->renderer, host->texture, NULL, &menu_dst);
+    if (show) SDL_RenderPresent(host->renderer);
+    return 1;
+  }
   SDL_RenderTexture(host->renderer, host->texture, NULL, NULL);
   if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0) {
     int max_w = host->tex_width > 24 ? host->tex_width - 16 : host->tex_width;
@@ -2349,6 +2648,7 @@ void dp_host_set_lifecycle_hook(dp_host *host, dp_host_lifecycle_fn fn, void *us
 
 void dp_host_close(dp_host *host) {
   if (host) {
+    tell_window_place(host, 1);
     if (host->watch_fn) {
       SDL_RemoveEventWatch(host->watch_fn, host);
       host->watch_fn = NULL;
