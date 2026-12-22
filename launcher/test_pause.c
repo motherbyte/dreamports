@@ -214,6 +214,215 @@ static int scroll_to_the_end(dp_pause_ui *ui) {
   return end;
 }
 
+static uint32_t seen_at(const dp_frame *f, int x, int y) {
+  return f->pixels[y * f->stride_pixels + x];
+}
+
+/* Where the sheet is in a picture, inside its frame, and whether the frame's top and bottom lines are whole. Its left
+   side is the first column with a long run of the line's colour. */
+static int see_sheet(const dp_frame *f, uint32_t line, dp_touch_rect *at) {
+  at->h = 0;
+  for (int x = 0; x < f->width / 2 && at->h < 100; x++) {
+    int run = 0;
+    at->h = 0;
+    for (int y = 0; y <= f->height; y++) {
+      if (y < f->height && seen_at(f, x, y) == line) {
+        run++;
+        continue;
+      }
+      if (run > at->h) *at = (dp_touch_rect){ x + 2, y - run, f->width - 2 * (x + 2), run };
+      run = 0;
+    }
+  }
+  int whole = at->h >= 100 && at->y >= 2 && at->y + at->h + 2 <= f->height;
+  for (int x = at->x; whole && x < at->x + at->w; x++) {
+    whole = seen_at(f, x, at->y - 2) == line && seen_at(f, x, at->y - 1) == line &&
+            seen_at(f, x, at->y + at->h) == line && seen_at(f, x, at->y + at->h + 1) == line;
+  }
+  return whole;
+}
+
+/* The sheet in a window of this size, wherever its rows are scrolled: its frame is whole, and a notice covers no row and
+   moves none. `foot` is how tall the row of keys under the rows is. `room` holds a picture. */
+static int check_sheet_at(dp_pause_ui *ui, int w, int h, int foot, uint32_t *room) {
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  const size_t all = (size_t)w * (size_t)h;
+  uint32_t *plain = room, *first = room + all;
+  dp_frame f;
+  dp_touch_rect was = { 0 }, now = { 0 };
+  int strip = 0, top = 0, covered = 0;
+  dp_pause_ui_set_viewport(ui, w, h);
+  ui->scroll_top = 0;
+  ui->focus = 0;
+  ui->keyed = 0;
+  for (int turn = 0;; turn++) {
+    ui->note[0] = '\0';
+    dp_pause_ui_render(ui, &f);
+    if (!see_sheet(&f, pal->line, &was)) return fail("the sheet's frame should be whole wherever its rows are");
+    if (ui->view == DP_PAUSE_VIEW_SETTINGS) {
+      memcpy(plain, f.pixels, all * sizeof *plain);
+      dp_pause_ui_set_note(ui, "Sound on", 0);
+      dp_pause_ui_render(ui, &f);
+      if (!see_sheet(&f, pal->line, &now)) return fail("and with a notice too");
+      if (now.x != was.x || now.y != was.y || now.h < was.h) return fail("the sheet should stay where it is with a notice");
+      if (now.y + now.h + 10 > h) return fail("and keep clear of the window's edge");
+      if (w > 720 && h >= 760 && now.h != was.h + 26) return fail("in a large window the sheet should make room only while a notice shows");
+      /* the notice has a strip of its own over the foot: above it nothing is new, and in it no row shows */
+      strip = now.h > was.h ? now.h - was.h : 30;
+      top = now.y + now.h - foot - strip;
+      if (memcmp(plain, f.pixels, (size_t)top * (size_t)w * sizeof *plain) != 0) return fail("a notice should neither move nor cover a row");
+      if (turn == 0) memcpy(first, f.pixels, all * sizeof *first);
+      const int cut = now.h == was.h;
+      int words = 0, close = 0, line = 0;
+      for (int y = top; y < top + strip; y++) {
+        for (int x = now.x; x < now.x + now.w; x++) {
+          const uint32_t c = seen_at(&f, x, y);
+          if (c != first[y * w + x]) return fail("nothing of a row should show under a notice");
+          words += c == pal->dim;
+          close += c == pal->dim && cut && y < top + 6;
+          line += c == pal->line && y < top + 2;
+        }
+      }
+      if (words < 40 || close) return fail("a notice should be there to read, clear of what is above it");
+      /* a line parts it from rows that are cut there, as over the foot */
+      if (line != (cut ? (now.w - 4) * 2 : 0)) return fail("a line should part a notice from rows that are cut");
+      dp_pause_ui_tick(ui, 4800u); /* and Paused blinks as it did */
+      dp_pause_ui_render(ui, &f);
+      if (memcmp(plain, f.pixels, all * sizeof *plain) != 0) return fail("once a notice has gone all should be as it was");
+    }
+    if (!dp_pause_ui_scroll_wheel(ui, -1)) break;
+  }
+  if (ui->view == DP_PAUSE_VIEW_SETTINGS) {
+    dp_pause_ui_set_note(ui, "Sound on", 0);
+    if (dp_pause_ui_scroll_wheel(ui, -1)) return fail("the rows should end where they do without a notice");
+  }
+  /* at their end the rows leave the strip free, so the last one is seen whole over a notice */
+  if (ui->view == DP_PAUSE_VIEW_SETTINGS && now.h == was.h) {
+    for (int y = top; y < top + strip; y++) {
+      for (int x = now.x; x < now.x + now.w; x++) covered += plain[y * w + x] != pal->paper;
+    }
+  }
+  return covered ? fail("the last row should be seen whole above a notice") : 0;
+}
+
+/* On a small phone held upright: the row a notice is about comes up out of its strip, and a finger is on it still. The
+   strip is 30 pixels, at the bottom of a sheet that ends at 628. */
+static int check_pressed_row(dp_pause_ui *ui) {
+  int extra = -1;
+  ui->note[0] = '\0';
+  const int end = scroll_to_the_end(ui);
+  dp_pause_ui_set_viewport(ui, 360, 640);
+  int came_up = 0;
+  for (int from = 0; from <= end; from += 7) {
+    for (int y = 70; y < 628; y += 3) {
+      ui->scroll_top = from;
+      ui->note[0] = '\0';
+      const int act = dp_pause_ui_step_input(ui, 0u, 0, 326, y, 1, &extra);
+      const int which = extra;
+      ui->view = DP_PAUSE_VIEW_SETTINGS;
+      ui->morph_anim = 0;
+      if (act != DP_PAUSE_ACT_TOGGLE_SOUND && act != DP_PAUSE_ACT_TOGGLE_EXTRA) continue;
+      dp_pause_ui_set_note(ui, "Sound on", 0);
+      const int again = dp_pause_ui_step_input(ui, 0u, 0, 326, y, 1, &extra);
+      if (y >= 598 ? again != DP_PAUSE_ACT_NONE : again != act || extra != which) return fail("a finger should be on the same row still");
+      if (ui->scroll_top == from) continue;
+      came_up++;
+      /* right above the strip is the row that was pressed, and under it the next is out of sight */
+      if (dp_pause_ui_step_input(ui, 0u, 0, 326, 597, 1, &extra) != act || extra != which) return fail("the row should come up no further than it has to");
+      ui->scroll_top++;
+      if (dp_pause_ui_step_input(ui, 0u, 0, 326, 597, 1, &extra) == act && extra == which) return fail("the row should come up whole");
+    }
+  }
+  if (!came_up) return fail("no row was under a notice in this check");
+
+  /* by key the ring around it is seen whole too, two lines of two pixels, and so is the one around each row after it */
+  const uint32_t blue = dp_theme_palette_for(ui->theme_mode)->blue;
+  dp_frame f;
+  ui->note[0] = '\0';
+  ui->scroll_top = 0;
+  ui->focus = 0;
+  dp_pause_ui_tick(ui, 4800u);
+  for (int i = 0; i < 9; i++) (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra);
+  if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra) != DP_PAUSE_ACT_TOGGLE_SOUND) return fail("expected Sound to be the tenth row");
+  const int by_key = ui->scroll_top;
+  dp_pause_ui_set_note(ui, "Sound on", 0);
+  if (by_key <= 0 || ui->scroll_top != by_key) return fail("a row picked by key should be clear of a notice before it comes");
+  for (int row = 9; row < 12; row++) {
+    dp_pause_ui_render(ui, &f);
+    int lines = 0;
+    for (int y = 0; y < f.height; y++) {
+      int across = 0;
+      for (int x = 0; x < f.width; x++) across += seen_at(&f, x, y) == blue;
+      lines += across > 250;
+    }
+    if (lines != 4) return fail("the ring around the row should be seen whole above a notice");
+    if (row == 10 && ui->scroll_top != by_key + 56) return fail("a key should move the rows as far with a notice as without");
+    if (row == 11 && ui->scroll_top != end) return fail("the last row should bring the rows to their end");
+    (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra);
+  }
+  /* and a row reached some other way, by a wheel say, comes up with its ring */
+  ui->note[0] = '\0';
+  ui->focus = 9;
+  ui->scroll_top = by_key - 34;
+  dp_pause_ui_set_note(ui, "Sound on", 0);
+  if (ui->scroll_top != by_key) return fail("a row under a notice should come up with the ring around it");
+
+  /* a notice goes with its page */
+  ui->focus = 1;
+  (void)dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra);
+  if (ui->view != DP_PAUSE_VIEW_QUIT || ui->note[0]) return fail("a notice should go as its page does");
+  ui->view = DP_PAUSE_VIEW_SETTINGS;
+  ui->morph_anim = 0;
+
+  /* rows scrolled to their end, in a window that then shows them all */
+  ui->scroll_top = end;
+  dp_pause_ui_set_viewport(ui, 800, 1280);
+  dp_pause_ui_render(ui, &f);
+  if (end <= 0 || ui->scroll_top != 0) return fail("a window with room for every row should show the first");
+  return 0;
+}
+
+static int check_frame_and_notice(dp_pause_ui *ui) {
+  static const struct { int w, h, touch, foot; } on[] = {
+    /* phones, upright and on their side, a tablet, and computers' windows, two of them low */
+    { 360, 640, 1, 0 }, { 393, 873, 1, 0 }, { 960, 432, 1, 0 }, { 800, 1280, 1, 0 }, { 1280, 760, 0, 38 }, { 1280, 510, 0, 38 }, { 640, 400, 0, 0 }
+  };
+  const dp_ui_input_mode mode = ui->input_mode;
+  const uint32_t extras = ui->extra_count;
+  const int opacity = ui->touch_opacity;
+  uint32_t *room = (uint32_t *)malloc((size_t)(1280 * 1280) * 2u * sizeof *room);
+  int bad = !room;
+  dp_pause_ui_tick(ui, 4800u); /* what was still moving is still */
+  for (size_t i = 0; !bad && i < sizeof on / sizeof on[0]; i++) {
+    dp_pause_ui_set_input_mode(ui, on[i].touch ? DP_UI_INPUT_TOUCH : DP_UI_INPUT_KEYS, 0);
+    /* with no extras the left column is the longer one */
+    for (int none = 0; !bad && none < 2; none++) {
+      ui->extra_count = none ? 0u : extras;
+      bad = check_sheet_at(ui, on[i].w, on[i].h, on[i].foot, room);
+      if (bad) fprintf(stderr, "%dx%d with %d extras, scrolled %d\n", on[i].w, on[i].h, (int)ui->extra_count, ui->scroll_top);
+    }
+  }
+  /* windows that have just the room for the rows, and just not for a notice under them */
+  ui->extra_count = extras;
+  dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_TOUCH, 0);
+  for (int h = 640; !bad && h <= 860; h += 11) {
+    bad = check_sheet_at(ui, 393, h, 0, room);
+    if (bad) fprintf(stderr, "393x%d, scrolled %d\n", h, ui->scroll_top);
+  }
+  ui->view = DP_PAUSE_VIEW_QUIT;
+  if (!bad) bad = check_sheet_at(ui, 640, 240, 0, room);
+  ui->view = DP_PAUSE_VIEW_SETTINGS;
+  if (!bad) bad = check_pressed_row(ui);
+  free(room);
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  dp_pause_ui_set_input_mode(ui, mode, 0);
+  ui->touch_opacity = opacity;
+  ui->note[0] = '\0';
+  ui->scroll_top = 0;
+  ui->focus = 0;
+  return bad;
+}
+
 int main(void) {
   if (check_menu_scale() || check_window_place()) return 1;
   /* Display scale & wideview sizing checks: default 1x GBA 240x160 centered in 1280x760. */
@@ -493,6 +702,8 @@ int main(void) {
     if (ui->focus != 0) return fail("and be the last row");
     ui->size_settled = 0;
   }
+
+  if (check_frame_and_notice(ui)) return 1;
 
   /* Clicking outside the sheet (top-left backdrop corner) resumes game */
   if (dp_pause_ui_step_input(ui, 0u, 0, 2, 2, 1, &extra_idx) != DP_PAUSE_ACT_RESUME) {
