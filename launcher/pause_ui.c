@@ -77,6 +77,8 @@ typedef struct pause_layout {
   int right_w;
   int content_h;
   int max_scroll;
+  int note_h; /* the room a notice has under the body while it shows, 0 when there is none */
+  int note_cuts; /* the rows are cut above it */
   int back_x, back_y, back_w, back_h;
   int slider_x, slider_y, slider_w, slider_h;
   int warn_y, warn_h;
@@ -183,6 +185,10 @@ static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
 /* An extra's row: its name, the line under it, and how many lines each takes in the room beside the switch, which
    ends 14 px in with 10 px before it (.row-text and .row-end) */
 #define EXTRA_LINE 20
+
+/* the room a notice has under the rows, and where they're cut above it, with a line between them as at the foot */
+#define NOTE_ROOM 26
+#define NOTE_CUT_ROOM 30
 
 static int extra_text_w(int row_w) {
   return row_w - 14 - SHEET_SWITCH_W - 14 - 10;
@@ -423,13 +429,22 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     ry += op_h;
     L->pref_grp_h = ry - L->pref_grp_y;
 
-    if (ui->note[0]) ry += 26;
     ry += body_pad;
 
     L->content_h = (L->two_col && ly > ry) ? ly : ry;
   }
 
   int max_sh = L->h - gap * 2 - 4;
+  /* A notice shows for a moment in room of its own under the rows, which stay where they are as it comes and goes: a
+     finger may be on one. The sheet grows down for it where the window has the room; where it hasn't, the rows end with
+     that room at any time, so the last of them, with the ring around it, can be seen above the notice. */
+  int grow = 0;
+  if (ui->view == DP_PAUSE_VIEW_SETTINGS) {
+    L->note_cuts = L->head_h + L->content_h + L->foot_h + 2 * NOTE_ROOM > max_sh;
+    if (ui->note[0]) L->note_h = L->note_cuts ? NOTE_CUT_ROOM : NOTE_ROOM;
+    if (L->note_cuts) L->content_h += NOTE_CUT_ROOM + 4 - body_pad;
+    else grow = L->note_h;
+  }
   int want_sh = L->head_h + L->content_h + L->foot_h;
   L->sheet_h = want_sh < max_sh ? want_sh : max_sh;
   int min_sh = L->head_h + L->foot_h + 90;
@@ -438,11 +453,14 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
 
   L->sheet_x = (L->w - L->sheet_w) / 2;
   L->sheet_y = (L->h - L->sheet_h) / 2;
+  L->sheet_h += grow;
   L->body_y = L->sheet_y + L->head_h;
-  L->body_h = L->sheet_h - L->head_h - L->foot_h;
+  L->body_h = L->sheet_h - L->head_h - L->foot_h - L->note_h;
   if (L->body_h < 40) L->body_h = 40;
 
-  L->max_scroll = L->content_h > L->body_h ? (L->content_h - L->body_h) : 0;
+  /* the same with a notice as without */
+  int seen_h = L->body_h + L->note_h;
+  L->max_scroll = L->content_h > seen_h ? (L->content_h - seen_h) : 0;
 
   int b_sz = 34;
   L->back_w = (ui->view == DP_PAUSE_VIEW_QUIT) ? b_sz : 0;
@@ -457,10 +475,12 @@ static void ensure_focus_visible(dp_pause_ui *ui, const pause_layout *L) {
     return;
   }
   const pause_stop *s = &L->stops[ui->focus];
+  /* clear of a notice it may bring up, too */
+  int below = s->y + s->h + (L->note_cuts ? NOTE_CUT_ROOM + 4 : 12) - (L->body_h + L->note_h);
   if (s->y - 12 < ui->scroll_top) {
     ui->scroll_top = s->y - 12;
-  } else if (s->y + s->h + 12 > ui->scroll_top + L->body_h) {
-    ui->scroll_top = s->y + s->h + 12 - L->body_h;
+  } else if (below > ui->scroll_top) {
+    ui->scroll_top = below;
   }
   ui->scroll_top = clamp_int(ui->scroll_top, 0, L->max_scroll);
 }
@@ -829,6 +849,13 @@ void dp_pause_ui_set_note(dp_pause_ui *ui, const char *note, int is_error) {
   snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
   ui->note_is_error = is_error ? 1 : 0;
   ui->note_ms = (note && note[0]) ? 4000u : 0u;
+  /* the row it's about comes up out of the notice's room, and no further, so a finger on that row is on it still */
+  pause_layout L;
+  compute_layout(ui, &L);
+  if (L.note_h <= 0 || ui->focus < 0 || ui->focus >= L.stop_count) return;
+  const pause_stop *s = &L.stops[ui->focus];
+  int under = s->y + s->h + (ui->keyed ? 4 : 0) - (ui->scroll_top + L.body_h);
+  if (under > 0) ui->scroll_top = clamp_int(ui->scroll_top + under, 0, L.max_scroll);
 }
 
 const char *dp_pause_stopped_line(const char *why, int can_go_back) {
@@ -1150,6 +1177,11 @@ static void draw_wrapped_warn(uint32_t *fb, int fw, int fh, int x, int y, int ma
   }
 }
 
+/* whether any of a box shows between `top` and `bot`, with its border or the ring around it, up to 4 px outside it */
+static int box_shows(int y, int h, int top, int bot) {
+  return y + h + 4 > top && y - 4 < bot;
+}
+
 static void render_sheet_contents(
   dp_pause_ui *ui,
   const pause_layout *L,
@@ -1201,13 +1233,13 @@ static void render_sheet_contents(
   int clip_bot = body_top + L->body_h;
   uint32_t navy_ink = DP_TOK_RGBA(DP_TOK_LIGHT_INK);
 
-  /* the body scrolls between the header and the foot of the sheet and shows under neither: what they hold is kept
-     before the body is drawn and put back over it after */
+  /* the body scrolls between the header and the foot of the sheet and shows under neither, nor over the frame's lines
+     past them: what is there is kept before the body is drawn and put back over it after */
   int keep_x0 = clamp_int(ox, 0, fw), keep_x1 = clamp_int(ox + sw, 0, fw);
   int keep_cols = keep_x1 - keep_x0;
-  int keep_y0 = clamp_int(oy, 0, fh), keep_y1 = clamp_int(clip_bot, 0, fh);
+  int keep_y0 = clamp_int(oy - 2, 0, fh), keep_y1 = clamp_int(clip_bot, 0, fh);
   int keep_top = clamp_int(clip_top, 0, fh) - keep_y0;
-  int keep_bot = clamp_int(oy + sh, 0, fh) - keep_y1;
+  int keep_bot = clamp_int(oy + sh + 2, 0, fh) - keep_y1;
   if (keep_top < 0) keep_top = 0;
   if (keep_bot < 0) keep_bot = 0;
   uint32_t *kept = (keep_cols > 0 && keep_top + keep_bot > 0)
@@ -1228,7 +1260,7 @@ static void render_sheet_contents(
     }
     if (L->pref_grp_h > 0) {
       int pgy = body_top + L->pref_grp_y - ui->scroll_top;
-      if (pgy + L->pref_grp_h > clip_top && pgy < clip_bot) {
+      if (box_shows(pgy, L->pref_grp_h, clip_top, clip_bot)) {
         dp_ui_draw_notched_box(fb, fw, fh, ox + L->body_x, pgy, L->body_w, L->pref_grp_h, pal->paper, pal->line, 2);
       }
     }
@@ -1254,23 +1286,23 @@ static void render_sheet_contents(
   } else {
     if (ui->extra_count > 0u) {
       int ely = body_top + L->extras_lbl_y - ui->scroll_top;
-      if (ely >= clip_top && ely + dp_font_line_height(DP_FONT_13_5) <= clip_bot) {
+      if (box_shows(ely, dp_font_line_height(DP_FONT_13_5), clip_top, clip_bot)) {
         dp_font_draw(fb, fw, fh, ox + L->right_x + 2, ely, DP_FONT_13_5, pal->dim, "Extras");
       }
       int egy = body_top + L->extra_grp_y - ui->scroll_top;
-      if (egy + L->extra_grp_h > clip_top && egy < clip_bot) {
+      if (box_shows(egy, L->extra_grp_h, clip_top, clip_bot)) {
         dp_ui_draw_notched_box(fb, fw, fh, ox + L->right_x, egy, L->right_w, L->extra_grp_h, pal->paper, pal->line, 2);
       }
     }
     if (L->left_grp_h > 0) {
       int lgy = body_top + L->left_grp_y - ui->scroll_top;
-      if (lgy + L->left_grp_h > clip_top && lgy < clip_bot) {
+      if (box_shows(lgy, L->left_grp_h, clip_top, clip_bot)) {
         dp_ui_draw_notched_box(fb, fw, fh, ox + L->left_x, lgy, L->left_w, L->left_grp_h, pal->paper, pal->line, 2);
       }
     }
     if (L->pref_grp_h > 0) {
       int pgy = body_top + L->pref_grp_y - ui->scroll_top;
-      if (pgy + L->pref_grp_h > clip_top && pgy < clip_bot) {
+      if (box_shows(pgy, L->pref_grp_h, clip_top, clip_bot)) {
         dp_ui_draw_notched_box(fb, fw, fh, ox + L->right_x, pgy, L->right_w, L->pref_grp_h, pal->paper, pal->line, 2);
       }
     }
@@ -1280,7 +1312,7 @@ static void render_sheet_contents(
     const pause_stop *s = &L->stops[i];
     int sx = ox + s->x;
     int sy = body_top + s->y - ui->scroll_top;
-    if (sy + s->h <= clip_top || sy >= clip_bot) continue;
+    if (!box_shows(sy, s->h, clip_top, clip_bot)) continue;
 
     int hov = (hx >= ox && hx < ox + sw && hy >= clip_top && hy < clip_bot && pt_in(hx, hy, sx, sy, s->w, s->h));
     int focused = (ui->keyed && ui->focus == i);
@@ -1517,14 +1549,6 @@ static void render_sheet_contents(
     }
   }
 
-  if (ui->view == DP_PAUSE_VIEW_SETTINGS && ui->note[0]) {
-    int ny = oy + sh - L->foot_h - 24;
-    if (ny >= body_top) {
-      dp_font_draw_clipped(fb, fw, fh, ox + L->body_x, ny, L->body_w, DP_FONT_13_5,
-                           ui->note_is_error ? pal->err : pal->dim, ui->note);
-    }
-  }
-
   if (kept) {
     for (int r = 0; r < keep_top; r++) {
       memcpy(fb + (size_t)(keep_y0 + r) * fw + keep_x0, kept + (size_t)r * keep_cols, (size_t)keep_cols * sizeof(uint32_t));
@@ -1533,6 +1557,14 @@ static void render_sheet_contents(
       memcpy(fb + (size_t)(keep_y1 + r) * fw + keep_x0, kept + (size_t)(keep_top + r) * keep_cols, (size_t)keep_cols * sizeof(uint32_t));
     }
     free(kept);
+  }
+
+  if (L->note_h > 0) {
+    int ny = oy + sh - L->foot_h - L->note_h;
+    if (L->note_cuts) dp_ui_fill_rect(fb, fw, fh, ox + 2, ny, sw - 4, 2, pal->line);
+    ny += L->note_cuts ? 2 + dp_font_line_top(DP_FONT_13_5, L->note_h - 2) : 2;
+    dp_font_draw_clipped(fb, fw, fh, ox + L->body_x, ny, L->body_w, DP_FONT_13_5,
+                         ui->note_is_error ? pal->err : pal->dim, ui->note);
   }
 
   draw_footer(ui, L, fb, fw, fh, ox, oy, sw, sh, pal);
@@ -1746,6 +1778,8 @@ static void rise_rows(dp_pause_ui *ui, const pause_layout *L, uint32_t *buf, int
 }
 
 static void start_view_morph(dp_pause_ui *ui, dp_pause_view next_view, int next_focus) {
+  /* a notice goes with its page, as the site's does */
+  ui->note[0] = '\0';
   pause_layout old_L;
   compute_layout(ui, &old_L);
   int buf_w = old_L.sheet_w + 4;
@@ -1965,6 +1999,8 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
   pause_layout L;
   compute_layout(ui, &L);
   if (ui->focus >= L.stop_count) ui->focus = L.stop_count > 0 ? L.stop_count - 1 : 0;
+  /* a window that changed, or a phone that was turned, may leave less to scroll */
+  ui->scroll_top = clamp_int(ui->scroll_top, 0, L.max_scroll);
 
   ensure_backdrop(ui, w, h);
 
