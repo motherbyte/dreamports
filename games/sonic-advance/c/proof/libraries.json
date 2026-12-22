@@ -141,15 +141,19 @@
         "__umodsi3": "08099A60",
         "__pack_d": "08099B20",
         "__unpack_d": "08099C68",
+        "__muldf3": "0809A014",
         "__fpcmp_parts_d": "0809A444",
         "__gtdf2": "0809A608",
         "__floatsidf": "0809A738",
+        "__fixdfsi": "0809A7B4",
         "__pack_f": "0809A8BC",
         "__unpack_f": "0809A974",
         "_fpadd_parts_f": "0809A9F0",
         "__subsf3": "0809AB98",
         "__floatsisf": "0809B0D8",
-        "__fixsfsi": "0809B138"
+        "__fixsfsi": "0809B138",
+        "__lshrdi3": "0809B208",
+        "__muldi3": "0809B23C"
       }
     },
     "gba/bios": {

@@ -20,14 +20,34 @@ extern const u16 gUnknown_084A6F04[];
 extern const s16 gUnknown_084800C4[16][2];
 extern const u16 gUnknown_08480084[16][2];
 extern const u16 gUnknown_0848005C[10][2];
+extern const u16 gUnknown_08480114[][2];
+extern const s16 gUnknown_0848012C[][3];
 
 void MPlayStop(struct MP2KPlayerState *mplayInfo);
 void CreateSpStageTrickSoundTask(u16 songA, u16 songB);
-void SpStagePlayerDash(void);
 void SpStagePlayerTrick(void);
 void SpStagePlayerBumperTrick(void);
 void Task_SpStagePlayerGlide(void);
 void SpStageTransformSprite(struct Sprite *s, struct SpSpriteTransform *tf);
+
+// The compiler's own product of two doubles, which the console works out with no hardware for it, called by name so the
+// stack under it holds what the console's does (kit/gba/c/lib/libgcc/). The console keeps a double's high word first.
+#ifdef MATCHING
+double __floatsidf(int value);
+double __muldf3(double a, double b);
+int __fixdfsi(double value);
+#define TIMES(product, value, by, high) __fixdfsi(__muldf3(__floatsidf(value), by))
+#else
+unsigned long long __floatsidf(int value);
+unsigned long long __muldf3(unsigned int aHigh, unsigned int aLow, unsigned int bHigh, unsigned int bLow);
+int __fixdfsi(unsigned int high, unsigned int low);
+#define TIMES(product, value, by, high)                                                            \
+  (product = __floatsidf(value),                                                                   \
+   product = __muldf3((unsigned int)product, (unsigned int)(product >> 32), high, 0),              \
+   __fixdfsi((unsigned int)product, (unsigned int)(product >> 32)))
+#endif
+#define TIMES_1_5(product, value) TIMES(product, value, 1.5, 0x3FF80000)
+#define TIMES_3(product, value) TIMES(product, value, 3.0, 0x40080000)
 
 /** SpStagePlayerInitState, 0x08029DDC: initializes the special stage player state struct for the given character. */
 void SpStagePlayerInitState(s16 character) {
@@ -361,6 +381,115 @@ void Task_SpStagePlayerFly(void) {
 
   SpStagePlayerSteer(p);
   SpStagePlayerAnimate(p);
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+}
+
+/** SpStagePlayerDash, 0x0802A658: a dash pad throws the player its own way, a third faster out of a boost: the forward
+ *  and the backward pads straight along the tunnel, the rest half as fast again across it, slowing three times as
+ *  hard. */
+void SpStagePlayerDash(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+  u16 i = p->padKind - 4;
+  s32 accel;
+  unsigned long long product;
+
+  p->anim = gUnknown_08480114[i][0] + gUnknown_084A6F04[p->character];
+  p->variant = gUnknown_08480114[i][1];
+  s->graphics.anim = p->anim;
+  s->variant = p->variant;
+  s->prevVariant = -1;
+
+  if (p->flags & 2) {
+    p->vx = gUnknown_0848012C[i][0] * 4 / 3;
+    p->vy = gUnknown_0848012C[i][1] * 4 / 3;
+    p->speed = gUnknown_0848012C[i][2] * 4 / 3;
+  } else {
+    p->vx = gUnknown_0848012C[i][0];
+    p->vy = gUnknown_0848012C[i][1];
+    p->speed = gUnknown_0848012C[i][2];
+  }
+
+  switch (i) {
+    default:
+      p->ax = -(gUnknown_0848012C[i][0] >> 7);
+      p->ay = -(gUnknown_0848012C[i][1] >> 7);
+      p->accel = -0x20;
+      p->vx = TIMES_1_5(product, p->vx);
+      p->vy = TIMES_1_5(product, p->vy);
+      p->speed = TIMES_1_5(product, p->speed);
+      p->ax = TIMES_3(product, p->ax);
+      p->ay = TIMES_3(product, p->ay);
+      accel = -0x20 * 3;
+      p->accel = accel;
+      break;
+    case 0:
+      p->ax = 0;
+      p->ay = 0;
+      p->accel = 0x40;
+      break;
+    case 1:
+      p->ax = 0;
+      p->ay = 0;
+      p->accel = -0x40;
+      break;
+  }
+
+  if (!gUnknown_03005730) m4aSongNumStart(148);
+  p->flags &= ~6;
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+
+  gCurTask->main = CODE(Task_SpStagePlayerDash);
+}
+
+/** Task_SpStagePlayerDash, 0x0802A860: the player thrown by a dash pad, steered only by the forward and the backward
+ *  ones, until back at normal speed, when the flight task takes over. */
+void Task_SpStagePlayerDash(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+  u8 done = FALSE;
+
+  p->held = gInput;
+  p->pressed = gPressedKeys;
+
+  if (p->window != 0) p->window--;
+
+  switch (p->padKind) {
+    case 4:
+      if (p->speed > 0) SpStagePlayerSteer(p);
+      break;
+    case 5:
+      SpStagePlayerSteer(p);
+      break;
+  }
+
+  if (SpStagePlayerCheckHits(p)) return;
+
+  if (p->padKind == 4) {
+    if (p->speed >= 0x800) done = TRUE;
+  } else {
+    if (p->speed <= 0x800) done = TRUE;
+  }
+
+  if (done) {
+    gCurTask->main = CODE(Task_SpStagePlayerFly);
+    p->state = 0;
+    p->speed = 0x800;
+    p->accel = 0;
+    p->cooldown = 0;
+  }
+
   SpStagePlayerMove(p);
   SpStagePlayerPlace(p);
   UpdateSpriteAnimation(s);

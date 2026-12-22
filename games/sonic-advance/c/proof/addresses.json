@@ -512,7 +512,7 @@
     "CreateKikiProjectilePiece": "0801DA58",
     "Task_ProjPieceMain": "0801DB11",
     "TaskDestructor_KikiProj": "0801DC41",
-    "__lshrdi3": "0809B208",
+    "__thenan_df": "03000440",
     "__thenan_sf": "03000458",
     "CreateGameOverScreen": "08055D9C",
     "GameOverLoadGfx": "08055C1C",
