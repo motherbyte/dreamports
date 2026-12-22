@@ -3,7 +3,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MOST, roomFor } from '../lib/at-once.mjs';
+import { readFileSync } from 'node:fs';
+import { MOST, atOnce, roomFor } from '../lib/at-once.mjs';
 import { buildFingerprint } from '../lib/c.mjs';
 
 const GB = 1e9;
@@ -22,9 +23,20 @@ test('busy cores leave fewer, as a second prove on the same computer finds', () 
 test('fewer play at once when each plays twice, a second time beside its proof (#2666)', () => {
   assert.equal(roomFor({ cores: 28, load: 1, free: 12 * GB, wanted: 72, twice: true }), MOST);
   assert.equal(roomFor({ cores: 28, load: 15, free: 12 * GB, wanted: 72 }), 8);
-  assert.equal(roomFor({ cores: 28, load: 15, free: 12 * GB, wanted: 72, twice: true }), 5);
+  assert.equal(roomFor({ cores: 28, load: 15, free: 12 * GB, wanted: 72, twice: true }), 6);
+  assert.equal(roomFor({ cores: 8, load: 1, free: 12 * GB, wanted: 72, twice: true }), 3);
   assert.equal(roomFor({ cores: 28, load: 0, free: 3 * GB, wanted: 72, twice: true }), 2);
   assert.equal(roomFor({ cores: 28, load: 1, free: 12 * GB, wanted: 72, asked: 6, twice: true }), 6);
+});
+
+test("prove's own building isn't taken for other programs' work (#2701)", () => {
+  // how busy the computer was is asked before the first thing prove waits for, so before anything is built
+  const source = readFileSync(new URL('../prove.mjs', import.meta.url), 'utf8'), run = source.slice(source.indexOf('export async function run('));
+  const asked = run.indexOf('const busy = busyCores();');
+  assert.ok(asked > 0 && asked < run.indexOf('await '));
+  assert.match(run, /atOnce\(\{[^}]*load: busy \}\)/);
+  // and what was found then is what counts, whatever the computer does by the time it plays
+  assert.equal(atOnce({ wanted: 72, load: 1e6 }), 1);
 });
 
 test('little free memory leaves fewer', () => {
