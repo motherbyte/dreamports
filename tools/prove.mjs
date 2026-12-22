@@ -871,7 +871,11 @@ async function prove({ page, computer = false, program = null, quickly = null, r
     // the clip the recording names, unless the game stopped before it and drew none of it
     const clipNamed = clipAt && clipAt[0] < reached ? clipAt : null;
     if (stopped) {
-      for (let f = reached; f < frames; f++) { hashes.push(null); sounds.push(null); ownMemory.push(null); }
+      for (let f = reached; f < frames; f++) {
+        hashes.push(null);
+        sounds.push(null);
+        if (memory) ownMemory.push(null);
+      }
       if (firstPicture < 0) firstPicture = stopped.frame;
       if (firstDifference < 0) {
         firstDifference = stopped.frame;
