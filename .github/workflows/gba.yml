@@ -71,6 +71,8 @@ on:
       - 'tools/lib/proof-files.mjs'
       - 'tools/lib/proofs.mjs'
       - 'tools/lib/proven-step.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/lib/twin-calls.mjs'
