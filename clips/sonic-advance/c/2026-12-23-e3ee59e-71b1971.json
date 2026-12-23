@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "special-stage-7",
+  "recordingFile": "games/sonic-advance/proof/recordings/special-stage-7.json",
+  "recordingSha1": "0634cdd83d51de6db811ca3061f8ce21fe55061c",
+  "commit": "e3ee59e86e74d58b7b3cb0d1facbce16f4661045",
+  "base": "0c3430bd5dd02a9ef9b783b5f1d7d1f26e061498",
+  "sideBySide": true,
+  "video": "71b19716029066168b3ecac6568ab8ffee6d7a09",
+  "measures": {
+    "from": 2900,
+    "to": 3199,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2234,
+      "why": "where the original first runs code main's proof doesn't count, at 0803DE94"
+    },
+    "newFrames": 300,
+    "base": "0c3430bd5dd02a9ef9b783b5f1d7d1f26e061498"
+  }
+}
