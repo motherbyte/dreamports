@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2637-special-stage-4-c",
+  "commit": "aadff56a794d18a6dd33fc2c9c9d723f5c53343a",
+  "made": "2026-12-23T13:36:18.090Z",
+  "about": "Special stage 4 now plays in C from start to end: the bumper that bursts into sparks and a circle of rings is written from the original, and every frame matches."
+}
