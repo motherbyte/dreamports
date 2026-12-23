@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2642-true-ending-c",
+  "commit": "09bfc5443bc13fc6b757d3b31ddb2a4aadc8c8e6",
+  "made": "2026-12-23T15:12:46.315Z",
+  "about": "The true ending plays in C, from the moon to the last picture, and stops where the staff credits begin."
+}
