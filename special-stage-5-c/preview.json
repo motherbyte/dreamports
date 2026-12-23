@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2638-special-stage-5-c",
+  "commit": "39ce6c29f9317bad8309b7800e82f486c937bd81",
+  "made": "2026-12-23T13:56:54.445Z",
+  "about": "Special stage 5 plays in C from the spring that opens it to its results, the same as the original on every frame. Its recording now says when the original is given the unlocked level, so both sides start from the same save."
+}
