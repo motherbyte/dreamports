@@ -1,6 +1,6 @@
 {
   "about": "From power-on with nothing saved: the menus, Sonic in the character select with Cosmic Angel Zone open, the course select down to Cosmic Angel Zone, its last Down a frame later than the beat of the others so the menu's sound keeps in step, and A on it, and the act's title card, all played in both; then at frame 2542 Sonic is put in the air over the act's special spring with the camera on it, as the start point puts the Dreamport's: he lands on it and rises into special stage 7, left alone to its end and its results, after which Cosmic Angel Zone comes back with its title card and Sonic by the spring, left alone.",
-  "start": "unlocked=11&select=1&put=2542&put-x=6216&put-y=158&put-camera-x=6096&put-camera-y=108",
+  "start": "unlocked=11&given=1710&select=1&put=2542&put-x=6216&put-y=158&put-camera-x=6096&put-camera-y=108",
   "frames": 8300,
   "clip": { "at": 2900, "frames": 300 },
   "held": [
