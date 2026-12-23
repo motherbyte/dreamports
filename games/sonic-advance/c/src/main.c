@@ -78,6 +78,7 @@
 #include "stage_player_death.h"
 #include "stage_player_amy.h"
 #include "special_stage_intro.h"
+#include "true_ending.h"
 #include "special_stage_hud.h"
 #include "special_stage_card.h"
 #include "special_stage_results.h"
@@ -129,6 +130,7 @@
 #include "egg_drillster.h"
 #include "egg_x.h"
 #include "super_egg_robo.h"
+#include "cosmic_angel_bg.h"
 #include "egg_spider.h"
 #include "kuraa.h"
 #include "underwater_lava_platform.h"
@@ -249,6 +251,7 @@ void StageInit_Zone4Act2(void);
 void StageInit_Zone5Act1(void);
 void StageInit_Zone5Act2(void);
 void StageInit_Zone6Act1(void);
+void StageInit_Zone6Act2(void);
 void StageInit_Zone7Act1(void);
 void TaskDestructor_SmallAirBubble(struct Task *t);
 void WaterVBlankCallback(void);
