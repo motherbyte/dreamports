@@ -31,7 +31,5 @@ void Task_TrueEndingTornadoWaits(void);
 void Task_TrueEndingSparkleWaits(void);
 void Task_TrueEndingSparkle(void);
 // the normal ending's too
-void Task_EndingCloud(void);
-void Task_CongratulationsLine(void);
 
 #endif

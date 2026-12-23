@@ -275,35 +275,66 @@ u8 sub_805423C(struct StrcUi_805423C *param0) {
 
 /** 0x08054370, sub_80543A4: a screen of menus' window and blend as sub_805423C sets them, with no step of the fade. */
 void sub_80543A4(struct StrcUi_805423C *param0) {
+#ifndef MATCHING
+  if (param0->unk2 != 0) TIME(0x08054370, 0x0805437A, 0x0805437D, IW);
+  else TIME(0x08054370, 0x0805437A, 0x0805438D, IW);
+  if (param0->unk2 != 0) TIME(0x0805437C, 0x08054386, 0x08054397, IW);
+  else TIME(0x0805438C, 0x08054394, 0x08054397, IW);
+#endif
   if (param0->unk2 != 0) gDispCnt |= DISPCNT_WIN1_ON;
   else gDispCnt |= DISPCNT_WIN0_ON;
 
+  TIME(0x08054396, 0x080543A2, param0->unkA & 0x1 ? 0x080543A5 : 0x080543C1, IW, IW);
   if (param0->unkA & 0x1) {
     gBldRegs.bldCnt = 0x3F3F;
     gBldRegs.bldAlpha = 16;
+    TIME(0x080543A4, 0x080543B0, 0x080543D1, IW, IW);
   } else if ((u8)param0->unkA == 0) {
     gBldRegs.bldCnt = 0xF;
     gBldRegs.bldAlpha = 0;
+    TIME(0x080543C0, 0x080543C8, 0x080543CB);
+    TIME(0x080543CA, 0x080543CE, 0x080543D1, IW, IW);
   }
+#ifndef MATCHING
+  else TIME(0x080543C0, 0x080543C8, 0x080543D1);
+#endif
 
+  TIME(0x080543D0, 0x080543D6, param0->unk2 != 0 ? 0x080543D9 : 0x080543F5, IW);
   if (param0->unk2 != 0) {
     gWinRegs[WINREG_WIN1H] = 240;
     gWinRegs[WINREG_WIN1V] = 160;
     gWinRegs[WINREG_WININ] |= 0x3F00;
     gWinRegs[WINREG_WINOUT] |= 0x1F;
+    TIME(0x080543D8, 0x080543EA, 0x08054403, IW, IW, IW);
   } else {
     gWinRegs[WINREG_WIN0H] = 240;
     gWinRegs[WINREG_WIN0V] = 160;
     gWinRegs[WINREG_WININ] |= 0x3F;
     gWinRegs[WINREG_WINOUT] |= 0x1F;
+    TIME(0x080543F4, 0x08054400, 0x08054403, IW, IW, IW);
   }
 
+  TIME(0x08054402, 0x08054418, param0->unk4 & 0xC ? 0x0805441B : 0x08054425, IW, IW, IW, IW);
+#ifndef MATCHING
+  if (param0->unk4 & 0xC) TIME(0x0805441A, 0x0805441E, 0x08054429, IW);
+  else TIME(0x08054424, 0x08054426, 0x08054429, IW);
+#endif
   if (param0->unk4 & 0xC) gBldRegs.bldCnt |= 0x80;
   else gBldRegs.bldCnt |= 0xC0;
 
+  TIME(0x08054428, 0x08054432, param0->unk4 & 5 ? 0x08054435 : 0x0805443D, IW);
+#ifndef MATCHING
+  if (param0->unk4 & 5) TIME(0x08054434, 0x0805443A, 0x08054447, IW);
+  else TIME(0x0805443C, 0x08054444, 0x08054447, IW);
+#endif
   if (param0->unk4 & 5) gBldRegs.bldY = param0->unk6 >> 8;
   else gBldRegs.bldY = 32 - (param0->unk6 >> 8);
 
+  TIME(0x08054446, 0x0805444E, gBldRegs.bldY >= 32 ? 0x08054451 : 0x08054455, IW, IW);
+#ifndef MATCHING
+  if (gBldRegs.bldY >= 32) TIME(0x08054450, 0x08054452, 0x08054455, IW);
+#endif
   if (gBldRegs.bldY >= 32) gBldRegs.bldY = 32;
   gBldRegs.bldY >>= 1;
+  TIME(0x08054454, 0x0805445E, BACK, IW, IW);
 }

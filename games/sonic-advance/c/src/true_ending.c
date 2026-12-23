@@ -5,6 +5,7 @@
 // One task counts each scene's frames and fades it in and out, and hands its count to the tasks of what's on screen.
 // Sources: SAT-R/sa1 at fdd8956, src/game/extra_stage_results.c.
 #include "true_ending.h"
+#include "congratulations.h"
 #include "core.h"
 #include "dma.h"
 #include "save.h"
@@ -48,8 +49,6 @@ extern const u16 gUnknown_0867CED8[16];
 extern const u16 gUnknown_0867CF18[16];
 
 // where each line of congratulations stops, and the frame after which it rises
-extern const s16 gUnknown_086843B4[3];
-extern const s16 gUnknown_086843BA[3];
 
 /** How a sprite is turned and stretched, and where. */
 struct SpriteTransform {
@@ -58,6 +57,7 @@ struct SpriteTransform {
   /* 0x04 */ s16 qScaleY;
   /* 0x06 */ s16 x;
   /* 0x08 */ s16 y;
+  /* 0x0A */ s16 unkA; // (the original's compiler rounds a structure up to whole words)
 };
 
 void TransformSprite(struct Sprite *s, struct SpriteTransform *transform);
@@ -549,10 +549,10 @@ void Task_TrueEndingFewDaysLater(void) {
     ending->fade.unkA = 1;
     sub_805423C(&ending->fade);
     frame = 0;
-    ending->clouds[0]->main = CODE(Task_EndingCloud);
-    ending->clouds[1]->main = CODE(Task_EndingCloud);
-    ending->clouds[2]->main = CODE(Task_EndingCloud);
-    ending->lastCloud[0]->main = CODE(Task_EndingCloud);
+    ending->clouds[0]->main = CODE(Task_CongratsCloudDrift);
+    ending->clouds[1]->main = CODE(Task_CongratsCloudDrift);
+    ending->clouds[2]->main = CODE(Task_CongratsCloudDrift);
+    ending->lastCloud[0]->main = CODE(Task_CongratsCloudDrift);
     ending->sparkle->main = CODE(Task_TrueEndingSparkle);
     ending->tornado->main = CODE(Task_TrueEndingTornado);
     ending->tails->main = CODE(Task_TrueEndingTails);
@@ -763,7 +763,7 @@ void Task_TrueEndingPicture3(void) {
       struct CongratulationsLine *line;
       struct Sprite *s;
 
-      lines[i] = TaskCreate(CODE(Task_CongratulationsLine), sizeof(struct CongratulationsLine), 0x2120, 0, NULL);
+      lines[i] = TaskCreate(CODE(Task_CongratsLine), sizeof(struct CongratulationsLine), 0x2120, 0, NULL);
       line = TASK_DATA(lines[i]);
       s = &line->s;
       line->frame = 0;
@@ -1027,40 +1027,6 @@ void Task_TrueEndingTornado(void) {
 
 /** Task_TrueEndingCloudWaits, 0x08068414: a cloud, until the flight begins: nothing. */
 void Task_TrueEndingCloudWaits(void) {}
-
-/** Task_EndingCloud, 0x0806832C: a cloud drifts by its speed, and comes back in on the other side of the screen. */
-void Task_EndingCloud(void) {
-  struct EndingActor *actor = TASK_DATA(gCurTask);
-  struct Sprite *s = &actor->s;
-
-  actor->qX[0] += actor->qX[1];
-  if (actor->qX[0] > 272 << 8) actor->qX[0] = -(120 << 8);
-  if (actor->qX[0] < -(120 << 8)) actor->qX[0] = 272 << 8;
-  actor->qY[0] += actor->qY[1];
-  if (actor->qY[0] > 172 << 8) actor->qY[0] = -(16 << 8);
-  if (actor->qY[0] < -(16 << 8)) actor->qY[0] = 172 << 8;
-  s->x = actor->qX[0] >> 8;
-  s->y = actor->qY[0] >> 8;
-  UpdateSpriteAnimation(s);
-  DisplaySprite(s);
-}
-
-/** Task_CongratulationsLine, 0x08066D30: from its own frame on, a line rises 3 pixels a frame to its place. */
-void Task_CongratulationsLine(void) {
-  struct CongratulationsLine *line = TASK_DATA(gCurTask);
-  struct Sprite *s = &line->s;
-  u32 frame = line->frame;
-
-  if (frame > gUnknown_086843BA[line->line]) {
-    frame -= gUnknown_086843BA[line->line];
-    frame *= 3;
-    s->x = 120;
-    s->y = 180 - frame;
-    if (s->y < gUnknown_086843B4[line->line]) s->y = gUnknown_086843B4[line->line];
-    UpdateSpriteAnimation(s);
-    DisplaySprite(s);
-  }
-}
 
 /** Task_TrueEndingCaption, 0x08068508: "A few days later", for 600 frames. */
 void Task_TrueEndingCaption(void) {

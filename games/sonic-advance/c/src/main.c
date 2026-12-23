@@ -134,6 +134,9 @@
 #include "egg_spider.h"
 #include "kuraa.h"
 #include "underwater_lava_platform.h"
+#include "congratulations.h"
+#include "staff_credits.h"
+#include "egg_x_clear.h"
 // the shared sound engine the game takes from the kit (kit/gba/c/lib/m4a/, proof/libraries.json)
 #include "m4a_internal.h"
 
