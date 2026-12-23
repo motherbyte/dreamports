@@ -834,8 +834,6 @@
     "Task_TrueEndingTornadoWaits": "080685F1",
     "Task_TrueEndingSparkleWaits": "080685F5",
     "Task_TrueEndingSparkle": "080685F9",
-    "CreateStaffCredits": "0805E3CC",
-    "Task_CongratulationsLine": "08066D31",
-    "Task_EndingCloud": "0806832D"
+    "CreateStaffCredits": "0805E3CC"
   }
 }

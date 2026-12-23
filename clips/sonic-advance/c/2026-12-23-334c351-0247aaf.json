@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "x-zone-credits-an-emerald-short",
+  "recordingFile": "games/sonic-advance/proof/recordings/x-zone-credits-an-emerald-short.json",
+  "recordingSha1": "5f71c0e805b8b39b8ac67c7ecfe25df93710e01a",
+  "commit": "334c351a05efc2d3ee5d765f62f48f6d81652c3e",
+  "base": "e41d2013c537ae6244f81b0d50bf5ad049753ca0",
+  "sideBySide": true,
+  "video": "0247aaf2d05179c31c9d926579a961fb204a3462",
+  "measures": {
+    "from": 9950,
+    "to": 10249,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 7885,
+      "why": "where the original first runs code main's proof doesn't count, at 0803A564"
+    },
+    "newFrames": 300,
+    "base": "e41d2013c537ae6244f81b0d50bf5ad049753ca0"
+  }
+}
