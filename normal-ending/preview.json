@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2641-normal-ending-c",
+  "commit": "273d407a83356f1a887f088d2aa941fa2ad792cb",
+  "made": "2026-12-23T18:14:26.774Z",
+  "about": "The normal ending plays in C: the fall after X Zone, the ride on the Tornado, the staff credits and the message about the Chaos Emeralds, the same as the original on every frame."
+}
