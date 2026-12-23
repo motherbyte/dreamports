@@ -3,6 +3,15 @@
 // says. The engine's own variables and tables are the game's, where its proof/libraries.json says its copy has them.
 #include "m4a_internal.h"
 
+// A word the function called next saves on the console's stack, `at` from here, where the stack's copy of the C can't
+// say what its register holds, as one the compiler made for itself (../../stack.h).
+#ifdef M4A_TIMED
+#include "stack.h"
+#define M4A_SAVED(at, value) gba_stack_store((at), (uint32_t)(value), 4)
+#else
+#define M4A_SAVED(at, value)
+#endif
+
 #define BSS_CODE __attribute__((section(".bss.code")))
 
 extern char SoundMainRAM_Buffer[0x400];
@@ -237,6 +246,9 @@ void m4aMPlayAllStop(void)
     M4A_TIME_WHEN(NUM_MUSIC_PLAYERS != 0, m4aMPlayAllStop, 0x0, 0xE, M4A_AT(m4aMPlayAllStop, 0x10));
     for (i = 0; i < NUM_MUSIC_PLAYERS; i++) {
         M4A_TIME(m4aMPlayAllStop, 0x10, 0x14, M4A_AT(MPlayStop, 0), M4A_REACH(&gMPlayTable[i].info));
+        // the compiler's count of players left and its place in their table, in r4 and r5, which MPlayStop saves
+        M4A_SAVED(-16, NUM_MUSIC_PLAYERS - i);
+        M4A_SAVED(-12, gba_stack_address(M4A_REACH(&gMPlayTable[i])));
         MPlayStop(gMPlayTable[i].info);
         M4A_TIME(m4aMPlayAllStop, 0x16, 0x1C, M4A_AT(m4aMPlayAllStop, i + 1 < NUM_MUSIC_PLAYERS ? 0x10 : 0x1E));
     }
@@ -821,6 +833,7 @@ void MPlayStart(struct MP2KPlayerState *mplayInfo, struct MP2KSongHeader *songHe
 
         while (i < songHeader->trackCount && i < mplayInfo->trackCount) {
             START_TIME(i == 0 ? 0x74 : 0x76, 0x7C, M4A_AT(TrackStop, 0));
+            // `i` and `track` are each set with `=`, so the console's stack has them at this call, as in MPlayStop
             TrackStop(mplayInfo, track);
             track->status = MPT_FLG_EXIST | MPT_FLG_START;
             track->chan = 0;
@@ -829,8 +842,8 @@ void MPlayStart(struct MP2KPlayerState *mplayInfo, struct MP2KSongHeader *songHe
                        M4A_REACH(track), M4A_ROM, M4A_REACH(track), M4A_ROM);
             START_TIME_WHEN(i + 1 < songHeader->trackCount, 0x9C, 0xA0,
                             M4A_AT(MPlayStart, i + 1 < mplayInfo->trackCount ? 0x76 : 0xA2), M4A_REACH(mplayInfo));
-            i++;
-            track++;
+            i = i + 1;
+            track = track + 1;
         }
 
 #ifdef START_TIMED
@@ -845,13 +858,15 @@ void MPlayStart(struct MP2KPlayerState *mplayInfo, struct MP2KSongHeader *songHe
             track->status = 0;
             START_TIME(0xB4, 0xC0, M4A_AT(MPlayStart, i + 1 < mplayInfo->trackCount ? 0xAC : 0xC2), M4A_REACH(track),
                        M4A_REACH(mplayInfo));
-            i++;
-            track++;
+            i = i + 1;
+            track = track + 1;
         }
 
         START_TIME(0xC2, 0xCA, M4A_AT(MPlayStart, (songHeader->reverb & SOUND_MODE_REVERB_SET) ? 0xCC : 0xD2), M4A_ROM);
         if (songHeader->reverb & SOUND_MODE_REVERB_SET) {
             START_TIME(0xCC, 0xD0, M4A_AT(m4aSoundMode, 0), M4A_ROM);
+            // r4 still has the track after the last one, which m4aSoundMode saves
+            M4A_SAVED(-12, gba_stack_address(M4A_REACH(track)));
             m4aSoundMode(songHeader->reverb);
         }
 
@@ -882,8 +897,9 @@ void MPlayStop(struct MP2KPlayerState *mplayInfo)
     while (i > 0) {
         M4A_TIME(MPlayStop, 0x22, 0x28, M4A_AT(TrackStop, 0));
         TrackStop(mplayInfo, track);
-        i--;
-        track++;
+        // each set with `=`, so the console's stack has them at TrackStop's call (tools/README.md, The console's stack)
+        i = i - 1;
+        track = track + 1;
         M4A_TIME(MPlayStop, 0x2A, 0x30, M4A_AT(MPlayStop, i > 0 ? 0x22 : 0x32));
     }
 
