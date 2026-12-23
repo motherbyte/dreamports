@@ -2,7 +2,7 @@
   "about": "From power-on with six Chaos Emeralds and every character past X Zone: the menus, Sonic in the character select and X Zone in the course select, all played in both, then X Zone, the normal ending, the staff credits, and the message to go and collect all the Chaos Emeralds, up to SEGA's logo.",
   "frames": 19926,
   "start": "unlocked=13&tails=13&knuckles=13&amy=13&emeralds=63&select=1&given=1710",
-  "clip": { "at": 9226, "frames": 300 },
+  "clip": { "at": 9950, "frames": 300 },
   "sets": [
     { "frame": 1710, "address": "03005168", "bytes": 2, "value": 13 },
     { "frame": 1710, "address": "0300516A", "bytes": 2, "value": 13 },
