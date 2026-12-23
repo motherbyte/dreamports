@@ -655,6 +655,7 @@ counted : {
 #ifndef MATCHING
     TIME(0x08057A82, 0x08057A8C, 0x08057A8F, IW, IW);
     if (!IS_FINAL_OR_EXTRA_STAGE(gCurrentLevel)) TIME(0x08057A8E, 0x08057AA0, 0x08054209, IW);
+    else TIME(0x08057A8E, 0x08057A9A, 0x08057AA3, IW);
 #endif
     if (!IS_FINAL_OR_EXTRA_STAGE(gCurrentLevel)) {
       sub_805423C(&results->fade);
@@ -692,13 +693,22 @@ counted : {
             return;
           }
           if (!IS_EXTRA_STAGE(gCurrentLevel)) {
+            TIME(0x08057ADC, 0x08057AF2, 0x08057B15, IW, IW);
+            TIME(0x08057B14, 0x08057B1A, 0x08065851);
             CreateCongratulationsAnimation();
+            TIME(0x08057B1C, 0x08057B1C, 0x08057B2F);
+            TIME(0x08057B2E, 0x08057B3C, BACK);
           }
         }
         return;
       } else {
         if (IS_FINAL_STAGE(gCurrentLevel)) {
+          TIME(0x08057ADC, 0x08057AE6, 0x08057B1F, IW);
+          TIME(0x08057B1E, 0x08057B24, 0x08057B19, IW);
+          TIME(0x08057B18, 0x08057B1A, 0x08065851);
           CreateCongratulationsAnimation();
+          TIME(0x08057B1C, 0x08057B1C, 0x08057B2F);
+          TIME(0x08057B2E, 0x08057B3C, BACK);
           return;
         } else {
           GoToNextLevel();

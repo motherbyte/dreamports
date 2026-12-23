@@ -29,8 +29,9 @@ u16 ProgramFlashSector_MX(u16 sectorNum, void *src) {
     // (the count is read and lowered before it is stored, and a frame can end in between)
     TIME(0x080994E0, 0x080994E2, 0x080994E5, IW);
     gFlashNumRemainingBytes--;
-    src++;
-    dest++;
+    // (each set with `=`, so the console's stack has them at ProgramByte's call: tools/README.md, The console's stack)
+    src = src + 1;
+    dest = dest + 1;
 #ifndef MATCHING
     if (gFlashNumRemainingBytes > 0) TIME(0x080994E4, 0x080994F6, 0x080992E5, IW, IW);
     else TIME(0x080994E4, 0x080994EE, 0x08099501, IW, IW);

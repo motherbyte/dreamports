@@ -29,7 +29,7 @@
     { "name": "Special stage 5", "recording": "special-stage-5", "frames": [2502, 6688] },
     { "name": "Special stage 6", "recording": "special-stage-6", "frames": [2550, 6374] },
     { "name": "Special stage 7", "recording": "special-stage-7", "frames": [2598, 6684] },
-    { "name": "The normal ending", "recording": "x-zone-credits-an-emerald-short", "frames": [8741, 19799] },
+    { "name": "The normal ending", "recording": "x-zone-credits-an-emerald-short", "frames": [8867, 19925] },
     { "name": "The true ending", "recording": "sonic-the-moon", "frames": [11040, 24448] },
     { "name": "Playing as Tails", "recording": "tails-neo-green-hill", "frames": [1829, 11626] },
     { "name": "Playing as Knuckles", "recording": "knuckles-neo-green-hill", "frames": [1849, 8346] },
