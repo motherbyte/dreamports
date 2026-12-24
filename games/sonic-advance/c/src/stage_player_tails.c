@@ -36,9 +36,26 @@ void PlayerAirGravity(struct StagePlayer *p);
 void PlayerApplyGravity(struct StagePlayer *p);
 void PlayerUpdateAirRotation(struct StagePlayer *p);
 void PlayerAirCollision(struct StagePlayer *p);
-// the bubbles he lets out as he swims, and the swipe's own sprite
-s32 CreateSwimmingBubbles(struct StagePlayer *p);
-struct Task *CreateTailSwipeEffect(struct StagePlayer *p);
+struct Task *CreateAirBubble(s32 x, s32 y, s32 dx, s32 group);
+
+// the game's next random number
+#define RANDOM() (gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F)
+
+/** CreateSwimmingBubbles, 0x0804C0F8: a bubble Tails lets out as he swims, on one eighth frame in four by the game's
+ *  random numbers, near him and going the way he goes. Gives whether there was one. */
+bool32 CreateSwimmingBubbles(struct StagePlayer *p) {
+  bool32 made = FALSE;
+
+  if ((gStageTime & 7) == 0 && (RANDOM() & 0x300) == 0) {
+    s32 x = (RANDOM() & 0xF00) >> 8;
+    s32 y = ((RANDOM() & 0xF00) >> 8) - 8;
+
+    if (!(p->moveState & 1)) x = -x;
+    CreateAirBubble(p->x - x, p->y - y, p->speedAirX, (RANDOM() & 0x100) >> 8);
+    made = TRUE;
+  }
+  return made;
+}
 
 #ifdef MATCHING
 #define TIME_TURN(at, turning, not)

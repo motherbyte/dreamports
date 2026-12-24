@@ -224,6 +224,26 @@ struct Task *PlayerCreateInstaShield(struct StagePlayer *p) {
   return t;
 }
 
+// the swipe's sprite, the arc his tails leave
+#define ANIM_TAIL_SWIPE 0x309
+#define TILES_TAIL_SWIPE 15
+
+/** CreateTailSwipeEffect, 0x0804802C: the arc Tails's swipe leaves round him, following its player and turned the way
+ *  he faces. */
+struct Task *CreateTailSwipeEffect(struct StagePlayer *p) {
+  struct Task *t = PlayerCreateEffect(0, 0, EFFECT_STAGE_FLIP | EFFECT_FACE_PLAYER | EFFECT_FOLLOW_PLAYER, p->playerId,
+                                      CODE(Task_PlayerEffect), CODE(TaskDestructor_PlayerEffect));
+  struct PlayerEffect *e = TASK_DATA(t);
+  struct Sprite *s = &e->s;
+
+  s->graphics.dest = VramMalloc(TILES_TAIL_SWIPE);
+  s->graphics.anim = ANIM_TAIL_SWIPE;
+  s->variant = 0;
+  s->oamFlags = 0x200;
+  s->frameFlags = 0x2000;
+  return t;
+}
+
 // the splash's sprite, the hit on the water's surface
 #define ANIM_WATER_SURFACE_HIT 0x245
 #define TILES_WATER_SURFACE_HIT 12
