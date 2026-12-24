@@ -6,6 +6,13 @@
 s32 PlayerAmyCheckAttack(struct StagePlayer *p);
 void PlayerAmyAirAttack(struct StagePlayer *p);
 void PlayerAmyGroundMove(struct StagePlayer *p);
+void PlayerAmyHammerDive(struct StagePlayer *p);
 void PlayerAmyMove(struct StagePlayer *p);
+
+// the hearts her hammer throws (stage_player_amy_hearts.c)
+void CreateAmyAttackHeartEffect(void);
+void Task_AmyHearts(void);
+void AmyHeartsThrow(u16 step);
+void TaskDestructor_AmyHearts(struct Task *t);
 
 #endif
