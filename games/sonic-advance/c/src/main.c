@@ -77,6 +77,7 @@
 #include "stage_life_lost.h"
 #include "stage_player_death.h"
 #include "stage_player_amy.h"
+#include "stage_player_tails.h"
 #include "special_stage_intro.h"
 #include "true_ending.h"
 #include "special_stage_hud.h"

@@ -711,7 +711,13 @@ counted : {
           TIME(0x08057B2E, 0x08057B3C, BACK);
           return;
         } else {
+          TIME(0x08057ADC, 0x08057AE6, 0x08057B1F, IW);
+          TIME(0x08057B1E, 0x08057B24, 0x08057B27, IW);
+          TIME(0x08057B26, 0x08057B26, 0x08057AF5);
+          TIME(0x08057AF4, 0x08057AF6, 0x0803D6F1);
           GoToNextLevel();
+          TIME(0x08057AF8, 0x08057AF8, 0x08057B2F);
+          TIME(0x08057B2E, 0x08057B3C, BACK);
           return;
         }
       }
