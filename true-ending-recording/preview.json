@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2642-true-ending-recording-c",
+  "commit": "243de34aa26b34a0cef982fbd360b35b64c0118e",
+  "made": "2026-12-24T06:42:06.191Z",
+  "about": "The true ending plays to its end as the original does, from the night sky and the plane to the pictures and the credits, with every frame's picture, sound and memory the same. The Moon Zone before it matches on every frame too."
+}
