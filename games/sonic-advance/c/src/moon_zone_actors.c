@@ -7,6 +7,7 @@
 #include "task.h"
 #include "super_egg_robo_extra.h"
 #include "moon_zone_actors.h"
+#include "time.h"
 
 s32 Mod(s32 num, s32 denom);
 s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
@@ -432,7 +433,9 @@ have_scale:
 /** TaskDestructor_MoonSparkle, 0x0804A7FC: returns a sparkle slot and frees its VRAM tiles. */
 void TaskDestructor_MoonSparkle(struct Task *t) {
   gUnknown_03005C74++;
+  TIME(0x0804A7FC, 0x0804A808, 0x0804CF55, IW, IW);
   TaskDestructor_MoonBossPart(t);
+  TIME(0x0804A80A, 0x0804A80C, BACK);
 }
 
 /** CreateMoonSuperSonicAura, 0x0804A820: spawns Super Sonic's dash aura sprite task in The Moon Zone. Its caller hands it

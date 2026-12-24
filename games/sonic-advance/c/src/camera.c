@@ -4,6 +4,16 @@
 #include "time.h"
 #include "extra_hooks.h"
 
+// (for the console's time: a remainder by the BIOS's stub at 0x080997E8, its swi and its way back)
+#ifdef MATCHING
+#define MOD_TIME(num, denom)
+#else
+#define MOD_TIME(num, denom)                                                                                      \
+  do {                                                                                                            \
+    if (gba_clock_swi(0x080997E8, 6, (u32)(num), (u32)(denom), 0, NULL) == 0) TIME(0x080997EA, 0x080997EC, BACK); \
+  } while (0)
+#endif
+
 #ifndef MATCHING
 static void time_camera_clamp_x(s32 start, s32 minJump, s32 checkStart, s32 storeJump, s32 skipStart, s32 after, s32 v,
                                 s32 lo, s32 hi, s32 firstIwCount) {
@@ -366,6 +376,7 @@ void RenderMetatileLayers(s32 x, s32 y) {
     if (scrollX - 72 >= scrollMaxX) {
       scrollX -= 72;
       TIME(0x0803E6B8, 0x0803E6C2, 0x080997E9);
+      MOD_TIME(scrollX, scrollMaxX);
       scrollX = Mod(scrollX, scrollMaxX) + 72;
       TIME(0x0803E6C4, 0x0803E6C6, 0x0803E6C9);
     }
