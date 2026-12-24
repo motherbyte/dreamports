@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "knuckles-neo-green-hill",
+  "recordingFile": "games/sonic-advance/proof/recordings/knuckles-neo-green-hill.json",
+  "recordingSha1": "74d09e4453e1a331c84032b777b93bac5ed45cda",
+  "commit": "7128b937c1d10a49e45259084cb967557ec6eccd",
+  "base": "ff5babaed44de835a86ecb40c234ad78e2f0ea76",
+  "sideBySide": true,
+  "video": "11764659ecdb1e1d72deb5b547ab4c4dd0fc2f7a",
+  "measures": {
+    "from": 2347,
+    "to": 2646,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 1848,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "ff5babaed44de835a86ecb40c234ad78e2f0ea76"
+  }
+}

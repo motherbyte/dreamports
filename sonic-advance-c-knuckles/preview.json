@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2644-playing-as-knuckles-c",
+  "commit": "7128b937c1d10a49e45259084cb967557ec6eccd",
+  "made": "2026-12-24T15:29:03.762Z",
+  "about": "Knuckles plays as in the original: he glides, climbs walls, punches, uppercuts and floats on water. In Neo Green Hill Zone act 1 every frame matches, from its first frame to the end of his recording."
+}
