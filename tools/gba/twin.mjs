@@ -665,9 +665,10 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
     }
     return placed.get(folder);
   };
-  // a stacked copy is built away from its file, so it includes from the file's own folder too
+  // a stacked copy is built away from its file, so it includes from the file's own folder too. Copies made as they're
+  // asked for aren't known yet, so then it's every file's folder, a shared library's too, before the first file's tree
   const isLazyStack = Boolean(stacked && typeof stacked.ensure === 'function');
-  const given = [...new Set([...includes, ...(stacked && !isLazyStack ? [...stacked.keys()].map(dirname) : [])])].map(folder => (inside(folder) ? inRoot(folder) : elsewhereOf(folder)));
+  const given = [...new Set([...includes, ...(stacked ? (isLazyStack ? files : [...stacked.keys()]).map(dirname) : [])])].map(folder => (inside(folder) ? inRoot(folder) : elsewhereOf(folder)));
   const placeOf = file => (inside(dirname(file)) ? inRoot(file) : `${elsewhereOf(dirname(file))}/${basename(file)}`);
   const units = new Map();
   let everyOther = null;

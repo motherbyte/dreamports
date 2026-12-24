@@ -322,6 +322,29 @@ try {
   const asWritten = await checking(join(HERE, 'video.c'), { changes: false }, { start: pointed(0x06000021), only: VIDEO.Mark, build: openBuild({ root: HERE, bytes: false }) });
   check(asWritten.by.Mark?.kind === 'differs' && /at 0x0600002[01], in the video memory/.test(asWritten.by.Mark.line), `which a twin built to write it as written doesn't: ${asWritten.by.Mark?.line ?? asWritten.error}`);
 
+  console.log('A shared library, its copies made as they are asked for:');
+  // a file of a game that calls one of a library in a folder of its own, which includes a header beside it, each built
+  // from a copy in a third folder, as a check of some of a version's files makes them (#2742)
+  const parts = join(work, 'library'), [ofGame, ofLibrary, ofCopies] = ['game', 'library', 'copies'].map(name => join(parts, name));
+  for (const folder of [ofGame, ofLibrary, ofCopies]) mkdirSync(folder, { recursive: true });
+  const caller = join(ofGame, 'caller.c'), callee = join(ofLibrary, 'callee.c');
+  writeFileSync(caller, '#include "gba.h"\n\nunsigned callee(unsigned n);\n\n/** Caller, 0x08000200: one more than the library gives. */\nunsigned Caller(unsigned n) {\n  return callee(n) + 1;\n}\n');
+  writeFileSync(join(ofLibrary, 'beside.h'), '#define BESIDE 7\n');
+  writeFileSync(callee, '#include "gba.h"\n#include "beside.h"\n\n/** callee, 0x08000240: seven more. */\nunsigned callee(unsigned n) {\n  return n + BESIDE;\n}\n');
+  const copied = new Map(), copies = {
+    get: file => copied.get(file), has: file => copied.has(file), keys: () => copied.keys(),
+    ensure: async file => {
+      if (!copied.has(file)) copied.set(file, join(ofCopies, basename(file)));
+      cpSync(file, copied.get(file));
+      return copied.get(file);
+    },
+  };
+  const libraried = openBuild({ root: ofGame, files: [caller, callee], definedIn: new Map([['Caller', new Set([caller])], ['callee', new Set([callee])]]), stacked: copies });
+  const ofTheLibrary = await libraried.unit(callee), together = await libraried.link({ file: caller, addressOf: () => null });
+  check(!ofTheLibrary.error, `the library's file builds with the header beside it${ofTheLibrary.error ? `: ${ofTheLibrary.error}` : ''}`);
+  const unmade = JSON.stringify(together.imports ?? []).includes('"callee"');
+  check(!together.error && !unmade, `and the game's file is linked with it${together.error ? `: ${together.error}` : unmade ? ', though it was left as a function nothing built defines' : ''}`);
+
   console.log('A register of the hardware, changed:');
   const shifted = await checking(join(HERE, 'register.c'));
   check(shifted.by.Shift?.kind === 'same' && shifted.by.Shift.compared === CALLS, `each call of the twin starts from the hardware the original's does, as the kit's registers are put back${shifted.by.Shift?.kind === 'same' ? '' : `: ${shifted.by.Shift?.line ?? shifted.error}`}`);
