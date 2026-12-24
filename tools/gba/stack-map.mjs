@@ -53,7 +53,9 @@ const AT = { location: 0x02, name: 0x03, byteSize: 0x0b, bitSize: 0x0d, lowPc: 0
  *   word from a name's own address, { symbol, add }, wrote it last on every path, as a pointer kept in memory is read
  *   (#2218). sets has, for each of r4 to r11 the paths to the call disagree about, where each instruction that can
  *   have written it last left a number in it and runs exactly when its line's statement does, those numbers by their
- *   lines: [{ line, file, value }].
+ *   lines: [{ line, file, value }]. handed has, for each of r4 to r11 the arithmetic can't follow that the code copied
+ *   into r0 to r3 on its way straight into the call and changed neither since, the number of that argument's register
+ *   (#2734).
  * - stores: [{ offset, line, file, bytes, fbreg, slot, value }], every store to the stack after the prologue, fbreg
  *   from the frame base and slot from the sp at entry (both null where the address in the frame isn't known).
  * - lines: [{ section, at, line, file }], the rows of .debug_line, by their place in the code.
@@ -1241,13 +1243,24 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
     }
     return sets.length > 1 ? sets : null;
   };
+  // Which of r0 to r3 the code copied register n into for call i, as `mov r1, r8` does, where that copy wrote it last on
+  // every path, runs straight on into the call and nothing between them writes n: n then holds what the call is given
+  // there. Or null (#2734).
+  const handedAs = (n, i, d) => {
+    for (let a = 0; a < 4; a++) {
+      const [k] = d[a];
+      if (d[a].length !== 1 || k < 0 || k >= i || copiedFrom(k) !== n) continue;
+      if (leaderOf(k) === leaderOf(i) && !d[n].some(j => j > k && j < i)) return a;
+    }
+    return null;
+  };
   const record = event => {
     if (event.kind === 'push' && event.i <= last) {
       const push = { reg: 'caller' in event.value ? event.value.caller : nameOf(event.from), slot: event.slot };
       if (!('caller' in event.value)) push.value = exported(event.value, base, params);
       pushes.push(push);
     } else if (event.kind === 'call') {
-      const at = placeOf(event.i), regs = {}, args = {}, writers = {}, loads = {}, sets = {};
+      const at = placeOf(event.i), regs = {}, args = {}, writers = {}, loads = {}, sets = {}, handed = {};
       for (let n = 4; n <= 11; n++) {
         if (same(event.r[n], caller(nameOf(n)))) continue;
         regs[nameOf(n)] = exported(event.r[n], base, params);
@@ -1257,11 +1270,13 @@ function mapFunction(fn, made, words, info, rowAt, keeps = new Map()) {
         if (load) loads[nameOf(n)] = load;
         const set = event.r[n].unknown === 'the paths to here disagree' ? pathSets(n, event.d[n], lineOf(event.i)) : null;
         if (set) sets[nameOf(n)] = set;
+        const as = isKnown(event.r[n]) && !('read' in event.r[n]) ? null : handedAs(n, event.i, event.d);
+        if (as !== null) handed[nameOf(n)] = as;
       }
       for (let n = 0; n < 4; n++) args[nameOf(n)] = exported(event.r[n], base, params);
       const call = { offset: at.offset, returnOffset: at.offset + 4, line: at.line, file: at.file, callee: event.callee };
       if (event.through) Object.assign(call, { through: event.through, target: exported(event.target, base, params) });
-      calls.push(Object.assign(call, { regs, writers, loads, sets, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
+      calls.push(Object.assign(call, { regs, writers, loads, sets, handed, args, sp: 'sp' in event.r[SP] && base !== null ? event.r[SP].sp - base : null }));
     } else if (event.kind === 'store' || event.kind === 'push') {
       const at = placeOf(event.i);
       stores.push({ offset: at.offset, line: at.line, file: at.file, bytes: event.bytes, fbreg: event.slot !== null && base !== null ? event.slot - base : null, slot: event.slot, value: exported(event.value, base, params, event.bytes), ...(event.i > last && event.i < entryEnd ? { entry: true } : {}) });

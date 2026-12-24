@@ -3,8 +3,9 @@
 // says. The engine's own variables and tables are the game's, where its proof/libraries.json says its copy has them.
 #include "m4a_internal.h"
 
-// A word the function called next saves on the console's stack, `at` from here, where the stack's copy of the C can't
-// say what its register holds, as one the compiler made for itself (../../stack.h).
+// A word of the console's stack, `at` from here, that the stack's copy of the C can't give: one the function called next
+// saves from a register the compiler made for itself, or a local the copy moves nowhere, as a macro names it
+// (../../stack.h).
 #ifdef M4A_TIMED
 #include "stack.h"
 #define M4A_SAVED(at, value) gba_stack_store((at), (uint32_t)(value), 4)
@@ -1350,6 +1351,13 @@ void CgbSound(void)
                 M4A_PLAY_TIME(CgbSound, 0xB0, 0xC0, M4A_AT(CgbSound, 0xC2));
                 break;
         }
+
+        // the channel's registers, which its frame keeps: the runs name them, so the stack's copy leaves them out, and a
+        // struct a later function fills only in part can take them from there
+        M4A_SAVED(8, gba_stack_address(M4A_REACH(nrx0ptr)));
+        M4A_SAVED(12, gba_stack_address(M4A_REACH(nrx2ptr)));
+        M4A_SAVED(16, gba_stack_address(M4A_REACH(nrx3ptr)));
+        M4A_SAVED(20, gba_stack_address(M4A_REACH(nrx4ptr)));
 
         prevC15 = soundInfo->cgbCounter15;
         envelopeStepTimeAndDir = *nrx2ptr;

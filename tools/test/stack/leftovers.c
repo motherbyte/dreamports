@@ -45,6 +45,8 @@ extern int gShifted, gShiftLeft[6], gSpilled, gSpill, gSpillLeft[6];
 extern int gLifted, gLiftLeft[6];
 // what Fork keeps and left, each way (#2661)
 extern int gForked, gForkLeft[6], gForkLeft2[6];
+// what Give hands on and left (#2734)
+extern int gGiven, gGiveLeft[6];
 
 void Inner(void);
 void Push(void);
@@ -434,7 +436,24 @@ void Fork(int way) {
   gForked = kept;
 }
 
-/** More, 0x08001400: runs Shift, Spill, Lift and Fork, each way, and looks at what each left on the stack (#2316). */
+/** Given, 0x08001600: keeps an address of its own across its call, so it saves its caller's register first. */
+void Given(int given) {
+  int *kept = &gGiven;
+  Deep();
+  *kept = given;
+}
+
+/** Give, 0x080015C0: hands Given a number it keeps for after the call too. The C adds to it in place, so no assignment
+ *  says what its register holds, only that the register was copied into the call's argument (#2734). */
+void Give(void) {
+  int given = gSeed;
+  given += gLifted;
+  Given(given);
+  gSpared += given;
+}
+
+/** More, 0x08001400: runs Shift, Spill, Lift, Fork, each way, and Give, and looks at what each left on the stack
+ *  (#2316). */
 void More(void) {
   Shift(3);
   Look(gShiftLeft);
@@ -446,6 +465,8 @@ void More(void) {
   Look(gForkLeft);
   Fork(0);
   Look(gForkLeft2);
+  Give();
+  Look(gGiveLeft);
 }
 
 /** Senses, 0x080010C0: Beside, then Sense the way that stores offset in its frame, then the way that keeps it in a
