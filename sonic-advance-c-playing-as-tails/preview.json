@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2643-playing-as-tails-c",
+  "commit": "285b75944beb6ec4eec2d3f8ebd0c473d0cb3075",
+  "made": "2026-12-24T11:50:14.495Z",
+  "about": "Tails plays in Sonic Advance in C as in the original: he flies, tires, swims and swipes with his tails. His run through Neo Green Hill Zone act 1 matches on every frame."
+}
