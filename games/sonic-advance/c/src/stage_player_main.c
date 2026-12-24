@@ -115,7 +115,9 @@ void Task_PlayerMain(void) {
           TIME(0x080455E4, 0x080455E4, 0x080455FDu);
           break;
         case 1:
+          TIME(0x080455E6, 0x080455EA, 0x08047B6Du);
           PlayerTailsMove(p);
+          TIME(0x080455EC, 0x080455EC, 0x080455FDu);
           break;
         case 2:
           PlayerKnucklesMove(p);

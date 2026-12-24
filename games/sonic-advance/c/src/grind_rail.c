@@ -3,6 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 #include "spring.h"
 #include "extra_hooks.h"
 
@@ -66,7 +67,6 @@ void Task_GrindRailStart(void) {
   u8 meX;
   u16 regionX, regionY;
   s16 worldX, worldY;
-  s16 screenX, screenY;
 
   if (gStagePlayer.character == CHARACTER_TAILS || gStagePlayer.character == CHARACTER_KNUCKLES) {
     return;
@@ -103,10 +103,11 @@ void Task_GrindRailStart(void) {
       CreateGrindEffect();
     }
 
-    screenX = worldX - gStageCamera.x;
-    screenY = worldY - gStageCamera.y;
+    // from here on, its place on the screen
+    worldX -= gStageCamera.x;
+    worldY -= gStageCamera.y;
 
-    if (IS_OUT_OF_CAM_RANGE(screenX, screenY)) {
+    if (IS_OUT_OF_CAM_RANGE(worldX, worldY)) {
       SET_MAP_ENTITY_NOT_INITIALIZED(me, meX);
       TaskDestroy(gCurTask);
       return;
@@ -126,6 +127,9 @@ void Task_GrindRailEnd(void) {
   s16 screenX, screenY;
 
   if (gStagePlayer.character == CHARACTER_TAILS || gStagePlayer.character == CHARACTER_KNUCKLES) {
+    TIME(0x08023C58, 0x08023C74, 0x08023C77u, IW);
+    TIME(0x08023C76, 0x08023C76, 0x08023E77u);
+    TIME(0x08023E76, 0x08023E84, BACK);
     return;
   }
 
