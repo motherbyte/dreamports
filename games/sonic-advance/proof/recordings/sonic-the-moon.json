@@ -2,7 +2,7 @@
   "about": "From power-on with all seven Chaos Emeralds and every character past X Zone: X Zone from the course select, then the Moon Zone, where Super Sonic lands the Super Egg Robo's eight hits before its first laser, as the original drops frames under the laser's work, its fall, the fade to white and the save, and the true ending to the end of the staff credits.",
   "frames": 24449,
   "start": "unlocked=13&tails=13&knuckles=13&amy=13&emeralds=127&select=1&given=1710",
-  "clip": { "at": 9400, "frames": 300 },
+  "clip": { "at": 13900, "frames": 300 },
   "sets": [
     { "frame": 1710, "address": "03005168", "bytes": 2, "value": 13 },
     { "frame": 1710, "address": "0300516A", "bytes": 2, "value": 13 },

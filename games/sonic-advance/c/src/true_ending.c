@@ -125,9 +125,9 @@ void CreateTrueEnding(void) {
   {
     u16 irqMasterEnable, irqEnable, dispStat;
 
-    TIME(0x080670C4, 0x080670E0, 0x08097919, IW, IW);
+    TIME(0x080670C4, 0x080670E2, 0x08097919, IW, IW);
     m4aMPlayAllStop();
-    TIME(0x080670E4, 0x080670E4, 0x08097DE9);
+    TIME(0x080670E4, 0x080670E6, 0x08097DE9);
     m4aSoundVSyncOff();
     gFlags |= FLAGS_8000;
     irqEnable = REG_READ16(REG_IE);
@@ -146,7 +146,7 @@ void CreateTrueEnding(void) {
     DMA_SLOW_STOP(1);
     DMA_SLOW_STOP(2);
     DMA_SLOW_STOP(3);
-    TIME(0x08067102, 0x08067186, 0x08012D4D, 0x04000004, IW, 0x04000200, 0x04000200, 0x04000208,
+    TIME(0x08067102, 0x08067188, 0x08012D4D, 0x04000004, IW, 0x04000200, 0x04000200, 0x04000208,
          0x04000208, 0x04000004, 0x04000004, IW, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA,
          0x040000BA, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000D2,
          0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2, 0x040000DE, 0x040000DE, 0x040000DE,
@@ -159,20 +159,20 @@ void CreateTrueEnding(void) {
     REG_READ16(REG_IME);
     REG_WRITE16(REG_DISPSTAT, dispStat);
     REG_READ16(REG_DISPSTAT);
-    TIME(0x0806718A, 0x080671A8, 0x08097E65, IW, 0x04000200, 0x04000200, IW, 0x04000208, 0x04000208, IW, 0x04000004,
+    TIME(0x0806718A, 0x080671AA, 0x08097E65, IW, 0x04000200, 0x04000200, IW, 0x04000208, 0x04000208, IW, 0x04000004,
          0x04000004);
     m4aSoundVSyncOn();
     gFlags &= ~FLAGS_8000;
   }
 
-  TIME(0x080671AC, 0x080671B8, 0x08001955, IW, IW);
+  TIME(0x080671AC, 0x080671BA, 0x08001955, IW, IW);
   TasksDestroyInPriorityRange(0, 0xFFFF);
   gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
   gBgSpritesCount = 0;
   gVramGraphicsCopyCursor = gVramGraphicsCopyQueueIndex;
-  TIME(0x080671BC, 0x080671D2, 0x080535C9, IW, IW, IW, IW, IW);
+  TIME(0x080671BC, 0x080671D4, 0x080535C9, IW, IW, IW, IW, IW);
   sub_80535FC();
-  TIME(0x080671D6, 0x080671D6, 0x08053641);
+  TIME(0x080671D6, 0x080671D8, 0x08053641);
   UiGfxStackInit();
 
   gDispCnt = 0x1740;
@@ -186,7 +186,7 @@ void CreateTrueEnding(void) {
   gBgScrollRegs[2][0] = 0;
   gBgScrollRegs[2][1] = 0;
 
-  TIME(0x080671DA, 0x0806720A, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x080671DA, 0x0806720C, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sparkle = TaskCreate(CODE(Task_TrueEndingSparkleWaits), sizeof(struct EndingActor), 0x2120, 0, NULL);
   actor = TASK_DATA(sparkle);
   s = &actor->s;
@@ -209,7 +209,7 @@ void CreateTrueEnding(void) {
   s->hitboxes[0].index = -1;
   s->frameFlags = 0x1000;
 
-  TIME(0x0806720E, 0x0806727C, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x0806720E, 0x0806727E, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   tails = TaskCreate(CODE(Task_TrueEndingTailsWaits), sizeof(struct EndingActor), 0x2120, 0, NULL);
   actor = TASK_DATA(tails);
   s = &actor->s;
@@ -231,7 +231,7 @@ void CreateTrueEnding(void) {
   s->hitboxes[0].index = -1;
   s->frameFlags = 0;
 
-  TIME(0x08067280, 0x080672EE, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x08067280, 0x080672F0, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   tornado = TaskCreate(CODE(Task_TrueEndingTornadoWaits), sizeof(struct EndingActor), 0x2120, 0, NULL);
   actor = TASK_DATA(tornado);
   s = &actor->s;
@@ -253,7 +253,7 @@ void CreateTrueEnding(void) {
   s->hitboxes[0].index = -1;
   s->frameFlags = 0x1000;
 
-  TIME(0x080672F2, 0x0806735C, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x080672F2, 0x0806735E, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   twinkles = TaskCreate(CODE(Task_TrueEndingTwinkles), sizeof(struct EndingActor), 0x2120, 0, NULL);
   actor = TASK_DATA(twinkles);
   s = &actor->s;
@@ -286,7 +286,7 @@ void CreateTrueEnding(void) {
   for (j = 0; j < 4; j++) {
     struct Task *cloud;
 
-    TIME(0x080673FC, 0x08067406, 0x08001589);
+    TIME(0x080673FC, 0x08067408, 0x08001589);
     cloud = TaskCreate(CODE(Task_TrueEndingCloudWaits), sizeof(struct EndingActor), 0x2120, 0, NULL);
     clouds[j] = cloud;
     actor = TASK_DATA(cloud);
@@ -347,7 +347,7 @@ void CreateTrueEnding(void) {
     s->frameFlags = 0x1000;
   }
 
-  TIME(0x08067594, 0x080675A0, 0x08001589);
+  TIME(0x08067594, 0x080675A2, 0x08001589);
   picture = TaskCreate(CODE(Task_TrueEndingNightScroll), sizeof(struct EndingActor), 0x2120, 0, NULL);
   actor = TASK_DATA(picture);
   s = &actor->s;
@@ -382,7 +382,7 @@ void CreateTrueEnding(void) {
   s->hitboxes[0].index = -1;
   s->frameFlags = 0x80;
 
-  TIME(0x080675FA, 0x08067644, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x080675FA, 0x08067646, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   t = TaskCreate(CODE(Task_TrueEndingNight), sizeof(struct TrueEnding), 0x2100, 0, NULL);
   ending = TASK_DATA(t);
   ending->frame = 0;
@@ -405,7 +405,7 @@ void CreateTrueEnding(void) {
   ending->fade.unk6 = 0;
   ending->fade.unk8 = 0x80;
   ending->fade.unkA = 1;
-  TIME(0x08067648, 0x08067694, 0x08054371, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+  TIME(0x08067648, 0x08067696, 0x08054371, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
        IW, IW);
   sub_80543A4(&ending->fade);
 
@@ -420,7 +420,7 @@ void CreateTrueEnding(void) {
   gfx.unk28 = 0;
   gfx.unk29 = 0;
   gfx.unk2A = 0x15;
-  TIME(0x08067698, 0x080676D4, 0x08052879, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x08067698, 0x080676D6, 0x08052879, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = 128;
@@ -434,7 +434,7 @@ void CreateTrueEnding(void) {
   gfx.unk28 = 0;
   gfx.unk29 = 2;
   gfx.unk2A = 0x15;
-  TIME(0x080676D8, 0x0806770A, 0x08052879, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x080676D8, 0x0806770C, 0x08052879, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = 128;
@@ -448,7 +448,7 @@ void CreateTrueEnding(void) {
   gfx.unk28 = 0;
   gfx.unk29 = 1;
   gfx.unk2A = 0x15;
-  TIME(0x0806770E, 0x08067744, 0x08052879, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x0806770E, 0x08067746, 0x08052879, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_80528AC(&gfx);
   TIME(0x08067748, 0x08067756, BACK);
 }

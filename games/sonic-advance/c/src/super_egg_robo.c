@@ -66,7 +66,9 @@ struct SuperEggRoboTable {
 
 extern struct SuperEggRoboTable gSuperEggRoboTable;
 
-/** SuperEggRoboInitParts, 0x080504A8: initializes Super Egg Robo's stats and builds its 18-part articulated skeleton. */
+/** SuperEggRoboInitParts, 0x080504A8: initializes Super Egg Robo's stats and builds its 18-part articulated skeleton.
+ *  (each part's number and flags go through the table: the console's compiler forgets the constants it holds every
+ *  thousand instructions, and only this way does it do so where the original's did) */
 void SuperEggRoboInitParts(struct SuperEggRobo *boss, struct MapEntity *me) {
   struct SuperEggRoboTable *tbl;
   struct BossSpriteExt *part;
@@ -98,73 +100,80 @@ void SuperEggRoboInitParts(struct SuperEggRobo *boss, struct MapEntity *me) {
   tbl = &gSuperEggRoboTable;
   i = 0;
   part = tbl->parts[i] = CreateSuperEggRoboBody(boss, 0, 0, 21);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboHead(part, 0x400, -0x1C00, 22);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboUpperArm(tbl->parts[0], 0xB00, -0x1700, 15);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboJoint(part, 0, 0x1400, 16);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboForearm(part, 0, 0x1200, 15);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboJoint(part, 0, 0x1200, 16);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboHand(part, 0, 0x800, 14);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboUpperArm(tbl->parts[0], -0x500, -0x1900, 27);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboJoint(part, 0, 0x1400, 28);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboForearm(part, 0, 0x1200, 27);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboJoint(part, 0, 0x1200, 28);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboHand(part, 0, 0x800, 26);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   desc.anim = 0x29B;
   desc.variant = 0;
   desc.tiles = VramMalloc(16);
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboThigh(tbl->parts[0], 0x200, 0x500, &desc, 20);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
   tbl->parts[i]->unk76 = 0xE000;
   tbl->parts[i]->unk72 = 0x100;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   desc.anim = 0x29D;
   desc.variant = 0;
   desc.tiles = VramMalloc(9);
   {
     struct BossSpriteExt *knee = CreateSuperEggRoboKnee(part, 0, 0, &desc, 19);
-    knee->base.s.frameFlags = (knee->base.s.frameFlags & ~0x3000) | 0x1000;
+    knee->base.s.frameFlags &= ~0x3000;
+    knee->base.s.frameFlags |= 0x1000;
   }
 
   desc.anim = 0x29C;
@@ -172,23 +181,25 @@ void SuperEggRoboInitParts(struct SuperEggRobo *boss, struct MapEntity *me) {
   desc.tiles = VramMalloc(64);
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboShin(part, -0x900, 0xC00, &desc, 18);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   desc.anim = 0x29B;
   desc.variant = 2;
   desc.tiles = VramMalloc(16);
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboFoot(part, 0x300, 0x1B00, &desc, 17);
-  part->base.unk0 = i;
-  tbl->parts[i]->base.s.frameFlags = (tbl->parts[i]->base.s.frameFlags & ~0x3000) | 0x1000;
+  tbl->parts[i]->base.unk0 = i;
+  tbl->parts[i]->base.s.frameFlags &= ~0x3000;
+  tbl->parts[i]->base.s.frameFlags |= 0x1000;
 
   desc2.anim = 0x29B;
   desc2.variant = 1;
   desc2.tiles = VramMalloc(16);
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboThigh(tbl->parts[0], -0x600, 0x500, &desc2, 23);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
   tbl->parts[i]->unk76 = 0x2000;
   tbl->parts[i]->unk72 = 0xFF00;
 
@@ -197,14 +208,14 @@ void SuperEggRoboInitParts(struct SuperEggRobo *boss, struct MapEntity *me) {
   desc2.tiles = VramMalloc(64);
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboShin(part, -0x900, 0xB00, &desc2, 22);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   desc2.anim = 0x29B;
   desc2.variant = 3;
   desc2.tiles = VramMalloc(16);
   i++;
   part = tbl->parts[i] = CreateSuperEggRoboFoot(part, 0x300, 0x1B00, &desc2, 24);
-  part->base.unk0 = i;
+  tbl->parts[i]->base.unk0 = i;
 
   if (gInput == 250) {
     boss->flags |= 0x80000000;
