@@ -5,6 +5,7 @@
 #include "sprite.h"
 #include "stage.h"
 #include "task.h"
+#include "time.h"
 #include "ui.h"
 #include "ui_draw.h"
 #ifdef MATCHING
@@ -745,43 +746,76 @@ void Task_805AAF8(void) {
   struct CharSelect_3C *select;
   struct Task *nameTask;
 
+  TIME(0x0805AAC4, 0x0805AAD0, 0x0809B2C5u);
   memcpy(fadeStart, gUnknown_08681478, sizeof(fadeStart));
+  TIME_MEMCPY(IW, ROM, sizeof(fadeStart));
   select = TASK_DATA(gCurTask);
   nameTask = select->task18;
 
   if (++select->unk24 > 0x38U) {
     u8 unlockState = select->unk39;
 
+    TIME(0x0805AAD2, 0x0805AAE8, 0x0805AAEBu, IW, IW, IW, IW, IW);
+    TIME(0x0805AAEA, 0x0805AAF4, 0x08001621u, IW);
     TaskDestroy(nameTask);
+    TIME(0x0805AAF6, 0x0805AAFA, 0x08001621u, IW);
     TaskDestroy(select->task10);
+    TIME(0x0805AAFC, 0x0805AB00, 0x08001621u, IW);
     TaskDestroy(select->taskC);
+    TIME(0x0805AB02, 0x0805AB06, 0x08001621u, IW);
     TaskDestroy(select->task14);
+    TIME(0x0805AB08, 0x0805AB0C, 0x08001621u, IW);
     TaskDestroy(gCurTask);
 
     gDispCnt &= 0xFFF;
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
 
+    TIME(0x0805AB0E, 0x0805AB28, IS_MULTI_PLAYER ? 0x0805AB2Bu : 0x0805AB4Du, IW, IW, IW, IW, IW);
     if (IS_MULTI_PLAYER) {
+      TIME(0x0805AB2A, 0x0805AB2C, 0x0801C9A9u);
       sub_801C9D8();
+      TIME(0x0805AB2E, 0x0805AB2E, 0x0805ABBFu);
     } else {
+      TIME(0x0805AB4C, 0x0805AB4E, gGameMode == GAME_MODE_SINGLE_PLAYER ? 0x0805AB51u : 0x0805ABA1u);
       if (gGameMode == GAME_MODE_SINGLE_PLAYER) {
+        TIME(0x0805AB50, 0x0805AB52, unlockState == 8 ? 0x0805AB55u : 0x0805AB61u);
         if (unlockState == 8) {
+          TIME(0x0805AB54, 0x0805AB58, 0x080977E5u);
           m4aSongNumStart(SE_RING_COPY);
           gTailsEnabled = 1;
+          TIME(0x0805AB5A, 0x0805AB5E, 0x0805AB61u, IW);
         }
+        TIME(0x0805AB60, 0x0805AB64, gGameMode == GAME_MODE_SINGLE_PLAYER ? 0x0805AB67u : 0x0805ABA1u, IW);
         if ((gGameMode == GAME_MODE_SINGLE_PLAYER) && (gLoadedSaveGame.unlockedLevels[gSelectedCharacter] == 0)) {
+          TIME(0x0805AB66, 0x0805AB7A, 0x0805AB7Du, IW, IW);
           gCurrentLevel = 0;
           gMultiplayerCurrentLevel = 0;
+          TIME(0x0805AB7C, 0x0805AB86, 0x0803DBA1u, IW, IW);
           ApplyGameStageSettingsAndStart();
+          TIME(0x0805AB88, 0x0805AB88, 0x0805ABBFu);
+          TIME(0x0805ABBE, 0x0805ABC4, BACK);
           return;
         }
+#ifndef MATCHING
+        if (gGameMode == GAME_MODE_SINGLE_PLAYER) TIME(0x0805AB66, 0x0805AB7A, 0x0805ABA1u, IW, IW);
+#endif
       }
+      TIME(0x0805ABA0, 0x0805ABA4, 0x08061915u);
       CreateCourseSelect(0);
+      TIME(0x0805ABA6, 0x0805ABA6, 0x0805ABBFu);
     }
-  } else if (select->unk24 > fadeStart[gSelectedCharacter]) {
-    sub_805423C(&select->strc0);
+  } else {
+#ifndef MATCHING
+    TIME(0x0805AAD2, 0x0805AAE8, 0x0805ABA9u, IW, IW, IW, IW, IW);
+    TIME(0x0805ABA8, 0x0805ABB6, select->unk24 > fadeStart[gSelectedCharacter] ? 0x0805ABB9u : 0x0805ABBFu, IW, IW);
+#endif
+    if (select->unk24 > fadeStart[gSelectedCharacter]) {
+      TIME(0x0805ABB8, 0x0805ABBC, 0x08054209u);
+      sub_805423C(&select->strc0);
+    }
   }
+  TIME(0x0805ABBE, 0x0805ABC4, BACK);
 }
 
 /** Task_805AC00, 0x0805ABCC: fades out when B cancels the character select, destroying all child tasks halfway
@@ -916,25 +950,38 @@ void Task_805AE84(void) {
   struct CharSelect_44 *banner;
   s32 i;
 
+  TIME(0x0805AE50, 0x0805AE5C, 0x0809B2C5u);
   memcpy(strip, gUnknown_086814A4, sizeof(strip));
+  TIME_MEMCPY(IW, ROM, sizeof(strip));
   banner = TASK_DATA(gCurTask);
 
   banner->unk34++;
   banner->overB.qUnkA = 0;
+  TIME(0x0805AE5E, 0x0805AE7A, 0x080531E9u, IW, IW, IW, IW, IW);
   sub_805321C((const u8 *)gUnknown_08681498, &banner->overB);
   banner->overB2.unkC = 6;
   banner->unk3C -= banner->unk40;
+  TIME(0x0805AE7C, 0x0805AE92, 0x0805AE95u, IW, IW, IW, IW);
 
   for (i = 0; i < 3; i++) {
+    TIME(0x0805AE94, 0x0805AE9C, banner->unk40 != 0 ? 0x0805AE9Fu : 0x0805AEA3u, IW, IW);
+#ifndef MATCHING
+    if (banner->unk40 != 0) TIME(0x0805AE9E, 0x0805AEA0, 0x0805AEA3u, IW);
+#endif
     if (banner->unk40 != 0) banner->unk40--;
+    TIME(0x0805AEA2, 0x0805AEA6, i < 2 ? 0x0805AE95u : 0x0805AEA9u);
   }
 
+  TIME(0x0805AEA8, 0x0805AEAE, banner->unk3C < -1984 ? 0x0805AEB1u : 0x0805AEC3u, IW);
   if (banner->unk3C < -1984) {
     banner->unk3C += 0x800;
     banner->unk30 = (banner->unk30 + 1) & 7;
+    TIME(0x0805AEB0, 0x0805AEC0, 0x0805AEC3u, IW, IW, IW);
   }
   banner->overB2.qUnkA = banner->unk3C >> 6;
+  TIME(0x0805AEC2, 0x0805AED2, 0x080531E9u, IW, IW, IW);
   sub_805321C(&strip[banner->unk30], &banner->overB2);
+  TIME(0x0805AED4, 0x0805AEDA, BACK);
 }
 
 /** Task_805AF24, 0x0805AEF0: slides the character's name in from the right and drops it into its lower position. */
@@ -1313,26 +1360,37 @@ void Task_805B880(void) {
   struct CharSelect_20 *name = TASK_DATA(gCurTask);
 
   name->unk18++;
+  TIME(0x0805B84C, 0x0805B866, 0x080531E9u, IW, IW, IW, IW);
   sub_805321C((const u8 *)gUnknown_086814C0, &name->overB);
   name->overB.qUnkA = gUnknown_0868146C[(name->unk1C & 0x300) >> 8];
+  TIME(0x0805B868, 0x0805B87E, BACK, IW, ROM, IW);
 }
 
 /** Task_805B8C0, 0x0805B88C: slides the unselected side portraits off screen while playing the chosen character's pose. */
 void Task_805B8C0(void) {
   struct CharSelect_Chars *chars = TASK_DATA(gCurTask);
 
+  TIME(0x0805B88C, 0x0805B8A2, chars->unkC0 < 5 ? 0x0805B8A5u : 0x0805B8B5u, IW, IW, IW);
   if (chars->unkC0 < 5) {
     chars->sprites[CIDX_LEFT].x -= 0x14;
     chars->sprites[CIDX_RIGHT].x += 0x14;
+    TIME(0x0805B8A4, 0x0805B8B2, 0x0805B8B5u, IW, IW, IW, IW);
   }
   chars->unkC0++;
 
+  TIME(0x0805B8B4, 0x0805B8BE, 0x080034CDu, IW, IW);
   UpdateSpriteAnimation(&chars->sprites[CIDX_LEFT]);
+  TIME(0x0805B8C0, 0x0805B8C4, 0x08004159u);
   DisplaySprite(&chars->sprites[CIDX_LEFT]);
+  TIME(0x0805B8C6, 0x0805B8CE, 0x080034CDu);
   UpdateSpriteAnimation(&chars->sprites[CIDX_MIDDLE]);
+  TIME(0x0805B8D0, 0x0805B8D4, 0x08004159u);
   DisplaySprite(&chars->sprites[CIDX_MIDDLE]);
+  TIME(0x0805B8D6, 0x0805B8DE, 0x080034CDu);
   UpdateSpriteAnimation(&chars->sprites[CIDX_RIGHT]);
+  TIME(0x0805B8E0, 0x0805B8E4, 0x08004159u);
   DisplaySprite(&chars->sprites[CIDX_RIGHT]);
+  TIME(0x0805B8E6, 0x0805B8EA, BACK);
 }
 
 /** Task_805B930, 0x0805B8FC: draws the confirmed two-row colour bar as opaque sprites. */
@@ -1340,16 +1398,21 @@ void Task_805B930(void) {
   u8 rows[2][8];
   struct CharSelect_20 *bar;
 
+  TIME(0x0805B8FC, 0x0805B908, 0x0809B2C5u);
   memcpy(rows, gUnknown_08681504, sizeof(rows));
+  TIME_MEMCPY(IW, ROM, sizeof(rows));
   bar = TASK_DATA(gCurTask);
 
   bar->unk18++;
   bar->overB.qUnkA = 0;
 
+  TIME(0x0805B90A, 0x0805B926, 0x080531E9u, IW, IW, IW, IW, IW);
   sub_805321C(rows[0], &bar->overB);
   bar->overB.unkC += 0x20;
+  TIME(0x0805B928, 0x0805B934, 0x080531E9u, IW, IW);
   sub_805321C(rows[1], &bar->overB);
   bar->overB.unkC -= 0x20;
+  TIME(0x0805B936, 0x0805B942, BACK, IW, IW);
 }
 
 /** Task_nullsub_805B980, 0x0805B94C: placeholder task while the screen fades in. */
