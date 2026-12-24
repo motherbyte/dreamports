@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-neo-green-hill",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-neo-green-hill.json",
+  "recordingSha1": "84aed23c7f3a07091277f17be496648ec17b1ffa",
+  "commit": "a8020597ea39dfd382c4ecc2a9a9f1eabd209167",
+  "base": "1ee5656b94671c76f65da89bae882b602bd78a03",
+  "sideBySide": true,
+  "video": "d75242e739827004eb90c37d81f9b036e6f0ed1e",
+  "measures": {
+    "from": 2367,
+    "to": 2666,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 1869,
+      "why": "where Playing as Amy starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "1ee5656b94671c76f65da89bae882b602bd78a03"
+  }
+}

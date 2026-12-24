@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2645-amy-stricter-c",
+  "commit": "a8020597ea39dfd382c4ecc2a9a9f1eabd209167",
+  "made": "2026-12-24T15:48:36.929Z",
+  "about": "Amy plays in the C version. Her hammer throws its hearts, and Neo Green Hill Zone act 1 matches the original from start to end."
+}
