@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "time-attack-card",
+  "recordingFile": "games/sonic-advance/proof/recordings/time-attack-card.json",
+  "recordingSha1": "3514906dc544e16b747fb0e7b34cf99ab1a9e411",
+  "commit": "be7e4c77df01ddc9bede214251931cef2dd85779",
+  "base": "a1163362b9f98fdb55c0d458c1b2906c59991182",
+  "sideBySide": true,
+  "video": "a1cd1467a97ed9f1981fceffbf172923aafc2e92",
+  "measures": {
+    "from": 2350,
+    "to": 2649,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 4,
+    "same": 8,
+    "changed": {
+      "frame": 1780,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "a1163362b9f98fdb55c0d458c1b2906c59991182"
+  }
+}

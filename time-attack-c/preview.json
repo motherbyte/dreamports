@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2646-time-attack-c",
+  "commit": "be7e4c77df01ddc9bede214251931cef2dd85779",
+  "made": "2026-12-24T17:40:51.610Z",
+  "about": "Time Attack is written in C: its menu, the lobby, the results and the records screen. A whole run, from the menu to the result and back, matches the original in every frame, picture and sound."
+}
