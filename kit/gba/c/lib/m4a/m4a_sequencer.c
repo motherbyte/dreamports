@@ -1502,10 +1502,13 @@ void TrackStop(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
     M4A_TIME_WHEN(track->chan != NULL, TrackStop, 0x12, 0x12, M4A_AT(TrackStop, 0x14));
     for (chan = track->chan; chan != NULL; chan = chan->next) {
         if (chan->status != 0) {
-            // a channel of the console's own is told to stop through the engine's `bx r3`, which isn't timed
-            if (chan->type & TONEDATA_TYPE_CGB)
+            if (chan->type & TONEDATA_TYPE_CGB) {
+                // a channel of the console's own is told to stop through the engine's `bx r3`, at MP2KPlayerMain's end
+                M4A_TIME(TrackStop, 0x14, 0x2A, M4A_AT(MP2KPlayerMain, 0x258), M4A_REACH(chan), M4A_REACH(chan),
+                         M4A_REACH(&SOUND_INFO_PTR), M4A_REACH(SOUND_INFO_PTR));
+                M4A_TIME(MP2KPlayerMain, 0x258, 0x258, M4A_REACH(SOUND_INFO_PTR->CgbOscOff));
                 SOUND_INFO_PTR->CgbOscOff(chan->type & TONEDATA_TYPE_CGB);
-            else
+            } else
                 M4A_TIME(TrackStop, 0x14, 0x20, M4A_AT(TrackStop, 0x2C), M4A_REACH(chan), M4A_REACH(chan));
             chan->status = 0;
             M4A_TIME(TrackStop, 0x2C, 0x2C, M4A_AT(TrackStop, 0x2E), M4A_REACH(chan));

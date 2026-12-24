@@ -591,6 +591,25 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
       paths.set(key, name);
       return name;
     };
+    // What a call's argument in register `a` holds, as the C has it by then, for a register the code copied there: a
+    // local or a parameter given as it is, a word, a pointer or an unsigned number of one or two bytes, which the
+    // console's compiler holds widened with zeros. Not one the call makes another type of, whose register may hold it
+    // before or after that, and only where each argument before it takes one register (#2734).
+    const handedOf = (call, a) => {
+      if (a === undefined || without.has('handed')) return null;
+      const args = kids(call).slice(1), typeOf = node => (node?.type?.desugaredQualType ?? node?.type?.qualType ?? '').replace(/\b(const|volatile)\b/g, '').replace(/\s+/g, ' ').trim();
+      const isPointer = type => /\*$/.test(type), words = /^(unsigned |signed )?(int|long|char|short|_Bool)$/;
+      if (a >= args.length || args.slice(0, a + 1).some(arg => !isPointer(typeOf(arg)) && !words.test(typeOf(arg)))) return null;
+      // a struct given back through memory takes the first register for where it goes
+      const back = typeOf(call);
+      if (back !== 'void' && !isPointer(back) && !words.test(back)) return null;
+      let own = args[a];
+      while (['ImplicitCastExpr', 'CStyleCastExpr', 'ParenExpr'].includes(own?.kind)) own = kids(own)[0];
+      if (own?.kind !== 'DeclRefExpr' || !['VarDecl', 'ParmVarDecl'].includes(own.referencedDecl?.kind)) return null;
+      const type = typeOf(args[a]), was = typeOf(own);
+      if (isPointer(type) && isPointer(was)) return pointer(`((uint32_t)(uintptr_t)(gba_arg${a}_))`);
+      return type === was && /^(unsigned (int|long|char|short)|int|long)$/.test(type) ? `((uint32_t)(gba_arg${a}_))` : null;
+    };
     // the calls through a pointer, each by its line, to tell one from another
     const through = [...everything(body)].filter(node => node.kind === 'CallExpr' && calleeName(node) === null);
     // its stack locals, kept where the console keeps them, with every use of each there, but for one the console's
@@ -674,9 +693,11 @@ export function withStack({ file, text, tree, map, matched, addressOf, starts = 
         // with the number added to it since, where one was (#2445)
         const read = field && site.loads[reg].plus ? `((uint32_t)(${field}) + 0x${(site.loads[reg].plus >>> 0).toString(16).toUpperCase()}u)` : field;
         const path = local.length !== 1 && !read && !known && v.caller === undefined ? pathOf(site.sets?.[reg]) : null;
+        // or what the call is given in the register it was copied into (#2734)
+        const given = local.length !== 1 && !read && !path && !known && v.caller === undefined ? handedOf(call, site.handed?.[reg]) : null;
         const c = local.length === 1
           ? (local[0].pointer ? pointer(`((uint32_t)(uintptr_t)(${local[0].name}))`) : `((uint32_t)(${local[0].name}))`)
-          : read ?? path ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers, shadowed);
+          : read ?? path ?? given ?? value(v, `${fn.name} line ${line}, ${reg} at its call of ${called}`, pointers, shadowed);
         hooks.push(c === null ? `gba_stack_unknown(${REGISTER[reg]});` : `gba_stack_reg(${REGISTER[reg]}, ${c});`);
       }
       // r2 as the call leaves it to a function that hands it on as it is, as a BIOS stub does to its swi (#2120)

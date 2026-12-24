@@ -47,7 +47,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140, Heavy: 0x08001180, Beside: 0x08001200, Shift: 0x080012C0, Spill: 0x08001340, More: 0x08001400, Lift: 0x08001540, Fork: 0x08001580 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140, Heavy: 0x08001180, Beside: 0x08001200, Shift: 0x080012C0, Spill: 0x08001340, More: 0x08001400, Lift: 0x08001540, Fork: 0x08001580, Give: 0x080015C0, Given: 0x08001600 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -77,6 +77,8 @@ for (const [name, address] of [['gShifted', 0x030003B0], ['gShiftLeft', 0x030003
 for (const [name, address] of [['gLifted', 0x030003EC], ['gLiftLeft', 0x030003F0]]) NAMED.set(name, address);
 // what Fork keeps and left, each way (#2661)
 for (const [name, address] of [['gForked', 0x03000408], ['gForkLeft', 0x0300040C], ['gForkLeft2', 0x03000424]]) NAMED.set(name, address);
+// what Give hands on and left (#2734)
+for (const [name, address] of [['gGiven', 0x0300043C], ['gGiveLeft', 0x03000440]]) NAMED.set(name, address);
 const SHIFT_INFO = 0x08001500;
 // what the compiler calls to call through a pointer in r4 to r7, as Sense does, beside the four the made-up cartridge
 // has: bx r4 to bx r7
@@ -93,7 +95,7 @@ const FAR_HERE = 0x03000500, FAR_BYTES = 0x100;
 const START = [0xE59F0008, 0xE1A0E00F, 0xE12FFF10, 0xEAFFFFFE, FUNCTIONS.Main + 1], BACK = 0x080000CC;
 // what's compared: the program's values, and the stack under Main's own frame, whose first push is the start's r4,
 // which no C gives
-const VALUES = { address: 0x03000100, bytes: 0x33C }, STACK = { address: 0x03007E00, bytes: 0xF4 };
+const VALUES = { address: 0x03000100, bytes: 0x358 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
 
 let failed = 0;
 const check = (ok, what) => {
@@ -400,6 +402,16 @@ check(theirLeft('gForkLeft').includes(0x1234) && theirLeft('gForkLeft2').include
 const noPaths = await built_('no-paths', { without: new Set(['paths']) });
 check(!sameLeft(noPaths, 'gForkLeft') && noPaths.gaps.some(gap => gap.startsWith('Fork ')) && sameLeft(noPaths, 'gLiftLeft'),
   `without the numbers the paths leave, Fork's register is missing, and listed: ${show(noPaths.left('gForkLeft'))}; ${noPaths.gaps.filter(gap => gap.startsWith('Fork ')).join('; ')}`);
+
+// A register nothing else says, copied straight into a call's argument (#2734): Give adds to a number in place and hands
+// it to Given, which saves the register it's in, so the copy says what the call is given
+const gives = map.functions.Give?.calls.find(c => c.callee === 'Given');
+const giveIn = Object.keys(gives?.handed ?? {}).find(reg => gives.handed[reg] === 0);
+check(giveIn && gives.regs[giveIn].unknown, `the compiler's assembly says Give copies a register into Given's first argument: ${JSON.stringify(gives?.handed)}`);
+check(sameLeft(mine, 'gGiveLeft'), `what Give and Given left is mGBA's: ${show(theirLeft('gGiveLeft'))}`);
+const noHanded = await built_('no-handed', { without: new Set(['handed']) });
+check(!sameLeft(noHanded, 'gGiveLeft') && noHanded.gaps.some(gap => gap.startsWith('Give ')) && sameLeft(noHanded, 'gForkLeft'),
+  `without what a call is given, Give's register is missing, and listed: ${show(noHanded.left('gGiveLeft'))}; ${noHanded.gaps.filter(gap => gap.startsWith('Give ')).join('; ')}`);
 
 // A file's copy is kept from one run to the next, and made again only when something it's made from changes (#2070):
 // the program in a folder of its own, with a header it includes and one it doesn't
