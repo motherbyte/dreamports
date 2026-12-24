@@ -5,7 +5,7 @@
 #include "sprite.h"
 #include "stage_init.h"
 #include "task.h"
-#include "time.h"
+#include "time_memcpy.h"
 #include "ui.h"
 #include "ui_draw.h"
 
