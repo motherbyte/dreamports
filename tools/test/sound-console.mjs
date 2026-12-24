@@ -3,7 +3,8 @@
 // out has to be what the registers and the FIFOs' samples make: FIFO A's level on both sides while it has samples,
 // silence in a frame with none, a square wave once one is started, and silence with the sound switched off. On the
 // kit's clock, each write to the chip's registers is heard from the mix's step its time falls in, so a square wave
-// started and stopped inside one frame sounds between the two writes, and only there.
+// started and stopped inside one frame sounds between the two writes, and only there, and each is taken at its own cycle,
+// so a wave note stopped just before a step of its wave keeps the level it had, and one stopped just after it the next.
 
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,6 +64,9 @@ const timed = frame(), on = side => side.slice(400, 700), before = side => side.
 check(swing(before(timed.left)) === 0 && swing(before(timed.right)) === 0, "on the kit's clock, a square wave started at a step's time is silent before that step");
 check(swing(on(timed.left)) > 0.1 && swing(on(timed.right)) > 0.1, `sounds from it until the step its stop falls in: a swing of ${swing(on(timed.left)).toFixed(3)}`);
 check(swing(after(timed.left)) === 0 && swing(after(timed.right)) === 0, 'and is silent from that step on');
+const early = frame().left, late = frame().left;
+check(early[300] > 0.01 && swing(early.slice(230)) === 0, `a wave note stopped 8 cycles before its wave's next step keeps the level it had: ${early[300].toFixed(3)}`);
+check(late[200] > 0.01 && all(late.slice(230), 0), `and one stopped 8 cycles after it the step's: ${late[300].toFixed(3)}`);
 
 if (failed) {
   console.log(`${failed} failed.`);
