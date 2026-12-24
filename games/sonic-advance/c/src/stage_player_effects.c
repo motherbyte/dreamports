@@ -33,6 +33,7 @@ struct MultiplayerPlayerPlace {
 struct Task *PlayerCreateEffect(s16 x, s16 y, u8 flags, s8 playerId, void (*main)(void),
                                 void (*destructor)(struct Task *));
 void Task_PlayerEffect(void);
+void Task_FloatSplash(void);
 void TaskDestructor_PlayerEffect(struct Task *t);
 struct Task *PlayerCreateInstaShield(struct StagePlayer *p);
 void PlayerSonicAirAction(struct StagePlayer *p);
@@ -238,6 +239,86 @@ struct Task *CreateTailSwipeEffect(struct StagePlayer *p) {
 
   s->graphics.dest = VramMalloc(TILES_TAIL_SWIPE);
   s->graphics.anim = ANIM_TAIL_SWIPE;
+  s->variant = 0;
+  s->oamFlags = 0x200;
+  s->frameFlags = 0x2000;
+  return t;
+}
+
+// the uppercut's flame, a part of Knuckles's own sprite
+#define ANIM_UPPERCUT 250
+#define VARIANT_UPPERCUT_FLAME 3
+#define TILES_UPPERCUT_FLAME 24
+
+/** CreateUppercutFlame, 0x08049250: the flame round Knuckles's uppercut, following its player and turned the way he
+ *  faces. */
+struct Task *CreateUppercutFlame(struct StagePlayer *p) {
+  struct Task *t = PlayerCreateEffect(0, 0, EFFECT_STAGE_FLIP | EFFECT_FACE_PLAYER | EFFECT_FOLLOW_PLAYER, p->playerId,
+                                      CODE(Task_PlayerEffect), CODE(TaskDestructor_PlayerEffect));
+  struct PlayerEffect *e = TASK_DATA(t);
+  struct Sprite *s = &e->s;
+
+  s->graphics.dest = VramMalloc(TILES_UPPERCUT_FLAME);
+  s->graphics.anim = ANIM_UPPERCUT;
+  s->variant = VARIANT_UPPERCUT_FLAME;
+  s->oamFlags = 0x200;
+  s->frameFlags = 0x2000;
+  return t;
+}
+
+// the pose of a player floating in the water
+#define POSE_FLOAT 82
+// the sprite of the water he stirs
+#define ANIM_FLOAT_SPLASH 0x30E
+#define TILES_FLOAT_SPLASH 8
+
+/** Task_FloatSplash, 0x080490B4: a frame of the water stirred round Knuckles as he floats: at him, in front or behind
+ *  as he is, turned the way he faces, and drawn only at the surface. Gone once he doesn't float. */
+void Task_FloatSplash(void) {
+  struct Task *t = gCurTask;
+  struct PlayerEffect *e = TASK_DATA(t);
+  s8 id = e->playerId;
+  struct Sprite *s = &e->s;
+  struct StageCamera *cam = &gStageCamera;
+  struct StagePlayer *p;
+  struct StageWater *water;
+  s32 y;
+
+  if (gGameMode > 1) {
+    TaskDestroy(t);
+    return;
+  }
+
+  p = id != 0 ? &gStagePartner : &gStagePlayer;
+  water = &gStageWater;
+  if ((s8)p->unk40 != POSE_FLOAT) {
+    TaskDestroy(t);
+    return;
+  }
+
+  s->x = (p->x >> 8) - cam->x + p->unk50;
+  y = p->y >> 8;
+  s->y = y - ((u16)cam->y + 4);
+  s->frameFlags &= ~0x3000;
+  s->frameFlags |= p->bodySprite->s.frameFlags & 0x3000;
+  if (!(p->moveState & 1)) {
+    s->frameFlags |= 0x400;
+  } else {
+    s->frameFlags &= ~0x400;
+  }
+  UpdateSpriteAnimation(s);
+  if (water->currentWaterLevel >= 0 && (p->y >> 8) - 6 < water->currentWaterLevel) DisplaySprite(s);
+}
+
+/** CreateFloatSplash, 0x080492B0: the water Knuckles stirs as he floats. */
+struct Task *CreateFloatSplash(struct StagePlayer *p) {
+  struct Task *t = PlayerCreateEffect(0, 0, EFFECT_FACE_PLAYER | EFFECT_FOLLOW_PLAYER, p->playerId,
+                                      CODE(Task_FloatSplash), CODE(TaskDestructor_PlayerEffect));
+  struct PlayerEffect *e = TASK_DATA(t);
+  struct Sprite *s = &e->s;
+
+  s->graphics.dest = VramMalloc(TILES_FLOAT_SPLASH);
+  s->graphics.anim = ANIM_FLOAT_SPLASH;
   s->variant = 0;
   s->oamFlags = 0x200;
   s->frameFlags = 0x2000;
