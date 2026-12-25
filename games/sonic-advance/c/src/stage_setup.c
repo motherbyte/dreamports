@@ -15,18 +15,18 @@ void m4aSongNumStop(u16 n);
 void TaskDestructor_GameStage(struct Task *t);
 void StageInitCounters(void);
 struct Task *CreateStageUI(void);
-void StageSetupMultiplayerRings(void);
+void CreateChaoHuntHUD(void);
 void CreateStageRingsManager(void);
 void CreateEntitiesManager(void);
 bool32 CreateSpotlightsManager(void);
 void StageInitCollectRings(void);
-void StageInitMultiplayerA(void);
-void StageInitMultiplayerB(void);
-void StageCreateMultiplayerPlayer(u8 id);
-void StageCreateMultiplayerIndicator(u8 id);
-u32 StageCreateMultiplayerItem(u8 unk0, u8 index);
+struct Task *CreateMultiplayerReceiveEventMgr(void);
+struct Task *CreateMultiplayerSendEventMgr(void);
+void CreateMultiplayerPlayer(u8 id);
+void CreateOpponentPositionIndicator(u8 id);
+struct Task *CreateMultiplayerChao(u8 place, u8 id);
 struct Task *CreateScreenShake(u32 strength, u32 fade, u32 speed, u32 frames, u32 flags);
-void StageMultiplayerTimeOver(void);
+void CreateMultiplayerFinishHandler(void);
 void StageMusicResume(void);
 void Task_WaterUpdate(void);
 void TaskDestructor_Water(struct Task *t);
@@ -1000,7 +1000,7 @@ void Task_GameStageMain(void) {
       m4aSongNumStart(166);
     } else {
       gStageFlags |= 1;
-      StageMultiplayerTimeOver();
+      CreateMultiplayerFinishHandler();
     }
   } else {
     gUnknown_03005034 += timeStep;
@@ -1029,7 +1029,7 @@ void Task_GameStageMain(void) {
       m4aSongNumStart(166);
     } else {
       gStageFlags |= 1;
-      StageMultiplayerTimeOver();
+      CreateMultiplayerFinishHandler();
     }
   }
 }
@@ -1094,7 +1094,7 @@ void StageInit(void) {
   else TIME(0x0803CFAC, 0x0803CFB8, 0x0801B545, IW, IW);
 #endif
   if (gGameMode == 6) {
-    StageSetupMultiplayerRings();
+    CreateChaoHuntHUD();
   }
 
   TIME(0x0803CFBA, 0x0803CFBE, gGameMode > 1 ? 0x0803CFC1 : 0x0803CFFD, IW);
@@ -1184,9 +1184,9 @@ void StageInit(void) {
        IW, IW, IW, IW, IW, IW);
 
   if (gGameMode > 1) {
-    StageInitMultiplayerA();
+    CreateMultiplayerReceiveEventMgr();
     TIME(0x0803D152, 0x0803D154, 0x080181AD);
-    StageInitMultiplayerB();
+    CreateMultiplayerSendEventMgr();
     gUnknown_03005074 = 0;
 
     for (i = 0; i < 4; i++) {
@@ -1200,10 +1200,10 @@ void StageInit(void) {
 #endif
       if ((gMultiplayerConnections >> i) & 1) {
         TIME(0x0803D172, 0x0803D176, 0x080130A5);
-        StageCreateMultiplayerPlayer(i);
+        CreateMultiplayerPlayer(i);
         if (i != ((REG_READ32(REG_SIOCNT) << 26) >> 30)) {
           TIME(0x0803D178, 0x0803D188, 0x080157C5, 0x04000128u);
-          StageCreateMultiplayerIndicator(i);
+          CreateOpponentPositionIndicator(i);
         }
 #ifndef MATCHING
         else TIME(0x0803D178, 0x0803D182, 0x0803D18B, 0x04000128u);
@@ -1225,7 +1225,7 @@ void StageInit(void) {
       u32 *slot = gUnknown_03004FF0;
       while (idx <= 2) {
         TIME(idx == 0 ? 0x0803D200 : 0x0803D1FC, 0x0803D20C, 0x08028005, IW);
-        *slot = StageCreateMultiplayerItem(*(u8 *)slot, (u8)idx);
+        *slot = (u32)CreateMultiplayerChao(*(u8 *)slot, (u8)idx);
         TIME(0x0803D20E, 0x0803D216, gGameMode != 4 ? 0x0803D1FD : 0x0803D219, IW, IW);
         if (gGameMode == 4) break;
         slot++;

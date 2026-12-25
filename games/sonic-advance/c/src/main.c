@@ -100,6 +100,7 @@
 #include "angel_island_bg.h"
 #include "torch.h"
 #include "leon.h"
+#include "multiplayer_twins.h"
 #include "wamu.h"
 #include "lift.h"
 #include "moving_spring.h"

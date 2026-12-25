@@ -9,7 +9,7 @@
 void TaskDestructor_EntityShared(struct Task *t);
 void *CreateRoomEvent(void);
 void CreateMultiplayerFinishResult(u8 sioId, u8 count);
-void StageMultiplayerTimeOver(void);
+void CreateMultiplayerFinishHandler(void);
 u32 CreateStageResults(u32 rings, u32 time);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 void PlayerLand(struct StagePlayer *p);
@@ -640,7 +640,7 @@ void Task_StageGoal4(void) {
 
         goal->frames = 0;
         gCurTask->main = CODE(Task_StageGoal6);
-        StageMultiplayerTimeOver();
+        CreateMultiplayerFinishHandler();
       } else {
         gCurTask->main = CODE(Task_StageGoal5);
       }
