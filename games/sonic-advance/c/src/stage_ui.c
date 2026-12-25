@@ -22,7 +22,7 @@ extern struct OamData *iwram_end;
 void UiDrawTextFade(const char *text, struct GameOverB *box);
 void TaskDestructor_StageIntroPart(struct Task *t);
 void TaskDestructor_StageIntroMain(struct Task *t);
-void StageSetupMultiplayerRings(void);
+void CreateChaoHuntHUD(void);
 void StageWaterPaletteInit(void);
 void StageWaterPaletteUpdate(void);
 void CreateStageHud(void);
@@ -603,7 +603,7 @@ void Task_StageIntroMain(void) {
     if (gGameMode <= 3) {
       CreateStageHud();
     } else {
-      StageSetupMultiplayerRings();
+      CreateChaoHuntHUD();
     }
 
     if (gCurrentLevel == 13) {

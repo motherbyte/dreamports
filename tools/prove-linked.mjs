@@ -26,13 +26,15 @@ const KEYS = { A: 1, B: 2, SELECT: 4, START: 8, RIGHT: 16, LEFT: 32, UP: 64, DOW
 export const heldOf = recording => [recording.held, ...(recording.others ?? [])];
 
 /** Plays a recording with players. Resolves like prove's: { frames, matched, differs, functions, ... }. */
-export async function proveLinked({ page, game, recording, copy, server, main = null, quick, asked = [], codeMap = null, log = console.log, say = () => {} }) {
+export async function proveLinked({ page, game, recording, copy, server, main = null, quick, asked = [], codeMap = null, keysLate = false, log = console.log, say = () => {} }) {
   const { name, frames, players } = recording;
   const out = resultFolder(game, name);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const lists = heldOf(recording).map(list => expand(list, frames));
   const bits = lists.map(frames => frames.map(list => list.reduce((mask, b) => mask | (KEYS[b] ?? 0), 0)));
+  // a game that reads its buttons just after the V-blank gets each frame's a frame later in the original (prove.mjs)
+  if (keysLate) for (const own of bits) own.unshift(0);
   const unknown = [...new Set(lists.flat(2))].filter(b => !(b in KEYS));
   if (unknown.length) throw new Error(`${name}: holds ${unknown.join(', ')}, which the Game Boy Advance doesn't have.`);
 
