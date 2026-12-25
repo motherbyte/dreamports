@@ -5,6 +5,6 @@
   "repository": "motherbyte/dreamports",
   "branch": "feat/2646-time-attack-c",
   "commit": "428c3c841f8f154dba13eded855977c80b64d803",
-  "made": "2026-12-24T18:14:58.113Z",
+  "made": "2026-12-25T19:46:17.353Z",
   "about": "Time Attack is written in C: its menu, the lobby, the results and the records screen. A whole run, from the menu to the result and back, matches the original in every frame, picture and sound."
 }

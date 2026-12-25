@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "time-attack-lobby-title",
+  "recordingFile": "games/sonic-advance/proof/recordings/time-attack-lobby-title.json",
+  "recordingSha1": "5c1881376ba22ee8e377abfd15a11806a4365edd",
+  "commit": "428c3c841f8f154dba13eded855977c80b64d803",
+  "base": "efd96670a5d9d0a58893f343ff1d197c07585e5a",
+  "sideBySide": true,
+  "video": "83f60ca7d8514ebbf8bc52c23b4832f74313581b",
+  "measures": {
+    "from": 3100,
+    "to": 3399,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 1,
+    "same": 226,
+    "changed": {
+      "frame": 1780,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "efd96670a5d9d0a58893f343ff1d197c07585e5a"
+  }
+}
