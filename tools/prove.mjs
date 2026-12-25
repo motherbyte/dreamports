@@ -580,7 +580,7 @@ async function laneFor({ game, quick, paced, computer = false, program = null, q
         if (recording.players && memory) log(`\n${name} links several consoles, whose work memory isn't compared yet: only its pictures and sound are.`);
         // one that couldn't play says nothing of the proof, which goes on
         const follows = follow && follower?.play(recording, page.port).catch(() => null);
-        const { seen, ...result } = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, log, say })
+        const { seen, ...result } = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, keysLate: ways.keysLate, log, say })
           : await prove({ page, computer, program, quickly, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, ...ways, paced, quick, time, skipUnchangedClips, log, say });
         // what the original shows is checked however the frames compare, and a linked recording, played by more than one
         // console, isn't read
