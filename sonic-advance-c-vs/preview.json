@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2647-vs-c",
+  "commit": "4e79afd08a4f8c0d4991fba0c210c5b4ca966d19",
+  "made": "2026-12-25T21:21:27.962Z",
+  "about": "VS plays in C, from the lobby where the consoles find each other to a whole round between two players and its results."
+}

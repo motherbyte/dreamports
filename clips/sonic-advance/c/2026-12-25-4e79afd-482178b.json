@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-2-players-round",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-2-players-round.json",
+  "recordingSha1": "b04a04d54567eb9b0ef85e757ba68edb9e083b91",
+  "commit": "4e79afd08a4f8c0d4991fba0c210c5b4ca966d19",
+  "base": "c49bc740f12bd19da10ff1c4c3ab81c8dfa0c026",
+  "sideBySide": true,
+  "video": "482178b3199ef5cbf65fc691552c45b418d3fa5a",
+  "measures": {
+    "from": 14850,
+    "to": 15149,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 16,
+    "changed": {
+      "frame": 153,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "c49bc740f12bd19da10ff1c4c3ab81c8dfa0c026"
+  }
+}
