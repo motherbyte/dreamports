@@ -5,12 +5,25 @@
 #include "sprite.h"
 #include "stage_init.h"
 #include "task.h"
+#include "time_memcpy.h"
 #include "ui.h"
 #include "ui_draw.h"
 
+#ifdef MATCHING
+void *memcpy(void *, const void *, unsigned int);
+#else
+void *memcpy(void *dest, const void *src, unsigned long n);
+#endif
+
 int Div(int num, int denom);
+int Mod(int num, int denom);
+void VramFree(void *addr);
+void GoToNextLevel(void);
+void UiDrawTextFade(const char *text, struct GameOverB *box);
 bool32 RegisterTimeRecord(u32 newRecord);
 void Task_8069E50(void);
+void sub_8069EE4(u32 fading);
+void sub_8069FDC(void);
 void TaskDestructor_806A124(struct Task *t);
 
 /** One of the menus' sets of tiles: the tiles, their colours, and where a picture made of them is. */
@@ -44,6 +57,16 @@ extern const u8 gUnknown_08657F68[];
 #define TIME_SHOWN_MAX 36000
 // the tiles of a picture of 80 of them
 #define TILE_SIZE_4BPP 32
+// how many frames the result stays, after the best's song and after the other, and how many before the end its fade
+// out starts
+#define RESULT_FRAMES_BEST 600
+#define RESULT_FRAMES 330
+#define RESULT_FADE_FRAMES 60
+
+// the letters of the band under the result's words, three rounds of its eight pictures, and the band's eight blanks
+#define BAND_LETTERS_SIZE 25
+extern const u8 gUnknown_08684558[BAND_LETTERS_SIZE];
+extern const char gUnknown_08684574[];
 
 /** The time's result's task: the character's picture and the words beside it, the three lines of words, the fade, the
  *  time's digits, how long it has run, whether the time beat the act's best, the words' video memory, and whether the
@@ -296,6 +319,172 @@ void CreateTimeAttackResult(u32 courseTime) {
   sub_806A02C(courseTime, t);
 }
 
+/** Task_8069E50, 0x08069E1C: the result up, longer when its song is the best's: it fades out over its last second, and
+ *  then the game goes on to what comes after the act. */
+void Task_8069E50(void) {
+  u32 frame;
+  u32 end;
+  u32 fadeFrom;
+  bool32 fading = FALSE;
+  struct TimeAttackResult *result = TASK_DATA(gCurTask);
+  struct StrcUi_805423C *fade = &result->fade;
+
+  frame = result->unkBC;
+  frame++;
+  result->unkBC = frame;
+
+  TIME(0x08069E1C, 0x08069E3E, result->bestSong != 0 ? 0x08069E41u : 0x08069E5Du, IW, IW, IW, IW, IW);
+  if (result->bestSong != 0) {
+    end = RESULT_FRAMES_BEST;
+    fadeFrom = RESULT_FRAMES_BEST - RESULT_FADE_FRAMES;
+    TIME(0x08069E40, 0x08069E48, 0x08069E65u);
+  } else {
+    end = RESULT_FRAMES;
+    fadeFrom = RESULT_FRAMES - RESULT_FADE_FRAMES;
+    TIME(0x08069E5C, 0x08069E62, 0x08069E65u);
+  }
+
+  TIME(0x08069E64, 0x08069E66, frame > end ? 0x08069E69u : 0x08069E95u);
+  if (frame > end) {
+    gDispCnt &= 0x1FFF;
+    gBldRegs.bldCnt = 0;
+    gBldRegs.bldY = 0;
+    TIME(0x08069E68, 0x08069E7E, 0x08001621u, IW, IW, IW, IW, IW);
+    TaskDestroy(gCurTask);
+    TIME(0x08069E80, 0x08069E82, 0x0803D6F1u);
+    GoToNextLevel();
+    TIME(0x08069E84, 0x08069E84, 0x08069EABu);
+    TIME(0x08069EAA, 0x08069EAE, BACK);
+    return;
+  }
+
+  TIME(0x08069E94, 0x08069E96, frame > fadeFrom ? 0x08069E99u : 0x08069EA1u);
+  if (frame > fadeFrom) {
+    TIME(0x08069E98, 0x08069E9C, 0x08054209u);
+    sub_805423C(fade);
+    fading = TRUE;
+    TIME(0x08069E9E, 0x08069E9E, 0x08069EA1u);
+  }
+
+  TIME(0x08069EA0, 0x08069EA2, 0x08069FA9u);
+  sub_8069FDC();
+  TIME(0x08069EA4, 0x08069EA8, 0x08069EB1u);
+  sub_8069EE4(fading);
+  TIME(0x08069EAA, 0x08069EAE, BACK);
+}
+
+// (for the console's time: a remainder by the BIOS's stub at 0x080997E8, its swi and its way back)
+#ifdef MATCHING
+#define MOD_TIME(num, denom)
+#else
+#define MOD_TIME(num, denom)                                                                                      \
+  do {                                                                                                            \
+    if (gba_clock_swi(0x080997E8, 6, (u32)(num), (u32)(denom), 0, NULL) == 0) TIME(0x080997EA, 0x080997EC, BACK); \
+  } while (0)
+#endif
+
+/** sub_8069EE4, 0x08069EB0: the result drawn, see-through while it fades: from its second second the time with its
+ *  words, and the words for a best time, then the band and the letters that slide along it. */
+void sub_8069EE4(u32 fading) {
+  struct GameOverB *box;
+  s16 y;
+  struct TimeAttackResult *result;
+  u8 letters[BAND_LETTERS_SIZE];
+
+  TIME(0x08069EB0, 0x08069EBE, 0x0809B2C5u);
+  memcpy(letters, gUnknown_08684558, sizeof(letters));
+  TIME_MEMCPY(IW, ROM, sizeof(letters));
+  result = TASK_DATA(gCurTask);
+
+  TIME(0x08069EC0, 0x08069ED4, result->unkBC > 60 ? 0x08069ED7u : 0x08069F27u, IW, IW, IW);
+  if (result->unkBC > 60) {
+    TIME(0x08069ED6, 0x08069EDE, result->best != 0 ? 0x08069EE1u : 0x08069EE7u, IW);
+    if (result->best != 0) {
+      TIME(0x08069EE0, 0x08069EE4, 0x08004159u);
+      DisplaySprite(&result->s);
+    }
+    TIME(0x08069EE6, 0x08069EEC, 0x08004159u);
+    DisplaySprite(&result->s2);
+    box = &result->strc90;
+    TIME(0x08069EEE, 0x08069EF4, fading ? 0x08069EF7u : 0x08069F1Du);
+    if (fading) {
+      TIME(0x08069EF6, 0x08069EFE, 0x08052F45u);
+      sub_8052F78((const char *)result->digits, box);
+      TIME(0x08069F00, 0x08069F00, 0x08069F27u);
+    } else {
+      TIME(0x08069F1C, 0x08069F24, 0x08053099u);
+      UiDrawTextFade((const char *)result->digits, box);
+    }
+  }
+
+  box = &result->strc60;
+  y = (u16)box->unkC;
+  TIME(0x08069F26, 0x08069F2E, fading ? 0x08069F31u : 0x08069F45u, IW);
+  if (fading) {
+    TIME(0x08069F30, 0x08069F36, 0x08052F45u);
+    sub_8052F78(gUnknown_08684574, box);
+    TIME(0x08069F38, 0x08069F38, 0x08069F4Du);
+  } else {
+    TIME(0x08069F44, 0x08069F4A, 0x08053099u);
+    UiDrawTextFade(gUnknown_08684574, box);
+  }
+
+  // the letters start again a picture further on each time one has gone off the left
+  box = &result->strc78;
+  box->unkC = y + 2;
+  box->qUnkA -= 2;
+  TIME(0x08069F4C, 0x08069F6C, box->qUnkA < -31 ? 0x08069F6Fu : 0x08069F81u, IW, IW, IW);
+  if (box->qUnkA < -31) {
+    box->qUnkA += 32;
+    TIME(0x08069F6E, 0x08069F7C, 0x080997E9u, IW, IW);
+    MOD_TIME(result->unkC0 + 1, 8);
+    result->unkC0 = Mod(result->unkC0 + 1, 8);
+    TIME(0x08069F7E, 0x08069F7E, 0x08069F81u, IW);
+  }
+  TIME(0x08069F80, 0x08069F82, fading ? 0x08069F85u : 0x08069F95u);
+  if (fading) {
+    TIME(0x08069F84, 0x08069F8C, 0x08052F45u, IW);
+    sub_8052F78((const char *)&letters[result->unkC0], box);
+    TIME(0x08069F8E, 0x08069F8E, 0x08069F9Fu);
+    TIME(0x08069F9E, 0x08069FA4, BACK);
+    return;
+  }
+
+  TIME(0x08069F94, 0x08069F9C, 0x08053099u, IW);
+  UiDrawTextFade((const char *)&letters[result->unkC0], box);
+  TIME(0x08069F9E, 0x08069FA4, BACK);
+}
+
+/** sub_8069FDC, 0x08069FA8: the band coming in from the right, then going up to the top. */
+void sub_8069FDC(void) {
+  struct TimeAttackResult *result = TASK_DATA(gCurTask);
+  struct GameOverB *box = &result->strc60;
+
+  TIME(0x08069FA8, 0x08069FBE, result->unkBC > 30 && result->unkBC < 40 ? 0x08069FC1u : 0x08069FDDu, IW, IW, IW);
+  if (result->unkBC > 30 && result->unkBC < 40) {
+    box->unkC -= 12;
+    TIME(0x08069FC0, 0x08069FCC, box->unkC <= 19 ? 0x08069FCFu : 0x08069FF5u, IW, IW);
+    if (box->unkC <= 19) {
+      box->unkC = 20;
+      TIME(0x08069FCE, 0x08069FD2, 0x08069FF5u, IW);
+    }
+  } else {
+    TIME(0x08069FDC, 0x08069FDE, result->unkBC < 21 ? 0x08069FE1u : 0x08069FF5u);
+    if (result->unkBC < 21) {
+      TIME(0x08069FE0, 0x08069FE2, result->unkBC > 10 ? 0x08069FE5u : 0x08069FF5u);
+      if (result->unkBC > 10) {
+        box->qUnkA -= 24;
+        TIME(0x08069FE4, 0x08069FEE, box->qUnkA < 0 ? 0x08069FF1u : 0x08069FF5u, IW, IW);
+        if (box->qUnkA < 0) {
+          box->qUnkA = 0;
+          TIME(0x08069FF0, 0x08069FF2, 0x08069FF5u, IW);
+        }
+      }
+    }
+  }
+  TIME(0x08069FF4, 0x08069FF4, BACK);
+}
+
 /** sub_806A02C, 0x08069FF8: the time's digits in the result's task, minutes, seconds and hundredths, as the stage's
  *  clock draws them, or all nines from 10:00 on, with the two marks between them. */
 void sub_806A02C(u32 record, struct Task *t) {
@@ -337,4 +526,17 @@ void sub_806A02C(u32 record, struct Task *t) {
 
   result->digits[1] = 0x2A;
   result->digits[4] = 0x2A;
+}
+
+/** TaskDestructor_806A124, 0x0806A0F0: the result's pictures and its words' tiles freed. */
+void TaskDestructor_806A124(struct Task *t) {
+  struct TimeAttackResult *result = TASK_DATA(t);
+
+  TIME(0x0806A0F0, 0x0806A0FE, 0x08006C35u, IW, IW);
+  VramFree(result->s.graphics.dest);
+  TIME(0x0806A100, 0x0806A104, 0x08006C35u, IW);
+  VramFree(result->s2.graphics.dest);
+  TIME(0x0806A106, 0x0806A10E, 0x08006C35u, IW);
+  VramFree(result->vram);
+  TIME(0x0806A110, 0x0806A114, BACK);
 }

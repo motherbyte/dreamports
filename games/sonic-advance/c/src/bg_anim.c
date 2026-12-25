@@ -73,7 +73,9 @@ s32 UpdateSpriteAnimation_BG(struct Sprite *s) {
     while (*cmd < 0) {
 #ifndef MATCHING
       // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
-      if (gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetPalette_BG) || gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetTiles_BG)) {
+      s32 animCmd_JumpBack_BG(void *cursor, struct Sprite *s);
+      if (gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetPalette_BG) || gAnimCmdTable_BG[~*cmd] == CODE(animCmd_GetTiles_BG) ||
+          gAnimCmdTable_BG[~*cmd] == CODE(animCmd_JumpBack_BG)) {
         TIME(loopAt, 0x080026EA, 0x0809984D, ROM);
         TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable_BG[~*cmd]);
       } else {
@@ -253,6 +255,7 @@ s32 animCmd_JumpBack_BG(void *cursor, struct Sprite *s) {
   struct ACmdJumpBack *cmd = cursor;
 
   s->animCursor -= cmd->offset;
+  TIME(0x080032F4, 0x080032FE, BACK, (u32)cmd, (u32)s, (u32)s);
   return 1;
 }
 
