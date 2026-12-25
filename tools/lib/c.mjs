@@ -50,7 +50,7 @@ export const sharedLibExt = (target = process.platform) => (target === 'win32' ?
 // console.h, and runs on a computer with the base's program for one (native.c), as a console with no kit of its own does
 const OWN = {
   gba: {
-    folder: fileURLToPath(new URL('../../kit/gba/c/', import.meta.url)), sources: ['gba.c', 'video.c', 'apu.c', 'm4a.c', 'sound.c', 'memory.c', 'bus.c', 'clock.c', 'stack.c'],
+    folder: fileURLToPath(new URL('../../kit/gba/c/', import.meta.url)), sources: ['gba.c', 'video.c', 'apu.c', 'm4a.c', 'sound.c', 'memory.c', 'bus.c', 'clock.c', 'stack.c', 'link.c'],
     // what the console's compiler takes for granted, which C written for it leans on: a char with no sign, and code
     // that reads a value through a pointer of another type or through address 0; and, as twins keep every value where
     // the console does, the colours, the video memory and the sprites' list at the console's addresses (gba.h)

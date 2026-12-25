@@ -25,6 +25,7 @@ import { startingFiles } from '../lib/new-game.mjs';
 import { createVideo, color555 } from '../../kit/gba/video.js';
 import { C_BASE, buildGame, buildNative, buildWasm, cKit } from '../lib/c.mjs';
 import { SEED, bothWaysChecks, random } from './c-kit/both-ways.mjs';
+import { linkChecks } from './c-kit/link.mjs';
 import { madeUpGame } from './made-up-game.mjs';
 import { madeUpSongs, playBoth, randomCall, randomTimedCall, SONIC_ADVANCE_TIMING } from './c-kit/songs.mjs';
 import { copyOf } from '../lib/copies.mjs';
@@ -556,6 +557,9 @@ try {
 // own, a game that waits, and the NES's and the Game Boy's kits (c-kit/both-ways.mjs), which test:c-kit-computer runs
 // by themselves on other chips
 await bothWaysChecks({ work, check, exe });
+
+// two to four consoles on a link cable, each a game that drives the serial port itself (c-kit/link.mjs)
+await linkChecks({ work, check });
 
 rmSync(work, { recursive: true, force: true });
 if (failures.length) {
