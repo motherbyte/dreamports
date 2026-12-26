@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
 import { chainOf, sessionId, sessions } from '../lib/taking.mjs';
 import { currentBranch, isLinkedWorktree, mainRepoOf, prepareWorktree } from '../lib/workspace.mjs';
+import { install } from '../lib/shared.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
 import { claimOnForge } from '../claim.mjs';
 
@@ -32,7 +33,6 @@ function makeTempRepo() {
   mkdirSync(join(repo, '.dreamports', 'gba'), { recursive: true });
   mkdirSync(join(repo, '.dreamports', 'binaryen'), { recursive: true });
   writeFileSync(join(repo, '.dreamports', 'copies.json'), '{"abc":{"path":"/roms/test.gba"}}\n');
-  writeFileSync(join(repo, '.dreamports', 'gba', 'agbcc'), 'bin');
   writeFileSync(join(repo, '.dreamports', 'gba', 'original'), 'orig');
   writeFileSync(join(repo, '.dreamports', 'binaryen', 'wasm-opt'), 'opt');
   return { root, repo: realpathSync(repo) };
@@ -128,7 +128,6 @@ test('prepareWorktree isolates main checkout, reuses per-session worktrees, hand
     assert.equal(currentBranch(repo), 'main');
     assert.ok(existsSync(join(res1.folder, 'node_modules', 'pkg', 'index.js')));
     assert.equal(readFileSync(join(res1.folder, '.dreamports', 'copies.json'), 'utf8'), '{"abc":{"path":"/roms/test.gba"}}\n');
-    assert.ok(existsSync(join(res1.folder, '.dreamports', 'gba', 'agbcc')));
     assert.ok(existsSync(join(res1.folder, '.dreamports', 'gba', 'original')));
     assert.ok(existsSync(join(res1.folder, '.dreamports', 'binaryen', 'wasm-opt')));
 
@@ -298,6 +297,25 @@ test('prepareWorktree links content-addressed caches and seeds mutable per-game 
     assert.equal(existsSync(join(wtTwinDemo, 'c', 'ps1', 'memories.bin')), true);
     writeFileSync(join(wtStack, 'demo', 'file.c'), 'stacked-wt');
     assert.equal(readFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'utf8'), 'stacked-main');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a tool installed in one worktree is there for the main checkout and every other worktree (#2770)', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    rmSync(join(repo, '.dreamports', 'binaryen'), { recursive: true });
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+    const local = session => join(prepareWorktree({ repo, noFetch: true, session: `DREAMPORTS_SESSION:${session}`, dir: notesDir }).folder, '.dreamports');
+    const one = local('tools-1'), two = local('tools-2');
+    assert.notEqual(one, two);
+    for (const tool of ['agbcc', 'binaryen', 'wasm2c']) {
+      const version = join(one, tool, '1.0'), file = folder => join(folder, tool, '1.0', 'program');
+      install(version, () => existsSync(file(one)), making => writeFileSync(join(making, 'program'), tool));
+      for (const folder of [two, join(repo, '.dreamports'), local(`tools-after-${tool}`)]) assert.equal(readFileSync(file(folder), 'utf8'), tool);
+      assert.equal(lstatSync(join(one, tool)).isSymbolicLink(), true, 'and the link stays one');
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

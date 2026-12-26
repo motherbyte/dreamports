@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { LOCAL } from '../lib/paths.mjs';
-import { LISTED, QUIET, above, chainOf, oneAtATime, processes, sessions, stillHere, whose } from '../lib/taking.mjs';
+import { LISTED, QUIET, above, chainOf, processes, sessions, stillHere, whose } from '../lib/taking.mjs';
+import { oneAtATime } from '../lib/shared.mjs';
 import { whatToTake } from '../lib/take.mjs';
 
 const REPOSITORY = 'someone/dreamports';
@@ -265,7 +266,7 @@ test('a session that ends halfway through taking a task holds nobody up (#2762)'
   const { root, dir, one } = folders();
   mkdirSync(dir, { recursive: true });
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
-    import { oneAtATime } from ${JSON.stringify(new URL('../lib/taking.mjs', import.meta.url).href)};
+    import { oneAtATime } from ${JSON.stringify(new URL('../lib/shared.mjs', import.meta.url).href)};
     oneAtATime(process.argv[1], () => { console.log('in'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); });
   `, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
   const ended = new Promise(resolve => child.once('exit', resolve));

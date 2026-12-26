@@ -1,0 +1,64 @@
+// What several folders of work on one computer share, which lib/workspace.mjs links into each: one session at a time
+// where two at once would clash, and a tool installed so that it's there whole or not at all, for every folder (#2770).
+
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { threadId } from 'node:worker_threads';
+
+// Node's own SQLite, without its note that it's experimental, or undefined in a Node built without it
+function sqlite() {
+  const emit = process.emitWarning;
+  process.emitWarning = (warning, ...rest) => { if (!/SQLite/.test(String(warning))) emit.call(process, warning, ...rest); };
+  try {
+    return process.getBuiltinModule('node:sqlite');
+  } finally {
+    process.emitWarning = emit;
+  }
+}
+
+/**
+ * Runs `work` while no other session on this computer runs its own on what's in `dir`, and returns what it returns,
+ * so of any number of sessions that ask at once one goes first (#2762). The turn is SQLite's lock on an empty file,
+ * which the computer gives back when a process ends, however it ends. A lock file of our own would have to be taken
+ * from a session that ended halfway, and two sessions doing that at once is the same clash again. Throws after
+ * waiting `wait` milliseconds for its turn, saying what the others have been `doing`.
+ */
+export function oneAtATime(dir, work, { wait = 60000, doing = 'taking tasks' } = {}) {
+  const { DatabaseSync } = sqlite() ?? {};
+  if (!DatabaseSync) return work();
+  const turn = new DatabaseSync(join(dir, 'turn.db'));
+  try {
+    turn.exec(`PRAGMA busy_timeout = ${wait}`);
+    try {
+      turn.exec('BEGIN EXCLUSIVE');
+    } catch (error) {
+      if (error.errcode === 5) throw new Error(`Other sessions on this computer have been ${doing} for ${Math.round(wait / 1000)} seconds. Run this again.`);
+      throw error;
+    }
+    return work();
+  } finally {
+    turn.close();
+  }
+}
+
+/**
+ * Installs a tool in `folder`, which other folders of work may share: `fill(making)` writes it in a folder of its own
+ * beside, and it's moved into place in one go, so a session stopped halfway leaves nothing that looks whole. `whole()`
+ * says whether what's in `folder` is all there. A whole one is never deleted or replaced, as another session may be
+ * reading it: of two that install at once, the first to end is kept.
+ */
+export function install(folder, whole, fill) {
+  const beside = dirname(folder), making = join(beside, `${basename(folder)}.making-${process.pid}-${threadId}`);
+  rmSync(making, { recursive: true, force: true });
+  mkdirSync(making, { recursive: true });
+  try {
+    fill(making);
+    oneAtATime(beside, () => {
+      if (whole()) return;
+      rmSync(folder, { recursive: true, force: true });
+      renameSync(making, folder);
+    }, { doing: `installing ${basename(beside)}` });
+  } finally {
+    rmSync(making, { recursive: true, force: true });
+  }
+}
