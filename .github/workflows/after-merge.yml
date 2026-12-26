@@ -117,7 +117,7 @@ jobs:
             .dreamports/gba/built-clock.json
           key: gba-mgba-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/build.mjs', 'tools/gba/original.c', 'tools/gba/read.c', 'tools/gba/linked.c', 'tools/gba/call.c', 'tools/gba/clock-check.c', 'tools/gba/on-windows.h', 'tools/gba/ran.h', 'tools/gba/used.h', 'tools/lib/explore.h', 'kit/gba/c/clock.c', 'kit/gba/c/clock.h', 'tools/gba/windows.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.part == 'functions' || matrix.part == 'tasks'
+        if: matrix.part == 'functions' || matrix.part == 'tasks' || matrix.part == 'proofs'
         with:
           path: |
             .dreamports/gba/agbcc

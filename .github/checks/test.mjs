@@ -74,12 +74,16 @@ test('a tool the tests start is theirs, and one they never start is not',() => {
   for (const file of trackedTests) assert.ok(discovered.includes(file), `${file} was not discovered by unitTests`);
 });
 
-test('a game starts only the light check and the site\'s build, and no console\'s tests', () => {
-  for (const file of ['games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/progress.json', 'games/mega-man/c/src/main.c', 'games/the-sims/c/src/main.c', 'games/a-game-with-no-entry/src/main.c']) {
+test('a game starts only the light check, the site\'s build and its own proofs built again, and no console\'s tests', () => {
+  for (const file of ['games/mega-man/c/src/main.c', 'games/the-sims/c/src/main.c', 'games/sonic-advance/README.md']) {
     assert.deepEqual(started(file), ['light: check', 'site: build'], file);
   }
+  // a Game Boy Advance game's proofs by the same bytes, and those of a game whose console nothing says (#2751)
+  for (const file of ['games/sonic-advance/c/src/main.c', 'games/sonic-advance/c/proof/addresses.json', 'games/sonic-advance/proof/progress.json', 'games/a-game-with-no-entry/src/main.c']) {
+    assert.deepEqual(started(file), ['light: check', 'site: build', 'proofs: test:rebuilt-proofs'], file);
+  }
   const gba = commands('games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/progress.json');
-  assert.deepEqual(gba, ['npm run check', 'npm run build']);
+  assert.deepEqual(gba, ['npm run check', 'npm run build', 'npm run test:rebuilt-proofs']);
   // no console's workflow reads a game
   assert.deepEqual(pulled('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);
   assert.deepEqual(merged('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);

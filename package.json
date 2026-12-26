@@ -54,6 +54,7 @@
     "test:sound-console": "node tools/test/sound-console.mjs",
     "test:match": "node tools/test/match.mjs",
     "test:rebuild": "node tools/test/rebuild.mjs",
+    "test:rebuilt-proofs": "node tools/rebuilt-proofs.mjs",
     "test:nes-twin": "node tools/test/nes-twin.mjs",
     "test:gb-twin": "node tools/test/gb-twin.mjs",
     "test:ps1-call": "node tools/test/ps1-call.mjs",
