@@ -27,6 +27,25 @@ function runCompile(args) {
   assert.equal((res.stderr || '').trim(), '', `unexpected compiler warnings:\n${res.stderr}`);
 }
 
+let built = null;
+/** The launcher, compiled the first time a test asks for it and kept until the file's tests end: its sources and flags
+ *  are the same for every one of them, and compiling it again took most of their time (#2753). */
+function builtLauncher() {
+  if (built) return built;
+  const folder = join(LOCAL, 'tmp', `launcher-built-${process.pid}`);
+  rmSync(folder, { recursive: true, force: true });
+  process.on('exit', () => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+  built = buildLauncher(join(folder, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+  return built;
+}
+
+/** A test's own copy of the launcher in its folder `dir`, with the SDL3.dll beside it that Windows needs. */
+function launcherIn(dir) {
+  const from = dirname(builtLauncher());
+  for (const name of readdirSync(from)) copyFileSync(join(from, name), join(dir, name));
+  return join(dir, basename(built));
+}
+
 /** A profile folder that is signed in to the server at `url`, with syncing on. */
 function signedInProfile(dir, url) {
   mkdirSync(dir, { recursive: true });
@@ -452,8 +471,7 @@ test('SDL3 launcher binary runs direct C shared library cleanly with dummy video
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   try {
-    const exeName = process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher';
-    const launcher = buildLauncher(join(work, exeName));
+    const launcher = launcherIn(work);
 
     const badSrc = join(work, 'bad-abi.c'), badLib = join(work, `bad-abi${ext}`);
     const shared = process.platform === 'win32'
@@ -765,7 +783,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     mkdirSync(modDir, { recursive: true });
     mkdirSync(join(entriesDir, 'cat-sonic'), { recursive: true });
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const testCatalog = join(work, process.platform === 'win32' ? 'test_catalog.exe' : 'test_catalog');
     const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
     const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
@@ -1208,7 +1226,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     const profDir = join(work, 'profile');
     mkdirSync(modDir, { recursive: true });
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const testControls = join(work, process.platform === 'win32' ? 'test_controls.exe' : 'test_controls');
     const libs = process.platform === 'win32' ? ['-lbcrypt'] : [];
     runCompile([
@@ -1433,7 +1451,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const modDir = join(work, 'modules');
     const profDir = join(work, 'profile');
     mkdirSync(modDir, { recursive: true });
@@ -1749,7 +1767,7 @@ void game_sound(float *left, float *right, int count) {
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     const storeDirect = join(work, 'direct-achievements.jsonl');
     const storeWasm = join(work, 'wasm-achievements.jsonl');
@@ -1887,7 +1905,7 @@ test('portable profile export and import exclude copy paths, back up differing s
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     const srcProf = join(work, 'src-profile');
     const dstProf = join(work, 'dst-profile');
@@ -2287,7 +2305,7 @@ test('HTTPS/loopback sync signs in via loopback and device code, joins unlocks b
 
     // 4. Full dreamports-launcher CLI sync, offline guard, Settings scroll render, and 401 revocation
     if (sdl3Flags()) {
-      const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+      const launcher = launcherIn(work);
       const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
 
       // 4a. Offline default stays zero-network even with --sync
@@ -2612,7 +2630,7 @@ test('problem reports record pre-session saves, pack RFC 1951 deflate-raw cleanl
 
   try {
     if (sdl3Flags()) {
-      const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+      const launcher = launcherIn(work);
       const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
 
       const prof = join(work, 'prof');
@@ -2819,7 +2837,7 @@ test('in-memory asset viewer decodes ROM and ISO facts, pictures, and sounds wit
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const shared = process.platform === 'win32'
       ? ['-shared']
       : process.platform === 'darwin'
@@ -3038,7 +3056,7 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     const modDir = join(work, 'modules');
     const entriesDir = join(work, 'games');
@@ -3589,7 +3607,7 @@ __attribute__((constructor)) static void on_load(void) {
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     const runAsync = (bin, args) => new Promise((resolveRun) => {
       const child = spawn(bin, args, { env: envDummy });
@@ -4129,7 +4147,7 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
     assert.equal(existsSync(join(newerDir, 'ghosts-n-goblins.proof.json')), true);
 
     if (!sdl3Flags()) return;
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
 
     // 2. Freshness preference: olderDir listed first, newerDir second -> launcher selects newerDir (serial 8 > 3).
     const profFresh = join(work, 'prof-fresh');
@@ -4354,7 +4372,7 @@ test('Step 30 signed 3D module renders dp_module_draw_list through dreamports-la
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   try {
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const signTool = join(LAUNCHER_DIR, 'sign.mjs');
     const keyDir = join(work, 'keys');
     const keygenRes = spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' });
@@ -4615,7 +4633,7 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
     const shared = process.platform === 'win32'
       ? ['-shared']
@@ -5473,7 +5491,7 @@ test('in-game Settings sheet pauses cleanly on H or View+Menu, toggles settings,
 
     if (!sdl3Flags()) return;
 
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const kit = cKit('made-up');
     const gameSrc = join(work, 'pause_game.c');
     writeFileSync(gameSrc, `
@@ -5749,7 +5767,7 @@ test('the launcher draws its full-size screens with no window, and each matches 
   let differs = true;
   try {
     // every screen drawn as a window of 1280 by 760 shows it, held to launcher/look/<screen>.png
-    const results = checkLook({ work });
+    const results = checkLook({ work, launcher: builtLauncher() });
     assert.equal(results.length, SCREENS.length);
     differs = results.some(result => !result.same);
     assert.deepEqual(results.filter(result => !result.same), [], 'a screen differs: node launcher/look.mjs says which, and --write keeps a change that is meant');
@@ -5775,7 +5793,7 @@ test('a finger scrolls every panel of the launcher and presses nothing on the wa
   rmSync(work, { recursive: true, force: true });
   mkdirSync(join(work, 'modules'), { recursive: true });
   try {
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     // a made-up game with more extras, achievements and facts than a phone shows at once
     const copy = join(work, 'copy.bin');
     writeFileSync(copy, Buffer.alloc(1024, 7));
@@ -5938,7 +5956,7 @@ test('the launcher opens where and as it was left, and a run with no window leav
   rmSync(work, { recursive: true, force: true });
   mkdirSync(modules, { recursive: true });
   try {
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     // the window is a shown one on SDL's own made-up screen, 1024 by 768, so nothing opens on the desktop
     const settings = (keys, ...words) => {
       const run = spawnSync(launcher, ['--allow-unsigned', '--modules-dir', modules, '--profile', profile, '--settings', '--ui-keys', keys, ...words], {
@@ -5978,7 +5996,7 @@ test('kit_host_frame coalesces repeated per-frame host_save_write calls into one
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   try {
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const kit = cKit('made-up');
     const modSrc = join(work, 'coalesce.c');
     writeFileSync(modSrc, [
@@ -6050,7 +6068,7 @@ test('optional copy streaming reads slot size and bounded slices in direct C and
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   try {
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const kit = cKit('made-up');
     const modSrc = join(work, 'optstream.c');
     writeFileSync(modSrc, [
@@ -6149,7 +6167,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     }
 
     if (!sdl3Flags()) return;
-    const launcher = buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+    const launcher = launcherIn(work);
     const kit = cKit('made-up');
     // counts its frames into its picture, takes more memory at frame 320, after the first moments are kept, and
     // stops at frame 600, as a game does at a read outside its memory
