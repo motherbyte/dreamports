@@ -55,7 +55,7 @@ const WHY = {
   'no twin': 'isn\'t a twin, so no proof is of it',
   stop: 'has a stop in it, a path left out, so it isn\'t proven',
   unproven: `has no line in ${PROOFS}: npm run dp -- match or npm run dp -- twin proves it`,
-  'twin changed': `has a line in ${PROOFS} that is of other code: it changed after its proof, or a line of its file outside the functions or a header did, or the line wasn't written by match or twin. Prove it again`,
+  'twin changed': `has a line in ${PROOFS} that is of other code: it changed after its proof, or a helper it relies on, a line of its file outside the functions or a header did, or the line wasn't written by match or twin. Prove it again`,
   'original changed': `has a line in ${PROOFS} that is of other bytes than the copy has there`,
 };
 

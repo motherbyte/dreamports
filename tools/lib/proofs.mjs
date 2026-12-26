@@ -17,9 +17,10 @@
 // mark of the twin as it was written then, a mark of the original's function as the copy had it, and for "memory"
 // how many calls were compared, and, for one whose calls took every path only over several runs of the check, each
 // run's seed and calls (#1768). Only those two tools write a line, and only for a twin with no stop in it. A mark is
-// the start of a SHA-1: the twin's of its own code, of what its file holds outside every function, and of the game's
-// own headers the file includes, without their comments, and the original's of its bytes. So a proof goes stale by
-// itself: once the twin's code changes, or a line of its file outside the functions, or a header of its file, or the
+// the start of a SHA-1: the twin's of its own code, of what its file holds outside every function, of the game's
+// own headers the file includes, and of the helpers its code reaches that are the twin of no function (helpers.mjs),
+// without their comments, and the original's of its bytes. So a proof goes stale by itself: once the twin's code
+// changes, or a line of its file outside the functions, or a header of its file, or a helper it relies on, or the
 // code map gives the function other bytes, its line no longer counts, and the tool has to prove it again. The
 // original's mark is taken the way the console's code is laid out. A Super Nintendo function's is of its bytes in the
 // ROM with the processor's mode it starts in, as the code map says it, and the address its code runs at, bank and all
@@ -50,6 +51,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { proofFolder, REPO } from './paths.mjs';
 import { cartridgeOf, functionKey, hex, inBootProgram, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
+import { helpersOf } from './helpers.mjs';
 import { versionTwins } from './twins.mjs';
 import { codeOf, piecesIn, throughOf } from '../gba/match.mjs';
 import { contractsIn } from '../nes/twin.mjs';
@@ -253,10 +255,32 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
     if (!around.has(file)) around.set(file, [piecesIn(readCached(file) ?? '').rest.map(piece => piece.text).join('\n'), ...headersOf(file, folders, readCached, new Map(), headerCodeCache).values()].join('\n'));
     return around.get(file);
   };
+  // the mark of each twin found, once every one is: of its own code and what it's built with, and of the helpers it
+  // relies on that are no twin (helpers.mjs), each with what its own file builds it with. One with none keeps the mark
+  // it always had
+  const found = [];
+  const marked = () => {
+    const twins = new Set(found.map(({ file, twin }) => `${file}\n${twin.name}`)), headerPieces = new Map();
+    const inHeader = header => {
+      if (!headerPieces.has(header)) headerPieces.set(header, piecesIn(readCached(header) ?? ''));
+      return headerPieces.get(header);
+    };
+    const reached = helpersOf(files.map(file => ({
+      file, pieces: piecesIn(readCached(file) ?? '', [], givenOf(file), codeMap.console),
+      headers: [...headersOf(file, folders, readCached, new Map(), headerCodeCache).keys()].map(inHeader),
+    })), (file, name) => twins.has(`${file}\n${name}`));
+    for (const { key, file, twin, more } of found) {
+      const helpers = reached(file, twin.name, `${more}${twin.code}`), code = helpers.filter(helper => helper.code !== null).map(helper => helper.code);
+      const elsewhere = [...new Set(helpers.map(helper => helper.file))].filter(each => each !== file).map(built);
+      marks.get(key).mark = markOf([`${more}${twin.code}\n${built(file)}`, ...(code.length ? [...code, ...elsewhere] : [])].join('\n'));
+    }
+    return marks;
+  };
   const keep = (address, twin, file, more = '') => {
     const key = keyAt.get(address);
     if (key === undefined || marks.has(key) || !twin.code) return;
-    marks.set(key, { name: twin.name, file: inFolder(file), line: twin.line, mark: markOf(`${more}${twin.code}\n${built(file)}`) });
+    marks.set(key, { name: twin.name, file: inFolder(file), line: twin.line, mark: null });
+    found.push({ key, file, twin, more });
   };
   if (codeMap.console === 'nes' || codeMap.console === 'gb' || codeMap.console === 'gbc') {
     const banks = Math.floor(Math.max(...codeMap.functions.map(f => f.address)) / 0x4000) + 1;
@@ -269,7 +293,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
         if (twin) keep(contract.offset, twin, file, `${contract.text}\n`);
       }
     }
-    return marks;
+    return marked();
   }
   if (codeMap.console === 'snes') {
     const map = mapOf(cartOfLayout(codeMap.layout));
@@ -280,7 +304,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
         if (what === ROM && written) keep(at, { name: twin.name, line: written.line, code: written.code }, file, `${twin.code}\n`);
       }
     }
-    return marks;
+    return marked();
   }
   for (const file of files) {
     for (const twin of twinsOf.get(file)) {
@@ -294,7 +318,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
       if (through) for (const f of codeMap.functions) if (inBootProgram(f) && f.address > twin.address && f.address <= through) keep(f.address, twin, file, more);
     }
   }
-  return marks;
+  return marked();
 }
 
 /** What reads the original's functions for their marks, from the copy this computer knows, or null without one:
@@ -388,7 +412,7 @@ export function stateText(state) {
         : state.beyond === 'reset' ? 'where the console starts the cartridge, which never comes back, so no proof reaches it yet' : 'no twin yet',
     stop: 'not proven: its twin has a stop, a path marked as left out',
     unproven: 'not proven yet',
-    'twin changed': 'not proven: its twin changed since its proof',
+    'twin changed': 'not proven: its twin changed since its proof, or a helper it relies on did',
     'original changed': 'not proven: its proof is of other bytes than the copy has there',
   }[state.why];
 }

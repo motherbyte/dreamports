@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { twinsIn } from '../gba/match.mjs';
+import { codeOf, twinsIn } from '../gba/match.mjs';
 import { parseCodeMap } from '../lib/proof-files.mjs';
 import { beyondProof, countsOf, formatProofs, groupNamed, groupsOf, markOf, marksIn, parseProofs, stateOf, stateText, withProofs } from '../lib/proofs.mjs';
 import { functionTaskText, functionTasks } from '../tasks.mjs';
@@ -95,6 +95,61 @@ test('a twin is marked by its code and its file\'s own headers, and not by its c
   assert.notEqual(header.get('08000200').mark, marks.get('08000200').mark);
   assert.notEqual(header.get('08000240').mark, marks.get('08000240').mark);
   assert.equal(marksOf(PROGRAM, `${HEADER}// a note\n`).get('08000200').mark, marks.get('08000200').mark);
+});
+
+test('a twin is marked by the helpers it relies on too, wherever they are, and by no other function (#2760)', () => {
+  const FILES = {
+    'src/game.h': `${HEADER}#define LAND(y) settle(y)\nint settle(int y);\nvoid draw(int y);\nstruct ball { int bounce; };\n`,
+    'src/game.c': [
+      '#include "game.h"',
+      'static int clip(int y) { return y > FLOOR ? FLOOR : y; }',
+      'static int soft(int y) { return clip(y) + 1; }',
+      'static int bounce(int y) { return -y; }',
+      'enum { LOW = 1, deep = 2 };',
+      'static int (*const ways[])(int) = { bounce };',
+      'static int first = LOW, (*second)(int) = low;',
+      'static int low(int y) { return y - LOW; }',
+      '/** Fall, 0x08000200 */',
+      'void Fall(void) { gY = soft(gY); }',
+      '/** Step, 0x08000240 */',
+      'void Step(void) { LAND(gY); }',
+      '/** Skip, 0x08000260 */',
+      'void Skip(void) { struct ball b; Fall(); b.bounce = 1; }',
+      '/** Turn, 0x08000300 */',
+      'void Turn(void) { gY = ways[0](second(gY)); }',
+      '',
+    ].join('\n'),
+    'src/more.c': '#include "game.h"\n#define DEEP 3\nstatic int clip(int y) { return y - DEEP; }\nint settle(int y) { return clip(y); }\nvoid draw(int y) { gY = y; }\n',
+  };
+  const marks = (changes = {}) => {
+    const files = Object.fromEntries(Object.entries(FILES).map(([path, text]) => [join('/v', path), text]));
+    for (const [path, [from, to]] of Object.entries(changes)) {
+      assert.ok(FILES[path].includes(from), from);
+      files[join('/v', path)] = FILES[path].replace(from, to);
+    }
+    const read = path => files[path] ?? null, sources = Object.keys(files).filter(path => path.endsWith('.c'));
+    const found = marksIn(codeMap, { folder: '/v', files: sources, twinsOf: new Map(sources.map(file => [file, twinsIn(files[file])])), read });
+    return Object.fromEntries([...found.values()].map(twin => [twin.name, twin.mark]));
+  };
+  const before = marks();
+  const changed = changes => Object.entries(marks(changes)).filter(([name, mark]) => mark !== before[name]).map(([name]) => name);
+  assert.deepEqual(changed(), []);
+  assert.deepEqual(changed({ 'src/game.c': ['clip(y) + 1', 'clip(y) + 2'] }), ['Fall'], 'a helper it calls');
+  assert.deepEqual(changed({ 'src/game.c': ['y > FLOOR ?', 'y >= FLOOR ?'] }), ['Fall'], 'and one that helper calls, not the other file\'s own of the same name');
+  assert.deepEqual(changed({ 'src/game.c': ['return -y', 'return ~y'] }), ['Turn'], 'one a table points to, and not a struct\'s member of its name');
+  assert.deepEqual(changed({ 'src/game.c': ['y - LOW', 'y + LOW'] }), ['Turn'], 'one the second name of a line points to');
+  assert.deepEqual(changed({ 'src/more.c': ['y - DEEP', 'y + DEEP'] }), ['Step'], 'one in another file, through a macro of a header');
+  assert.deepEqual(changed({ 'src/more.c': ['DEEP 3', 'DEEP 4'] }), ['Step'], 'with what that file builds it with');
+  assert.deepEqual(changed({ 'src/more.c': ['gY = y;', 'gY = y + 1;'] }), [], 'a helper no twin reaches is no proof\'s');
+  // a twin another calls has a proof of its own, and its helpers are its own to answer for
+  assert.deepEqual(changed({ 'src/game.c': ['gY = soft(gY)', 'gY = soft(gY + 1)'] }), ['Fall']);
+  assert.deepEqual(changed({ 'src/game.c': ['return clip(y) + 1; }', 'return clip(y) + 1; } // a note'] }), [], 'a helper\'s comments can change');
+  // a function an #if closes in two places is cut at the first, and what's left of it still counts as the file's code
+  const cutText = FILES['src/game.c'].replace('{ gY = soft(gY); }', '{ if (gY) {\n#ifdef A\n gY = 1; }\n#else\n gY = 2; }\n#endif\n gY = soft(gY); }'), softer = cutText.replace('clip(y) + 1', 'clip(y) + 2');
+  assert.notEqual(marks({ 'src/game.c': [FILES['src/game.c'], cutText] }).Fall, marks({ 'src/game.c': [FILES['src/game.c'], softer] }).Fall);
+  // one that reaches no helper keeps the mark it had before helpers counted
+  const rest = ['#include "game.h"', 'enum { LOW = 1, deep = 2 };', 'static int (*const ways[])(int) = { bounce };', 'static int first = LOW, (*second)(int) = low;'].join('\n');
+  assert.equal(before.Skip, markOf(`void Skip(void) { struct ball b; Fall(); b.bounce = 1; }\n${rest}\n${codeOf(FILES['src/game.h'])}`));
 });
 
 test('each function says whether it has a twin and a proof, and which', () => {
