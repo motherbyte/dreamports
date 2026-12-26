@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2751-same-bytes-built-again",
+  "commit": "43c38367762505294bc505a1cea526aab9ef7f07",
+  "made": "2026-12-26T02:24:01.457Z",
+  "about": ""
+}
