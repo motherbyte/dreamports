@@ -43,6 +43,7 @@ import { compareState, describeState } from './lib/state.mjs';
 import { compareMemory, describeMemory, memoryBytes, memorySpec, workMemoryOf } from './lib/memory.mjs';
 import { makeMemoryHash } from './lib/memory-hash.mjs';
 import { fromStartPoint, gameplayText, leftToDo, measure, percentText } from '../src/lib/entries.mjs';
+import { currentPortMap } from './portmap.mjs';
 import { readProof } from './readme.mjs';
 import { keepPartFunctions, PART_FUNCTIONS, readPartFunctions } from './lib/part-functions.mjs';
 import { referenceOf } from './lib/reference.mjs';
@@ -118,8 +119,8 @@ function timesOf(game, name, frame) {
   const missing = files.find(file => !existsSync(file));
   if (missing) return [`\n${basename(missing)} wasn't written: ${missing.endsWith('clock.bin') ? "the game's C doesn't keep the console's time, or the recording didn't reach the frame" : "the program that plays the original didn't reach the frame: npm run dp -- setup builds it again"}.`];
   const [original, told] = files.map(file => { const bytes = readFileSync(file); return instructionsOf(new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >> 2)); });
-  const codeMap = readCodeMap(game), portMapFile = join(proofFolder(game), 'port-map.json');
-  const twins = new Map(existsSync(portMapFile) ? JSON.parse(readFileSync(portMapFile, 'utf8')).functions : []);
+  const codeMap = readCodeMap(game);
+  const twins = new Map(currentPortMap(game)?.functions ?? []);
   const starts = (codeMap?.functions ?? []).filter(f => !f.program && !f.vu).sort((a, b) => a.address - b.address);
   const functionOf = at => {
     let low = 0, high = starts.length - 1, found = null;
@@ -427,7 +428,7 @@ export async function run(args) {
     if (ported && (ported.stops || ported.unnamed)) {
       console.log([ported.stops && `Stops, paths the code says it hasn't ported: ${ported.stops}, in ${ported.stopped} function${ported.stopped === 1 ? '' : 's'}, which don't count as ported.`,
         ported.unnamed && `Functions of the original no code names yet: ${ported.unnamed}${ported.played ? `, ${ported.played} of which ran in matching play, and don't count as ported without a twin` : ''}.`,
-        `games/${game}/proof/port-map.json lists the stops.`].filter(Boolean).join(' '));
+        `npm run dp -- portmap ${game} writes where each stop is.`].filter(Boolean).join(' '));
     }
   } catch (error) {
     console.log(error.message);

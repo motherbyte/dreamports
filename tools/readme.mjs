@@ -20,6 +20,7 @@ import { ENTRY, mapOf, percentText, proofOf } from '../src/lib/entries.mjs';
 import { progressMap } from '../src/lib/progress-map.mjs';
 import { sharedMap } from '../src/lib/shared-map.mjs';
 import { sharedCode } from './libraries.mjs';
+import { currentPortMap } from './portmap.mjs';
 
 export const STATUS = 'docs/STATUS.md';
 const STATUS_FILE = join(REPO, STATUS);
@@ -195,8 +196,8 @@ function readEntry(game) {
  *  as 'sonic-battle/c', that version's (src/lib/languages.mjs). */
 export const readProof = game => proofOf(game, readProofFiles(game));
 
-/** A game's or a version's proof files, as proofOf takes them: the version's own progress and port map, and the rest
- *  the game's. */
+/** A game's or a version's proof files, as proofOf takes them: the version's own progress, its port map, made from its
+ *  code as it is (portmap.mjs), and the rest the game's. */
 function readProofFiles(game) {
   const folder = join(REPO, 'games', versionOf(game).game, 'proof'), own = join(REPO, 'games', game, 'proof');
   const readFrom = (place, name) => {
@@ -214,7 +215,7 @@ function readProofFiles(game) {
     ? Object.fromEntries(readdirSync(join(folder, 'recordings')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), read(`recordings/${f}`)]))
     : {};
   return {
-    original: read('original.json'), map: read('code-map.json'), progress, portMap: readFrom(own, 'port-map.json'), parts: read('parts.json'), proofs: readFrom(own, 'proofs.json'), recordings,
+    original: read('original.json'), map: read('code-map.json'), progress, portMap: currentPortMap(game), parts: read('parts.json'), proofs: readFrom(own, 'proofs.json'), recordings,
   };
 }
 

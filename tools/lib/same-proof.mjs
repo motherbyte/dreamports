@@ -57,13 +57,19 @@ export function treesNow(version) {
   }
 }
 
+/** Whether a path is a file of a game's that `main` writes by itself from the others (.github/workflows/readme.yml):
+ *  its port maps and its READMEs' table of numbers, neither of which is ever played (#2774). */
+export const writtenOnMain = path => /^games\/[^/]+\/(?:[^/]+\/)?(?:proof\/port-map\.json|README\.md)$/.test(path);
+
 /**
  * The game's folder as a tree without its notes, in an index of the tools' own that holds it: a note is never played,
- * so one written after a whole proof leaves the proof standing (#2053). Every other file of the game still counts.
+ * so one written after a whole proof leaves the proof standing (#2053), and so does what `main` writes from the game's
+ * other files (writtenOnMain), which comes in with every update. Every other file of the game still counts.
  */
 function withoutNotes(version, own) {
   const game = `games/${gameOf(version)}`;
-  if (git(['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', `${game}/notes`], own) === null) return null;
+  const written = (git(['ls-files', '--', game], own) ?? '').split('\n').filter(writtenOnMain);
+  if (git(['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', `${game}/notes`, ...written], own) === null) return null;
   return git(['write-tree', `--prefix=${game}/`], own)?.trim() ?? null;
 }
 

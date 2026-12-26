@@ -23,13 +23,12 @@ import { REPO } from './lib/paths.mjs';
 import { head, remotes } from './lib/preview.mjs';
 import { UPSTREAM, api, signedInAs, findFork, pagesOf } from './lib/github.mjs';
 import { readClaims, leadOf, teamBuildOf, teamBranch } from './lib/claims.mjs';
-import { versionsOf, readProgress, readCodeMap } from './lib/proof-files.mjs';
+import { versionsOf, readProgress } from './lib/proof-files.mjs';
 import { LANGUAGES, versionOf } from '../src/lib/languages.mjs';
 import { gameplayText, mapOf, percentText } from '../src/lib/entries.mjs';
 import { STATUS, dreamports, readProof } from './readme.mjs';
 // loaded now, before a piece is merged, so add runs the lead's own tools whatever the piece holds
 import { run as prove } from './prove.mjs';
-import { run as portmap } from './portmap.mjs';
 import { run as share } from './share.mjs';
 import { NOTE_PATH, canBeNote, noteProblems, parseNote } from '../.github/moderation/notes.mjs';
 
@@ -126,7 +125,7 @@ function taskOf(game, { title, home, pieces }, login, task) {
   return mine.length ? String(mine[0].number) : undefined;
 }
 
-// back to the team build as it was: the merge undone, and what portmap and prove wrote with it, since the folder
+// back to the team build as it was: the merge undone, and what prove wrote with it, since the folder
 // had no changes when add began
 function undo() {
   git(['merge', '--abort'], { quiet: true });
@@ -319,7 +318,6 @@ async function add(game, rest, { fork: wanted, all = false, yes = false }) {
   }
   let after, worse;
   try {
-    if (readCodeMap(game)) await portmap(versions);
     console.log('');
     for (const v of versions) await prove([v]);
     after = measured();

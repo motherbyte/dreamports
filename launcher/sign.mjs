@@ -9,6 +9,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { leftToDo, proofOf } from '../src/lib/entries.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
+import { currentPortMap } from '../tools/portmap.mjs';
 
 const VALID_TARGETS = new Set([
   'linux-x64',
@@ -244,19 +245,23 @@ function buildProofSnapshot(gameDir, gameId) {
   }
 
   const cDir = join(gameDir, 'c', 'proof');
-  const hasC = existsSync(join(cDir, 'progress.json')) || existsSync(join(cDir, 'port-map.json'));
-  const hasJs = existsSync(join(sharedProofDir, 'progress.json')) || existsSync(join(sharedProofDir, 'port-map.json'));
+  // a game of this repository's has its port maps made from its code, as the ones it keeps can be behind it
+  const ours = resolve(gameDir) === join(REPO, 'games', gameId);
+  const portMapOf = (version, dir) => (ours ? currentPortMap(version) : readJsonOptional(join(dir, 'port-map.json')));
+  const cPortMap = portMapOf(`${gameId}/c`, cDir), jsPortMap = portMapOf(gameId, sharedProofDir);
+  const hasC = existsSync(join(cDir, 'progress.json')) || Boolean(cPortMap);
+  const hasJs = existsSync(join(sharedProofDir, 'progress.json')) || Boolean(jsPortMap);
 
   const evalList = [];
   if (hasC || !hasJs) {
-    const portMap = readJsonOptional(join(cDir, 'port-map.json'));
+    const portMap = cPortMap;
     const progress = readJsonOptional(join(cDir, 'progress.json'));
     const proofs = readJsonOptional(join(cDir, 'proofs.json'));
     const proof = proofOf(`${gameId}/c`, { original, map, progress, portMap, parts, proofs, recordings });
     evalList.push({ language: 'c', label: 'C', portMap, parts, proof });
   }
   if (hasJs) {
-    const portMap = readJsonOptional(join(sharedProofDir, 'port-map.json'));
+    const portMap = jsPortMap;
     const progress = readJsonOptional(join(sharedProofDir, 'progress.json'));
     const proofs = readJsonOptional(join(sharedProofDir, 'proofs.json'));
     const proof = proofOf(gameId, { original, map, progress, portMap, parts, proofs, recordings });

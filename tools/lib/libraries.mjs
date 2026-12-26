@@ -39,8 +39,9 @@
 // Every tool takes the library's twins as the version's own with those addresses: the build, the port map, `match`,
 // `twin` and the proofs, so a library's function is proven on each version's own copy and never taken on trust.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { HERE } from './files.mjs';
 import { REPO, proofFolder } from './paths.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
 
@@ -75,14 +76,15 @@ export function libraryIds(kit = KIT) {
  * variants, functions, frames }, `files` every .c file of its folder, `variants` a Map of each variant to its files or
  * null, `functions` each { name, size, file, hash }, files as full paths, and null for one nobody has written yet, and
  * `hash` only for a function that has one, and `frames` its table of routines in assembly, or null. Throws, saying
- * what's wrong, when it isn't one.
+ * what's wrong, when it isn't one. `from` is whose files it reads, those here or a commit's (files.mjs).
  */
-export function readLibrary(id) {
+export function readLibrary(id, from = HERE) {
   const folder = libraryFolder(id), file = join(folder, LIBRARY), where = inRepo(file);
-  if (!existsSync(file)) throw new Error(`${where} isn't there: each library in the kit says what it holds in its library.json (tools/README.md, Shared libraries).`);
+  const text = from.read(where);
+  if (text === null) throw new Error(`${where} isn't there: each library in the kit says what it holds in its library.json (tools/README.md, Shared libraries).`);
   let found;
   try {
-    found = JSON.parse(readFileSync(file, 'utf8'));
+    found = JSON.parse(text);
   } catch (error) {
     throw new Error(`${where} can't be read: ${error.message}`);
   }
@@ -98,7 +100,7 @@ export function readLibrary(id) {
   if (typeof compilers !== 'object' || Array.isArray(compilers) || !Object.entries(compilers).every(([each, compiler]) => consoles.includes(each) && typeof compiler?.name === 'string' && Array.isArray(compiler.flags) && compiler.flags.every(flag => typeof flag === 'string'))) {
     throw wrong('"compilers" as { "<console>": { "name", "flags" } }, for consoles whose games have it');
   }
-  const files = readdirSync(folder).filter(name => name.endsWith('.c')).sort();
+  const files = from.list(inRepo(folder)).filter(name => name.endsWith('.c')).sort();
   let variants = null;
   if (found.variants !== undefined) {
     if (typeof found.variants !== 'object' || Array.isArray(found.variants) || !Object.keys(found.variants).length) throw wrong('"variants" as { "<variant>": ["<file>.c", ...] }');
@@ -125,7 +127,7 @@ export function readLibrary(id) {
   }
   let frames = null;
   if (found.frames !== undefined) {
-    if (typeof found.frames !== 'string' || !/^[\w.-]+\.s$/.test(found.frames) || !existsSync(join(folder, found.frames))) throw wrong('"frames" as the name of a .s file of its folder, its table of routines in assembly');
+    if (typeof found.frames !== 'string' || !/^[\w.-]+\.s$/.test(found.frames) || !from.list(inRepo(folder)).includes(found.frames)) throw wrong('"frames" as the name of a .s file of its folder, its table of routines in assembly');
     frames = join(folder, found.frames);
   }
   return { id, folder, about: found.about, consoles, compilers, files: files.map(name => join(folder, name)), variants, functions, frames };
@@ -142,14 +144,15 @@ export const librariesFile = version => join(proofFolder(version), LIBRARIES);
  * The libraries a version takes, from its proof/libraries.json, each { id, library, variant, files, functions,
  * values }: `library` as readLibrary gives it, `files` the .c files of the variant taken, `functions` a Map of each of
  * its twins in those files the version gives an address to that address, and `values` a Map of every other name
- * given one. None for a version without the file. `console` is the version's, which each library has to be for.
+ * given one. None for a version without the file. `console` is the version's, which each library has to be for, and
+ * `from` whose files it reads, those here or a commit's (files.mjs).
  */
-export function versionLibraries(version, console) {
-  const file = librariesFile(version), where = inRepo(file);
-  if (!existsSync(file)) return [];
+export function versionLibraries(version, console, from = HERE) {
+  const where = inRepo(librariesFile(version)), text = from.read(where);
+  if (text === null) return [];
   let found;
   try {
-    found = JSON.parse(readFileSync(file, 'utf8'));
+    found = JSON.parse(text);
   } catch (error) {
     throw new Error(`${where} can't be read: ${error.message}`);
   }
@@ -158,7 +161,7 @@ export function versionLibraries(version, console) {
   if (typeof found.libraries !== 'object' || found.libraries === null || Array.isArray(found.libraries)) throw wrong('"libraries": { "<console>/<library>": { "variant", "at": { "<name>": "<address>" } } }');
   const taken = [], named = new Map();
   for (const [id, entry] of Object.entries(found.libraries)) {
-    const library = readLibrary(id);
+    const library = readLibrary(id, from);
     if (!library.consoles.includes(console)) throw new Error(`${where} takes ${id}, which is for ${library.consoles.map(each => CONSOLES[each].name).join(' and ')}, and this game is on the ${CONSOLES[console]?.name ?? console}.`);
     let files = library.files;
     if (library.variants) {

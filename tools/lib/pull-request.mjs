@@ -13,6 +13,7 @@ import { UPSTREAM, api, signedInAs } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
 import { LOCAL, REPO } from './paths.mjs';
 import { parseCodeMap } from './proof-files.mjs';
+import { currentPortMap } from '../portmap.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
 
@@ -26,10 +27,11 @@ export function issueOfBranch(branch) {
 
 /**
  * A game's or a version's proof as a commit has it, measured as the site measures it (src/lib/entries.mjs), or null
- * when the commit has none that adds up. `read(path)` gives a file of that commit as text, or null, and `list(folder)`
- * the names of the files in one of its folders.
+ * when the commit has none that adds up. `files` are the commit's, as commitReader gives them. Its port map is made from
+ * its code, as the one it keeps can be behind it (tools/portmap.mjs).
  */
-export function proofAt(game, read, list) {
+export function proofAt(game, files) {
+  const { read, list } = files;
   const own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
   const json = path => {
     const text = read(path);
@@ -39,7 +41,7 @@ export function proofAt(game, read, list) {
     const recordings = Object.fromEntries(list(`${shared}/recordings`).filter(name => name.endsWith('.json')).map(name => [name.slice(0, -5), json(`${shared}/recordings/${name}`)]));
     return proofOf(game, {
       original: json(`${shared}/original.json`), map: json(`${shared}/code-map.json`), progress: json(`${own}/progress.json`),
-      portMap: json(`${own}/port-map.json`), parts: json(`${shared}/parts.json`), proofs: json(`${own}/proofs.json`), recordings,
+      portMap: currentPortMap(game, files), parts: json(`${shared}/parts.json`), proofs: json(`${own}/proofs.json`), recordings,
     });
   } catch {
     return null;
@@ -147,12 +149,15 @@ export function unfilled(text, template) {
 }
 
 /**
- * Batch-reads a game's entry and proof files from a git commit using one `git ls-tree` and one `git cat-file --batch`,
- * returning `[read(path), list(folder)]` as `proofAt` expects.
+ * Batch-reads a game's entry, proof files and code, with the kit's shared libraries, from a git commit using one
+ * `git ls-tree` and one `git cat-file --batch`, returning `{ read(path), list(folder), all(folder) }`, as files.mjs has
+ * them of the files here.
  */
 export function commitReader(wanted, game) {
   const base = versionOf(game).game;
-  const targets = [`games/${base}/entry.md`, `games/${base}/proof`, ...(game !== base ? [`games/${game}/proof`] : [])];
+  const targets = [`games/${base}/entry.md`, `games/${base}/proof`, `games/${game}`, 'kit'];
+  // what the port map reads: the version's page and code, and in the kit, the shared libraries
+  const wants = path => (path.startsWith('kit/') ? /^kit\/(?:[^/]+\/)?c\/lib\//.test(path) : /\.(?:md|json|html|c|h|m?js)$/.test(path));
   const files = new Map();
   const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', wanted, '--', ...targets], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28 });
   if (listed.status === 0 && listed.stdout) {
@@ -161,7 +166,7 @@ export function commitReader(wanted, game) {
       const tab = row.indexOf('\t');
       if (tab < 0) continue;
       const [mode, type, oid] = row.slice(0, tab).split(' ');
-      if (type === 'blob' && mode) entries.push([row.slice(tab + 1), oid]);
+      if (type === 'blob' && mode && wants(row.slice(tab + 1))) entries.push([row.slice(tab + 1), oid]);
     }
     if (entries.length) {
       const oids = [...new Set(entries.map(([, oid]) => oid))];
@@ -189,7 +194,8 @@ export function commitReader(wanted, game) {
     const prefix = `${folder.replace(/\/$/, '')}/`;
     return [...files.keys()].filter(path => path.startsWith(prefix) && !path.slice(prefix.length).includes('/')).map(path => path.slice(prefix.length));
   };
-  return [read, list];
+  const all = folder => [...files.keys()].filter(path => path.startsWith(`${folder.replace(/\/$/, '')}/`));
+  return { read, list, all };
 }
 
 /**
@@ -213,7 +219,7 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
   const issue = issueOfBranch(branch);
   // the game's lead, when it's someone else than whoever is signed in: whoever its game's issue is assigned to, or else
   // its entry's lead
-  const entry = atCommit[0](`games/${versionOf(game).game}/entry.md`) ?? '';
+  const entry = atCommit.read(`games/${versionOf(game).game}/entry.md`) ?? '';
   const rawHome = /^issue:\s*['"]?([0-9a-f]+)['"]?/im.exec(entry)?.[1] ?? null;
   const home = rawHome ? (/^\d+$/.test(rawHome) ? Number(rawHome) : rawHome.toLowerCase()) : null;
   let milestone = null, title = null, buildsOn = [], lead = /^lead:\s*['"]?([\w-]+)/m.exec(entry)?.[1] ?? null;
@@ -259,10 +265,10 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
       }
     }
   }
-  const before = atBase ? proofAt(game, ...atBase) : null, after = proofAt(game, ...atCommit);
+  const before = atBase ? proofAt(game, atBase) : null, after = proofAt(game, atCommit);
   let closes = true;
   try {
-    const read = atCommit[0], own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
+    const { read } = atCommit, own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
     const proofsText = read(`${own}/proofs.json`), mapText = read(`${shared}/code-map.json`);
     if (title && proofsText && mapText) {
       const original = read(`${shared}/original.json`) ? JSON.parse(read(`${shared}/original.json`)) : null;

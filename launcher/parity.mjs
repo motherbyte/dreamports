@@ -9,7 +9,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
@@ -19,6 +19,7 @@ import { buildLauncher, sdl3Flags, sharedLibExt } from '../tools/lib/c.mjs';
 import { findChrome, go, openChrome, until } from '../tools/lib/chrome.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 import { serveRepository } from '../tools/lib/server.mjs';
+import { currentPortMap } from '../tools/portmap.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const PARITY_WIDTH = 1280;
@@ -253,6 +254,48 @@ function serializeScript(steps) {
     if (s.kind === 'mouse') return `mouse ${s.x} ${s.y}`;
     throw new Error(`unknown parity step kind: ${s.kind}`);
   }).join('\n')}\n`;
+}
+
+/**
+ * gamesDir, or when a port map kept in it is behind the game's code, as `main` writes those some hours after the code
+ * (tools/portmap.mjs), a copy of it with them made again: the website's numbers are the code's own, and the launcher
+ * reads its from the files. `portMapOf` gives a version's port map as its code makes it.
+ */
+export function gamesWithPortMaps(gamesDir, work, portMapOf = currentPortMap) {
+  const behind = new Map();
+  for (const game of readdirSync(gamesDir)) {
+    for (const version of [game, `${game}/c`]) {
+      const kept = join(gamesDir, version, 'proof', 'port-map.json'), now = portMapOf(version);
+      if (now && (!existsSync(kept) || JSON.stringify(JSON.parse(readFileSync(kept, 'utf8'))) !== JSON.stringify(now))) behind.set(version, now);
+    }
+  }
+  if (!behind.size) return gamesDir;
+  const folder = join(work, 'games-now');
+  mkdirSync(folder, { recursive: true });
+  // a folder's files copied and the folders in it linked, but the ones this changes something under
+  const lay = (from, to, own) => {
+    mkdirSync(to, { recursive: true });
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      if (own.includes(entry.name)) continue;
+      if (entry.isFile()) cpSync(join(from, entry.name), join(to, entry.name));
+      else symlinkSync(join(from, entry.name), join(to, entry.name), 'junction');
+    }
+  };
+  const games = new Set([...behind.keys()].map(version => version.split('/')[0]));
+  lay(gamesDir, folder, [...games]);
+  for (const game of games) {
+    lay(join(gamesDir, game), join(folder, game), ['proof', 'c']);
+    if (existsSync(join(gamesDir, game, 'c'))) lay(join(gamesDir, game, 'c'), join(folder, game, 'c'), ['proof']);
+    for (const version of [game, `${game}/c`]) {
+      const proof = join(gamesDir, version, 'proof');
+      if (existsSync(proof)) lay(proof, join(folder, version, 'proof'), []);
+      if (behind.has(version)) {
+        mkdirSync(join(folder, version, 'proof'), { recursive: true });
+        writeFileSync(join(folder, version, 'proof', 'port-map.json'), JSON.stringify(behind.get(version)));
+      }
+    }
+  }
+  return folder;
 }
 
 /** Runs the shared press sequence against the native C launcher and returns parsed trace objects. */
@@ -566,8 +609,9 @@ export async function checkParity({
   mkdirSync(work, { recursive: true });
   try {
     const program = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
-    const modulesDir = buildRepoStubModules(work, gamesDir);
-    const nativeStates = runNativeTrace(program, modulesDir, work, steps, gamesDir);
+    const games = gamesWithPortMaps(gamesDir, work);
+    const modulesDir = buildRepoStubModules(work, games);
+    const nativeStates = runNativeTrace(program, modulesDir, work, steps, games);
     const webStates = await runWebTrace(distDir, work, steps);
     assert.equal(nativeStates.length, steps.length + 1, `native trace count (${nativeStates.length}) != ${steps.length + 1}`);
     assert.equal(webStates.length, steps.length + 1, `web trace count (${webStates.length}) != ${steps.length + 1}`);
