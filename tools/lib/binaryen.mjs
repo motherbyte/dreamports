@@ -6,12 +6,13 @@
 // which never goes in a commit. `npm run dp -- setup` gets it beforehand.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { LOCAL } from './paths.mjs';
+import { install } from './shared.mjs';
 
 /** Binaryen's version, the same on every computer so the same C comes out as the same WebAssembly everywhere. */
 export const BINARYEN_VERSION = '132.0.0';
@@ -59,23 +60,13 @@ export async function ensureBinaryen(log = console.log) {
   }
   if (createHash('sha512').update(packed).digest('base64') !== SHA512) throw new Error(`What ${PACKAGE} gave isn't Binaryen ${BINARYEN_VERSION} as the tools know it, so it isn't used.`);
   const files = filesIn(gunzipSync(packed));
-  // written beside, then moved, so a build stopped halfway leaves nothing that looks whole
-  const making = `${FOLDER}.making-${process.pid}`;
-  rmSync(making, { recursive: true, force: true });
-  mkdirSync(making, { recursive: true });
-  for (const name of KEPT) {
-    const bytes = files.get(`package/${name}`);
-    if (!bytes) throw new Error(`Binaryen's package has no ${name}.`);
-    writeFileSync(join(making, name), bytes);
-  }
-  rmSync(FOLDER, { recursive: true, force: true });
-  try {
-    renameSync(making, FOLDER);
-  } catch (error) {
-    // another build got it at the same moment
-    rmSync(making, { recursive: true, force: true });
-    if (!hasBinaryen()) throw error;
-  }
+  install(FOLDER, hasBinaryen, making => {
+    for (const name of KEPT) {
+      const bytes = files.get(`package/${name}`);
+      if (!bytes) throw new Error(`Binaryen's package has no ${name}.`);
+      writeFileSync(join(making, name), bytes);
+    }
+  });
 }
 
 // Every call the library makes that an exception can end goes out to its JavaScript, which looks the function called up

@@ -23,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { uptime } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { LOCAL, REPO } from './paths.mjs';
+import { oneAtATime } from './shared.mjs';
 
 /** How long a note counts with no tool run in its folder, in milliseconds. */
 export const QUIET = 60 * 60 * 1000;
@@ -167,42 +168,6 @@ const write = (file, note) => {
   writeFileSync(`${file}.${process.pid}`, JSON.stringify(note));
   renameSync(`${file}.${process.pid}`, file);
 };
-
-// Node's own SQLite, without its note that it's experimental, or undefined in a Node built without it
-function sqlite() {
-  const emit = process.emitWarning;
-  process.emitWarning = (warning, ...rest) => { if (!/SQLite/.test(String(warning))) emit.call(process, warning, ...rest); };
-  try {
-    return process.getBuiltinModule('node:sqlite');
-  } finally {
-    process.emitWarning = emit;
-  }
-}
-
-/**
- * Runs `work` while no other session on this computer runs its own on the notes in `dir`, and returns what it
- * returns: who has a task is read and written in one go, so of any number of sessions that ask at once one gets it
- * (#2762). The turn is SQLite's lock on an empty file, which the computer gives back when a process ends, however it
- * ends. A lock file of our own would have to be taken from a session that ended halfway, and two sessions doing that
- * at once is the same clash again. Throws after waiting `wait` milliseconds for its turn.
- */
-export function oneAtATime(dir, work, { wait = 60000 } = {}) {
-  const { DatabaseSync } = sqlite() ?? {};
-  if (!DatabaseSync) return work();
-  const turn = new DatabaseSync(join(dir, 'turn.db'));
-  try {
-    turn.exec(`PRAGMA busy_timeout = ${wait}`);
-    try {
-      turn.exec('BEGIN EXCLUSIVE');
-    } catch (error) {
-      if (error.errcode === 5) throw new Error(`Other sessions on this computer have been taking tasks for ${Math.round(wait / 1000)} seconds. Run this again.`);
-      throw error;
-    }
-    return work();
-  } finally {
-    turn.close();
-  }
-}
 
 /**
  * The sessions making tasks on this computer, as the one in `folder` sees them. `over(repository, number)` says a

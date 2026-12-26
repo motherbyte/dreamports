@@ -84,7 +84,7 @@ function copyIfMissing(src, dst) {
 
 /**
  * Hydrates a linked worktree with shared dependencies (`node_modules`), remembered ROM locations (`copies.json`),
- * immutable prebuilt tools, and shared content-addressed caches from `mainRepo/.dreamports/`.
+ * prebuilt tools, and shared content-addressed caches from `mainRepo/.dreamports/`.
  * Mutable per-game caches (`c/stack` and `twin` memories/types) are seeded once without symlinking.
  */
 export function hydrateWorktree(mainRepo, wtPath) {
@@ -93,11 +93,15 @@ export function hydrateWorktree(mainRepo, wtPath) {
   const wtLocal = join(wtPath, '.dreamports');
   mkdirSync(wtLocal, { recursive: true });
   copyIfMissing(join(mainLocal, 'copies.json'), join(wtLocal, 'copies.json'));
-  for (const dirName of ['binaryen', 'wasm2c', 'sdl3', 'sources']) {
+  for (const dirName of ['sdl3', 'sources']) {
     linkOrCopy(join(mainLocal, dirName), join(wtLocal, dirName));
   }
+  // Tools whichever folder first needs one installs for them all (lib/shared.mjs), so they're linked before they're there.
   // Content-addressed proof, compiler, and reference caches are safe to share across worktrees.
   for (const relCache of [
+    'agbcc',
+    'binaryen',
+    'wasm2c',
     join('c', 'modules'),
     join('c', 'objects'),
     join('match', 'cache'),
@@ -140,7 +144,7 @@ export function hydrateWorktree(mainRepo, wtPath) {
   const wtGba = join(wtLocal, 'gba');
   if (existsSync(mainGba) && !existsSync(wtGba)) {
     mkdirSync(wtGba, { recursive: true });
-    for (const item of ['mgba', 'mgba-build', 'agbcc', 'agbcc.exe', 'old_agbcc', 'old_agbcc.exe', 'agbcc.json']) {
+    for (const item of ['mgba', 'mgba-build']) {
       linkOrCopy(join(mainGba, item), join(wtGba, item));
     }
     for (const file of [

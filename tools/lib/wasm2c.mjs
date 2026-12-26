@@ -11,13 +11,14 @@
 // setup` gets it beforehand.
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { filesIn } from './binaryen.mjs';
 import { fetchChecked } from './download.mjs';
 import { LOCAL } from './paths.mjs';
+import { install } from './shared.mjs';
 
 /** WABT's version, the same on every computer so the same module comes out as the same C everywhere. */
 export const WABT_VERSION = '1.0.37';
@@ -66,19 +67,9 @@ export async function ensureWasm2c(log = console.log) {
   if (!program) throw new Error(`WABT ${WABT_VERSION}'s release for WASI has no ${PROGRAM.name}.`);
   const kept = { 'wasm2c.wasm': program };
   for (const [path, sha256] of Object.entries(RUNTIME)) kept[basename(path)] = await fetchChecked(sources(path), sha256, `wasm2c's ${basename(path)}`, { log });
-  // written beside, then moved, so a setup stopped halfway leaves nothing that looks whole
-  const making = `${FOLDER}.making-${process.pid}`;
-  rmSync(making, { recursive: true, force: true });
-  mkdirSync(making, { recursive: true });
-  for (const [name, bytes] of Object.entries(kept)) writeFileSync(join(making, name), bytes);
-  rmSync(FOLDER, { recursive: true, force: true });
-  try {
-    renameSync(making, FOLDER);
-  } catch (error) {
-    // another build got it at the same moment
-    rmSync(making, { recursive: true, force: true });
-    if (!hasWasm2c()) throw error;
-  }
+  install(FOLDER, hasWasm2c, making => {
+    for (const [name, bytes] of Object.entries(kept)) writeFileSync(join(making, name), bytes);
+  });
 }
 
 // Node.js runs the program through its WASI, in a process of its own for each module: this file, run as a program
