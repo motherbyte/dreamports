@@ -6,7 +6,7 @@
 // deterministic /claim comments, identical to Codeberg and Radicle.
 //
 // What it shows: `tasks` opens twenty tasks at once with the game's label and the next as those close, with zero
-// holder issues and zero sub-issue limits; `find`, `find --take`, `claim`, and the Make pages' portable discovery see
+// holder issues and zero sub-issue limits, and twenty more once somebody has every one; `find`, `find --take`, `claim`, and the Make pages' portable discovery see
 // every task; deterministic `/claim` grants a claim instantly with zero bot; `proofs --check --task` goes by the
 // functions; and when the code map finds a function more, `tasks --update` renames affected open tasks in place.
 
@@ -96,7 +96,7 @@ try {
 
   console.log('Its first tasks:');
   run = dp('tasks', VERSION, '--repo', REPOSITORY);
-  check(run.status === 0 && /A task for each of these 20 would open with label test-function-homes \(#900\)/.test(run.out) && /Functions 08000100 to 08000158: 12 of 12 to prove/.test(run.out) && /380 more groups of its functions come after, 20 open at once/.test(run.out) && site().issues.length === 1,
+  check(run.status === 0 && /A task for each of these 20 would open with label test-function-homes \(#900\)/.test(run.out) && /Functions 08000100 to 08000158: 12 of 12 to prove/.test(run.out) && /380 more groups of its functions come after, 20 free to take at once/.test(run.out) && site().issues.length === 1,
     'tasks lists the first twenty and opens nothing without a yes');
   run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
   let now = site();
@@ -156,6 +156,17 @@ try {
     `tasks --update gives the ${renamed.length} whose groups moved their new names`);
   run = dp('find', NAME, '--take', '--repo', REPOSITORY);
   check(/Take #\d+ Functions 08000160 to 080001B8 in C/.test(run.out), `and find goes on handing them out: ${first(run)}`);
+
+  console.log('Every open task taken:');
+  change(now => { for (const task of now.issues.filter(issue => issue.state === 'open' && functionsOfTask(issue))) task.comments.push({ id: 7000 + task.number, body: '/claim', user: { login: 'pat', type: 'User' }, created_at: new Date().toISOString() }); });
+  run = dp('find', NAME, '--take', '--repo', REPOSITORY);
+  check(run.status === 0 && /Nothing is free in C, and 380 groups of its functions .* have no task yet/.test(run.out), `with all twenty somebody's, find --take says to open more: ${first(run)}`);
+  run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
+  check(run.status === 0 && /Opened 20 tasks/.test(run.out) && openTasks().length === 40, `and tasks opens twenty more: ${last(run)}`);
+  run = dp('find', NAME, '--take', '--repo', REPOSITORY);
+  check(run.status === 0 && /^Take #\d+ Functions /.test(run.out), `so find --take hands one out: ${first(run)}`);
+  run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
+  check(run.status === 0 && openTasks().length === 40, 'and a second run opens nothing while twenty are free');
 
   console.log('To its last task, twenty at a time:');
   let rounds = 0, refusedByTool = 0;

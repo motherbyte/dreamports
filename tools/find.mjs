@@ -224,8 +224,9 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   const free = all.free.filter(piece => !provenHere(piece, madeOf(pieceOf(piece).language)));
   const missing = wanted => {
     if (madeOf(wanted)) {
-      const { wanted: groups, waiting: more } = functionTasks(madeOf(wanted).groups, madeOf(wanted).states, pieces, wanted, undefined, madeOf(wanted).played);
-      return groups.length + more;
+      const { wanted: groups, waiting: more } = functionTasks(madeOf(wanted).groups, madeOf(wanted).states, pieces, wanted, undefined, madeOf(wanted).played, reviewing);
+      // none, while tasks would open none, or it would be said to run it again and again (#2758)
+      return groups.length ? groups.length + more : 0;
     }
     const proven = new Set((versions.find(v => v.language === wanted)?.proof?.gameplay?.parts ?? []).filter(part => part.proven).map(part => nameKey(part.name)));
     return has(wanted) ? missingParts(planOf(readPartsFile(game)), pieces, wanted, proven, main).length : 0;

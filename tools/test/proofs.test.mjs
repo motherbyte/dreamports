@@ -255,7 +255,7 @@ test('a version\'s tasks are the code map\'s functions in groups that sit togeth
   assert.deepEqual(nes.map(group => group.functions.length), [2, 1]);
 });
 
-test('tasks opens a task for each group with something to prove and none open, so many at once', () => {
+test('tasks opens a task for each group with something to prove and none open, so many free at once', () => {
   const groups = groupsOf(long), none = new Map();
   const title = group => `Task: ${group.name} in C`;
   assert.deepEqual(functionTasks(groups, none, []).wanted.map(group => group.first), ['08000200', '080006B0', '08000B60', '08010000', '08010BB8']);
@@ -271,6 +271,13 @@ test('tasks opens a task for each group with something to prove and none open, s
   // no more open at once than asked, the first in the map's order, and the rest wait
   const few = functionTasks(groups, none, pieces, 'c', 3);
   assert.deepEqual([few.wanted.map(group => group.first), few.waiting], [['080006B0', '08000B60'], 2]);
+  // one somebody has, one in review and one with nothing left to prove leave their place to another (#2758)
+  const task = (index, assignees = []) => ({ number: 10 + index, title: title(groups[index]), state: 'open', assignees });
+  const wanted = (states, open, reviewing) => functionTasks(groups, states, open, 'c', 2, null, reviewing).wanted.map(group => group.first);
+  assert.deepEqual(wanted(none, [task(0), task(1)]), []);
+  assert.deepEqual(wanted(none, [task(0, [{ login: 'sam' }]), task(1)]), ['08000B60']);
+  assert.deepEqual(wanted(none, [task(0, [{ login: 'sam' }]), task(1)], new Map([[11, 40]])), ['08000B60', '08010000']);
+  assert.deepEqual(wanted(allProven, [task(0), task(1)]), ['08000B60']);
 });
 
 test('a task says of every function whether it\'s named, has a twin, and is proven and how', () => {

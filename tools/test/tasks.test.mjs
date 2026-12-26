@@ -6,7 +6,7 @@ import { field } from '../lib/claims.mjs';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { holdGame, leftoverText, missingParts, startsByFunction, startsByPart, taskText, taskTitled, keepTaking } from '../tasks.mjs';
+import { holdGame, openIssues, leftoverText, missingParts, startsByFunction, startsByPart, taskText, taskTitled, keepTaking } from '../tasks.mjs';
 import { leftoverPieces } from '../lib/played.mjs';
 
 const parts = [
@@ -110,6 +110,29 @@ test('one run opens a game\'s tasks at a time, and takes over from a run that ha
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test('reads every open issue, however many, and then only as far back as what\'s new (#2758)', () => {
+  let open = Array.from({ length: 446 }, (_, i) => ({ number: 446 - i, title: `Task: Part ${446 - i}`, state: 'open', body: '### Game folder\n\nmade-up' })), asked = [];
+  const read = openIssues(page => { asked.push(page); return open.slice((page - 1) * 100, page * 100); });
+  assert.equal(taskTitled(read(), 'Task: Part 3', 'made-up')?.number, 3, 'one older than the newest hundred');
+  assert.deepEqual(asked, [1, 2, 3, 4, 5]);
+  // one opened and one closed since, both among the newest: one page more, and every older one is still known
+  asked = [];
+  open = [{ ...open[0], number: 447, title: 'Task: Part 447' }, ...open.filter(issue => issue.number !== 440)];
+  const again = read();
+  assert.deepEqual(asked, [1]);
+  assert.deepEqual(again.map(issue => issue.number), open.map(issue => issue.number));
+  // more than a page of new ones: back to where it knew
+  asked = [];
+  open = [...Array.from({ length: 120 }, (_, i) => ({ ...open[0], number: 567 - i })), ...open];
+  assert.deepEqual([read().map(issue => issue.number), asked], [open.map(issue => issue.number), [1, 2]]);
+  // a repository with none, then a few
+  open = [];
+  const few = openIssues(page => open.slice((page - 1) * 100, page * 100));
+  assert.deepEqual(few(), []);
+  open = Array.from({ length: 150 }, (_, i) => ({ number: 150 - i }));
+  assert.equal(few().length, 150);
 });
 
 test('finds a task already open under its title, and leaves closed ones and pull requests out', () => {
