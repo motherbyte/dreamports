@@ -205,6 +205,23 @@ test('with no conflict, the table and maps still end up as main\'s, so the branc
   assert.equal(git('diff', '--name-only', 'main', 'HEAD'), '');
 });
 
+test('main\'s port map comes in too, and a version main doesn\'t have keeps its own (#2774)', () => {
+  const NEW = 'games/one/c/proof/port-map.json', GONE = 'games/gone/proof/port-map.json';
+  put({ [GONE]: 'port gone' });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+  git('rm', '-q', GONE);
+  git('commit', '-qm', 'a game taken off');
+  both({ [PORT]: 'port mine', [NEW]: 'port new' }, { 'other.txt': 'x' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  keepMainsTable(cwd);
+  finishMerge(cwd, [], 'Merge main');
+  assert.equal(git('diff', '--name-only', 'main', 'HEAD', '--', PORT), '');
+  assert.equal(read(NEW), 'port new');
+  assert.equal(existsSync(join(cwd, GONE)), false);
+});
+
 test('main having removed a map takes it off the branch, as a conflict', () => {
   put({ [MAP]: 'map mine' });
   git('switch', '-q', 'main');

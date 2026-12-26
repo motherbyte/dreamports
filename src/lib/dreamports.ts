@@ -7,6 +7,7 @@ import { hasCode as codeIn, isBeingMade, numbersText, proofOf, shortPercent } fr
 import { LANGUAGES, OTHER_LANGUAGES, mainLanguage, playOrder, versionName } from './languages.mjs';
 import { SOURCE_URL, makeUrl, type Game } from './site';
 import type { Making, Step } from './making';
+import PORT_MAPS from 'virtual:port-maps';
 import { systemOf, type System } from './systems';
 
 export type Dreamport = Extract<Game['data'], { kind: 'dreamport' }>;
@@ -22,9 +23,9 @@ export interface Fact {
 }
 
 // Read as the site is built, so the page always shows what's in the folders.
-const PROOF = import.meta.glob<unknown>('/games/*/proof/{original,code-map,progress,port-map,parts,proofs}.json', { eager: true, import: 'default' });
+const PROOF = import.meta.glob<unknown>('/games/*/proof/{original,code-map,progress,parts,proofs}.json', { eager: true, import: 'default' });
 // what a version in another language keeps of its own, its numbers (src/lib/languages.mjs)
-const VERSIONS = import.meta.glob<unknown>('/games/*/*/proof/{progress,port-map,proofs}.json', { eager: true, import: 'default' });
+const VERSIONS = import.meta.glob<unknown>('/games/*/*/proof/{progress,proofs}.json', { eager: true, import: 'default' });
 const RECORDINGS = import.meta.glob<unknown>('/games/*/proof/recordings/*.json', { eager: true, import: 'default' });
 const KITS = import.meta.glob<string>('/kit/*/README.md', { eager: true, query: '?raw', import: 'default' });
 const LISTS = import.meta.glob<string>('/games/*/src/achievements/list.js', { eager: true, query: '?raw', import: 'default' });
@@ -51,7 +52,7 @@ function proofFor(game: string, language = 'js'): Proof | null {
     original: proofFile(game, 'original'),
     map: proofFile(game, 'code-map'),
     progress: own(version, 'progress'),
-    portMap: own(version, 'port-map'),
+    portMap: PORT_MAPS[version] as never,
     proofs: own(version, 'proofs'),
     parts: proofFile(game, 'parts'),
     recordings: recordings as never,
@@ -62,7 +63,7 @@ function proofFor(game: string, language = 'js'): Proof | null {
 // JavaScript when it has one, or the first other, as C in a game that started in C or has no numbers yet
 function languagesOf(game: string): (keyof typeof LANGUAGES)[] {
   const has = (['js', ...OTHER_LANGUAGES] as (keyof typeof LANGUAGES)[]).filter((language) =>
-    ['progress', 'port-map'].some((name) => (language === 'js' ? proofFile(game, name) : versionFile(versionName(game, language), name)) !== undefined));
+    PORT_MAPS[versionName(game, language)] !== undefined || (language === 'js' ? proofFile(game, 'progress') : versionFile(versionName(game, language), 'progress')) !== undefined);
   const main = mainLanguage(has);
   return [main, ...has.filter((language) => language !== main)];
 }

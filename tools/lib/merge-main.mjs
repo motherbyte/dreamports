@@ -160,7 +160,8 @@ export function newGames(cwd) {
 /**
  * The table in docs/STATUS.md and the progress maps are main's own, written after each merge by .github/workflows/readme.yml,
  * so a branch carries main's and the next merge has nothing to conflict over. A new game keeps its row, its map and
- * nothing else, as a game's first files have to have them, with the table just written with its row.
+ * nothing else, as a game's first files have to have them, with the table just written with its row. The port maps are
+ * main's own too (#2774), but a version's main doesn't have yet.
  */
 export function keepMainsTable(cwd, games = []) {
   const onMain = new Set(lines(git(cwd, ['ls-tree', '-r', '--name-only', 'MERGE_HEAD', '--', MAPS])));
@@ -169,6 +170,8 @@ export function keepMainsTable(cwd, games = []) {
     else if (!games.some(game => file === `${MAPS}/${game}.svg`)) git(cwd, ['rm', '--quiet', '--force', '--', file]);
   }
   for (const file of onMain) if (!existsSync(join(cwd, file))) git(cwd, ['checkout', 'MERGE_HEAD', '--', file]);
+  const portMaps = lines(git(cwd, ['ls-tree', '-r', '--name-only', 'MERGE_HEAD', '--', 'games'])).filter(file => PORT_MAP.test(file) && existsSync(join(cwd, file)));
+  if (portMaps.length) git(cwd, ['checkout', 'MERGE_HEAD', '--', ...portMaps]);
   if (games.length) return;
   const mine = splitTable(readFileSync(join(cwd, STATUS), 'utf8'));
   const main = splitTable(git(cwd, ['show', `MERGE_HEAD:${STATUS}`]));

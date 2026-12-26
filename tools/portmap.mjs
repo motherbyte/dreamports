@@ -1,12 +1,18 @@
-// npm run dp -- portmap [<game>] [--check]: writes games/<game>/proof/port-map.json, the port map: each function of
+// npm run dp -- portmap [<game>] [--write | --check]: makes a game's port map: each function of
 // the original that the Dreamport's code names, with the first place it names it, and every name that lands inside a
 // function of the code map but not at its start, so it can be put right. It's what code ported is measured with, alone since #1452: a function
 // the original only ran in matching play has no twin and doesn't count (docs/STANDARD.md#how-progress-is-measured). It also lists the Dreamport's stops: each
 // path of the original its code says it hasn't ported, with the function of the original the path is in, which doesn't
 // count towards code ported while it has one (docs/STANDARD.md#stops). Without a game it does every game with a
-// code map. With --check it changes nothing and fails when a port map is out of date, which `npm run check` uses.
+// code map. It writes each in .dreamports/port-maps/, to read, and nothing in the repository.
+//
+// The repository keeps them too, in games/<game>/proof/port-map.json, for the launcher on the computer and whoever
+// reads the repository, and `main` writes those (.github/workflows/readme.yml), so pull requests leave them alone and
+// can't conflict over them (#2774): --write is for that workflow and for a new game's first files. What's kept can be
+// behind the code, so nothing measures with it: every tool and the site's build make the port map from the code as it
+// is (currentPortMap). With --check it writes nothing and fails when one can't be made, which `npm run check` uses.
 // A version in another language has a port map of its own, of its own code, as in `npm run dp -- portmap sonic-battle/c`,
-// which writes games/sonic-battle/c/proof/port-map.json from the C in games/sonic-battle/c/ (src/lib/languages.mjs).
+// made from the C in games/sonic-battle/c/ (src/lib/languages.mjs).
 //
 // A name is an address of the original's code, in the cartridge: written as a number (0x08029E78 or 0x8029E78),
 // it's an address in the copy the proof uses; written as a label (sub_8029E78, Task_80397A8, or FUN_08029E78 as
@@ -39,11 +45,12 @@
 // dp:stop alone, and holds back the function of the library it's in.
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
-import { gameFolder, proofFolder, REPO, sharedProofFolder } from './lib/paths.mjs';
-import { librariesFile, versionLibraries } from './lib/libraries.mjs';
+import { dirname, join, relative, sep } from 'node:path';
+import { HERE } from './lib/files.mjs';
+import { gameFolder, LOCAL, proofFolder, REPO } from './lib/paths.mjs';
+import { versionLibraries } from './lib/libraries.mjs';
 import { twinsIn } from './gba/match.mjs';
-import { proofVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
+import { parseCodeMap, proofVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { LANGUAGES, OTHER_LANGUAGES, TRIALS, versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { nesNames } from './nes/functions.mjs';
 import { cartOfLayout, mapOf } from './snes/cartridge.mjs';
@@ -111,40 +118,45 @@ export function namesAndStops(line, names) {
   return at < 0 ? [names(line), []] : [names(line.slice(0, at)), names(line.slice(at))];
 }
 
+/** Where `portmap` leaves a version's port map to read, on this computer only. */
+export const localPortMap = game => join(LOCAL, 'port-maps', `${game}.json`);
+
 export async function run(args) {
-  const check = args.includes('--check');
+  const check = args.includes('--check'), write = args.includes('--write');
   const named = args.filter(a => !a.startsWith('--'));
-  const games = named.length ? named : proofVersions().filter(game => readCodeMap(game));
-  const stale = [];
+  const games = named.length ? named : proofVersions().filter(game => currentPortMap(game));
   for (const game of games) {
     const map = portMap(game);
-    const file = join(proofFolder(game), 'port-map.json');
+    if (check) continue;
+    const file = write ? join(proofFolder(game), 'port-map.json') : localPortMap(game), where = relative(REPO, file).split(sep).join('/');
     const text = format(map);
-    if (check) {
-      if (!existsSync(file) || readFileSync(file, 'utf8') !== text) stale.push(game);
+    if (write && existsSync(file) && readFileSync(file, 'utf8') === text) {
+      console.log(`${where} was already up to date.`);
       continue;
     }
-    if (existsSync(file) && readFileSync(file, 'utf8') === text) {
-      console.log(`games/${game}/proof/port-map.json was already up to date.`);
-      continue;
-    }
-    mkdirSync(proofFolder(game), { recursive: true });
+    mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
-    console.log(`Written: games/${game}/proof/port-map.json, ${map.functions.length} functions named, ${map.unmatched.length} name${map.unmatched.length === 1 ? '' : 's'} inside a function but not at its start, ${map.stops.length} stop${map.stops.length === 1 ? '' : 's'}.`);
+    console.log(`Written: ${where}, ${map.functions.length} functions named, ${map.unmatched.length} name${map.unmatched.length === 1 ? '' : 's'} inside a function but not at its start, ${map.stops.length} stop${map.stops.length === 1 ? '' : 's'}.`);
   }
-  if (check) {
-    if (stale.length) throw new Error(stale.map(game => `games/${game}/proof/port-map.json is out of date: npm run dp -- portmap ${game} writes it again.`).join('\n'));
-    console.log(`The port map${games.length === 1 ? ' is' : 's are'} up to date.`);
-    return 0;
-  }
+  if (check) console.log(`The port map${games.length === 1 ? '' : 's'} can be made from the code.`);
   return 0;
 }
 
-/** A game's port map, from its code and its code map: { original, from, functions, unmatched, stops }. */
-export function portMap(game) {
-  const original = readOriginal(game);
-  const codeMap = readCodeMap(game);
-  if (!codeMap) throw new Error(`games/${versionOf(game).game}/proof/ has no code map yet: npm run dp -- codemap ${versionOf(game).game} makes one.`);
+/** A game's or a version's port map as its code makes it now, or as `from`, a commit's files, has it, or undefined for
+ *  one with no code yet or no code map. The numbers are measured with this and never with the port map the repository
+ *  keeps, which `main` writes some hours after the code (#2774). */
+export function currentPortMap(game, from = HERE) {
+  const shared = `games/${versionOf(game).game}/proof`;
+  return [`games/${game}/index.html`, `${shared}/original.json`, `${shared}/code-map.json`].every(path => from.read(path) !== null) ? portMap(game, from) : undefined;
+}
+
+/** A game's port map, from its code and its code map: { original, from, functions, unmatched, stops }. `from` is whose
+ *  files it reads, those here or a commit's (lib/files.mjs). */
+export function portMap(game, from = HERE) {
+  const here = from === HERE, shared = `games/${versionOf(game).game}/proof`;
+  const original = here ? readOriginal(game) : JSON.parse(from.read(`${shared}/original.json`));
+  const codeMap = here ? readCodeMap(game) : parseCodeMap(JSON.parse(from.read(`${shared}/code-map.json`)));
+  if (!codeMap) throw new Error(`${shared}/ has no code map yet: npm run dp -- codemap ${versionOf(game).game} makes one.`);
   // the functions starting at each address: in the cartridge one, and in the work RAM any the game puts there, and
   // each cartridge function a copy holds, where the copy runs
   const starts = new Map(), spans = [];
@@ -174,13 +186,15 @@ export function portMap(game) {
   // put one program's code where another's was
   const around = address => starts.get(address) ?? [...new Set(spans.filter(s => address >= s.address && address < s.address + s.size).map(s => s.f))];
   const order = new Map(codeMap.functions.map((f, i) => [f.key, i]));
-  const shifts = readShifts(game);
+  const shifts = readShifts(game, from);
   const names = namer(original.console, codeMap);
   const functions = new Map(), unmatched = new Map(), stops = [];
   const shifted = (address, label) => (label ? address - (shifts.find(s => address >= s.from && address <= s.to)?.by ?? 0) : address);
-  for (const file of codeFiles(gameFolder(game), writtenIn(versionOf(game).language))) {
-    const where = relative(gameFolder(game), file).split(sep).join('/');
-    readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+  const language = writtenIn(versionOf(game).language), folder = `games/${game}/`;
+  const files = here ? codeFiles(gameFolder(game), language).map(file => relative(gameFolder(game), file).split(sep).join('/'))
+    : from.all(folder.slice(0, -1)).map(path => path.slice(folder.length)).filter(path => isCodeFile(path, language)).sort();
+  for (const where of files) {
+    from.read(`${folder}${where}`).split('\n').forEach((line, i) => {
       const [named, stopped] = namesAndStops(line, names);
       // a stop, in each function of the original its address is in, or in none the code map has
       for (const [name, plain, label] of stopped) {
@@ -200,10 +214,9 @@ export function portMap(game) {
     });
   }
   // the shared libraries it takes: each twin the version gives an address to, and each stop, in the function it's in
-  const libraries = existsSync(librariesFile(game)) ? versionLibraries(game, original.console) : [];
-  for (const library of libraries) {
+  for (const library of versionLibraries(game, original.console, from)) {
     for (const file of library.files) {
-      const where = relative(REPO, file).split(sep).join('/'), text = readFileSync(file, 'utf8');
+      const where = relative(REPO, file).split(sep).join('/'), text = from.read(where);
       const twins = twinsIn(text, [], library.functions).sort((a, b) => a.line - b.line);
       for (const twin of twins.filter(each => each.address !== null)) {
         const found = starts.get(twin.address);
@@ -234,24 +247,32 @@ export function portMap(game) {
 
 // what each language's code is written in
 const SOURCES = { js: /\.m?js$/, c: /\.[ch]$/ };
+// a JavaScript version's folder has those of the versions in other languages in it, and of the trials
+const OTHERS = new Set([...OTHER_LANGUAGES.map(key => LANGUAGES[key].folder), ...Object.values(TRIALS).map(trial => trial.folder)]);
+// whether a version's code can be in a folder of its folder, `top` for one straight in it
+const holdsCode = (name, language, top) => !name.startsWith('.') && name !== 'proof' && name !== 'node_modules' && !(top && language === 'js' && OTHERS.has(name));
+// whether a file is the version's code, by its path in the version's folder
+function isCodeFile(path, language) {
+  const folders = path.split('/').slice(0, -1);
+  return SOURCES[language].test(path) && folders.every((name, i) => holdsCode(name, language, i === 0));
+}
 // the version's code: every file of its language in its folder, but its proof, and for the JavaScript one, the
 // folders of the versions in other languages, and of the trials
 export function codeFiles(folder, language, top = true) {
   const files = [];
-  const others = new Set(top && language === 'js' ? [...OTHER_LANGUAGES.map(key => LANGUAGES[key].folder), ...Object.values(TRIALS).map(trial => trial.folder)] : []);
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     const path = join(folder, entry.name);
     if (entry.isDirectory()) {
-      if (!entry.name.startsWith('.') && entry.name !== 'proof' && entry.name !== 'node_modules' && !others.has(entry.name)) files.push(...codeFiles(path, language, false));
+      if (holdsCode(entry.name, language, top)) files.push(...codeFiles(path, language, false));
     } else if (SOURCES[language].test(entry.name)) files.push(path);
   }
   return files.sort();
 }
 
-export function readShifts(game) {
-  const file = join(sharedProofFolder(game), 'names.json');
-  if (!existsSync(file)) return [];
-  const { shifts } = JSON.parse(readFileSync(file, 'utf8'));
+export function readShifts(game, from = HERE) {
+  const text = from.read(`games/${versionOf(game).game}/proof/names.json`);
+  if (text === null) return [];
+  const { shifts } = JSON.parse(text);
   const address = /^[0-9A-F]{8}$/;
   if (!Array.isArray(shifts) || !shifts.every(s => address.test(s?.from) && address.test(s?.to) && Number.isInteger(s?.by))) {
     throw new Error(`games/${game}/proof/names.json needs "shifts": [{ "from", "to", "by" }], with addresses as eight capital hexadecimal digits.`);

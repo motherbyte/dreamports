@@ -12,7 +12,7 @@ const TOOLS = {
   reports: 'Fetches the reports players sent from a Dreamport\'s settings, with the owner\'s key, and plays each next to the original to say where they part ways',
   codemap: 'Makes the code map: every function in the original, with its address and size',
   new: 'Writes a claimed game\'s first files: its page, its code on the kit with everything wired in, its license and its entry',
-  portmap: 'Makes the port map: each function of the original the Dreamport\'s code names, and where',
+  portmap: 'Makes the port map: each function of the original the Dreamport\'s code names, and where, in .dreamports/port-maps/ (--write: the repository\'s own, which main\'s workflow writes)',
   read: 'Prints one of the original\'s functions from your copy, and with --draft writes a local C draft and missing address list',
   match: 'Builds a Game Boy Advance, PlayStation, PlayStation 2 or Nintendo 64 game\'s C with the original compiler (--whole: rebuilds the cartridge; --permute: searches C variations for an exact byte match)',
   twin: 'Calls a function of the original and its twin from the same memory, thousands of times, and says whether both leave the same memory',

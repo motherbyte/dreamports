@@ -25,6 +25,7 @@ import { formatCodeMap, hex } from '../lib/proof-files.mjs';
 import { buildGame, buildWasm, cKit } from '../lib/c.mjs';
 import { sharedCode } from '../libraries.mjs';
 import { libraryIds, namesOnly, readLibrary } from '../lib/libraries.mjs';
+import { localPortMap } from '../portmap.mjs';
 import { sharedMapOf, writeReadme } from '../readme.mjs';
 import { sharedMap } from '../../src/lib/shared-map.mjs';
 import { madeUpGame } from './made-up-game.mjs';
@@ -141,7 +142,7 @@ try {
   for (const game of GAMES) {
     run = dp('portmap', version(game));
     check(run.status === 0 && /2 functions named, 0 names inside a function but not at its start, 0 stops/.test(run.out), `${game.name}'s port map names both of the library's functions: ${last(run)}`);
-    const map = JSON.parse(readFileSync(join(proofFolder(version(game)), 'port-map.json'), 'utf8'));
+    const map = JSON.parse(readFileSync(localPortMap(version(game)), 'utf8'));
     check(map.functions.every(([, where]) => where.startsWith('kit/gba/c/lib/test-made-up/test-made-up.c:')), 'each with its place in the kit');
   }
 

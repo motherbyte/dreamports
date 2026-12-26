@@ -18,7 +18,7 @@ import { REPO } from './lib/paths.mjs';
 import { UPSTREAM, api } from './lib/github.mjs';
 import { loadForgeConfig, tierGitTarget } from './lib/forge.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from './lib/merge-main.mjs';
-import { readRecord, treesNow } from './lib/same-proof.mjs';
+import { readRecord, treesNow, writtenOnMain } from './lib/same-proof.mjs';
 
 // a new process each, as the merge may have just changed the tools themselves
 const tool = (...args) => spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, stdio: 'inherit' }).status === 0;
@@ -81,12 +81,13 @@ export async function run(args) {
         return 1;
       }
     }
-    // Incoming paths from target relative to the merge base: if target touched none of a game's folder, kit/,
-    // or tools/ and we already hold a valid whole-proof record for that exact game + kit tree, skip re-running prove.
+    // Incoming paths from target relative to the merge base: if target touched none of a game's folder but what main
+    // writes there by itself, kit/, or tools/ and we already hold a valid whole-proof record for that exact game + kit
+    // tree, skip re-running prove.
     const incomingFiles = (git(['diff', '--name-only', `HEAD...${target}`]).stdout ?? '').split('\n').filter(Boolean);
     const touches = each => {
       const baseFolder = `games/${each.split('/')[0]}/`;
-      return incomingFiles.some(file => file.startsWith(baseFolder) || file.startsWith('kit/') || file.startsWith('tools/') || file === 'package.json' || file === 'package-lock.json');
+      return incomingFiles.some(file => (file.startsWith(baseFolder) && !writtenOnMain(file)) || file.startsWith('kit/') || file.startsWith('tools/') || file === 'package.json' || file === 'package-lock.json');
     };
     const { upToDate, conflicts } = startMerge(REPO, target);
     if (upToDate) return null;

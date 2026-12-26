@@ -67,7 +67,7 @@ export async function run(args) {
     mkdirSync(dirname(join(folder, file)), { recursive: true });
     writeFileSync(join(folder, file), text);
   }
-  await portmap([game]);
+  await portmap([game, '--write']);
   // a game's first files bring its own row and map, as nothing else has them until it's on main
   writeReadme({ readmes: false });
   onlyItsRow(game);

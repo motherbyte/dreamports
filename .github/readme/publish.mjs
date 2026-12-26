@@ -1,9 +1,9 @@
-// Puts the table in docs/STATUS.md and the progress maps on main (.github/workflows/readme.yml). `npm run dp -- readme` has just
-// written them from main's own files, and main only takes pull requests, so this opens one with only those files and
-// merges it. main also requires the Check and Clips checks (#1033), whose runs GitHub holds on this workflow's own pull
-// request until someone approves them, as it treats the Actions bot like a first-time contributor, so it approves them
-// and merges once both pass. It asks no model, runs nothing from a pull request, and does nothing when they haven't
-// changed.
+// Puts the table in docs/STATUS.md, the progress maps and the port maps on main (.github/workflows/readme.yml). `npm
+// run dp -- readme` and `npm run dp -- portmap --write` have just written them from main's own files, and main only
+// takes pull requests, so this opens one with only those files and merges it. main also requires the Check and Clips
+// checks (#1033), whose runs GitHub holds on this workflow's own pull request until someone approves them, as it
+// treats the Actions bot like a first-time contributor, so it approves them and merges once both pass. It asks no
+// model, runs nothing from a pull request, and does nothing when they haven't changed.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -82,9 +82,9 @@ export async function checked({ api, commit, sleep, wait = WAIT }) {
   }
 }
 
-/** What `npm run dp -- readme` changed in the folder, from git. */
+/** What `npm run dp -- readme` and `npm run dp -- portmap --write` changed in the folder, from git. */
 export function changedFiles(folder) {
-  const names = execFileSync('git', ['status', '--porcelain', '--no-renames', '-z', '--', 'docs/STATUS.md', 'docs/progress', 'games/*/README.md', 'kit/*/README.md', 'kit/*/c/README.md'], { cwd: folder, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const names = execFileSync('git', ['status', '--porcelain', '--no-renames', '-z', '--', 'docs/STATUS.md', 'docs/progress', 'games/*/README.md', 'kit/*/README.md', 'kit/*/c/README.md', 'games/*/proof/port-map.json'], { cwd: folder, encoding: 'utf8' }).split('\0').filter(Boolean);
   return names.map(row => ({ path: row.slice(3), text: row.slice(0, 2).includes('D') ? null : readFileSync(join(folder, row.slice(3)), 'utf8') }));
 }
 

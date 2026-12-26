@@ -1,7 +1,11 @@
 // What the Readme workflow does on GitHub, with GitHub stood in for.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { BRANCH, CHECKS, publish } from './publish.mjs';
+import { BRANCH, CHECKS, changedFiles, publish } from './publish.mjs';
 
 // `runs` gives the workflow runs GitHub has on the pull request's commit, by how many times it was asked: Check and Clips,
 // held for approval. `checks` gives each required check's run, by its name and how many times it was asked: finished and
@@ -114,4 +118,21 @@ test('approve ignores runs from forks or unexpected workflows', async () => {
   assert.equal(await publish({ api: stand.api, changed: [{ path: 'docs/STATUS.md', text: 'new' }], head: 'head', owner: 'o', repository: 'o/dreamports', sleep: async () => {} }), 9);
   const approved = stand.calls.filter(call => call.path.endsWith('/approve')).map(call => call.path);
   assert.deepEqual(approved, ['/actions/runs/1/approve', '/actions/runs/2/approve']);
+});
+
+test('what goes on main is the table, the maps, the READMEs and the port maps, and nothing else that changed (#2774)', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'dp-readme-'));
+  const git = (...args) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' });
+  const put = (files, text) => files.forEach(file => { mkdirSync(dirname(join(folder, file)), { recursive: true }); writeFileSync(join(folder, file), text); });
+  const written = ['docs/STATUS.md', 'docs/progress/one.svg', 'games/one/README.md', 'games/one/c/proof/port-map.json', 'games/one/proof/port-map.json'];
+  try {
+    git('init', '-q');
+    put([...written, 'games/one/proof/progress.json', 'games/one/src/main.js'], 'before');
+    git('add', '.');
+    git('-c', 'user.name=Test', '-c', 'user.email=1+test@users.noreply.github.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=.git/hooks', 'commit', '-qm', 'first');
+    put([...written, 'games/one/proof/progress.json', 'games/one/src/main.js'], 'after');
+    assert.deepEqual(changedFiles(folder), written.map(path => ({ path, text: 'after' })));
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

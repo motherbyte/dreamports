@@ -110,7 +110,7 @@ export const STATES = ['bytes', 'memory', 'written', 'unwritten'];
  * copy's, which isn't here, so a proof counts by its twin's mark alone, as `proofs --check` counts it without one.
  */
 export function sharedCode(versions = keptVersions()) {
-  const libraries = libraryIds().map(readLibrary);
+  const libraries = libraryIds().map(id => readLibrary(id));
   const best = new Map(), takenBy = new Map();
   const keyOf = (id, library, f) => `${id}\n${library.id}\n${f.file ? inRepo(f.file) : ''}\n${f.name}`;
   for (const version of versions) {
@@ -250,7 +250,7 @@ async function findIn(version) {
   const kept = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { about: '', libraries: {} };
   const results = [];
   // a library of names alone, with no twin written yet, has nothing to find by
-  for (const library of libraryIds().map(readLibrary).filter(each => each.consoles.includes(original.console) && !namesOnly(each))) {
+  for (const library of libraryIds().map(id => readLibrary(id)).filter(each => each.consoles.includes(original.console) && !namesOnly(each))) {
     const found = await finder.find({ library, rom, codeMap, version });
     const written = library.functions.filter(f => f.file && (found.variant === null || library.variants.get(found.variant).includes(f.file))).length;
     console.log(`${library.id}${found.variant ? `, variant ${found.variant}` : ''}: ${count(found.functions.size)} of ${plural(written, 'function')} found`);
