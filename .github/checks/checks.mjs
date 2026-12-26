@@ -43,6 +43,9 @@ export const PARTS = [
   // 45 minutes, for the run with nothing kept: the build reads the console's stack for a game that keeps the console's
   // memory, which from nothing took 11 to 20 minutes on Sonic Advance in C, and under a second with the game kept (#2507)
   { part: 'site', minutes: 45, commands: [{ run: 'npm run build', site: true }, { run: 'npm run test:game', of: IDS }, { run: 'npm run test:capture-window', of: [] }] },
+  // each function of a game kept as proven by the same bytes, built again and compared with the mark kept of the
+  // original's, with nobody's copy. `proofs` marks it as started by the games of its consoles, which no other test reads (#2751)
+  { part: 'proofs', commands: [{ run: 'npm run test:rebuilt-proofs', of: ['gba'], proofs: true }] },
   // the Nintendo 64's kit, proven against Parallel N64, which this job builds
   { part: 'n64 kit', commands: [{ run: 'npm run test:n64-kit', of: ['n64'] }] },
   // the kits and the consoles' emulators, and the Nintendo 64's function check, here as the functions job is near
@@ -432,7 +435,9 @@ export function starts(file, target, repo) {
   const game = /^games\/([^/]+)\//.exec(file)?.[1];
   if (game) {
     // a game is on the site, and its own proof files are checked by npm run check and npm run build;
-    // the consoles' synthetic tests and workflows read no game
+    // the consoles' synthetic tests and workflows read no game, and only what builds the games' proofs again does,
+    // for its own consoles' games and one whose console nothing says
+    if (target.proofs && !docOf(file)) return shares(consolesOfGame(game, repo) ?? target.of);
     return Boolean(target.site);
   }
   if (file.startsWith('kit/')) {

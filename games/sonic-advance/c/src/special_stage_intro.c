@@ -329,7 +329,7 @@ void Task_SpecialStageIntroWord(void) {
   struct SpecialStageIntroActor *actor = TASK_DATA(gCurTask);
   struct Sprite *s = &actor->s;
 
-  if (((++actor->frame) / 30) % 2 == 0) {
+  if ((u32)Div(++actor->frame, 30) % 2 == 0) {
     UpdateSpriteAnimation(s);
     DisplaySprite(s);
   }
