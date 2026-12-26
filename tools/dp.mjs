@@ -32,7 +32,7 @@ const TOOLS = {
   newest: 'Brings this folder to the newest main before /dreamport starts, where nothing would be lost, and says when the command changed',
   start: 'One-shot /dreamport preflight: updates main, checks tools, finds and hands out a task, checks console kit, notes, copy, and remotes',
   update: 'Brings a branch up to date with main: merges it, settles conflicts in files the tools write, runs ready and commits',
-  help: 'Prints one section of the long documents, the ones whose headings have these words, or lists them',
+  help: 'Prints one section of the long documents, the ones whose headings have these words, or lists them (--history: the decisions that have them)',
 };
 
 const [tool, ...args] = process.argv.slice(2);
