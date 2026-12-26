@@ -24,9 +24,9 @@
 // from the first day: each a group of functions that sit together, "Task: Functions 080001C4 to 0800024C in C", which
 // lists every function with its name where the code map has one, its twin where the code has one, and whether it's
 // proven and by which proof. A group whose functions are all proven needs no task, and one whose task is open is
-// left. So many are open at once and no more, the first in the map's order, and running it again opens the next as
-// those close. --update writes the open ones again from where their functions stand now, with its title when its group
-// ends elsewhere since the code map found more functions. Its parts stay as names for people and as what its
+// left. So many that nobody has taken are open at once and no more, the first in the map's order, and running it again
+// opens the next as those are taken (#2758). --update writes the open ones again from where their functions stand now,
+// with its title when its group ends elsewhere since the code map found more functions. Its parts stay as names for people and as what its
 // recordings are for, and get no tasks. A game has hundreds of such tasks and GitHub holds 100 issues under one, so
 // the claims workflow puts each under the issue of the stretch of the game's code its first function is in, which is
 // under the version's issue (src/lib/pieces.mjs, #1473), and no run of this fills an issue.
@@ -48,8 +48,31 @@ import { leftOf, readPartFunctions, tasksOf } from './lib/part-functions.mjs';
 import { dreamports } from './readme.mjs';
 
 const USAGE = 'Usage: npm run dp -- tasks <game>[/c] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--yes] [--update]';
-// how many tasks of functions a version has open at once: enough for many people, and few enough to look through
-export const OPEN_AT_ONCE = 20;
+// how many tasks of functions nobody has taken a version has open at once: enough for many people, and few enough to
+// look through
+export const FREE_AT_ONCE = 20;
+
+// GitHub gives a list this many at a time, at most
+const PAGE = 100;
+
+/**
+ * What reads a repository's open issues, the newest first, from `pageOf(number)`, which gives a page of them. The first
+ * time it reads every page. After that it reads only as far back as the newest issue it knew, as `tasks` asks again
+ * before each task it opens, and an issue on those pages before that isn't open any more is left out.
+ */
+export function openIssues(pageOf) {
+  let known = null;
+  return () => {
+    const found = [];
+    for (let page = 1; ; page++) {
+      const batch = pageOf(page);
+      found.push(...batch);
+      if (batch.length < PAGE) return known = found;
+      const last = batch.at(-1).number;
+      if (known?.length && last <= known[0].number) return known = [...found, ...known.filter(issue => issue.number < last)];
+    }
+  };
+}
 
 /** Thin issue tracker adapter: routes to activeForge on Codeberg/Radicle, or GitHub API on GitHub. */
 function trackerOf(repo, claims) {
@@ -67,7 +90,7 @@ function trackerOf(repo, claims) {
   }
   return {
     repo,
-    listOpen: () => api(`repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=100`) ?? [],
+    listOpen: openIssues(page => api(`repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=${PAGE}&page=${page}`) ?? []),
     create: (title, body, game) => api(`repos/${repo}/issues`, { method: 'POST', body: { title, body, labels: [game] } }),
     update: (number, patch) => api(`repos/${repo}/issues/${number}`, { method: 'PATCH', body: patch }),
   };
@@ -166,18 +189,21 @@ export function startsByPart(parts, kept, language, pieces) {
 /**
  * The tasks of functions a version still needs, from its `groups` (lib/proofs.mjs), its functions' `states` by key
  * and the game's `pieces`, open and closed: { open, wanted, waiting }. `open` are the groups whose task is open,
- * `wanted` those with a function not proven and no open task, up to as many as keeps `most` open at once, and
- * `waiting` how many more come after them. A closed task whose group isn't proven any more gets a new one. A
- * group that is a part of the game (lib/part-functions.mjs) also needs its recording, and with `played`, the names
+ * `wanted` those with a function not proven and no open task, up to as many as keeps `most` open that nobody has
+ * taken, and `waiting` how many more come after them. A task is taken when it's somebody's or in `reviewing`, the tasks
+ * in review (src/lib/pieces.mjs), and one with nothing left to prove isn't counted either (#2758). A closed task whose
+ * group isn't proven any more gets a new one. A group that is a part of the game (lib/part-functions.mjs) also needs its recording, and with `played`, the names
  * of the parts the version has proven, to be one of them.
  */
-export function functionTasks(groups, states, pieces, language = 'c', most = OPEN_AT_ONCE, played = null) {
+export function functionTasks(groups, states, pieces, language = 'c', most = FREE_AT_ONCE, played = null, reviewing = new Map()) {
   // the group each open task is for: the one of its name, or the one its first function is in now (groupNamed)
-  const taken = new Set(pieces.filter(piece => piece.state === 'open' && pieceOf(piece).language === language).map(piece => groupNamed(groups, pieceOf(piece).name)));
-  const has = group => taken.has(group);
+  const tasks = pieces.filter(piece => piece.state === 'open' && pieceOf(piece).language === language).map(piece => ({ piece, group: groupNamed(groups, pieceOf(piece).name) }));
+  const opened = new Set(tasks.map(task => task.group)), has = group => opened.has(group);
   const unproven = groups.filter(group => leftOf(group, states, played));
   const open = groups.filter(has), missing = unproven.filter(group => !has(group));
-  const wanted = missing.slice(0, Math.max(0, most - open.length));
+  const untaken = new Set(tasks.filter(({ piece }) => !piece.assignees?.length && !reviewing.has(piece.number)).map(task => task.group));
+  const free = unproven.filter(group => untaken.has(group));
+  const wanted = missing.slice(0, Math.max(0, most - free.length));
   return { open, wanted, waiting: missing.length - wanted.length };
 }
 
@@ -279,7 +305,7 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
   }
   const groups = tasksOf(version, codeMap), byPart = groups.some(group => group.part);
   const played = new Set((dreamport?.language === language ? dreamport.proof : dreamport?.versions.find(v => v.language === language)?.proof)?.gameplay?.parts?.filter(part => part.proven).map(part => part.name) ?? []);
-  const { open, wanted, waiting } = functionTasks(groups, states, pieces, language, OPEN_AT_ONCE, played);
+  const { open, wanted, waiting } = functionTasks(groups, states, pieces, language, FREE_AT_ONCE, played, claims.reviewing());
   if (update) {
     // each open task with the group it's for now, which its title names again when the group ends elsewhere
     const changed = pieces.filter(piece => piece.state === 'open' && pieceOf(piece).language === language).map(issue => ({ issue, group: groupNamed(groups, pieceOf(issue).name) })).filter(({ group }) => group)
@@ -300,7 +326,7 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
     }
     return 0;
   }
-  const later = waiting ? ` ${waiting.toLocaleString('en')} more ${byPart ? `task${waiting === 1 ? '' : 's'}` : `group${waiting === 1 ? '' : 's'} of its functions`} come after, ${OPEN_AT_ONCE} open at once: run this again as tasks close.` : '';
+  const later = waiting ? ` ${waiting.toLocaleString('en')} more ${byPart ? `task${waiting === 1 ? '' : 's'}` : `group${waiting === 1 ? '' : 's'} of its functions`} come after, ${FREE_AT_ONCE} free to take at once: run this again as those are taken.` : '';
   if (!wanted.length) {
     console.log(open.length || waiting ? `${version} has ${open.length} task${open.length === 1 ? '' : 's'}${open.some(group => group.part) ? '' : ' of functions'} open already, with ${where}.${later}` : `Every function of ${version} in the cartridge has its proof, so it needs no task.`);
     return 0;
