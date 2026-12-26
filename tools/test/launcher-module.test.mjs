@@ -1854,10 +1854,12 @@ void game_sound(float *left, float *right, int count) {
       assert.deepEqual([menu.status, menu.signal], [0, null], menu.stderr);
       assert.equal(readFileSync(menuStore, 'utf8').trim().split(/\r?\n/).length, 2, 'both trophies were won from the menu');
       assert.ok(menu.ended < 9000, `the menu waited for the server: ${menu.ended} ms`);
-      // one is on its way each time, and the other waits behind it
+      // One is on its way each time. It's the first trophy, with the second waiting behind it, or the whole list, which
+      // takes the first one's place when the second comes before the thread that sends has started.
       const first = /^\{"game":"ach-demo","earned":\{"first-step":\d+\}\}$/;
+      const both = /^\{"games":\{"ach-demo":\{"first-step":\d+,"beat-stage":\d+\}\}\}$/;
       assert.equal(told.length, 2, told.join('\n'));
-      assert.ok(told.every(body => first.test(body)), told.join('\n'));
+      assert.ok(told.every(body => first.test(body) || both.test(body)), told.join('\n'));
     } finally {
       silent.closeAllConnections();
       silent.close();
