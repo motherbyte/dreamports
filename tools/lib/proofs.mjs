@@ -261,6 +261,8 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
   const found = [];
   const marked = () => {
     const twins = new Set(found.map(({ file, twin }) => `${file}\n${twin.name}`)), headerPieces = new Map();
+    // and one that names a function of the original's the code map has none of is that one's twin, not a helper
+    for (const [file, its] of twinsOf) for (const twin of its) if (twin.address !== null || twin.keyed) twins.add(`${file}\n${twin.name}`);
     const inHeader = header => {
       if (!headerPieces.has(header)) headerPieces.set(header, piecesIn(readCached(header) ?? ''));
       return headerPieces.get(header);

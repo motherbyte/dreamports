@@ -144,6 +144,9 @@ test('a twin is marked by the helpers it relies on too, wherever they are, and b
   // a twin another calls has a proof of its own, and its helpers are its own to answer for
   assert.deepEqual(changed({ 'src/game.c': ['gY = soft(gY)', 'gY = soft(gY + 1)'] }), ['Fall']);
   assert.deepEqual(changed({ 'src/game.c': ['return clip(y) + 1; }', 'return clip(y) + 1; } // a note'] }), [], 'a helper\'s comments can change');
+  // one that names a function the code map has none of is that one's twin, not a helper
+  const missing = (body, code) => [FILES['src/game.c'], FILES['src/game.c'].replace('static int clip', `/** Missed, 0x08000900 */\nint Missed(void) { return ${body}; }\nstatic int clip`).replace('gY = soft(gY)', code)];
+  assert.equal(marks({ 'src/game.c': missing('1', 'gY = Missed()') }).Fall, marks({ 'src/game.c': missing('2', 'gY = Missed()') }).Fall);
   // a function an #if closes in two places is cut at the first, and what's left of it still counts as the file's code
   const cutText = FILES['src/game.c'].replace('{ gY = soft(gY); }', '{ if (gY) {\n#ifdef A\n gY = 1; }\n#else\n gY = 2; }\n#endif\n gY = soft(gY); }'), softer = cutText.replace('clip(y) + 1', 'clip(y) + 2');
   assert.notEqual(marks({ 'src/game.c': [FILES['src/game.c'], cutText] }).Fall, marks({ 'src/game.c': [FILES['src/game.c'], softer] }).Fall);
