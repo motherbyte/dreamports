@@ -1110,7 +1110,9 @@ static int https_request_curl(
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
   curl_easy_setopt(curl, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
-#ifdef CURLOPT_PROTOCOLS_STR
+  /* CURLOPT_PROTOCOLS_STR is a value of curl's enum, not a macro, so the version says whether it's there: 7.85.0 added
+     it and deprecated CURLOPT_PROTOCOLS */
+#if LIBCURL_VERSION_NUM >= 0x075500
   curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
 #else
   curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)CURLPROTO_HTTPS);
