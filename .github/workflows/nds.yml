@@ -128,9 +128,10 @@ on:
 permissions:
   contents: read
 
+# a build that runs on main ends, and only the newest waits meanwhile; elsewhere a new push cancels the older (#2764)
 concurrency:
   group: nds-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # fails a pull request that one above it in a stack carries, so none of the jobs after it starts (.github/stack/stack.mjs)
