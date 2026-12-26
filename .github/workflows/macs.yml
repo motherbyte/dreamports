@@ -1,0 +1,58 @@
+name: Macs
+
+# GitHub has few Mac computers to give, and drops a job it finds none for in about 15 minutes, which leaves the build red
+# though nothing in it failed. When that happens to the newest build of a workflow on main, this runs the job again until
+# a Mac turns up, up to 12 tries, and leaves a build with a failure of its own as it is (.github/macs/macs.mjs, #2766).
+# It stays while it waits, as what a workflow's own token runs again starts no other workflow when it ends.
+on:
+  workflow_run:
+    # every workflow with a job on a Mac, which .github/macs/test.mjs holds the same
+    workflows:
+      - GameCube
+      - Linux, Mac and Windows (Game Boy)
+      - Linux, Mac and Windows (Nintendo DS)
+      - Linux, Mac and Windows (Super Nintendo and Nintendo 64)
+      - Mac
+      - Mac and Windows (Game Boy Advance)
+      - Mac and Windows (NES)
+      - Mac and Windows (PlayStation)
+      - Native launcher (Linux, macOS, Windows)
+      - PlayStation Portable
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# one looks after them all, and the newest waiting looks once more when it ends
+concurrency:
+  group: macs
+  cancel-in-progress: false
+
+jobs:
+  again:
+    name: Run again what got no Mac
+    # not in a contributor's fork, nor for a pull request from a fork's branch called main
+    if: >-
+      github.repository == 'motherbyte/dreamports' && (github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event != 'pull_request'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      # to run a job again, and to read what GitHub said on it
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/macs
+            .github/stack
+            .github/workflows
+      - name: Run them again until a Mac turns up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/macs/macs.mjs
