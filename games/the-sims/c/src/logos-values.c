@@ -15,11 +15,6 @@ extern float pairs_0035EAA0[3][2], pairs_0035EAB8[3][2], pair_003CFA38[2];
 extern float pairs_003CFA60[8][2], pair_003CFC40[2], pairs_003D0790[2][2], pairs_003D07A0[2][2];
 extern float place_0035ECE0[3], size_0035ECF0[3], colours_0035ED00[4][3];
 
-// whether the start-up is at a step that isn't 0, for everything
-static int starts(int step, int which) {
-  return which == 0xFFFF && step != 0;
-}
-
 /** 0x0011E548: whether some bits of one of an object's words are set, and those bits cleared */
 int take_bits_0011E548(u32 *object, u32 which, u32 bits) {
   u32 *word = &object[1 + which];
@@ -30,14 +25,14 @@ int take_bits_0011E548(u32 *object, u32 which, u32 bits) {
 
 /** 0x001246E8: two runs of three words cleared */
 void clear_words_001246E8(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   for (int i = 0; i < 3; i++) cleared_0035EA0C[i] = 0;
   for (int i = 0; i < 3; i++) cleared_0035EA00[i] = cleared_0035EA0C[i];
 }
 
 /** 0x00130200: seven pairs of floats filled */
 void fill_pairs_00130200(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   pairs_0035EAA0[0][0] = -0.14f;
   pairs_0035EAA0[0][1] = 0.74f;
   pairs_0035EAA0[1][0] = -0.059f;
@@ -79,7 +74,7 @@ u32 *start_0013B208(u32 *object) {
 
 /** 0x0013BC68: eight pairs of floats filled */
 void fill_pairs_0013BC68(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   pairs_003CFA60[0][0] = 0.184375f;
   pairs_003CFA60[0][1] = 0.175f;
   pairs_003CFA60[1][0] = 0.2f;
@@ -98,7 +93,7 @@ void fill_pairs_0013BC68(int step, int which) {
 
 /** 0x00141A80: a place, a size and four colours filled */
 void fill_colours_00141A80(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   place_0035ECE0[0] = 70.0f;
   place_0035ECE0[1] = -150.0f;
   place_0035ECE0[2] = 200.0f;
@@ -121,14 +116,14 @@ void fill_colours_00141A80(int step, int which) {
 
 /** 0x001561E8: a pair of floats filled, -1 and 1 */
 void fill_pair_001561E8(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   pair_003CFC40[0] = -1.0f;
   pair_003CFC40[1] = 1.0f;
 }
 
 /** 0x00159120: two pairs of floats filled */
 void fill_pairs_00159120(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   pairs_003D0790[0][0] = 0.2f;
   pairs_003D0790[0][1] = 0.13f;
   pairs_003D0790[1][0] = 0.6f;
@@ -137,7 +132,7 @@ void fill_pairs_00159120(int step, int which) {
 
 /** 0x0015B440: two pairs of floats filled, as 0x00159120 fills its own */
 void fill_pairs_0015B440(int step, int which) {
-  if (!starts(step, which)) return;
+  if (which != 0xFFFF || step == 0) return;
   pairs_003D07A0[0][0] = 0.2f;
   pairs_003D07A0[0][1] = 0.13f;
   pairs_003D07A0[1][0] = 0.6f;
