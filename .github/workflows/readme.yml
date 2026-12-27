@@ -1,8 +1,8 @@
 name: Readme
 
-# Writes the table of Dreamports in docs/STATUS.md, each game's progress map and each version's port map from main's
-# own files, so pull requests leave them alone and can't conflict over them (docs/TRACKING.md). main only takes pull
-# requests, so this opens one with only those files and merges it. It runs only main's code and asks no model. It runs
+# Writes the table of Dreamports in docs/STATUS.md, each game's progress map and each version's port map and
+# progress.json, what its recordings come to, from main's own files, so pull requests leave them alone and can't
+# conflict over them (docs/TRACKING.md). main only takes pull requests, so this opens one with only those files and merges it. It runs only main's code and asks no model. It runs
 # on a schedule, not on each merge, as each commit it makes has main's checks to pass and the site to build again, and
 # several merges share one.
 on:
@@ -40,6 +40,7 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: node tools/dp.mjs portmap --write
+      - run: node tools/dp.mjs results --write
       - run: node tools/dp.mjs readme
       - name: Open and merge the pull request
         env:

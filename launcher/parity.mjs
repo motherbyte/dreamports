@@ -19,6 +19,7 @@ import { buildLauncher, sdl3Flags, sharedLibExt } from '../tools/lib/c.mjs';
 import { findChrome, go, openChrome, until } from '../tools/lib/chrome.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 import { serveRepository } from '../tools/lib/server.mjs';
+import { currentProgress } from '../tools/lib/progress.mjs';
 import { currentPortMap } from '../tools/portmap.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -257,16 +258,19 @@ function serializeScript(steps) {
 }
 
 /**
- * gamesDir, or when a port map kept in it is behind the game's code, as `main` writes those some hours after the code
- * (tools/portmap.mjs), a copy of it with them made again: the website's numbers are the code's own, and the launcher
- * reads its from the files. `portMapOf` gives a version's port map as its code makes it.
+ * gamesDir, or when a port map kept in it is behind the game's code, or a progress.json behind its recordings' results,
+ * as `main` writes those some hours after (tools/portmap.mjs, tools/results.mjs), a copy of it with them made again: the
+ * website's numbers are the code's and the results' own, and the launcher reads its from the files. `made` gives a
+ * version's of each, as it is now.
  */
-export function gamesWithPortMaps(gamesDir, work, portMapOf = currentPortMap) {
+export function gamesAsTheyAre(gamesDir, work, made = { 'port-map.json': currentPortMap, 'progress.json': currentProgress }) {
   const behind = new Map();
   for (const game of readdirSync(gamesDir)) {
     for (const version of [game, `${game}/c`]) {
-      const kept = join(gamesDir, version, 'proof', 'port-map.json'), now = portMapOf(version);
-      if (now && (!existsSync(kept) || JSON.stringify(JSON.parse(readFileSync(kept, 'utf8'))) !== JSON.stringify(now))) behind.set(version, now);
+      for (const [name, make] of Object.entries(made)) {
+        const kept = join(gamesDir, version, 'proof', name), now = make(version);
+        if (now && (!existsSync(kept) || JSON.stringify(JSON.parse(readFileSync(kept, 'utf8'))) !== JSON.stringify(now))) behind.set(version, { ...behind.get(version), [name]: now });
+      }
     }
   }
   if (!behind.size) return gamesDir;
@@ -291,7 +295,7 @@ export function gamesWithPortMaps(gamesDir, work, portMapOf = currentPortMap) {
       if (existsSync(proof)) lay(proof, join(folder, version, 'proof'), []);
       if (behind.has(version)) {
         mkdirSync(join(folder, version, 'proof'), { recursive: true });
-        writeFileSync(join(folder, version, 'proof', 'port-map.json'), JSON.stringify(behind.get(version)));
+        for (const [name, now] of Object.entries(behind.get(version))) writeFileSync(join(folder, version, 'proof', name), JSON.stringify(now));
       }
     }
   }
@@ -609,7 +613,7 @@ export async function checkParity({
   mkdirSync(work, { recursive: true });
   try {
     const program = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
-    const games = gamesWithPortMaps(gamesDir, work);
+    const games = gamesAsTheyAre(gamesDir, work);
     const modulesDir = buildRepoStubModules(work, games);
     const nativeStates = runNativeTrace(program, modulesDir, work, steps, games);
     const webStates = await runWebTrace(distDir, work, steps);

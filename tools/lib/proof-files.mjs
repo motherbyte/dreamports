@@ -1,12 +1,14 @@
 // A game's proof files, in games/<game>/proof/, which its versions in other languages share but for their own
-// progress.json and port-map.json, in games/<game>/<language>/proof/ (src/lib/languages.mjs):
+// results/, progress.json and port-map.json, in games/<game>/<language>/proof/ (src/lib/languages.mjs):
 // - original.json: the copy of the original the proof is measured on, { console, name, title, code, sha1 }, and for a game
 //   that chooses its own screen, `screen` (lib/screens.mjs)
 // - code-map.json: every function in that copy, its address and size, and nothing of its code: those in the cartridge,
 //   those the game makes in its work RAM, by their address there and their first bytes, and where the game copies
 //   the cartridge's code to run it, or has the BIOS unpack it there from the cartridge
 // - recordings/<name>.json: recorded play (recording.mjs)
-// - progress.json: what prove found, recording by recording, and the % it makes
+// - results/<name>.json: what prove found in each recording (results.mjs), which every number is added up from
+//   (progress.mjs), and progress.json, those numbers as `main` last wrote them
+// - followed.json: where the copy's instructions and data are, as following its code finds them (played.mjs)
 // - parts.json: the game's parts, each with the recording and frames that prove it once there are some, and its
 //   foundations, each piece with what it needs (src/lib/pieces.mjs)
 
@@ -251,24 +253,6 @@ export function watchesOf(codeMap, cartridge) {
     });
   }
   return watches;
-}
-
-/** What prove found so far, or a new record. */
-export function readProgress(game) {
-  const file = join(proofFolder(game), 'progress.json');
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { recordings: {} };
-}
-
-/** Writes what prove found: each recording's results on a few lines, its functions on one. */
-export function writeProgress(game, progress) {
-  const { recordings, ...totals } = progress;
-  const entries = Object.entries(recordings).sort(([a], [b]) => a.localeCompare(b)).map(([name, r]) => {
-    const fields = Object.entries(r).map(([key, value]) => `      ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
-    return `    ${JSON.stringify(name)}: {\n${fields.join(',\n')}\n    }`;
-  });
-  const top = Object.entries(totals).map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)}`);
-  mkdirSync(proofFolder(game), { recursive: true });
-  writeFileSync(join(proofFolder(game), 'progress.json'), `{\n${[...top, `  "recordings": {\n${entries.join(',\n')}\n  }`].join(',\n')}\n}\n`);
 }
 
 /** An address as the code map writes it: eight hexadecimal digits. */

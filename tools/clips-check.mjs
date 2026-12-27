@@ -7,7 +7,7 @@
 // changes the code or recordings of a game main has and links no clip of that game, since #1030: text with no clip
 // passes only when the step changes neither, or adds a game's first entry, which nobody can play yet (#1032), or, since
 // #1060, changes a game's code and no frame, and links the record of its proof in a clip's place: the record share
-// published of a whole proof of the very files that would merge, whose progress.json is main's own (lib/same-proof.mjs),
+// published of a whole proof of the very files that would merge, whose results are main's own (lib/same-proof.mjs),
 // or, since #1474, only proves functions of a game made a function at a time that has no recording yet, and names each
 // with its proof: every function it adds or changes a twin whose line in proof/proofs/ is of the code that would merge,
 // and nothing else of the game's code changed but declarations (lib/proven-step.mjs).

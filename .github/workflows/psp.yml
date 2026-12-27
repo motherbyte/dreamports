@@ -98,6 +98,7 @@ on:
       - 'tools/ps2/twin.mjs'
       - 'tools/psp/**'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
       - 'tools/start.mjs'

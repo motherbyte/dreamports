@@ -33,7 +33,8 @@
 
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
-import { readCodeMap, readPartsFile, readProgress, hex } from './lib/proof-files.mjs';
+import { readCodeMap, readPartsFile, hex } from './lib/proof-files.mjs';
+import { readRows } from './lib/progress.mjs';
 import { leftoverPieces, readPlayed, untouchedOf } from './lib/played.mjs';
 import { LOCAL } from './lib/paths.mjs';
 import { nameKey, pieceOf, planOf, stretchName, stretchOf, taskTitle } from '../src/lib/pieces.mjs';
@@ -361,7 +362,7 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
 
 // the tasks for what's left of a version whose parts are all played through, as the start of this file says
 async function openLeftovers({ version, repo, tracker, yes, update, parts, where, game, language }) {
-  const ran = Object.fromEntries(Object.entries(readProgress(version).recordings).map(([name, r]) => [name, r.functions ?? []]));
+  const ran = Object.fromEntries(Object.entries(readRows(version)).map(([name, r]) => [name, r.functions ?? []]));
   const pieces = leftoverPieces(untouchedOf(version, readCodeMap(version)).functions, parts.filter(part => part.recording), ran);
   // what each branch tests, when untouched --sort has been run here: the tasks say it
   const sorted = readSorted(version, readOriginal(version).sha1);

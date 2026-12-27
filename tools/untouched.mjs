@@ -1,5 +1,5 @@
 // npm run dp -- untouched <version> [--all]: what gameplay proven still leaves untouched in a version, from its
-// proof/played.json (lib/played.mjs), so the next thing to port or to record comes from the original and not from
+// recordings' results (lib/played.mjs), so the next thing to port or to record comes from the original and not from
 // anyone's memory (docs/STANDARD.md#how-progress-is-measured): the functions of the code map that never ran in a frame
 // that matched, those that ran with branches gone only one way, each with the address of the branch and the way nobody
 // has played, and the stretches of the cartridge's data never used. It prints the biggest of each; --all prints every
@@ -61,7 +61,7 @@ export async function run(args) {
     if (!copy) throw new Error(`It reads ${original.name}, SHA-1 ${original.sha1}. Show the tools your copy first: npm run dp -- rom <file>.`);
     return neverWritten(game, { original, codeMap, copy, address: flagged('--never-written'), allocators: flagged('--allocators'), write: args.includes('--write') });
   }
-  if (!readPlayed(game).places) throw new Error(`games/${game}/proof/played.json isn't there yet: npm run dp -- prove ${game} writes it.`);
+  if (!readPlayed(game).places) throw new Error(`games/${game}/proof/results/ says nothing of what was played yet: npm run dp -- prove ${game} writes it.`);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`It reads ${original.name}, SHA-1 ${original.sha1}. Show the tools your copy first: npm run dp -- rom <file>.`);
   await prepareCopy(copy.path, original.console);

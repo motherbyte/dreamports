@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { optionsOf } from '../update.mjs';
 import { shownOf, table, withRowOf } from '../readme.mjs';
 import { formatProofs, parseProofs } from '../lib/proofs.mjs';
+import { resultText } from '../lib/results.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from '../lib/merge-main.mjs';
 
 const START = '<!-- The proof tools write this table from each Dreamport\'s entry: npm run dp -- readme. -->';
@@ -17,6 +18,10 @@ const progress = recordings => `${JSON.stringify({ original: 'x', proven: Object
 const MAP = 'docs/progress/one.svg';
 const PORT = 'games/one/proof/port-map.json';
 const PROGRESS = 'games/one/proof/progress.json';
+const result = name => `games/one/proof/results/${name}.json`;
+// a recording's results in its own file, and what its row says
+const found = (matched, played = null) => resultText({ original: 'x', row: { matched }, played });
+const matched = name => (existsSync(join(cwd, result(name))) ? JSON.parse(read(result(name))).matched : null);
 
 let cwd;
 const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -208,7 +213,7 @@ test('refuses with changes not committed, and touches nothing', () => {
   assert.equal(read('games/one/code.js'), 'changed\n');
 });
 
-test('conflicts in every file the tools write settle by themselves', () => {
+test('conflicts in every file the tools write settle by themselves, and results get a file for each recording', () => {
   both({ 'docs/STATUS.md': readme('table mine'), [MAP]: 'map mine', [PORT]: 'port mine', [PROGRESS]: progress({ a: { matched: 5 }, b: { matched: 7 } }) },
     { 'docs/STATUS.md': readme('table main'), [MAP]: 'map main', [PORT]: 'port main', [PROGRESS]: progress({ a: { matched: 9 }, c: { matched: 3 } }) });
   assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
@@ -216,7 +221,7 @@ test('conflicts in every file the tools write settle by themselves', () => {
   assert.equal(read('docs/STATUS.md'), readme('table main'));
   assert.equal(read(MAP), 'map main');
   assert.equal(read(PORT), 'port main');
-  assert.deepEqual(JSON.parse(read(PROGRESS)).recordings, { a: { matched: 9 }, b: { matched: 7 }, c: { matched: 3 } });
+  assert.deepEqual(['a', 'b', 'c'].map(matched), [9, 7, 3]);
   assert.deepEqual(provedOnBothSides(cwd), ['one']);
 });
 
@@ -248,6 +253,65 @@ test('code is for a person, and the rest still settles, and a second run goes on
   assert.equal(git('log', '-1', '--format=%s'), 'Merge main');
   assert.equal(git('rev-list', '--parents', '-1', 'HEAD').split(' ').length, 3);
   assert.equal(git('status', '--porcelain'), '');
+});
+
+// main and the branch with each recording's results in its own file, from the same start
+function inFiles(files) {
+  git('rm', '-q', PROGRESS);
+  put({ [PROGRESS]: 'main\'s own 0', ...files });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+}
+
+test('two that each proved another recording have nothing to settle, and one both proved is the better (#2781)', () => {
+  inFiles({ [result('a')]: found(5), [result('b')]: found(5), [result('d')]: found(5) });
+  both({ [result('a')]: found(6), [result('c')]: found(2), [result('d')]: found(9) }, { [result('b')]: found(7), [result('d')]: found(8), [PROGRESS]: 'main\'s own 1' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(matched), [6, 7, 2, 9]);
+  assert.equal(read(PROGRESS), 'main\'s own 1');
+  assert.deepEqual(provedOnBothSides(cwd), ['one']);
+  keepMainsTable(cwd);
+  finishMerge(cwd, ['one'], 'Merge main');
+  assert.equal(git('status', '--porcelain'), '');
+});
+
+test('what main adds up by itself is no proof of the game, and the branch takes main\'s', () => {
+  inFiles({ [result('a')]: found(5) });
+  both({ [result('a')]: found(6), [PROGRESS]: 'the branch\'s' }, { [PROGRESS]: 'main\'s own 1' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.equal(read(PROGRESS), 'main\'s own 1');
+  assert.deepEqual(provedOnBothSides(cwd), []);
+});
+
+test('a branch from before each recording had its file brings what it proved, and main\'s stay', () => {
+  const PLAYED = 'games/one/proof/played.json';
+  const played = sets => JSON.stringify({ original: 'x', places: 4, code: 'code', recordings: sets, content: {} });
+  const was = { a: { matched: 5 }, b: { matched: 5 }, d: { matched: 5 }, e: { matched: 5 } };
+  put({ [PROGRESS]: progress(was), [PLAYED]: played({ a: 'a0', b: 'b0' }) });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+  // the branch proves a further, plays b otherwise with as much matched, adds c and takes e out
+  put({ [PROGRESS]: progress({ a: { matched: 8 }, b: { matched: 5 }, c: { matched: 2 }, d: { matched: 5 } }), [PLAYED]: played({ a: 'a1', b: 'b1', c: 'c1' }) });
+  git('switch', '-q', 'main');
+  git('rm', '-q', PLAYED);
+  put({ [PROGRESS]: 'main\'s own', [result('a')]: found(6, { places: 4, ran: 'a2', code: '' }), [result('b')]: found(5, { places: 4, ran: 'b0', code: '' }), [result('d')]: found(9), [result('e')]: found(5) });
+  git('switch', '-q', 'work');
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(matched), [8, 5, 2, 9, null]);
+  // what it played comes too, for `results --place` to follow
+  assert.deepEqual(['a', 'b', 'c'].map(name => JSON.parse(read(result(name))).played), ['a1', 'b1', 'c1'].map(ran => ({ places: 4, ran })));
+  assert.equal(read(PROGRESS), 'main\'s own');
+  assert.equal(existsSync(join(cwd, PLAYED)), false);
+  assert.deepEqual(provedOnBothSides(cwd), ['one']);
+  // one that proved nothing of the game takes main's as they are
+  git('merge', '--abort');
+  git('switch', '-qc', 'other', 'HEAD~1');
+  put({ 'other.txt': 'x' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(matched), [6, 5, null, 9, 5]);
+  assert.deepEqual(provedOnBothSides(cwd), []);
 });
 
 test('a progress.json that isn\'t JSON is for a person', () => {

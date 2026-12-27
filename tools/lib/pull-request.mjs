@@ -16,6 +16,7 @@ import { LOCAL, REPO } from './paths.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { currentPortMap } from '../portmap.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
+import { progressOf } from './progress.mjs';
 import { keptProofs } from './proof-pieces.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
 
@@ -42,7 +43,7 @@ export function proofAt(game, files) {
   try {
     const recordings = Object.fromEntries(list(`${shared}/recordings`).filter(name => name.endsWith('.json')).map(name => [name.slice(0, -5), json(`${shared}/recordings/${name}`)]));
     return proofOf(game, {
-      original: json(`${shared}/original.json`), map: json(`${shared}/code-map.json`), progress: json(`${own}/progress.json`),
+      original: json(`${shared}/original.json`), map: json(`${shared}/code-map.json`), progress: progressOf(files, { own, shared }),
       portMap: currentPortMap(game, files), parts: json(`${shared}/parts.json`), proofs: keptProofs(files, own) ?? undefined, recordings,
     });
   } catch {

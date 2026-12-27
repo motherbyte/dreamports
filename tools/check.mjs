@@ -32,6 +32,7 @@ function runProcess(name, command, args) {
 
 const DP_CHECKS = [
   ['portmap', './portmap.mjs'],
+  ['results', './results.mjs'],
   ['proofs', './proofs.mjs'],
   ['libraries', './libraries.mjs'],
   ['readme', './readme.mjs'],

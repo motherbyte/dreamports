@@ -240,7 +240,7 @@ test('the pull request\'s check reads each clip\'s measures, and the video they\
 test('the games whose code or recordings a step changes', () => {
   assert.deepEqual(gamesChanged([
     'games/sonic-battle/c/src/brain.c', 'games/sonic-battle/c/src/game.h', 'games/sonic-advance/proof/recordings/act-1.json',
-    'games/mega-man/src/main.js', 'games/sonic-advance/c/proof/progress.json', 'games/sonic-advance/c/proof/port-map.json',
+    'games/mega-man/src/main.js', 'games/sonic-advance/c/proof/results/title.json', 'games/sonic-advance/c/proof/port-map.json',
     'games/sonic-advance/notes/a-note.md', 'games/sonic-advance/entry.md', 'kit/gba/c/video.c', 'tools/share.mjs',
   ]), ['sonic-battle', 'sonic-advance', 'mega-man']);
   assert.deepEqual(gamesChanged(null), []);

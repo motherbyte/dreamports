@@ -1,0 +1,17 @@
+{
+  "original": "8cf4fbbe73f6b1907ab9997caab4c4e7d9708937",
+  "frames": 240,
+  "matched": 0,
+  "differs": [[0,239]],
+  "soundDiffers": [[2,2],[5,11],[67,68],[70,70],[108,111],[127,131],[180,181],[227,231]],
+  "onlyInOriginal": 1654,
+  "shows": {"fighter":"Cream"},
+  "saves": {"original":2,"dreamport":0,"same":0},
+  "functions": [],
+  "played": {
+    "places": 163246,
+    "ran": "7cExAQAAAMKg9U9tCU+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4GA==",
+    "code": "",
+    "used": "7cEBAQAAAICQ/q/uCAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABq"
+  }
+}

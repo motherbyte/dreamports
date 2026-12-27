@@ -79,10 +79,10 @@ test('a game starts only the light check, the site\'s build and its own proofs b
     assert.deepEqual(started(file), ['light: check', 'site: build'], file);
   }
   // a Game Boy Advance game's proofs by the same bytes, and those of a game whose console nothing says (#2751)
-  for (const file of ['games/sonic-advance/c/src/main.c', 'games/sonic-advance/c/proof/addresses.json', 'games/sonic-advance/proof/progress.json', 'games/a-game-with-no-entry/src/main.c']) {
+  for (const file of ['games/sonic-advance/c/src/main.c', 'games/sonic-advance/c/proof/addresses.json', 'games/sonic-advance/proof/results/title.json', 'games/a-game-with-no-entry/src/main.c']) {
     assert.deepEqual(started(file), ['light: check', 'site: build', 'proofs: test:rebuilt-proofs'], file);
   }
-  const gba = commands('games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/progress.json');
+  const gba = commands('games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/results/title.json');
   assert.deepEqual(gba, ['npm run check', 'npm run build', 'npm run test:rebuilt-proofs']);
   // no console's workflow reads a game
   assert.deepEqual(pulled('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);

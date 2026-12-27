@@ -1,8 +1,9 @@
 // npm run dp -- prove <game> [recording…]: plays each recording, from power-on, in the original (in the reference
 // emulator) and in the Dreamport (in a headless browser), compares every frame, its picture and its sound
-// (lib/sound.mjs), notes which of the original's functions ran in the frames that matched, updates the game's progress.json, which its gameplay
-// proven is measured with (docs/STANDARD.md#how-progress-is-measured), as its code ported is with its port map alone,
-// and makes a clip and stills of both side by side, with a clip and a still of the
+// (lib/sound.mjs), notes which of the original's functions ran in the frames that matched, writes each recording's
+// results to its own file (lib/results.mjs), which the game's gameplay proven is measured with
+// (docs/STANDARD.md#how-progress-is-measured), as its code ported is with its port map alone, and makes a clip and
+// stills of both side by side, with a clip and a still of the
 // Dreamport on its own. To help find where each of the game's parts starts and ends, it lists the frames where the
 // original's screen is one colour, as between one screen and the next, and with --stills <frames> keeps pictures of
 // those frames, as it does of each part's first and last, and it names any notes people left on what differs
@@ -13,7 +14,7 @@
 // recording also fails when its name names a character, or anything else original.json lists under `shows`, that the
 // original's own memory says it doesn't show as it ends (src/lib/shows.mjs), and when a part of it names what it reaches
 // and the original doesn't get there within the part's frames (src/lib/reaches.mjs). With --quick it stops at the first frame that differs, and says what differs
-// there, with no clip and nothing written to progress.json: a round of work, with the plain prove to finish it. The
+// there, with no clip and nothing written to its results: a round of work, with the plain prove to finish it. The
 // pictures and the clips stay in .dreamports/results/ on this computer: they show the game, so they never go in a commit.
 // Several recordings play at the same time, each in a page of the browser and a thread of this tool of its own, as many
 // as the computer has room for as it starts (lib/at-once.mjs), or as --at-once says. Each still prints everything it
@@ -26,8 +27,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { REPO, LOCAL, gameFolder, resultFolder, proofFolder } from './lib/paths.mjs';
-import { readOriginal, readRecordings, readCodeMap, readProgress, writeProgress, readParts, watchesOf, cartridgeOf, prepareCopy, otherVersions } from './lib/proof-files.mjs';
+import { REPO, LOCAL, gameFolder, resultFolder } from './lib/paths.mjs';
+import { readOriginal, readRecordings, readCodeMap, readParts, watchesOf, cartridgeOf, prepareCopy, otherVersions } from './lib/proof-files.mjs';
 import { copyWith } from './lib/copies.mjs';
 import { buttonNames, originalPlay, namesNeverInPlay, readRecording, startSavesOf } from './lib/recording.mjs';
 import { serveRepository } from './lib/server.mjs';
@@ -42,7 +43,7 @@ import { makeFilter, soundOf, soundListsOf, NEAR } from './lib/sound.mjs';
 import { compareState, describeState } from './lib/state.mjs';
 import { compareMemory, describeMemory, memoryBytes, memorySpec, workMemoryOf } from './lib/memory.mjs';
 import { makeMemoryHash } from './lib/memory-hash.mjs';
-import { fromStartPoint, gameplayText, leftToDo, measure, percentText } from '../src/lib/entries.mjs';
+import { fromStartPoint, gameplayText, leftToDo, percentText } from '../src/lib/entries.mjs';
 import { currentPortMap } from './portmap.mjs';
 import { readProof } from './readme.mjs';
 import { keepPartFunctions, PART_FUNCTIONS, readPartFunctions } from './lib/part-functions.mjs';
@@ -50,7 +51,7 @@ import { referenceOf } from './lib/reference.mjs';
 import { compareTimes, describeTimes, instructionsOf } from './lib/time-check.mjs';
 import { CONSOLES } from '../kit/consoles.js';
 import { compareCardSaves, compareSaves, fromFrame, readLeftover } from './lib/saves.mjs';
-import { cellsOf, contentIn, finderOf, followsContent, layoutOf, outsideIn, playedIn, readPlayed, startedIn, writePlayed } from './lib/played.mjs';
+import { cellsOf, contentIn, finderOf, followsContent, layoutOf, outsideIn, playedIn, readPlayed, startedIn } from './lib/played.mjs';
 import { clearReusableRecording, computeBaselineProveContext, computeProveContext, saveReusableRecording, tryReuseRecording } from './lib/recording-cache.mjs';
 import { checkSizes, firstOtherSize } from './lib/screens.mjs';
 import { notesAbout } from './notes.mjs';
@@ -61,6 +62,9 @@ import { reachedAt, whyUnreached } from '../src/lib/reaches.mjs';
 import { goalsNamed, heldOver, readRoute } from './lib/route.mjs';
 import { CLIP_FRAMES, recordingHash, mainProof, firstChanged, clipWindow, newFramesIn, clipProblems, changedText } from './lib/clips.mjs';
 import { keepRecord, recordOf } from './lib/same-proof.mjs';
+import { currentProgress, keepResults, progressText, readRows } from './lib/progress.mjs';
+import { rowKept } from './lib/results.mjs';
+import { filesAt } from './lib/files.mjs';
 import { DIFFERS_AS_BEFORE, provenBefore, worseThan } from './lib/as-before.mjs';
 import { asksForProofs } from './lib/proofs.mjs';
 import { firstApart, listsIn } from './lib/draw-lists.mjs';
@@ -170,11 +174,11 @@ export async function run(args) {
   if (codeMap && codeMap.original !== original.sha1) throw new Error(`games/${game}/proof/code-map.json is for another copy than original.json names.`);
   reference.ensureOriginal(console.log);
 
-  const progress = readProgress(game);
+  const progress = { original: original.sha1, recordings: readRows(game, undefined, original.sha1) };
   // a whole game's plain proof says in full only what's news: the recordings that came out as when last proven, and
   // that this step changed nothing in, are summed up at the end
   const summing = !names.length && !quick && !asked.length && !args.includes('--all');
-  const asBefore = (result, name) => !result.changed && !result.wrong && !result.neverInPlay.length && !result.unreached?.length && JSON.stringify(keptOf(result)) === JSON.stringify(progress.recordings[name]);
+  const asBefore = (result, name) => !result.changed && !result.wrong && !result.neverInPlay.length && !result.unreached?.length && sameRow(keptOf(result), progress.recordings[name]);
   // a game in C's plain play in a browser is kept with what it ran, and a whole proof takes it in place of playing the
   // recording again while none of that has changed (lib/played-before.mjs)
   const reusing = summing && !allClips && !force, main = quick ? null : mainProof(game);
@@ -377,30 +381,21 @@ export async function run(args) {
   // the code that ran in matching play, from every recording there is, the ones not played now as they were last proven
   const all = new Set(readRecordings(game).map(r => r.name));
   for (const name of Object.keys(progress.recordings)) if (!all.has(name)) delete progress.recordings[name];
-  const totals = { original: original.sha1 };
-  if (codeMap) {
-    const proven = new Set(Object.values(progress.recordings).flatMap(r => r.functions));
-    Object.assign(totals, measure(codeMap.functions.map(f => ({ address: f.key, size: f.size })), proven));
-  } else {
-    console.log(`\nNo code map yet, so no code ported: npm run dp -- codemap ${game} makes one.`);
-  }
+  if (!codeMap) console.log(`\nNo code map yet, so no code ported: npm run dp -- codemap ${game} makes one.`);
   // what of the original's code was played in matching frames, the recordings not played now as they were (lib/played.mjs)
+  let ran = null;
   if (codeMap && reference.seesInstructions === true) {
-    const sets = new Map(), used = new Map(), made = new Map();
+    ran = { codeMap, cartridge: cartridgeOf(copyWith(original.sha1).path, original.console), sets: new Map(), used: new Map(), made: new Map() };
     recordings.forEach((recording, at) => {
       if (!results[at].played) return;
-      sets.set(recording.name, results[at].played.set);
-      used.set(recording.name, results[at].played.used);
-      for (const [index, bytes] of results[at].played.made) made.set(index, bytes);
+      ran.sets.set(recording.name, results[at].played.set);
+      ran.used.set(recording.name, results[at].played.used);
+      for (const [index, bytes] of results[at].played.made) ran.made.set(index, bytes);
     });
-    const { total, played, percent, content } = writePlayed(game, { original: original.sha1, codeMap, cartridge: cartridgeOf(copyWith(original.sha1).path, original.console), sets, used, made, all });
-    // Gameplay proven is the lower of the code played and the content used (docs/STANDARD.md), so the code's share
-    // alone must not become the number: on a console whose data the tools don't follow yet, as the NES, progress.json
-    // gets neither, and the game's gameplay proven stays its parts. played.json still says what ran, for untouched
-    // A copy with no data of its own, as a PlayStation 2 program given alone, with no disc, has no content to count
-    if (content) Object.assign(totals, { played: { total, played, percent }, ...(content.total ? { content } : {}) });
   }
-  writeProgress(game, { ...totals, recordings: progress.recordings });
+  // each recording's in its own file, and what they come to together added up from those (lib/progress.mjs)
+  keepResults(game, { original: original.sha1, rows: progress.recordings, ran });
+  const totals = currentProgress(game);
   // what each part runs of the original, for a game whose parts are a version's tasks: only where the game keeps it
   if (codeMap && readPartFunctions(game) && !saysFunctions(reference)) {
     console.log(`\ngames/${versionOf(game).game}/proof/${PART_FUNCTIONS} was left as it is: ${CONSOLES[original.console]?.name ?? original.console}'s emulator doesn't say which functions it runs yet, so nothing says what each part runs there (docs/CONSOLES.md).`);
@@ -410,8 +405,8 @@ export async function run(args) {
   }
   // what a whole proof found, which share can show in place of a clip when the step changed no frame (lib/same-proof.mjs)
   if (!names.length) {
-    const file = `games/${game}/proof/progress.json`;
-    keepRecord(recordOf(game, { recordings: recordings.length, progress: readFileSync(join(REPO, file), 'utf8'), mains: mainProof(game)?.files(file) ?? null }));
+    const mains = main && currentProgress(game, filesAt(main.base, [`games/${versionOf(game).game}/proof`, `games/${game}/proof`]));
+    keepRecord(recordOf(game, { recordings: recordings.length, progress: progressText(totals), mains: mains ? progressText(mains) : null }));
   }
   // the two numbers the game shows now
   try {
@@ -444,7 +439,7 @@ export async function run(args) {
   return 1;
 }
 
-/** What progress.json keeps of what a recording found. */
+/** What a recording's file keeps of what it found (lib/results.mjs). */
 const keptOf = result => ({
   frames: result.frames,
   matched: result.matched,
@@ -458,23 +453,26 @@ const keptOf = result => ({
   functions: result.functions,
 });
 
+// whether a play found what the recording's file has, which it leaves as it is
+const sameRow = (found, row) => JSON.stringify(rowKept(row, found)) === JSON.stringify(row);
+
 // what `make` gives, made only once it's asked for, and once
 const once = make => {
   let made = null;
   return () => (made ??= { it: make() }).it;
 };
 
-// the lines that compare a play with what progress.json had before it, which say nothing once it has the play's
+// the lines that compare a play with what the recording's results were before it, which say nothing once they're the play's
 const SINCE_LAST_PROVEN = /^ {2}(?:Differs where it matched|Matches where it differed) when last proven: /;
 
 /**
  * What a kept play (lib/played-before.mjs) says for this folder's proof, or null when the recording has to play here
- * after all: progress.json has another result of it, or this step changed something in it and this folder doesn't have
+ * after all: its file has another result of it, or this step changed something in it and this folder doesn't have
  * the clip that shows it. What this step changed is worked out again, as main can have moved since. A recording it
  * changed nothing in leaves here what a play of it does, its report with no clip.
  */
 function foundAgain(game, recording, { found, change, clip, files }, row, main) {
-  if (JSON.stringify(keptOf(found)) !== JSON.stringify(row)) return null;
+  if (!sameRow(keptOf(found), row)) return null;
   const { name, frames } = recording, out = resultFolder(game, name), file = join(out, 'report.json'), base = main?.base ?? null;
   const parts = readParts(game).filter(p => p.recording === name && Array.isArray(p.frames) && p.frames.length === 2 && p.frames.every(Number.isInteger));
   const ran = change?.ran ? new Map(change.ran) : null;

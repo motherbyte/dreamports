@@ -115,6 +115,7 @@ on:
       - 'tools/prove.mjs'
       - 'tools/ps2/match.mjs'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/snes/**'
       - 'tools/start.mjs'

@@ -21,6 +21,7 @@ import { LOCAL, REPO, gameFolder, proofFolder, resultFolder } from '../lib/paths
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
 import { BACKGROUND, LOAD_AT, SQUARE, SQUARE_SIZE, SQUARE_Y } from './made-up-ps2.mjs';
 import { madeUpPs2Cards } from './made-up-ps2-cards.mjs';
+import { provenNow } from './proven.mjs';
 
 const GAME = 'test-ps2-cards';
 const WORK = join(LOCAL, 'test-ps2-cards');
@@ -43,11 +44,8 @@ const report = () => {
   const file = join(resultFolder(inC, 'still'), 'report.json');
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 };
-// what the last proof found of the cards, from the version's progress.json: { original, dreamport, same }
-const saves = () => {
-  const file = join(proofFolder(inC), 'progress.json');
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).recordings?.still?.saves ?? null : null;
-};
+// what the last proof found of the cards, from the version's results: { original, dreamport, same }
+const saves = () => provenNow(inC).recordings.still?.saves ?? null;
 const hex = number => `0x${(number >>> 0).toString(16).toUpperCase()}`;
 
 // the Dreamport in C: made-up-ps2-rpc.c with the program's tables filled in, or writing the frame after's number

@@ -1,0 +1,17 @@
+{
+  "original": "8cf4fbbe73f6b1907ab9997caab4c4e7d9708937",
+  "frames": 300,
+  "matched": 0,
+  "differs": [[0,299]],
+  "soundDiffers": [[2,220],[223,281],[294,299]],
+  "onlyInOriginal": 1654,
+  "shows": {"fighter":"Sonic"},
+  "saves": {"original":2,"dreamport":0,"same":0},
+  "functions": [],
+  "played": {
+    "places": 163246,
+    "ran": "7cExAQAAAMKg9U9tCU+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4GA==",
+    "code": "",
+    "used": "7cEBAQAAAICQ/q/uCAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABq"
+  }
+}

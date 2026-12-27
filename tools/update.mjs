@@ -97,6 +97,8 @@ export async function run(args) {
     }
     // a branch from before each file of C had its own (#2776) brings its proofs and names in the one file
     if (!tool('proofs', '--place')) return 1;
+    // and one from before each recording had its own (#2781), its results
+    if (!tool('results', '--place')) return 1;
     const games = [...new Set([game, ...provedOnBothSides(REPO)])];
     const added = newGames(REPO);
     for (const each of games) {

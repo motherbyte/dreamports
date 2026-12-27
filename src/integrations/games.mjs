@@ -173,9 +173,9 @@ const sendOn = (to) => `<!doctype html>
 // while they're tried (src/lib/languages.mjs)
 const KEPT_OFF = new Set(['notes', ...Object.values(TRIALS).map((trial) => trial.folder)]);
 
-// and the functions' proofs and the names of a version, a file for each file of C (tools/lib/proof-pieces.mjs), which
-// nothing on the site reads: hundreds of them, and the site can hold only so many files
-const PIECES = /(?:^|\/)proof\/(?:proofs|addresses)\//;
+// and the functions' proofs and the names of a version, a file for each file of C (tools/lib/proof-pieces.mjs), and its
+// results, a file for each recording (tools/lib/results.mjs), which nothing on the site reads: hundreds of them, and the site can hold only so many files
+const PIECES = /(?:^|\/)proof\/(?:proofs|addresses|results)\//;
 
 // copies a game's or a kit's files in parallel batches, leaving out names starting with a dot and what's kept off
 async function copy(from, to) {

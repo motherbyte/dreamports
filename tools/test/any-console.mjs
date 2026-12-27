@@ -13,6 +13,7 @@ import { fileAt, makePreview } from '../lib/preview.mjs';
 import { serveRepository } from '../lib/server.mjs';
 import { connect, giveFile, go, openChrome, until } from '../lib/chrome.mjs';
 import { createHash } from 'node:crypto';
+import { provenNow } from './proven.mjs';
 
 const GAME = 'test-made-up';
 const WORK = join(LOCAL, 'test-consoles');
@@ -21,6 +22,8 @@ const CAPTURES = join(LOCAL, 'captures', GAME);
 const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
 const MAP = join(REPO, 'docs', 'progress', `${GAME}.svg`);
+// what prove found in the recording of every button, in its own file (lib/results.mjs)
+const BUTTONS_RESULTS = join(proofFolder(GAME), 'results', 'buttons.json');
 const MEDIA = join(REPO, 'public', 'media');
 
 // what its cartridge holds: a colour for no button, A, B and Start, then its bar's
@@ -212,8 +215,7 @@ async function main() {
   const same = report('buttons');
   check(run.status === 0 && same.matched === 260 && same.sound.heard, `every frame of the picture and the sound matches at another screen, rate and frame time: ${same.matched} of ${same.frames}`);
   if (run.status) console.log(run.out);
-  const progress = JSON.parse(readFileSync(join(proofFolder(GAME), 'progress.json'), 'utf8'));
-  check(progress.recordings?.buttons?.frames === 260 || !!progress.parts, 'prove keeps what it found in progress.json');
+  check(provenNow(GAME).recordings.buttons?.frames === 260 && existsSync(BUTTONS_RESULTS), 'prove keeps what it found in the recording\'s own file');
   run = dp('prove', GAME, 'later');
   check(run.status === 0 && report('later').matched === 40, `a start point writes to the core's work memory, and matches from there: ${report('later').matched} of ${report('later').frames}`);
   if (run.status) console.log(run.out);
@@ -265,9 +267,9 @@ async function main() {
   check(run.status !== 0 && !silent.firstPictureDifference && Math.abs(silent.sound.firstDifference?.frame - 60) <= 16, `a wrong sound with the right picture is found near frame 60: ${silent.sound.firstDifference?.frame}`);
 
   writeGame(GAME_CODE({ colourB: '0x001F' }));
-  const before = readFileSync(join(proofFolder(GAME), 'progress.json'));
+  const before = readFileSync(BUTTONS_RESULTS);
   run = dp('prove', GAME, 'buttons', '--quick');
-  check(run.status !== 0 && /120/.test(run.out) && before.equals(readFileSync(join(proofFolder(GAME), 'progress.json'))), `--quick stops at it and changes nothing: ${lastLine(run)}`);
+  check(run.status !== 0 && /120/.test(run.out) && before.equals(readFileSync(BUTTONS_RESULTS)), `--quick stops at it and changes nothing: ${lastLine(run)}`);
 
   run = dp('prove', GAME, 'buttons', '--quick', '--stills', '200');
   check(run.status !== 0 && existsSync(join(resultFolder(GAME, 'buttons'), 'stills', 'frame-200.png')), '--quick still goes on to a frame asked for, past the first that differs');
@@ -358,7 +360,7 @@ function holdsPartsToTheirGoal(walk) {
   const file = join(proofFolder(GAME), 'parts.json'), before = readFileSync(file, 'utf8');
   const all = { name: 'All of it', recording: 'buttons', frames: [0, 259] };
   const write = (...parts) => writeFileSync(file, `${JSON.stringify({ about: 'The game\'s parts.', parts }, null, 2)}\n`);
-  const kept = name => JSON.parse(readFileSync(join(proofFolder(GAME), 'progress.json'), 'utf8')).recordings[name];
+  const kept = name => provenNow(GAME).recordings[name];
   write(all, { name: 'The walk', recording: 'walk', frames: [0, walk.frames - 1], reaches: 'the-end' });
   let run = dp('prove', GAME, 'walk');
   const [[there] = []] = kept('walk').reached?.['the-end'] ?? [];
@@ -446,7 +448,6 @@ async function ownScreen(cartridge) {
   writeFileSync(copy, chosen);
   const original = { console: 'made-up', name: 'Test Made Up (World)', title: 'MADEUP', code: 'MU', sha1: createHash('sha1').update(chosen).digest('hex') };
   const said = screen => writeFileSync(join(proofFolder(GAME), 'original.json'), `${JSON.stringify({ ...original, ...(screen ? { screen } : {}) }, null, 2)}\n`);
-  const PROGRESS = join(proofFolder(GAME), 'progress.json');
   rmSync(proofFolder(GAME), { recursive: true, force: true });
   mkdirSync(join(proofFolder(GAME), 'recordings'), { recursive: true });
   said(null);
@@ -458,7 +459,7 @@ async function ownScreen(cartridge) {
   // a game that doesn't say so
   writeGame(GAME_CODE({ size: [40, 30] }));
   run = dp('prove', GAME, 'buttons');
-  check(run.status !== 0 && run.out.includes('"screen": [40,30]') && !existsSync(PROGRESS), `a game that doesn't say the size it shows fails, however its frames compare, and is told what to write: ${lastLine(run)}`);
+  check(run.status !== 0 && run.out.includes('"screen": [40,30]') && !existsSync(BUTTONS_RESULTS), `a game that doesn't say the size it shows fails, however its frames compare, and is told what to write: ${lastLine(run)}`);
   said([64, 48]);
   run = dp('prove', GAME, 'buttons');
   check(run.status !== 0 && run.out.includes('its original.json says 64 by 48') && run.out.includes('"screen": [40,30]'), 'nor does saying the wrong one pass');
