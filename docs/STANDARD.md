@@ -60,7 +60,7 @@ A function the original ran in recorded play where every frame matched doesn't c
 
 ### Twins and their proof
 
-A game made a function at a time can have its parts for tasks, so people finish what a player would know, such as a menu or a level: a part is then the functions the original runs in it, each with its proof as below, and it's done when its recording matches the original on every frame as well (`tools/README.md`, Its parts can be its tasks).
+A game made a function at a time can have its parts for tasks, so people finish what a player would know, such as a menu or a level: a part is then the functions the original runs in it, each with its proof as below, and it's done when its recording matches the original on every frame as well (`tools/README.md`, Its parts can be its tasks). In a big game the functions of a part are shared out in tasks of 10 to 20, and the part is done the same way, by its functions' proofs and its frames.
 
 A Dreamport is its original written again, function by function, and not only what someone played of it. What was played can match on every frame while a path nobody played is missing, with nothing showing it. So three rules say how a Dreamport's code is written and proven, and [Done](#done) asks for all three. They come from [#1458](https://github.com/motherbyte/dreamports/issues/1458), opened on 17 November 2026 after trials on seven consoles ([#1449](https://github.com/motherbyte/dreamports/issues/1449), [#1451](https://github.com/motherbyte/dreamports/issues/1451)), and they hold for every Dreamport, whoever makes it.
 

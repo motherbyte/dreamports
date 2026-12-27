@@ -79,6 +79,8 @@ const KEY = /^[0-9A-F]{8}(?:\/[0-9A-F]{16})?(?:@[^~]+)?(?:~vu)?$/;
 // how a group of functions is cut from the code map: at most this many, this much code, and never over this much
 // of the cartridge that isn't a function, which is the game's data
 const MOST_FUNCTIONS = 12, MOST_BYTES = 2048, WIDEST_GAP = 0x400;
+// how a big game's functions are cut into tasks (smallGroups): at least this many each, and at most
+export const LEAST_IN_TASK = 10, MOST_IN_TASK = 20;
 
 // where the console starts a Game Boy game
 const GB_START = 0x0100;
@@ -568,17 +570,49 @@ export function groupsOf(codeMap) {
   return groups.map(functions => ({ name: groupName(functions), first: functions[0].key, functions }));
 }
 
+/**
+ * Some of a code map's functions, `functions`, cut into tasks of LEAST_IN_TASK to MOST_IN_TASK of them, for a game whose
+ * parts are too big for a task each (lib/part-functions.mjs, #2784): [{ name, first, functions }] in the code map's
+ * order, a PlayStation 2 disc's programs one after another. A task with enough of them ends where two kilobytes of
+ * code or its program do, whatever lies between two of them, and what would be left over with too few goes in with the
+ * task before, or shares its functions with it. So only a list with fewer than LEAST_IN_TASK gives a smaller one, and
+ * the same list always comes out cut the same.
+ */
+export function smallGroups(codeMap, functions) {
+  const groups = [];
+  let group = [], bytes = 0;
+  for (const f of inProgramOrder(codeMap, functions)) {
+    if (group.length >= MOST_IN_TASK || (group.length >= LEAST_IN_TASK && (bytes + f.size > MOST_BYTES || program(f) !== program(group.at(-1))))) {
+      groups.push(group);
+      group = [];
+      bytes = 0;
+    }
+    group.push(f);
+    bytes += f.size;
+  }
+  if (group.length && group.length < LEAST_IN_TASK && groups.length) {
+    const both = [...groups.pop(), ...group], half = Math.ceil(both.length / 2);
+    groups.push(...(both.length <= MOST_IN_TASK ? [both] : [both.slice(0, half), both.slice(half)]));
+  } else if (group.length) groups.push(group);
+  return groups.map(functions => ({ name: groupName(functions), first: functions[0].key, functions }));
+}
+
 const groupName = functions => (functions.length === 1 ? `Function ${functions[0].key}` : `Functions ${functions[0].key} to ${functions.at(-1).key}`);
 
 /** The group someone means by `named`: a task's name or title, as "Functions 080001C4 to 0800024C in C", or the
- *  address of any function in it, as 0x080001C8. A task's name that no group goes by any more, as the code map found
+ *  address of any function in it, as 0x080001C8, or a function's key, as 000007A4@SOUND.IRX for one of a program of a
+ *  PlayStation 2 disc that isn't the one it boots. A task's name that no group goes by any more, as the code map found
  *  more functions since it was opened and its group ends elsewhere now, means the group its first function is in.
  *  null when none goes by it. */
 export function groupNamed(groups, named) {
   const whole = String(named).trim().replace(/^Task:\s*/i, '').toLowerCase(), said = whole.replace(/\s+in\s+\w+$/i, '');
   const byName = groups.find(group => group.name.toLowerCase() === whole) ?? groups.find(group => group.name.toLowerCase() === said);
   if (byName) return byName;
-  const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1] ?? /^functions? ([0-9a-f]{8})(?: to [0-9a-f]{8})?$/.exec(said)?.[1];
+  // its first function's key, or the one key said: another program's is its address in that program, so never an address alone
+  const key = (/^functions? (\S+)(?: to \S+)?$/.exec(said)?.[1] ?? whole).replace(/^0x/, '');
+  const byKey = /[@~]/.test(key) ? groups.find(group => group.functions.some(f => f.key.toLowerCase() === key)) : null;
+  if (byKey) return byKey;
+  const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1] ?? /^functions? ([0-9a-f]{8})(?: to \S+)?$/.exec(said)?.[1];
   if (!digits) return null;
   const address = parseInt(digits, 16);
   return groups.find(group => group.functions.some(f => inBootProgram(f) && address >= f.address && address < f.address + f.size)) ?? null;

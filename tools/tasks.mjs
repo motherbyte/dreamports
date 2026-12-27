@@ -27,7 +27,9 @@
 // left. So many that nobody has taken are open at once and no more, the first in the map's order, and running it again
 // opens the next as those are taken (#2758). --update writes the open ones again from where their functions stand now,
 // with its title when its group ends elsewhere since the code map found more functions. Its parts stay as names for people and as what its
-// recordings are for, and get no tasks. A game has hundreds of such tasks and GitHub holds 100 issues under one, so
+// recordings are for, and get no tasks, unless the game keeps which functions each part runs (lib/part-functions.mjs):
+// then each part is a task, and in a big game its functions come in tasks of 10 to 20 that name it, before the part's
+// own, which is for its recording and its frames (#2784). A game has hundreds of such tasks and GitHub holds 100 issues under one, so
 // the claims workflow puts each under the issue of the stretch of the game's code its first function is in, which is
 // under the version's issue (src/lib/pieces.mjs, #1473), and no run of this fills an issue.
 
@@ -44,8 +46,8 @@ import { createForge } from './lib/forge.mjs';
 import { field, readClaims } from './lib/claims.mjs';
 import { kindText, readSorted } from './untouched.mjs';
 import { readOriginal } from './lib/proof-files.mjs';
-import { asksForProofs, groupNamed, KEEPS_PROOFS, stateOf, stateText } from './lib/proofs.mjs';
-import { leftOf, readPartFunctions, tasksOf } from './lib/part-functions.mjs';
+import { asksForProofs, groupNamed, KEEPS_PROOFS, LEAST_IN_TASK, MOST_IN_TASK, stateOf, stateText } from './lib/proofs.mjs';
+import { leftOf, readPartFunctions, tasksOf, waitsOnTasks } from './lib/part-functions.mjs';
 import { dreamports } from './readme.mjs';
 
 const USAGE = 'Usage: npm run dp -- tasks <game>[/c] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--yes] [--update]';
@@ -194,16 +196,18 @@ export function startsByPart(parts, kept, language, pieces) {
  * taken, and `waiting` how many more come after them. A task is taken when it's somebody's or in `reviewing`, the tasks
  * in review (src/lib/pieces.mjs), and one with nothing left to prove isn't counted either (#2758). A closed task whose
  * group isn't proven any more gets a new one. A group that is a part of the game (lib/part-functions.mjs) also needs its recording, and with `played`, the names
- * of the parts the version has proven, to be one of them.
+ * of the parts the version has proven, to be one of them. Where a part's functions have tasks of their own, the part's
+ * is wanted only once they're proven, and an open task of a part takes no place from those of functions (#2784).
  */
 export function functionTasks(groups, states, pieces, language = 'c', most = FREE_AT_ONCE, played = null, reviewing = new Map()) {
   // the group each open task is for: the one of its name, or the one its first function is in now (groupNamed)
   const tasks = pieces.filter(piece => piece.state === 'open' && pieceOf(piece).language === language).map(piece => ({ piece, group: groupNamed(groups, pieceOf(piece).name) }));
   const opened = new Set(tasks.map(task => task.group)), has = group => opened.has(group);
-  const unproven = groups.filter(group => leftOf(group, states, played));
+  const unproven = groups.filter(group => leftOf(group, states, played) && !waitsOnTasks(group, states));
+  const big = groups.some(group => group.divided);
   const open = groups.filter(has), missing = unproven.filter(group => !has(group));
   const untaken = new Set(tasks.filter(({ piece }) => !piece.assignees?.length && !reviewing.has(piece.number)).map(task => task.group));
-  const free = unproven.filter(group => untaken.has(group));
+  const free = unproven.filter(group => untaken.has(group) && !(big && group.part));
   const wanted = missing.slice(0, Math.max(0, most - free.length));
   return { open, wanted, waiting: missing.length - wanted.length };
 }
@@ -224,7 +228,7 @@ export function functionTaskText(version, group, states) {
     '### Game folder', '', game, '',
     '### Kind', '', 'Something else', '',
     '### What it is', '',
-    `${group.name}: ${many ? `${group.functions.length} functions of the original that sit together in its code` : 'a function of the original'}, from the game's code map. ${many ? 'Each' : 'It'} needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`):`,
+    `${group.name}: ${group.of ? `${many ? `${group.functions.length} functions` : 'a function'} the original runs in *${group.of}*, a part of the game, and in no part before it, in the order of` : `${many ? `${group.functions.length} functions of the original that sit together in its code` : 'a function of the original'}, from`} the game's code map. ${many ? 'Each' : 'It'} needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`):`,
     '', ...group.functions.map(line), '',
     `\`npm run dp -- read ${game} <address>\` prints a function from your own copy. \`npm run dp -- match ${version} <address>\` says whether its twin comes out as the original's bytes, and \`npm run dp -- twin ${version} <address>\` whether it leaves the same memory as the original's over thousands of calls that take every path of it. Each keeps what it proves, and nothing else does. \`npm run dp -- proofs ${version} ${group.first}\` lists these functions as they stand now.`,
     '',
@@ -268,7 +272,12 @@ export function partTaskText(version, group, states) {
   };
   const left = group.functions.filter(f => !states.get(f.key)?.kind), done = group.functions.length - left.length;
   const count = n => n.toLocaleString('en');
-  const what = !group.recorded ? [
+  // a big game's part, whose functions are in tasks of their own (lib/part-functions.mjs): its own is for its frames
+  const what = group.divided ? [
+    `${group.name}, one of the game's parts. The original runs ${count(group.functions.length)} functions in it that no part before it runs, from its recording, and ${done === group.functions.length ? 'each has its proof' : `${count(left.length)} ${left.length === 1 ? 'has' : 'have'} no proof yet`}. They come in tasks of their own, of ${LEAST_IN_TASK} to ${MOST_IN_TASK} functions each, so many people can work on it at once: take one of those, which say they're of *${group.name}*. \`npm run dp -- tasks ${version} --yes\` opens the next ones as they're taken.`,
+    '',
+    `This task is what's left once each of them has its proof: having the game's code call the twins where the original calls them, until the part's recording matches the original on every frame. \`npm run dp -- proofs ${version} ${named}\` lists every one of its functions as they stand now.`,
+  ] : !group.recorded ? [
     `${group.name}, one of the game's parts. It has no recording of the original yet, which is where its task starts: a recording that plays the whole part on the original, named with the part's first and last frames in \`games/${game}/proof/parts.json\` (\`tools/README.md#proving-a-part\`). \`npm run dp -- prove ${version}\` then keeps the functions the original runs in it, and \`npm run dp -- tasks ${version} --update --yes\` lists them here.`,
   ] : [
     `${group.name}, one of the game's parts. The original runs ${count(group.functions.length)} function${group.functions.length === 1 ? '' : 's'} in it that no part before it runs, from its recording, and ${done === group.functions.length ? 'each has its proof' : `${count(left.length)} ${left.length === 1 ? 'has' : 'have'} no proof yet`}. Each needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`). The part plays as its functions come in, and it can go out in more than one pull request, each with the proofs it adds and naming this task with \`Refs\` until the last. ${NAMED_ONLY(version)}`,
@@ -334,8 +343,8 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
   }
   const left = group => group.functions.filter(f => !states.get(f.key)?.kind).length;
   if (!yes) {
-    const about = group => (group.part ? (group.recorded ? `${left(group)} of ${group.functions.length} to prove, a part of the game` : 'a part of the game with no recording of the original yet') : `${left(group)} of ${group.functions.length} to prove, in ${stretchName(stretchOf(group.functions[0].address))}`);
-    console.log(`${version} is made a function at a time, so its tasks are ${byPart ? 'its game\'s parts, each with the functions the original runs in it, then groups of what no part runs' : 'groups of functions from its code map'}. A task for each of these ${wanted.length} would open with ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(group => `  ${group.name}: ${about(group)}`).join('\n')}`);
+    const about = group => (group.part ? (group.recorded ? `${left(group)} of ${group.functions.length} to prove, a part of the game` : 'a part of the game with no recording of the original yet') : `${left(group)} of ${group.functions.length} to prove, in ${group.of ?? stretchName(stretchOf(group.functions[0].address))}`);
+    console.log(`${version} is made a function at a time, so its tasks are ${byPart ? groups.some(group => group.divided) ? `its game's parts, their functions in tasks of ${LEAST_IN_TASK} to ${MOST_IN_TASK} and then each part's own, and last the functions no recorded part runs` : 'its game\'s parts, each with the functions the original runs in it, then groups of what no part runs' : 'groups of functions from its code map'}. A task for each of these ${wanted.length} would open with ${where} in ${tracker.repo}, public and in your name:\n${wanted.map(group => `  ${group.name}: ${about(group)}`).join('\n')}`);
     console.log(`\nNothing was opened: --yes opens them, once you have said yes.${later}`);
     return 0;
   }

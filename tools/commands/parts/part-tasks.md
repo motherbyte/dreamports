@@ -8,6 +8,8 @@ Nothing says which functions a part runs until the original has been played thro
 
 A later part can be recorded before the parts before it are done. Its task then has what it runs that the earlier parts don't, and those functions can be proven right away, as a proof needs nothing played.
 
+In a big game, `tasks --update --yes` says in the part's task that its functions come in tasks of their own, 10 to 20 each. Then run `npm run dp -- tasks <version> --yes`, which opens the first of them, before `find` again: it gives one of those, and `tools/commands/parts/functions.md` is the guide for it. The part's own task comes back once each of its functions has its proof, and what's left of it is to let the game play them, as below.
+
 ## Its functions, a few at a time
 
 Plan bottom-up waves with `npm run dp -- proofs <version> "<part>" --waves` so leaf functions come first and callers follow. Work in waves of 15 to 30 independent functions at a time (or split into parallel worker subagents writing separate `.c` files when your agent supports them): generate C drafts with one `npm run dp -- read <game> <addr1> <addr2> ... --draft --quiet` call, read the `.dreamports/read/<game>/<key>.c` drafts instead of raw assembly unless checking a quirk, write clean twins, and prove the wave together with `match` (using `--permute --write` for minor compiler quirks) or `twin` (`tools/commands/parts/functions.md`) so whole parts finish in one session and pay `ready` once. Avoid reading whole decompilation files or unrelated source files. Fix twins from `match`/`twin`, never from pictures.

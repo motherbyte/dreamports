@@ -237,7 +237,7 @@ async function showWaves(version, named, codeMap, states, groups) {
     console.log(`${targetGroup.name} of ${version} has no recording of the original yet, so nothing says which functions it runs yet.`);
     return 0;
   }
-  const targetFunctions = targetGroup ? targetGroup.functions : groups.flatMap(g => g.functions);
+  const targetFunctions = targetGroup ? targetGroup.functions : groups.filter(g => !g.divided).flatMap(g => g.functions);
   const provenKeys = new Set([...states.values()].filter(s => s.kind).map(s => s.key));
   const readBytes = await byteReaderFor(original, codeMap);
   const { waves, totalUnproven } = planCallWaves({ console: original.console, functions: targetFunctions, provenKeys, readBytes });
@@ -264,7 +264,7 @@ async function showWaves(version, named, codeMap, states, groups) {
 function show(version, group, states) {
   const proven = group.functions.filter(f => states.get(f.key).kind).length;
   if (group.part && !group.recorded) return console.log(`${group.name} of ${version} is a part of the game with no recording of the original yet, so nothing says which functions it runs: tools/README.md#proving-a-part, then npm run dp -- prove ${version}.`);
-  console.log(`${group.name} of ${version}, ${plural(group.functions.length, 'function')}${group.part ? ' the original runs in it that no part before it does' : ''}, ${count(proven)} proven:`);
+  console.log(`${group.name} of ${version}, ${plural(group.functions.length, 'function')}${group.part ? ' the original runs in it that no part before it does' : group.of ? ` of ${group.of}` : ''}, ${count(proven)} proven:`);
   for (const line of groupLines(group, states)) console.log(line);
 }
 
