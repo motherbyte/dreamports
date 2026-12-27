@@ -24,7 +24,7 @@ import { hex, inBootProgram, readCodeMap } from '../lib/proof-files.mjs';
 import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { versionTwins } from '../lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText, wroteItself } from '../lib/proofs.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { addressIn, runIn, twinsIn } from '../gba/match.mjs';
 import { GCC } from './gcc.mjs';
@@ -420,6 +420,8 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
   const { program, gp } = await on.programOf(copy.path, original.sha1);
 
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
   const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
   // the shared library each of the version's files from the kit is of (../lib/libraries.mjs)
   const libraryOf = new Map(libraries.flatMap(library => library.files.map(file => [file, library.library])));
@@ -572,6 +574,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
               if (write) {
                 currentSource = outcome.sourceText;
                 writeFileSync(file, currentSource);
+                wroteItself(game, was, targetKeys);
                 matched = true;
                 same++;
                 sameBytes += f.bytes;
@@ -612,7 +615,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
   if (!asksForProofs(game)) {
     // a version made a part at a time keeps no proofs, and nothing is said of them
   } else if (more) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
-  else for (const line of keptText(game, keepProofs(game, { kind: 'bytes', proven, failed: differing.map(f => f.key) }), 'bytes')) log(line);
+  else for (const line of keptText(game, keepProofs(game, was, { kind: 'bytes', proven, failed: differing.map(f => f.key) }), 'bytes')) log(line);
   if (kept.length === 1) log(`Each of the original's instructions is beside the twin's in ${kept[0]}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);
   else if (kept.length > 1) log(`The differing functions' instructions are beside their twins' in:\n${kept.map(path => `  ${path}`).join('\n')}\nThey come from your copy of the game: never put them in a commit, an issue or a pull request. A coding agent that reads them sends them to the company that runs the agent's model.`);
   return 0;

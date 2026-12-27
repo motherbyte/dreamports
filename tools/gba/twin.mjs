@@ -49,7 +49,7 @@ import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { hardwareJobs } from '../lib/at-once.mjs';
 import { cKit, keptObject, lazyStackedCopies, SAME_FLAGS, stackedCopies, twinsFolder, WASM_FLAGS } from '../lib/c.mjs';
 import { scopeTwinsInTree, versionTwins } from '../lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText, originalMarks, twinMarks } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText, originalMarks } from '../lib/proofs.mjs';
 import { keepRuns, readRuns, runsBefore } from '../lib/twin-runs.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { NOT_TAKEN, TAKEN, WENT_ELSEWHERE, WENT_ON, instructionsOf, readUnreachable, waysLeft } from '../lib/played.mjs';
@@ -2554,6 +2554,8 @@ export async function twin(game, options = {}) {
   if (!(await verifyCopySha1(copy, original.sha1, readCopy))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
 
   const starts = new Set(codeMap.functions.filter(f => !f.bytes).map(f => f.address));
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
   // every function the version defines, by name, and every name with an address, as match and the build read them
   const { folder, shifts, files, twinsOf, twins, named, givenOf } = versionTwins(game, all.addresses ?? null);
   const addressOf = addressFinder({ named, twins, shifts, startsFunction: address => starts.has(address) });
@@ -2668,11 +2670,11 @@ export async function twin(game, options = {}) {
   const { ways: ruledOut } = readUnreachable(game);
   const proven = [], differing = [];
   // the runs of other seeds kept on this computer, of functions their calls found the same without taking every path,
-  // for a run that keeps its proofs (../lib/twin-runs.mjs, #1768), and the marks they go with: the twin's and the
-  // original's as they are now
+  // for a run that keeps its proofs (../lib/twin-runs.mjs, #1768), and the marks they go with: the twin's as
+  // the run started and the original's
   const keeping = asksForProofs(game) && !all.addresses && all.calls >= KEPT_FROM && !again;
   let kept = keeping ? readRuns(game) : null;
-  const marksNow = keeping ? twinMarks(game, codeMap) : null, markOf = keeping ? originalMarks(game, codeMap) : null;
+  const marksNow = keeping ? was.marks : null, markOf = keeping ? originalMarks(game, codeMap) : null;
   const byKey = new Map(codeMap.functions.map(f => [f.key, f]));
   const marksOf = key => ({ twin: marksNow?.get(key)?.mark ?? null, original: byKey.has(key) && markOf ? markOf(byKey.get(key)) : null });
   const earlier = address => (kept ? runsBefore(kept, hex(address), marksOf(hex(address)), all.seed) : []);
@@ -2774,7 +2776,7 @@ export async function twin(game, options = {}) {
         log(`  ${LABELS[f.kind]}  ${at(f.address)} ${f.name}${f.kind === 'same' ? ', ' : ': '}${f.line}`);
       }
       if (kept) {
-        kept = keepRuns(game, all.seed, result.functions.filter(f => f.address !== null).map(f => ({ key: hex(f.address), marks: marksOf(hex(f.address)), kind: f.kind, whole: f.whole === true && !f.runs, calls: f.compared, ran: f.ran })));
+        kept = keepRuns(game, was, all.seed, result.functions.filter(f => f.address !== null).map(f => ({ key: hex(f.address), marks: marksOf(hex(f.address)), kind: f.kind, whole: f.whole === true && !f.runs, calls: f.compared, ran: f.ran })));
       }
     }
   } finally {
@@ -2805,6 +2807,6 @@ export async function twin(game, options = {}) {
   if (!asksForProofs(game)) return totals.differs || totals.never || totals.stopped ? 3 : 0;
   if (all.addresses) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
   else if (all.calls < KEPT_FROM) log(`Nothing was kept as proven: a proof by the same memory is over ${count(KEPT_FROM)} calls or more.`);
-  else for (const line of keptText(game, keepProofs(game, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
+  else for (const line of keptText(game, keepProofs(game, was, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
   return totals.differs || totals.never || totals.stopped ? 3 : 0;
 }
