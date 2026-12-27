@@ -1,0 +1,8 @@
+{
+  "about": "The names the twins in games/sonic-advance/c/ give the original's values and functions, each with its address in Sonic Advance (USA). A name that is a label, such as gUnknown_03004C54, says its own and isn't here.",
+  "addresses": {
+    "__thenan_df": "03000440",
+    "__thenan_sf": "03000458",
+    "__udivsi3": "080999E8"
+  }
+}

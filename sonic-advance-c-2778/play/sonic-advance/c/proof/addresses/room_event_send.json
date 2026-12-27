@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "CreateMultiplayerReceiveEventMgr": "08018230",
+    "CreateMultiplayerSendEventMgr": "080181AC",
+    "gRoomEventHandlers": "080B8464"
+  }
+}

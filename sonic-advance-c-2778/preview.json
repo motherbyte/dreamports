@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "enh/2778-build-writes-the-table",
+  "commit": "732ca90177ddf0d65a795c3b2b183dd98ac86d3c",
+  "made": "2026-12-27T02:51:17.852Z",
+  "about": "The build writes the table of the game's twins"
+}

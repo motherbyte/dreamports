@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "Task_PlayerEffect": "08040245",
+    "CreateItemTask_Shield_Normal": "0804B598",
+    "CreateItemTask_Invincibility": "0804B644",
+    "Task_Item_Invincibility": "0804BB65",
+    "CreateItemTask_Shield_Magnetic": "0804B6E8",
+    "Task_Item_Shield_Magnetic": "0804B961"
+  }
+}
