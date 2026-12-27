@@ -128,3 +128,22 @@ test('nobody signed in has nothing of their own', () => {
   const found = ask(g, { login: null, free: [g.title, g.options, g.jsTitle, g.jsOptions] });
   assert.deepEqual([found.do, found.piece], ['take', g.title]);
 });
+
+test('a part whose functions are in smaller tasks is never handed out, and asking for it gives the next of those', () => {
+  const part = task('The main menu in C', { by: ['sam'] }), taken = task('Functions 00001000 to 00001900 in C', { by: ['kim'] }), first = task('Functions 00001A00 to 00002300 in C'), other = task('Functions 00005000 to 00005900 in C');
+  const g = { pieces: [part, taken, other, first] }, divided = new Map([[part.number, [taken, first]]]);
+  // theirs or not, it isn't what they carry on with
+  assert.deepEqual([ask(g, { divided }).do, ask(g, { divided }).piece], ['take', other]);
+  part.assignees = [];
+  assert.equal(ask(g, { divided }).piece, other);
+  const named = ask(g, { divided, named: 'the main menu' });
+  assert.deepEqual([named.do, named.piece], ['take', first]);
+  assert.match(named.notes[0], /comes in smaller tasks, and this is the next free one of them/);
+  // one of them they have already comes first
+  taken.assignees = [{ login: 'sam' }];
+  assert.deepEqual([ask(g, { divided, named: 'the main menu' }).do, ask(g, { divided, named: 'the main menu' }).piece], ['carry-on', taken]);
+  // none of them free: tasks opens the next, and with no more to open it's another one
+  taken.assignees = first.assignees = [{ login: 'kim' }];
+  assert.equal(ask(g, { divided, named: 'the main menu', missing: () => 4 }).do, 'open-tasks');
+  assert.equal(ask(g, { divided, named: 'the main menu' }).piece, other);
+});

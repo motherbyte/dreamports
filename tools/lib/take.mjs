@@ -38,14 +38,17 @@ export function pieceNamed(pieces, named, language) {
  * of the tasks other sessions on this computer are making now (lib/taking.mjs): those are neither theirs to carry on
  * with nor free, whatever their claims say, as a second session is the same person to GitHub (#1863). `said` has
  * those of them whoever asks has a sentence of their own for, such as the folder a task is made in (#2440).
+ * `divided` has, by its number, each part whose functions are in tasks of their own and not all proven yet
+ * (lib/part-functions.mjs), with those tasks that are open: the part itself is never handed out, whoever has it, and
+ * asking for it gives the next of those (#2784).
  *
  * Returns { do, piece?, language?, notes }: 'carry-on' with a piece that's theirs already, 'take' a free one,
  * 'start-version' when the game has none in `language`, 'open-tasks' when its parts there have no tasks yet, or
  * 'stop' when nothing can be taken. `notes` are sentences on anything that didn't go as asked.
  */
-export function whatToTake({ pieces, free: freeOf, waiting, reviewing, login, language, languageNamed = false, named = null, has, missing, busy = new Set(), said = new Set() }) {
+export function whatToTake({ pieces, free: freeOf, waiting, reviewing, login, language, languageNamed = false, named = null, has, missing, busy = new Set(), said = new Set(), divided = new Map() }) {
   const open = pieces.filter(piece => piece.state === 'open');
-  const free = freeOf.filter(piece => !busy.has(piece.number));
+  const free = freeOf.filter(piece => !busy.has(piece.number) && !divided.has(piece.number));
   const called = piece => `#${piece.number} ${pieceName(piece)}`;
   // theirs, unless a pull request that isn't a draft has it in review, as that one is finished. One with a draft is
   // still being made, and by whom on this computer is `busy`'s to say (#2440)
@@ -60,6 +63,12 @@ export function whatToTake({ pieces, free: freeOf, waiting, reviewing, login, la
     if (!piece) notes.push(`No open task goes by "${named}".`);
     else if (busy.has(piece.number)) {
       // said above, and they take what comes next
+    } else if (divided.has(piece.number)) {
+      const its = divided.get(piece.number), own = its.find(theirs), next = own ?? free.find(other => its.includes(other));
+      if (next) return { do: own ? 'carry-on' : 'take', piece: next, notes: [`${called(piece)} comes in smaller tasks, and this is ${own ? 'your' : 'the next free'} one of them.`] };
+      notes.push(`${called(piece)} comes in smaller tasks, and none of those open is free.`);
+      // the next of its tasks may not be open yet, and tasks opens them in the order the parts come
+      if (missing(pieceOf(piece).language) > 0) return { do: 'open-tasks', language: pieceOf(piece).language, notes };
     } else if (theirs(piece)) return { do: 'carry-on', piece, notes };
     else if (free.includes(piece)) return { do: 'take', piece, notes };
     else {
@@ -75,7 +84,7 @@ export function whatToTake({ pieces, free: freeOf, waiting, reviewing, login, la
   // one they have already, when it's in the language they work in and waits on nothing. Another of theirs, in the
   // other language or waiting, isn't handed back in its place: it's said, and they take a free one (#1788)
   const held = new Set(waiting.map(wait => wait.piece));
-  const own = open.filter(theirs), ready = own.filter(piece => !held.has(piece));
+  const own = open.filter(piece => theirs(piece) && !divided.has(piece.number)), ready = own.filter(piece => !held.has(piece));
   const mine = ready.find(piece => pieceOf(piece).language === language);
   if (mine) return { do: 'carry-on', piece: mine, notes };
   const others = own.filter(piece => piece !== mine);

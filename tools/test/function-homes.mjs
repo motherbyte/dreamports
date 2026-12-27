@@ -9,6 +9,10 @@
 // holder issues and zero sub-issue limits, and twenty more once somebody has every one; `find`, `find --take`, `claim`, and the Make pages' portable discovery see
 // every task; deterministic `/claim` grants a claim instantly with zero bot; `proofs --check --task` goes by the
 // functions; and when the code map finds a function more, `tasks --update` renames affected open tasks in place.
+//
+// Then the same game with its parts for tasks, one of them of 600 functions (lib/part-functions.mjs, #2784): `tasks`
+// opens that part's functions in tasks of 10 to 20 that name it, `find --take` hands those out and never the part's
+// own, though somebody has it, until each of its functions has its proof.
 
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,6 +20,7 @@ import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, readCodeMap } from '../lib/proof-files.mjs';
+import { formatPartFunctions, PART_FUNCTIONS, tasksOf } from '../lib/part-functions.mjs';
 import { groupNamed, groupsOf, keepProofs } from '../lib/proofs.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
 import { functionsOfTask, holdsTasks, whatCanStart } from '../../src/lib/pieces.mjs';
@@ -186,6 +191,38 @@ try {
   check(pieces.length === 401 && free === 0, 'the tools and Make pages read all 401 tasks flat by label, with none free');
   run = dp('find', NAME, '--repo', REPOSITORY);
   check(run.status === 0 && /Done \(401\)/.test(run.out) && /Functions proven in C: +1721 of 1721/.test(run.out), 'find counts them all as done, and every function as proven');
+
+  console.log('The same game with its parts for tasks, one of 600 functions:');
+  for (const file of ['proofs', 'proofs.json']) rmSync(join(proofFolder(VERSION), file), { recursive: true, force: true });
+  const PARTS = ['The logos', 'The main menu', 'A level'], keysOf = list => list.map(f => hex8(f.address));
+  writeFileSync(join(proofFolder(NAME), 'parts.json'), `${JSON.stringify({ parts: PARTS.map(name => ({ name })) }, null, 2)}\n`);
+  writeFileSync(join(proofFolder(NAME), PART_FUNCTIONS), formatPartFunctions({ original: sha1, parts: new Map([['The logos', keysOf(SMALL.slice(0, 600))], ['The main menu', keysOf(SMALL.slice(500, 700))]]) }, PARTS));
+  // the parts' own tasks, as they were before the game was big: sam has the logos'
+  const partTask = (number, name) => ({ number, title: `Task: ${name} in C`, state: 'open', labels: [{ name: 'task' }, { name: NAME }], assignees: [], body: ['### Game folder', '', NAME, '', '### What it is', '', name, '', '### Done when', '', 'Done.', '', '### Taking it', '', '- [ ] I\'m taking this task myself.'].join('\n') });
+  const [homeIssue] = site().issues.filter(issue => issue.number === HOME);
+  writeFileSync(kept, JSON.stringify(newSite([homeIssue, ...PARTS.map((name, i) => partTask(901 + i, name))], REPOSITORY)));
+  run = dpAs('sam', 'claim', '901', '--repo', REPOSITORY);
+  check(run.status === 0 && /#901 is yours/.test(run.out), 'sam has the logos, the whole part');
+  check(dp('proofs', VERSION, '--start').status === 0, 'its proofs start again, with none');
+  run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
+  const divided = () => tasksOf(VERSION, readCodeMap(VERSION)), small = openTasks();
+  check(run.status === 0 && small.length === 20 && small.every(task => /functions the original runs in \*The logos\*, a part of the game/.test(task.body)) && small.every(task => { const { length } = groupNamed(divided(), task.title).functions; return length >= 10 && length <= 20; }),
+    `tasks opens twenty of 10 to 20 functions beside the parts' own, each naming its part: ${last(run)}`);
+  const every = divided().filter(group => !group.part).flatMap(group => group.functions.map(f => f.key));
+  check(every.length === 1721 && new Set(every).size === 1721, 'and every function is in one task, with a part still to record');
+  run = dp('tasks', VERSION, '--repo', REPOSITORY, '--update', '--yes');
+  check(run.status === 0 && /They come in tasks of their own, of 10 to 20 functions each/.test(site().issues.find(issue => issue.number === 901).body), 'tasks --update says so in the part\'s own task');
+  run = dp('find', NAME, '--take', '--repo', REPOSITORY);
+  check(run.status === 0 && new RegExp(`Take #${small[0].number} Functions `).test(run.out) && /of the part The logos, \d+ still to prove/.test(run.out), `find --take hands sam the first of them, and not the part: ${first(run)}`);
+  run = dp('find', NAME, '--take', '--piece', 'the main menu', '--repo', REPOSITORY);
+  check(run.status === 0 && /#902 The main menu in C comes in smaller tasks, and none of those open is free\.[^]*Take #\d+ Functions /.test(run.out), `asked for the main menu, it says so: ${first(run)}`);
+  run = dp('find', NAME, '--repo', REPOSITORY);
+  check(run.status === 0 && /Free in C \(21\): +#\d+ Functions /.test(run.out), 'find lists the twenty and the part with no recording, functions first');
+  const keys = divided().find(group => group.name === 'The logos').functions.map(f => ({ key: f.key }));
+  keepProofs(VERSION, { kind: 'bytes', proven: keys });
+  run = dp('find', NAME, '--take', '--repo', REPOSITORY);
+  check(run.status === 0 && /Carry on with #901 The logos in C/.test(run.out), `with each function proven, what's left is the part's frames, and it's sam's: ${first(run)}`);
+  now = { ...now, log: [...now.log, ...site().log] };
   const elsewhere = now.log.filter(line => / elsewhere: /.test(line) && !/^GET elsewhere: repos\/[\w.-]+\/[\w.-]+\/forks\?/.test(line));
   check(!elsewhere.length, `nothing was asked of any repository but the stand-in${elsewhere.length ? `: ${elsewhere[0]}` : ''}`);
 } finally {

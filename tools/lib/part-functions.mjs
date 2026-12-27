@@ -21,16 +21,26 @@
 // recording of the original, and its task starts with making one. Once every part has its line, the functions no
 // part runs come after, in groups that sit together in the code map (groupsOf), as in a version with no such file.
 // The game's foundations get no task: what a foundation is made of is in the first part that runs it.
+//
+// In a big game, one with a part of more than BIGGEST_PART functions no part before it runs, that would close the game
+// to everyone but the few who hold a part (#2784). So there the functions of each part come in tasks of 10 to 20
+// (smallGroups), cut in the code map's order from this file, which every computer has, and each names its part (`of`).
+// The part's own task stays, for its recording and then for its frames, and waits while its functions are being
+// proven (`divided`). The functions no recorded part runs are cut the same way and come last, and wait for no
+// recording: a part recorded later takes those it runs, and an open task is still the one its first function is in.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sharedProofFolder } from './paths.mjs';
 import { readParts } from './proof-files.mjs';
-import { beyondProof, groupsOf, inProgramOrder } from './proofs.mjs';
+import { beyondProof, groupsOf, inProgramOrder, MOST_IN_TASK, smallGroups } from './proofs.mjs';
 import { layoutOf, playedIn, startedIn } from './played.mjs';
 import { versionOf } from '../../src/lib/languages.mjs';
 
 export const PART_FUNCTIONS = 'part-functions.json';
+/** The most functions a part's task has for one person to make it, in pull requests of its own. A game with a bigger
+ *  part has its functions in small tasks. The biggest of Sonic Advance, whose parts were made one a task, has 203. */
+export const BIGGEST_PART = 240;
 const FROM = 'The functions the original runs in each part\'s frames, as npm run dp -- prove found them: nothing else writes one';
 const KEY = /^[0-9A-F]{8}(?:[/@~][\x21-\x7e]{1,80})?$/;
 
@@ -110,6 +120,10 @@ export function partsRanIn(parts, frames, codeMap, records, find) {
  * `functions` those of the code map a proof can be given of that the part runs and no part before it does, `first`
  * the first one's key, or null with none, and `recorded` whether the part has its line. After them, once every
  * part has its line, the groups of the functions no part runs, as groupsOf gives them.
+ *
+ * In a big game, one with a part of more than BIGGEST_PART functions, a part with more than a task's worth comes after
+ * its functions' own tasks, [{ name, first, functions, of }] as smallGroups cuts them, `of` the part's name, and is
+ * `divided`. The functions no part runs are cut so too, and come last whether or not every part has its line.
  */
 export function partGroups(parts, ran, codeMap) {
   const byKey = new Map(codeMap.functions.map(f => [f.key, f]));
@@ -121,9 +135,19 @@ export function partGroups(parts, ran, codeMap) {
     for (const f of functions) taken.add(f.key);
     return { name, part: true, recorded: Boolean(keys), first: functions[0]?.key ?? null, functions };
   });
+  const rest = codeMap.functions.filter(f => !taken.has(f.key));
+  if (groups.some(group => group.functions.length > BIGGEST_PART)) {
+    const divided = groups.flatMap(group => (group.functions.length <= MOST_IN_TASK ? [group]
+      : [...smallGroups(codeMap, group.functions).map(small => ({ ...small, of: group.name })), { ...group, divided: true }]));
+    return [...divided, ...smallGroups(codeMap, rest.filter(f => !beyondProof(codeMap, f)))];
+  }
   if (!groups.every(group => group.recorded)) return groups;
-  return [...groups, ...groupsOf({ ...codeMap, functions: codeMap.functions.filter(f => !taken.has(f.key)) })];
+  return [...groups, ...groupsOf({ ...codeMap, functions: rest })];
 }
+
+/** Whether a group is a part whose functions have tasks of their own and aren't all proven yet: there's nothing to do
+ *  in its own task until they are, so it's neither opened nor handed out. */
+export const waitsOnTasks = (group, states) => Boolean(group?.divided) && leftOf(group, states) === 'functions';
 
 /**
  * A version's tasks, for one that keeps its proofs: its game's parts, each with the functions it runs, where the game

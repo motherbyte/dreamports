@@ -19,6 +19,8 @@
 // function's proof, not by a part's recording: its tasks are groups of functions, one whose functions are all proven
 // in this folder isn't offered, as it's done and waits only to be closed, what's missing is a group with a function
 // not proven and no task, and it says how many functions have each proof.
+// In a big game a part's functions are in tasks of their own (lib/part-functions.mjs), which are handed out in its
+// place, and naming the part with --piece gives the next of them.
 
 import { UPSTREAM, pagesOf, signedInAs } from './lib/github.mjs';
 import { whatToTake } from './lib/take.mjs';
@@ -36,7 +38,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO } from './lib/paths.mjs';
 import { asksForProofs, countsOf, groupNamed, KINDS, stateOf } from './lib/proofs.mjs';
-import { leftOf, tasksOf } from './lib/part-functions.mjs';
+import { leftOf, tasksOf, waitsOnTasks } from './lib/part-functions.mjs';
 import { readProof } from './readme.mjs';
 import { functionTasks } from './tasks.mjs';
 import { readCodeMap } from './lib/proof-files.mjs';
@@ -178,7 +180,10 @@ function list(here, claims) {
 /**
  * How a version made a function at a time stands, or null for one made a part at a time: its `groups`, its
  * functions' `states` by key, and `groupOf(piece)`, the group a task is for, by its title. Its groups are its game's
- * parts where the game keeps what each runs (lib/part-functions.mjs), and `played` names those it has proven.
+ * parts where the game keeps what each runs (lib/part-functions.mjs), and `played` names those it has proven. In a big
+ * game a part's functions are in tasks of their own: `divided(pieces)` gives, by number, each open task of a part that
+ * waits on them, with those of them that are open, and `inOrder(pieces)` the pieces as its groups come, so a part's
+ * functions come before the next part's recording.
  */
 function functionsOf(version) {
   if (!asksForProofs(version)) return null;
@@ -186,7 +191,17 @@ function functionsOf(version) {
   if (!codeMap) return null;
   const groups = tasksOf(version, codeMap), states = new Map(stateOf(version, { codeMap }).map(state => [state.key, state]));
   const played = new Set((readProof(version)?.gameplay?.parts ?? []).filter(part => part.proven).map(part => part.name));
-  return { groups, states, played, groupOf: piece => groupNamed(groups, pieceOf(piece).name) };
+  const groupOf = piece => groupNamed(groups, pieceOf(piece).name), big = groups.some(group => group.divided);
+  const divided = pieces => {
+    const open = big ? pieces.filter(piece => piece.state === 'open').map(piece => ({ piece, group: groupOf(piece) })) : [];
+    return new Map(open.filter(({ group }) => waitsOnTasks(group, states)).map(({ piece, group: part }) => [piece.number, open.filter(({ group }) => group?.of === part.name).map(each => each.piece)]));
+  };
+  const inOrder = pieces => {
+    const at = big ? new Map(pieces.map(piece => [piece, groups.indexOf(groupOf(piece))])) : null;
+    const place = piece => (at.get(piece) < 0 ? Infinity : at.get(piece));
+    return big ? [...pieces].sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b))) : pieces;
+  };
+  return { groups, states, played, groupOf, divided, inOrder };
 }
 
 // a task of functions whose functions all have their proof here: done, and waiting only to be closed
@@ -221,7 +236,13 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
     if (!made.has(wanted)) made.set(wanted, has(wanted) ? functionsOf(version(wanted)) : null);
     return made.get(wanted);
   };
-  const free = all.free.filter(piece => !provenHere(piece, madeOf(pieceOf(piece).language)));
+  // in each language, in its own order, as the languages come in theirs
+  const languages = [...new Set(pieces.map(piece => pieceOf(piece).language))], inLanguage = (list, wanted) => list.filter(piece => pieceOf(piece).language === wanted);
+  const divided = new Map(languages.flatMap(wanted => [...madeOf(wanted)?.divided(inLanguage(pieces, wanted)) ?? []]));
+  const free = [...new Set(all.free.map(piece => pieceOf(piece).language))].flatMap(wanted => {
+    const theirs = inLanguage(all.free, wanted).filter(piece => !provenHere(piece, madeOf(wanted)));
+    return madeOf(wanted)?.inOrder(theirs) ?? theirs;
+  });
   const missing = wanted => {
     if (madeOf(wanted)) {
       const { wanted: groups, waiting: more } = functionTasks(madeOf(wanted).groups, madeOf(wanted).states, pieces, wanted, undefined, madeOf(wanted).played, reviewing);
@@ -246,7 +267,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   // the tasks made in another folder of this computer, by where git has their branches (lib/branches.mjs): a note
   // can be lost, or stop counting while its session still works, and this holds without one (#2440)
   const elsewhere = new Map();
-  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set(elsewhere.keys()) });
+  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set(elsewhere.keys()), divided });
   const handed = handOut({ ask, nearby, repository: claims.repository, busy, branchOf, elsewhere });
   if (handed.inUse !== null) return inUse() ? 0 : 1;
   const { found, at } = handed;
@@ -301,7 +322,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   } else if (group) {
     const states = madeOf(pieceOf(found.piece).language).states, left = group.functions.filter(f => !states.get(f.key)?.kind).length;
     const its = version(pieceOf(found.piece).language);
-    console.log(`  It's ${group.functions.length} function${group.functions.length === 1 ? '' : 's'} of the original, ${left} still to prove: npm run dp -- proofs ${its} ${group.first} lists them.`);
+    console.log(`  It's ${group.functions.length} function${group.functions.length === 1 ? '' : 's'} of the original${group.of ? `, of the part ${group.of}` : ''}, ${left} still to prove: npm run dp -- proofs ${its} ${group.first} lists them.`);
     console.log(`  It's done when npm run dp -- ready ${its} --task ${group.first} says each has its proof.`);
   }
   if (found.piece) {
@@ -336,10 +357,12 @@ function show(game, local, claims, team, all) {
     row(`Gameplay proven in ${called}`, theirs?.gameplay ? gameplayText(theirs.gameplay) : 'not measured yet');
   }
   // a version made a function at a time: how many of its functions have each proof
+  const byFunction = new Map();
   for (const name of [local?.name, ...versions.map(v => v.name)].filter(Boolean)) {
     const made = functionsOf(name);
     if (!made) continue;
     const counts = countsOf([...made.states.values()]), language = versionOf(name).language;
+    byFunction.set(language, made);
     row(`Functions proven${inName(language)}`, `${counts.bytes + counts.memory} of ${counts.functions}, ${counts.bytes} by ${KINDS.bytes} and ${counts.memory} by ${KINDS.memory}: npm run dp -- proofs ${name} lists them`);
   }
   const fromStart = (proof?.gameplay?.parts ?? []).filter(part => part.proven && part.fromStart);
@@ -379,7 +402,8 @@ function show(game, local, claims, team, all) {
     const languages = playOrder([...(main === 'js' || pieces.some(t => pieceOf(t).language === 'js') ? ['js'] : []), ...inOthers]);
     const apart = languages.length > 1 || languages[0] !== 'js';
     for (const language of languages) {
-      const theirs = free.filter(t => pieceOf(t).language === language);
+      const made = byFunction.get(language), listed = free.filter(t => pieceOf(t).language === language), divided = made?.divided(pieces.filter(t => pieceOf(t).language === language));
+      const theirs = made ? made.inOrder(listed.filter(t => !divided.has(t.number))) : listed;
       const version = language === 'js' ? game : `${game}/${LANGUAGES[language].folder}`;
       const has = language === main || versions.some(v => v.language === language);
       row(`Free${apart ? ` in ${LANGUAGES[language].name}` : ''} (${theirs.length})`, theirs.length ? firstFew(theirs.map(t => `${name(t)}${foundation(t)}${onTop(t)}`), all, game)
