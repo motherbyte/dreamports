@@ -13,7 +13,7 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 <details>
 <summary>JavaScript version: code ported 32.2%, gameplay proven 7.81%</summary>
 
-![Sonic Battle Dreamport’s progress in JavaScript. Code ported: 32.2% (105,134/326,492 bytes). Gameplay proven: 7.81% (44,990/127,304 instructions and branch ways, 6/20 parts).](../../docs/progress/sonic-battle.svg)
+![Sonic Battle Dreamport’s progress in JavaScript. Code ported: 32.2% (105,134/326,492 bytes). Gameplay proven: 7.81% (44,990/127,308 instructions and branch ways, 6/20 parts).](../../docs/progress/sonic-battle.svg)
 
 </details>
 
