@@ -100,6 +100,19 @@ try {
   check(run.status === 0, 'its proofs start, so it\'s made a function at a time');
   check(groups().length === 400, `its code map makes ${groups().length} groups of functions, four times what GitHub sub-issues used to cap at`);
 
+  console.log('The branch ways it rules out, with nothing played yet:');
+  const ruled = join(proofFolder(NAME), 'unreachable.json'), hex = hex8(SMALL[0].address);
+  const rule = why => writeFileSync(ruled, JSON.stringify({ code: [], content: [], ways: [[hex, 'taken', why]] }));
+  rule('A made-up reason, in a person\'s words.');
+  run = dp('untouched', VERSION, '--decided', '--check');
+  check(run.status === 0 && new RegExp(`1 is in other words, which a person reads before it goes in: ${hex}`).test(run.out), `one in a person's words is named, with no recording: ${last(run)}`);
+  rule(`The branch at ${hex} goes by flags set from numbers in the code alone, so it's never taken.`);
+  run = dp('untouched', VERSION, '--decided', '--check');
+  check(run.status === 1 && new RegExp(`${hex} is listed as never taken in the tools' words, and they don't find it so`).test(run.out), 'and one in the tools\' words that they don\'t find fails');
+  rmSync(ruled);
+  run = dp('untouched', VERSION);
+  check(run.status !== 0 && /says nothing of what was played yet/.test(run.out), 'while what play leaves untouched still asks for a recording\'s results');
+
   console.log('Its first tasks:');
   run = dp('tasks', VERSION, '--repo', REPOSITORY);
   check(run.status === 0 && /A task for each of these 20 would open with label test-function-homes \(#900\)/.test(run.out) && /Functions 08000100 to 08000158: 12 of 12 to prove/.test(run.out) && /380 more groups of its functions come after, 20 free to take at once/.test(run.out) && site().issues.length === 1,
