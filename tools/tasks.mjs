@@ -29,7 +29,8 @@
 // with its title when its group ends elsewhere since the code map found more functions. Its parts stay as names for people and as what its
 // recordings are for, and get no tasks, unless the game keeps which functions each part runs (lib/part-functions.mjs):
 // then each part is a task, and in a big game its functions come in tasks of 10 to 20 that name it, before the part's
-// own, which is for its recording and its frames (#2784). A game has hundreds of such tasks and GitHub holds 100 issues under one, so
+// own, which is for its recording and its frames (#2784). Where such a game keeps which functions each calls
+// (lib/calls.mjs), only tasks that can be finished with what's proven now are opened (#2807). A game has hundreds of such tasks and GitHub holds 100 issues under one, so
 // the claims workflow puts each under the issue of the stretch of the game's code its first function is in, which is
 // under the version's issue (src/lib/pieces.mjs, #1473), and no run of this fills an issue.
 
@@ -47,7 +48,8 @@ import { field, readClaims } from './lib/claims.mjs';
 import { kindText, readSorted } from './untouched.mjs';
 import { readOriginal } from './lib/proof-files.mjs';
 import { asksForProofs, groupNamed, KEEPS_PROOFS, LEAST_IN_TASK, MOST_IN_TASK, stateOf, stateText } from './lib/proofs.mjs';
-import { leftOf, readPartFunctions, tasksOf, waitsOnTasks } from './lib/part-functions.mjs';
+import { atHand, leftOf, readPartFunctions, tasksOf, waitsFor, waitsOnTasks } from './lib/part-functions.mjs';
+import { WHYS } from './lib/calls.mjs';
 import { dreamports } from './readme.mjs';
 
 const USAGE = 'Usage: npm run dp -- tasks <game>[/c] [--repo <owner/name>] [--forge <github|codeberg|radicle>] [--yes] [--update]';
@@ -197,18 +199,20 @@ export function startsByPart(parts, kept, language, pieces) {
  * in review (src/lib/pieces.mjs), and one with nothing left to prove isn't counted either (#2758). A closed task whose
  * group isn't proven any more gets a new one. A group that is a part of the game (lib/part-functions.mjs) also needs its recording, and with `played`, the names
  * of the parts the version has proven, to be one of them. Where a part's functions have tasks of their own, the part's
- * is wanted only once they're proven, and an open task of a part takes no place from those of functions (#2784).
+ * is wanted only once they're proven, and an open task of a part takes no place from those of functions (#2784). Where
+ * the game keeps what calls what, one is wanted only when it can be finished with what's proven now, and an open one
+ * that can't be takes no place (atHand, #2807).
  */
 export function functionTasks(groups, states, pieces, language = 'c', most = FREE_AT_ONCE, played = null, reviewing = new Map()) {
   // the group each open task is for: the one of its name, or the one its first function is in now (groupNamed)
   const tasks = pieces.filter(piece => piece.state === 'open' && pieceOf(piece).language === language).map(piece => ({ piece, group: groupNamed(groups, pieceOf(piece).name) }));
   const opened = new Set(tasks.map(task => task.group)), has = group => opened.has(group);
   const unproven = groups.filter(group => leftOf(group, states, played) && !waitsOnTasks(group, states));
-  const big = groups.some(group => group.divided);
+  const big = groups.some(group => group.divided), can = atHand(groups, states);
   const open = groups.filter(has), missing = unproven.filter(group => !has(group));
   const untaken = new Set(tasks.filter(({ piece }) => !piece.assignees?.length && !reviewing.has(piece.number)).map(task => task.group));
-  const free = unproven.filter(group => untaken.has(group) && !(big && group.part));
-  const wanted = missing.slice(0, Math.max(0, most - free.length));
+  const free = unproven.filter(group => untaken.has(group) && !(big && group.part) && can(group));
+  const wanted = missing.filter(can).slice(0, Math.max(0, most - free.length));
   return { open, wanted, waiting: missing.length - wanted.length };
 }
 
@@ -228,8 +232,9 @@ export function functionTaskText(version, group, states) {
     '### Game folder', '', game, '',
     '### Kind', '', 'Something else', '',
     '### What it is', '',
-    `${group.name}: ${group.of ? `${many ? `${group.functions.length} functions` : 'a function'} the original runs in *${group.of}*, a part of the game, and in no part before it, in the order of` : `${many ? `${group.functions.length} functions of the original that sit together in its code` : 'a function of the original'}, from`} the game's code map. ${many ? 'Each' : 'It'} needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`):`,
+    `${group.name}: ${madeOfText(group)}. ${many ? 'Each' : 'It'} needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`):`,
     '', ...group.functions.map(line), '',
+    ...(group.calls ? [`${standsText(version, group, states)}`, ''] : []),
     `\`npm run dp -- read ${game} <address>\` prints a function from your own copy. \`npm run dp -- match ${version} <address>\` says whether its twin comes out as the original's bytes, and \`npm run dp -- twin ${version} <address>\` whether it leaves the same memory as the original's over thousands of calls that take every path of it. Each keeps what it proves, and nothing else does. \`npm run dp -- proofs ${version} ${group.first}\` lists these functions as they stand now.`,
     '',
     '### Done when', '',
@@ -237,6 +242,30 @@ export function functionTaskText(version, group, states) {
     '',
     '### Taking it', '', '- [ ] I\'m taking this task myself.',
   ].join('\n');
+}
+
+// what a task of functions is made of, as its first sentence says it
+function madeOfText(group) {
+  const many = group.functions.length !== 1, some = many ? `${group.functions.length} functions` : 'a function';
+  if (!group.calls) return group.of ? `${some} the original runs in *${group.of}*, a part of the game, and in no part before it, in the order of the game's code map` : `${many ? `${some} of the original that sit together in its code` : 'a function of the original'}, from the game's code map`;
+  const added = group.added ? `, with ${group.added} that ${group.added === 1 ? 'is' : 'are'} there because the part's functions can call ${group.added === 1 ? 'it' : 'them'}` : '';
+  const whose = group.of ? `${some} the original runs in *${group.of}*, a part of the game, and in no part before it${added}` : `${some} of the original that no recorded part runs`;
+  return many ? `${whose}, those that call no other before those that call them` : whose;
+}
+
+/** Whether a small task can be finished with what's proven now, as a sentence, with what it waits for when it can't:
+ *  the first of it, and which command lists the rest, or `all` of it, as that command does. */
+export function standsText(version, group, states, { all = false } = {}) {
+  const waits = waitsFor(group, states);
+  if (!waits) return 'It can be finished now: every other function these call has its proof already.';
+  const few = (keys, say) => {
+    const shown = all ? keys : keys.slice(0, 8);
+    return `${shown.map(say).join(', ')}${shown.length < keys.length ? ` and ${keys.length - shown.length} more` : ''}`;
+  };
+  // a task's text on the forge marks an address as code, and a terminal shows it plain
+  const code = key => (all ? key : `\`${key}\``);
+  const because = why => (WHYS[why] ? WHYS[why] : 'is one nobody has read the calls of');
+  return `It can't be finished yet.${waits.whys.size ? ` Of its own functions, ${few([...waits.whys], ([key, why]) => `${code(key)} ${because(why)}`)}.` : ''}${waits.calls.length ? ` These call functions with no proof yet: ${few(waits.calls, key => code(key))}.` : ''}${all ? '' : ` \`npm run dp -- proofs ${version} ${group.first}\` says how that stands now.`}`;
 }
 
 /**
@@ -336,7 +365,8 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
     }
     return 0;
   }
-  const later = waiting ? ` ${waiting.toLocaleString('en')} more ${byPart ? `task${waiting === 1 ? '' : 's'}` : `group${waiting === 1 ? '' : 's'} of its functions`} come after, ${FREE_AT_ONCE} free to take at once: run this again as those are taken.` : '';
+  const kept = groups.some(group => group.calls);
+  const later = waiting ? ` ${waiting.toLocaleString('en')} more ${byPart ? `task${waiting === 1 ? '' : 's'}` : `group${waiting === 1 ? '' : 's'} of its functions`} come after, ${FREE_AT_ONCE} free to take at once${kept ? ' and each once what it calls is proven' : ''}: run this again as those are taken.` : '';
   if (!wanted.length) {
     console.log(open.length || waiting ? `${version} has ${open.length} task${open.length === 1 ? '' : 's'}${open.some(group => group.part) ? '' : ' of functions'} open already, with ${where}.${later}` : `Every function of ${version} in the cartridge has its proof, so it needs no task.`);
     return 0;

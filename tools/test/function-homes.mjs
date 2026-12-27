@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, readCodeMap } from '../lib/proof-files.mjs';
+import { CALLS, writeCalls } from '../lib/calls.mjs';
 import { formatPartFunctions, PART_FUNCTIONS, tasksOf } from '../lib/part-functions.mjs';
 import { groupNamed, groupsOf, keepProofs } from '../lib/proofs.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
@@ -218,6 +219,19 @@ try {
   check(run.status === 0 && /#902 The main menu in C comes in smaller tasks, and none of those open is free\.[^]*Take #\d+ Functions /.test(run.out), `asked for the main menu, it says so: ${first(run)}`);
   run = dp('find', NAME, '--repo', REPOSITORY);
   check(run.status === 0 && /Free in C \(21\): +#\d+ Functions /.test(run.out), 'find lists the twenty and the part with no recording, functions first');
+  // the same tasks once the game keeps what calls what (#2807): the first twenty functions can't be proven yet
+  const calls = new Map(readCodeMap(VERSION).functions.map((f, i) => [f.key, { calls: [], why: i < 20 ? 'kernel' : null }])), inTheWay = small[0];
+  writeCalls(NAME, { original: sha1, functions: calls });
+  const openThen = openTasks().length;
+  run = dp('find', NAME, '--take', '--repo', REPOSITORY);
+  check(run.status === 0 && /Take #\d+ Functions /.test(run.out) && !run.out.includes(`Take #${inTheWay.number} `), `with what calls what kept, find --take hands out one that can be finished: ${first(run)}`);
+  run = dp('find', NAME, '--take', '--piece', String(inTheWay.number), '--repo', REPOSITORY);
+  check(run.status === 0 && new RegExp(`#${inTheWay.number} Functions .* waits on 20 functions no proof reaches yet`).test(run.out), `asked for the one that can't be, it says why: ${first(run)}`);
+  run = dp('find', NAME, '--all', '--repo', REPOSITORY);
+  check(run.status === 0 && new RegExp(`Waiting \\(1\\): +#${inTheWay.number} Functions `).test(run.out), 'find lists it as waiting');
+  run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
+  check(run.status === 0 && openTasks().length === openThen + 1 && /It can be finished now: /.test(openTasks().at(-1).body), `and tasks opens one more in its place: ${last(run)}`);
+  rmSync(join(proofFolder(NAME), CALLS));
   const keys = divided().find(group => group.name === 'The logos').functions.map(f => ({ key: f.key }));
   keepProofs(VERSION, { kind: 'bytes', proven: keys });
   run = dp('find', NAME, '--take', '--repo', REPOSITORY);

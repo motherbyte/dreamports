@@ -28,6 +28,13 @@
 // The part's own task stays, for its recording and then for its frames, and waits while its functions are being
 // proven (`divided`). The functions no recorded part runs are cut the same way and come last, and wait for no
 // recording: a part recorded later takes those it runs, and an open task is still the one its first function is in.
+//
+// A twin is proven with what it calls, so where the game keeps which functions each calls (calls.mjs, #2807), its small
+// tasks go by that and not by the code map's order alone: first the functions that wait on nothing missing, those that
+// call none before those that call them, and then, in the code map's order, those that can't be proven yet or stand on
+// one. What the first of a part's functions call and the part doesn't run is in the part's tasks with them, even when a
+// part after it runs it, so each task stands only on those before it. Only one that can be finished with what's proven
+// now is opened or handed out (`atHand`).
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,6 +42,7 @@ import { sharedProofFolder } from './paths.mjs';
 import { readParts } from './proof-files.mjs';
 import { beyondProof, groupsOf, inProgramOrder, MOST_IN_TASK, smallGroups } from './proofs.mjs';
 import { layoutOf, playedIn, startedIn } from './played.mjs';
+import { reachedFrom, readCalls, turnsOf } from './calls.mjs';
 import { versionOf } from '../../src/lib/languages.mjs';
 
 export const PART_FUNCTIONS = 'part-functions.json';
@@ -124,8 +132,12 @@ export function partsRanIn(parts, frames, codeMap, records, find) {
  * In a big game, one with a part of more than BIGGEST_PART functions, a part with more than a task's worth comes after
  * its functions' own tasks, [{ name, first, functions, of }] as smallGroups cuts them, `of` the part's name, and is
  * `divided`. The functions no part runs are cut so too, and come last whether or not every part has its line.
+ *
+ * With `calls`, which functions each calls (calls.mjs, the Map parseCalls gives), a big game's small tasks go by them,
+ * as the start of this file says, and each has them as its `calls`, for waitsFor. A part's have the functions its own
+ * call and it doesn't run too, `added` saying how many of a task's are.
  */
-export function partGroups(parts, ran, codeMap) {
+export function partGroups(parts, ran, codeMap, calls = null) {
   const byKey = new Map(codeMap.functions.map(f => [f.key, f]));
   const taken = new Set();
   const groups = parts.map(({ name }) => {
@@ -137,12 +149,70 @@ export function partGroups(parts, ran, codeMap) {
   });
   const rest = codeMap.functions.filter(f => !taken.has(f.key));
   if (groups.some(group => group.functions.length > BIGGEST_PART)) {
-    const divided = groups.flatMap(group => (group.functions.length <= MOST_IN_TASK ? [group]
-      : [...smallGroups(codeMap, group.functions).map(small => ({ ...small, of: group.name })), { ...group, divided: true }]));
-    return [...divided, ...smallGroups(codeMap, rest.filter(f => !beyondProof(codeMap, f)))];
+    // the functions no task has yet: those of the parts, and those no part runs
+    const cut = cutter(codeMap, calls), left = new Set([...groups.flatMap(group => group.functions), ...rest.filter(f => !beyondProof(codeMap, f))]);
+    const divided = groups.flatMap(group => {
+      const own = group.functions.filter(f => left.has(f));
+      for (const f of group.functions) left.delete(f);
+      if (group.functions.length <= MOST_IN_TASK) return [group];
+      const needed = new Set(cut.neededBy(own, left));
+      for (const f of needed) left.delete(f);
+      const added = small => (needed.size ? { added: small.functions.filter(f => needed.has(f)).length } : {});
+      return [...cut.tasks([...own, ...needed]).map(small => ({ ...small, of: group.name, ...added(small) })), { ...group, divided: true }];
+    });
+    return [...divided, ...cut.tasks([...left])];
   }
   if (!groups.every(group => group.recorded)) return groups;
   return [...groups, ...groupsOf({ ...codeMap, functions: rest })];
+}
+
+// how a big game's functions are cut into small tasks: `tasks(functions)` gives them, and `neededBy(functions, others)`
+// those of `others` that the ones of `functions` which wait on nothing missing call, however far down
+function cutter(codeMap, calls) {
+  if (!calls) return { tasks: functions => smallGroups(codeMap, functions), neededBy: () => [] };
+  const turns = turnsOf(calls);
+  const free = functions => functions.filter(f => turns.has(f.key));
+  return {
+    tasks(functions) {
+      const ordered = inProgramOrder(codeMap, functions);
+      // a stable sort, so those of one turn stay in the code map's order
+      const first = free(ordered).sort((a, b) => turns.get(a.key) - turns.get(b.key)), later = ordered.filter(f => !turns.has(f.key));
+      return [...smallGroups(codeMap, first, { asGiven: true }), ...smallGroups(codeMap, later)].map(group => ({ ...group, calls }));
+    },
+    neededBy(functions, others) {
+      const reached = reachedFrom(free(functions).map(f => f.key), calls);
+      return [...others].filter(f => reached.has(f.key));
+    },
+  };
+}
+
+/**
+ * What keeps a small task from being finished with what's proven now: { calls, whys }, `calls` the keys of the
+ * functions outside it with no proof that its own unproven ones call, and `whys` those of its own that can't be proven
+ * yet, by key, each with the word calls.json has for it, or 'unread' for one whose calls nobody has read. Null when
+ * nothing does, or when the game doesn't keep what calls what. `states` is each function's state by its key (stateOf).
+ */
+export function waitsFor(group, states) {
+  if (!group?.calls) return null;
+  const own = new Set(group.functions.map(f => f.key)), proven = key => Boolean(states.get(key)?.kind);
+  const missing = new Set(), whys = new Map();
+  for (const { key } of group.functions) {
+    if (proven(key)) continue;
+    const known = group.calls.get(key);
+    if (!known || known.why) whys.set(key, known?.why ?? 'unread');
+    for (const call of known?.calls ?? []) if (!own.has(call) && !proven(call)) missing.add(call);
+  }
+  return missing.size || whys.size ? { calls: [...missing].sort(), whys } : null;
+}
+
+/**
+ * Which of a version's tasks can be opened and handed out now, as a function of a group (#2807): any that isn't a small
+ * task, and those that can be finished with what's proven now. When none of the small ones left can, every one is, as
+ * what's missing is then somebody's to make first.
+ */
+export function atHand(groups, states) {
+  const some = groups.some(group => group.calls && leftOf(group, states) && !waitsFor(group, states));
+  return group => !some || !group?.calls || !waitsFor(group, states);
 }
 
 /** Whether a group is a part whose functions have tasks of their own and aren't all proven yet: there's nothing to do
@@ -154,8 +224,8 @@ export const waitsOnTasks = (group, states) => Boolean(group?.divided) && leftOf
  * keeps them (partGroups), and otherwise the groups of its code map's functions (groupsOf). `proven` says whether a
  * part of that name is proven by its recording in this version, for `left`.
  */
-export function tasksOf(version, codeMap, { parts = readParts(versionOf(version).game), kept = readPartFunctions(versionOf(version).game) } = {}) {
-  return kept && parts.length ? partGroups(parts, kept.parts, codeMap) : groupsOf(codeMap);
+export function tasksOf(version, codeMap, { parts = readParts(versionOf(version).game), kept = readPartFunctions(versionOf(version).game), calls = readCalls(versionOf(version).game) } = {}) {
+  return kept && parts.length ? partGroups(parts, kept.parts, codeMap, calls?.functions) : groupsOf(codeMap);
 }
 
 /**

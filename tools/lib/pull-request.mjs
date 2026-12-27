@@ -16,6 +16,7 @@ import { LOCAL, REPO } from './paths.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { currentPortMap } from '../portmap.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
+import { CALLS, parseCalls } from './calls.mjs';
 import { progressOf } from './progress.mjs';
 import { keptProofs } from './proof-pieces.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
@@ -82,9 +83,9 @@ const labelOf = line => /^([A-Z][A-Za-z/ ]*?)(?: in [A-Z][A-Za-z+#]*)?:/.exec(li
  * of a version that keeps its proofs, or when every function in that task has a proof in `proofs` and, for a part
  * task, the part is recorded and proven in `gameplay`.
  */
-export function taskCloses(title, { codeMap = null, parts = [], partFunctions = null, proofs = null, gameplay = null } = {}) {
+export function taskCloses(title, { codeMap = null, parts = [], partFunctions = null, calls = null, proofs = null, gameplay = null } = {}) {
   if (!title || !codeMap || !proofs) return true;
-  const groups = partFunctions && parts.length ? partGroups(parts, partFunctions.parts, codeMap) : groupsOf(codeMap);
+  const groups = partFunctions && parts.length ? partGroups(parts, partFunctions.parts, codeMap, calls?.functions) : groupsOf(codeMap);
   const group = groupNamed(groups, title);
   if (!group) return true;
   if (group.part && !group.recorded) return false;
@@ -242,8 +243,9 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
       const parts = read(`${shared}/parts.json`) ? JSON.parse(read(`${shared}/parts.json`)).parts ?? [] : [];
       const pfText = read(`${shared}/part-functions.json`);
       const partFunctions = pfText ? parsePartFunctions(pfText) : null;
+      const callsText = read(`${shared}/${CALLS}`);
       const proofs = parseProofs(kept);
-      closes = taskCloses(title, { codeMap, parts, partFunctions, proofs, gameplay: after?.gameplay ?? null });
+      closes = taskCloses(title, { codeMap, parts, partFunctions, calls: callsText ? parseCalls(callsText) : null, proofs, gameplay: after?.gameplay ?? null });
     }
   } catch {
     // leave Closes when the proof files can't be read

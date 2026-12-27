@@ -576,12 +576,13 @@ export function groupsOf(codeMap) {
  * order, a PlayStation 2 disc's programs one after another. A task with enough of them ends where two kilobytes of
  * code or its program do, whatever lies between two of them, and what would be left over with too few goes in with the
  * task before, or shares its functions with it. So only a list with fewer than LEAST_IN_TASK gives a smaller one, and
- * the same list always comes out cut the same.
+ * the same list always comes out cut the same. With `asGiven` it's cut in the order it's in, as a list that goes by
+ * what calls what is (#2807).
  */
-export function smallGroups(codeMap, functions) {
+export function smallGroups(codeMap, functions, { asGiven = false } = {}) {
   const groups = [];
   let group = [], bytes = 0;
-  for (const f of inProgramOrder(codeMap, functions)) {
+  for (const f of asGiven ? functions : inProgramOrder(codeMap, functions)) {
     if (group.length >= MOST_IN_TASK || (group.length >= LEAST_IN_TASK && (bytes + f.size > MOST_BYTES || program(f) !== program(group.at(-1))))) {
       groups.push(group);
       group = [];
