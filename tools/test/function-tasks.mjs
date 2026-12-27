@@ -165,6 +165,16 @@ try {
   check(run.status === 0 && /0x08000300 +\d+ bytes  Step, src\/program\.c:\d+: proven by the same bytes/.test(run.out), 'each function says its twin, where it is and its proof');
   run = dp('match', VERSION);
   check(run.status === 0 && readFileSync(piece, 'utf8') === asMatchLeft, 'proving it all again writes the same file');
+  // as a branch from before each file of C had its own has them, all in proofs.json, and as a twin that moved leaves its own
+  const headLeft = readFileSync(proofs, 'utf8'), other = pieceFile(VERSION, 'src/other.c'), allLines = JSON.parse(asMatchLeft).functions;
+  rmSync(piece);
+  writeFileSync(proofs, JSON.stringify({ ...JSON.parse(headLeft), functions: allLines.slice(1) }));
+  writeFileSync(other, JSON.stringify({ functions: allLines.slice(0, 1) }));
+  run = dp('proofs', VERSION, '--check');
+  check(run.status === 1 && /the proofs of 8 functions, such as 08000[0-9A-F]{3}, aren't in the files for their files of C.*npm run dp -- proofs test-function-tasks\/c --place puts them there/.test(run.out), `proofs out of their files are named, with what puts them there: ${last(run)}`);
+  run = dp('proofs', VERSION, '--place');
+  check(run.status === 0 && readFileSync(piece, 'utf8') === asMatchLeft && readFileSync(proofs, 'utf8') === headLeft && !existsSync(other), `and --place leaves them as match does: ${last(run)}`);
+  check(dp('proofs', VERSION, '--check').status === 0 && /Every proof and name is in its place/.test(dp('proofs', VERSION, '--place').out), 'after which every proof holds, and there is nothing to place');
 
   console.log('A proof goes stale:');
   write(['counted each time it gets there. */', 'counted each time it gets to it. */']);

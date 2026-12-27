@@ -198,13 +198,16 @@ export function startProofs(version) {
 }
 
 /**
- * What of a version is in proofs.json or its addresses.json that goes in a piece, as a branch from before #2776 has
- * it, or someone wrote it there: { proofs, names }, the functions' keys, and a Map of each name a file of the version
- * says to that file, the first that does. A name no file says, such as a call the compiler writes by itself, stays.
+ * What of a version isn't in the piece it goes in: { proofs, names }. `proofs` are the keys of the functions whose proof
+ * isn't in the piece of the file their twin is in, as a branch from before #2776 has them, or as a twin moved to another
+ * file leaves its own; one with no twin goes nowhere, and stays. `names` is a Map of each name in addresses.json that a
+ * file of the version says to that file, the first that does. A name no file says, such as a call the compiler writes
+ * by itself, stays there.
  */
 export function outOfPlace(version) {
   const folder = folderOf(version), were = placesIn(HERE, folder), kept = readProofs(version);
-  const proofs = kept ? [...new Set([...kept.functions.keys(), ...kept.starts?.keys() ?? []])].filter(key => !were.has(key)) : [];
+  const marks = kept ? twinMarks(version) : null;
+  const proofs = kept ? [...new Set([...kept.functions.keys(), ...kept.starts?.keys() ?? []])].filter(key => marks.has(key) && were.get(key) !== pieceOf(marks.get(key).file)) : [];
   const left = [...keptNames(HERE, folder)].filter(([, { piece }]) => piece === null).map(([name]) => name), names = new Map();
   if (left.length) {
     const code = codeFiles(gameFolder(version), 'c').filter(file => file.endsWith('.c')).sort()

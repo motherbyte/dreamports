@@ -26,9 +26,9 @@
 //   --removed says a function's twin was taken out on purpose, so its proof isn't one that was lost: it's listed in
 //             the version's proofs, which the pull request shows. A function that still has its twin is refused,
 //             as is one that had no proof.
-//   --place   puts each proof and name a version has in proofs.json and addresses.json themselves in the file of its
-//             file of C (lib/proof-pieces.mjs), as a branch from before #2776 has them. `update` runs it, no proof
-//             changes, and --check fails while any is left there.
+//   --place   puts each proof in the file for the file of C its twin is in, and each name in addresses.json in the
+//             file for the first file of C that says it (lib/proof-pieces.mjs), which a branch from before #2776
+//             doesn't have. `update` runs it, no proof changes, and --check fails while any is out of place.
 //   --task    with --check, also fails unless every function of that task has its proof, which is how `ready`
 //             says a task is done.
 //   --bytes   sorts every byte of the version's copy (lib/rebuild.mjs, accountOf): proven code, code without a
@@ -362,7 +362,7 @@ function checkAll(versions, task) {
       else if (state.why) wrong.push(`${version}: ${key}${state.twin ? `, ${state.twin.name} in ${state.twin.file},` : ''} is kept as proven and ${state.why === 'no twin' ? 'has no twin any more' : state.why === 'stop' ? 'has a stop in its twin' : state.why === 'twin changed' ? 'its twin, or a header or another line of its file, changed since, or a helper it relies on did' : 'the copy has other bytes there'}.`);
     }
     const { proofs: loose, names } = outOfPlace(version);
-    if (loose.length || names.size) wrong.push(`${version}: ${[...(loose.length ? [`${plural(loose.length, 'function')} in proof/${PROOFS}`] : []), ...(names.size ? [`${plural(names.size, 'name')} in proof/addresses.json, such as ${[...names.keys()][0]},`] : [])].join(' and ')} ${loose.length + names.size === 1 ? 'goes' : 'go'} in a file for each file of C, so two steps never clash there. npm run dp -- proofs ${version} --place puts them there.`);
+    if (loose.length || names.size) wrong.push(`${version}: ${[...(loose.length ? [`the proofs of ${plural(loose.length, 'function')}, such as ${loose[0]},`] : []), ...(names.size ? [`${plural(names.size, 'name')} in proof/addresses.json, such as ${[...names.keys()][0]},`] : [])].join(' and ')} aren't in the files for their files of C, which keep two steps from clashing. npm run dp -- proofs ${version} --place puts them there.`);
     const recorded = readRecordings(version).length > 0;
     for (const lost of lostProofs({ main: proofsOnMain(version, base), kept, states })) wrong.push(lostText(version, readOriginal(version).console, lost, { recorded }));
     if (task) {
