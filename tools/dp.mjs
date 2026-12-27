@@ -10,7 +10,7 @@ const TOOLS = {
   draws: 'Counts what a PlayStation 2 game gives its graphics chip, from your copy: its shapes, textures and the rest, which is what its kit has to draw (--frames, --from: a list of presses, --between: only these frames)',
   untouched: 'Lists what gameplay proven leaves untouched in a version: functions never played, branches gone one way only, and data never used',
   reports: 'Fetches the reports players sent from a Dreamport\'s settings, with the owner\'s key, and plays each next to the original to say where they part ways',
-  codemap: 'Makes the code map: every function in the original, with its address and size',
+  codemap: 'Makes the code map: every function in the original, with its address and size (--calls: which functions call which)',
   new: 'Writes a claimed game\'s first files: its page, its code on the kit with everything wired in, its license and its entry',
   portmap: 'Makes the port map: each function of the original the Dreamport\'s code names, and where, in .dreamports/port-maps/ (--write: the repository\'s own, which main\'s workflow writes)',
   results: 'Says what a version\'s recordings come to together, added up from each one\'s own results (--place: puts a branch\'s older ones there; --write: the repository\'s own, which main\'s workflow writes)',

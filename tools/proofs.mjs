@@ -49,7 +49,8 @@ import { followsContent, readUnreachable, usedCells } from './lib/played.mjs';
 import { copyWith } from './lib/copies.mjs';
 import { HEADER } from './gba/header.mjs';
 import { readProof } from './readme.mjs';
-import { PART_FUNCTIONS, startPartFunctions, tasksOf } from './lib/part-functions.mjs';
+import { PART_FUNCTIONS, startPartFunctions, tasksOf, waitsFor } from './lib/part-functions.mjs';
+import { standsText } from './tasks.mjs';
 import { readParts, readRecordings } from './lib/proof-files.mjs';
 import { percentText } from '../src/lib/entries.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
@@ -104,7 +105,7 @@ export async function run(args) {
   const width = Math.max(...groups.map(group => group.name.length));
   for (const group of groups) {
     const proven = group.functions.filter(f => states.get(f.key).kind).length;
-    const stands = group.part && !group.recorded ? 'no recording of the original yet' : proven === group.functions.length ? (group.part ? `each of its ${count(proven)} proven` : 'proven') : `${count(proven)} of ${count(group.functions.length)} proven`;
+    const stands = group.part && !group.recorded ? 'no recording of the original yet' : proven === group.functions.length ? (group.part ? `each of its ${count(proven)} proven` : 'proven') : `${count(proven)} of ${count(group.functions.length)} proven${group.calls ? (waitsFor(group, states) ? ', waits' : ', can be finished now') : ''}`;
     console.log(`  ${group.name.padEnd(width)}  ${stands}`);
   }
   const beyond = why => [...states.values()].filter(state => state.beyond === why).length;
@@ -266,6 +267,8 @@ function show(version, group, states) {
   if (group.part && !group.recorded) return console.log(`${group.name} of ${version} is a part of the game with no recording of the original yet, so nothing says which functions it runs: tools/README.md#proving-a-part, then npm run dp -- prove ${version}.`);
   console.log(`${group.name} of ${version}, ${plural(group.functions.length, 'function')}${group.part ? ' the original runs in it that no part before it does' : group.of ? ` of ${group.of}` : ''}, ${count(proven)} proven:`);
   for (const line of groupLines(group, states)) console.log(line);
+  // whether it can be finished with what's proven now, in a game that keeps what calls what (lib/calls.mjs)
+  if (group.calls && proven < group.functions.length) console.log(standsText(version, group, states, { all: true }));
 }
 
 /**
