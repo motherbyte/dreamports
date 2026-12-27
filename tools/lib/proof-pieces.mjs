@@ -14,9 +14,10 @@
 // same one, but it means one address in the whole version. Everything here reads through lib/files.mjs, so a tool
 // reads the files here or a commit's the same way.
 
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { joinProofs } from '../../src/lib/entries.mjs';
+import { writeWhole } from './shared.mjs';
 
 export const PROOFS = 'proofs.json', ADDRESSES = 'addresses.json';
 const FOLDERS = { [PROOFS]: 'proofs', [ADDRESSES]: 'addresses' };
@@ -136,7 +137,7 @@ export function writeKept(root, files, folder, name, wanted) {
   for (const [path, text] of wanted) {
     if (files.read(path) === text) continue;
     mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
+    writeWhole(join(root, path), text);
     changed++;
   }
   for (const path of pathsOf(files, folder, name)) {

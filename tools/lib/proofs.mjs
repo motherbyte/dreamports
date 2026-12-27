@@ -44,10 +44,11 @@
 // without the file is made a part at a time, as before, and nothing here touches it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { HERE } from './files.mjs';
-import { gameFolder, REPO } from './paths.mjs';
+import { gameFolder, LOCAL, REPO } from './paths.mjs';
+import { oneAtATime } from './shared.mjs';
 import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pieceOf, placesIn, proofFiles, PROOFS, proofsText, writeKept } from './proof-pieces.mjs';
 import { cartridgeOf, functionKey, hex, inBootProgram, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
@@ -184,8 +185,23 @@ const linesOf = ({ original, functions, starts = new Map(), removed = new Set() 
 /** A version's proofs as one proofs.json, a function to a line, in the code map's order. */
 export const formatProofs = proofs => proofsText({ ...linesOf(proofs), from: FROM });
 
+// how long a tool waits for its turn to write a version's proofs, in milliseconds: each turn is about a second in the
+// biggest game, and one that gives up loses what it found
+const TURN = 10 * 60 * 1000;
+
+/**
+ * Runs `work`, which reads a version's proofs and writes them again, while no other tool in this folder does (#2814):
+ * of two `match` or `twin` runs that ended at the same moment, the second to write took out what the first had just
+ * kept. Everything `work` goes by has to be read in it, the twins' marks too. One turn can't be taken inside another.
+ */
+export function changingProofs(version, work) {
+  const dir = join(LOCAL, 'locks', `proofs-${version.replace(/[^\w.-]+/g, '-')}`);
+  mkdirSync(dir, { recursive: true });
+  return oneAtATime(dir, work, { wait: TURN, doing: `keeping proofs of ${version}` });
+}
+
 /** Writes a version's proofs, each in the piece of the file its twin is in, as `marks` has it (twinMarks), or, for one
- *  with no twin, in the piece it was in. Answers whether that changed any file. */
+ *  with no twin, in the piece it was in. Answers whether that changed any file. Only in a turn of changingProofs. */
 export function writeProofs(version, proofs, marks) {
   const folder = folderOf(version), were = placesIn(HERE, folder);
   const placeOf = key => (marks.has(key) ? pieceOf(marks.get(key).file) : were.get(key) ?? null);
@@ -195,8 +211,7 @@ export function writeProofs(version, proofs, marks) {
 /** Starts a version's proofs, with none in it: from then on it's made a function at a time. Answers whether it wrote
  *  the file, which it never writes over. */
 export function startProofs(version) {
-  if (asksForProofs(version)) return false;
-  return writeProofs(version, { original: readOriginal(version).sha1, functions: new Map() }, new Map());
+  return changingProofs(version, () => !asksForProofs(version) && writeProofs(version, { original: readOriginal(version).sha1, functions: new Map() }, new Map()));
 }
 
 /**
@@ -223,7 +238,8 @@ export function outOfPlace(version) {
 }
 
 /** Puts what outOfPlace finds of a version in its pieces, and answers it. No proof changes, only where it's kept. */
-export function place(version) {
+export const place = version => changingProofs(version, () => placeNow(version));
+function placeNow(version) {
   const found = outOfPlace(version), folder = folderOf(version);
   if (found.proofs.length) writeProofs(version, readProofs(version), twinMarks(version));
   if (found.names.size) {
@@ -462,12 +478,14 @@ export function stateText(state) {
  * the other kind stays when this tool's own proof fails, as it's still what it says. A line whose twin has gone,
  * or isn't in the code map, goes. Answers null for a version that keeps none, or
  * { kept, stopped, already, changed }: the keys newly kept, those left out for a stop, those the stronger proof has
- * already, and whether the file was written.
+ * already, and whether the file was written. Any number of tools that end at once each keep theirs, one at a time.
  */
-export function keepProofs(version, { kind, proven = [], failed = [], starts = null }) {
-  const proofs = readProofs(version);
-  if (!proofs) return null;
-  const codeMap = readCodeMap(version), original = readOriginal(version);
+export function keepProofs(version, found) {
+  return asksForProofs(version) ? changingProofs(version, () => keepNow(version, found)) : null;
+}
+
+function keepNow(version, { kind, proven = [], failed = [], starts = null }) {
+  const proofs = readProofs(version), codeMap = readCodeMap(version), original = readOriginal(version);
   const mark = originalMarks(version, codeMap);
   if (!mark) throw new Error(`A proof is of ${original.name} as your copy has it. Show the tools your copy first: npm run dp -- rom <file>.`);
   const marks = twinMarks(version, codeMap);

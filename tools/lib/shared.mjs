@@ -1,7 +1,7 @@
 // What several folders of work on one computer share, which lib/workspace.mjs links into each: one session at a time
 // where two at once would clash, and a tool installed so that it's there whole or not at all, for every folder (#2770).
 
-import { mkdirSync, renameSync, rmSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { threadId } from 'node:worker_threads';
 
@@ -38,6 +38,21 @@ export function oneAtATime(dir, work, { wait = 60000, doing = 'taking tasks' } =
     return work();
   } finally {
     turn.close();
+  }
+}
+
+/**
+ * Writes a file beside its place and moves it there, so a tool that reads it meanwhile finds it whole, as it was or as
+ * it is now (#2814). Where it can't be moved, as over a file another program has open on Windows, it's written in place.
+ */
+export function writeWhole(file, text) {
+  const beside = `${file}.writing-${process.pid}`;
+  writeFileSync(beside, text);
+  try {
+    renameSync(beside, file);
+  } catch {
+    rmSync(beside, { force: true });
+    writeFileSync(file, text);
   }
 }
 
