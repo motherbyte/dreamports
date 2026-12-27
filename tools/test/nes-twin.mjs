@@ -16,6 +16,7 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { startingFiles } from '../lib/new-game.mjs';
 import { buildCheck, checkTwins, contractsIn } from '../nes/twin.mjs';
 import { madeUpTwins } from './made-up-nes.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const GAME = fileURLToPath(new URL('./nes-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'nes-twin-test');
@@ -183,7 +184,7 @@ console.log('One line changed at a time:');
     check(run.status === 0 && existsSync(join(proofFolder(NAME), 'code-map.json')), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION, '--start');
     check(run.status === 0 && existsSync(join(proofFolder(VERSION), 'proofs.json')), 'its proofs start with none');
-    const lines = () => JSON.parse(readFileSync(join(proofFolder(VERSION), 'proofs.json'), 'utf8')).functions;
+    const lines = () => keptLines(VERSION);
     run = dp('twin', VERSION, '--calls', '1000');
     check(run.status === 0 && /7 of those 7 took every path of the original's function/.test(run.out) && /7 functions kept as proven by the same memory/.test(run.out) && lines().length === 7 && lines().every(line => line[1] === 'memory' && line[4] === 1000),
       `each twin whose calls took every path of the original's is kept as proven by the same memory: ${run.out.trim().split('\n').at(-1)}`);

@@ -9,7 +9,7 @@
 // halves a lui and the instruction after it give, or a word a table holds, and then the values there have to be the
 // file's own, byte for byte, with the addresses in them filled in, or the function isn't the same. A value the program
 // doesn't hold, as a static variable that starts at zero, is the same when the original's is zeros too, or outside the
-// program's file, where the program clears its own memory. A name the version gives an address (proof/addresses.json,
+// program's file, where the program clears its own memory. A name the version gives an address (proof/addresses/,
 // a twin, a label) is where it says, and is compared the same way.
 //
 // Nothing here knows where a game's files are or how the original is read: match gives it the file, the names'
@@ -604,7 +604,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
       }
     }
   }
-  if (unknown.size) log(`No address for ${[...unknown].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as ${on.labelExample} (tools/README.md, Matching the original's bytes).`);
+  if (unknown.size) log(`No address for ${[...unknown].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as ${on.labelExample} (tools/README.md, Matching the original's bytes).`);
   if (failed.length && chosen.length > 1) {
     log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build with the original's compiler, which builds only C written for it. The first is ${failed[0]}. Name a file to see all the compiler said of it.`);
   }

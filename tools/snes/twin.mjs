@@ -389,7 +389,7 @@ export async function checkVersion({ game, codeMap, copyPath, options: asked = {
     const { what, at } = placeIn(map, address);
     return what === ROM ? at : null;
   };
-  // a value is the game's, at the address its proof/addresses.json gives, or the one in its label, as RAM_7E0010
+  // a value is the game's, at the address its proof/addresses/ gives, or the one in its label, as RAM_7E0010
   const addressOf = name => given.get(name) ?? (/^[A-Za-z][A-Za-z0-9]*_([0-9A-Fa-f]{6})$/.exec(name) ? parseInt(name.slice(-6), 16) : null);
   let chosen = files.filter(file => twinsOf.get(file).length), only = null;
   if (options.function) {

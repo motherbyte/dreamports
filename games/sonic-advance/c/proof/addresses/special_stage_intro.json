@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "SpecialStageIntroLoadClouds": "080688B0",
+    "Task_SpecialStageIntroFallMain": "08068915",
+    "Task_SpecialStageIntroBoardMain": "08068A45",
+    "Task_SpecialStageIntroBoardActor": "08068ADD",
+    "Task_SpecialStageIntroStreaks": "08068B7D",
+    "Task_SpecialStageIntroFallActor": "08068C65",
+    "Task_SpecialStageIntroWord": "08068CA1"
+  }
+}

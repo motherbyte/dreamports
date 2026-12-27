@@ -144,7 +144,7 @@ export function runIn(functions, from, through) {
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0?[238][0-9A-Fa-f]{6}$/;
 
 /** What finds the address of a name a file uses and doesn't define, as its code keeps it, or null. `named` is a Map of
- *  the names a game gives addresses (its proof/addresses.json), which come first; `twins` a Map of each twin's name in
+ *  the names a game gives addresses (its proof/addresses/), which come first; `twins` a Map of each twin's name in
  *  the version's other files to the Set of addresses it's given, used when it's one; and a name that is a label says
  *  its own. A twin is Thumb code, whose address is kept odd, and so is a label where `startsFunction` says a function
  *  of the cartridge starts. Any other label keeps the address it's written with, odd for a table of bytes at an odd

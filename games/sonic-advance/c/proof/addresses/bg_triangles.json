@@ -1,0 +1,13 @@
+{
+  "addresses": {
+    "sub_8007858": "080067A0",
+    "sub_80078D4": "0800681C",
+    "sub_8007958": "080068A0",
+    "gBgOffsetsHBlankPrimary": "03001144",
+    "gHBlankCopyTarget": "03002118",
+    "gHBlankCopySize": "03002320",
+    "memcpy": "0809B2C4",
+    "memset": "0809B324",
+    "sTriangleStep": "0809BE40"
+  }
+}

@@ -5,7 +5,10 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { gameFolder, proofFolder, REPO, sharedProofFolder } from './paths.mjs';
+import { HERE } from './files.mjs';
+import { gameFolder, REPO } from './paths.mjs';
+import { keptNames, namesOf } from './proof-pieces.mjs';
+import { versionOf } from '../../src/lib/languages.mjs';
 import { readOriginal } from './proof-files.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { codeFiles, readShifts } from '../portmap.mjs';
@@ -21,11 +24,7 @@ export function readAddresses(file) {
   } catch (error) {
     throw new Error(`${where} can't be read: ${error.message}`);
   }
-  const entries = Object.entries(found?.addresses ?? {});
-  if (!found?.addresses || typeof found.addresses !== 'object' || !entries.every(([name, address]) => /^[A-Za-z_]\w*$/.test(name) && typeof address === 'string' && /^[0-9A-F]{8}$/.test(address))) {
-    throw new Error(`${where} needs "addresses": { "<name>": "<address>" }, with each address as eight capital hexadecimal digits.`);
-  }
-  return new Map(entries.map(([name, address]) => [name, parseInt(address, 16)]));
+  return new Map(namesOf(found, where).map(([name, address]) => [name, parseInt(address, 16)]));
 }
 
 // The console a version's code names addresses of (../portmap.mjs), as its proof/original.json or its game's says: the
@@ -40,8 +39,8 @@ function consoleOfVersion(folder) {
 }
 
 /**
- * A version's twins and names, for `game` such as sonic-advance/c, with `more`, another file of names shaped as the
- * game's proof/addresses.json, read after it:
+ * A version's twins and names (proof-pieces.mjs), for `game` such as sonic-advance/c, with `more`, another file of names
+ * shaped as proof/addresses.json, read after them:
  *   folder    the version's folder, and shifts, how far the labels' release is from the copy (portmap.mjs)
  *   files     every .c file of the version
  *   twinsOf   a Map of each file to the functions it defines, as twinsIn gives them
@@ -58,9 +57,8 @@ export function versionTwins(game, more = null) {
   const named = new Map();
   // the game's names, which every version shares, then the version's own, in its own proof/, then the values of the
   // libraries it takes, then `more`
-  const kept = [...new Set([sharedProofFolder(game), proofFolder(game)])].map(each => join(each, 'addresses.json')).filter(file => existsSync(file));
   if (more && !existsSync(more)) throw new Error(`${more} isn't a file.`);
-  for (const file of kept) for (const [name, address] of readAddresses(file)) named.set(name, address);
+  for (const each of new Set([versionOf(game).game, game])) for (const [name, { address }] of keptNames(HERE, `games/${each}/proof`)) named.set(name, parseInt(address, 16));
   for (const library of libraries) for (const [name, address] of library.values) named.set(name, address);
   if (more) for (const [name, address] of readAddresses(more)) named.set(name, address);
   const given = new Map(libraries.flatMap(library => library.files.map(file => [file, library.functions])));

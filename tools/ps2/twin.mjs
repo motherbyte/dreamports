@@ -11,7 +11,7 @@
 // 0x0012A0B0, 0x70000010 or 0x12000070, keeps pointers to them in memory and follows them, and each lands where the
 // original's image has that memory. A twin names the function of the original it's the twin of in the comment just above
 // it, as /** 0x00123450: */ or func_00123450, and a value the C names and doesn't define is the game's, at the address
-// its proof/addresses.json gives, or the one in its label, as D_00123450.
+// its proof/addresses/ gives, or the one in its label, as D_00123450.
 //
 // A call is made as Sony's compiler for the EE makes one: integer arguments in a0 to a3 and then t0 to t3, floats in f12
 // to f19, any past those on the stack from where sp points, eight bytes apart, a 32-bit value spread to 64 bits by its
@@ -705,7 +705,7 @@ export async function twin(asked, options = {}, log = console.log) {
   keepProgram(original.sha1, elf);
 
   const { folder, shifts, files, twinsOf, twins, named, givenOf } = versionTwins(game, all.addresses ?? null);
-  // a value is the game's, at the address its proof/addresses.json gives, a twin's, or the one in its label
+  // a value is the game's, at the address its proof/addresses/ gives, a twin's, or the one in its label
   const label = /^[A-Za-z][A-Za-z0-9]*_(0[01][0-9A-Fa-f]{6})$/;
   const addressOf = name => named.get(name) ?? (twins.get(name)?.size === 1 ? [...twins.get(name)][0] : null) ?? (label.test(name) ? parseInt(name.slice(-8), 16) : null);
   // the twins of functions outside the program the disc boots, each named by its code map's key: a module's for the
@@ -913,7 +913,7 @@ export async function twin(asked, options = {}, log = console.log) {
       caller.close();
     }
   }
-  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as D_00123450.`);
+  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as D_00123450.`);
   if (failed.length && chosen.length + groups.length + units.length > 1) log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build as twins. The first is ${failed[0]}. Name a function of a file to see all the compiler said of it.`);
   const checked = Object.values(totals).reduce((sum, n) => sum + n, 0);
   log(`${count(totals.same)} of ${count(checked)} function${checked === 1 ? '' : 's'} left the same memory as the original's and gave back the same, over ${count(all.calls)} calls each, ${memories ? `from ${count(memories.count)} memories of play, which ${count(memories.functions)} of the version's functions have their own of, and the program as the console loads it for the rest` : 'from the program as the console loads it'} (seed ${all.seed}).`);

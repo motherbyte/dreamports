@@ -16,6 +16,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const HOME = 900;
 const COPIES = join(LOCAL, 'copies.json');
@@ -97,7 +98,7 @@ export async function partsFlow({ name, title, consoleName, original, copy, fram
     return { status, out: said };
   };
   const last = run => run.out.trim().split('\n').at(-1);
-  const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+  const kept = () => keptLines(version);
   const issues = () => JSON.parse(readFileSync(github, 'utf8'));
   const tidy = () => {
     for (const path of [gameFolder(name), join(LOCAL, 'results', name), join(LOCAL, 'captures', name), join(LOCAL, 'tasks', `${name}.lock`), join(REPO, 'docs', 'progress', `${name}.svg`), join(REPO, 'docs', 'progress', `${name}-c.svg`)]) rmSync(path, { recursive: true, force: true });

@@ -18,6 +18,7 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { startingFiles } from '../lib/new-game.mjs';
 import { buildCheck, checkTwins, contractsIn, stopsIn } from '../gbc/twin.mjs';
 import { madeUpTwins } from './made-up-gb.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const GAME = fileURLToPath(new URL('./gb-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'gb-twin-test');
@@ -212,7 +213,7 @@ console.log('A twin that calls a stop:');
     check(run.status === 0 && /11 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION, '--start');
     check(run.status === 0 && existsSync(join(proofFolder(VERSION), 'proofs.json')), 'its proofs start with none');
-    const lines = () => JSON.parse(readFileSync(join(proofFolder(VERSION), 'proofs.json'), 'utf8')).functions;
+    const lines = () => keptLines(VERSION);
     run = dp('twin', VERSION, '--calls', '1000');
     check(run.status === 0 && /10 of those 10 took every path of the original's function/.test(run.out) && /10 functions kept as proven by the same memory/.test(run.out) && lines().length === 10 && lines().every(line => line[1] === 'memory' && line[4] === 1000),
       `each twin whose calls took every path of the original's is kept as proven by the same memory: ${run.out.trim().split('\n').at(-1)}`);

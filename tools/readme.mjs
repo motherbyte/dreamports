@@ -11,7 +11,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { parse } from 'yaml';
+import { HERE } from './lib/files.mjs';
 import { REPO } from './lib/paths.mjs';
+import { keptProofs } from './lib/proof-pieces.mjs';
 import { versionsOf } from './lib/proof-files.mjs';
 import { UPSTREAM } from './lib/github.mjs';
 import { issueUrlFor } from './lib/forge.mjs';
@@ -215,7 +217,7 @@ function readProofFiles(game) {
     ? Object.fromEntries(readdirSync(join(folder, 'recordings')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), read(`recordings/${f}`)]))
     : {};
   return {
-    original: read('original.json'), map: read('code-map.json'), progress, portMap: currentPortMap(game), parts: read('parts.json'), proofs: readFrom(own, 'proofs.json'), recordings,
+    original: read('original.json'), map: read('code-map.json'), progress, portMap: currentPortMap(game), parts: read('parts.json'), proofs: keptProofs(HERE, `games/${game}/proof`) ?? undefined, recordings,
   };
 }
 

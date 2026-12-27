@@ -42,6 +42,7 @@ import { firstFiles } from '../lib/new-game.mjs';
 import { readCodeMap } from '../lib/proof-files.mjs';
 import { beyondProof, groupsOf } from '../lib/proofs.mjs';
 import { GH, newSite } from './stand-in/github.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const HERE = fileURLToPath(new URL('./part-tasks/', import.meta.url));
 const HOME = 900, RECORDING = 'the-whole-game';
@@ -76,7 +77,7 @@ async function flow(machine) {
   const site = () => JSON.parse(readFileSync(kept, 'utf8'));
   const tasks = () => site().issues.filter(issue => /^Task: /.test(issue.title));
   const taskOf = name => tasks().find(issue => issue.title === `Task: ${name} in C`);
-  const keptProofs = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+  const keptProofs = () => keptLines(VERSION);
   const keptLists = () => JSON.parse(readFileSync(lists, 'utf8')).parts;
   const tidy = () => {
     const media = existsSync(MEDIA) ? readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file)) : [];

@@ -36,6 +36,8 @@ import { basename, join, relative, sep } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from './lib/paths.mjs';
 import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { copyWith } from './lib/copies.mjs';
+import { HERE } from './lib/files.mjs';
+import { aboutNames, ADDRESSES, keptNames, nameFiles, pieceOf, writeKept } from './lib/proof-pieces.mjs';
 import { librariesFile, LIBRARY, libraryIds, namesOnly, readLibrary, versionLibraries } from './lib/libraries.mjs';
 import { asksForProofs, stateOf, stateText } from './lib/proofs.mjs';
 import { findReusableTwins } from './lib/reuse-twins.mjs';
@@ -390,12 +392,10 @@ async function reuseTwins(fromVersion, toVersion, { write = false } = {}) {
     mkdirSync(join(gameFolder(toVersion), 'src'), { recursive: true });
     writeFileSync(targetFile, cText);
     if (Object.keys(found.discoveredAddresses).length) {
-      const addrFile = join(proofFolder(toVersion), 'addresses.json');
-      const existing = existsSync(addrFile) ? JSON.parse(readFileSync(addrFile, 'utf8')) : { about: `Names and addresses for ${toVersion}`, addresses: {} };
-      const merged = { ...(existing.addresses ?? {}) };
-      for (const [sym, val] of Object.entries(found.discoveredAddresses)) if (!Object.hasOwn(merged, sym)) merged[sym] = val;
-      mkdirSync(proofFolder(toVersion), { recursive: true });
-      writeFileSync(addrFile, `${JSON.stringify({ ...existing, addresses: merged }, null, 2)}\n`);
+      // the names go in the new file's own piece, but those the version gives an address already
+      const proof = `games/${toVersion}/proof`, names = keptNames(HERE, proof), piece = pieceOf(`src/reused_${fromGame}.c`);
+      for (const [name, address] of Object.entries(found.discoveredAddresses)) if (!names.has(name)) names.set(name, { address, piece });
+      writeKept(REPO, HERE, proof, ADDRESSES, nameFiles(proof, names, aboutNames(HERE, proof)));
     }
     console.log(`Applied to ${inRepo(targetFile)}. Next: run npm run dp -- match ${toVersion} ${inRepo(targetFile)} (or twin for unmatched functions).`);
   }

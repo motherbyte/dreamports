@@ -261,7 +261,7 @@ function formatMissingHeader(missingAddresses) {
   const entries = Object.entries(missingAddresses).sort(([a], [b]) => a.localeCompare(b));
   if (!entries.length) return [];
   return [
-    '/* Suggested proof/addresses.json entries:',
+    '/* Suggested entries for the file\'s own proof/addresses/<file>.json:',
     ...entries.map(([k, v]) => ` *   "${k}": "${v}",`),
     ' */',
   ];

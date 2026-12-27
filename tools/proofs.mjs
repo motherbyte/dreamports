@@ -1,7 +1,7 @@
-// npm run dp -- proofs [<version>] [<function or task>] [--start] [--check] [--task <function or task>] [--removed <function>]: where each
-// function of a version stands, for a version made a function at a time (lib/proofs.mjs): whether it has a twin, and
+// npm run dp -- proofs [<version>] [<function or task>] [--start] [--check] [--task <function or task>] [--removed <function>] [--place]: where
+// each function of a version stands, for a version made a function at a time (lib/proofs.mjs): whether it has a twin, and
 // whether the twin has its proof, by the same bytes or the same memory (docs/STANDARD.md#twins-and-their-proof). It
-// reads the version's proof/proofs.json, which only `match` and `twin` write, against the code as it is now, so a
+// reads the version's proofs, in its proof/proofs/, which only `match` and `twin` write, against the code as it is now, so a
 // proof of a twin that has changed since, or that has a stop in it, doesn't count.
 //
 // With a version alone it prints how many functions have each proof, and the version's tasks, each a group of
@@ -17,15 +17,18 @@
 //             as well. `prove` then keeps which functions the original runs in each part's frames, a part's task
 //             is those no part before it runs, and it's done when each has its proof and the part is proven by its
 //             recording. It writes over nothing, and it's the lead's to decide, as --start is.
-//   --check   changes nothing and fails when a line of a proofs.json doesn't hold any more, which `npm run check`
+//   --check   changes nothing and fails when a line of a version's proofs doesn't hold any more, which `npm run check`
 //             uses for every version that keeps one: a twin that changed since its proof, a twin with a stop, or a
 //             function the code map or the code no longer has. On a computer with the game's copy it also compares
 //             the original's bytes. `match` and `twin` put a line right by proving its function again. It fails too
 //             for each function main keeps as proven that has no line here any more, where the branch last took
 //             main in, with the command that proves it again (lib/lost-proofs.mjs).
 //   --removed says a function's twin was taken out on purpose, so its proof isn't one that was lost: it's listed in
-//             the version's proofs.json, which the pull request shows. A function that still has its twin is refused,
+//             the version's proofs, which the pull request shows. A function that still has its twin is refused,
 //             as is one that had no proof.
+//   --place   puts each proof in the file for the file of C its twin is in, and each name in addresses.json in the
+//             file for the first file of C that says it (lib/proof-pieces.mjs), which a branch from before #2776
+//             doesn't have. `update` runs it, no proof changes, and --check fails while any is out of place.
 //   --task    with --check, also fails unless every function of that task has its proof, which is how `ready`
 //             says a task is done.
 //   --bytes   sorts every byte of the version's copy (lib/rebuild.mjs, accountOf): proven code, code without a
@@ -36,9 +39,8 @@
 // copy's bytes that are proven code, data used in play or explained, on a computer with the copy. That number is the
 // tools' own: nothing writes it in a proof file, and the site doesn't show it.
 
-import { writeFileSync } from 'node:fs';
 import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
-import { asksForProofs, countsOf, formatProofs, groupNamed, KEEPS_PROOFS, KINDS, PROOFS, proofsFile, readProofs, startProofs, stateOf, stateText, withRemoved } from './lib/proofs.mjs';
+import { asksForProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
 import { lostProofs, lostText, proofsOnMain } from './lib/lost-proofs.mjs';
 import { mainBase } from './lib/clips.mjs';
 import { planCallWaves } from './lib/call-waves.mjs';
@@ -52,7 +54,7 @@ import { readParts, readRecordings } from './lib/proof-files.mjs';
 import { percentText } from '../src/lib/entries.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 
-const USAGE = 'Usage: npm run dp -- proofs [<version>] [<function or task>] [--start] [--parts] [--check] [--task <function or task>] [--removed <function>] [--waves] [--bytes [--all]]';
+const USAGE = 'Usage: npm run dp -- proofs [<version>] [<function or task>] [--start] [--parts] [--check] [--task <function or task>] [--removed <function>] [--place] [--waves] [--bytes [--all]]';
 const count = n => n.toLocaleString('en');
 const plural = (n, word) => `${count(n)} ${word}${n === 1 ? '' : 's'}`;
 
@@ -67,7 +69,7 @@ export async function run(args) {
     } else if (args[i] === '--removed') {
       removed = args[++i];
       if (!removed) throw new Error(`--removed needs a function's address, as --check names it.\n${USAGE}`);
-    } else if (!['--start', '--parts', '--check', '--bytes', '--all', '--waves'].includes(args[i])) {
+    } else if (!['--start', '--parts', '--check', '--place', '--bytes', '--all', '--waves'].includes(args[i])) {
       if (args[i].startsWith('--')) throw new Error(`proofs has no ${args[i]}.\n${USAGE}`);
       rest.push(args[i]);
     }
@@ -76,6 +78,7 @@ export async function run(args) {
   if (rest.length > 2 || ((start || byPart || task || removed || named || bytes || waves) && !version) || (all && !bytes) || (bytes && named)) throw new Error(USAGE);
   if (start || byPart) return (start ? begin(version) : 0) || (byPart ? beginParts(version) : 0);
   if (removed) return takeOut(version, removed);
+  if (args.includes('--place')) return putInPlace(version ? [version] : keptVersions());
   if (check) return checkAll(version ? [version] : keptVersions().filter(asksForProofs), task);
   if (!version) {
     const keeping = keptVersions().filter(asksForProofs);
@@ -317,7 +320,7 @@ function beginParts(version) {
 // --removed: a function main has proven, or this branch had, whose twin was taken out on purpose
 function takeOut(version, named) {
   if (!asksForProofs(version)) throw new Error(`${version} keeps no proofs: it's made a part at a time.`);
-  const { states } = read(version), kept = readProofs(version), where = `games/${version}/proof/${PROOFS}`;
+  const { states } = read(version), kept = readProofs(version), where = `games/${version}/proof/`;
   const asked = named.replace(/^0x/i, '').toUpperCase(), state = [...states.values()].find(each => each.key.toUpperCase() === asked);
   if (!state) throw new Error(`${named} isn't a function of ${version}'s code map: name it as npm run dp -- proofs ${version} --check does, such as 0x080001C4.`);
   if (state.twin) throw new Error(`${state.key} still has its twin, ${state.twin.name} in ${state.twin.file}:${state.twin.line}, so its proof isn't one to take out: prove it again.`);
@@ -326,12 +329,26 @@ function takeOut(version, named) {
     return 0;
   }
   if (!kept.functions.has(state.key) && !proofsOnMain(version)?.functions.has(state.key)) throw new Error(`${state.key} has no proof, here or on main, so there's none to take out.`);
-  writeFileSync(proofsFile(version), formatProofs(withRemoved(kept, [state.key])));
+  writeProofs(version, withRemoved(kept, [state.key]), twinMarks(version));
   console.log(`${state.key} is listed as removed in ${where}: its twin was taken out on purpose, and its proof with it. Say why in the pull request.`);
   return 0;
 }
 
-// --check: every line of each version's proofs.json still holds, none main has was lost, and with a task, each of its
+// --place: each version's proofs and names in the files that are theirs, where a branch from before #2776 or someone by
+// hand put them in proofs.json and addresses.json themselves
+function putInPlace(versions) {
+  let moved = false;
+  for (const version of versions) {
+    const { proofs, names } = place(version);
+    if (proofs.length) console.log(`${version}: put the proofs of ${plural(proofs.length, 'function')} in proof/proofs/, a file for each file of C.`);
+    if (names.size) console.log(`${version}: put ${plural(names.size, 'name')} in proof/addresses/, each in the file for the first file of C that says it.`);
+    moved ||= proofs.length + names.size > 0;
+  }
+  if (!moved) console.log('Every proof and name is in its place.');
+  return 0;
+}
+
+// --check: every line of each version's proofs still holds, none main has was lost, and with a task, each of its
 // functions is proven
 function checkAll(versions, task) {
   const wrong = [], base = mainBase();
@@ -344,6 +361,8 @@ function checkAll(versions, task) {
       if (!state) wrong.push(`${version}: ${key} has a proof and isn't a function of the code map.`);
       else if (state.why) wrong.push(`${version}: ${key}${state.twin ? `, ${state.twin.name} in ${state.twin.file},` : ''} is kept as proven and ${state.why === 'no twin' ? 'has no twin any more' : state.why === 'stop' ? 'has a stop in its twin' : state.why === 'twin changed' ? 'its twin, or a header or another line of its file, changed since, or a helper it relies on did' : 'the copy has other bytes there'}.`);
     }
+    const { proofs: loose, names } = outOfPlace(version);
+    if (loose.length || names.size) wrong.push(`${version}: ${[...(loose.length ? [`the proofs of ${plural(loose.length, 'function')}, such as ${loose[0]},`] : []), ...(names.size ? [`${plural(names.size, 'name')} in proof/addresses.json, such as ${[...names.keys()][0]},`] : [])].join(' and ')} aren't in the files for their files of C, which keep two steps from clashing. npm run dp -- proofs ${version} --place puts them there.`);
     const recorded = readRecordings(version).length > 0;
     for (const lost of lostProofs({ main: proofsOnMain(version, base), kept, states })) wrong.push(lostText(version, readOriginal(version).console, lost, { recorded }));
     if (task) {

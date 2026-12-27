@@ -7,8 +7,8 @@
 // They stand in when the game has no recording, on main or in the step, and everything the step changes of the
 // version's code is covered by a proof:
 //
-// - every function it adds or changes is a twin whose line in proofs.json is of the code as it is, with no stop;
-// - every line of proofs.json still holds, so nothing proven went stale;
+// - every function it adds or changes is a twin whose line in proof/proofs/ is of the code as it is, with no stop;
+// - every line there still holds, so nothing proven went stale;
 // - outside its functions, it changes a file freely only when every function built with that file is such a twin, as
 //   their proofs are of the file too: a .c file that holds nothing else, or a header only such files include;
 // - in any other file, such as a header the game's own main.c includes, it only adds: a declaration, or a #define of
@@ -54,9 +54,9 @@ export const showsProofs = text => String(text).includes(NOTHING_PLAYS);
 const WHY = {
   'no twin': 'isn\'t a twin, so no proof is of it',
   stop: 'has a stop in it, a path left out, so it isn\'t proven',
-  unproven: `has no line in ${PROOFS}: npm run dp -- match or npm run dp -- twin proves it`,
-  'twin changed': `has a line in ${PROOFS} that is of other code: it changed after its proof, or a helper it relies on, a line of its file outside the functions or a header did, or the line wasn't written by match or twin. Prove it again`,
-  'original changed': `has a line in ${PROOFS} that is of other bytes than the copy has there`,
+  unproven: `has no line in proof/proofs/: npm run dp -- match or npm run dp -- twin proves it`,
+  'twin changed': `has a line in proof/proofs/ that is of other code: it changed after its proof, or a helper it relies on, a line of its file outside the functions or a header did, or the line wasn't written by match or twin. Prove it again`,
+  'original changed': `has a line in proof/proofs/ that is of other bytes than the copy has there`,
 };
 
 /**
@@ -65,7 +65,7 @@ const WHY = {
  *   before   the version's files of C on main, a Map of each path in its folder, as src/act.c, to its text
  *   after    the same as the step leaves them
  *   others   the paths of the code it changes that aren't C
- *   proofs   its proofs.json as the step leaves it, read (parseProofs), or null
+ *   proofs   its proofs as the step leaves them, read (parseProofs), or null
  *   stopped  the keys of the functions with a stop, shifts as the game's labels have them
  *   mark     what marks the original's functions, on a computer with the copy, or null
  *   usedBefore(name)  whether the version's code on main uses a name
@@ -126,11 +126,11 @@ export function provenStep({ codeMap, before, after, others = [], proofs, stoppe
     // a file that held only functions proven elsewhere now goes with them; one that held anything else isn't covered
     if (!after.has(path) && !old.functions.length) problems.push(`${path} is taken out, and no proof is of what was built with it.`);
   }
-  // then every line of proofs.json: nothing that was proven went stale, and none is there that no tool could have written
+  // then every line of its proofs: nothing that was proven went stale, and none is there that no tool could have written
   for (const key of proofs.functions.keys()) {
     const state = states.get(key);
     if (said.has(key)) continue;
-    if (!state) problems.push(`${PROOFS} has a line for ${key}, which isn't a function of the code map.`);
+    if (!state) problems.push(`proof/proofs/ has a line for ${key}, which isn't a function of the code map.`);
     else if (state.why) {
       problems.push(`${state.twin?.name ?? key}${state.twin ? `, in ${state.twin.file},` : ''} ${WHY[state.why]}.`);
       if (state.twin) named.add(`${state.twin.file}\n${state.twin.name}`);

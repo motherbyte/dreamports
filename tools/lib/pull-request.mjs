@@ -3,7 +3,7 @@
 // step can say stays as the template's own words in <angle brackets>, and `share --check` refuses a text that still
 // has any, so a pull request never goes out half filled in.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { proofOf, percentText } from '../../src/lib/entries.mjs';
@@ -11,10 +11,12 @@ import { languageOf, versionOf } from '../../src/lib/languages.mjs';
 import { notesIn } from '../../src/lib/notes.mjs';
 import { UPSTREAM, api, signedInAs } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
+import { filesAt } from './files.mjs';
 import { LOCAL, REPO } from './paths.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { currentPortMap } from '../portmap.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
+import { keptProofs } from './proof-pieces.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
 
 /** The issue a branch is for, from its name: numeric id (feat/741-...) or Radicle hex id (feat/a1b2c3d-...), or null. */
@@ -41,7 +43,7 @@ export function proofAt(game, files) {
     const recordings = Object.fromEntries(list(`${shared}/recordings`).filter(name => name.endsWith('.json')).map(name => [name.slice(0, -5), json(`${shared}/recordings/${name}`)]));
     return proofOf(game, {
       original: json(`${shared}/original.json`), map: json(`${shared}/code-map.json`), progress: json(`${own}/progress.json`),
-      portMap: currentPortMap(game, files), parts: json(`${shared}/parts.json`), proofs: json(`${own}/proofs.json`), recordings,
+      portMap: currentPortMap(game, files), parts: json(`${shared}/parts.json`), proofs: keptProofs(files, own) ?? undefined, recordings,
     });
   } catch {
     return null;
@@ -158,44 +160,7 @@ export function commitReader(wanted, game) {
   const targets = [`games/${base}/entry.md`, `games/${base}/proof`, `games/${game}`, 'kit'];
   // what the port map reads: the version's page and code, and in the kit, the shared libraries
   const wants = path => (path.startsWith('kit/') ? /^kit\/(?:[^/]+\/)?c\/lib\//.test(path) : /\.(?:md|json|html|c|h|m?js)$/.test(path));
-  const files = new Map();
-  const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', wanted, '--', ...targets], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28 });
-  if (listed.status === 0 && listed.stdout) {
-    const entries = [];
-    for (const row of listed.stdout.split('\0').filter(Boolean)) {
-      const tab = row.indexOf('\t');
-      if (tab < 0) continue;
-      const [mode, type, oid] = row.slice(0, tab).split(' ');
-      if (type === 'blob' && mode && wants(row.slice(tab + 1))) entries.push([row.slice(tab + 1), oid]);
-    }
-    if (entries.length) {
-      const oids = [...new Set(entries.map(([, oid]) => oid))];
-      const batched = execFileSync('git', ['cat-file', '--batch'], { cwd: REPO, input: `${oids.join('\n')}\n`, maxBuffer: 2 ** 28, stdio: ['pipe', 'pipe', 'ignore'] });
-      const blobs = new Map();
-      let pos = 0;
-      for (const oid of oids) {
-        const nl = batched.indexOf(10, pos);
-        if (nl < 0) break;
-        const header = batched.subarray(pos, nl).toString('utf8');
-        const parts = header.split(' ');
-        pos = nl + 1;
-        if (parts[1] === 'missing') continue;
-        const size = Number(parts[2]);
-        blobs.set(oid, batched.subarray(pos, pos + size).toString('utf8'));
-        pos += size + 1;
-      }
-      for (const [path, oid] of entries) {
-        if (blobs.has(oid)) files.set(path, blobs.get(oid));
-      }
-    }
-  }
-  const read = path => files.get(path) ?? null;
-  const list = folder => {
-    const prefix = `${folder.replace(/\/$/, '')}/`;
-    return [...files.keys()].filter(path => path.startsWith(prefix) && !path.slice(prefix.length).includes('/')).map(path => path.slice(prefix.length));
-  };
-  const all = folder => [...files.keys()].filter(path => path.startsWith(`${folder.replace(/\/$/, '')}/`));
-  return { read, list, all };
+  return filesAt(wanted, targets, { wants });
 }
 
 /**
@@ -269,14 +234,14 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
   let closes = true;
   try {
     const { read } = atCommit, own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
-    const proofsText = read(`${own}/proofs.json`), mapText = read(`${shared}/code-map.json`);
-    if (title && proofsText && mapText) {
+    const kept = keptProofs(atCommit, own), mapText = read(`${shared}/code-map.json`);
+    if (title && kept && mapText) {
       const original = read(`${shared}/original.json`) ? JSON.parse(read(`${shared}/original.json`)) : null;
       const codeMap = { ...parseCodeMap(JSON.parse(mapText)), ...(original?.console ? { console: original.console } : {}) };
       const parts = read(`${shared}/parts.json`) ? JSON.parse(read(`${shared}/parts.json`)).parts ?? [] : [];
       const pfText = read(`${shared}/part-functions.json`);
       const partFunctions = pfText ? parsePartFunctions(pfText) : null;
-      const proofs = parseProofs(JSON.parse(proofsText));
+      const proofs = parseProofs(kept);
       closes = taskCloses(title, { codeMap, parts, partFunctions, proofs, gameplay: after?.gameplay ?? null });
     }
   } catch {
@@ -308,7 +273,7 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
     const changedRecs = git(['diff', '--name-only', '--diff-filter=d', base, commit, '--', `games/${baseGame}/proof/recordings/*.json`]).split('\n').filter(Boolean);
     const hasStart = changedRecs.some(path => {
       try {
-        const text = atCommit[0](path);
+        const text = atCommit.read(path);
         return Boolean(text && JSON.parse(text).start);
       } catch {
         return true;

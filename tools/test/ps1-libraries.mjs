@@ -23,6 +23,7 @@ import { formatCodeMap } from '../lib/proof-files.mjs';
 import { compileFile, stopCompiler } from '../ps1/match.mjs';
 import { builtLibrary, compilerOf, findLibrary } from '../ps1/libraries.mjs';
 import { readLibrary } from '../lib/libraries.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const LIBRARY = 'ps1/test-made-up', FOLDER = join(REPO, 'kit', 'ps1', 'c', 'lib', 'test-made-up');
 const SOURCE = join(FOLDER, 'test-made-up-ps1.c');
@@ -82,7 +83,7 @@ const start = game => {
 };
 const hexOf = n => n.toString(16).toUpperCase().padStart(8, '0');
 const tracked = () => spawnSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: REPO, encoding: 'utf8' }).stdout;
-const kinds = game => Object.fromEntries(JSON.parse(readFileSync(join(proofFolder(version(game)), 'proofs.json'), 'utf8')).functions.map(([key, kind]) => [key, kind]));
+const kinds = game => Object.fromEntries(keptLines(version(game)).map(([key, kind]) => [key, kind]));
 const tidy = () => {
   rmSync(FOLDER, { recursive: true, force: true });
   for (const game of GAMES) for (const path of [gameFolder(game.name), join(LOCAL, 'twin', game.name), join(LOCAL, 'match', game.name), join(LOCAL, 'match', version(game))]) rmSync(path, { recursive: true, force: true });

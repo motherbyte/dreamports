@@ -1,0 +1,13 @@
+{
+  "addresses": {
+    "StageInit_Zone2Act1": "0803DD45",
+    "RLUnCompWram": "080997FC",
+    "gStageTailsEnabled": "03005050",
+    "Task_800CF90": "0800CF91",
+    "Task_803F690": "0803F691",
+    "TaskDestructor_803F628": "0803F629",
+    "Task_StageMusicManager": "0803C945",
+    "InitPlayerWrapper": "08046C84",
+    "InitWater": "0804C5A4"
+  }
+}

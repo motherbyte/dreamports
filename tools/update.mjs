@@ -95,6 +95,8 @@ export async function run(args) {
       console.log(`The merge of ${name} is open, as these need a person or an agent, who reads both sides. Settle them, git add them, and run update again:\n${conflicts.map(file => `  ${file}`).join('\n')}`);
       return 2;
     }
+    // a branch from before each file of C had its own (#2776) brings its proofs and names in the one file
+    if (!tool('proofs', '--place')) return 1;
     const games = [...new Set([game, ...provedOnBothSides(REPO)])];
     const added = newGames(REPO);
     for (const each of games) {

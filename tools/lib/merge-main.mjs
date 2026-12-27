@@ -3,8 +3,10 @@
 // can run it on a made-up repository.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { filesAt } from './files.mjs';
+import { aboutNames, keptNames, keptProofs, nameFiles, placesIn, proofFiles, PROOFS } from './proof-pieces.mjs';
 import { STATUS, sharedPart, splitTable, withShared } from '../readme.mjs';
 
 const MAPS = 'docs/progress';
@@ -15,8 +17,8 @@ const PROGRESS = /^games\/([^/]+(?:\/[^/]+)?)\/proof\/progress\.json$/;
 // what was played of the original's code (lib/played.mjs), which prove writes again with progress.json
 const PLAYED = /^games\/[^/]+(?:\/[^/]+)?\/proof\/played\.json$/;
 const ENTRY = /^games\/([^/]+)\/entry\.md$/;
-// each function's proof, in a version that keeps them (lib/proofs.mjs)
-const PROOFS = /^games\/[^/]+(?:\/[^/]+)?\/proof\/proofs\.json$/;
+// a version's functions' proofs or the names it gives, in the one file or a piece of it (lib/proof-pieces.mjs)
+const KEPT = /^(games\/[^/]+(?:\/[^/]+)?\/proof)\/(proofs|addresses)(?:\.json|\/.+\.json)$/;
 
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const lines = text => text.split('\n').filter(Boolean);
@@ -52,7 +54,7 @@ function bothProgress(ours, theirs) {
 
 /**
  * Both sides' proofs, a function to a line: each side proved its own functions, so a line only one side has stays.
- * Where both have one, the line is the side's that changed it since the two parted, which `base` holds: main's when
+ * Where both have one, the line is the side's that changed it since the two parted, which `bases` hold: main's when
  * the branch left its line as it was, as main proved that function again, which it does when the function's file
  * changes there, and the branch's older line would be stale beside main's code (#2072). The branch's when the branch
  * changed it, or when there's no telling how it was, as it's of the branch's own code. A line that no longer holds
@@ -60,35 +62,89 @@ function bothProgress(ours, theirs) {
  * functions that start as the original's do, its "starts", are kept the same way (#1916), with none for a function
  * the two together prove by the same bytes, as `match` keeps none there. A function either side lists as "removed",
  * its twin taken out on purpose (#2714), loses the line the other side left as it was, and stays proven, and off that
- * list, where the other side proved it since. The text is as lib/proofs.mjs writes it.
+ * list, where the other side proved it since. Each side is all of its proofs as one, as keptProofs gives them.
  */
-function bothProofs(base, ours, theirs) {
-  const mine = JSON.parse(ours), main = JSON.parse(theirs);
-  let was = null;
-  try {
-    if (base !== null) was = JSON.parse(base);
-  } catch {
-    // a base nothing can read says nothing of how a line was
-  }
+function bothProofs(bases, mine, main) {
   const keyed = lines => new Map((lines ?? []).map(line => [line[0], line]));
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const asBefore = (name, key, line) => bases.some(was => JSON.stringify(keyed(was[name]).get(key)) === JSON.stringify(line));
   const both = name => {
-    const kept = keyed(main[name]), before = keyed(was?.[name]);
-    for (const [key, line] of keyed(mine[name])) if (!kept.has(key) || !same(line, before.get(key))) kept.set(key, line);
+    const kept = keyed(main[name]);
+    for (const [key, line] of keyed(mine[name])) if (!kept.has(key) || !asBefore(name, key, line)) kept.set(key, line);
     return kept;
   };
-  const written = lines => [...lines.values()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(line => `    ${JSON.stringify(line)}`);
   const lines = both('functions'), starts = both('starts');
   for (const key of [...starts.keys()]) if (lines.get(key)?.[1] === 'bytes') starts.delete(key);
-  const removed = new Set([...mine.removed ?? [], ...main.removed ?? []]), before = keyed(was?.functions);
+  const removed = new Set([...mine.removed ?? [], ...main.removed ?? []]);
   for (const key of [...removed]) {
-    if (lines.has(key) && !same(lines.get(key), before.get(key))) removed.delete(key);
+    if (lines.has(key) && !asBefore('functions', key, lines.get(key))) removed.delete(key);
     else for (const each of [lines, starts]) each.delete(key);
   }
-  const text = written(lines), started = written(starts);
-  const after = (started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '')
-    + (removed.size ? `,\n  "removed": [\n${[...removed].sort().map(key => `    ${JSON.stringify(key)}`).join(',\n')}\n  ]` : '');
-  return `{\n  "original": ${JSON.stringify(main.original)},\n  "from": ${JSON.stringify(main.from)},\n  "functions": [${text.length ? `\n${text.join(',\n')}\n  ` : ''}]${after}\n}\n`;
+  return { original: main.original, from: main.from, functions: [...lines.values()], starts: [...starts.values()], removed: [...removed] };
+}
+
+/**
+ * Both sides' names, each as keptNames gives them: every name either has, but one a side took out and the other left as
+ * it was, and where they differ, the address of the side that changed it. Null when both changed one, which someone
+ * who reads both has to settle.
+ */
+function bothNames(bases, mine, main) {
+  const names = new Map(), asBefore = (name, address) => bases.some(was => was.get(name)?.address === address);
+  for (const name of new Set([...main.keys(), ...mine.keys()])) {
+    const [ours, theirs] = [mine.get(name), main.get(name)];
+    if (!ours || !theirs) {
+      const only = ours ?? theirs;
+      if (!asBefore(name, only.address)) names.set(name, only);
+    } else if (ours.address === theirs.address || asBefore(name, ours.address)) names.set(name, { ...theirs, piece: theirs.piece ?? ours.piece });
+    else if (asBefore(name, theirs.address)) names.set(name, { ...ours, piece: theirs.piece ?? ours.piece });
+    else return null;
+  }
+  return names;
+}
+
+/**
+ * Settles a version's proofs, or its names, as a whole, as one side can have them in the one file and the other in
+ * pieces, a file for each file of C (#2776), and a function can change files: { files }, every file they make, a Map of
+ * paths to texts, or null when they can't be settled. What only the branch has, from the one file, stays there, and
+ * `npm run dp -- proofs --place` puts it in its piece, as that takes reading the code.
+ */
+function bothKept(cwd, folder, name) {
+  const at = commit => filesAt(commit, [folder], { cwd });
+  const [mine, main] = ['HEAD', 'MERGE_HEAD'].map(at), bases = parted(cwd).map(at);
+  try {
+    if (name === PROOFS) {
+      const sides = [mine, main].map(files => keptProofs(files, folder));
+      if (sides.includes(null)) return null;
+      // a base nothing can read says nothing of how a line was
+      const was = bases.flatMap(files => {
+        try {
+          return keptProofs(files, folder) ?? [];
+        } catch {
+          return [];
+        }
+      });
+      const [ours, theirs] = [mine, main].map(files => placesIn(files, folder));
+      return proofFiles(folder, bothProofs(was, ...sides), key => theirs.get(key) ?? ours.get(key) ?? null);
+    }
+    const names = bothNames(bases.map(files => keptNames(files, folder)), ...[mine, main].map(files => keptNames(files, folder)));
+    return names && nameFiles(folder, names, aboutNames(main, folder) ?? aboutNames(mine, folder));
+  } catch {
+    return null;
+  }
+}
+
+// the commits the two sides parted at, more than one where each took the other's work in before
+const parted = cwd => lines(spawnSync('git', ['merge-base', '--all', 'HEAD', 'MERGE_HEAD'], { cwd, encoding: 'utf8' }).stdout ?? '');
+
+// leaves a version's proofs or names, in the folder and the merge, as `files` has them
+function writeBoth(cwd, folder, name, files) {
+  const under = `${folder}/${name.replace(/\.json$/, '')}/`, own = path => path === `${folder}/${name}` || path.startsWith(under);
+  const gone = [...new Set(lines(git(cwd, ['ls-files', '--', folder])))].filter(path => own(path) && !files.has(path));
+  if (gone.length) git(cwd, ['rm', '--quiet', '--force', '--', ...gone]);
+  for (const [path, text] of files) {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+  }
+  git(cwd, ['add', '--', ...files.keys()]);
 }
 
 /** docs/STATUS.md with main's table and whichever side changed the words around it, or null when both did. */
@@ -111,13 +167,6 @@ function settled(cwd, file) {
       return undefined;
     }
   }
-  if (PROOFS.test(file) && ours !== null && theirs !== null) {
-    try {
-      return bothProofs(base, ours, theirs);
-    } catch {
-      return undefined;
-    }
-  }
   if (file === STATUS) return bothStatus(base, ours, theirs) ?? undefined;
   return undefined;
 }
@@ -134,8 +183,19 @@ export function startMerge(cwd, main) {
     const merge = spawnSync('git', ['merge', '--no-ff', '--no-commit', '--no-edit', main], { cwd, encoding: 'utf8' });
     if (merge.status !== 0 && !unmerged(cwd).length) throw new Error(`git couldn't merge main:\n${merge.stderr || merge.stdout}`);
   }
-  const conflicts = [];
+  const conflicts = [], kept = new Map();
   for (const file of unmerged(cwd)) {
+    const [, folder, what] = KEPT.exec(file) ?? [];
+    if (folder) {
+      // all of a version's proofs, or of its names, settle at once, whichever of their files conflict
+      const one = `${folder}/${what}.json`;
+      if (!kept.has(one)) {
+        kept.set(one, bothKept(cwd, folder, `${what}.json`));
+        if (kept.get(one)) writeBoth(cwd, folder, `${what}.json`, kept.get(one));
+      }
+      if (!kept.get(one)) conflicts.push(file);
+      continue;
+    }
     const text = settled(cwd, file);
     if (text === undefined) conflicts.push(file);
     else write(cwd, file, text);
@@ -254,5 +314,8 @@ export function builtOn(cwd, main, branch, { pullsWith, pullOf, fetchHead, state
 export function finishMerge(cwd, games, message) {
   git(cwd, ['add', '--update']);
   for (const game of games) git(cwd, ['add', '--', `games/${game}/proof`]);
+  // and the pieces `proofs --place` made of what a branch still had in the one file
+  const pieces = lines(git(cwd, ['ls-files', '--others', '--exclude-standard', '--', 'games'])).filter(file => KEPT.test(file));
+  if (pieces.length) git(cwd, ['add', '--', ...pieces]);
   git(cwd, ['commit', '--quiet', '-m', message]);
 }
