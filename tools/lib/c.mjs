@@ -28,6 +28,7 @@ import { LOCAL, REPO } from './paths.mjs';
 import { ADDRESSES, pathsOf, PROOFS } from './proof-pieces.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { BINARYEN_VERSION, binaryen } from './binaryen.mjs';
+import { TABLE, twinTable, WRITES_TABLE } from './twin-table.mjs';
 import { WASM2C_RUNTIME, runtimeSources, wasm2c } from './wasm2c.mjs';
 import { readOriginal } from './proof-files.mjs';
 import { scopeTwinsInTree } from './twins.mjs';
@@ -1503,6 +1504,8 @@ export async function partsOf(folder) {
   // where the copy keeps each value a library names, as ADDRESS_<name>, on a console whose game has no twins.h to say it
   const defines = kit.id === 'gba' ? [] : libraries.flatMap(library => [...library.values].map(([name, value]) => `-DADDRESS_${name}=0x${value.toString(16).toUpperCase()}`));
   const twins = await twinsFolder(folder);
+  // the table the build writes, right after the game's main.c, where a game that writes its own has it
+  if (twins?.tableFile) sources.splice(own.findIndex(file => basename(file) === 'main.c') + 1 || own.length, 0, twins.tableFile);
   const gameFlags = kit.gameFlags ?? [];
   // a game of twins is C written as the console's compiler reads it, and is built as the function check builds it:
   // with what that compiler takes for granted, and each value it names where the console keeps it
@@ -1769,10 +1772,18 @@ void *kit_no_twin(uint32_t address);
 `;
 }
 
+// writes a file the build makes if what it says is new
+function writeMade(file, text) {
+  if (existsSync(file) && readFileSync(file, 'utf8') === text) return;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
 /** A game's twins.h, written if what it would say is new, as { folder, named, addressOf }, the folder it's in, the
  *  names the game gives addresses, and where the console keeps what a name names, as match and the function check
  *  read it, a label by its own address among them, or null for a game that doesn't include it: `folder` is the
- *  game's, or its version's. `table` is what its list of functions says of kit_twin besides (tableIn). */
+ *  game's, or its version's. `table` is what its list of functions says of kit_twin besides (tableIn), and `tableFile`
+ *  the file with the table itself, written beside it (twin-table.mjs), or null for a game that writes its own. */
 export async function twinsFolder(folder) {
   const src = join(folder, 'src');
   if (!existsSync(src)) return null;
@@ -1788,12 +1799,14 @@ export async function twinsFolder(folder) {
   const sizes = new Map((readCodeMap(game)?.functions ?? []).filter(inBootProgram).map(f => [f.address, f.size]));
   const text = twinsHeader([...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)].flatMap(file => twinsOf.get(file) ?? []), named, address => sizes.get(address) ?? null);
   const made = join(LOCAL, 'c', 'twins', ...game.split('/'));
-  const header = join(made, 'twins.h');
-  if (!existsSync(header) || readFileSync(header, 'utf8') !== text) {
-    mkdirSync(made, { recursive: true });
-    writeFileSync(header, text);
-  }
-  return { folder: made, named, addressOf: addressFinder({ named, twins, shifts }), codeOf: name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null), cacheKey: JSON.stringify(shifts), table: tableIn(text) };
+  writeMade(join(made, 'twins.h'), text);
+  const table = tableIn(text), sources = [...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)], read = files => new Map(files.map(file => [file, readFileSync(file, 'utf8')]));
+  const texts = read(sources), tableFile = [...texts.values()].some(each => WRITES_TABLE.test(each)) ? null : join(made, TABLE);
+  if (tableFile) {
+    const theirs = libraries.map(library => library.library.folder).flatMap(each => readdirSync(each).filter(name => name.endsWith('.h')).map(name => join(each, name)));
+    writeMade(tableFile, twinTable(table.twins.map(([name]) => name), texts, read([...own.filter(file => file.endsWith('.h')), ...theirs])));
+  } else rmSync(join(made, TABLE), { force: true });
+  return { folder: made, tableFile, named, addressOf: addressFinder({ named, twins, shifts }), codeOf: name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null), cacheKey: JSON.stringify(shifts), table };
 }
 
 // what kit_twin goes through, in its order, as twins.h has it: `twins`, every twin's name with the address it answers to,
