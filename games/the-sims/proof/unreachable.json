@@ -1,0 +1,22 @@
+{
+  "about": "What of The Sims (USA)'s program nothing can reach, each with why (docs/STANDARD.md#done)",
+  "code": [],
+  "content": [],
+  "ways": [
+    [
+      "00156AE0",
+      "taken",
+      "The branch at 00156AE0 is taken only when v0 is 0. Only the branch at 00156A3C comes to 00156ADC, and its delay slot at 00156A40 sets v0 to 00360000, from which 00156ADC takes 4536: v0 is 0035EE48 there every time."
+    ],
+    [
+      "00156AE8",
+      "taken",
+      "The branch at 00156AE8 is taken only when v1 and v0 are the same, and the instruction before it, the delay slot of the branch at 00156AE0 at 00156AE4, sets v1 to v0 and 96 more: they never are."
+    ],
+    [
+      "0015E040",
+      "taken",
+      "The branch at 0015E040 is taken only when the float at 28 of the object is less than the one at 20. The function has just written 0 to both, at 0015E01C and 0015E028, and to neither place since, and 0 isn't less than 0."
+    ]
+  ]
+}
