@@ -8,10 +8,10 @@
 // A function says which function of the original it's the twin of the way portmap reads it: the comment just above it
 // names the address, as in `/** TaskCreate, 0x08001588: … */`, or its own name is a label, such as sub_8001588. The
 // values and the functions it uses and doesn't define have addresses too: a twin in another file has its own, a name
-// that is a label, such as gUnknown_03004C54, says it, and the rest are in the game's proof/addresses.json:
+// that is a label, such as gUnknown_03004C54, says it, and the rest are in the version's proof/addresses/, a file for
+// each file of C (lib/proof-pieces.mjs):
 //
 // {
-//   "about": where the names come from,
 //   "addresses": { "gTasks": "030006B0", ... }: each name's address in the copy, as the code keeps it, so a Thumb
 //     function's is odd where its address is kept as a value
 // }
@@ -411,7 +411,7 @@ export async function run(args) {
       }
     }
   }
-  if (unknown.size) console.log(`No address for ${[...unknown].join(', ')}: give each in games/${base}/proof/addresses.json (tools/README.md, Matching the original's bytes).`);
+  if (unknown.size) console.log(`No address for ${[...unknown].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is (tools/README.md, Matching the original's bytes).`);
   // a version written on the kit isn't written for the console's compiler, so one line says how many files weren't
   if (failed.length && chosen.length > 1) {
     console.log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build with the original's compiler, which builds only C written for it. The first is ${failed[0]}. Name a file to see all the compiler said of it.`);
@@ -526,7 +526,7 @@ function wholeReport(game, { codeMap, copy, laid, all }) {
     for (const line of more(result.outside)) console.log(line);
   }
   if (result.calls.length) {
-    console.log(`\nCalls to where no function of the code map starts: a function it missed, or a wrong address in addresses.json.`);
+    console.log(`\nCalls to where no function of the code map starts: a function it missed, or a wrong address in proof/addresses/.`);
     for (const c of most(result.calls)) console.log(`  ${at(c.target)}  from ${c.name}, ${c.file}${c.inside !== undefined ? `, ${count(c.target - c.inside)} bytes into function ${at(c.inside)}` : ''}`);
     for (const line of more(result.calls)) console.log(line);
   }

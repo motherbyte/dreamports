@@ -25,6 +25,7 @@ import { twinsIn } from '../gba/match.mjs';
 import { layoutOf, readCartridge } from '../snes/cartridge.mjs';
 import { checkVersion } from '../snes/twin.mjs';
 import { madeUpCartridge } from './made-up-snes.mjs';
+import { keptLines, pieceFile } from './kept-lines.mjs';
 
 const GAME = fileURLToPath(new URL('./snes-twin/game.c', import.meta.url));
 const NAME = 'test-snes-twin', VERSION = `${NAME}/c`, COPIES = join(LOCAL, 'copies.json');
@@ -135,7 +136,7 @@ try {
 
   console.log('Its proofs, from proofs --start on:');
   const source = join(gameFolder(VERSION), 'src', 'game.c'), proofs = join(proofFolder(VERSION), 'proofs.json');
-  const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+  const kept = () => keptLines(VERSION);
   const write = (...changes) => writeFileSync(source, changes.reduce((text, [from, to]) => {
     if (!text.includes(from)) throw new Error(`snes-twin/game.c has no "${from}" for the test to change.`);
     return text.replace(from, to);
@@ -152,12 +153,12 @@ try {
   run = dp('twin', VERSION, '--calls', '1000');
   check(run.status === 0 && /15 functions kept as proven by the same memory/.test(run.out) && kept().length === 15 && kept().every(line => /^[0-9A-F]{8}$/.test(line[0]) && line[1] === 'memory' && line[4] === 1000) && kept().some(line => line[0] === SUM),
     `twin keeps each function whose calls took every path of the original's, by its place in the ROM: ${lastLine()}`);
-  const asTwinLeft = readFileSync(proofs, 'utf8');
+  const piece = pieceFile(VERSION, 'src/game.c'), asTwinLeft = readFileSync(piece, 'utf8');
   run = dp('proofs', VERSION, SUM);
   check(run.status === 0 && /sum, src\/game\.c:\d+: proven by the same memory, over 1,000 calls/.test(run.out), 'each function says its twin, where it is and its proof');
   check(dp('proofs', VERSION, '--check').status === 0, 'proofs --check holds them');
   run = dp('twin', VERSION, '--calls', '1000');
-  check(run.status === 0 && readFileSync(proofs, 'utf8') === asTwinLeft, 'proving it all again writes the same file');
+  check(run.status === 0 && readFileSync(piece, 'utf8') === asTwinLeft, 'proving it all again writes the same file');
 
   console.log('A proof goes stale:');
   write(['// a byte and a word at one of', '// a byte, and a word, at one of']);
@@ -186,10 +187,10 @@ try {
   check(run.status === 1 && run.out.includes(SUM) && (run.out.match(/is kept as proven/g) ?? []).length === 1, `when the code map gives the original's function another mode, as its bytes are other instructions then: ${run.out.trim().split('\n')[0]}`);
   writeFileSync(join(proofFolder(NAME), 'code-map.json'), mapText);
   check(dp('proofs', VERSION, '--check').status === 0, 'and it holds again with the mode as it was');
-  writeFileSync(proofs, asTwinLeft.replace(new RegExp(`\\["${SUM}","memory","[0-9a-f]{16}"`), `["${SUM}","memory","0123456789abcdef"`));
+  writeFileSync(piece, asTwinLeft.replace(new RegExp(`\\["${SUM}","memory","[0-9a-f]{16}"`), `["${SUM}","memory","0123456789abcdef"`));
   run = dp('proofs', VERSION, '--check');
   check(run.status === 1 && run.out.includes(SUM), 'a line written by hand doesn\'t pass for a proof');
-  writeFileSync(proofs, asTwinLeft);
+  writeFileSync(piece, asTwinLeft);
 
   console.log('A twin that differs, and a path left out:');
   write([PLUS, MINUS]);
@@ -202,7 +203,7 @@ try {
   check(/sum, src\/game\.c:\d+: not proven: its twin has a stop, a path marked as left out/.test(run.out), 'which its task says');
   write();
   run = dp('twin', VERSION, 'sum', '--calls', '1000');
-  check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out) && readFileSync(proofs, 'utf8') === asTwinLeft, 'and with the path written, twin keeps it again');
+  check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out) && readFileSync(piece, 'utf8') === asTwinLeft, 'and with the path written, twin keeps it again');
   run = dp('proofs', VERSION);
   check(run.status === 0 && /15 of 24 functions proven, 0 by the same bytes and 15 by the same memory/.test(run.out) && /The function the console starts the cartridge at is in no task/.test(run.out), `the version says how many functions have each proof, and that the one the console starts the cartridge at is in no task:${run.out.trim().split('\n')[0]}`);
 } finally {

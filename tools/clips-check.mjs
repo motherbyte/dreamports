@@ -9,7 +9,7 @@
 // #1060, changes a game's code and no frame, and links the record of its proof in a clip's place: the record share
 // published of a whole proof of the very files that would merge, whose progress.json is main's own (lib/same-proof.mjs),
 // or, since #1474, only proves functions of a game made a function at a time that has no recording yet, and names each
-// with its proof: every function it adds or changes a twin whose line in proofs.json is of the code that would merge,
+// with its proof: every function it adds or changes a twin whose line in proof/proofs/ is of the code that would merge,
 // and nothing else of the game's code changed but declarations (lib/proven-step.mjs).
 // It needs only Node and git: nothing is installed, and nothing but the clips' and records' own addresses is fetched.
 

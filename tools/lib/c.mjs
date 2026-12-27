@@ -23,7 +23,9 @@ import { buildJobs } from './jobs.mjs';
 import { hardwareJobs } from './at-once.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
 import { loadClang } from './clang.mjs';
+import { HERE } from './files.mjs';
 import { LOCAL, REPO } from './paths.mjs';
+import { ADDRESSES, pathsOf, PROOFS } from './proof-pieces.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { BINARYEN_VERSION, binaryen } from './binaryen.mjs';
 import { WASM2C_RUNTIME, runtimeSources, wasm2c } from './wasm2c.mjs';
@@ -605,7 +607,7 @@ async function atAddresses(module, addressOf, codeOf = null) {
   // ever called (kit/c/game.js), as it does for an address with no twin, through kit_no_twin (twins.h)
   const called = WebAssembly.Module.imports(new WebAssembly.Module(placed.module)).filter(each => each.module === 'env' && each.name !== NO_TWIN && addressOf(each.name) === null).map(each => each.name);
   if (placed.missing.length || called.length) {
-    throw new Error(`The C didn't build to WebAssembly: nothing defines ${[...placed.missing, ...called].join(', ')}${placed.missing.length ? ', and the game\'s proof/addresses.json gives no address for a value of that name' : ''}.`);
+    throw new Error(`The C didn't build to WebAssembly: nothing defines ${[...placed.missing, ...called].join(', ')}${placed.missing.length ? ', and the game\'s proof/addresses/ gives no address for a value of that name' : ''}.`);
   }
   return Buffer.from(placed.module);
 }
@@ -1603,7 +1605,9 @@ function keptStacked(game, { sources, flags, all, twins }, as = 'game') {
   const compiler = compilerVersion();
   if (!compiler) return null;
   const hash = createHash('sha1').update(buildFingerprint(filesFor(sources, [...all, join(gameFolderOf(game), 'src')]), ['stacked', ...WASM_FLAGS, ...FLAGS, ...flags, twins.cacheKey ?? '', BINARYEN_VERSION], compiler));
-  const made = [...['proofs.json', 'original.json', 'addresses.json', 'libraries.json'].flatMap(name => [join(gameFolderOf(game), 'proof', name), join(gameFolderOf(game.split('/')[0]), 'proof', name)]),
+  const proofs = [...new Set([game, game.split('/')[0]])].map(each => `games/${each}/proof`);
+  const made = [...['original.json', 'libraries.json'].flatMap(name => proofs.map(folder => join(REPO, folder, name))),
+    ...[PROOFS, ADDRESSES].flatMap(name => proofs.flatMap(folder => pathsOf(HERE, folder, name))).map(path => join(REPO, path)),
     join(gameFolderOf(game.split('/')[0]), 'proof', 'names.json'),
     ...['gba/stack.mjs', 'gba/stack-worker.mjs', 'gba/stack-map.mjs', 'gba/thumb.mjs', 'gba/agbcc.mjs', 'gba/match.mjs', 'lib/c.mjs', 'lib/clang.mjs', 'lib/twins.mjs', 'lib/wasm-addresses.mjs', 'lib/binaryen.mjs'].map(name => join(REPO, 'tools', name))];
   for (const file of made) hash.update(`\0${relative(REPO, file)}\0`).update(existsSync(file) ? readFileSync(file) : '');
@@ -1674,7 +1678,7 @@ const ASKS_FOR_TWINS = /^[ \t]*#[ \t]*include[ \t]*"twins\.h"/m;
 
 /**
  * twins.h for a game, from `twins`, each function's { name, address, own } as its comment names it, and `named`, a Map of
- * the names the game gives addresses (its proof/addresses.json): each one's address in the original as memory keeps
+ * the names the game gives addresses (its proof/addresses/): each one's address in the original as memory keeps
  * it, ADDRESS_<name>, and what turns an address kept in memory into the twin to call, for every twin but a file's own
  * static ones, which no table in another file can name. A function of the cartridge is Thumb code, whose address is
  * kept odd, unless the game's own names say otherwise.

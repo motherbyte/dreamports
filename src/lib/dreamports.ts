@@ -3,7 +3,7 @@
 // what it's built with; and what its page in the Make row shows, for the people making it. games/README.md describes
 // the entry.
 import { parseAchievementsList } from './achievements-parse.mjs';
-import { hasCode as codeIn, isBeingMade, numbersText, proofOf, shortPercent } from './entries.mjs';
+import { hasCode as codeIn, isBeingMade, joinProofs, numbersText, proofOf, shortPercent } from './entries.mjs';
 import { LANGUAGES, OTHER_LANGUAGES, mainLanguage, playOrder, versionName } from './languages.mjs';
 import { SOURCE_URL, makeUrl, type Game } from './site';
 import type { Making, Step } from './making';
@@ -26,6 +26,8 @@ export interface Fact {
 const PROOF = import.meta.glob<unknown>('/games/*/proof/{original,code-map,progress,parts,proofs}.json', { eager: true, import: 'default' });
 // what a version in another language keeps of its own, its numbers (src/lib/languages.mjs)
 const VERSIONS = import.meta.glob<unknown>('/games/*/*/proof/{progress,proofs}.json', { eager: true, import: 'default' });
+// each function's proof, a file for each file of C beside a version's proofs.json (joinProofs)
+const PROOF_PIECES = import.meta.glob<unknown>(['/games/*/proof/proofs/**/*.json', '/games/*/*/proof/proofs/**/*.json'], { eager: true, import: 'default' });
 const RECORDINGS = import.meta.glob<unknown>('/games/*/proof/recordings/*.json', { eager: true, import: 'default' });
 const KITS = import.meta.glob<string>('/kit/*/README.md', { eager: true, query: '?raw', import: 'default' });
 const LISTS = import.meta.glob<string>('/games/*/src/achievements/list.js', { eager: true, query: '?raw', import: 'default' });
@@ -53,7 +55,7 @@ function proofFor(game: string, language = 'js'): Proof | null {
     map: proofFile(game, 'code-map'),
     progress: own(version, 'progress'),
     portMap: PORT_MAPS[version] as never,
-    proofs: own(version, 'proofs'),
+    proofs: joinProofs(own(version, 'proofs'), Object.entries(PROOF_PIECES).filter(([path]) => path.startsWith(`/games/${version}/proof/proofs/`)).map(([, piece]) => piece)) as never,
     parts: proofFile(game, 'parts'),
     recordings: recordings as never,
   });

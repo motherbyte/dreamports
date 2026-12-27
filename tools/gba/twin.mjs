@@ -2790,7 +2790,7 @@ export async function twin(game, options = {}) {
     log(`That was one call, the one the run kept, from ${inRepo(keptAt)}/. It proves nothing, and nothing was kept as proven: ${replayed.kind === 'same' ? `now make the run again, ${whole}` : `once it's the same, make the run again, ${whole}`}.`);
     return ['differs', 'never', 'stopped'].includes(replayed.kind) ? 3 : 0;
   }
-  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${base}/proof/addresses.json (tools/README.md, Matching the original's bytes).`);
+  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is (tools/README.md, Matching the original's bytes).`);
   if (failed.length && chosen.length > 1) {
     log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build as twins. The first is ${failed[0]}. Name a function of a file to see all the compiler said of it.`);
   }

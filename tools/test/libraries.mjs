@@ -30,6 +30,7 @@ import { sharedMapOf, writeReadme } from '../readme.mjs';
 import { sharedMap } from '../../src/lib/shared-map.mjs';
 import { madeUpGame } from './made-up-game.mjs';
 import { compiler, place } from './twin/cartridge.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const LIBRARY = 'gba/test-made-up', FOLDER = join(REPO, 'kit', 'gba', 'c', 'lib', 'test-made-up');
 const SOURCE = join(FOLDER, 'test-made-up.c');
@@ -73,7 +74,7 @@ const dp = (...args) => {
   return { status, out: stdout + stderr };
 };
 const last = run => run.out.trim().split('\n').at(-1);
-const kept = game => JSON.parse(readFileSync(join(proofFolder(version(game)), 'proofs.json'), 'utf8')).functions;
+const kept = game => keptLines(version(game));
 const writeLibrary = (text = TEXT) => writeFileSync(SOURCE, text);
 const tidy = () => {
   rmSync(FOLDER, { recursive: true, force: true });

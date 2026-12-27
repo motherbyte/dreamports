@@ -170,7 +170,7 @@ try {
     run = dp('twin', VERSION, 'sum', '--calls', '200');
     check(run.status === 0 && /Nothing was kept as proven: a proof by the same memory is over 1,000 calls/.test(run.out), 'a proof isn\'t kept over fewer than 1,000 calls');
     run = dp('twin', VERSION, 'sum', '--calls', '1000');
-    check(run.status === 0 && /1 function kept as proven by the same memory in games\/test-gamecube-twin\/c\/proof\/proofs\.json/.test(run.out), `over 1,000 calls, a twin proven is kept: ${run.out.trim().split('\n').at(-1)}`);
+    check(run.status === 0 && /1 function kept as proven by the same memory in games\/test-gamecube-twin\/c\/proof\/proofs\//.test(run.out), `over 1,000 calls, a twin proven is kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0, `and its proof holds, the original's side read from the program twin kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION);

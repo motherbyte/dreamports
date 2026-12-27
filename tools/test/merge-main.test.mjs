@@ -135,6 +135,64 @@ test('with no proofs where the two parted, the branch\'s own line stays where bo
   assert.deepEqual(JSON.parse(read(PROOFS)).functions, [['08000100', 'bytes', 'mine', 'b'], ['08000200', 'bytes', 'c', 'd'], ['08000300', 'bytes', 'e', 'f']]);
 });
 
+// a version's proofs or names in a file for each file of C (tools/lib/proof-pieces.mjs)
+const HOME = 'games/one/c/proof', line = (key, letter) => [key, 'bytes', letter.repeat(16), '0'.repeat(16)];
+const head = (functions = []) => formatProofs(parseProofs({ original: 'x', functions }));
+const piece = (...functions) => `${JSON.stringify({ functions }, null, 2)}\n`, names = addresses => `${JSON.stringify({ addresses }, null, 2)}\n`;
+const start = files => {
+  put(files);
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+};
+const kept = name => JSON.parse(read(`${HOME}/${name}`));
+
+test('two steps that prove twins of different files, and name values, merge with nothing to settle', () => {
+  start({ [`${HOME}/proofs.json`]: head(), [`${HOME}/proofs/one.json`]: piece(line('08000100', 'a')) });
+  both({ [`${HOME}/proofs/two.json`]: piece(line('08000200', 'b')), [`${HOME}/addresses/two.json`]: names({ gOne: '03000000' }) },
+    { [`${HOME}/proofs/three.json`]: piece(line('08000210', 'c')), [`${HOME}/addresses/three.json`]: names({ gTwo: '03000004' }) });
+  git('merge', '-q', '--no-edit', 'main');
+  assert.deepEqual(['one', 'two', 'three'].map(each => kept(`proofs/${each}.json`).functions.length), [1, 1, 1]);
+});
+
+test('two steps on the same file keep both sides\' proofs and names in it', () => {
+  start({ [`${HOME}/proofs.json`]: head(), [`${HOME}/proofs/one.json`]: piece(line('08000100', 'a')), [`${HOME}/addresses/one.json`]: names({ gOne: '03000000', gOld: '03000010' }) });
+  both({ [`${HOME}/proofs/one.json`]: piece(line('08000100', 'a'), line('08000200', 'b')), [`${HOME}/addresses/one.json`]: names({ gOne: '03000000', gTwo: '03000004' }) },
+    { [`${HOME}/proofs/one.json`]: piece(line('08000100', 'd'), line('08000210', 'c')), [`${HOME}/addresses/one.json`]: names({ gOne: '03000008', gOld: '03000010', gThree: '0300000C' }) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(kept('proofs/one.json').functions, [line('08000100', 'd'), line('08000210', 'c'), line('08000200', 'b')], 'main\'s first, then what only the branch has');
+  assert.deepEqual(kept('addresses/one.json').addresses, { gOne: '03000008', gThree: '0300000C', gTwo: '03000004' }, 'main\'s where main changed it, and none the branch took out');
+  assert.equal(git('ls-files', '--unmerged'), '');
+});
+
+test('a name both sides gave another address is for someone who reads both', () => {
+  start({ [`${HOME}/addresses/one.json`]: names({ gOne: '03000000' }) });
+  both({ [`${HOME}/addresses/one.json`]: names({ gOne: '03000004' }) }, { [`${HOME}/addresses/one.json`]: names({ gOne: '03000008' }) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, [`${HOME}/addresses/one.json`]);
+});
+
+test('a branch from before each file of C had its own brings its proofs and names in, and loses none of main\'s', () => {
+  const [one, two, three] = [line('08000100', 'a'), line('08000200', 'b'), line('08000300', 'c')];
+  start({ [`${HOME}/proofs.json`]: head([one, two, three]), [`${HOME}/addresses.json`]: names({ gOne: '03000000', gTwo: '03000004' }) });
+  // the branch proves a function again and a new one, and names a value; main has everything in pieces by now, and a
+  // new proof and name of its own
+  both({ [`${HOME}/proofs.json`]: head([one, line('08000200', '1'), three, line('08000400', '2')]), [`${HOME}/addresses.json`]: names({ gOne: '03000000', gTwo: '03000004', gMine: '03000008' }) },
+    { [`${HOME}/proofs.json`]: head(), [`${HOME}/proofs/a.json`]: piece(one, two), [`${HOME}/proofs/b.json`]: piece(line('08000300', '3'), line('08000310', '4')),
+      [`${HOME}/addresses.json`]: names({ gTwo: '03000004' }), [`${HOME}/addresses/a.json`]: names({ gOne: '03000000', gMain: '0300000C' }) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(kept('proofs/a.json').functions, [one, line('08000200', '1')]);
+  assert.deepEqual(kept('proofs/b.json').functions, [line('08000300', '3'), line('08000310', '4')]);
+  assert.deepEqual(kept('proofs.json').functions, [line('08000400', '2')], 'what only the branch has waits for proofs --place');
+  assert.deepEqual([kept('addresses/a.json').addresses, kept('addresses.json').addresses], [{ gOne: '03000000', gMain: '0300000C' }, { gTwo: '03000004', gMine: '03000008' }]);
+  // which update runs, and what it makes goes in the merge
+  mkdirSync(join(cwd, HOME, 'proofs'), { recursive: true });
+  writeFileSync(join(cwd, HOME, 'proofs/c.json'), piece(line('08000400', '2')));
+  writeFileSync(join(cwd, HOME, 'proofs.json'), head());
+  finishMerge(cwd, [], 'Merge main');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.ok(git('ls-files').includes(`${HOME}/proofs/c.json`));
+});
+
 test('a branch with main in it has nothing to do', () => {
   assert.deepEqual(startMerge(cwd, 'main'), { upToDate: true, conflicts: [] });
   assert.equal(merging(cwd), false);

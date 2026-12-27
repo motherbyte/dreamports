@@ -1,10 +1,8 @@
 // A version's proofs, function by function (docs/STANDARD.md#twins-and-their-proof): which of the original's
-// functions has a twin that was proven, and by which of the two proofs. They're kept in
-// games/<version>/proof/proofs.json:
+// functions has a twin that was proven, and by which of the two proofs. They're kept in games/<version>/proof/, those of
+// the twins in src/<file>.c in proofs/<file>.json (#2776, proof-pieces.mjs), beside proofs.json, which names the copy:
 //
 // {
-//   "original": the copy's SHA-1,
-//   "from": who writes it,
 //   "functions": [
 //     ["080001C4", "bytes", "1f0c…", "9a3e…"],
 //     ["0800024C", "memory", "77b2…", "c41d…", 2000],
@@ -40,15 +38,17 @@
 // (lost-proofs.mjs, #2714). A function whose twin is back goes from it the next time `match` or `twin` keeps a proof,
 // and the list is left out while it's empty.
 //
-// The file is also how a version says it's made this way, a function at a time: with it, the version's tasks are
+// proofs.json is also how a version says it's made this way, a function at a time: with it, the version's tasks are
 // groups of functions from its code map (groupsOf), `find` and `ready` go by each function's proof, and a Dreamport
 // isn't done while a function has none. `npm run dp -- proofs <version> --start` writes an empty one, and a version
 // without the file is made a part at a time, as before, and nothing here touches it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { proofFolder, REPO } from './paths.mjs';
+import { HERE } from './files.mjs';
+import { gameFolder, REPO } from './paths.mjs';
+import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pieceOf, placesIn, proofFiles, PROOFS, proofsText, writeKept } from './proof-pieces.mjs';
 import { cartridgeOf, functionKey, hex, inBootProgram, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
 import { helpersOf } from './helpers.mjs';
@@ -59,20 +59,19 @@ import { cartOfLayout, mapOf, placeIn, readCartridge, ROM } from '../snes/cartri
 import { addressOf as snesAddressOf } from '../snes/functions.mjs';
 import { contractsIn as gbContractsIn } from '../gbc/twin.mjs';
 import { n64Cartridge, programOf as n64ProgramOf } from '../n64/functions.mjs';
-import { portMap } from '../portmap.mjs';
+import { codeFiles, portMap } from '../portmap.mjs';
 import { keptPiece, keptProgram } from '../ps2/original-program.mjs';
 import { exeReader, keptProgram as keptPs1Program, readProgram } from '../ps1/functions.mjs';
 import { functionBytes, keptGamecubeCode, readGamecubeCode } from '../gamecube/functions.mjs';
 import { stoppedFunctions } from '../../src/lib/entries.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 
-export const PROOFS = 'proofs.json';
+export { PROOFS };
 /** The consoles whose functions' proofs the tools keep, so a version on one can be made a function at a time, and a
  *  new game on one is (tasks.mjs, #1864). */
 export const KEEPS_PROOFS = ['gba', 'nes', 'snes', 'n64', 'gb', 'gbc', 'ps1', 'ps2', 'psp', 'nds', 'gamecube'];
 /** The two proofs, by what a line calls each, with how people say it. */
 export const KINDS = { bytes: 'the same bytes', memory: 'the same memory' };
-const FROM = 'Each function\'s proof, as npm run dp -- match and npm run dp -- twin found it: nothing else writes one';
 const MARK = /^[0-9a-f]{16}$/;
 // a function's key in the code map (proof-files.mjs, functionKey)
 const KEY = /^[0-9A-F]{8}(?:\/[0-9A-F]{16})?(?:@[^~]+)?(?:~vu)?$/;
@@ -130,15 +129,16 @@ function snesReset(layout) {
 /** A mark of some text or bytes: the first 16 digits of its SHA-1. */
 export const markOf = what => createHash('sha1').update(what).digest('hex').slice(0, 16);
 
-/** Where a version keeps its proofs. */
-export const proofsFile = version => join(proofFolder(version), PROOFS);
+// where a version keeps its proofs, by its path in the repository
+const folderOf = version => `games/${version}/proof`;
 
 /** Whether a version is made a function at a time: it keeps its proofs. */
-export const asksForProofs = version => existsSync(proofsFile(version));
+export const asksForProofs = version => HERE.read(`${folderOf(version)}/${PROOFS}`) !== null;
 
-/** A proofs.json's JSON read: { original, functions }, `functions` a Map of each key to { kind, twin, original, calls,
- *  runs }, `runs` for a proof over several runs, each [seed, calls], and with `starts`, a Map, and `removed`, a Set of
- *  keys, when it has any. Throws, saying what's wrong `where`, when it isn't one. */
+/** A version's proofs read, from its pieces as one (keptProofs, proof-pieces.mjs): { original, functions }, `functions`
+ *  a Map of each key to { kind, twin, original, calls, runs }, `runs` for a proof over several runs, each [seed, calls],
+ *  and with `starts`, a Map, and `removed`, a Set of keys, when it has any. Throws, saying what's wrong `where`, when
+ *  it isn't one. */
 export function parseProofs(found, where = PROOFS) {
   const lines = found?.functions;
   const good = line => Array.isArray(line) && KEY.test(line[0]) && Object.hasOwn(KINDS, line[1]) && MARK.test(line[2]) && MARK.test(line[3])
@@ -165,38 +165,67 @@ const goodRuns = (runs, calls) => Array.isArray(runs) && runs.length > 1
   && runs.every(run => Array.isArray(run) && run.length === 2 && Number.isInteger(run[0]) && run[0] >= 0 && Number.isInteger(run[1]) && run[1] > 0)
   && new Set(runs.map(([seed]) => seed)).size === runs.length && runs.reduce((sum, [, each]) => sum + each, 0) === calls;
 
-/** A version's proofs as its file has them, or null for a version that keeps none. */
+/** A version's proofs as its files have them, all together, or null for a version that keeps none. */
 export function readProofs(version) {
-  const file = proofsFile(version);
-  if (!existsSync(file)) return null;
-  const where = `games/${version}/proof/${PROOFS}`;
-  let found;
-  try {
-    found = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`${where} can't be read: ${error.message}`);
-  }
-  return parseProofs(found, where);
+  const kept = keptProofs(HERE, folderOf(version));
+  return kept && parseProofs(kept, `${folderOf(version)}/${PROOFS}`);
 }
 
-/** A proofs.json's text, a function to a line, in the code map's order. */
-export function formatProofs({ original, functions, starts = new Map(), removed = new Set() }) {
-  const lines = [...functions].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, { kind, twin, original: theirs, calls, runs }]) => `    ${JSON.stringify([key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : [])] : [])])}`);
-  const started = [...starts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, { twin, original: theirs, bytes }]) => `    ${JSON.stringify([key, twin, theirs, bytes])}`);
-  const after = (started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '')
-    + (removed.size ? `,\n  "removed": [\n${[...removed].sort().map(key => `    ${JSON.stringify(key)}`).join(',\n')}\n  ]` : '');
-  return `{\n  "original": ${JSON.stringify(original)},\n  "from": ${JSON.stringify(FROM)},\n  "functions": [${lines.length ? `\n${lines.join(',\n')}\n  ` : ''}]${after}\n}\n`;
+// a version's proofs, as readProofs gives them, with its lines as JSON has them
+const linesOf = ({ original, functions, starts = new Map(), removed = new Set() }) => ({
+  original,
+  functions: [...functions].map(([key, { kind, twin, original: theirs, calls, runs }]) => [key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : [])] : [])]),
+  starts: [...starts].map(([key, { twin, original: theirs, bytes }]) => [key, twin, theirs, bytes]),
+  removed: [...removed],
+});
+
+/** A version's proofs as one proofs.json, a function to a line, in the code map's order. */
+export const formatProofs = proofs => proofsText({ ...linesOf(proofs), from: FROM });
+
+/** Writes a version's proofs, each in the piece of the file its twin is in, as `marks` has it (twinMarks), or, for one
+ *  with no twin, in the piece it was in. Answers whether that changed any file. */
+export function writeProofs(version, proofs, marks) {
+  const folder = folderOf(version), were = placesIn(HERE, folder);
+  const placeOf = key => (marks.has(key) ? pieceOf(marks.get(key).file) : were.get(key) ?? null);
+  return writeKept(REPO, HERE, folder, PROOFS, proofFiles(folder, linesOf(proofs), placeOf)) > 0;
 }
 
 /** Starts a version's proofs, with none in it: from then on it's made a function at a time. Answers whether it wrote
  *  the file, which it never writes over. */
 export function startProofs(version) {
-  const file = proofsFile(version);
-  if (existsSync(file)) return false;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, formatProofs({ original: readOriginal(version).sha1, functions: new Map() }));
-  return true;
+  if (asksForProofs(version)) return false;
+  return writeProofs(version, { original: readOriginal(version).sha1, functions: new Map() }, new Map());
+}
+
+/**
+ * What of a version is in proofs.json or its addresses.json that goes in a piece, as a branch from before #2776 has
+ * it, or someone wrote it there: { proofs, names }, the functions' keys, and a Map of each name a file of the version
+ * says to that file, the first that does. A name no file says, such as a call the compiler writes by itself, stays.
+ */
+export function outOfPlace(version) {
+  const folder = folderOf(version), were = placesIn(HERE, folder), kept = readProofs(version);
+  const proofs = kept ? [...new Set([...kept.functions.keys(), ...kept.starts?.keys() ?? []])].filter(key => !were.has(key)) : [];
+  const left = [...keptNames(HERE, folder)].filter(([, { piece }]) => piece === null).map(([name]) => name), names = new Map();
+  if (left.length) {
+    const code = codeFiles(gameFolder(version), 'c').filter(file => file.endsWith('.c')).sort()
+      .map(file => [relative(gameFolder(version), file).split(sep).join('/'), new Set(codeOf(readFileSync(file, 'utf8')).match(/[A-Za-z_]\w*/g))]);
+    for (const name of left) {
+      const first = code.find(([, words]) => words.has(name));
+      if (first) names.set(name, first[0]);
+    }
+  }
+  return { proofs, names };
+}
+
+/** Puts what outOfPlace finds of a version in its pieces, and answers it. No proof changes, only where it's kept. */
+export function place(version) {
+  const found = outOfPlace(version), folder = folderOf(version);
+  if (found.proofs.length) writeProofs(version, readProofs(version), twinMarks(version));
+  if (found.names.size) {
+    const names = new Map([...keptNames(HERE, folder)].map(([name, { address, piece }]) => [name, { address, piece: found.names.has(name) ? pieceOf(found.names.get(name)) : piece }]));
+    writeKept(REPO, HERE, folder, ADDRESSES, nameFiles(folder, names, aboutNames(HERE, folder)));
+  }
+  return found;
 }
 
 // the game's own headers a file of C includes, and those they include, each once, in the order they're met: a name in
@@ -450,10 +479,7 @@ export function keepProofs(version, { kind, proven = [], failed = [], starts = n
     if (!byKey.has(key) || marks.get(key)?.mark !== line.twin || mark(byKey.get(key)) !== line.original || functions.get(key)?.kind === 'bytes') started.delete(key);
   }
   const removed = new Set([...proofs.removed ?? []].filter(key => byKey.has(key) && !marks.has(key)));
-  const text = formatProofs({ original: original.sha1, functions, starts: started, removed });
-  const changed = readFileSync(proofsFile(version), 'utf8') !== text;
-  if (changed) writeFileSync(proofsFile(version), text);
-  return { ...result, changed };
+  return { ...result, changed: writeProofs(version, { original: original.sha1, functions, starts: started, removed }, marks) };
 }
 
 /** A version's proofs, as readProofs gives them, with the functions of `keys` listed as removed and no line of them
@@ -500,7 +526,7 @@ export function keptText(version, result, kind) {
   if (!result) return [];
   const count = (keys, words) => `${keys.length.toLocaleString('en')} function${keys.length === 1 ? '' : 's'} ${words}`;
   return [
-    ...(result.kept.length ? [`${count(result.kept, `kept as proven by ${KINDS[kind]}`)} in games/${version}/proof/${PROOFS}.`] : []),
+    ...(result.kept.length ? [`${count(result.kept, `kept as proven by ${KINDS[kind]}`)} in games/${version}/proof/proofs/.`] : []),
     ...(result.already.length ? [`${count(result.already, `already proven by ${KINDS.bytes}, the stronger proof, which stays`)}.`] : []),
     ...(result.stopped.length ? [`${count(result.stopped, 'not kept as proven')}: ${result.stopped.join(', ')} ${result.stopped.length === 1 ? 'has a stop in its twin' : 'have a stop in their twins'}, a path marked as left out, and a function isn't proven until every path of it is written (docs/STANDARD.md#stops).`] : []),
   ];

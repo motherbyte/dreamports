@@ -6,9 +6,10 @@
 // proved since isn't one the branch lost. A twin taken out on purpose is listed as `removed` in the version's
 // proofs.json, which `npm run dp -- proofs <version> --removed <function>` writes, so the pull request shows it.
 
-import { spawnSync } from 'node:child_process';
 import { REPO } from './paths.mjs';
 import { mainBase } from './clips.mjs';
+import { filesAt } from './files.mjs';
+import { keptProofs } from './proof-pieces.mjs';
 import { KINDS, parseProofs, PROOFS } from './proofs.mjs';
 
 /** The consoles whose function check starts calls from memories of play (`twin --memories`). */
@@ -21,10 +22,10 @@ const CALLS = 2000;
 /** A version's proofs as a commit of main has them, as parseProofs gives them, or null where it has none to read. */
 export function proofsOnMain(version, base = mainBase(), cwd = REPO) {
   if (!base) return null;
-  const shown = spawnSync('git', ['show', `${base}:games/${version}/proof/${PROOFS}`], { cwd, encoding: 'utf8', maxBuffer: 2 ** 28 });
-  if (shown.status !== 0) return null;
+  const folder = `games/${version}/proof`;
   try {
-    return parseProofs(JSON.parse(shown.stdout));
+    const kept = keptProofs(filesAt(base, [`${folder}/${PROOFS}`, `${folder}/proofs`], { cwd }), folder);
+    return kept && parseProofs(kept);
   } catch {
     return null;
   }

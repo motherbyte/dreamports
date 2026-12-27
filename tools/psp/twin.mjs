@@ -9,7 +9,7 @@
 // the kit does (kit/psp/c/memory.c), so a twin's C reads and writes an address as its original does: through the
 // address itself, not through its uncached or its kernel's mirror, which a twin's module doesn't have. A twin names
 // the function of the original it's the twin of in the comment just above it, as /** 0x08804120: */, or in its name,
-// as sub_08804120, and a value the C names and doesn't define is the game's, at the address its proof/addresses.json
+// as sub_08804120, and a value the C names and doesn't define is the game's, at the address its proof/addresses/
 // gives, or the one in its label.
 //
 // A call is made as the console's compiler makes one, under the EABI the console's programs are built for: the first
@@ -467,7 +467,7 @@ export async function twin(asked, options = {}, log = console.log) {
   } finally {
     caller.close();
   }
-  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as D_08804120.`);
+  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as D_08804120.`);
   if (failed.length && chosen.length > 1) log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build as twins. The first is ${failed[0]}. Name a function of a file to see all the compiler said of it.`);
   const checked = Object.values(totals).reduce((sum, n) => sum + n, 0);
   log(`${count(totals.same)} of ${count(checked)} function${checked === 1 ? '' : 's'} left the same memory as the original's and gave back the same, over ${count(all.calls)} calls each, from the program as the console loads it (seed ${all.seed}).`);

@@ -173,11 +173,15 @@ const sendOn = (to) => `<!doctype html>
 // while they're tried (src/lib/languages.mjs)
 const KEPT_OFF = new Set(['notes', ...Object.values(TRIALS).map((trial) => trial.folder)]);
 
-// copies a game's or a kit's files in parallel batches, leaving out names starting with a dot, its notes and its trials
+// and the functions' proofs and the names of a version, a file for each file of C (tools/lib/proof-pieces.mjs), which
+// nothing on the site reads: hundreds of them, and the site can hold only so many files
+const PIECES = /(?:^|\/)proof\/(?:proofs|addresses)\//;
+
+// copies a game's or a kit's files in parallel batches, leaving out names starting with a dot and what's kept off
 async function copy(from, to) {
   const items = (await walk(from, false)).files
     .map((file) => relative(from, file.path))
-    .filter((rel) => !KEPT_OFF.has(rel.split(sep)[0]));
+    .filter((rel) => !KEPT_OFF.has(rel.split(sep)[0]) && !PIECES.test(rel.split(sep).join('/')));
   const dirs = new Set(items.map((rel) => dirname(join(to, rel))));
   await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
   const CONCURRENCY = Math.max(4, Math.min(32, availableParallelism() * 4));

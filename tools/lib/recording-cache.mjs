@@ -65,6 +65,14 @@ function hashDirWith(hash, label, listDir, readBuf, dir) {
   }
 }
 
+// every JSON file of a folder and the folders inside it
+function hashPieces(hash, label, io, dir) {
+  for (const name of io.listDir(dir)) {
+    if (name.endsWith('.json')) hashFileWith(hash, `${label}/${name}`, p => io.readBuf(p), join(dir, name));
+    else hashPieces(hash, `${label}/${name}`, io, join(dir, name));
+  }
+}
+
 function buildEffectiveMarks(rawMarks, nameToKeys, keyToBody) {
   const callAdj = new Map();
   for (const [key, body] of keyToBody) {
@@ -141,6 +149,8 @@ function buildContextWith(game, original, codeMap, reference, io, { vtFiles, raw
     hashFileWith(base, `shared/${name}`, p => io.readBuf(p), join(sharedProof, name));
     if (ownProof !== sharedProof) hashFileWith(base, `own/${name}`, p => io.readBuf(p), join(ownProof, name));
   }
+  // and the names it gives, a file for each file of C (proof-pieces.mjs)
+  for (const proof of new Set([sharedProof, ownProof])) hashPieces(base, 'names', io, join(proof, 'addresses'));
 
   const nameToKeys = new Map();
   const keyToBody = new Map();

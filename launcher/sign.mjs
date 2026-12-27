@@ -8,7 +8,9 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { leftToDo, proofOf } from '../src/lib/entries.mjs';
+import { filesIn } from '../tools/lib/files.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
+import { keptProofs } from '../tools/lib/proof-pieces.mjs';
 import { currentPortMap } from '../tools/portmap.mjs';
 
 const VALID_TARGETS = new Set([
@@ -256,14 +258,14 @@ function buildProofSnapshot(gameDir, gameId) {
   if (hasC || !hasJs) {
     const portMap = cPortMap;
     const progress = readJsonOptional(join(cDir, 'progress.json'));
-    const proofs = readJsonOptional(join(cDir, 'proofs.json'));
+    const proofs = keptProofs(filesIn(gameDir), 'c/proof') ?? undefined;
     const proof = proofOf(`${gameId}/c`, { original, map, progress, portMap, parts, proofs, recordings });
     evalList.push({ language: 'c', label: 'C', portMap, parts, proof });
   }
   if (hasJs) {
     const portMap = jsPortMap;
     const progress = readJsonOptional(join(sharedProofDir, 'progress.json'));
-    const proofs = readJsonOptional(join(sharedProofDir, 'proofs.json'));
+    const proofs = keptProofs(filesIn(gameDir), 'proof') ?? undefined;
     const proof = proofOf(gameId, { original, map, progress, portMap, parts, proofs, recordings });
     evalList.push({ language: 'js', label: 'JavaScript', portMap, parts, proof });
   }

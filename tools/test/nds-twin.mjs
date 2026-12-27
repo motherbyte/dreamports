@@ -22,6 +22,7 @@ import { findFunctions, ndsCartridgeOf } from '../nds/functions.mjs';
 import { checkFile, imageOf, openNdsBuild } from '../nds/twin.mjs';
 import { buildCaller, CAME_BACK, COPROCESSOR, ELSEWHERE, endText, imageAfter, inImage, MEMORY_END, Original, OUT_OF_STEPS } from '../nds/original.mjs';
 import { madeUpNdsTwin, MIRRORED, VALUES } from './made-up-nds-twin.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const GAME = fileURLToPath(new URL('./nds-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'nds-twin-test');
@@ -197,11 +198,11 @@ try {
     const proofs = join(proofFolder(VERSION), 'proofs.json');
     check(run.status === 0 && existsSync(proofs), `proofs --start makes the version one made a function at a time: ${last(run)}`);
     run = dp('twin', VERSION, '--calls', '300');
-    check(run.status === 0 && /Nothing was kept as proven: a proof by the same memory is over 1,000 calls or more/.test(run.out) && !JSON.parse(readFileSync(proofs, 'utf8')).functions.length, 'too few calls keep no proof');
+    check(run.status === 0 && /Nothing was kept as proven: a proof by the same memory is over 1,000 calls or more/.test(run.out) && !keptLines(VERSION).length, 'too few calls keep no proof');
     run = dp('twin', VERSION);
-    const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+    const kept = () => keptLines(VERSION);
     const keys = ['02000024', '0200002C', '02000040', '02000058', '020000A8', '020000B0', '020000B4', '020000BE', '020000D2', '0238001C@ARM7', '0238003A@ARM7'];
-    check(run.status === 0 && /11 functions kept as proven by the same memory in games\/test-nds-twin\/c\/proof\/proofs\.json/.test(run.out), `twin keeps each function it proved: ${last(run)}`);
+    check(run.status === 0 && /11 functions kept as proven by the same memory in games\/test-nds-twin\/c\/proof\/proofs\//.test(run.out), `twin keeps each function it proved: ${last(run)}`);
     check(isDeepStrictEqual(kept().map(line => line[0]), keys) && kept().every(line => line[1] === 'memory' && line[4] === 2000), `proofs.json has the 11, the ARM7's two by their keys, each by the same memory over 2,000 calls, and not the one with a path no call took nor those not checked (${kept().map(line => line[0]).join(', ')})`);
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0 && /Every proof kept still holds/.test(run.out), `proofs --check passes on them: ${last(run)}`);

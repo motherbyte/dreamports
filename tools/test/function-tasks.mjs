@@ -24,6 +24,7 @@ import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, hex } from '../lib/proof-files.mjs';
 import { proofLines, recordingsAt, standProblems, stepProofs } from '../lib/proven-step.mjs';
 import { cartridge, compiler, FUNCTIONS, NAMED, VIA } from './twin/cartridge.mjs';
+import { keptLines, pieceFile } from './kept-lines.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
 const NAME = 'test-function-tasks', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
@@ -80,7 +81,7 @@ const dp = (...args) => {
   });
   return { status, out: stdout + stderr };
 };
-const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+const kept = () => keptLines(VERSION);
 const issues = () => JSON.parse(readFileSync(github, 'utf8'));
 const tidy = () => { for (const path of [gameFolder(NAME), join(LOCAL, 'match', NAME), join(LOCAL, 'tasks', `${NAME}.lock`)]) rmSync(path, { recursive: true, force: true }); };
 // the program's own text, with one thing replaced, written as the game's
@@ -157,13 +158,13 @@ try {
   check(run.status === 0 && /Nothing was kept as proven: --addresses is for trying a file out/.test(run.out) && kept().length === 0, 'a try with names from another file keeps nothing');
   run = dp('match', VERSION);
   check(run.status === 0 && /8 functions kept as proven by the same bytes/.test(run.out) && kept().length === 8 && kept().every(line => line[1] === 'bytes' && line.length === 4), `match keeps each function it finds the same: ${last(run)}`);
-  const asMatchLeft = readFileSync(proofs, 'utf8');
+  const piece = pieceFile(VERSION, 'src/program.c'), asMatchLeft = readFileSync(piece, 'utf8');
   run = dp('proofs', VERSION, '--check', '--task', 'Functions 08000200 to 08000380');
   check(run.status === 0 && /each of its 8 functions has its proof/.test(run.out), `and the task is done: ${last(run)}`);
   run = dp('proofs', VERSION, '08000300');
   check(run.status === 0 && /0x08000300 +\d+ bytes  Step, src\/program\.c:\d+: proven by the same bytes/.test(run.out), 'each function says its twin, where it is and its proof');
   run = dp('match', VERSION);
-  check(run.status === 0 && readFileSync(proofs, 'utf8') === asMatchLeft, 'proving it all again writes the same file');
+  check(run.status === 0 && readFileSync(piece, 'utf8') === asMatchLeft, 'proving it all again writes the same file');
 
   console.log('A proof goes stale:');
   write(['counted each time it gets there. */', 'counted each time it gets to it. */']);
@@ -174,7 +175,7 @@ try {
   check(run.status === 1 && /08000200, Fall in src\/program\.c, is kept as proven and its twin, or a header or another line of its file, changed since/.test(run.out) && !/Scale/.test(run.out), `when a twin's code changes, its own proof and no other's: ${run.out.trim().split('\n')[0]}`);
   run = dp('proofs', VERSION, '08000200');
   check(/Fall, src\/program\.c:\d+: not proven: its twin changed since its proof/.test(run.out) && /7 proven/.test(run.out), 'and it counts as not proven meanwhile');
-  writeFileSync(proofs, asMatchLeft.replace(/\["08000200", "bytes", "[0-9a-f]{16}"/, '["08000200", "bytes", "0123456789abcdef"'));
+  writeFileSync(piece, asMatchLeft.replace(/\["08000200", "bytes", "[0-9a-f]{16}"/, '["08000200", "bytes", "0123456789abcdef"'));
   run = dp('proofs', VERSION, '--check');
   check(run.status === 1 && /08000200/.test(run.out), 'a line written by hand doesn\'t pass for a proof');
   run = dp('match', VERSION);
@@ -237,7 +238,7 @@ try {
   check(dp('proofs', VERSION, '--check').status === 1 && step.problems.length === 8 && step.problems.every(problem => /is of other code/.test(problem)), 'a line of the file outside its functions changed after the proofs makes each stale, and they stand in no more');
   write(['if (y > FLOOR)', 'if (y >= FLOOR)']);
   step = shown();
-  check(step.problems.length === 1 && /^Fall, in src\/program\.c, has a line in proofs\.json that is of other code: it changed after its proof/.test(step.problems[0]) && step.functions.length === 7, 'and neither does a twin changed after its proof');
+  check(step.problems.length === 1 && /^Fall, in src\/program\.c, has a line in proof\/proofs\/ that is of other code: it changed after its proof/.test(step.problems[0]) && step.functions.length === 7, 'and neither does a twin changed after its proof');
   write(['gBall.y = y;', 'gBall.y = y; // dp:stop 0x08000210']);
   step = shown();
   check(step.problems.length === 1 && /^Fall, in src\/program\.c, has a stop in it/.test(step.problems[0]), 'nor a twin with a stop');
@@ -247,9 +248,9 @@ try {
   step = shown();
   check(step.problems.some(problem => /^game_step, in src\/main\.c, isn't a twin, so no proof is of it/.test(problem)), 'nor a step that also writes code that is no twin, such as the game\'s main.c');
   rmSync(glue);
-  writeFileSync(proofs, readFileSync(proofs, 'utf8').replace(/\["08000300","bytes","[0-9a-f]{16}"/, '["08000300","bytes","0123456789abcdef"'));
+  writeFileSync(piece, readFileSync(piece, 'utf8').replace(/\["08000300","bytes","[0-9a-f]{16}"/, '["08000300","bytes","0123456789abcdef"'));
   step = shown();
-  check(step.problems.length === 1 && /^Step, in src\/program\.c, has a line in proofs\.json that is of other code/.test(step.problems[0]), 'nor a line written by hand');
+  check(step.problems.length === 1 && /^Step, in src\/program\.c, has a line in proof\/proofs\/ that is of other code/.test(step.problems[0]), 'nor a line written by hand');
   run = dp('match', VERSION);
   check(run.status === 0 && kept().length === 8 && !shown().problems.length, 'and proven again by match, they stand in again');
   run = dp('tasks', VERSION, '--repo', REPOSITORY, '--update', '--yes');

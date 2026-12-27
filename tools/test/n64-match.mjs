@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { objectOf } from '../ps2/match.mjs';
 import { compileFile, matchFile } from '../n64/match.mjs';
+import { keptLines, pieceFile } from './kept-lines.mjs';
 
 const HERE = fileURLToPath(new URL('./n64-match/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'n64-match-test');
@@ -169,7 +170,7 @@ async function wholeGame(cartridge, sizes) {
       'one function asked for by its label is compared alone, with its instructions beside the original\'s kept out of the repository');
 
     console.log('Its proofs, from proofs --start on:');
-    const proofs = join(proofFolder(VERSION), 'proofs.json'), kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+    const proofs = join(proofFolder(VERSION), 'proofs.json'), kept = () => keptLines(VERSION);
     const program = join(gameFolder(VERSION), 'src', 'program.c'), source = readFileSync(join(HERE, 'program.c'), 'utf8');
     check(!existsSync(proofs), 'a version made a part at a time keeps nothing');
     run = dp('proofs', VERSION, '--start');
@@ -177,7 +178,7 @@ async function wholeGame(cartridge, sizes) {
     run = dp('match', VERSION);
     check(run.status === 0 && /4 functions kept as proven by the same bytes/.test(run.out) && kept().length === 4 && kept().every(line => /^80[0-9A-F]{6}$/.test(line[0]) && line[1] === 'bytes' && line.length === 4),
       `match keeps each function it finds the same, by its address: ${run.out.trim().split('\n').at(-1)}`);
-    const asMatchLeft = readFileSync(proofs, 'utf8');
+    const piece = pieceFile(VERSION, 'src/program.c'), asMatchLeft = readFileSync(piece, 'utf8');
     check(dp('proofs', VERSION, '--check').status === 0, 'proofs --check holds them');
     writeFileSync(program, source.replace('return x + 1;', 'return x + 2;'));
     run = dp('proofs', VERSION, '--check');
@@ -186,11 +187,11 @@ async function wholeGame(cartridge, sizes) {
     check(run.status === 0 && /3 of 4 functions the same/.test(run.out) && kept().length === 3, 'match finds the changed twin differs, and its line goes');
     writeFileSync(program, source);
     run = dp('match', VERSION);
-    check(run.status === 0 && readFileSync(proofs, 'utf8') === asMatchLeft, 'and with the twin as it was, the file is as it was');
-    writeFileSync(proofs, asMatchLeft.replace(/(\["80[0-9A-F]{6}","bytes","[0-9a-f]{16}",)"[0-9a-f]{16}"/, '$1"0123456789abcdef"'));
+    check(run.status === 0 && readFileSync(piece, 'utf8') === asMatchLeft, 'and with the twin as it was, the file is as it was');
+    writeFileSync(piece, asMatchLeft.replace(/(\["80[0-9A-F]{6}","bytes","[0-9a-f]{16}",)"[0-9a-f]{16}"/, '$1"0123456789abcdef"'));
     run = dp('proofs', VERSION, '--check');
     check(run.status === 1 && /is kept as proven and the copy has other bytes there/.test(run.out), 'a line of another original than the copy\'s, its bytes or where they load, doesn\'t pass for a proof');
-    writeFileSync(proofs, asMatchLeft);
+    writeFileSync(piece, asMatchLeft);
   } finally {
     tidy();
     if (copies) writeFileSync(COPIES, copies);

@@ -1,0 +1,12 @@
+{
+  "addresses": {
+    "LoadStageIntroGfx": "08054A4C",
+    "Task_StageIntroMain": "08055425",
+    "Task_StageIntroBanner": "080556FD",
+    "Task_StageIntroZoneLetters": "08055765",
+    "Task_StageIntroActNumber": "080558D1",
+    "Task_StageIntroZoneName": "08055965",
+    "Task_StageIntroCharacterName": "08055A6D",
+    "Task_StageIntroRibbon": "08055AE5"
+  }
+}

@@ -23,6 +23,7 @@ import { LOAD, loadModule } from '../ps2/twin-iop.mjs';
 import { madeUpElf } from './ps2-twin/program.mjs';
 import { madeUpModule, madeUpOther, madeUpUnit, COUNTER, LIBRARY, ASKED } from './ps2-twin/module.mjs';
 import { isoOf } from './made-up-ps2-disc.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const here = name => fileURLToPath(new URL(`./ps2-twin/${name}`, import.meta.url));
 const work = join(LOCAL, 'tmp', 'ps2-twin-programs-test');
@@ -139,11 +140,11 @@ try {
   check(run.status === 0 && /made a function at a time/.test(run.out), `proofs --start makes it a version made a function at a time: ${last(run)}`);
   run = dp('twin', VERSION, 'add3', '--calls', '1000');
   check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out), `a module's twin proven over 1,000 calls is kept: ${last(run)}`);
-  check(new RegExp(`"${key(0, 'MADE_UP.IRX')}"`).test(readFileSync(join(proofFolder(VERSION), 'proofs.json'), 'utf8')), 'by its key');
+  check(keptLines(VERSION).some(line => line[0] === key(0, 'MADE_UP.IRX')), 'by its key');
   run = dp('twin', VERSION, 'other_sum', '--calls', '1000');
   check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out), 'and the second program\'s');
   run = dp('twin', VERSION, 'doubler', '--calls', '1000');
-  check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out) && readFileSync(join(proofFolder(VERSION), 'proofs.json'), 'utf8').includes(`"${unit.programs[0].at.toString(16).toUpperCase().padStart(8, '0')}@DATA/UNIT.BIN~vu"`), `and a vector unit program's, every pair of it run, by its key: ${last(run)}`);
+  check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out) && JSON.stringify(keptLines(VERSION)).includes(`"${unit.programs[0].at.toString(16).toUpperCase().padStart(8, '0')}@DATA/UNIT.BIN~vu"`), `and a vector unit program's, every pair of it run, by its key: ${last(run)}`);
   run = dp('twin', VERSION, `${unit.programs[1].at.toString(16)}@DATA/UNIT.BIN~vu`, '--calls', '1000');
   check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out), `one whose branch went both ways, named by its key: ${last(run)}`);
   run = dp('proofs', VERSION, '--check');

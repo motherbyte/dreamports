@@ -55,6 +55,23 @@ export const portedFunctions = portMap => {
 };
 
 /**
+ * A version's proofs as one, from its proofs.json and the pieces beside it, a file for each file of C (#2776,
+ * tools/lib/proof-pieces.mjs), each parsed: what proofs.json held on its own before, and undefined without one. A piece
+ * that isn't one leaves `functions` null, which whoever reads the proofs refuses.
+ */
+export function joinProofs(head, pieces) {
+  if (!head) return head;
+  const all = [{ ...head, functions: head.functions ?? [] }, ...pieces];
+  const joined = list => (all.every(each => Array.isArray(each?.[list] ?? [])) ? all.flatMap(each => each?.[list] ?? []) : null);
+  const { starts, removed, ...rest } = head;
+  return {
+    ...rest, functions: all.every(each => Array.isArray(each?.functions)) ? all.flatMap(each => each.functions) : null,
+    ...(all.some(each => each?.starts !== undefined) ? { starts: joined('starts') ?? 'wrong' } : {}),
+    ...(all.some(each => each?.removed !== undefined) ? { removed: joined('removed') ?? 'wrong' } : {}),
+  };
+}
+
+/**
  * What a Dreamport's proof/ folder measures, from its files, each parsed, or undefined when it's missing:
  * original.json, code-map.json, progress.json, port-map.json and parts.json, and `recordings`, each recording in
  * recordings/ by its name. Returns null without an original.json, or else:
@@ -70,7 +87,7 @@ export const portedFunctions = portMap => {
  *   (progress.json's `played`), the instructions and branch ways played in matching frames over all the code map's
  *   functions have, as `units`; or else the parts played from start to end with every frame matching, over every part
  *   parts.json lists. `proven`, `total` and `parts` are the parts either way;
- * - proofs, for a version that keeps its functions' proofs (`proofs`, its proofs.json, tools/lib/proofs.mjs):
+ * - proofs, for a version that keeps its functions' proofs (`proofs`, all of them as joinProofs gives them, tools/lib/proofs.mjs):
  *   { bytes, memory, unproven }, how many of the code map's functions have a twin proven by the same bytes and by the
  *   same memory, and how many have no proof. A line for a function the port map doesn't name, or one with a stop,
  *   doesn't count; `npm run dp -- proofs --check` keeps a line of a twin that changed since out of the file;

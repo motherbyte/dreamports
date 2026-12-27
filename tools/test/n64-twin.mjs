@@ -20,6 +20,7 @@ import { twinsIn } from '../gba/match.mjs';
 import { buildFor, checkFile, placesOf } from '../n64/twin.mjs';
 import { buildCaller, Original } from '../n64/original.mjs';
 import { madeUpCartridge } from './made-up-n64.mjs';
+import { keptLines, pieceFile } from './kept-lines.mjs';
 
 const GAME = fileURLToPath(new URL('./n64-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'n64-twin-test');
@@ -144,7 +145,7 @@ try {
 
     console.log('Its proofs, from proofs --start on:');
     const source = join(gameFolder(VERSION), 'src', 'game.c'), proofs = join(proofFolder(VERSION), 'proofs.json');
-    const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+    const kept = () => keptLines(VERSION);
     const SUM = '8000047C', lastLine = () => run.out.trim().split('\n').at(-1);
     writeFileSync(source, game);
     run = dp('twin', VERSION, 'sum', '--calls', '1000');
@@ -156,7 +157,7 @@ try {
     run = dp('twin', VERSION, '--calls', '1000');
     check(run.status === 0 && /15 functions kept as proven by the same memory/.test(run.out) && kept().length === 15 && kept().every(line => /^80[0-9A-F]{6}$/.test(line[0]) && line[1] === 'memory' && line[4] === 1000) && kept().some(line => line[0] === SUM),
       `twin keeps each function whose calls took every path of the original's, by its address: ${lastLine()}`);
-    const asTwinLeft = readFileSync(proofs, 'utf8');
+    const piece = pieceFile(VERSION, 'src/game.c'), asTwinLeft = readFileSync(piece, 'utf8');
     run = dp('proofs', VERSION);
     check(run.status === 0 && /15 of 21 functions proven, 0 by the same bytes and 15 by the same memory/.test(run.out) && /The function the console starts the cartridge at is in no task/.test(run.out),
       `the version says how many functions have each proof, and that the one the cartridge starts is in no task: ${run.out.trim().split('\n')[0]}`);
@@ -173,16 +174,16 @@ try {
     check(dp('proofs', VERSION, '--check').status === 0, 'and the proofs hold again with the twin as it was');
     writeFileSync(COPIES, known);
     // the original's mark is of where the code loads too: a line of other bytes, or of another place, doesn't pass
-    writeFileSync(proofs, asTwinLeft.replace(new RegExp(`(\\["${SUM}","memory","[0-9a-f]{16}",)"[0-9a-f]{16}"`), '$1"0123456789abcdef"'));
+    writeFileSync(piece, asTwinLeft.replace(new RegExp(`(\\["${SUM}","memory","[0-9a-f]{16}",)"[0-9a-f]{16}"`), '$1"0123456789abcdef"'));
     run = dp('proofs', VERSION, '--check');
     check(run.status === 1 && run.out.includes(`${SUM}, sum in src/game.c, is kept as proven and the copy has other bytes there`), 'a line of another original than the copy\'s doesn\'t pass for a proof');
-    writeFileSync(proofs, asTwinLeft);
+    writeFileSync(piece, asTwinLeft);
     writeFileSync(source, game.replace('return a + b;', 'return a - b;'));
     run = dp('twin', VERSION, 'sum', '--calls', '1000');
     check(run.status === 3 && kept().length === 14 && !kept().some(line => line[0] === SUM), 'a twin that differs loses its proof');
     writeFileSync(source, game);
     run = dp('twin', VERSION, 'sum', '--calls', '1000');
-    check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out) && readFileSync(proofs, 'utf8') === asTwinLeft, 'and proven again, the file is as it was');
+    check(run.status === 0 && /1 function kept as proven by the same memory/.test(run.out) && readFileSync(piece, 'utf8') === asTwinLeft, 'and proven again, the file is as it was');
   } finally {
     tidy();
     if (copies) writeFileSync(COPIES, copies);
