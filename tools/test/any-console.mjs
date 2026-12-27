@@ -364,7 +364,7 @@ function holdsPartsToTheirGoal(walk) {
   write(all, { name: 'The walk', recording: 'walk', frames: [0, walk.frames - 1], reaches: 'the-end' });
   let run = dp('prove', GAME, 'walk');
   const [[there] = []] = kept('walk').reached?.['the-end'] ?? [];
-  check(run.status === 0 && run.out.includes('Proven, every frame the same: The walk') && there > 10 && there < walk.frames, `a part that names what it reaches is proven once the original gets there within its frames, and progress.json keeps when: ${JSON.stringify(kept('walk').reached)}`);
+  check(run.status === 0 && run.out.includes('Proven, every frame the same: The walk') && there > 10 && there < walk.frames, `a part that names what it reaches is proven once the original gets there within its frames, and its results keep when: ${JSON.stringify(kept('walk').reached)}`);
   if (run.status) console.log(run.out);
   write(all, { name: 'The walk', recording: 'walk', frames: [0, there - 1], reaches: 'the-end' });
   run = dp('prove', GAME, 'walk');

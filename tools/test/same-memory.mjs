@@ -367,9 +367,8 @@ async function whatStands() {
   const bytes = readFileSync(newest), from = 4 + bytes.readUInt32LE(0), play = deserialize(gunzipSync(bytes.subarray(from))), wrong = { matched: 399, differs: [[399, 399]] };
   Object.assign(play.found, wrong);
   writeFileSync(newest, Buffer.concat([bytes.subarray(0, from), gzipSync(serialize(play))]));
-  const rows = JSON.parse(readFileSync(progress, 'utf8'));
-  Object.assign(rows.recordings.arrows, wrong);
-  writeFileSync(progress, `${JSON.stringify(rows, null, 2)}\n`);
+  const kept = join(proofFolder(C_GAME), 'results', 'arrows.json');
+  writeFileSync(kept, `${JSON.stringify({ ...JSON.parse(readFileSync(kept, 'utf8')), ...wrong }, null, 2)}\n`);
   writeMore(`${AS_IT_IS} gPresses += 2;`);
   found = whole();
   check(found.reused === 1 && found.out.includes("arrows doesn't play as its kept result says") && found.rows.arrows.matched === 400 && found.rows.buttons.differs[0]?.[0] > 340, `a kept result that's wrong is found by the one that plays as a check, and none is taken: ${found.out.split('\n').find(line => line.includes('its kept result'))}`);
