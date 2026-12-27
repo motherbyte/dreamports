@@ -50,7 +50,7 @@ import { hardwareJobs } from '../lib/at-once.mjs';
 import { cKit, keptObject, lazyStackedCopies, SAME_FLAGS, stackedCopies, twinsFolder, WASM_FLAGS } from '../lib/c.mjs';
 import { scopeTwinsInTree, versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, keepProofs, keptText, originalMarks, twinMarks } from '../lib/proofs.mjs';
-import { afterRun, readRuns, runsBefore, writeRuns } from '../lib/twin-runs.mjs';
+import { keepRuns, readRuns, runsBefore } from '../lib/twin-runs.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { NOT_TAKEN, TAKEN, WENT_ELSEWHERE, WENT_ON, instructionsOf, readUnreachable, waysLeft } from '../lib/played.mjs';
 import { namesOf, placeAddresses, wasmReachableHash } from '../lib/wasm-addresses.mjs';
@@ -2774,8 +2774,7 @@ export async function twin(game, options = {}) {
         log(`  ${LABELS[f.kind]}  ${at(f.address)} ${f.name}${f.kind === 'same' ? ', ' : ': '}${f.line}`);
       }
       if (kept) {
-        kept = afterRun(kept, all.seed, result.functions.filter(f => f.address !== null).map(f => ({ key: hex(f.address), marks: marksOf(hex(f.address)), kind: f.kind, whole: f.whole === true && !f.runs, calls: f.compared, ran: f.ran })));
-        writeRuns(game, kept);
+        kept = keepRuns(game, all.seed, result.functions.filter(f => f.address !== null).map(f => ({ key: hex(f.address), marks: marksOf(hex(f.address)), kind: f.kind, whole: f.whole === true && !f.runs, calls: f.compared, ran: f.ran })));
       }
     }
   } finally {

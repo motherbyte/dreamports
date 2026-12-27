@@ -40,7 +40,7 @@
 // tools' own: nothing writes it in a proof file, and the site doesn't show it.
 
 import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
-import { asksForProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
+import { asksForProofs, changingProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
 import { lostProofs, lostText, proofsOnMain } from './lib/lost-proofs.mjs';
 import { mainBase } from './lib/clips.mjs';
 import { planCallWaves } from './lib/call-waves.mjs';
@@ -323,6 +323,10 @@ function beginParts(version) {
 // --removed: a function main has proven, or this branch had, whose twin was taken out on purpose
 function takeOut(version, named) {
   if (!asksForProofs(version)) throw new Error(`${version} keeps no proofs: it's made a part at a time.`);
+  return changingProofs(version, () => takeOutNow(version, named));
+}
+
+function takeOutNow(version, named) {
   const { states } = read(version), kept = readProofs(version), where = `games/${version}/proof/`;
   const asked = named.replace(/^0x/i, '').toUpperCase(), state = [...states.values()].find(each => each.key.toUpperCase() === asked);
   if (!state) throw new Error(`${named} isn't a function of ${version}'s code map: name it as npm run dp -- proofs ${version} --check does, such as 0x080001C4.`);

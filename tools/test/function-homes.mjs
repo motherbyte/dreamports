@@ -14,18 +14,19 @@
 // opens that part's functions in tasks of 10 to 20 that name it, `find --take` hands those out and never the part's
 // own, though somebody has it, until each of its functions has its proof.
 
-import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, readCodeMap } from '../lib/proof-files.mjs';
 import { CALLS, writeCalls } from '../lib/calls.mjs';
 import { formatPartFunctions, PART_FUNCTIONS, tasksOf } from '../lib/part-functions.mjs';
-import { groupNamed, groupsOf, keepProofs } from '../lib/proofs.mjs';
+import { groupNamed, groupsOf, keepProofs, readProofs } from '../lib/proofs.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
 import { functionsOfTask, holdsTasks, whatCanStart } from '../../src/lib/pieces.mjs';
 import { madeUpGame } from './made-up-game.mjs';
+import { readRuns, runsFile } from '../lib/twin-runs.mjs';
 import { GH, github, newSite } from './stand-in/github.mjs';
 
 const NAME = 'test-function-homes', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
@@ -50,7 +51,7 @@ const dpAs = (login, ...args) => {
 const site = () => JSON.parse(readFileSync(kept, 'utf8'));
 const change = edit => { const now = site(); edit(now); writeFileSync(kept, JSON.stringify(now)); };
 const first = run => run.out.trim().split('\n')[0], last = run => run.out.trim().split('\n').at(-1);
-const tidy = () => { for (const path of [gameFolder(NAME), join(LOCAL, 'tasks', `${NAME}.lock`)]) rmSync(path, { recursive: true, force: true }); };
+const tidy = () => { for (const path of [gameFolder(NAME), join(runsFile(NAME), '..'), join(LOCAL, 'locks', `proofs-${NAME}-c`), join(LOCAL, 'tasks', `${NAME}.lock`)]) rmSync(path, { recursive: true, force: true }); };
 
 // the game's code: 1,440 small functions close together from 0x08000100, which make 120 groups of twelve,
 // and 280 apart from 0x08010000, each a group of its own (400 groups total)
@@ -99,6 +100,41 @@ try {
   run = dp('proofs', VERSION, '--start');
   check(run.status === 0, 'its proofs start, so it\'s made a function at a time');
   check(groups().length === 400, `its code map makes ${groups().length} groups of functions, four times what GitHub sub-issues used to cap at`);
+
+  console.log('Twelve function checks that end at the same moment in one folder (#2814):');
+  // each its own process, as match and twin are, that waits for the same instant and then keeps the proof of a function
+  const at = Date.now() + 3000, twelve = SMALL.slice(0, 12).map(f => hex8(f.address));
+  const checks = twelve.map(key => new Promise(resolve => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', `
+      import { keepProofs } from ${JSON.stringify(new URL('../lib/proofs.mjs', import.meta.url).href)};
+      import { keepRuns } from ${JSON.stringify(new URL('../lib/twin-runs.mjs', import.meta.url).href)};
+      await new Promise(go => setTimeout(go, ${at} - Date.now()));
+      keepRuns(${JSON.stringify(VERSION)}, 1, [{ key: ${JSON.stringify(key)}, marks: { twin: 'a', original: 'b' }, kind: 'same', whole: false, calls: 2000, ran: [] }]);
+      const { kept } = keepProofs(${JSON.stringify(VERSION)}, { kind: 'bytes', proven: [{ key: ${JSON.stringify(key)} }] });
+      process.exitCode = kept.length === 1 ? 0 : 1;
+    `], { stdio: ['ignore', 'ignore', 'inherit'] });
+    child.once('exit', resolve);
+  }));
+  // and a tool that reads them all the while never finds a file half written
+  let ended = false, reads = 0, half = null;
+  const codes = Promise.all(checks).then(all => { ended = true; return all; });
+  while (!ended) {
+    try {
+      readProofs(VERSION);
+      reads++;
+    } catch (error) {
+      half ??= error.message;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+  check((await codes).every(code => code === 0), 'each says it kept its proof');
+  const there = readProofs(VERSION).functions;
+  check(twelve.every(key => there.has(key)) && there.size === 12, `and all twelve are there: ${there.size}`);
+  check(twelve.every(key => readRuns(VERSION)[key]?.runs.length === 1), 'as are the ways each one\'s calls took, kept for a later run');
+  check(half === null, `the files were whole each of the ${reads.toLocaleString('en')} times they were read${half ? `: ${half}` : ''}`);
+  const left = readdirSync(join(gameFolder(VERSION), 'proof'), { recursive: true }).filter(file => /writing/.test(file));
+  check(!left.length, 'and nothing else is left beside them');
+  rmSync(join(gameFolder(VERSION), 'proof', 'proofs'), { recursive: true });
 
   console.log('The branch ways it rules out, with nothing played yet:');
   const ruled = join(proofFolder(NAME), 'unreachable.json'), hex = hex8(SMALL[0].address);
