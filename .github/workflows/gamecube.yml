@@ -92,6 +92,7 @@ on:
       - 'tools/prove.mjs'
       - 'tools/read.mjs'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
       - 'tools/start.mjs'

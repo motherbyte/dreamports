@@ -14,6 +14,7 @@ import { parse } from 'yaml';
 import { HERE } from './lib/files.mjs';
 import { REPO } from './lib/paths.mjs';
 import { keptProofs } from './lib/proof-pieces.mjs';
+import { currentProgress } from './lib/progress.mjs';
 import { versionsOf } from './lib/proof-files.mjs';
 import { UPSTREAM } from './lib/github.mjs';
 import { issueUrlFor } from './lib/forge.mjs';
@@ -198,19 +199,19 @@ function readEntry(game) {
  *  as 'sonic-battle/c', that version's (src/lib/languages.mjs). */
 export const readProof = game => proofOf(game, readProofFiles(game));
 
-/** A game's or a version's proof files, as proofOf takes them: the version's own progress, its port map, made from its
+/** A game's or a version's proof files, as proofOf takes them: what the version's own recordings come to, its port map, made from its
  *  code as it is (portmap.mjs), and the rest the game's. */
 function readProofFiles(game) {
-  const folder = join(REPO, 'games', versionOf(game).game, 'proof'), own = join(REPO, 'games', game, 'proof');
+  const folder = join(REPO, 'games', versionOf(game).game, 'proof');
   const readFrom = (place, name) => {
     const file = join(place, name);
     return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
   };
   const read = name => readFrom(folder, name);
-  const progress = readFrom(own, 'progress.json');
+  const progress = currentProgress(game);
   for (const name of Object.keys(progress?.recordings ?? {})) {
     if (!existsSync(join(folder, 'recordings', `${name}.json`))) {
-      throw new Error(`games/${game}/proof/progress.json counts the recording ${name}, which isn't in games/${versionOf(game).game}/proof/recordings/ any more: npm run dp -- prove ${game} measures it again.`);
+      throw new Error(`games/${game}/proof/results/${name}.json is of a recording that isn't in games/${versionOf(game).game}/proof/recordings/ any more: npm run dp -- prove ${game} measures it again.`);
     }
   }
   const recordings = existsSync(join(folder, 'recordings'))

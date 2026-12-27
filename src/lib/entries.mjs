@@ -73,7 +73,8 @@ export function joinProofs(head, pieces) {
 
 /**
  * What a Dreamport's proof/ folder measures, from its files, each parsed, or undefined when it's missing:
- * original.json, code-map.json, progress.json, port-map.json and parts.json, and `recordings`, each recording in
+ * original.json, code-map.json, port-map.json and parts.json, with `progress`, what its recordings' results come to
+ * (tools/lib/progress.mjs), and `recordings`, each recording in
  * recordings/ by its name. Returns null without an original.json, or else:
  * - copy: the copy the proof is measured on;
  * - percent, codeMap, proven: the code that ran in recorded play where every frame matched, as prove measured it
@@ -84,7 +85,7 @@ export function joinProofs(head, pieces) {
  *   hasn't ported, `stopped`, the functions they're in, and `unnamed`, the functions of the code map no code names
  *   yet;
  * - gameplay: gameplay proven, or null without parts.json: where prove saw the original's instructions run
- *   (progress.json's `played`), the instructions and branch ways played in matching frames over all the code map's
+ *   (`progress`'s `played`), the instructions and branch ways played in matching frames over all the code map's
  *   functions have, as `units`; or else the parts played from start to end with every frame matching, over every part
  *   parts.json lists. `proven`, `total` and `parts` are the parts either way;
  * - proofs, for a version that keeps its functions' proofs (`proofs`, all of them as joinProofs gives them, tools/lib/proofs.mjs):
@@ -106,7 +107,7 @@ export function joinProofs(head, pieces) {
  * @returns {Proof | null}
  */
 export function proofOf(game, { original, map, progress, portMap, parts, proofs, recordings: recorded = {} }) {
-  // a version in another language, such as sonic-battle/c, keeps its own progress.json and port-map.json, and shares
+  // a version in another language, such as sonic-battle/c, keeps its own results and port map, and shares
   // the rest with the game (src/lib/languages.mjs)
   const at = `games/${game}/proof/`, shared = `games/${game.split('/')[0]}/proof/`;
   if (!original) {
@@ -115,7 +116,7 @@ export function proofOf(game, { original, map, progress, portMap, parts, proofs,
   }
   const problems = [];
   if (map && map.original !== original.sha1) problems.push(`${shared}code-map.json is for another copy than original.json names.`);
-  if (progress && progress.original !== original.sha1) problems.push(`${at}progress.json is for another copy than original.json names.`);
+  if (progress && progress.original !== original.sha1) problems.push(`${at}results/ is for another copy than original.json names.`);
   if (portMap && portMap.original !== original.sha1) problems.push(`${at}port-map.json is for another copy than original.json names.`);
   if (proofs && proofs.original !== original.sha1) problems.push(`${at}proofs.json is for another copy than original.json names.`);
   const recordings = Object.entries(progress?.recordings ?? {});
@@ -130,7 +131,7 @@ export function proofOf(game, { original, map, progress, portMap, parts, proofs,
   try {
     const kinds = kindsOf(original, `${shared}original.json`);
     for (const [name, { shows }] of recordings) {
-      for (const problem of showsProblems(name, shows, kinds)) problems.push(`${at}progress.json: ${problem}`);
+      for (const problem of showsProblems(name, shows, kinds)) problems.push(`${at}results/: ${problem}`);
     }
   } catch (error) {
     problems.push(/** @type {Error} */ (error).message);
@@ -146,12 +147,12 @@ export function proofOf(game, { original, map, progress, portMap, parts, proofs,
       if (unknown.length) problems.push(`${at}${file} counts ${unknown.length} function${unknown.length === 1 ? '' : 's'} the code map doesn't have, such as ${unknown[0]}.`);
     };
     if (progress) {
-      missing(played, 'progress.json');
+      missing(played, 'results/');
       const measured = measure(functions, played);
       if (progress.percent !== measured.percent
         || progress.codeMap?.functions !== measured.codeMap.functions || progress.codeMap?.bytes !== measured.codeMap.bytes
         || progress.proven?.functions !== measured.proven.functions || progress.proven?.bytes !== measured.proven.bytes) {
-        problems.push(`${at}progress.json says ${progress.percent === undefined ? 'there\'s no %' : `${progress.percent}%`}, but its code map and the functions it counts make ${measured.percent}%. The % only comes from npm run dp -- prove.`);
+        problems.push(`${at}results/ says ${progress.percent === undefined ? 'there\'s no %' : `${progress.percent}%`}, but its code map and the functions it counts make ${measured.percent}%. The % only comes from npm run dp -- prove.`);
       }
       Object.assign(result, measured);
     }
@@ -182,7 +183,7 @@ export function proofOf(game, { original, map, progress, portMap, parts, proofs,
       result.proofs = { bytes: kind('bytes'), memory: kind('memory'), unproven: functions.length - holds.length };
     }
   } else if (progress?.percent !== undefined || portMap) {
-    problems.push(`${at}${portMap ? 'port-map.json' : 'progress.json'} needs a ${shared}code-map.json to be measured against.`);
+    problems.push(`${at}${portMap ? 'port-map.json' : 'results/'} needs a ${shared}code-map.json to be measured against.`);
   }
   if (parts) result.gameplay = gameplayOf(shared, parts, progress?.recordings ?? {}, recorded, problems, at !== shared);
   // where the tools see the original's instructions run, gameplay proven is the share of its code played in matching
@@ -190,7 +191,7 @@ export function proofOf(game, { original, map, progress, portMap, parts, proofs,
   if (result.gameplay && progress?.played) {
     const { total, played, percent } = progress.played;
     if (!Number.isInteger(total) || !Number.isInteger(played) || played > total || percent !== playedPercent(played, total)) {
-      problems.push(`${at}progress.json's "played" doesn't add up. It only comes from npm run dp -- prove.`);
+      problems.push(`${at}results/'s "played" doesn't add up. It only comes from npm run dp -- prove.`);
     }
     Object.assign(result.gameplay, { percent, units: { total, played } });
     // and of its data used in matching frames, in cells of the cartridge: the lower of the two is the number, so
@@ -198,7 +199,7 @@ export function proofOf(game, { original, map, progress, portMap, parts, proofs,
     if (progress.content) {
       const { total: cells, read, percent: ofContent } = progress.content;
       if (!Number.isInteger(cells) || !Number.isInteger(read) || read > cells || ofContent !== playedPercent(read, cells)) {
-        problems.push(`${at}progress.json's "content" doesn't add up. It only comes from npm run dp -- prove.`);
+        problems.push(`${at}results/'s "content" doesn't add up. It only comes from npm run dp -- prove.`);
       }
       Object.assign(result.gameplay, { percent: Math.min(percent, ofContent), code: percent, content: { total: cells, read, percent: ofContent } });
     }

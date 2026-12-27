@@ -104,7 +104,9 @@ try {
     writeFileSync(join(proofFolder(NAME), 'code-map.json'), text);
     mkdirSync(proofFolder(VERSION), { recursive: true });
     const places = layoutOf(parseCodeMap(JSON.parse(text))).places;
-    writeFileSync(join(proofFolder(VERSION), 'played.json'), `${JSON.stringify({ original: sha1, places, content: { 'made-up': deflateRawSync(used).toString('base64') } }, null, 2)}\n`);
+    mkdirSync(join(proofFolder(VERSION), 'results'), { recursive: true });
+    writeFileSync(join(proofFolder(NAME), 'followed.json'), `${JSON.stringify({ original: sha1, places, code: '', cells: '' }, null, 2)}\n`);
+    writeFileSync(join(proofFolder(VERSION), 'results', 'made-up.json'), `${JSON.stringify({ original: sha1, frames: 0, matched: 0, differs: [], functions: [], played: { places, ran: '', code: '', used: deflateRawSync(used).toString('base64') } }, null, 2)}\n`);
   };
   mapOf(functions);
   writeFileSync(join(proofFolder(NAME), 'addresses.json'), `${JSON.stringify({ about: 'The test\'s own names.', addresses: Object.fromEntries([...names].map(([name, address]) => [name, hex(address)])) }, null, 2)}\n`);

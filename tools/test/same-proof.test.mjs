@@ -17,7 +17,7 @@ const LINK = 'https://someone.github.io/dreamports/clips/a-game/c/2026-11-10-abc
 const site = files => async url => files[url] ?? null;
 const published = each => Buffer.from(JSON.stringify(each));
 
-test('a whole proof of the commit\'s own files, whose progress.json is main\'s, stands in for a clip', () => {
+test('a whole proof of the commit\'s own files, whose results are main\'s, stands in for a clip', () => {
   assert.deepEqual(recordProblems(record(), V, state()), []);
 });
 
@@ -126,9 +126,9 @@ test('share keeps a record\'s line with the branch\'s clips, and lets it go once
   assert.deepEqual(stillGood(none, 'enh/1-a', 'c'.repeat(40), null, () => null, () => false).proofs, []);
 });
 
-test('what main writes in a game\'s folder from its other files is known from the rest (#2774)', () => {
-  for (const path of ['games/a-game/README.md', 'games/a-game/proof/port-map.json', 'games/a-game/c/proof/port-map.json']) assert.ok(writtenOnMain(path), path);
-  for (const path of ['games/a-game/entry.md', 'games/a-game/c/proof/progress.json', 'games/a-game/c/src/port-map.json', 'kit/gba/README.md', 'games/a-game/c/src/data/README.md']) assert.ok(!writtenOnMain(path), path);
+test('what main writes in a game\'s folder from its other files is known from the rest (#2774, #2781)', () => {
+  for (const path of ['games/a-game/README.md', 'games/a-game/proof/port-map.json', 'games/a-game/c/proof/port-map.json', 'games/a-game/c/proof/progress.json']) assert.ok(writtenOnMain(path), path);
+  for (const path of ['games/a-game/entry.md', 'games/a-game/c/proof/results/progress.json', 'games/a-game/c/src/port-map.json', 'kit/gba/README.md', 'games/a-game/c/src/data/README.md']) assert.ok(!writtenOnMain(path), path);
 });
 
 test('the files as they are now are named as a commit of them would be', t => {
@@ -143,8 +143,8 @@ test('the files as they are now are named as a commit of them would be', t => {
   assert.match(trees.played, /^[0-9a-f]{40}$/);
   assert.notEqual(trees.played, trees.game);
   const played = git('ls-tree', '-r', '--name-only', trees.played).split('\n');
-  for (const kept of ['c/proof/progress.json', 'c/src/main.c', 'proof/code-map.json', 'entry.md']) assert.ok(played.includes(kept), kept);
-  assert.deepEqual(played.filter(path => /^notes\/|port-map\.json$|README\.md$/.test(path)), []);
+  for (const kept of ['c/proof/results/amy-air.json', 'c/src/main.c', 'proof/code-map.json', 'entry.md']) assert.ok(played.includes(kept), kept);
+  assert.deepEqual(played.filter(path => /^notes\/|proof\/(?:port-map|progress)\.json$|README\.md$/.test(path)), []);
   const held = stateAt('sonic-battle/c', 'HEAD', 'HEAD');
   assert.equal(held.progress, held.mains);
   assert.ok(held.recordings > 0);

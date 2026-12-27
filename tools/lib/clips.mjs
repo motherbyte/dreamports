@@ -7,6 +7,8 @@
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { REPO } from './paths.mjs';
+import { filesAt } from './files.mjs';
+import { foldersOf, keptResults, rowsOf } from './results.mjs';
 
 /** The shortest clip, in frames: five seconds on every console the tools know, which run at about 60 a second. */
 export const CLIP_FRAMES = 300;
@@ -62,11 +64,11 @@ export function mainProof(game) {
     if (!cache.has(path)) cache.set(path, git(['show', `${base}:${path}`]));
     return cache.get(path);
   };
-  let progress = null;
+  let recordings = null;
   try {
-    progress = JSON.parse(file(`games/${game}/proof/progress.json`) ?? 'null');
+    const kept = keptResults(filesAt(base, [foldersOf(game).own]), foldersOf(game).own);
+    if (kept) recordings = rowsOf(kept);
   } catch { /* main's is broken, so it proves nothing */ }
-  const recordings = progress?.recordings ?? null;
   let parts = [];
   try {
     parts = JSON.parse(file(`games/${game.split('/')[0]}/proof/parts.json`) ?? '{}').parts ?? [];

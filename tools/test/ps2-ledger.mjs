@@ -12,7 +12,7 @@
 // on Linux, macOS and Windows (docs/CONSOLES.md).
 //
 // Then the same disc is a game's copy, in a folder of its own that it removes after, with the program's Dreamport in C
-// (made-up-ps2.c), and `prove` writes its played.json, with the program's code and the disc's sectors, and `untouched`
+// (made-up-ps2.c), and `prove` writes its results, with the program's code and the disc's sectors, and `untouched`
 // says what's left of both, which branches the code decides, and what the branch that waits for the V-blank compares.
 // Before that, with only the game's first frame proven, `route --goal untouched` searches the original for the code
 // that frame never ran, with the console's state saved and brought back as it goes, and writes the recording that gets
@@ -33,6 +33,7 @@ import { libretroReference } from '../libretro/reference.mjs';
 import { BACKGROUND, BACKGROUND_3D, COS, CORNERS, CORNER_DEPTH, DEPTH_ACROSS, FRAME_PACKET, LOAD_AT, MIDDLE, MOVING_AT, MOVING_Y, RADIUS, SIN, SQUARE, SQUARE_SIZE, SQUARE_Y, STEP, STILL, TURNING, UPLOAD, VU1_PROGRAM, VU1_TAG, madeUpPs2OnVu1 } from './made-up-ps2.mjs';
 import { SECTOR, madeUpPs2Iso, systemCnf } from './made-up-ps2-iso.mjs';
 import { madeUpPs2Sound, soundIrx } from './made-up-ps2-iop.mjs';
+import { playedNow } from './proven.mjs';
 
 const FRAMES = 120;
 const WORK = join(LOCAL, 'test-ps2-ledger');
@@ -93,7 +94,7 @@ function proveAndAsk(copy, disc, { branch, read, sectors }) {
   writeFileSync(join(proofFolder(GAME), 'recordings', 'first.json'), `${JSON.stringify({ about: 'The first frame alone.', frames: 1, held: [[0, []]] }, null, 2)}\n`);
   writeFileSync(join(proofFolder(GAME), 'route.json'), `${JSON.stringify({ about: 'Where the program starts, which never changes: the search spreads over the frames played.', values: { start: { address: LOAD_AT.toString(16).toUpperCase().padStart(8, '0'), bytes: 4 } }, cells: { start: 1 } }, null, 2)}\n`);
   run = dp('prove', IN_C, 'first');
-  const early = existsSync(join(proofFolder(IN_C), 'played.json')) ? JSON.parse(readFileSync(join(proofFolder(IN_C), 'played.json'), 'utf8')) : {};
+  const early = playedNow(IN_C);
   check(run.status === 0 && early.units?.played > 0 && early.units.played < early.units.total - 20, `with its first frame alone proven, most of the program is still to play: ${JSON.stringify(early.units)}`);
   if (run.status) console.log(run.out);
   run = dp('route', IN_C, 'found', '--from', 'first', '--goal', 'untouched', '--cells', 'frames:120', '--minutes', '2', '--at-once', '1');
@@ -108,8 +109,8 @@ function proveAndAsk(copy, disc, { branch, read, sectors }) {
   const outside = run.out.match(/Instructions that ran outside every function of the code map: ([\d,]+), the system's own among them/)?.[1];
   check(Number(outside?.replaceAll(',', '')) > 0 && Number(outside.replaceAll(',', '')) < 200, `and says how many instructions ran outside the code map, each once, the system's own: ${outside}`);
   if (run.status) console.log(run.out);
-  const played = existsSync(join(proofFolder(IN_C), 'played.json')) ? JSON.parse(readFileSync(join(proofFolder(IN_C), 'played.json'), 'utf8')) : {};
-  check(played.units?.played > 0 && played.units.played <= played.units.total, `prove writes played.json with the program's code played in matching frames: ${JSON.stringify(played.units)}, ${played.percent}%`);
+  const played = playedNow(IN_C);
+  check(played.units?.played > 0 && played.units.played <= played.units.total, `prove keeps the program's code played in matching frames: ${JSON.stringify(played.units)}, ${played.percent}%`);
   // the sectors that hold anything: all but those of one value throughout, which NEVER.BIN's middle one is, and ZEROS.BIN's
   const plain = new Set([sectors['NEVER.BIN'].at + 1, ...Array.from({ length: sectors['ZEROS.BIN'].count }, (_, i) => sectors['ZEROS.BIN'].at + i)]);
   const holding = Array.from({ length: disc.length / SECTOR }, (_, sector) => sector).filter(sector => sector >= 16 && !plain.has(sector));

@@ -5,7 +5,7 @@
 //   "shows": { "fighter": { "address": "03001634", "bytes": 1, "names": { "0": "Sonic", "3": "Shadow" } } }
 //
 // `prove` reads each kind from the original's work RAM at a recording's last frame and keeps the name in
-// progress.json, and a recording whose name names one of a kind's names has to show it: `shadow-moving` must play
+// its results, and a recording whose name names one of a kind's names has to show it: `shadow-moving` must play
 // Shadow. `prove`, `npm run check` and the build all stop on one that doesn't (tools/README.md, What a recording shows).
 
 /** How a name is written in a recording's name: its words in small letters, joined by hyphens, as "Neo Green Hill" is
@@ -56,13 +56,13 @@ export function namedIn(recording, kind) {
   return [...kind.names.values()].filter(name => words.includes(`-${slugOf(name)}-`));
 }
 
-/** What a recording shows of each kind, from the values the original held, as progress.json keeps it: the name, or
+/** What a recording shows of each kind, from the values the original held, as its results keep it: the name, or
  *  the number when original.json gives that value no name. */
 export const shownOf = (kinds, values) => Object.fromEntries(kinds.map((kind, i) => [kind.kind, kind.names.get(values[i]) ?? values[i]]));
 
 /**
  * What's wrong with what a recording shows, as sentences: for each kind its name names, whether the original showed
- * one of those, from `shown` as progress.json keeps it, or undefined when it hasn't been proven since the game listed
+ * one of those, from `shown` as its results keep it, or undefined when it hasn't been proven since the game listed
  * the kind.
  * @param {string} recording
  * @param {Record<string, string | number> | undefined} shown

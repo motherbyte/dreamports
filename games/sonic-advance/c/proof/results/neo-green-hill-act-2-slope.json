@@ -1,0 +1,17 @@
+{
+  "original": "d842afa7dd1e84de08addb94a51506f1bcafd551",
+  "frames": 857,
+  "matched": 0,
+  "differs": [[0,856]],
+  "soundDiffers": [[2,659],[664,856]],
+  "onlyInOriginal": 4230,
+  "shows": {"character":"Sonic"},
+  "saves": {"original":0,"dreamport":1,"same":0},
+  "functions": [],
+  "played": {
+    "places": 342114,
+    "ran": "7cExAQAAAMKg9U9tCF+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALgN",
+    "code": "",
+    "used": "7cEBAQAAAICQ/q/uCAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGA=="
+  }
+}

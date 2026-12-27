@@ -178,7 +178,7 @@ test('a game with recordings still shows them: a step that changes frames has a 
   const withRecord = `Clips:\n\n${recordLines('A Game in C', record(), LINK)}\n\n${lines}`;
   const fetched = async url => (url === LINK ? Buffer.from(JSON.stringify(record({ progress: 'p2' }))) : null);
   const changed = await checkClips(withRecord, { fetched, games: ['a-game'], stepOf: checked(step, { main: 7, now: 7 }, state({ progress: 'p2', mains: 'p1', recordings: 7 })) });
-  assert.match(changed[0], /progress\.json isn't main's, so the step changes what the proof shows, and a clip shows that\. a-game has recordings/);
+  assert.match(changed[0], /results\/ isn't main's, so the step changes what the proof shows, and a clip shows that\. a-game has recordings/);
   // recordings that all still come out as main has them: the record of that whole proof stands, as for any game
   const same = async url => (url === LINK ? Buffer.from(JSON.stringify(record())) : null);
   const unread = () => ({ recordings: false, versions: [{ version: V, state: state({ progress: 'p1', mains: 'p1', recordings: 7 }), proofs: () => assert.fail('the record stands, so the proofs aren\'t asked') }] });

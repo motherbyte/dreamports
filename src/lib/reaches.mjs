@@ -4,7 +4,7 @@
 //
 //   { "name": "Neo Green Hill Zone act 2", "recording": "neo-green-hill-act-2", "frames": [0, 8411], "reaches": "act-end" }
 //
-// `prove` reads the goal's values in the original at every frame of the recording, and keeps in progress.json the
+// `prove` reads the goal's values in the original at every frame of the recording, and keeps in its results the
 // stretches of frames over which the goal held: "reached": { "act-end": [[8102, 8380]] }. The part is proven only when
 // the goal comes true within its frames, which is a stretch that starts there. One that held already before the part's
 // first frame says nothing of the part. `prove`, the two numbers, `npm run check` and the build all count it this way
@@ -15,7 +15,7 @@ export const GOAL = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 /**
  * The frame within a part's frames at which its goal came true, or null when it didn't: the first frame of a stretch
- * over which the goal held, as progress.json keeps them.
+ * over which the goal held, as its results keep them.
  * @param {[number, number][] | undefined} stretches
  * @param {[number, number]} frames the part's first and last
  */
@@ -38,7 +38,7 @@ export function whyUnreached(goal, stretches, [from, to]) {
 
 /**
  * What's wrong with what a part says it reaches, as a sentence, or null: `reaches` as the part has it, and `row`, its
- * recording's row of progress.json, or null for a part no recording plays yet, with `where` naming the part for the
+ * recording's results, or null for a part no recording plays yet, with `where` naming the part for the
  * message.
  * @param {unknown} reaches
  * @param {{ reached?: Record<string, [number, number][]> } | null} row

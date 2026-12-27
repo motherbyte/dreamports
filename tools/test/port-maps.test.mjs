@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { gamesWithPortMaps } from '../../launcher/parity.mjs';
+import { gamesAsTheyAre } from '../../launcher/parity.mjs';
 import { HERE } from '../lib/files.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { proofVersions } from '../lib/proof-files.mjs';
@@ -45,7 +45,7 @@ test('portmap leaves the repository\'s own alone, and says where it wrote', () =
   assert.equal(readProof(version).ported.named, portMap(version).functions.length);
 });
 
-test('the launcher is compared with the website on port maps as the code makes them', () => {
+test('the launcher is compared with the website on port maps and results as they are now', () => {
   mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
   const work = mkdtempSync(join(LOCAL, 'tmp', 'port-maps-'));
   try {
@@ -59,11 +59,11 @@ test('the launcher is compared with the website on port maps as the code makes t
     put('one/c/proof/port-map.json', JSON.stringify(kept));
     put('two/entry.md', 'two');
     // as the code makes it, the folder itself will do
-    assert.equal(gamesWithPortMaps(games, work, version => (version === 'one/c' ? kept : undefined)), games);
-    const fresh = gamesWithPortMaps(games, work, version => (version === 'one/c' ? now : undefined));
+    assert.equal(gamesAsTheyAre(games, work, { 'port-map.json': version => (version === 'one/c' ? kept : undefined) }), games);
+    const fresh = gamesAsTheyAre(games, work, { 'port-map.json': version => (version === 'one/c' ? now : undefined), 'progress.json': version => (version === 'one/c' ? { percent: 1 } : undefined) });
     const read = path => readFileSync(join(fresh, path), 'utf8');
     assert.deepEqual(JSON.parse(read('one/c/proof/port-map.json')), now);
-    assert.deepEqual([read('one/entry.md'), read('one/c/src/a.c'), read('one/c/proof/progress.json'), read('one/proof/original.json'), read('two/entry.md')], ['one', 'code', '{}', '{}', 'two']);
+    assert.deepEqual([read('one/entry.md'), read('one/c/src/a.c'), JSON.parse(read('one/c/proof/progress.json')), read('one/proof/original.json'), read('two/entry.md')], ['one', 'code', { percent: 1 }, '{}', 'two']);
     assert.deepEqual(JSON.parse(readFileSync(join(games, 'one/c/proof/port-map.json'), 'utf8')), kept);
   } finally {
     rmSync(work, { recursive: true, force: true });

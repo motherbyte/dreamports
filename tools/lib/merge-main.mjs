@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { filesAt } from './files.mjs';
 import { aboutNames, keptNames, keptProofs, nameFiles, placesIn, proofFiles, PROOFS } from './proof-pieces.mjs';
+import { PLAYED, RESULTS, keptResults, resultIn, resultPath, resultText } from './results.mjs';
 import { STATUS, sharedPart, splitTable, withShared } from '../readme.mjs';
 
 const MAPS = 'docs/progress';
@@ -14,8 +15,9 @@ const MAP = /^docs\/progress\/[^/]+\.svg$/;
 // a game's, or its version's in another language, such as games/sonic-battle/c/proof/ (src/lib/languages.mjs)
 const PORT_MAP = /^games\/[^/]+(?:\/[^/]+)?\/proof\/port-map\.json$/;
 const PROGRESS = /^games\/([^/]+(?:\/[^/]+)?)\/proof\/progress\.json$/;
-// what was played of the original's code (lib/played.mjs), which prove writes again with progress.json
-const PLAYED = /^games\/[^/]+(?:\/[^/]+)?\/proof\/played\.json$/;
+// a recording's results (lib/results.mjs), and what following a game's code finds with nothing played (lib/played.mjs)
+const RESULT = /^(games\/([^/]+(?:\/[^/]+)?)\/proof)\/results\/.+\.json$/;
+const FOLLOWED_FILE = /^games\/[^/]+\/proof\/followed\.json$/;
 const ENTRY = /^games\/([^/]+)\/entry\.md$/;
 // a version's functions' proofs or the names it gives, in the one file or a piece of it (lib/proof-pieces.mjs)
 const KEPT = /^(games\/[^/]+(?:\/[^/]+)?\/proof)\/(proofs|addresses)(?:\.json|\/.+\.json)$/;
@@ -35,22 +37,48 @@ export const merging = cwd => passes(cwd, ['rev-parse', '-q', '--verify', 'MERGE
 
 function write(cwd, file, text) {
   if (text === null) {
-    git(cwd, ['rm', '--quiet', '--force', '--', file]);
+    git(cwd, ['rm', '--quiet', '--force', '--ignore-unmatch', '--', file]);
     return;
   }
   writeFileSync(join(cwd, file), text);
   git(cwd, ['add', '--', file]);
 }
 
-/** Both sides' recordings, the one that matched more where both have it. `prove` writes all of it again; until then, what it finds is compared with the best anyone had. */
-function bothProgress(ours, theirs) {
-  const mine = JSON.parse(ours), main = JSON.parse(theirs);
-  const recordings = { ...mine.recordings };
-  for (const [name, row] of Object.entries(main.recordings ?? {})) {
-    if (!recordings[name] || row.matched >= recordings[name].matched) recordings[name] = row;
+/**
+ * One recording's results where both sides have them in a file: the one that matched more, or main's when neither did.
+ * `prove` plays it again on what the two make together; until then, what it finds is compared with the best anyone had.
+ */
+const better = (mine, main) => (main.row.matched >= mine.row.matched ? main : mine);
+
+/**
+ * Settles a version's results as a whole when a side has them from before each recording had a file of its own (#2781),
+ * in its progress.json and its played.json: { files, gone }, the files the two make together and the ones that go. Each
+ * recording is the side's that proved it since the two parted, and where both did, the better of the two; one that a
+ * side took out, and the other left as it was, goes. `npm run dp -- results --place` finishes what comes from the two
+ * old files, as that takes the player's copy. Null when neither side is from before, or when one that is has
+ * nothing of its own to bring. Throws when a side can't be read.
+ */
+function bothResults(cwd, own) {
+  const at = commit => keptResults(filesAt(commit, [own], { cwd }), own);
+  const [mine, main] = ['HEAD', 'MERGE_HEAD'].map(at);
+  if (!mine || !main || !(mine.old || main.old)) return null;
+  const bases = parted(cwd).map(at), told = each => (each ? JSON.stringify([each.original, each.row, each.played?.places, each.played?.ran, each.played?.used]) : '');
+  const asBefore = (name, each) => bases.some(was => told(was?.get(name)) === told(each));
+  // a side that left them as they were has nothing to bring, and git takes the other's
+  const untouched = side => [...side].every(([name, each]) => asBefore(name, each)) && bases.every(was => [...was?.keys() ?? []].every(name => side.has(name)));
+  if ((mine.old && untouched(mine)) || (main.old && untouched(main))) return null;
+  const files = new Map(), gone = [`${own}/${PLAYED}`];
+  for (const name of new Set([...mine.keys(), ...main.keys()])) {
+    const [ours, theirs] = [mine.get(name), main.get(name)];
+    const kept = ours && theirs ? (asBefore(name, ours) ? theirs : asBefore(name, theirs) ? ours : better(ours, theirs)) : asBefore(name, ours ?? theirs) ? null : ours ?? theirs;
+    if (kept) files.set(resultPath(own, name), resultText(kept));
+    else gone.push(resultPath(own, name));
   }
-  return `${JSON.stringify({ ...main, recordings }, null, 2)}\n`;
+  return { files, gone };
 }
+
+// whether a commit has a version's results a file to a recording
+const inFiles = (cwd, commit, own) => git(cwd, ['ls-tree', '-r', '--name-only', commit, '--', `${own}/${RESULTS}/`]) !== '';
 
 /**
  * Both sides' proofs, a function to a line: each side proved its own functions, so a line only one side has stays.
@@ -140,11 +168,16 @@ function writeBoth(cwd, folder, name, files) {
   const under = `${folder}/${name.replace(/\.json$/, '')}/`, own = path => path === `${folder}/${name}` || path.startsWith(under);
   const gone = [...new Set(lines(git(cwd, ['ls-files', '--', folder])))].filter(path => own(path) && !files.has(path));
   if (gone.length) git(cwd, ['rm', '--quiet', '--force', '--', ...gone]);
+  writeAll(cwd, files);
+}
+
+// writes files, a Map of paths to texts, in the folder and the merge
+function writeAll(cwd, files) {
   for (const [path, text] of files) {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
     writeFileSync(join(cwd, path), text);
   }
-  git(cwd, ['add', '--', ...files.keys()]);
+  if (files.size) git(cwd, ['add', '--', ...files.keys()]);
 }
 
 /** docs/STATUS.md with main's table and whichever side changed the words around it, or null when both did. */
@@ -159,10 +192,14 @@ function bothStatus(base, ours, theirs) {
 /** The text a conflict in a file the tools write settles to, or undefined when it isn't one. */
 function settled(cwd, file) {
   const [base, ours, theirs] = [1, 2, 3].map(number => side(cwd, number, file));
-  if (MAP.test(file) || PORT_MAP.test(file) || PLAYED.test(file)) return theirs;
-  if (PROGRESS.test(file) && ours !== null && theirs !== null) {
+  // what a version's recordings come to is main's own too, once each has its file (#2781)
+  if (MAP.test(file) || PORT_MAP.test(file) || PROGRESS.test(file)) return theirs;
+  if (FOLLOWED_FILE.test(file)) return theirs ?? ours;
+  if (RESULT.test(file)) {
+    // a recording one side took out goes when the version is proven, unless its presses are still there
+    if (ours === null || theirs === null) return theirs ?? ours;
     try {
-      return bothProgress(ours, theirs);
+      return better({ ...resultIn(JSON.parse(ours)), text: ours }, { ...resultIn(JSON.parse(theirs)), text: theirs }).text;
     } catch {
       return undefined;
     }
@@ -176,15 +213,33 @@ function settled(cwd, file) {
  * { upToDate } when it has nothing to add, otherwise { conflicts }, the files only a person or an agent can settle.
  */
 export function startMerge(cwd, main) {
+  const unread = new Set();
   if (!merging(cwd)) {
     if (passes(cwd, ['merge-base', '--is-ancestor', main, 'HEAD'])) return { upToDate: true, conflicts: [] };
     const changed = git(cwd, ['status', '--porcelain', '--untracked-files=no']);
     if (changed) throw new Error(`Commit what you've changed first, so a merge can't touch it:\n${changed}`);
     const merge = spawnSync('git', ['merge', '--no-ff', '--no-commit', '--no-edit', main], { cwd, encoding: 'utf8' });
     if (merge.status !== 0 && !unmerged(cwd).length) throw new Error(`git couldn't merge main:\n${merge.stderr || merge.stdout}`);
+    // the versions whose results a side still has in the two old files, once, as prove writes them after this
+    for (const file of merging(cwd) ? lines(git(cwd, ['ls-tree', '-r', '--name-only', 'HEAD', '--', 'games'])) : []) {
+      if (!PROGRESS.test(file)) continue;
+      const own = dirname(file);
+      try {
+        const both = bothResults(cwd, own);
+        if (!both) continue;
+        writeAll(cwd, both.files);
+        for (const path of both.gone) write(cwd, path, null);
+      } catch {
+        unread.add(own);
+      }
+    }
   }
   const conflicts = [], kept = new Map();
   for (const file of unmerged(cwd)) {
+    if (unread.has(dirname(file))) {
+      conflicts.push(file);
+      continue;
+    }
     const [, folder, what] = KEPT.exec(file) ?? [];
     if (folder) {
       // all of a version's proofs, or of its names, settle at once, whichever of their files conflict
@@ -203,11 +258,13 @@ export function startMerge(cwd, main) {
   return { upToDate: false, conflicts };
 }
 
-/** The games the branch and main both proved, as their progress.json has to be measured again for each of them, with a
- *  version by its name, such as sonic-battle/c (git's * takes in the /). */
+/** The games the branch and main both proved, as what the two make together has to be proven for each of them, with a
+ *  version by its name, such as sonic-battle/c (git's * takes in the /). A progress.json beside results/ is main's
+ *  own, which says nothing of who proved what. */
 export function provedOnBothSides(cwd) {
   const parted = git(cwd, ['merge-base', 'HEAD', 'MERGE_HEAD']);
-  const games = range => lines(git(cwd, ['diff', '--name-only', parted, range, '--', 'games/*/proof/progress.json'])).map(file => PROGRESS.exec(file)?.[1]).filter(Boolean);
+  const games = side => [...new Set(lines(git(cwd, ['diff', '--name-only', parted, side, '--', 'games/*/proof/progress.json', 'games/*/proof/results/*']))
+    .map(file => RESULT.exec(file)?.[2] ?? (inFiles(cwd, side, dirname(file)) ? null : PROGRESS.exec(file)?.[1])).filter(Boolean))];
   const main = new Set(games('MERGE_HEAD'));
   return games('HEAD').filter(game => main.has(game));
 }
@@ -220,8 +277,8 @@ export function newGames(cwd) {
 /**
  * The table in docs/STATUS.md and the progress maps are main's own, written after each merge by .github/workflows/readme.yml,
  * so a branch carries main's and the next merge has nothing to conflict over. A new game keeps its row, its map and
- * nothing else, as a game's first files have to have them, with the table just written with its row. The port maps are
- * main's own too (#2774), but a version's main doesn't have yet.
+ * nothing else, as a game's first files have to have them, with the table just written with its row. The port maps, and
+ * what each version's recordings come to, are main's own too (#2774, #2781), but a version's main doesn't have yet.
  */
 export function keepMainsTable(cwd, games = []) {
   const onMain = new Set(lines(git(cwd, ['ls-tree', '-r', '--name-only', 'MERGE_HEAD', '--', MAPS])));
@@ -230,8 +287,8 @@ export function keepMainsTable(cwd, games = []) {
     else if (!games.some(game => file === `${MAPS}/${game}.svg`)) git(cwd, ['rm', '--quiet', '--force', '--', file]);
   }
   for (const file of onMain) if (!existsSync(join(cwd, file))) git(cwd, ['checkout', 'MERGE_HEAD', '--', file]);
-  const portMaps = lines(git(cwd, ['ls-tree', '-r', '--name-only', 'MERGE_HEAD', '--', 'games'])).filter(file => PORT_MAP.test(file) && existsSync(join(cwd, file)));
-  if (portMaps.length) git(cwd, ['checkout', 'MERGE_HEAD', '--', ...portMaps]);
+  const mains = lines(git(cwd, ['ls-tree', '-r', '--name-only', 'MERGE_HEAD', '--', 'games'])).filter(file => (PORT_MAP.test(file) || PROGRESS.test(file)) && existsSync(join(cwd, file)));
+  if (mains.length) git(cwd, ['checkout', 'MERGE_HEAD', '--', ...mains]);
   if (games.length) return;
   const mine = splitTable(readFileSync(join(cwd, STATUS), 'utf8'));
   const main = splitTable(git(cwd, ['show', `MERGE_HEAD:${STATUS}`]));
@@ -314,8 +371,8 @@ export function builtOn(cwd, main, branch, { pullsWith, pullOf, fetchHead, state
 export function finishMerge(cwd, games, message) {
   git(cwd, ['add', '--update']);
   for (const game of games) git(cwd, ['add', '--', `games/${game}/proof`]);
-  // and the pieces `proofs --place` made of what a branch still had in the one file
-  const pieces = lines(git(cwd, ['ls-files', '--others', '--exclude-standard', '--', 'games'])).filter(file => KEPT.test(file));
+  // and the pieces `proofs --place` and `results --place` made of what a branch still had in the one file
+  const pieces = lines(git(cwd, ['ls-files', '--others', '--exclude-standard', '--', 'games'])).filter(file => KEPT.test(file) || RESULT.test(file) || FOLLOWED_FILE.test(file));
   if (pieces.length) git(cwd, ['add', '--', ...pieces]);
   git(cwd, ['commit', '--quiet', '-m', message]);
 }

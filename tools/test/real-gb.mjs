@@ -16,6 +16,7 @@ import { consoleOf } from '../consoles.mjs';
 import { readCodeMap } from '../lib/proof-files.mjs';
 import { libretroReference } from '../libretro/reference.mjs';
 import { RAM, madeUpGb, numbersFor } from './made-up-gb.mjs';
+import { playedNow, provenNow } from './proven.mjs';
 
 const WORK = join(LOCAL, 'test-real-gb');
 const COPIES = join(LOCAL, 'copies.json');
@@ -127,15 +128,15 @@ async function oneConsole(id) {
   check(run.status === 0 && same.matched === FRAMES && same.sound.heard, `the kit in C matches the emulator on every frame, picture and sound: ${same.matched} of ${same.frames}, ${JSON.stringify(same.firstDifference)}, ${JSON.stringify(same.sound.firstDifference)}`);
   if (run.status) console.log(run.out);
   // what ran in matching play, which the emulator tells the tools of with their change to it (libretro/gambatte.patch)
-  const progress = () => JSON.parse(readFileSync(join(proofFolder(inC), 'progress.json'), 'utf8'));
+  const progress = () => provenNow(inC);
   const ran = () => (progress().recordings.buttons?.functions ?? []).map(key => parseInt(key, 16));
   // its power-on runs on into the first frame compared, so its routines are among them
   check(mapped.every(place => ran().includes(place)),
     `prove says which functions ran in matching play, the interrupts' code and the power-on's that runs into the first frame compared: ${ran().map(place => place.toString(16)).join(', ')}`);
   check(!/outside every function of the code map: [\d,]+ in the cartridge/.test(run.out) && /outside every function of the code map: [\d,]+ outside the cartridge's program/.test(run.out),
     'and nothing ran outside them in the cartridge, and the copy of the sprites it runs from the high memory is said, as no code map can hold it');
-  const { units } = JSON.parse(readFileSync(join(proofFolder(inC), 'played.json'), 'utf8'));
-  check(units?.played > 0 && units.played < units.total, `played.json counts its instructions and the ways of its jumps with a condition: ${units?.played} of ${units?.total}`);
+  const { units } = playedNow(inC);
+  check(units?.played > 0 && units.played < units.total, `its results say which of its instructions and the ways of its jumps with a condition ran: ${units?.played} of ${units?.total}`);
   run = dp('prove', inC, 'later');
   check(run.status === 0 && report('later').matched === 60, `and from a start point: ${report('later').matched} of ${report('later').frames}`);
   if (run.status) console.log(run.out);

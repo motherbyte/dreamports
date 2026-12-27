@@ -125,7 +125,7 @@ function read(version) {
 
 /**
  * Every byte of a version's copy accounted for, as accountOf gives it (lib/rebuild.mjs), from its code map, its
- * functions' proofs (`states`, as stateOf gives them), the data its played.json says was used in frames that matched
+ * functions' proofs (`states`, as stateOf gives them), the data its results say was used in frames that matched
  * and the game's unreachable.json; or { why } when it can't be: without the copy on this computer, or on a console
  * whose data the tools don't follow in play yet.
  */

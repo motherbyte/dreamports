@@ -120,17 +120,17 @@ test('approve ignores runs from forks or unexpected workflows', async () => {
   assert.deepEqual(approved, ['/actions/runs/1/approve', '/actions/runs/2/approve']);
 });
 
-test('what goes on main is the table, the maps, the READMEs and the port maps, and nothing else that changed (#2774)', () => {
+test('what goes on main is the table, the maps, the READMEs, the port maps and what the recordings come to, and nothing else that changed (#2774, #2781)', () => {
   const folder = mkdtempSync(join(tmpdir(), 'dp-readme-'));
   const git = (...args) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' });
   const put = (files, text) => files.forEach(file => { mkdirSync(dirname(join(folder, file)), { recursive: true }); writeFileSync(join(folder, file), text); });
-  const written = ['docs/STATUS.md', 'docs/progress/one.svg', 'games/one/README.md', 'games/one/c/proof/port-map.json', 'games/one/proof/port-map.json'];
+  const written = ['docs/STATUS.md', 'docs/progress/one.svg', 'games/one/README.md', 'games/one/c/proof/port-map.json', 'games/one/c/proof/progress.json', 'games/one/proof/port-map.json'];
   try {
     git('init', '-q');
-    put([...written, 'games/one/proof/progress.json', 'games/one/src/main.js'], 'before');
+    put([...written, 'games/one/c/proof/results/title.json', 'games/one/src/main.js'], 'before');
     git('add', '.');
     git('-c', 'user.name=Test', '-c', 'user.email=1+test@users.noreply.github.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=.git/hooks', 'commit', '-qm', 'first');
-    put([...written, 'games/one/proof/progress.json', 'games/one/src/main.js'], 'after');
+    put([...written, 'games/one/c/proof/results/title.json', 'games/one/src/main.js'], 'after');
     assert.deepEqual(changedFiles(folder), written.map(path => ({ path, text: 'after' })));
   } finally {
     rmSync(folder, { recursive: true, force: true });

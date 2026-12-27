@@ -36,6 +36,7 @@ import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { CARTRIDGE, COMPILER, DATA, compile, link } from './same-memory/cartridge.mjs';
 import { buildGame, buildGameNative, nativeWayOf } from '../lib/c.mjs';
 import { KEY, firstDifferences, playPage, playProgram } from './c-kit/gba.mjs';
+import { provenNow } from './proven.mjs';
 
 const HERE = fileURLToPath(new URL('./same-memory/', import.meta.url));
 const GAME = 'test-same-memory', C_GAME = `${GAME}/c`;
@@ -147,7 +148,7 @@ async function main() {
   if (run.status) console.log(run.out);
   const module = new WebAssembly.Module(readFileSync(join(gameFolder(C_GAME), 'src', 'game.wasm')));
   check(WebAssembly.Module.imports(module).every(each => each.module === 'dreamports' || (each.module === 'env' && each.name === 'kit_no_twin')), 'the pass that lets it wait leaves nothing for the page to give it but the stop at an address with no twin');
-  check(existsSync(join(proofFolder(C_GAME), 'played.json')), 'a version with no proof folder yet gets one');
+  check(existsSync(join(proofFolder(C_GAME), 'results', 'buttons.json')) && existsSync(join(proofFolder(GAME), 'followed.json')), 'a version with no proof folder yet gets one');
   const { twinsFolder } = await import('../lib/c.mjs');
   const built = await twinsFolder(gameFolder(C_GAME));
   check(built.addressOf('gUnknown_03000040') === 0x03000040 && built.addressOf('gWave') === DATA && built.addressOf('nothing_named') === null, 'the build places a name that is a label at its own address, as match and the function check do, and one the game names at its address');
@@ -297,8 +298,8 @@ async function main() {
 // own, as Start's flash ends, and a second recording never presses Start, so it never runs that one
 async function whatStands() {
   console.log('A whole proof after a step plays the recordings that run what it changed, and no others (#2666)');
-  const progress = join(proofFolder(C_GAME), 'progress.json'), src = join(gameFolder(C_GAME), 'src'), page = join(src, 'main.js');
-  const rowsNow = () => JSON.parse(readFileSync(progress, 'utf8')).recordings;
+  const src = join(gameFolder(C_GAME), 'src'), page = join(src, 'main.js');
+  const rowsNow = () => provenNow(C_GAME).recordings;
   const whole = (...asked) => {
     const { status, out } = dp('prove', C_GAME, ...asked), said = /^(?:Reused \d+ |All \d+ recordings run what changed).*$/m.exec(out)?.[0] ?? 'nothing kept';
     return { status, out, reused: Number(/^Reused (\d+) /.exec(said)?.[1] ?? 0), said, rows: rowsNow() };
@@ -366,9 +367,8 @@ async function whatStands() {
   const bytes = readFileSync(newest), from = 4 + bytes.readUInt32LE(0), play = deserialize(gunzipSync(bytes.subarray(from))), wrong = { matched: 399, differs: [[399, 399]] };
   Object.assign(play.found, wrong);
   writeFileSync(newest, Buffer.concat([bytes.subarray(0, from), gzipSync(serialize(play))]));
-  const rows = JSON.parse(readFileSync(progress, 'utf8'));
-  Object.assign(rows.recordings.arrows, wrong);
-  writeFileSync(progress, `${JSON.stringify(rows, null, 2)}\n`);
+  const kept = join(proofFolder(C_GAME), 'results', 'arrows.json');
+  writeFileSync(kept, `${JSON.stringify({ ...JSON.parse(readFileSync(kept, 'utf8')), ...wrong }, null, 2)}\n`);
   writeMore(`${AS_IT_IS} gPresses += 2;`);
   found = whole();
   check(found.reused === 1 && found.out.includes("arrows doesn't play as its kept result says") && found.rows.arrows.matched === 400 && found.rows.buttons.differs[0]?.[0] > 340, `a kept result that's wrong is found by the one that plays as a check, and none is taken: ${found.out.split('\n').find(line => line.includes('its kept result'))}`);

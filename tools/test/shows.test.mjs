@@ -50,7 +50,7 @@ test('a recording named for one character that plays another fails, and one that
 test('npm run check stops on a recording that plays someone its name doesn\'t say', () => {
   const measured = shows => ({ original, recordings: { 'shadow-moving': { held: [], frames: 10 } }, progress: { original: 'abc', recordings: { 'shadow-moving': { frames: 10, matched: 10, differs: [], functions: [], ...(shows ? { shows } : {}) } } } });
   assert.doesNotThrow(() => proofOf('made-up', measured({ fighter: 'Shadow' })));
-  assert.throws(() => proofOf('made-up', measured({ fighter: 'Cream' })), /progress\.json: shadow-moving is named for Shadow, but the original's fighter is Cream/);
+  assert.throws(() => proofOf('made-up', measured({ fighter: 'Cream' })), /results\/: shadow-moving is named for Shadow, but the original's fighter is Cream/);
   assert.throws(() => proofOf('made-up', measured(null)), /hasn't been proven since/);
   assert.throws(() => proofOf('made-up', { ...measured({ fighter: 'Shadow' }), original: { ...original, shows: { fighter: { address: 'x' } } } }), /original\.json/);
 });

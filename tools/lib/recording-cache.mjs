@@ -13,6 +13,7 @@ import { join, relative, sep } from 'node:path';
 import { cKit } from './c.mjs';
 import { hasC } from './dreamport.mjs';
 import { LOCAL, REPO, gameFolder, proofFolder, sharedProofFolder } from './paths.mjs';
+import { readRows } from './progress.mjs';
 import { marksIn, twinMarks } from './proofs.mjs';
 import { versionTwins } from './twins.mjs';
 import { piecesIn } from '../gba/match.mjs';
@@ -280,7 +281,7 @@ function gitBatchReader(commit, prefixes) {
 
 /**
  * Computes the prove context at `mainBase` from git history in a single batch read so cold checkouts
- * can safely reuse unaffected 100%-matching recordings from `progress.json` on `main`.
+ * can safely reuse unaffected 100%-matching recordings from their results on `main`.
  */
 export function computeBaselineProveContext(game, original, codeMap, reference, mainBase) {
   if (!mainBase || !codeMap || !hasC(game) || !(reference.seesFunctions ?? reference.seesInstructions === true)) {
@@ -325,8 +326,8 @@ export function computeBaselineProveContext(game, original, codeMap, reference, 
       twinsOf,
       consoleId: original.console,
     });
-    const progBuf = io.readBuf(join(ownProof, 'progress.json'));
-    const progress = progBuf ? JSON.parse(progBuf.toString('utf8')) : null;
+    const files = { read: path => io.readText(join(REPO, path)), all: folder => io.tracked.filter(path => path.startsWith(`${folder}/`)) };
+    const progress = { original: original.sha1, recordings: readRows(game, files, original.sha1) };
     return { ctx, progress, readText: p => io.readText(p), mainBase };
   } catch {
     return null;
