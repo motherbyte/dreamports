@@ -5,12 +5,14 @@ name: Builds on
 # it would take code nobody has reviewed into main. This fails a pull request while one it builds on hasn't merged: an
 # older open pull request whose commits it carries, or one its text names in a line "Builds on #<number>". Once that one
 # merges, updating the branch, or running this again, passes it. It reads only pull requests through the API
-# (.github/builds-on/builds-on.mjs).
+# (.github/builds-on/builds-on.mjs). A train names open ones on purpose, as they all merge with it, so it's checked as
+# one instead: only what git gives by joining them, each at a commit that passed by itself (.github/train/train.mjs).
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
 
 permissions:
+  checks: read
   contents: read
   pull-requests: read
 
@@ -23,6 +25,8 @@ jobs:
     name: Builds on
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      TRAIN: ${{ startsWith(github.event.pull_request.head.ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +34,14 @@ jobs:
           sparse-checkout: |
             .github/builds-on
             .github/stack
+            .github/train
+      - name: Check a train
+        if: env.TRAIN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/train/train.mjs
       - name: Wait for what it builds on
+        if: env.TRAIN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/builds-on/builds-on.mjs

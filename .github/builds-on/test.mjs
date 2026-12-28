@@ -98,7 +98,7 @@ test('GitHub too slow is asked again, and an answer with an error is one', async
 test('the workflow runs it on every change of a pull request, and can only read', () => {
   const { on, permissions, jobs } = parse(readFileSync(new URL('../workflows/builds-on.yml', import.meta.url), 'utf8'));
   assert.deepEqual(on.pull_request.types, ['opened', 'synchronize', 'reopened', 'edited', 'ready_for_review']);
-  assert.deepEqual(permissions, { contents: 'read', 'pull-requests': 'read' });
+  assert.deepEqual(permissions, { checks: 'read', contents: 'read', 'pull-requests': 'read' });
   assert.equal(jobs['builds-on'].name, 'Builds on');
   assert.equal(jobs['builds-on'].steps.at(-1).run, 'node .github/builds-on/builds-on.mjs');
 });
