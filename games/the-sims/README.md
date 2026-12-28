@@ -8,11 +8,11 @@ Plays in your browser. No emulator, nothing to install. Platform: PlayStation 2.
 
 <!-- dreamports-status -->
 
-![The Sims Dreamport’s progress in C. Code ported: 0.62% (17,156/2,774,872 bytes). Gameplay proven: 0% (0/13 parts).](../../docs/progress/the-sims-c.svg)
+![The Sims Dreamport’s progress in C. Code ported: 0.63% (17,464/2,774,872 bytes). Gameplay proven: 0% (0/13 parts).](../../docs/progress/the-sims-c.svg)
 
 | Version | Folder | Code ported | Gameplay proven |
 | :--- | :--- | :--- | :--- |
-| C | [`c/`](c/) | 0.62% | 0% (0 of 13 parts) |
+| C | [`c/`](c/) | 0.63% | 0% (0 of 13 parts) |
 
 Lead: SofiaGenchi · [▶&nbsp;Play](https://dreamports.net/play/the-sims/) · [Tracking issue #1817](https://github.com/motherbyte/dreamports/issues/1817) · [All Dreamports](../../docs/STATUS.md)
 
