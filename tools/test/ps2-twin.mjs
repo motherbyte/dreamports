@@ -20,7 +20,7 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { startingFiles } from '../lib/new-game.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { checkFile, gpOf, imageOf, openPs2Build } from '../ps2/twin.mjs';
-import { buildCaller, EE_REGISTERS, Original } from '../ps2/original.mjs';
+import { buildCaller, EE_REGISTERS, Original, REWROTE } from '../ps2/original.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../ps2/twin-memories.mjs';
 import { madeUpElf } from './ps2-twin/program.mjs';
 
@@ -138,6 +138,26 @@ try {
   await wrong('first', [['at == 0 ? 7 : *at', 'at == 0 ? 8 : *at']], 'differs', 'a pointer to nothing given another value', /first\(0x00000000\)/);
   await wrong('run', [['return to;', 'return (unsigned *)from == to ? to + 1 : to;']], 'differs', 'a run copied onto itself said to end a word later');
   await wrong('twice', [['return sum(a, a);', 'extern int nowhere(int);\n  return nowhere(a);']], 'unchecked', 'a twin that calls what nothing built is the twin of', /nowhere, which nothing built is the twin of/);
+
+  console.log('A call that writes over the original\'s code:');
+  {
+    // run copies the two instructions it ends with over its own loop, so its second round runs those
+    const given = (from, end, to) => {
+      const registers = new Array(EE_REGISTERS.words).fill(0);
+      [[4, from], [5, end], [6, to], [28, gpOf(elf)], [29, 0x01FFFF00], [31, 0x1000]].forEach(([n, value]) => { registers[n * 4] = value; });
+      return registers;
+    };
+    const call = (...words) => original.call({ address: labels.run, span: sizes.get(labels.run), registers: given(...words) });
+    const copy = [labels.values, labels.values + 16, labels.buffer], own = [labels.runOut, labels.runOut + 8, labels.runLoop];
+    await original.image(imageOf(elf));
+    const first = await call(...copy), over = await call(...own), after = await call(...copy);
+    const said = answer => JSON.stringify([answer.end, answer.steps, answer.registers, [...answer.ran], answer.chunks.map(({ at, bytes }) => [at, [...bytes]])]);
+    check(over.end === REWROTE && over.detail === labels.runLoop && first.end === 0, 'it ends as it runs what it wrote, and says so');
+    check(first.registers[2 * 4] === labels.buffer + 16 && said(after) === said(first), `the same call before it and after it comes to the same (${first.steps} instructions and ${after.steps})`);
+    const memory = { play: 'made-up play', number: 1, registers: given(...own), image: imageOf(elf), drop() {} };
+    const run = (await tried([], {}, { of: address => (address === labels.run ? [memory] : []) })).run;
+    check(run?.kind === 'same' && run.whole && run.compared === CALLS, `and a twin isn't held to it: ${run?.kind} ${run?.line}`);
+  }
 
   console.log('From memories of play:');
   // The program's own play, in the check's processor: each function's start as play reaches it, its registers and the

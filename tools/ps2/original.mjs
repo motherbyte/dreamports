@@ -75,7 +75,7 @@ export const REGISTERS = ['zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', 't0'
   's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 't8', 't9', 'k0', 'k1', 'gp', 'sp', 'fp', 'ra'];
 
 /** How a call ended, in words. */
-export const CAME_BACK = 0, OUT_OF_STEPS = 1, EXCEPTION = 2, ELSEWHERE = 3, KERNEL = 4, MISALIGNED = 5, VU = 6, SYSCALL = 7;
+export const CAME_BACK = 0, OUT_OF_STEPS = 1, EXCEPTION = 2, ELSEWHERE = 3, KERNEL = 4, MISALIGNED = 5, VU = 6, SYSCALL = 7, REWROTE = 8;
 const EXCEPTIONS = { 4: 'a return from an exception', 5: 'a breakpoint', 6: 'the TLB' };
 
 export const hex = n => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
@@ -90,6 +90,7 @@ export function endText({ end, detail, pc }) {
   if (end === SYSCALL) return `called the console's kernel (syscall ${detail | 0})`;
   if (end === MISALIGNED) return `read or wrote 0x${hex(detail)}, where none of its size starts, which the console stops at`;
   if (end === VU) return `started a microprogram of vector unit 0, at 0x${hex(detail)}`;
+  if (end === REWROTE) return `ran code it had written itself, at 0x${hex(detail)}`;
   return `ended in a way the tools don't know (${end})`;
 }
 
