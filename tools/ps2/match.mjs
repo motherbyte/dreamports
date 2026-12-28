@@ -19,8 +19,9 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { hex } from '../lib/proof-files.mjs';
+import { REPO } from '../lib/paths.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { matchGameOn } from '../ps1/match.mjs';
 import { EE_GCC, ensureEeGcc } from './gcc.mjs';
@@ -36,6 +37,8 @@ import { keepProgram } from './original-program.mjs';
 const FLAG = /^-(?:[mfOW][\w=.,-]*|G\d+)$/;
 // the name the game's own headers can tell a build for match by, as on the other consoles
 const DEFINE = 'MATCHING';
+// the kit's header and what it needs, as a compiler of the time can read them, after the game's own folders
+const MATCHING = join(REPO, 'tools', 'ps2', 'matching');
 // a name that is a label and nothing else, as func_00123450 or D_003A1234
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0[01][0-9A-Fa-f]{6}$/;
 // the kinds of place a linker fills in, by their numbers in a MIPS object
@@ -172,9 +175,10 @@ export function objectOf(object) {
 
 /**
  * Builds `file` as match does, with Sony's driver: <work>.o, and <work>.s, the compiler's assembly, to read. Gives
- * { object }, the object's bytes, or { error }, what the compiler said.
+ * { object }, the object's bytes, or { error }, what the compiler said. `apart` leaves the kit's float sums as calls
+ * (matching/ps2.h).
  */
-export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, log = () => {} }) {
+export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, apart = false, log = () => {} }) {
   const sn = compiler.name === 'sn-gcc';
   const gcc = sn ? null : (await ensureEeGcc(compiler.version, log)).gcc;
   mkdirSync(dirname(work), { recursive: true });
@@ -182,7 +186,7 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
   mkdirSync(temporary, { recursive: true });
   try {
     const inRoot = path => relative(root, path).split(sep).join('/') || '.';
-    const common = [...compiler.flags, '-nostdinc', `-D${DEFINE}`, ...includes.flatMap(folder => ['-I', inRoot(folder)]), inRoot(file)];
+    const common = [...compiler.flags, '-nostdinc', `-D${DEFINE}`, ...(apart ? ['-DDREAMPORTS_FLOATS_APART'] : []), ...[...includes, MATCHING].flatMap(folder => ['-I', inRoot(folder)]), inRoot(file)];
     // SN's driver is a program for Windows, run through wibo, which takes the same words but writes inside its folder
     const run = async more => {
       if (!sn) {
@@ -412,7 +416,27 @@ export async function matchFile({ file, root = dirname(file), includes = [dirnam
     return { error: error.message };
   }
   const twins = new Map(twinsIn(readFileSync(file, 'utf8'), shifts, given, 'ps2').map(twin => [twin.name, twin]));
-  return matchObject(made, { twins, addressOf, sizeOf, runOf, program, gp });
+  const result = matchObject(made, { twins, addressOf, sizeOf, runOf, program, gp });
+  // a float sum written plainly is the same instruction as the kit's, and in a Dreamport another answer (#2829)
+  if (result.functions.some(f => f.same && floatSumsIn(f.made))) {
+    const again = await compileFile({ file, root, includes, compiler, work: `${work}.apart`, apart: true, log });
+    if (again.error) return { error: again.error };
+    const { sections, functions } = objectOf(again.object), code = sections.get('.text').bytes;
+    const plain = new Set(functions.filter(f => floatSumsIn(code.subarray(f.at, f.at + f.size))).map(f => f.name));
+    for (const f of result.functions) f.plain = f.same && plain.has(f.name);
+  }
+  return result;
+}
+
+/** Whether code for the EE does a float sum, a comparison or a conversion, which the console works out another way than a
+ *  computer: every operation of the FPU's but the ones that only move a float or change its sign. */
+export function floatSumsIn(code) {
+  for (let at = 0; at + 4 <= code.length; at += 4) {
+    const word = code.readUInt32LE(at), what = word & 63;
+    if (word >>> 26 !== 0x11 || !(word >>> 25 & 1)) continue;
+    if (![0x05, 0x06, 0x07].includes(what)) return true;
+  }
+  return false;
 }
 
 /** A program for the EE as it's loaded: { load, text }, its first address and the bytes its file holds from there. */
