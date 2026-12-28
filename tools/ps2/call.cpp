@@ -41,7 +41,7 @@
 // What a call answers, in words but for the bytes of what ran and of the memory:
 //   end         0 came back, 1 ran out of instructions, 2 an exception, 3 went where the check can't follow, 4 went into
 //               the kernel's memory, 5 read or wrote where none of its size starts, 6 started a vector unit's
-//               microprogram, 7 called the kernel with SYSCALL
+//               microprogram, 7 called the kernel with SYSCALL, 8 ran code it had written itself, on the EE or the IOP
 //   detail      the exception, the address it went to or reached, or the kernel call's number, from v1
 //   pc          where it was when it ended
 //   steps       how many instructions it ran (pairs, on vector unit 1)
@@ -92,7 +92,7 @@
 #include "ee/VUShared.h"
 
 enum Kind { EE, IOP, VU1 };
-enum { END_BACK, END_STEPS, END_EXCEPTION, END_ELSEWHERE, END_KERNEL, END_MISALIGNED, END_VU, END_SYSCALL };
+enum { END_BACK, END_STEPS, END_EXCEPTION, END_ELSEWHERE, END_KERNEL, END_MISALIGNED, END_VU, END_SYSCALL, END_REWROTE };
 enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096 };
 
 // Where each memory of a processor is in the image: its place there, its address as the processor sees it, its size.
@@ -161,7 +161,8 @@ static std::vector<uint8> readBefore;
 static std::vector<uint32> readMarked;
 static uint32 top, itop;
 static std::vector<std::pair<uint32, std::vector<uint8>>> kicks;
-static bool codeWritten;
+// code the emulator has already made its own of was written, and it was made again from what a call wrote
+static bool codeWritten, codeRemade;
 // where the code a call may run is, when the check says ('R')
 static uint32 codeFrom = 0, codeTo = 0xFFFFFFFFu;
 static std::vector<uint8> codePages;
@@ -517,11 +518,6 @@ int main(int argc, char **argv) {
     for(uint32 n : readMarked) memset(&readBefore[n], 0, 4);
     readMarked.clear();
     kicks.clear();
-    if(codeWritten) {
-      cpu->m_executor->Reset();
-      std::fill(codePages.begin(), codePages.end(), 0);
-      codeWritten = false;
-    }
     cpu->Reset();
     uint32 flags = 0;
     // the changes, as a store of the caller's would make them, outside the call
@@ -533,6 +529,13 @@ int main(int argc, char **argv) {
         wrote(at, bytes);
       }
     }
+    // what the emulator made of code that has changed since goes: by the last call, whose memory was put back after it
+    // (#2820), or by the changes above
+    if(codeWritten || codeRemade) {
+      cpu->m_executor->Reset();
+      std::fill(codePages.begin(), codePages.end(), 0);
+    }
+    codeWritten = codeRemade = false;
     hardware = 0;
     uint32 back = 0;
     if(kind == EE) {
@@ -637,6 +640,11 @@ int main(int argc, char **argv) {
         else if(kind == IOP) block = static_cast<IopStepper *>(cpu->m_executor.get())->Run(pc);
         else block = static_cast<VuStepper *>(cpu->m_executor.get())->Run(pc);
         auto [begin, end] = block;
+        // a call that ran code it wrote itself is nothing a twin can follow, and what it does from there is chance's
+        if(codeRemade && kind != VU1) {
+          uint32 from = begin & 0x1FFFFFFFu, bytes = end - begin + 4;
+          if(from + bytes <= imageSize && memcmp(image + from, base + from, bytes)) stop(END_REWROTE, begin);
+        }
         for(uint32 page = (begin & 0x1FFFFFFFu) >> 12; page <= (end & 0x1FFFFFFFu) >> 12 && page < codePages.size(); page++) codePages[page] = 1;
         steps += (end - begin) / unit + 1;
         uint32 next = cpu->m_State.nPC;
@@ -676,6 +684,7 @@ int main(int argc, char **argv) {
           cpu->m_executor->Reset();
           std::fill(codePages.begin(), codePages.end(), 0);
           codeWritten = false;
+          codeRemade = true;
         }
         uint32 exception = cpu->m_State.nHasException & ~MIPS_EXCEPTION_STATUS_QUOTADONE;
         cpu->m_State.nHasException = 0;

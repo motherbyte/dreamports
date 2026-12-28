@@ -60,7 +60,7 @@ import { checkProgram, KICKS_CODE, statusOf, unitRegister } from './twin-vu.mjs'
 import { vuInstructionsOf } from './ledger.mjs';
 import { hasMemories, memoriesKey, openMemories, startsIn, takeMemories } from './twin-memories.mjs';
 import { memoriesOfPlay as sharedMemoriesOfPlay } from '../lib/memories-of-play.mjs';
-import { addressAt, buildCaller, CAME_BACK, EE_REGISTERS, ELSEWHERE, endText, EXCEPTION, inImage, KERNEL, KINDS, MISALIGNED, Original, OUT_OF_STEPS, REGISTERS, SYSCALL, VU, VU_REGISTERS } from './original.mjs';
+import { addressAt, buildCaller, CAME_BACK, EE_REGISTERS, ELSEWHERE, endText, EXCEPTION, inImage, KERNEL, KINDS, MISALIGNED, Original, OUT_OF_STEPS, REGISTERS, REWROTE, SYSCALL, VU, VU_REGISTERS } from './original.mjs';
 
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
 // what openBuild names the function a call through a pointer meets when nothing built is the twin of its address
@@ -529,7 +529,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     }
     const reason = answer.end === CAME_BACK ? null
       : answer.end === KERNEL || answer.end === SYSCALL ? 'kernel' : answer.end === ELSEWHERE ? 'elsewhere' : answer.end === EXCEPTION ? 'exception'
-        : answer.end === OUT_OF_STEPS ? 'steps' : answer.end === MISALIGNED ? 'misaligned' : answer.end === VU ? 'vu' : 'other';
+        : answer.end === OUT_OF_STEPS ? 'steps' : answer.end === MISALIGNED ? 'misaligned' : answer.end === VU ? 'vu' : answer.end === REWROTE ? 'code' : 'other';
     if (reason) {
       aside[reason] = (aside[reason] ?? 0) + 1;
       aside[`${reason}Text`] ??= machine.endText?.(answer) ?? endText(answer);
