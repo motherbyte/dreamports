@@ -18,13 +18,13 @@
 // (../ps1/match.mjs, matchGameOn): only the console's own is here.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, sep } from 'node:path';
 import { hex } from '../lib/proof-files.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { matchGameOn } from '../ps1/match.mjs';
 import { EE_GCC, ensureEeGcc } from './gcc.mjs';
-import { SN_GCC, runSnGcc } from './sn.mjs';
+import { SN_GCC, asSn, runSnGcc } from './sn.mjs';
 import { decode } from './ee.mjs';
 import { ps2Program } from './functions.mjs';
 import { ps2Resolve } from './read.mjs';
@@ -195,6 +195,14 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
     const built = await run(['-c', '-o', `${work}.o`]);
     if (!built.ok || !existsSync(`${work}.o`)) return { error: built.said || 'the compiler made nothing' };
     await run(['-S', '-o', `${work}.s`]);
+    // the driver ran the GNU assembler, which writes some long constants another way than SN's own did
+    const assembly = sn && existsSync(`${work}.s`) ? readFileSync(`${work}.s`, 'latin1') : '', asWritten = asSn(assembly);
+    if (asWritten !== assembly) {
+      writeFileSync(`${work}.s`, asWritten, 'latin1');
+      rmSync(`${work}.o`);
+      const again = await runSnGcc(compiler.version, [...compiler.flags, '-c', inRoot(`${work}.s`), '-o', inRoot(`${work}.o`)], { cwd: root, temporary, log });
+      if (!again.ok || !existsSync(`${work}.o`)) return { error: again.said || 'the assembler made nothing' };
+    }
     return { object: readFileSync(`${work}.o`) };
   } finally {
     rmSync(temporary, { recursive: true, force: true });
