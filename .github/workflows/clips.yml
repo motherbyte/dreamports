@@ -7,12 +7,14 @@ name: Clips
 # with no recording yet and names each with its proof, held to what would merge too (#1474). It runs again whenever
 # the text changes. It fetches only the clips' own addresses, with a token that can only read. Its first step, Stack,
 # fails a pull request that one above it in a stack carries, naming the one to merge it through, as only that one's
-# clips decide anything (.github/stack/stack.mjs, #2034).
+# clips decide anything (.github/stack/stack.mjs, #2034). A train carries nothing of its own, so in place of clips it's
+# held to that: only what git gives by joining pull requests that each passed this by itself (.github/train/train.mjs).
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review]
 
 permissions:
+  checks: read
   contents: read
   pull-requests: read
 
@@ -26,6 +28,8 @@ jobs:
     name: Clips
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      TRAIN: ${{ startsWith(github.event.pull_request.head.ref, 'train/') && github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,7 +45,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
+      - name: Check a train
+        if: env.TRAIN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/train/train.mjs
       - run: node tools/clips-check.mjs
+        if: env.TRAIN != 'true'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           CHANGED_FROM: HEAD^1

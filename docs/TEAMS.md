@@ -82,6 +82,14 @@ When the pull request on top is from this repository, not a fork, and its branch
 
 A pull request in review goes on changing, and the piece on top has to keep up with it, or it conflicts with `main` in every file the two share once that one merges. So run `npm run dp -- update` on the piece on top whenever the one below gets new commits, and again once it has merged: it brings in the newest commits of what the branch is built on, then `main`, and settles what the tools can ([Bringing a branch up to date](../tools/README.md#bringing-a-branch-up-to-date)). *Update branch* on GitHub brings in `main` alone.
 
+### A train
+
+When several finished pull requests are ready together, a **train** takes them all to `main` in one merge, so nobody waits for the one in front. It's a pull request from a branch of this repository named `train/<name>`, which starts at `main` and joins each of them, up to eight, with one merge commit at the very commit that passed its checks. Its text names each in a line `Builds on #<number>`, so when it merges, GitHub marks every one of them merged and closes its issue, as it does with a stack.
+
+A train carries nothing of its own, and its checks hold it to that. **Builds on** and **Clips** pass it only when it's exactly what Git gives by joining open pull requests, each of which passed *Check*, *Clips* and *Builds on* by itself at that commit. A file changed by hand, a commit of its own, a draft, a closed pull request or an older commit of one fails it, and the check says which. **Check** then tests all of it together, which finds two changes that are each right and wrong together ([`.github/train/train.mjs`](../.github/train/train.mjs)).
+
+A stack rides whole, through its top one, with every one of its pull requests named. A change to a kit, the tools, the workflows or the site goes by itself, as it starts every test it can reach. A push to a pull request that's aboard means the train is made again, as it no longer has its newest commit. A train is merged with a merge commit, never squashed, or GitHub wouldn't know what it carried.
+
 Whoever has the active `/claim` comment (or is assigned to the issue) has it. Either way, the game's page in the Make tab on dreamports.net shows how many pieces are still free a few minutes later ([The Make pages](MAKE.md)).
 
 ## A console's kit

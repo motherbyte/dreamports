@@ -119,7 +119,9 @@ jobs:
             let desired = milestoneOf(item, labels);
             const gameIssue = !item.pull_request && /^###\s*(?:Game|Kit) folder\s*$/m.test(body);
             let incomplete = false;
-            if (item.pull_request) {
+            // A train carries pull requests that are each tracked by themselves (docs/TEAMS.md, A train).
+            const train = item.pull_request && /^Train of \d+ pull requests\b/.test(body);
+            if (item.pull_request && !train) {
               // Ignore examples/comments; closing references must be standalone same-repo lines.
               const prose = body.replace(/<!--[^]*?-->/g, '').replace(/```[^]*?```/g, '').replace(/~~~[^]*?~~~/g, '');
               const references = pattern => [...new Set([...prose.matchAll(pattern)].map(match => Number(match[1])))];
@@ -147,7 +149,7 @@ jobs:
               const mismatch = desired && linkedMilestones.some(m => m !== desired);
               incomplete = tooMany || linked.length === 0 || linked.length !== numbers.length || Boolean(mismatch);
               if (incomplete) needsTracking.push(item.number);
-            } else if (!desired && !gameIssue && item.state === 'open') {
+            } else if (!train && !desired && !gameIssue && item.state === 'open') {
               incomplete = true;
             }
             if (desired) resolvedMilestone.set(item.number, desired);
