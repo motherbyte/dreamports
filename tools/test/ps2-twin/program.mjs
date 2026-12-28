@@ -29,7 +29,8 @@
 //   moded      a0 + 1 when the program's mode is the one play sets, and a0 otherwise
 //   play       what stands for play: sets the mode, calls moded and then main, as a game's own code runs its functions
 //   highest    the place of a0's highest bit, in a loop that ends with a branch likely
-//   first      the byte a0 points at, or 7 when a0 is 0
+//   first      the byte a0 points at, or 7 when a0 is 0, with the jump to its end a compiler that optimises nothing
+//              leaves after another, which nothing leads to
 //   run        the words from a0 up to a1 copied to a2, and where the copy ends
 // and after them the program's values, the switch's table, the table of functions, a buffer and its mode.
 
@@ -132,7 +133,8 @@ const PROGRAM = [
   here('highest'), srl('a0', 'a0', 1), beq('a0', 'zero', 'highestOut'), daddu('v0', 'zero', 'zero'), addiu('v0', 'v0', 1),
   here('highestLoop'), srl('a0', 'a0', 1), bnel('a0', 'zero', 'highestLoop'), addiu('v0', 'v0', 1),
   here('highestOut'), jr('ra'), nop,
-  here('first'), beq('a0', 'zero', 'firstOut'), addiu('v0', 'zero', 7), lbu('v0', 0, 'a0'),
+  here('first'), beq('a0', 'zero', 'firstOut'), addiu('v0', 'zero', 7), lbu('v0', 0, 'a0'), b('firstOut'), nop,
+  here('firstLeft'), b('firstOut'), nop,
   here('firstOut'), jr('ra'), nop,
   here('run'), beq('a0', 'a1', 'runOut'), nop,
   here('runLoop'), lw('v0', 0, 'a0'), addiu('a0', 'a0', 4), addiu('a2', 'a2', 4), bne('a0', 'a1', 'runLoop'), sw('v0', -4, 'a2'),

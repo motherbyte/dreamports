@@ -54,6 +54,7 @@ import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { openBuild } from '../gba/twin.mjs';
 import { keyIn } from '../gba/match.mjs';
 import { findFunctions, findModuleFunctions, programOf as discProgram, ps2Program } from './functions.mjs';
+import { leadsOf, reachedIn } from './reached.mjs';
 import { keepPiece, keepProgram, programReader } from './original-program.mjs';
 import { iopMachine, LOAD, loadModule } from './twin-iop.mjs';
 import { checkProgram, KICKS_CODE, statusOf, unitRegister } from './twin-vu.mjs';
@@ -306,16 +307,40 @@ export function isConditional(word) {
 /** Each instruction of a function and, of those, the conditional branches, as offsets in it, for waysLeft. */
 export const instructionsOf = (elf, f) => instructionsIn(programOf(elf).wordAt, f);
 
-/** The same, of a program whose words `wordAt(address)` gives, or null where it has none. */
-export function instructionsIn(wordAt, f) {
+/** The same, of a program whose words `wordAt(address)` gives, or null where it has none, and of those only the ones in
+ *  `reached`, the offsets that count (reached.mjs), when it's given. */
+export function instructionsIn(wordAt, f, reached = null) {
   const instructions = new Set(), branches = new Set();
   for (let offset = 0; offset < f.size; offset += 4) {
     const word = wordAt(f.address + offset);
-    if (word === null) continue;
+    if (word === null || (reached && !reached.has(offset))) continue;
     instructions.add(offset);
     if (isConditional(word)) branches.add(offset);
   }
   return { instructions, branches };
+}
+
+// where a program's words lead, found once for each, as it takes reading all of it
+const leads = new WeakMap();
+function leadsIn(elf) {
+  if (!leads.has(elf)) {
+    leads.set(elf, leadsOf(programOf(elf).segments.map(s => {
+      const words = new Uint32Array(s.file >>> 2);
+      for (let n = 0; n < words.length; n++) words[n] = elf.readUInt32LE(s.offset + n * 4);
+      return { address: s.address, words };
+    })));
+  }
+  return leads.get(elf);
+}
+
+/**
+ * The offsets of a function of a program for the EE that count, all but code nothing leads to that does nothing, or
+ * null to count them all: when where its code goes can't be told, or when the calls ran one of those it would leave
+ * out, `ran` the addresses that did.
+ */
+export function reachedOf(elf, f, ran = new Map()) {
+  const reached = reachedIn(programOf(elf).wordAt, f, leadsIn(elf));
+  return reached && [...ran.keys()].every(address => reached.has(address - f.address)) ? reached : null;
 }
 
 /** The image every call starts from: the program where it loads, its zeros past its file, and nothing else. */
@@ -632,7 +657,7 @@ export function openPs2Build({ root, files, shifts, givenOf, includes, placed, o
  * `build`, as openPs2Build gives one, `only` the address of the one function to check or null, `addressOf(name)` where the console keeps a
  * value, `sizeOf(address)` how long the original's function there is, and `memories`, of play, for the calls to start
  * from, as twin-memories.mjs's openMemories gives them, or none. Answers { error }, { missing }, or { functions }, each
- * { name, address, kind, line, compared, whole, left }.
+ * { name, address, kind, line, compared, whole, left, dead }, `dead` the addresses of its code nothing leads to, which isn't counted.
  */
 export async function checkFile({ elf = null, program = { image: imageOf(elf), gp: gpOf(elf), wordAt: programOf(elf).wordAt }, machine = EE, build, file, only = null, addressOf, sizeOf, original, options = {}, memories = null, ruledOut = new Map(), log = () => {} }) {
   const all = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) };
@@ -668,8 +693,11 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
       const f = { ...call, params: types.slice(0, call.params.length), returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose, image, memories: memories?.of(f.address) ?? [], machine });
       const { kind, line } = outcome(f, checked, all);
-      const { total, left } = waysLeft(instructionsIn(program.wordAt, f), f.address, checked.ran, ruledOut);
-      functions.push({ name: f.name, address: f.address, kind, line, compared: checked.compared, whole: kind === 'same' && !left.length, left, total });
+      // jumps and nops nothing leads to never run, so no call is asked to (#2824): a module's for the IOP all count
+      const every = instructionsIn(program.wordAt, f), counted = elf ? instructionsIn(program.wordAt, f, reachedOf(elf, f, checked.ran)) : every;
+      const { total, left } = waysLeft(counted, f.address, checked.ran, ruledOut);
+      const dead = [...every.instructions].filter(offset => !counted.instructions.has(offset)).map(offset => f.address + offset);
+      functions.push({ name: f.name, address: f.address, kind, line, compared: checked.compared, whole: kind === 'same' && !left.length, left, total, dead });
       log(f.name);
     }
   } finally {
@@ -784,6 +812,7 @@ export async function twin(asked, options = {}, log = console.log) {
       else if (['differs', 'never', 'stopped'].includes(f.kind)) differing.push(key);
       log(`  ${LABELS[f.kind]}  ${text} ${f.name}${f.kind === 'same' ? ', ' : ': '}${f.line}`);
       if (f.kind === 'same' && f.left.length) log(`    Its calls left out ${count(f.left.length)} of its ${count(f.total)} instructions and branch ways, such as ${f.left.slice(0, 3).map(([address, how]) => `${keyOf(address).text.replace(/@.*$/, '')} ${how}`).join(', ')}: it isn't proven until calls take those too.`);
+      if (f.dead?.length) log(`    ${count(f.dead.length)} of its instructions ${f.dead.length === 1 ? "isn't" : "aren't"} counted, as nothing in the program leads there and they do nothing: ${f.dead.slice(0, 3).map(address => keyOf(address).text.replace(/@.*$/, '')).join(', ')}${f.dead.length > 3 ? ' and on' : ''}.`);
     }
   };
   const program = await buildCaller(log);
