@@ -1,7 +1,7 @@
 {
   "functions": [
     ["001125D0","memory","0625daab0ddcaac0","ecc0fe4791036236",2000],
-    ["00207550","memory","ca596f6b53c2bd6c","24e0497741a49352",2000],
+    ["00207550","bytes","ca596f6b53c2bd6c","24e0497741a49352"],
     ["00239820","memory","f51fca0bf2b53f9c","3098904f0e8d5fa7",2000],
     ["0023EF78","memory","ed27ee33f298cabb","e84e7a6b3a79c548",2000],
     ["00262250","memory","f138d3cece381e2f","71070cffa9a3c256",2000],
@@ -11,15 +11,14 @@
     ["00288A80","memory","36fb6853f7840f36","e33529c97045adeb",2000],
     ["0028BAC8","memory","46a02d33c3c43c61","543db2604e49bbc2",2000],
     ["0028CDC0","memory","e66fa76af96b1ebe","31de03b08983178f",2000],
-    ["00299158","memory","2a77067c2d05bb53","83f9e1cc4e2035b9",2000],
     ["0029EA48","memory","b2b57d312b98e747","f1eade489db7ba52",2000],
     ["002BACE0","memory","1de0fc057304ab4f","b3e3fbed2dde16b4",2000],
-    ["002C0058","memory","cb6f5ca4a7c888d1","8a26e34cbdbfead4",2000],
+    ["002C0058","bytes","cb6f5ca4a7c888d1","8a26e34cbdbfead4"],
     ["002C0078","memory","be9b8c6cbeed4703","612705ec06e9eced",2000],
     ["002C3F28","memory","f4ecd5d6d0f991d5","e5e59cae3a864f4e",2000],
     ["00318778","memory","819c476ab706da0f","20ccb1de78a48b96",2000],
-    ["00322F08","memory","14b66e42dda11462","adc6e7cb4871d7ea",2000],
+    ["00322F08","bytes","14b66e42dda11462","adc6e7cb4871d7ea"],
     ["0032A9C0","memory","d19f0064ce53a390","67140704a5fdefbd",2000],
-    ["0032BAE8","memory","d7c691d64c5a4412","7f67eff43e5ec983",2000]
+    ["0032BAE8","bytes","d7c691d64c5a4412","7f67eff43e5ec983"]
   ]
 }

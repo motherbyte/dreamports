@@ -166,12 +166,6 @@ u32 **where_at_12_0028CDC0(const u32 *object, u32 value) {
   return at;
 }
 
-/** 0x00299158: the word at 16 of what an object's word at 4 points to, less the object's own word at 16 */
-int ahead_00299158(const u32 *object) {
-  const u32 *inner = (const u32 *)object[1];
-  return (int)(inner[4] - object[4]);
-}
-
 /** 0x0029EA48: an object's 28 bytes at 120 set from another's first 28 */
 void copy_28_at_120_0029EA48(u8 *object, const u8 *other) {
   u8 kept[28];
