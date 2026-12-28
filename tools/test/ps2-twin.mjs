@@ -109,6 +109,8 @@ try {
   check(right.kernel?.kind === 'unchecked' && /called the console's kernel \(syscall 60\)/.test(right.kernel.line), `a function whose original calls the kernel isn't checked, and says so: ${right.kernel?.line}`);
   check(right.misaligned?.kind === 'unchecked' && /where none of its size starts/.test(right.misaligned.line), `nor one whose original reads where no word starts: ${right.misaligned?.line}`);
   check(right.vu0?.kind === 'same' && right.vu0.whole, `one that works on vector unit 0 in macro mode is compared, registers and all: ${right.vu0?.line}`);
+  check(right.first?.whole && right.first.dead.join() === [labels.firstLeft, labels.firstLeft + 4].join(), `the jump nothing leads to isn't waited for, and is named: ${right.first?.dead?.map(at => at.toString(16)).join(', ')}`);
+  check(same.every(name => name === 'first' || !right[name]?.dead?.length), 'and no other function has any');
   check(right.product?.address === null, 'a function of the C\'s own, with no address, is named as one');
 
   console.log('A line changed, a twin at a time:');

@@ -147,7 +147,7 @@ int first(const u8 *at) {
   return at == 0 ? 7 : *at;
 }
 
-/** 0x001002B0: the words from one place up to another copied, and where the copy ends */
+/** 0x001002C0: the words from one place up to another copied, and where the copy ends */
 unsigned *run(const unsigned *from, const unsigned *end, unsigned *to) {
   while (from != end) *to++ = *from++;
   return to;
