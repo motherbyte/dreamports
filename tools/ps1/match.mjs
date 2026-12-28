@@ -534,8 +534,9 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
       if (matched) {
         same++;
         sameBytes += f.bytes;
-        if (inside && f.mapped) for (const key of targetKeys) proven.push({ key });
-        log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${values}${unmapped}`);
+        // one whose bytes don't say what a Dreamport does, as the PlayStation 2's says of a plain float sum, is no proof
+        if (inside && f.mapped && !f.plain) for (const key of targetKeys) proven.push({ key });
+        log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${values}${unmapped}${f.plain ? '. Not kept as proven: its C does a float sum, a comparison or a conversion plainly, which a Dreamport works out another way than the console. Write it with ee_add and its kin (kit/ps2/c/README.md)' : ''}`);
       } else {
         const length = f.longer > 0 ? `${f.longer} bytes longer` : f.longer < 0 ? `${-f.longer} bytes shorter` : 'the same length';
         const first = f.first < 0 ? '' : `, first at 0x${hex(f.address + f.first)}`;

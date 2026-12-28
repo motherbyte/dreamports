@@ -7,7 +7,8 @@
 // changed, or whose text was, differs and the rest don't; a name with no address can't be the same; and a small value
 // is reached through $gp. Last, `npm run dp -- match` on a made-up game with that program as its copy, which the test
 // removes after. Then the same program built by each of SN Systems' builds of GCC (../ps2/sn.mjs), which many studios
-// used, fetched and run through wibo: match with that build finds every function the same.
+// used, fetched and run through wibo: match with that build finds every function the same. Each compiler also builds a
+// file that includes the kit's header (ps2-match/floats.c), where a float sum written plainly is told from the kit's.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -18,7 +19,7 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { arch, platform } from 'node:os';
 import { assembleEe, linkEe } from '../ps2/gcc.mjs';
 import { SN_GCC, WIBO, hasRosetta } from '../ps2/sn.mjs';
-import { compileFile, loadedOf, matchFile, objectOf } from '../ps2/match.mjs';
+import { compileFile, floatSumsIn, loadedOf, matchFile, objectOf } from '../ps2/match.mjs';
 import { sectionsOf } from '../ps2/functions.mjs';
 import { gpOf } from '../ps2/twin.mjs';
 
@@ -161,6 +162,8 @@ async function main() {
 
   console.log('npm run dp -- match on a made-up game with the program as its copy:');
   await wholeGame(elf, where, sources);
+  console.log('A file that includes the kit\'s header:');
+  await withKit(COMPILER, `EE-GCC ${COMPILER.version}`, start, log);
   await withSn(sources, start, log);
 }
 
@@ -201,6 +204,7 @@ async function withSn(sources, start, log) {
     check(['Weigh', 'Tell', 'Blend'].every(name => same[name]?.same === true) && bump.Bump?.same === true, `SN Systems' GCC ${version}, through wibo: every twin is the same as the program it built`);
     const sony = byName(await matching('program.c', COMPILER));
     check(sony.Tell?.same === false && sony.Blend?.same === false, 'and built with Sony\'s own compiler they differ, as the two save a function\'s registers another way');
+    await withKit(sn, `SN Systems' GCC ${version}`, start, log);
     // a long constant, which SN's own assembler wrote another way than the GNU one the tools run (#2826)
     writeFileSync(join(folder, 'constant.c'), 'unsigned long Clear(unsigned long a) { return a & 0xFFFFFFFC000FFFFFul; }\n');
     const constant = await compileFile({ file: join(folder, 'constant.c'), compiler: sn, work: join(folder, 'built', 'constant'), log });
@@ -208,6 +212,31 @@ async function withSn(sources, start, log) {
     const at = words.findIndex(word => (word & 0xFFE0FFFF) >>> 0 === 0x3C008001), low = words.slice(at + 1, at + 4).map(word => word & 0xFFFF);
     check(at >= 0 && low[0] === 0xFFFF && (low[1] >>> 6 & 31) === 3 && (low[1] & 63) === 0x38 && low[2] === 7, `and a long constant is written as SN's own assembler wrote it: ${constant.error ?? words.map(hex8).join(' ')}`);
   }
+}
+
+// a file that includes the kit's header, built as it is by the console's compiler (#2829), and a float sum written plainly,
+// whose bytes are the original's and whose answer in a Dreamport isn't
+async function withKit(compiler, called, start, log) {
+  const folder = join(WORK, `kit-${compiler.version}`), file = join(folder, 'floats.c'), text = readFileSync(join(HERE, 'floats.c'), 'utf8');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(file, text);
+  const built = await compileFile({ file, compiler, work: join(folder, 'original', 'floats'), log });
+  check(!built.error, `with ${called}, a file that includes the kit's header builds as it is${built.error ? `: ${built.error}` : ''}`);
+  if (built.error) return;
+  const linked = await linkEe([{ name: 'start.o', bytes: start.object }, { name: 'floats.o', bytes: built.object }], { args: ['-Ttext', `0x${hex8(LOAD)}`, '-e', '_start'], log });
+  if (linked.error) {
+    check(false, `Sony's linker makes a program of it: ${linked.error}`);
+    return;
+  }
+  const elf = linked.program, where = symbolsOf(elf);
+  writeFileSync(file, withAddresses(text, where));
+  const found = byName(await matchFile({
+    file, compiler, work: join(folder, 'built', 'floats'), log, program: loadedOf(elf), gp: gpOf(elf),
+    addressOf: name => where.get(name)?.address ?? null, sizeOf: address => [...where.values()].find(each => each.address === address && each.size)?.size ?? null,
+  }));
+  check(['Cut', 'Below', 'Moved', 'Whole'].every(name => found[name]?.same === true && !found[name].plain) && floatSumsIn(found.Cut.made) && floatSumsIn(found.Below.made) && !floatSumsIn(found.Moved.made),
+    'its sums of the kit\'s are the console\'s own instructions, and each such function is the same');
+  check(found.Rounded?.same === true && found.Rounded.plain === true, 'and one that adds two floats plainly is told apart, as a Dreamport would round it another way');
 }
 
 // the program as a game's copy, its C as the game's version in C, and match run on it as a person runs it
