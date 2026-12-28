@@ -134,3 +134,49 @@ export async function runSnGcc(version, args, { cwd, temporary, log = console.lo
   const { wibo, folder } = await ensureSnGcc(version, log);
   return drive(wibo, folder, args, cwd, temporary);
 }
+
+/**
+ * How SN's own assembler puts a constant of 64 bits in a register, a list of steps, each { op, by }, or null for one
+ * the GNU assembler of its package is left to write. Worked out from The Sims, whose own code writes 100 of its 122
+ * long constants just so; the rest are the ones left alone here or in code of another compiler's (#2826). A constant
+ * whose top 16 bits are all ones starts with a LUI, as far up as its 32 bits with their sign still say it, and any
+ * other with its highest 16 bits from the first one set. The rest follows 16 bits at a time, each from the next one
+ * set, and a last shift for the zeros left.
+ */
+export function longConstant(value) {
+  const v = BigInt.asUintN(64, value), signed = BigInt.asIntN(64, value);
+  const under = n => (1n << BigInt(n)) - 1n, from = bits => Math.max(bits.toString(2).length - 16, 0);
+  // what 32 bits say, and a run of ones by itself, which is a small number and a shift or two
+  if (v <= under(32) || (signed < 0n && signed >= -0x80000000n)) return null;
+  if ((v >> 63n === 0n && ((v + (v & -v)) & v) === 0n) || v === under(64) - under(32)) return null;
+  const steps = [];
+  let at, rest;
+  if (v >> 48n === under(16)) {
+    at = 1;
+    while (signed >> BigInt(at) < -0x80000000n) at++;
+    steps.push({ op: 'lui', by: Number(v >> BigInt(at + 16) & under(16)) });
+    rest = v & under(at + 16);
+  } else {
+    at = from(v);
+    steps.push({ op: 'li', by: Number(v >> BigInt(at)) });
+    rest = v & under(at);
+  }
+  while (rest) {
+    const next = from(rest);
+    if (at > next) steps.push({ op: 'dsll', by: at - next });
+    steps.push({ op: 'ori', by: Number(rest >> BigInt(next)) });
+    rest &= under(next);
+    at = next;
+  }
+  if (at) steps.push({ op: 'dsll', by: at });
+  return steps;
+}
+
+/** The compiler's assembly with each constant it leaves to the assembler, a `dli`, written as SN's own would. */
+export const asSn = assembly => assembly.replace(/^([ \t]*)dli[ \t]+(\$\w+),[ \t]*(-?)(0x[0-9a-f]+|\d+)\b[^\n]*$/gim, (line, indent, register, minus, digits) => {
+  const value = BigInt(digits);
+  if (value >> 64n) return line;
+  const steps = longConstant(minus ? -value : value);
+  if (!steps) return line;
+  return steps.map(({ op, by }) => `${indent}${op}\t${register},${op === 'lui' || op === 'li' ? '' : `${register},`}${by}`).join('\n');
+});

@@ -201,6 +201,12 @@ async function withSn(sources, start, log) {
     check(['Weigh', 'Tell', 'Blend'].every(name => same[name]?.same === true) && bump.Bump?.same === true, `SN Systems' GCC ${version}, through wibo: every twin is the same as the program it built`);
     const sony = byName(await matching('program.c', COMPILER));
     check(sony.Tell?.same === false && sony.Blend?.same === false, 'and built with Sony\'s own compiler they differ, as the two save a function\'s registers another way');
+    // a long constant, which SN's own assembler wrote another way than the GNU one the tools run (#2826)
+    writeFileSync(join(folder, 'constant.c'), 'unsigned long Clear(unsigned long a) { return a & 0xFFFFFFFC000FFFFFul; }\n');
+    const constant = await compileFile({ file: join(folder, 'constant.c'), compiler: sn, work: join(folder, 'built', 'constant'), log });
+    const code = constant.object && objectOf(constant.object).sections.get('.text').bytes, words = code ? Array.from({ length: code.length / 4 }, (_, n) => code.readUInt32LE(n * 4)) : [];
+    const at = words.findIndex(word => (word & 0xFFE0FFFF) >>> 0 === 0x3C008001), low = words.slice(at + 1, at + 4).map(word => word & 0xFFFF);
+    check(at >= 0 && low[0] === 0xFFFF && (low[1] >>> 6 & 31) === 3 && (low[1] & 63) === 0x38 && low[2] === 7, `and a long constant is written as SN's own assembler wrote it: ${constant.error ?? words.map(hex8).join(' ')}`);
   }
 }
 
