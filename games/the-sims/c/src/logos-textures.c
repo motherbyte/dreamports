@@ -8,6 +8,7 @@
 
 typedef unsigned char u8;
 typedef unsigned int u32;
+typedef unsigned long long u64;
 
 extern const u32 table_0039DCF0[];
 
@@ -175,6 +176,31 @@ end:;
 /** 0x002E5948: a word cleared */
 void clear_word_002E5948(u32 *word) {
   *word = 0;
+  return;
+  return;
+}
+
+/** Where a texture's smaller copies are in the GS's memory and how wide each is, three to a register's 64 bits */
+typedef struct {
+  u64 first : 14, first_wide : 6, second : 14, second_wide : 6, third : 14, third_wide : 6;
+} copies;
+
+/** 0x002E5F50: where one of a texture's six smaller copies is in the GS's memory, the first three's put where the caller
+ *  says and the others' in the texture's own numbers, each past the cache and then through it */
+void set_copy_002E5F50(register const u32 *object, u8 *packet, int copy, u32 place) {
+  if (copy < 4) {
+    copies *at = (copies *)(packet + 96);
+    copies *past = (copies *)((u32)at | 0x20000000);
+    if (copy == 1) at->first = past->first = place;
+    else if (copy == 2) at->second = past->second = place;
+    else if (copy == 3) at->third = past->third = place;
+  } else {
+    copies *at = (copies *)(object[18] + 112);
+    copies *past = (copies *)((u32)at | 0x20000000);
+    if (copy == 4) at->first = past->first = place;
+    else if (copy == 5) at->second = past->second = place;
+    else if (copy == 6) at->third = past->third = place;
+  }
   return;
   return;
 }
