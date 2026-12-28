@@ -434,7 +434,7 @@ u32 one_more_at_4_002809E8(u32 *object) {
 }
 
 /** 0x00280FB0: an object's word at 20, a 1024th of it */
-float part_of_1024_00280FB0(const int *object) { return (float)object[5] * 0.0009765625f; }
+float part_of_1024_00280FB0(const int *object) { return ee_mul(ee_from_int(object[5]), 0.0009765625f); }
 
 /** 0x00283A68: an object's first word set to the table at 0x003C0860 and its second to a value, and the object given back */
 u32 *start_00283A68(u32 *object, u32 value) {
