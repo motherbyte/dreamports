@@ -59,7 +59,7 @@ import { ensureOriginal } from './gba/original.mjs';
 import { buildCompilers, isCompilerBuilt } from './gba/agbcc.mjs';
 import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, throughOf } from './gba/match.mjs';
 import { readAddresses, versionTwins } from './lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText, originalMarks, stateOf } from './lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText, originalMarks, stateOf, wroteItself } from './lib/proofs.mjs';
 import { rebuildOf } from './lib/rebuild.mjs';
 import { resolve } from './read.mjs';
 import { CONSOLES } from './consoles.mjs';
@@ -148,6 +148,8 @@ export async function run(args) {
   if (!(await verifyCopySha1(copy, original.sha1, readCopy))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
 
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
   // every twin of the version, by name, as a file calls the others' by theirs, and every name with an address
   const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
   // the shared library each of the version's files from the kit is of (lib/libraries.mjs)
@@ -377,6 +379,7 @@ export async function run(args) {
               if (write) {
                 currentSource = outcome.sourceText;
                 writeFileSync(file, currentSource);
+                wroteItself(game, was, targetKeys);
                 matched = true;
                 same++;
                 sameBytes += f.bytes;
@@ -422,7 +425,7 @@ export async function run(args) {
   if (!asksForProofs(game)) {
     // a version made a part at a time keeps no proofs, and nothing is said of them
   } else if (more) console.log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
-  else for (const line of keptText(game, keepProofs(game, { kind: 'bytes', proven, failed: differing.map(f => f.key), starts: differing.filter(f => f.start > 0).map(f => ({ key: f.key, bytes: f.start })) }), 'bytes')) console.log(line);
+  else for (const line of keptText(game, keepProofs(game, was, { kind: 'bytes', proven, failed: differing.map(f => f.key), starts: differing.filter(f => f.start > 0).map(f => ({ key: f.key, bytes: f.start })) }), 'bytes')) console.log(line);
   if (kept.length === 1) {
     console.log(`Each of the original's instructions is beside the twin's in ${kept[0]}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);
   } else if (kept.length > 1) {

@@ -47,7 +47,7 @@ import { copyWith } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { twinsFolder } from '../lib/c.mjs';
 import { versionTwins } from '../lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
@@ -704,6 +704,8 @@ export async function twin(asked, options = {}, log = console.log) {
   // kept for the proofs, which read the original's functions as they go
   keepProgram(original.sha1, elf);
 
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
   const { folder, shifts, files, twinsOf, twins, named, givenOf } = versionTwins(game, all.addresses ?? null);
   // a value is the game's, at the address its proof/addresses/ gives, a twin's, or the one in its label
   const label = /^[A-Za-z][A-Za-z0-9]*_(0[01][0-9A-Fa-f]{6})$/;
@@ -922,7 +924,7 @@ export async function twin(asked, options = {}, log = console.log) {
   if (asksForProofs(game)) {
     if (all.addresses) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
     else if (all.calls < KEPT_FROM) log(`Nothing was kept as proven: a proof by the same memory is over ${count(KEPT_FROM)} calls or more.`);
-    else for (const line of keptText(game, keepProofs(game, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
+    else for (const line of keptText(game, keepProofs(game, was, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
   }
   return totals.differs || totals.never || totals.stopped ? 3 : 0;
 }

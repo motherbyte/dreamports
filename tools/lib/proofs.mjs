@@ -53,6 +53,7 @@ import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pieceOf,
 import { cartridgeOf, functionKey, hex, inBootProgram, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
 import { helpersOf } from './helpers.mjs';
+import { librariesFile, versionLibraries } from './libraries.mjs';
 import { versionTwins } from './twins.mjs';
 import { codeOf, piecesIn, throughOf } from '../gba/match.mjs';
 import { contractsIn } from '../nes/twin.mjs';
@@ -284,6 +285,39 @@ export function twinMarks(version, codeMap = readCodeMap(version)) {
   return marksIn(codeMap, versionTwins(version));
 }
 
+// the text of all a version's marks are taken from: its C and headers, its libraries', and what names its twins
+function codeText(version) {
+  const { game } = versionOf(version), text = createHash('sha1');
+  const libraries = existsSync(librariesFile(version)) ? versionLibraries(version, readOriginal(version).console) : [];
+  const shared = ['code-map.json', 'names.json'].map(name => join(gameFolder(game), 'proof', name));
+  for (const file of [...codeFiles(gameFolder(version), 'c'), ...libraries.flatMap(library => library.files), librariesFile(version), ...shared]) text.update(`${file}\0${onDisk(file) ?? ''}\0`);
+  return text.digest('hex');
+}
+
+/**
+ * A version's code as a check starts, taken before the check reads any of it: what keepProofs and keepRuns
+ * (twin-runs.mjs) go by to keep nothing of a function whose code changed while it was checked (#2816). Null for a
+ * version that keeps no proofs.
+ */
+export function codeAsItIs(version) {
+  if (!asksForProofs(version)) return null;
+  const text = codeText(version);
+  return { text, marks: twinMarks(version) };
+}
+
+/** Every twin's mark now, and `changed(key)`, whether a function's twin isn't as `was`, from codeAsItIs, has it. */
+export function codeSince(version, was) {
+  const marks = codeText(version) === was.text ? was.marks : twinMarks(version);
+  return { marks, changed: key => marks.get(key)?.mark !== was.marks.get(key)?.mark };
+}
+
+/** Takes in `was` the twins of `keys` as the check itself has just written them, as `match --permute --write` does. */
+export function wroteItself(version, was, keys) {
+  if (!was) return;
+  const now = twinMarks(version);
+  for (const key of keys) if (now.has(key)) was.marks.set(key, now.get(key));
+}
+
 /** The same, of a version's `folder`, its `files` of C and what each defines, `twinsOf`, and for a file of a shared
  *  library its twins' addresses, `givenOf`, as versionTwins gives them, with `read(path)` for a file's text, or null,
  *  when the files aren't the computer's own. A library's file is named as the repository has it, kit/... */
@@ -470,25 +504,31 @@ export function stateText(state) {
 }
 
 /**
- * Keeps what `match` or `twin` found in a version's proofs, for a version that keeps them: `kind` is the tool's
+ * Keeps what `match` or `twin` found in a version's proofs, for a version that keeps them. `was` is its code as the
+ * check started (codeAsItIs): of a function whose twin has changed since, what the check found is of code that's gone,
+ * so nothing is kept of it, and a proof another session made of the new code stays. `kind` is the tool's
  * proof, `proven` the keys of the functions it found the same, each with `calls` for 'memory', and `runs` for one
  * proven over several runs (each [seed, calls]), and `failed` the
  * keys of those it tried and didn't. A twin with a stop is never kept as proven, whatever the tool found. The same
  * bytes are the stronger proof, so a line that says them stays when `twin` finds the same memory too, and a line of
  * the other kind stays when this tool's own proof fails, as it's still what it says. A line whose twin has gone,
  * or isn't in the code map, goes. Answers null for a version that keeps none, or
- * { kept, stopped, already, changed }: the keys newly kept, those left out for a stop, those the stronger proof has
- * already, and whether the file was written. Any number of tools that end at once each keep theirs, one at a time.
+ * { kept, stopped, already, since, changed }: the keys newly kept, those left out for a stop, those the stronger proof
+ * has already, those found proven whose twin has changed since, and whether the file was written. Any number of tools
+ * that end at once each keep theirs, one at a time.
  */
-export function keepProofs(version, found) {
-  return asksForProofs(version) ? changingProofs(version, () => keepNow(version, found)) : null;
+export function keepProofs(version, was, found) {
+  if (!asksForProofs(version)) return null;
+  if (!was) throw new Error('keepProofs needs the version\'s code as the check started: codeAsItIs, before it reads any.');
+  return changingProofs(version, () => keepNow(version, was, found));
 }
 
-function keepNow(version, { kind, proven = [], failed = [], starts = null }) {
+function keepNow(version, was, { kind, proven: right = [], failed: wrong = [], starts: begun = null }) {
   const proofs = readProofs(version), codeMap = readCodeMap(version), original = readOriginal(version);
   const mark = originalMarks(version, codeMap);
   if (!mark) throw new Error(`A proof is of ${original.name} as your copy has it. Show the tools your copy first: npm run dp -- rom <file>.`);
-  const marks = twinMarks(version, codeMap);
+  const { marks, changed } = codeSince(version, was);
+  const proven = right.filter(({ key }) => !changed(key)), failed = wrong.filter(key => !changed(key)), starts = begun?.filter(({ key }) => !changed(key));
   const { functions, result } = withProofs(proofs.functions, {
     kind, proven, failed, functions: codeMap.functions, marks, stopped: stoppedFunctions(portMap(version)), mark,
   });
@@ -502,7 +542,7 @@ function keepNow(version, { kind, proven = [], failed = [], starts = null }) {
     if (!byKey.has(key) || marks.get(key)?.mark !== line.twin || mark(byKey.get(key)) !== line.original || functions.get(key)?.kind === 'bytes') started.delete(key);
   }
   const removed = new Set([...proofs.removed ?? []].filter(key => byKey.has(key) && !marks.has(key)));
-  return { ...result, changed: writeProofs(version, { original: original.sha1, functions, starts: started, removed }, marks) };
+  return { ...result, since: right.map(({ key }) => key).filter(changed), changed: writeProofs(version, { original: original.sha1, functions, starts: started, removed }, marks) };
 }
 
 /** A version's proofs, as readProofs gives them, with the functions of `keys` listed as removed and no line of them
@@ -552,6 +592,7 @@ export function keptText(version, result, kind) {
     ...(result.kept.length ? [`${count(result.kept, `kept as proven by ${KINDS[kind]}`)} in games/${version}/proof/proofs/.`] : []),
     ...(result.already.length ? [`${count(result.already, `already proven by ${KINDS.bytes}, the stronger proof, which stays`)}.`] : []),
     ...(result.stopped.length ? [`${count(result.stopped, 'not kept as proven')}: ${result.stopped.join(', ')} ${result.stopped.length === 1 ? 'has a stop in its twin' : 'have a stop in their twins'}, a path marked as left out, and a function isn't proven until every path of it is written (docs/STANDARD.md#stops).`] : []),
+    ...(result.since.length ? [`${count(result.since, 'not kept as proven')}: the code of ${result.since.join(', ')} changed while the check ran, in its twin, its file, a header or a helper, so what was checked isn't what's there now. Run it again.`] : []),
   ];
 }
 

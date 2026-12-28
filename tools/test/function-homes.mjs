@@ -22,11 +22,11 @@ import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, readCodeMap } from '../lib/proof-files.mjs';
 import { CALLS, writeCalls } from '../lib/calls.mjs';
 import { formatPartFunctions, PART_FUNCTIONS, tasksOf } from '../lib/part-functions.mjs';
-import { groupNamed, groupsOf, keepProofs, readProofs } from '../lib/proofs.mjs';
+import { codeAsItIs, groupNamed, groupsOf, keepProofs, keptText, readProofs } from '../lib/proofs.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
 import { functionsOfTask, holdsTasks, whatCanStart } from '../../src/lib/pieces.mjs';
 import { madeUpGame } from './made-up-game.mjs';
-import { readRuns, runsFile } from '../lib/twin-runs.mjs';
+import { keepRuns, readRuns, runsFile } from '../lib/twin-runs.mjs';
 import { GH, github, newSite } from './stand-in/github.mjs';
 
 const NAME = 'test-function-homes', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
@@ -67,7 +67,7 @@ const groups = () => groupsOf(readCodeMap(VERSION));
 const openTasks = () => site().issues.filter(issue => issue.state === 'open' && functionsOfTask(issue));
 function finish(tasks) {
   const all = groups(), keys = tasks.flatMap(task => groupNamed(all, task.title).functions.map(f => ({ key: f.key })));
-  keepProofs(VERSION, { kind: 'bytes', proven: keys });
+  keepProofs(VERSION, codeAsItIs(VERSION), { kind: 'bytes', proven: keys });
   change(now => { for (const task of tasks) now.issues.find(issue => issue.number === task.number).state = 'closed'; });
 }
 
@@ -106,11 +106,12 @@ try {
   const at = Date.now() + 3000, twelve = SMALL.slice(0, 12).map(f => hex8(f.address));
   const checks = twelve.map(key => new Promise(resolve => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `
-      import { keepProofs } from ${JSON.stringify(new URL('../lib/proofs.mjs', import.meta.url).href)};
+      import { codeAsItIs, keepProofs } from ${JSON.stringify(new URL('../lib/proofs.mjs', import.meta.url).href)};
       import { keepRuns } from ${JSON.stringify(new URL('../lib/twin-runs.mjs', import.meta.url).href)};
+      const was = codeAsItIs(${JSON.stringify(VERSION)});
       await new Promise(go => setTimeout(go, ${at} - Date.now()));
-      keepRuns(${JSON.stringify(VERSION)}, 1, [{ key: ${JSON.stringify(key)}, marks: { twin: 'a', original: 'b' }, kind: 'same', whole: false, calls: 2000, ran: [] }]);
-      const { kept } = keepProofs(${JSON.stringify(VERSION)}, { kind: 'bytes', proven: [{ key: ${JSON.stringify(key)} }] });
+      keepRuns(${JSON.stringify(VERSION)}, was, 1, [{ key: ${JSON.stringify(key)}, marks: { twin: 'a', original: 'b' }, kind: 'same', whole: false, calls: 2000, ran: [] }]);
+      const { kept } = keepProofs(${JSON.stringify(VERSION)}, was, { kind: 'bytes', proven: [{ key: ${JSON.stringify(key)} }] });
       process.exitCode = kept.length === 1 ? 0 : 1;
     `], { stdio: ['ignore', 'ignore', 'inherit'] });
     child.once('exit', resolve);
@@ -134,6 +135,34 @@ try {
   check(half === null, `the files were whole each of the ${reads.toLocaleString('en')} times they were read${half ? `: ${half}` : ''}`);
   const left = readdirSync(join(gameFolder(VERSION), 'proof'), { recursive: true }).filter(file => /writing/.test(file));
   check(!left.length, 'and nothing else is left beside them');
+  rmSync(join(gameFolder(VERSION), 'proof', 'proofs'), { recursive: true });
+
+  console.log('A twin changed while a check of it runs (#2816):');
+  const source = join(gameFolder(VERSION), 'src', 'twins.c'), asWritten = readFileSync(source, 'utf8'), [one, two] = twelve;
+  const rewrite = body => writeFileSync(source, asWritten.replace(`void sub_${one}(void) {\n}`, `void sub_${one}(void) {\n${body}}`));
+  const both = { kind: 'memory', proven: [one, two].map(key => ({ key, calls: 2000 })) };
+  const partly = key => ({ key, marks: { twin: 'a', original: 'b' }, kind: 'same', whole: false, calls: 2000, ran: [] });
+  const old = codeAsItIs(VERSION);
+  rewrite('  int changed = 1;\n');
+  let result = keepProofs(VERSION, old, both);
+  check(result.kept.join() === two && result.since.join() === one && !readProofs(VERSION).functions.has(one), 'nothing is kept of it, and the other function of the same file is');
+  check(keptText(VERSION, result, 'memory').some(line => line.startsWith(`1 function not kept as proven: the code of ${one} changed while the check ran`) && /Run it again\.$/.test(line)), 'which it says, with what to do');
+  const runs = keepRuns(VERSION, old, 7, [partly(one), partly(two)]);
+  check(!runs[one].runs.some(each => each.seed === 7) && runs[two].runs.some(each => each.seed === 7), 'nor of the ways its calls took');
+  // another session checks the new code while the first check still runs, which then finds the old code different
+  result = keepProofs(VERSION, codeAsItIs(VERSION), both);
+  check(result.kept.length === 2 && !result.since.length, 'checked again as it is now, it\'s kept');
+  keepProofs(VERSION, old, { kind: 'memory', failed: [one] });
+  check(readProofs(VERSION).functions.has(one), 'and a check of the code before that found it different doesn\'t take that out');
+  const latest = codeAsItIs(VERSION);
+  rewrite('  // only said otherwise\n  int changed = 1;\n');
+  check(keepProofs(VERSION, latest, both).kept.length === 2, 'a comment changed meanwhile changes nothing');
+  writeFileSync(source, `#define LATER 1\n${asWritten}`);
+  check(keepProofs(VERSION, latest, both).since.length === 2, 'and a line of the file outside its functions changes every twin in it');
+  let refused = null;
+  try { keepProofs(VERSION, null, both); } catch (error) { refused = error.message; }
+  check(/codeAsItIs/.test(refused ?? ''), 'a tool that doesn\'t say what code it checked keeps nothing');
+  writeFileSync(source, asWritten);
   rmSync(join(gameFolder(VERSION), 'proof', 'proofs'), { recursive: true });
 
   console.log('The branch ways it rules out, with nothing played yet:');
@@ -282,7 +311,7 @@ try {
   check(run.status === 0 && openTasks().length === openThen + 1 && /It can be finished now: /.test(openTasks().at(-1).body), `and tasks opens one more in its place: ${last(run)}`);
   rmSync(join(proofFolder(NAME), CALLS));
   const keys = divided().find(group => group.name === 'The logos').functions.map(f => ({ key: f.key }));
-  keepProofs(VERSION, { kind: 'bytes', proven: keys });
+  keepProofs(VERSION, codeAsItIs(VERSION), { kind: 'bytes', proven: keys });
   run = dp('find', NAME, '--take', '--repo', REPOSITORY);
   check(run.status === 0 && /Carry on with #901 The logos in C/.test(run.out), `with each function proven, what's left is the part's frames, and it's sam's: ${first(run)}`);
   now = { ...now, log: [...now.log, ...site().log] };

@@ -20,7 +20,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LOCAL } from './paths.mjs';
-import { changingProofs } from './proofs.mjs';
+import { changingProofs, codeSince } from './proofs.mjs';
 import { writeWhole } from './shared.mjs';
 
 // what the check found of a function that drops every run kept of it
@@ -49,10 +49,11 @@ export function writeRuns(version, kept) {
 }
 
 /** Keeps what a run of `seed` found (afterRun) beside what the file has by now, which other runs may have written since
- *  this one started, one run at a time (#2814). Answers the runs kept. */
-export function keepRuns(version, seed, found) {
+ *  this one started, one run at a time (#2814). `was` is the code as this one started (codeAsItIs): the ways its calls
+ *  took are of no use for a function whose twin changed since, and nothing is done for one (#2816). Answers the runs kept. */
+export function keepRuns(version, was, seed, found) {
   return changingProofs(version, () => {
-    const after = afterRun(readRuns(version), seed, found);
+    const { changed } = codeSince(version, was), after = afterRun(readRuns(version), seed, found.filter(({ key }) => !changed(key)));
     writeRuns(version, after);
     return after;
   });

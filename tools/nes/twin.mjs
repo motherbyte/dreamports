@@ -73,7 +73,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gameFolder, LOCAL, REPO } from '../lib/paths.mjs';
 import { functionKey, readCodeMap, readOriginal, readRecordings } from '../lib/proof-files.mjs';
 import { nesInstructionsOf, readUnreachable, waysLeft } from '../lib/played.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { versionLibraries } from '../lib/libraries.mjs';
 import { copyWith } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
@@ -383,8 +383,11 @@ export async function twin(game, options = {}) {
     const taken = await takeMemories({ game, original, copy: copy.path, names: Array.isArray(memories) ? memories : [], file: kept, log });
     log(`${count(taken)} memories kept in ${inRepo(kept)}. They come from your copy of the game: never put them in a commit, an issue or a pull request.`);
   }
+  const keptIn = version.language === 'c' ? game : `${version.game}/c`;
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(keptIn);
   // the shared libraries the version takes, whose twins are checked as its own, unless another folder is tried
-  const libraries = from ? [] : versionLibraries(version.language === 'c' ? game : `${version.game}/c`, 'nes').flatMap(library => library.files.map(file => ({ file, given: library.functions, values: library.values })));
+  const libraries = from ? [] : versionLibraries(keptIn, 'nes').flatMap(library => library.files.map(file => ({ file, given: library.functions, values: library.values })));
   const built = buildCheck({ rom: readFileSync(copy.path), sources, work, functions: readCodeMap(game)?.functions ?? null, libraries, log });
   const has = existsSync(kept);
   for (const note of built.notes) log(note);
@@ -415,11 +418,10 @@ export async function twin(game, options = {}) {
     }
     if (same) log(`${count(proven.length)} of those ${count(same)} took every path of the original's function in their calls, which is what makes the same memory a proof.`);
   }
-  const keptIn = version.language === 'c' ? game : `${version.game}/c`;
   if (!asksForProofs(keptIn)) return { results, same, tried: results.length };
   if (from || without.length) log('Nothing was kept as proven: a proof is of the game\'s own C, with every byte compared.');
   else if (calls < KEPT_FROM) log(`Nothing was kept as proven: a proof by the same memory is over ${count(KEPT_FROM)} calls or more.`);
-  else for (const line of keptText(keptIn, keepProofs(keptIn, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
+  else for (const line of keptText(keptIn, keepProofs(keptIn, was, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
   return { results, same, tried: results.length };
 }
 

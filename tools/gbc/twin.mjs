@@ -86,7 +86,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gameFolder, LOCAL, REPO } from '../lib/paths.mjs';
 import { functionKey, readCodeMap, readOriginal } from '../lib/proof-files.mjs';
 import { gbInstructionsOf, readUnreachable, waysLeft } from '../lib/played.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { copyWith } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { cKit } from '../lib/c.mjs';
@@ -532,6 +532,8 @@ export async function twin(game, { functions = [], calls = CALLS, seed = 1, limi
   // a game named alone means its version in C
   const keptIn = version.language === 'c' ? game : `${version.game}/c`;
   const sources = join(gameFolder(keptIn), 'src'), codeMap = readCodeMap(game);
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(keptIn);
   const work = join(LOCAL, 'twin', keptIn.replace(/[^\w-]/g, '-'));
   mkdirSync(work, { recursive: true });
   const built = buildCheck({ rom: readFileSync(copy.path), sources, work, functions: codeMap?.functions ?? null, log });
@@ -566,7 +568,7 @@ export async function twin(game, { functions = [], calls = CALLS, seed = 1, limi
   }
   if (!asksForProofs(keptIn)) return { results, same, tried: results.length };
   if (calls < KEPT_FROM) log(`Nothing was kept as proven: a proof by the same memory is over ${count(KEPT_FROM)} calls or more.`);
-  else for (const line of keptText(keptIn, keepProofs(keptIn, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
+  else for (const line of keptText(keptIn, keepProofs(keptIn, was, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
   return { results, same, tried: results.length };
 }
 
