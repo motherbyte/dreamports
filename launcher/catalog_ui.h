@@ -119,6 +119,9 @@ typedef struct dp_catalog_ui {
   int detail_item;  /* on a game's page: which of what a key or a controller's button can land on has focus */
   int extra_sel;    /* on a game's page: the extra whose words show under the squares */
   int ins_scroll;   /* on a game's page: how far its words (a phone's whole page) have moved up, in pixels */
+  double ins_scroll_vis; /* smoothly eased vertical scroll offset drawn on Inspect/Make pages */
+  uint32_t ins_scroll_thumb_ms; /* countdown in ms for subtle right-edge Inspect scroll thumb */
+  int ins_reveal_scroll; /* deferred target scroll while mk_others expands smoothly, or -1 */
   int ins_parts_open; /* on a game's page: whether Gameplay proven's parts list is expanded */
   int ins_built_open; /* on a game's page: whether Built with is expanded */
   int ins_lang_idx;   /* on a game's page: active language version index in g->versions[] */
@@ -175,6 +178,8 @@ typedef struct dp_catalog_ui {
   uint64_t drag_last_ms;
   uint64_t wheel_last_ms;
   int wheel_has_last;
+  float wheel_x_accum;
+  uint64_t wheel_x_last_ms;
   uint32_t cache_tick;
   dp_catalog_thumb_slot thumb_cache[DP_CATALOG_THUMB_SLOTS];
   dp_catalog_glow_slot glow_cache[DP_CATALOG_GLOW_SLOTS];
@@ -216,6 +221,7 @@ typedef struct dp_catalog_ui {
   /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */
   float cam_from, cam_to, cam_last; /* the row's glide from one place to the next, 420 ms */
   uint32_t cam_ms;
+  uint32_t cam_dur;                 /* duration of the current row glide (420 ms, or 160..260 ms on drag snap-back) */
   int move_key, move_row;           /* what was chosen and in which row when last looked at */
   uint32_t grab_ms;                 /* the cursor's corners pinching in, 380 ms; 0 when at rest */
   uint32_t glow_ms;                 /* how long the chosen card has had its light: 80 ms dark, then 450 ms fading in */
@@ -274,6 +280,11 @@ typedef struct dp_catalog_ui {
   int clip_still_game;                /* the game whose page that still is for */
   char clip_page_name[96];            /* the recording the open page's picture is set to (its data-clip) */
   int clip_page_extra;                /* the extra that set it, -1 the game itself */
+  const dp_catalog *cat;              /* last bound catalog pointer for horizontal wheel and reclamp */
+  char selected_game_id[128];         /* selected game_id preserved across catalog rescans */
+  int interactive_quit_confirm;       /* when non-zero, top-level Back opens Exit Dreamports? card */
+  int quit_confirm_open;              /* 1 while the top-level exit confirmation card is shown */
+  int quit_confirm_focus;             /* 0 = Keep browsing (default), 1 = Exit */
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -325,6 +336,9 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
 /** Scrolls the horizontal card row (paced to 130 ms) or inspect page using wheel deltas. Returns 1 when changed. */
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y);
 
+/** Accumulates horizontal trackpad/wheel pixel deltas for smooth catalog row navigation. */
+void dp_catalog_ui_scroll_wheel_x(dp_catalog_ui *ui, float wheel_x_px);
+
 /** Scrolls the open game page vertically by `dy` pixels (for controller right stick). Returns 1 when changed. */
 int dp_catalog_ui_scroll_pixels(dp_catalog_ui *ui, const dp_catalog *cat, int dy);
 
@@ -341,13 +355,22 @@ int dp_catalog_ui_drag(
 /** Sets a status notification pill shown cleanly on the catalog screen. */
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error);
 
-/** Processes live text input and backspace when search is open (safe no-op otherwise). */
+/** Processes live text input and backspace when search is open and the search input has focus. */
 void dp_catalog_ui_handle_text(
   dp_catalog_ui *ui,
   const dp_catalog *cat,
   const char *text_utf8,
   int backspace
 );
+
+/** Returns 1 when the search input box owns keyboard text entry (`dp_host_set_text_input` gate). */
+int dp_catalog_ui_wants_text_input(const dp_catalog_ui *ui);
+
+/** Enables or disables the interactive top-level "Exit Dreamports?" confirmation card (default 0). */
+void dp_catalog_ui_set_quit_confirm(dp_catalog_ui *ui, int enabled);
+
+/** Ensures `ui->labels_bg` is created before startup community labels loading. */
+void dp_catalog_ui_ensure_labels_bg(dp_catalog_ui *ui);
 
 /** Renders the native-resolution catalog row, systems row, nameplate, or Game Inspect Card. */
 void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *out_frame);
@@ -368,7 +391,11 @@ int dp_catalog_ui_step_input(
   int *out_game_index
 );
 
-/** Clamps `ui` selection and system level against `cat` after look/early settings change. */
+/**
+ * Updates `ui->cat` and clamps selection, system level, and inspect stops cleanly after catalog
+ * rescans or look/early settings changes, preserving allocated caches, animation clock, theme,
+ * active tab, and matching `game_id`.
+ */
 void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat);
 
 /**

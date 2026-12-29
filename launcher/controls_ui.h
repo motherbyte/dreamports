@@ -41,9 +41,16 @@ typedef struct dp_controls_ui {
   int focus_col;
   int scroll_top;
   int max_scroll;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
   int listening;
+  uint32_t listen_ms;
+  int confirm_reset;
+  int confirm_choice;
   int dirty;
   int keyed;
+  int last_sound;
   int prev_mouse_x;
   int prev_mouse_y;
   int hover_x;
@@ -52,6 +59,7 @@ typedef struct dp_controls_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_motion_pref motion;
   dp_ui_input_mode input_mode;
   dp_logo_pose logo_pose;
   dp_logo_colour logo_colour;
@@ -94,6 +102,15 @@ void dp_controls_ui_set_bar(
 
 /** Sets the footer status message shown on the controls screen. */
 void dp_controls_ui_set_note(dp_controls_ui *ui, const char *note, int is_error);
+
+/** Sets whether keyboard/gamepad focus outlines should be shown on entry. */
+void dp_controls_ui_set_keyed(dp_controls_ui *ui, int keyed);
+
+/** Updates the active motion preference (Full vs Calm) for countdown and scroll behavior. */
+void dp_controls_ui_set_motion(dp_controls_ui *ui, dp_motion_pref motion);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_controls_ui_last_sound(const dp_controls_ui *ui);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_controls_ui_set_mouse_down(dp_controls_ui *ui, int mouse_down);

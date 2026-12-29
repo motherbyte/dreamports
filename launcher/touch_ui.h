@@ -130,6 +130,7 @@ typedef struct dp_touch_finger {
   uint32_t dpad_mask;
   float last_x;
   float last_y;
+  uint32_t face_mask;
 } dp_touch_finger;
 
 typedef struct dp_touch_ui {
