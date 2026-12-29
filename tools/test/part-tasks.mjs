@@ -244,6 +244,7 @@ async function flow(machine) {
     run = ready(firstPart.name);
     said(run, run.status === 0 && /^Ready/m.test(run.out) && new RegExp(`${escaped(firstPart.name)}: each of its ${first.keys.length} functions has its proof`).test(readFileSync(join(LOCAL, 'ready', 'proofs.log'), 'utf8')),
       `with each function proven and every frame of the part the same, ready --task "${firstPart.name}" passes: ${last(run)}`);
+    said(run, /^For the pull request:\nCode ported in C: .+ → \d[\d.]*%.*\nGameplay proven in C: .+ → \d[\d.]*%, \d+ of \d+ parts, adding .+$/m.test(run.out), 'and says the two numbers a pull request asks for, before and after');
     if (machine.named) {
       const defines = text => new RegExp(`^[\\w \\*]+\\b${machine.named.name}\\([^;{]*\\{`, 'm').test(text);
       check(!provenKeys().includes(key(machine.named.name)) && !Object.values(machine.source({ twins: first.names })).some(defines) && Object.values(machine.source({ twins: Object.keys(machine.functions) })).some(defines),

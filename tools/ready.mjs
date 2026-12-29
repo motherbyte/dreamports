@@ -5,6 +5,7 @@
 // version with no recording yet, as a new game has while its first functions are proven, has nothing to play, which is said. With --no-worse, which `update` gives it for a merge, and for a version made a function at a time, which plays its game's recordings only as far as its proven functions go, recordings
 // may differ as long as no frame that matched before does (lib/as-before.mjs). It prints what prove found and, of the rest, only what's wrong, with
 // the whole of it kept in .dreamports/ready/, as their full output costs an agent thousands of tokens on every request after it.
+// Once everything passes it prints the two lines of numbers a pull request asks for, before and after (#2888).
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -14,6 +15,8 @@ import { gameAt, mainBase, stepClips } from './lib/clips.mjs';
 import { loadForgeConfig } from './lib/forge.mjs';
 import { merging } from './lib/merge-main.mjs';
 import { DIFFERS_AS_BEFORE } from './lib/as-before.mjs';
+import { HERE } from './lib/files.mjs';
+import { commitReader, numberLines, proofAt } from './lib/pull-request.mjs';
 import { asksForProofs, groupNamed } from './lib/proofs.mjs';
 import { tasksOf } from './lib/part-functions.mjs';
 import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
@@ -200,6 +203,17 @@ export async function run(args) {
     try {
       writeFileSync(join(folder, 'last.json'), JSON.stringify({ commit: headSha, game, check: true, build: true, at: new Date().toISOString() }, null, 2) + '\n');
     } catch {}
+  }
+  // a pull request says both numbers as main has them where the branch started, and as the code is now, committed or
+  // not. `share` writes them too, with the preview it publishes
+  if (!failed.length) {
+    try {
+      const { ported, gameplay } = numberLines(game, main ? proofAt(game, commitReader(main, game)) : null, proofAt(game, HERE));
+      console.log(`For the pull request:\n${ported}\n${gameplay}`);
+    } catch (error) {
+      // every check passed, so the numbers alone don't say it isn't ready
+      console.log(`The numbers for the pull request couldn't be worked out: ${error.message}`);
+    }
   }
   console.log(failed.length ? `Not ready: ${failed.join(', ')}.` : asBefore ? 'Ready: no frame that matched before differs.' : 'Ready.');
   // only a note, as a piece of a team build is built on that and not on main, and this may be run with no network
