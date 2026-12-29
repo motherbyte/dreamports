@@ -106,8 +106,14 @@ typedef struct dp_pause_ui {
   int hover_y;
   int mouse_down;
   int scroll_top;
+  double scroll_vis;
+  int scroll_last_top;
+  int animate_scroll;
   int sliding; /* a finger that landed on the slider is still down */
+  int mouse_sliding; /* primary mouse button started dragging a slider */
   int max_scroll;
+  int last_sound; /* pending dp_ui_sound_kind or -1 */
+  dp_ui_fade_buf fade_buf;
 
   int has_achievements;
   int earned_achievements;
@@ -290,6 +296,9 @@ int dp_pause_ui_step_input(
   int mouse_clicked,
   int *out_extra_idx
 );
+
+/** Returns and clears the most recent pending UI sound cue (`dp_ui_sound_kind`), or -1 if none. */
+int dp_pause_ui_take_sound(dp_pause_ui *ui);
 
 /** Renders the blurred paused backdrop and animated Settings / Quit sheet into `out_frame`. */
 void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame);

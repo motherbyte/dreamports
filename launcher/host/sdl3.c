@@ -66,6 +66,7 @@ struct dp_host {
   SDL_AudioStream *audio;
   SDL_Gamepad *gamepad;
   SDL_JoystickID gamepad_id;
+  int pad_style;
 
   int tex_width;
   int tex_height;
@@ -133,6 +134,8 @@ struct dp_host {
   int overlay_height;
   int overlay_margin_x;
   int overlay_margin_y;
+  int overlay_offset_y;
+  uint8_t overlay_alpha;
   int overlay_active;
   SDL_Texture *cover_texture;
   int cover_width;
@@ -143,6 +146,7 @@ struct dp_host {
   int touch_controls_active;
   int touch_seen;
   dp_ui_input_mode input_mode;
+  int stick_ui_dir;
   uint32_t pad_rep_dir;
   uint64_t pad_rep_next_ms;
   int prev_touch_controls_visible;
@@ -353,8 +357,26 @@ static dp_system_theme dp_sys_theme_from_sdl(SDL_SystemTheme theme) {
   }
 }
 
+static int pad_style_from_sdl(SDL_Gamepad *pad) {
+  if (!pad) return 0;
+  switch (SDL_GetGamepadType(pad)) {
+    case SDL_GAMEPAD_TYPE_PS3:
+    case SDL_GAMEPAD_TYPE_PS4:
+    case SDL_GAMEPAD_TYPE_PS5:
+      return 1;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+      return 2;
+    default:
+      return 0;
+  }
+}
+
 static void open_first_gamepad(dp_host *host) {
   if (host->gamepad) return;
+  host->pad_style = 0;
   int count = 0;
   SDL_JoystickID *ids = SDL_GetGamepads(&count);
   if (!ids) return;
@@ -363,6 +385,7 @@ static void open_first_gamepad(dp_host *host) {
     if (pad) {
       host->gamepad = pad;
       host->gamepad_id = ids[i];
+      host->pad_style = pad_style_from_sdl(pad);
       break;
     }
   }
@@ -949,7 +972,7 @@ const char *dp_host_android_native_lib_dir(void) {
 #endif
 }
 
-/* Non-directional controller menu buttons matching src/scripts/launcher.ts (X=Profile, Y=About, Start=Settings, Select=Search). */
+/* Non-directional controller menu buttons matching src/scripts/launcher.ts (X=Profile, Y=About/Trophies, Start=Settings, Select=Search). */
 static uint32_t sample_gamepad_ui_keys(SDL_Gamepad *pad) {
   if (!pad) return 0u;
   uint32_t held = 0u;
@@ -958,24 +981,50 @@ static uint32_t sample_gamepad_ui_keys(SDL_Gamepad *pad) {
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) held |= DP_UI_SETTINGS;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) held |= DP_UI_BACK;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) held |= DP_UI_SEARCH;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) held |= DP_UI_ABOUT;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) held |= (DP_UI_ABOUT | DP_UI_TROPHIES);
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK)) held |= DP_UI_ZOOM;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK)) held |= DP_UI_SOUND;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) held |= (DP_UI_TAB_PREV | DP_UI_PREV_PART);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) held |= (DP_UI_TAB_NEXT | DP_UI_NEXT_PART);
+  if ((int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > TRIGGER_THRESHOLD) held |= DP_UI_PAGE_PREV;
+  if ((int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > TRIGGER_THRESHOLD) held |= DP_UI_PAGE_NEXT;
   return held;
 }
 
-/* Dominant controller menu direction for held-direction repeat (0.55 stick deadzone, matching launcher.ts). */
-static uint32_t sample_gamepad_ui_dir(SDL_Gamepad *pad) {
-  if (!pad) return 0u;
-  enum { MENU_STICK_DEADZONE = 18022 }; /* 0.55 * 32767 */
+/* Dominant controller menu direction for held-direction repeat with radial hysteresis (0.55 engage, 0.38 release). */
+static uint32_t sample_gamepad_ui_dir(dp_host *host) {
+  if (!host || !host->gamepad) {
+    if (host) host->stick_ui_dir = 0;
+    return 0u;
+  }
+  SDL_Gamepad *pad = host->gamepad;
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) { host->stick_ui_dir = 0; return DP_UI_RIGHT; }
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT))  { host->stick_ui_dir = 0; return DP_UI_LEFT; }
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN))  { host->stick_ui_dir = 0; return DP_UI_DOWN; }
+  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP))    { host->stick_ui_dir = 0; return DP_UI_UP; }
+
   int16_t lx = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
   int16_t ly = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || lx > MENU_STICK_DEADZONE) return DP_UI_RIGHT;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || lx < -MENU_STICK_DEADZONE) return DP_UI_LEFT;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || ly > MENU_STICK_DEADZONE) return DP_UI_DOWN;
-  if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) || ly < -MENU_STICK_DEADZONE) return DP_UI_UP;
-  return 0u;
+  double nx = (double)lx / 32767.0;
+  double ny = (double)ly / 32767.0;
+  if (nx < -1.0) nx = -1.0;
+  if (nx > 1.0) nx = 1.0;
+  if (ny < -1.0) ny = -1.0;
+  if (ny > 1.0) ny = 1.0;
+
+  double mag = SDL_sqrt(nx * nx + ny * ny);
+  double threshold = host->stick_ui_dir ? 0.38 : 0.55;
+  if (mag < threshold) {
+    host->stick_ui_dir = 0;
+    return 0u;
+  }
+  double ax = SDL_fabs(nx);
+  double ay = SDL_fabs(ny);
+  uint32_t dir = (ax >= ay)
+    ? (nx >= 0.0 ? DP_UI_RIGHT : DP_UI_LEFT)
+    : (ny >= 0.0 ? DP_UI_DOWN : DP_UI_UP);
+  host->stick_ui_dir = (int)dir;
+  return dir;
 }
 
 /* Takes in what the system says of the window itself. Returns 1 when `ev` was such news. */
@@ -986,6 +1035,14 @@ static int take_window_event(dp_host *host, const SDL_Event *ev) {
       host->fullscreen = ev->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
       host->pointer_moved_ms = SDL_GetTicks();
       break;
+    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+      host->touch_tex_sig = 0u;
+      if (host->renderer && !host->touch_present_mode) {
+        (void)update_logical_presentation(host);
+      }
+      if (host->touch_controls_active) refresh_touch_layout(host);
+      return 1;
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_RESIZED:
     case SDL_EVENT_WINDOW_MAXIMIZED:
@@ -1027,12 +1084,13 @@ static void sync_held_input_state(dp_host *host) {
     phys_now = sample_sdl_pad_mask(host->gamepad, lx, ly, rx, ry, lt, rt);
     host->prev_pad_mask = host->inj_pad_mask | phys_now;
     host->prev_pad_ui_keys = sample_gamepad_ui_keys(host->gamepad);
-    host->pad_rep_dir = sample_gamepad_ui_dir(host->gamepad);
+    host->pad_rep_dir = sample_gamepad_ui_dir(host);
     host->pad_rep_next_ms = SDL_GetTicks() + (uint64_t)DP_PAD_REPEAT_DELAY_MS;
     host->prev_guide_down = SDL_GetGamepadButton(host->gamepad, SDL_GAMEPAD_BUTTON_GUIDE) ? 1 : 0;
   } else {
     host->prev_pad_mask = host->inj_pad_mask;
     host->prev_pad_ui_keys = 0u;
+    host->stick_ui_dir = 0;
     host->prev_guide_down = 0;
   }
   host->prev_ui_keys = host->prev_pad_ui_keys;
@@ -1209,6 +1267,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
                        host->has_touch, host->touch_x, host->touch_y, host->touch_w, host->touch_h);
   host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
+  host->overlay_alpha = 255u;
   init_button_map(host, config);
 
   host->ui_scale = config->ui_scale;
@@ -1259,17 +1318,26 @@ void dp_host_clear_audio(dp_host *host) {
   if (host->audio) SDL_ResumeAudioStreamDevice(host->audio);
 }
 
+void dp_host_set_title(dp_host *host, const char *title) {
+  if (!host || !host->window) return;
+  const char *t = (title && title[0]) ? title : "Dreamports";
+  (void)SDL_SetWindowTitle(host->window, t);
+}
+
 int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!host || !config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid host reconfigure arguments", NULL);
     return 0;
   }
+  const int was_native_ui = host->native_ui;
+  const int next_native_ui = config->native_ui ? 1 : 0;
   const char *title = config->title && config->title[0] ? config->title : "Dreamports";
   if (host->window) SDL_SetWindowTitle(host->window, title);
 
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->display_scale = config->display_scale;
-  host->native_ui = config->native_ui ? 1 : 0;
+  host->native_ui = next_native_ui;
+  if (was_native_ui != next_native_ui) host->cover_active = 0;
   if (host->gpu_mode != config->gpu_mode) {
     dp_gpu_backend_destroy(host->gpu);
     host->gpu = NULL;
@@ -1289,7 +1357,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->view_w = 0;
   host->view_h = 0;
   memset(&host->menu_pull, 0, sizeof host->menu_pull);
-  host->pointer_away = 0;
+  if (host->input_mode == DP_UI_INPUT_TOUCH) host->pointer_away = 0;
   host->touch_tex_sig = 0u;
   if (config->headless_win_w > 0) host->headless_win_w = config->headless_win_w;
   if (config->headless_win_h > 0) host->headless_win_h = config->headless_win_h;
@@ -1328,7 +1396,7 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
     if (!open_audio_stream(host, target_rate, st.volume, st.muted, error_buf, error_size)) {
       return 0;
     }
-  } else {
+  } else if (was_native_ui != next_native_ui) {
     dp_host_clear_audio(host);
   }
   return 1;
@@ -1459,11 +1527,14 @@ void dp_host_inject_ui_pad(dp_host *host, dp_pad_code pad) {
     case DP_PAD_A: k = DP_UI_ACTIVATE; break;
     case DP_PAD_B: k = DP_UI_BACK; break;
     case DP_PAD_X: k = DP_UI_PROFILE | DP_UI_SECONDARY; break;
-    case DP_PAD_Y: k = DP_UI_ABOUT; break;
+    case DP_PAD_Y: k = DP_UI_ABOUT | DP_UI_TROPHIES; break;
     case DP_PAD_LB: k = DP_UI_TAB_PREV | DP_UI_PREV_PART; break;
     case DP_PAD_RB: k = DP_UI_TAB_NEXT | DP_UI_NEXT_PART; break;
+    case DP_PAD_LT: k = DP_UI_PAGE_PREV; break;
+    case DP_PAD_RT: k = DP_UI_PAGE_NEXT; break;
     case DP_PAD_BACK: k = DP_UI_SEARCH; break;
     case DP_PAD_START: k = DP_UI_SETTINGS; break;
+    case DP_PAD_LS: k = DP_UI_ZOOM; break;
     case DP_PAD_RS: k = DP_UI_SOUND; break;
     case DP_PAD_DPAD_UP: k = DP_UI_UP; break;
     case DP_PAD_DPAD_DOWN: k = DP_UI_DOWN; break;
@@ -1535,10 +1606,11 @@ void dp_host_set_key_pick(dp_host *host, int on) {
   if (host) host->picking_key = on ? 1 : 0;
 }
 
-/* In full screen the pointer goes away once it has stayed still for three seconds, and comes back as it moves. */
+/* Hides the OS cursor immediately during gamepad use (windowed or fullscreen) and after 3 s idle in fullscreen. */
 static void pace_pointer(dp_host *host) {
-  if (host->headless) return;
-  int hide = host->fullscreen && SDL_GetTicks() - host->pointer_moved_ms > 3000u;
+  if (!host || host->headless) return;
+  int hide = (host->input_mode == DP_UI_INPUT_PAD) ||
+             (host->fullscreen && SDL_GetTicks() - host->pointer_moved_ms > 3000u);
   if (hide == host->pointer_hidden) return;
   host->pointer_hidden = hide;
   if (hide) (void)SDL_HideCursor();
@@ -1689,9 +1761,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         }
       }
     } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-      host->pointer_moved_ms = SDL_GetTicks();
       const int by_touch = ev.button.which == SDL_TOUCH_MOUSEID;
       if (!by_touch) {
+        host->pointer_moved_ms = SDL_GetTicks();
         host->input_mode = DP_UI_INPUT_KEYS;
         host->pointer_away = 0;
       }
@@ -1714,11 +1786,43 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         host->mouse_has_pos = 1;
       }
     } else if (ev.type == SDL_EVENT_MOUSE_MOTION) {
-      host->pointer_moved_ms = SDL_GetTicks();
-      if (ev.motion.which != SDL_TOUCH_MOUSEID) host->pointer_away = 0;
-      host->last_mouse_wx = ev.motion.x;
-      host->last_mouse_wy = ev.motion.y;
-      host->mouse_has_pos = 1;
+      const int real_mouse = (ev.motion.which != SDL_TOUCH_MOUSEID);
+      if (real_mouse) {
+        float rel2 = ev.motion.xrel * ev.motion.xrel + ev.motion.yrel * ev.motion.yrel;
+        int moved_enough = 0;
+        if (!host->mouse_has_pos) {
+          if (!host->pointer_away && host->input_mode != DP_UI_INPUT_PAD) {
+            moved_enough = 1;
+          } else if (rel2 > 4.0f) {
+            moved_enough = 1;
+          } else {
+            host->last_mouse_wx = ev.motion.x;
+            host->last_mouse_wy = ev.motion.y;
+            host->mouse_has_pos = 1;
+          }
+        } else {
+          float dx = ev.motion.x - host->last_mouse_wx;
+          float dy = ev.motion.y - host->last_mouse_wy;
+          float dist2 = dx * dx + dy * dy;
+          moved_enough = (dist2 > 4.0f || rel2 > 4.0f);
+        }
+        if (moved_enough) {
+          host->pointer_moved_ms = SDL_GetTicks();
+          host->pointer_away = 0;
+          if (host->input_mode == DP_UI_INPUT_PAD) host->input_mode = DP_UI_INPUT_KEYS;
+          host->last_mouse_wx = ev.motion.x;
+          host->last_mouse_wy = ev.motion.y;
+          host->mouse_has_pos = 1;
+        } else if (!host->pointer_away && host->input_mode != DP_UI_INPUT_PAD) {
+          host->last_mouse_wx = ev.motion.x;
+          host->last_mouse_wy = ev.motion.y;
+          host->mouse_has_pos = 1;
+        }
+      } else {
+        host->last_mouse_wx = ev.motion.x;
+        host->last_mouse_wy = ev.motion.y;
+        host->mouse_has_pos = 1;
+      }
     } else if (ev.type == SDL_EVENT_TEXT_INPUT) {
       if (ev.text.text) {
         size_t cur = strlen(out->text_input);
@@ -1731,6 +1835,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     } else if (ev.type == SDL_EVENT_MOUSE_WHEEL) {
       if (ev.wheel.y > 0.0f) out->mouse_wheel_y += 1;
       else if (ev.wheel.y < 0.0f) out->mouse_wheel_y -= 1;
+      out->wheel_x_px += ev.wheel.x * 48.0f;
+      out->wheel_y_px += ev.wheel.y * 48.0f;
     } else if (ev.type == SDL_EVENT_DROP_BEGIN) {
       free_string_list(host->drop_paths, &host->drop_count);
       host->drag_hover = 1;
@@ -1752,7 +1858,10 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     } else if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
       if (!host->gamepad) {
         host->gamepad = SDL_OpenGamepad(ev.gdevice.which);
-        if (host->gamepad) host->gamepad_id = ev.gdevice.which;
+        if (host->gamepad) {
+          host->gamepad_id = ev.gdevice.which;
+          host->pad_style = pad_style_from_sdl(host->gamepad);
+        }
       }
     } else if (in_menu && ev.type >= SDL_EVENT_FINGER_DOWN && ev.type <= SDL_EVENT_FINGER_CANCELED &&
                ev.tfinger.touchID == SDL_MOUSE_TOUCHID) {
@@ -1771,6 +1880,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
         SDL_CloseGamepad(host->gamepad);
         host->gamepad = NULL;
         host->gamepad_id = 0;
+        host->pad_style = 0;
+        host->stick_ui_dir = 0;
         open_first_gamepad(host);
       }
     }
@@ -1780,7 +1891,6 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   if (!host->headless && host->window && SDL_GetTicks() - host->fullscreen_asked_ms > 1500u) {
     host->fullscreen = (SDL_GetWindowFlags(host->window) & SDL_WINDOW_FULLSCREEN) ? 1 : 0;
   }
-  pace_pointer(host);
   tell_window_place(host, 0);
 
   int numkeys = 0;
@@ -1806,7 +1916,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     out->input.trigger_r = rt > 0 ? (uint8_t)(rt >> 7) : 0u;
 
     pad_ui = sample_gamepad_ui_keys(host->gamepad);
-    pad_dir = sample_gamepad_ui_dir(host->gamepad);
+    pad_dir = sample_gamepad_ui_dir(host);
     /* Right stick vertical scrolls open views (launcher.ts: |ry| > 0.2 -> ry * 16 px). */
     if (ry > 6553 || ry < -6553) {
       int dy = (int)((double)ry / 32767.0 * 16.0);
@@ -1918,6 +2028,11 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     host->input_mode = DP_UI_INPUT_PAD;
   }
   if (pad_edges != 0u || pad_ui_edges != 0u) host->input_mode = DP_UI_INPUT_PAD;
+  pace_pointer(host);
+  if (!click_this_frame &&
+      (host->input_mode == DP_UI_INPUT_PAD || event_edges != 0u || pad_ui_edges != 0u || host->pointer_hidden)) {
+    host->pointer_away = 1;
+  }
   host->prev_pad_ui_keys = pad_ui;
   host->prev_ui_keys = pad_ui | pad_dir;
   out->ui_keys = event_edges | pad_ui_edges;
@@ -1980,8 +2095,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     }
     float use_wx = click_this_frame ? click_wx : wx;
     float use_wy = click_this_frame ? click_wy : wy;
-    host->settings_btn_hover = (host->touch_controls_active && !host->headless && !touch_overlay_active(host) &&
-                                point_in_settings_btn(host, use_wx, use_wy)) ? 1 : 0;
+    host->settings_btn_hover = (!host->pointer_away && host->touch_controls_active && !host->headless &&
+                                !touch_overlay_active(host) && point_in_settings_btn(host, use_wx, use_wy)) ? 1 : 0;
     if (click_this_frame && host->touch_controls_active && !host->headless && !touch_overlay_active(host) &&
         point_in_settings_btn(host, click_wx, click_wy)) {
       out->sheet_toggle = 1;
@@ -1993,7 +2108,10 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     dp_touch_pull_news news = { 0, 0, 0, 0 };
     if (in_menu) {
       /* anything else that moves in the menu ends a glide */
-      if (out->ui_keys != 0u || out->mouse_wheel_y != 0 || out->pad_scroll_y != 0 || click_this_frame) dp_touch_pull_stop(&host->menu_pull);
+      if (out->ui_keys != 0u || out->mouse_wheel_y != 0 || out->wheel_x_px != 0.0f || out->wheel_y_px != 0.0f ||
+          out->pad_scroll_y != 0 || click_this_frame) {
+        dp_touch_pull_stop(&host->menu_pull);
+      }
       dp_touch_pull_step(&host->menu_pull, menu_clock_ms(host), &news);
       out->finger.down = host->menu_pull.down;
       out->finger.landed = news.landed;
@@ -2003,7 +2121,6 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       out->finger.y = (int)host->menu_pull.y;
       out->finger.scroll_x = news.scroll_x;
       out->finger.scroll_y = news.scroll_y;
-      out->pointer_away = host->pointer_away;
       if (host->menu_pull.down) out->mouse_down = 1;
     }
     int by_finger = news.tapped || out->finger.down;
@@ -2087,6 +2204,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
 
   if (host->inj_mouse_clicked) {
     host->input_mode = DP_UI_INPUT_KEYS;
+    host->pointer_away = 0;
     out->mouse_x = host->inj_mouse_x;
     out->mouse_y = host->inj_mouse_y;
     out->menu_mouse_x = host->inj_mouse_x;
@@ -2095,6 +2213,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     host->inj_mouse_clicked = 0;
   }
 
+  out->pointer_away = host->pointer_away;
+  out->pad_style = host->pad_style;
   out->drag_hover = host->drag_hover;
   out->drop_ready = host->drop_ready;
   out->system_theme = host->system_theme;
@@ -2122,10 +2242,14 @@ int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, in
   if (!host) return 0;
   if (!overlay || !overlay->pixels || overlay->width <= 0 || overlay->height <= 0) {
     host->overlay_active = 0;
+    host->overlay_offset_y = 0;
+    host->overlay_alpha = 255u;
     return 1;
   }
   host->overlay_margin_x = margin_x >= 0 ? margin_x : 8;
   host->overlay_margin_y = margin_y >= 0 ? margin_y : 8;
+  host->overlay_offset_y = 0;
+  host->overlay_alpha = 255u;
   host->overlay_active = 1;
   if (host->headless || !host->renderer) {
     host->overlay_width = overlay->width;
@@ -2152,6 +2276,12 @@ int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, in
   }
   int stride = overlay->stride_pixels > 0 ? overlay->stride_pixels : overlay->width;
   return SDL_UpdateTexture(host->overlay_texture, NULL, overlay->pixels, stride * (int)sizeof(uint32_t)) ? 1 : 0;
+}
+
+void dp_host_set_overlay_anim(dp_host *host, int offset_y_px, uint8_t alpha) {
+  if (!host) return;
+  host->overlay_offset_y = offset_y_px;
+  host->overlay_alpha = alpha;
 }
 
 static uint64_t touch_sig_mix(uint64_t h, uint64_t v) {
@@ -2227,7 +2357,10 @@ static void draw_cover(dp_host *host, int area_w, int area_h) {
 /* The notice in the top right corner of what a game under the touch buttons shows. */
 static void draw_touch_notice(dp_host *host) {
   const dp_touch_rect *gr = &host->touch_layout.game_rect;
-  if (!host->overlay_active || !host->overlay_texture || host->overlay_width <= 0 || host->overlay_height <= 0 || gr->w <= 0) return;
+  if (!host->overlay_active || !host->overlay_texture || host->overlay_width <= 0 ||
+      host->overlay_height <= 0 || host->overlay_alpha == 0u || gr->w <= 0) {
+    return;
+  }
   float k = dp_host_menu_scale(host);
   float max_w = (float)gr->w > 24.0f * k ? (float)gr->w - 16.0f * k : (float)gr->w;
   float draw_w = (float)host->overlay_width * k;
@@ -2238,14 +2371,48 @@ static void draw_touch_notice(dp_host *host) {
   }
   float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x * k;
   if (ox < (float)gr->x + 4.0f * k) ox = (float)gr->x + 4.0f * k;
-  float oy = (float)gr->y + (float)host->overlay_margin_y * k;
+  float oy = (float)gr->y + (float)(host->overlay_margin_y + host->overlay_offset_y) * k;
   SDL_FRect od = { ox, oy, draw_w, draw_h };
   SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
+  SDL_SetTextureAlphaMod(host->overlay_texture, host->overlay_alpha);
   SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &od);
 }
 
+/* Draws the active top-right overlay in crisp window/menu pixel coordinates with vertical slide + alpha mod. */
+static void draw_window_overlay(dp_host *host, int restore_logical) {
+  if (!host || !host->renderer || !host->overlay_active || !host->overlay_texture ||
+      host->overlay_width <= 0 || host->overlay_height <= 0 || host->overlay_alpha == 0u) {
+    return;
+  }
+  int win_w = 0, win_h = 0;
+  get_real_size(host, &win_w, &win_h);
+  (void)win_h;
+  if (restore_logical) {
+    (void)SDL_SetRenderLogicalPresentation(host->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+  }
+  float k = dp_host_menu_scale(host);
+  float max_w = (float)win_w > 24.0f * k ? (float)win_w - 16.0f * k : (float)win_w;
+  float margin_x = (float)host->overlay_margin_x * k;
+  float draw_w = (float)host->overlay_width * k;
+  float draw_h = (float)host->overlay_height * k;
+  if (draw_w > max_w && max_w > 0.0f) {
+    draw_h *= max_w / draw_w;
+    draw_w = max_w;
+  }
+  float ox = (float)win_w - draw_w - margin_x;
+  if (ox < margin_x) ox = margin_x;
+  float oy = (float)(host->overlay_margin_y + host->overlay_offset_y) * k;
+  SDL_FRect dst = { ox, oy, draw_w, draw_h };
+  SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
+  SDL_SetTextureAlphaMod(host->overlay_texture, host->overlay_alpha);
+  SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
+  if (restore_logical) {
+    (void)update_logical_presentation(host);
+  }
+}
+
 static int present_texture(dp_host *host, int show) {
-  int covered = host->cover_active && host->cover_texture && !host->native_ui;
+  int covered = host->cover_active && host->cover_texture;
   if (!host->native_ui) SDL_SetTextureScaleMode(host->texture, SDL_SCALEMODE_NEAREST);
 
   if (touch_overlay_active(host)) {
@@ -2312,7 +2479,7 @@ static int present_texture(dp_host *host, int show) {
     return 1;
   }
 
-  if (covered) {
+  if (covered && !host->native_ui) {
     /* the cover lies over the bars beside the game too, so the whole window is drawn in its own measures, as it
        is under the touch controls, and the game put where the usual presentation would have it */
     int win_w = 0, win_h = 0;
@@ -2346,22 +2513,7 @@ static int present_texture(dp_host *host, int show) {
     game_rect_in_window(host, win_w, win_h, &game_dst);
     SDL_RenderTexture(host->renderer, host->texture, NULL, &game_dst);
 
-    if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0) {
-      float k = dp_host_menu_scale(host);
-      float max_w = (float)win_w > 24.0f * k ? (float)win_w - 16.0f * k : (float)win_w;
-      float margin_x = (float)host->overlay_margin_x * k;
-      float draw_w = (float)host->overlay_width * k;
-      float draw_h = (float)host->overlay_height * k;
-      if (draw_w > max_w && max_w > 0.0f) {
-        draw_h *= max_w / draw_w;
-        draw_w = max_w;
-      }
-      float ox = (float)win_w - draw_w - margin_x;
-      if (ox < margin_x) ox = margin_x;
-      SDL_FRect dst = { ox, (float)host->overlay_margin_y * k, draw_w, draw_h };
-      SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
-      SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
-    }
+    draw_window_overlay(host, 0);
     draw_desktop_settings_button(host);
     if (show) SDL_RenderPresent(host->renderer);
     return 1;
@@ -2383,25 +2535,13 @@ static int present_texture(dp_host *host, int show) {
     menu_picture_rect(host, host->tex_width, host->tex_height, win_w, win_h, &menu_dst);
     SDL_SetTextureScaleMode(host->texture, menu_scale_mode(dp_host_menu_scale(host)));
     SDL_RenderTexture(host->renderer, host->texture, NULL, &menu_dst);
+    draw_window_overlay(host, 0);
+    if (covered) draw_cover(host, win_w, win_h);
     if (show) SDL_RenderPresent(host->renderer);
     return 1;
   }
   SDL_RenderTexture(host->renderer, host->texture, NULL, NULL);
-  if (host->overlay_active && host->overlay_texture && host->overlay_width > 0 && host->overlay_height > 0) {
-    int max_w = host->tex_width > 24 ? host->tex_width - 16 : host->tex_width;
-    float draw_w = (float)host->overlay_width;
-    float draw_h = (float)host->overlay_height;
-    if (draw_w > (float)max_w && max_w > 0) {
-      float scale = (float)max_w / draw_w;
-      draw_w = (float)max_w;
-      draw_h *= scale;
-    }
-    float ox = (float)host->tex_width - draw_w - (float)host->overlay_margin_x;
-    if (ox < (float)host->overlay_margin_x) ox = (float)host->overlay_margin_x;
-    float oy = (float)host->overlay_margin_y;
-    SDL_FRect dst = { ox, oy, draw_w, draw_h };
-    SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
-  }
+  draw_window_overlay(host, 1);
   draw_desktop_settings_button(host);
   if (show) SDL_RenderPresent(host->renderer);
   return 1;
@@ -2495,6 +2635,10 @@ int dp_host_gamepad_connected(const dp_host *host) {
   return (host && (host->gamepad != NULL || host->inj_pad_connected)) ? 1 : 0;
 }
 
+int dp_host_pad_style(const dp_host *host) {
+  return host ? host->pad_style : 0;
+}
+
 dp_ui_input_mode dp_host_input_mode(const dp_host *host) {
   return host ? host->input_mode : DP_UI_INPUT_KEYS;
 }
@@ -2502,6 +2646,8 @@ dp_ui_input_mode dp_host_input_mode(const dp_host *host) {
 void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode) {
   if (!host) return;
   host->input_mode = mode;
+  if (mode == DP_UI_INPUT_PAD) host->pointer_away = 1;
+  pace_pointer(host);
 }
 
 void dp_host_set_display_scale(dp_host *host, int display_scale) {
@@ -2782,6 +2928,10 @@ void dp_host_set_lifecycle_hook(dp_host *host, dp_host_lifecycle_fn fn, void *us
 
 void dp_host_close(dp_host *host) {
   if (host) {
+    if (host->pointer_hidden && !host->headless) {
+      (void)SDL_ShowCursor();
+      host->pointer_hidden = 0;
+    }
     tell_window_place(host, 1);
     if (host->watch_fn) {
       SDL_RemoveEventWatch(host->watch_fn, host);

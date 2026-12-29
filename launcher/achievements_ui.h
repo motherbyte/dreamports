@@ -25,6 +25,13 @@ extern "C" {
 #define DP_ACHIEVEMENTS_UI_HEIGHT DP_SETUP_HEIGHT
 #define DP_ACHIEVEMENT_TOAST_WIDTH 260
 #define DP_ACHIEVEMENT_TOAST_HEIGHT 44
+#define DP_ACHIEVEMENTS_UI_MAX_ORDERED 512
+
+typedef struct dp_ach_cached_entry {
+  int orig_idx;
+  int earned;
+  int64_t ts;
+} dp_ach_cached_entry;
 
 typedef enum dp_achievements_action {
   DP_ACHIEVEMENTS_ACT_NONE = 0,
@@ -58,8 +65,12 @@ typedef struct dp_achievements_ui {
   int selected;
   int scroll;
   int max_scroll;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
   int focus_back;
   int keyed;
+  int last_sound;
   int prev_mouse_x;
   int prev_mouse_y;
   int hover_x;
@@ -80,6 +91,13 @@ typedef struct dp_achievements_ui {
   int labels_row_y;
   dp_ui_view_anim view_anim;
   dp_ui_fade_buf fade_buf;
+  int cached_valid;
+  char cached_game_id[128];
+  uint32_t cached_ach_count;
+  int cached_total;
+  int cached_earned_n;
+  int cached_locked_n;
+  dp_ach_cached_entry cached_order[DP_ACHIEVEMENTS_UI_MAX_ORDERED];
 } dp_achievements_ui;
 
 /** Initializes selection and scroll state for the Achievements screen. */
@@ -122,6 +140,12 @@ void dp_achievements_ui_set_labels(
   int card_w,
   int row_y
 );
+
+/** Sets whether keyboard/gamepad focus outlines should be shown on entry. */
+void dp_achievements_ui_set_keyed(dp_achievements_ui *ui, int keyed);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_achievements_ui_last_sound(const dp_achievements_ui *ui);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_achievements_ui_set_mouse_down(dp_achievements_ui *ui, int mouse_down);
