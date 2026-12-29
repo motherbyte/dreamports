@@ -477,6 +477,8 @@ static dp_sock_t tcp_connect_host(
   char *err,
   size_t err_size
 ) {
+  /* the fallback message below is written only when nothing more precise was, so start from nothing */
+  if (err && err_size) err[0] = '\0';
   if (req_canceled(deadline_ctx->req)) {
     set_err(err, err_size, "Request cancelled.");
     return DP_INVALID_SOCK;
@@ -1765,6 +1767,8 @@ static int is_redirect_status(int status) {
 }
 
 int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t err_size) {
+  /* callers pass stack buffers; the send and read fallbacks test err[0], so it starts empty */
+  if (err && err_size) err[0] = '\0';
   if (res) memset(res, 0, sizeof *res);
   if (!req || !res || !req->method || !req->server_url || !req->path_query) {
     set_err(err, err_size, "Invalid HTTP request.");
