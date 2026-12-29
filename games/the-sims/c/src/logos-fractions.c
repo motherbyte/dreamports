@@ -201,3 +201,13 @@ void apart_001F0BC8(const float_bits *from, float_parts *to) {
     to->fraction = fraction << 7 | 0x40000000;
   }
 }
+
+/** 0x001F1628: a float put together from its parts, each given by itself */
+float together_001F1628(u32 kind, u32 negative, int power, u32 fraction) {
+  float_parts from;
+  from.kind = kind;
+  from.negative = negative;
+  from.power = power;
+  from.fraction = fraction;
+  return together_001F0AB8(&from);
+}
