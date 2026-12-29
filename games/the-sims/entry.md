@@ -17,6 +17,10 @@ sources:
     href: https://github.com/gcc-mirror/gcc/blob/releases/gcc-2.95.3/gcc/libgcc2.c
     license: GPL-2.0-or-later, with its library exception
     use: guide
+  - name: fdlibm, the C library's sums, by Sun Microsystems
+    href: https://www.netlib.org/fdlibm/readme
+    license: Sun's own, free to use, copy, modify and distribute with its notice kept
+    use: guide
 ownCopy:
   confirm: "I own The Sims"
   links:
