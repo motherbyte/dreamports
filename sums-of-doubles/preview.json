@@ -1,0 +1,10 @@
+{
+  "game": "the-sims/c",
+  "title": "The Sims Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2789-functions-001eff90",
+  "commit": "90b457ed18cf5bb6dc144d4666708e2500a3fb60",
+  "made": "2026-12-29T00:58:05.058Z",
+  "about": "Six more functions of switching on and the logos are written in C, four of them the console's sums of doubles, each the original's own bytes."
+}
