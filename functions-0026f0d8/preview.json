@@ -1,0 +1,10 @@
+{
+  "game": "the-sims/c",
+  "title": "The Sims Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2791-functions-0026f0d8",
+  "commit": "da9395956ae4f46ca541583630e80193c5691b2d",
+  "made": "2026-12-29T00:57:04.406Z",
+  "about": "The last seven of the twenty functions from 0026F0D8 to 002A39E8 that switching on and the logos run are written in C, so all twenty now have their proof."
+}
