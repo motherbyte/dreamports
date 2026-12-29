@@ -87,8 +87,11 @@ function tscBin() {
 export async function runCheck(args = process.argv.slice(2)) {
   const skipArg = args.find(a => a.startsWith('--skip='));
   const skip = new Set((skipArg ? skipArg.slice(7).split(',') : []).filter(Boolean));
-  const excludeArg = args.find(a => a.startsWith('--exclude-test='));
-  const unitArgs = excludeArg ? [`--exclude=${excludeArg.slice(15)}`] : [];
+  const unitArgs = [];
+  for (const arg of args) {
+    if (arg.startsWith('--exclude=')) unitArgs.push(arg);
+    else if (arg.startsWith('--exclude-test=')) unitArgs.push(`--exclude=${arg.slice(15)}`);
+  }
   const [astroCmd, astroPrefix] = astroBin();
   const [tscCmd, tscPrefix] = tscBin();
 

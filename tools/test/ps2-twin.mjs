@@ -22,7 +22,7 @@ import { twinsIn } from '../gba/match.mjs';
 import { checkFile, gpOf, imageOf, openPs2Build } from '../ps2/twin.mjs';
 import { buildCaller, EE_REGISTERS, Original, REWROTE } from '../ps2/original.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../ps2/twin-memories.mjs';
-import { madeUpElf } from './ps2-twin/program.mjs';
+import { MODE, madeUpElf } from './ps2-twin/program.mjs';
 
 const GAME = fileURLToPath(new URL('./ps2-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'ps2-twin-test');
@@ -176,10 +176,10 @@ try {
   const folder = join(work, 'memories');
   const taken = await takeMemories({ plays: [{ name: 'made-up play', starts: played.starts }], addresses, folder, key: memoriesKey({ sha1: 'made-up', addresses, plays: ['made-up play'] }) });
   const memories = openMemories(folder);
-  check(taken.memories === 11 && memories.of(labels.moded).length === 1 && new DataView(memories.of(labels.moded)[0].image.buffer).getUint32(labels.mode, true) === 0x1234ABCD, `a memory is kept of each, ${taken.memories} in ${taken.bytes} bytes, and moded's has the mode play set`);
+  check(taken.memories === 11 && memories.of(labels.moded).length === 1 && new DataView(memories.of(labels.moded)[0].image.buffer).getUint32(labels.mode, true) === MODE, `a memory is kept of each, ${taken.memories} in ${taken.bytes} bytes, and moded's has the mode play set`);
   const fromPlay = await tried([], {}, memories);
   check(same.every(name => fromPlay[name]?.kind === 'same' && fromPlay[name].whole), `from them every twin is the same over every path, moded too (${same.filter(name => !fromPlay[name]?.whole).map(name => `${name} ${fromPlay[name]?.kind} ${fromPlay[name]?.line}`).join('; ')})`);
-  const slip = [['return mode == 0x1234ABCD ? a + 1 : a;', 'return mode == 0x1234ABCD ? a + 2 : a;']];
+  const slip = [['return mode << 3 == 0x12350000 ? a + 1 : a;', 'return (uint32_t)mode << 3 == 0x12350000 ? a + 2 : a;']];
   const unseen = await tried(slip);
   check(unseen.moded?.kind === 'same' && !unseen.moded.whole, 'a slip on the way only play takes passes unseen from the program as it loads, with its path said to be left out');
   const seen = await tried(slip, {}, memories);
