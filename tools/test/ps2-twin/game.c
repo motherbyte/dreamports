@@ -102,7 +102,7 @@ int ten(int a, int b, int c, int d, int e, int f, int g, int h, int i, int j) {
 
 /** 0x00100220: one more when the game is in the mode only play puts it in */
 int moded(int a) {
-  return mode == 0x1234ABCD ? a + 1 : a;
+  return mode << 3 == 0x12350000 ? a + 1 : a;
 }
 
 /** 0x0010001C: the rest, one after another, and the first of the table through its pointer */
