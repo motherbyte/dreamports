@@ -21,12 +21,102 @@
 
 #include <stdio.h>
 #include <string.h>
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
 
 static MODULE_INSTANCE game;
 // not started yet, running, or stopped for good
 static enum { WAITING, RUNNING, STOPPED } state;
 // the function of the original the game last called with no C for it, if that's why it stopped
 static char missing[256];
+
+#if !defined(_WIN32)
+// Restrict wasm-rt's process-wide SIGSEGV/SIGBUS trap handler to threads actively inside a module call,
+// and restore whatever handlers existed before wasm_rt_init() when shutting down.
+static struct sigaction prev_sigsegv;
+static struct sigaction prev_sigbus;
+static struct sigaction wasm_sigsegv;
+static struct sigaction wasm_sigbus;
+static int sig_wrapped;
+static WASM_RT_THREAD_LOCAL volatile sig_atomic_t in_wasm_call;
+
+static void dp_wasm_sig_wrapper(int sig, siginfo_t *si, void *ucontext) {
+  if (in_wasm_call > 0) {
+    const struct sigaction *wa = (sig == SIGBUS) ? &wasm_sigbus : &wasm_sigsegv;
+    if ((wa->sa_flags & SA_SIGINFO) && wa->sa_sigaction) {
+      wa->sa_sigaction(sig, si, ucontext);
+      return;
+    }
+    if (wa->sa_handler && wa->sa_handler != SIG_DFL && wa->sa_handler != SIG_IGN) {
+      wa->sa_handler(sig);
+      return;
+    }
+  }
+  const struct sigaction *prev = (sig == SIGBUS) ? &prev_sigbus : &prev_sigsegv;
+  if ((prev->sa_flags & SA_SIGINFO) && prev->sa_sigaction) {
+    prev->sa_sigaction(sig, si, ucontext);
+    return;
+  }
+  if (prev->sa_handler && prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN) {
+    prev->sa_handler(sig);
+    return;
+  }
+  struct sigaction dfl;
+  memset(&dfl, 0, sizeof dfl);
+  dfl.sa_handler = SIG_DFL;
+  sigemptyset(&dfl.sa_mask);
+  (void)sigaction(sig, &dfl, NULL);
+  raise(sig);
+}
+
+static void save_prev_signals(void) {
+  memset(&prev_sigsegv, 0, sizeof prev_sigsegv);
+  memset(&prev_sigbus, 0, sizeof prev_sigbus);
+  (void)sigaction(SIGSEGV, NULL, &prev_sigsegv);
+  (void)sigaction(SIGBUS, NULL, &prev_sigbus);
+}
+
+static void wrap_wasm_signals(void) {
+  memset(&wasm_sigsegv, 0, sizeof wasm_sigsegv);
+  memset(&wasm_sigbus, 0, sizeof wasm_sigbus);
+  if (sigaction(SIGSEGV, NULL, &wasm_sigsegv) != 0 ||
+      sigaction(SIGBUS, NULL, &wasm_sigbus) != 0) {
+    return;
+  }
+  if (!(wasm_sigsegv.sa_flags & SA_SIGINFO) || wasm_sigsegv.sa_sigaction == dp_wasm_sig_wrapper) {
+    return;
+  }
+  struct sigaction sa_segv;
+  memset(&sa_segv, 0, sizeof sa_segv);
+  sa_segv.sa_flags = wasm_sigsegv.sa_flags | SA_SIGINFO;
+  sigemptyset(&sa_segv.sa_mask);
+  sa_segv.sa_sigaction = dp_wasm_sig_wrapper;
+
+  struct sigaction sa_bus;
+  memset(&sa_bus, 0, sizeof sa_bus);
+  sa_bus.sa_flags = wasm_sigbus.sa_flags | SA_SIGINFO;
+  sigemptyset(&sa_bus.sa_mask);
+  sa_bus.sa_sigaction = dp_wasm_sig_wrapper;
+
+  if (sigaction(SIGSEGV, &sa_segv, NULL) == 0 && sigaction(SIGBUS, &sa_bus, NULL) == 0) {
+    sig_wrapped = 1;
+  }
+}
+
+static void restore_prev_signals(void) {
+  if (!sig_wrapped) return;
+  (void)sigaction(SIGSEGV, &prev_sigsegv, NULL);
+  (void)sigaction(SIGBUS, &prev_sigbus, NULL);
+  sig_wrapped = 0;
+}
+
+#define WASM_CALL_BEGIN() volatile sig_atomic_t dp_prev_in_wasm = in_wasm_call; in_wasm_call = dp_prev_in_wasm + 1
+#define WASM_CALL_END()   (in_wasm_call = dp_prev_in_wasm)
+#else
+#define WASM_CALL_BEGIN() ((void)0)
+#define WASM_CALL_END()   ((void)0)
+#endif
 
 static void stop(wasm_rt_trap_t trap) {
   state = STOPPED;
@@ -51,6 +141,10 @@ void kit_module_shutdown(void) {
     memset(&game, 0, sizeof game);
   }
   if (wasm_rt_is_initialized()) wasm_rt_free();
+#if !defined(_WIN32)
+  restore_prev_signals();
+  in_wasm_call = 0;
+#endif
   state = WAITING;
   missing[0] = '\0';
 }
@@ -58,13 +152,22 @@ void kit_module_shutdown(void) {
 // the runtime and the module, made ready the first time a function is called
 static int ready(void) {
   if (state != WAITING) return state == RUNNING;
+#if !defined(_WIN32)
+  save_prev_signals();
+#endif
   wasm_rt_init();
+#if !defined(_WIN32)
+  wrap_wasm_signals();
+#endif
+  WASM_CALL_BEGIN();
   wasm_rt_trap_t trap = wasm_rt_impl_try();
   if (trap) {
+    WASM_CALL_END();
     stop(trap);
     return 0;
   }
   MODULE_INSTANTIATE(&game);
+  WASM_CALL_END();
   state = RUNNING;
   return 1;
 }
@@ -74,11 +177,26 @@ static int ready(void) {
 // so each function has its own.
 #define ENTER(fallback)                         \
   if (!ready()) return fallback;                \
+  WASM_CALL_BEGIN();                            \
   wasm_rt_trap_t trap = wasm_rt_impl_try();     \
   if (trap) {                                   \
+    WASM_CALL_END();                            \
     stop(trap);                                 \
     return fallback;                            \
   }
+
+#define LEAVE_VOID()                            \
+  do {                                          \
+    WASM_CALL_END();                            \
+    return;                                     \
+  } while (0)
+
+#define LEAVE_VAL(type, expr)                   \
+  do {                                          \
+    type dp_ret_ = (expr);                      \
+    WASM_CALL_END();                            \
+    return dp_ret_;                             \
+  } while (0)
 
 // `bytes` of the module's memory from address `at`, or NULL with the game stopped when they aren't all inside it
 static uint8_t *inside(uint32_t at, uint64_t bytes) {
@@ -150,8 +268,9 @@ uint32_t kit_module_optional_read(uint32_t slot, uint32_t offset, uint32_t at, u
 uint8_t *dp_rom(uint32_t size) {
 #ifdef MODULE_dp_rom
   ENTER(NULL)
-  return inside(MODULE_dp_rom(&game, size), size);
+  LEAVE_VAL(uint8_t *, inside(MODULE_dp_rom(&game, size), size));
 #else
+  (void)size;
   unsupported("dp_rom");
   return NULL;
 #endif
@@ -160,8 +279,9 @@ uint8_t *dp_rom(uint32_t size) {
 char *dp_start_point(uint32_t size) {
 #ifdef MODULE_dp_start_point
   ENTER(NULL)
-  return (char *)inside(MODULE_dp_start_point(&game, size), size);
+  LEAVE_VAL(char *, (char *)inside(MODULE_dp_start_point(&game, size), size));
 #else
+  (void)size;
   unsupported("dp_start_point");
   return NULL;
 #endif
@@ -171,6 +291,7 @@ void dp_start(void) {
 #ifdef MODULE_dp_start
   ENTER()
   MODULE_dp_start(&game);
+  LEAVE_VOID();
 #else
   unsupported("dp_start");
 #endif
@@ -180,6 +301,7 @@ void dp_step(uint32_t buttons) {
 #ifdef MODULE_dp_step
   ENTER()
   MODULE_dp_step(&game, buttons);
+  LEAVE_VOID();
 #else
   (void)buttons;
   unsupported("dp_step");
@@ -189,7 +311,7 @@ void dp_step(uint32_t buttons) {
 int dp_width(void) {
 #ifdef MODULE_dp_width
   ENTER(0)
-  return (int)MODULE_dp_width(&game);
+  LEAVE_VAL(int, (int)MODULE_dp_width(&game));
 #else
   unsupported("dp_width");
   return 0;
@@ -199,7 +321,7 @@ int dp_width(void) {
 int dp_height(void) {
 #ifdef MODULE_dp_height
   ENTER(0)
-  return (int)MODULE_dp_height(&game);
+  LEAVE_VAL(int, (int)MODULE_dp_height(&game));
 #else
   unsupported("dp_height");
   return 0;
@@ -211,7 +333,7 @@ uint32_t *dp_draw(void) {
   ENTER(NULL)
   uint32_t at = MODULE_dp_draw(&game);
   uint64_t words = (uint64_t)MODULE_dp_width(&game) * MODULE_dp_height(&game);
-  return (uint32_t *)inside(at, words * 4);
+  LEAVE_VAL(uint32_t *, (uint32_t *)inside(at, words * 4));
 #else
   unsupported("dp_draw");
   return NULL;
@@ -221,7 +343,7 @@ uint32_t *dp_draw(void) {
 int dp_sound_render_max(void) {
 #ifdef MODULE_dp_sound_render_max
   ENTER(0)
-  return (int)MODULE_dp_sound_render_max(&game);
+  LEAVE_VAL(int, (int)MODULE_dp_sound_render_max(&game));
 #else
   unsupported("dp_sound_render_max");
   return 0;
@@ -233,7 +355,7 @@ float *dp_sound_render(int count) {
   ENTER(NULL)
   uint32_t at = MODULE_dp_sound_render(&game, (uint32_t)count);
   // the left samples, then the right ones as many words on as the most one call makes
-  return (float *)inside(at, (uint64_t)MODULE_dp_sound_render_max(&game) * 2 * sizeof(float));
+  LEAVE_VAL(float *, (float *)inside(at, (uint64_t)MODULE_dp_sound_render_max(&game) * 2 * sizeof(float)));
 #else
   (void)count;
   unsupported("dp_sound_render");
@@ -246,6 +368,7 @@ void dp_touch(int x, int y, int down) {
 #ifdef MODULE_dp_touch
   ENTER()
   MODULE_dp_touch(&game, (uint32_t)x, (uint32_t)y, (uint32_t)down);
+  LEAVE_VOID();
 #else
   (void)x;
   (void)y;
@@ -258,6 +381,7 @@ void dp_vblank_keys(uint32_t keys) {
 #ifdef MODULE_dp_vblank_keys
   ENTER()
   MODULE_dp_vblank_keys(&game, keys);
+  LEAVE_VOID();
 #else
   (void)keys;
   unsupported("dp_vblank_keys");
@@ -268,6 +392,7 @@ void dp_sound_output(int rate, int raw) {
 #ifdef MODULE_dp_sound_output
   ENTER()
   MODULE_dp_sound_output(&game, (uint32_t)rate, (uint32_t)raw);
+  LEAVE_VOID();
 #else
   (void)rate;
   (void)raw;
@@ -278,7 +403,7 @@ void dp_sound_output(int rate, int raw) {
 int dp_sound_running(void) {
 #ifdef MODULE_dp_sound_running
   ENTER(0)
-  return (int)MODULE_dp_sound_running(&game);
+  LEAVE_VAL(int, (int)MODULE_dp_sound_running(&game));
 #else
   return 0;
 #endif
@@ -287,7 +412,7 @@ int dp_sound_running(void) {
 uint8_t *dp_vram(void) {
 #ifdef MODULE_dp_vram
   ENTER(NULL)
-  return inside(MODULE_dp_vram(&game), 0x18000u);
+  LEAVE_VAL(uint8_t *, inside(MODULE_dp_vram(&game), 0x18000u));
 #else
   return NULL;
 #endif
@@ -296,7 +421,7 @@ uint8_t *dp_vram(void) {
 uint16_t *dp_pal(void) {
 #ifdef MODULE_dp_pal
   ENTER(NULL)
-  return (uint16_t *)(void *)inside(MODULE_dp_pal(&game), 0x400u);
+  LEAVE_VAL(uint16_t *, (uint16_t *)(void *)inside(MODULE_dp_pal(&game), 0x400u));
 #else
   return NULL;
 #endif
@@ -305,7 +430,7 @@ uint16_t *dp_pal(void) {
 uint16_t *dp_oam(void) {
 #ifdef MODULE_dp_oam
   ENTER(NULL)
-  return (uint16_t *)(void *)inside(MODULE_dp_oam(&game), 0x400u);
+  LEAVE_VAL(uint16_t *, (uint16_t *)(void *)inside(MODULE_dp_oam(&game), 0x400u));
 #else
   return NULL;
 #endif
@@ -314,7 +439,7 @@ uint16_t *dp_oam(void) {
 uint16_t *dp_io(void) {
 #ifdef MODULE_dp_io
   ENTER(NULL)
-  return (uint16_t *)(void *)inside(MODULE_dp_io(&game), 0x58u);
+  LEAVE_VAL(uint16_t *, (uint16_t *)(void *)inside(MODULE_dp_io(&game), 0x58u));
 #else
   return NULL;
 #endif
@@ -336,6 +461,7 @@ void dp_disc(int kind, uint32_t count, uint32_t second_layer) {
 #ifdef MODULE_dp_disc
   ENTER()
   MODULE_dp_disc(&game, (uint32_t)kind, count, second_layer);
+  LEAVE_VOID();
 #else
   (void)count;
   (void)second_layer;
@@ -347,6 +473,7 @@ void dp_disc_track(int number, int type, uint32_t first, uint32_t pregap, uint32
 #ifdef MODULE_dp_disc_track
   ENTER()
   MODULE_dp_disc_track(&game, (uint32_t)number, (uint32_t)type, first, pregap, count);
+  LEAVE_VOID();
 #else
   (void)number;
   (void)type;
@@ -360,7 +487,7 @@ void dp_disc_track(int number, int type, uint32_t first, uint32_t pregap, uint32
 uint32_t dp_disc_wanted(void) {
 #ifdef MODULE_dp_disc_wanted
   ENTER(0)
-  return MODULE_dp_disc_wanted(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_disc_wanted(&game));
 #else
   unsupported("dp_disc_wanted");
   return 0;
@@ -370,7 +497,7 @@ uint32_t dp_disc_wanted(void) {
 uint32_t dp_disc_wanted_lba(void) {
 #ifdef MODULE_dp_disc_wanted_lba
   ENTER(0)
-  return MODULE_dp_disc_wanted_lba(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_disc_wanted_lba(&game));
 #else
   unsupported("dp_disc_wanted_lba");
   return 0;
@@ -382,7 +509,7 @@ uint8_t *dp_disc_buffer(void) {
   ENTER(NULL)
   // room for what's wanted, a CD's or a DVD's sectors at most
   uint64_t bytes = (uint64_t)MODULE_dp_disc_wanted(&game) * disc_sector_size;
-  return inside(MODULE_dp_disc_buffer(&game), bytes);
+  LEAVE_VAL(uint8_t *, inside(MODULE_dp_disc_buffer(&game), bytes));
 #else
   unsupported("dp_disc_buffer");
   return NULL;
@@ -393,6 +520,7 @@ void dp_disc_have(void) {
 #ifdef MODULE_dp_disc_have
   ENTER()
   MODULE_dp_disc_have(&game);
+  LEAVE_VOID();
 #else
   unsupported("dp_disc_have");
 #endif
@@ -402,7 +530,7 @@ void dp_disc_have(void) {
 uint32_t dp_draw_list(void) {
 #ifdef MODULE_dp_draw_list
   ENTER(0)
-  return MODULE_dp_draw_list(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_draw_list(&game));
 #else
   return 0;
 #endif
@@ -411,7 +539,7 @@ uint32_t dp_draw_list(void) {
 uint32_t dp_draw_list_count(void) {
 #ifdef MODULE_dp_draw_list_count
   ENTER(0)
-  return MODULE_dp_draw_list_count(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_draw_list_count(&game));
 #else
   return 0;
 #endif
@@ -420,7 +548,7 @@ uint32_t dp_draw_list_count(void) {
 uint32_t dp_sound_list(void) {
 #ifdef MODULE_dp_sound_list
   ENTER(0)
-  return MODULE_dp_sound_list(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_sound_list(&game));
 #else
   return 0;
 #endif
@@ -429,7 +557,7 @@ uint32_t dp_sound_list(void) {
 uint32_t dp_sound_list_count(void) {
 #ifdef MODULE_dp_sound_list_count
   ENTER(0)
-  return MODULE_dp_sound_list_count(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_sound_list_count(&game));
 #else
   return 0;
 #endif
@@ -463,9 +591,12 @@ const uint8_t *dp_draw_list_bytes(void) {
 #if defined(MODULE_dp_draw_list_bytes) && defined(MODULE_dp_draw_list_size)
   ENTER(NULL)
   uint32_t size = MODULE_dp_draw_list_size(&game);
-  if (size == 0xFFFFFFFFu) return NULL;
+  if (size == 0xFFFFFFFFu) {
+    WASM_CALL_END();
+    return NULL;
+  }
   uint32_t at = MODULE_dp_draw_list_bytes(&game);
-  return size ? inside(at, size) : (const uint8_t *)"";
+  LEAVE_VAL(const uint8_t *, size ? inside(at, size) : (const uint8_t *)"");
 #else
   return NULL;
 #endif
@@ -474,7 +605,7 @@ const uint8_t *dp_draw_list_bytes(void) {
 uint32_t dp_draw_list_size(void) {
 #ifdef MODULE_dp_draw_list_size
   ENTER(0xFFFFFFFFu)
-  return MODULE_dp_draw_list_size(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_draw_list_size(&game));
 #else
   return 0xFFFFFFFFu;
 #endif
@@ -484,8 +615,11 @@ const int16_t *dp_sound_heard(void) {
 #if defined(MODULE_dp_sound_heard) && defined(MODULE_dp_sound_heard_count)
   ENTER(NULL)
   uint32_t pairs = MODULE_dp_sound_heard_count(&game);
-  if (!pairs) return NULL;
-  return (const int16_t *)(const void *)inside(MODULE_dp_sound_heard(&game), (uint64_t)pairs * 4);
+  if (!pairs) {
+    WASM_CALL_END();
+    return NULL;
+  }
+  LEAVE_VAL(const int16_t *, (const int16_t *)(const void *)inside(MODULE_dp_sound_heard(&game), (uint64_t)pairs * 4));
 #else
   return NULL;
 #endif
@@ -494,7 +628,7 @@ const int16_t *dp_sound_heard(void) {
 uint32_t dp_sound_heard_count(void) {
 #ifdef MODULE_dp_sound_heard_count
   ENTER(0)
-  return MODULE_dp_sound_heard_count(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_sound_heard_count(&game));
 #else
   return 0;
 #endif
@@ -503,7 +637,7 @@ uint32_t dp_sound_heard_count(void) {
 uint32_t dp_memory_cards_changes(void) {
 #ifdef MODULE_dp_memory_cards_changes
   ENTER(0)
-  return MODULE_dp_memory_cards_changes(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_memory_cards_changes(&game));
 #else
   return 0;
 #endif
@@ -513,8 +647,11 @@ const uint8_t *dp_memory_cards(void) {
 #if defined(MODULE_dp_memory_cards) && defined(MODULE_dp_memory_cards_size)
   ENTER(NULL)
   uint32_t size = MODULE_dp_memory_cards_size(&game);
-  if (!size) return (const uint8_t *)"";
-  return inside(MODULE_dp_memory_cards(&game), size);
+  if (!size) {
+    WASM_CALL_END();
+    return (const uint8_t *)"";
+  }
+  LEAVE_VAL(const uint8_t *, inside(MODULE_dp_memory_cards(&game), size));
 #else
   return NULL;
 #endif
@@ -523,7 +660,7 @@ const uint8_t *dp_memory_cards(void) {
 uint32_t dp_memory_cards_size(void) {
 #ifdef MODULE_dp_memory_cards_size
   ENTER(0)
-  return MODULE_dp_memory_cards_size(&game);
+  LEAVE_VAL(uint32_t, MODULE_dp_memory_cards_size(&game));
 #else
   return 0;
 #endif
@@ -533,7 +670,7 @@ uint8_t *dp_console_memory(uint32_t memory, uint32_t address, uint32_t bytes) {
 #ifdef MODULE_dp_console_memory
   ENTER(NULL)
   uint32_t at = MODULE_dp_console_memory(&game, memory, address, bytes);
-  return at ? inside(at, bytes) : NULL;
+  LEAVE_VAL(uint8_t *, at ? inside(at, bytes) : NULL);
 #else
   (void)memory;
   (void)address;
@@ -546,6 +683,7 @@ void kit_module_time_ask(uint32_t frame, uint32_t most) {
 #ifdef MODULE_dp_time_ask
   ENTER()
   MODULE_dp_time_ask(&game, frame, most);
+  LEAVE_VOID();
 #else
   (void)frame;
   (void)most;
@@ -557,12 +695,18 @@ const uint32_t *kit_module_time_trace(uint32_t *words) {
   ENTER(NULL)
   uint32_t at = MODULE_dp_time_trace(&game), count;
   const uint8_t *head = at ? kit_module_memory(at, 4) : NULL;
-  if (!head) return NULL;
+  if (!head) {
+    WASM_CALL_END();
+    return NULL;
+  }
   memcpy(&count, head, 4);
   const uint8_t *body = kit_module_memory(at + 4, count * 4u);
-  if (!body) return NULL;
+  if (!body) {
+    WASM_CALL_END();
+    return NULL;
+  }
   *words = count;
-  return (const uint32_t *)body;
+  LEAVE_VAL(const uint32_t *, (const uint32_t *)body);
 #else
   (void)words;
   return NULL;
@@ -573,6 +717,7 @@ void dp_extra_set(uint32_t index, int32_t enabled) {
 #ifdef MODULE_dp_extra_set
   ENTER()
   MODULE_dp_extra_set(&game, index, enabled);
+  LEAVE_VOID();
 #else
   (void)index;
   (void)enabled;
@@ -590,7 +735,7 @@ int dp_has_extra_set(void) {
 int dp_view_set(int width, int height) {
 #ifdef MODULE_dp_view_set
   ENTER(0)
-  return MODULE_dp_view_set(&game, width, height) != 0;
+  LEAVE_VAL(int, MODULE_dp_view_set(&game, width, height) != 0);
 #else
   (void)width;
   (void)height;
@@ -603,7 +748,7 @@ int dp_view_set(int width, int height) {
 int kit_frame_paused(void) {
 #ifdef MODULE_PAUSED
   ENTER(0)
-  return MODULE_PAUSED(&game) != 0;
+  LEAVE_VAL(int, MODULE_PAUSED(&game) != 0);
 #else
   return 0;
 #endif

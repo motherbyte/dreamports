@@ -64,10 +64,32 @@ enum { KIND_SWITCH, KIND_SEG, KIND_STEP, KIND_BTN, KIND_BTN_ALT, KIND_LOGO };
 #define MARK_SZ DP_TOK_SETTINGS_MARK_PX /* .set-mark */
 #define PICK_W 228      /* .set-picks .seg: min(228px, 100%) */
 #define NOTE_LINE 20    /* .card-note and .card-links: 13.5px/20px */
+#define LINK_HIT_H 40   /* touch-friendly footer link hitbox height */
+#define SEC_HEAD_H 26   /* inline visual section header height inside list box */
 #define WHEEL_STEP 48
+
+enum {
+  SETTINGS_SEC_APPEARANCE = 0,
+  SETTINGS_SEC_AUDIO_DISPLAY = 1,
+  SETTINGS_SEC_CONTROLS_TOUCH = 2,
+  SETTINGS_SEC_COUNT = 3
+};
+
+static const char *const SECTION_NAMES[SETTINGS_SEC_COUNT] = {
+  "Appearance",
+  "Audio & Display",
+  "Controls & Touch"
+};
+
+static const int SECTION_START_ROW[SETTINGS_SEC_COUNT] = {
+  ROW_MENU_SOUNDS,
+  ROW_VOLUME,
+  ROW_TOUCH_OPACITY
+};
 
 typedef struct set_box {
   int y, h;     /* in the page, before it moves */
+  int sec_h;    /* optional inline section header height at the top of this box */
   int content_h; /* the tallest of its name and what it holds */
 } set_box;
 
@@ -77,6 +99,10 @@ typedef struct settings_layout {
   int band_y, band_h; /* the page's room, between the two bars */
   int x0, cw;         /* the column's insides */
   int title_y;
+  int tab_shown;
+  int tab_y, tab_h;
+  int tab_x[SETTINGS_SEC_COUNT];
+  int tab_w[SETTINGS_SEC_COUNT];
   int list_x, list_y, list_w, list_h;
   int row_pad;
   int content_x, content_r; /* a row's insides, left and right */
@@ -84,12 +110,31 @@ typedef struct settings_layout {
   int picks_stacked;
   set_box box[BOX_COUNT];
   int note_y, links_y;
+  int cf_h;
+  int cf_cancel_x, cf_cancel_y, cf_cancel_w, cf_cancel_h;
+  int cf_ok_x, cf_ok_y, cf_ok_w, cf_ok_h;
   int content_h;
   int max_scroll;
   int corner_y, corner_h, back_x, back_w;
   dp_ui_status_box status;
   int flow_y, flow_h, cancel_x, cancel_y, cancel_w, cancel_h;
 } settings_layout;
+
+static uint32_t settings_err_hover(uint32_t err, dp_theme_mode mode) {
+  uint32_t r = err & 0xFFu;
+  uint32_t g = (err >> 8) & 0xFFu;
+  uint32_t b = (err >> 16) & 0xFFu;
+  if (mode == DP_THEME_MODE_DARK) {
+    r = (r * 3u + 255u) / 4u;
+    g = (g * 3u + 255u) / 4u;
+    b = (b * 3u + 255u) / 4u;
+  } else {
+    r = (r * 4u) / 5u;
+    g = (g * 4u) / 5u;
+    b = (b * 4u) / 5u;
+  }
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -134,6 +179,19 @@ static int focus_of_box(int box) {
   if (box <= ROW_TRANSITION) return box;
   if (box == BOX_LOGO) return ROW_LOGO_POSE;
   return box + 1;
+}
+
+static int section_of_row(int row) {
+  if (row >= ROW_TOUCH_OPACITY) return SETTINGS_SEC_CONTROLS_TOUCH;
+  if (row >= ROW_VOLUME) return SETTINGS_SEC_AUDIO_DISPLAY;
+  return SETTINGS_SEC_APPEARANCE;
+}
+
+static const char *box_section_header(int box) {
+  int row = focus_of_box(box);
+  if (row == ROW_VOLUME) return SECTION_NAMES[SETTINGS_SEC_AUDIO_DISPLAY];
+  if (row == ROW_TOUCH_OPACITY) return SECTION_NAMES[SETTINGS_SEC_CONTROLS_TOUCH];
+  return NULL;
 }
 
 static int box_kind(int box) {
@@ -216,6 +274,27 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   lay->title_y = phone ? 22 : 30;
   int pad_bottom = DP_TOK_FADE_TROPHIES_BOT_PX;
 
+  /* Quick-jump section pills aligned on the right of the Settings title row when space allows */
+  {
+    int title_w = dp_font_measure(DP_FONT_24, "Settings");
+    int pills_tot = 0;
+    for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
+      lay->tab_w[s] = dp_font_measure(DP_FONT_12_5, SECTION_NAMES[s]) + 16;
+      pills_tot += lay->tab_w[s];
+      if (s > 0) pills_tot += 6;
+    }
+    if (title_w + 16 + pills_tot <= lay->cw) {
+      lay->tab_shown = 1;
+      lay->tab_h = 26;
+      lay->tab_y = lay->title_y + (TITLE_LINE - lay->tab_h) / 2;
+      int tx = lay->x0 + lay->cw - pills_tot;
+      for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
+        lay->tab_x[s] = tx;
+        tx += lay->tab_w[s] + 6;
+      }
+    }
+  }
+
   /* .set-list: 22px under the title, 2px in from each side */
   lay->list_x = lay->x0 + 2;
   lay->list_w = lay->cw - 4;
@@ -232,28 +311,53 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   for (int b = 0; b < BOX_COUNT; b++) {
     int kind = box_kind(b);
     if (ui && ui->no_fullscreen && focus_of_box(b) == ROW_FULLSCREEN) {
-      lay->box[b] = (set_box){ y, 0, 0 };
+      lay->box[b] = (set_box){ y, 0, 0, 0 };
       continue;
     }
+    int sec_h = box_section_header(b) ? SEC_HEAD_H : 0;
+    lay->box[b].sec_h = sec_h;
     if (kind == KIND_LOGO) {
       int picks_h = lay->picks_stacked ? (SEG_H + 4) * 2 + 8 : SEG_H + 4;
       lay->box[b].content_h = 0;
-      lay->box[b].h = lay->row_pad + LABEL_LINE + 14 + MARK_SZ + 2 * lay->mark_margin + 14 + picks_h + 16;
+      lay->box[b].h = sec_h + lay->row_pad + LABEL_LINE + 14 + MARK_SZ + 2 * lay->mark_margin + 14 + picks_h + 16;
     } else {
       int text_h = LABEL_LINE + (box_has_desc(b) ? DESC_GAP + DESC_LINE : 0);
       int ch = control_h(kind);
       lay->box[b].content_h = ch > text_h ? ch : text_h;
-      lay->box[b].h = lay->row_pad * 2 + lay->box[b].content_h;
+      lay->box[b].h = sec_h + lay->row_pad * 2 + lay->box[b].content_h;
     }
     lay->box[b].y = y;
     y += lay->box[b].h + 2;
   }
   lay->list_h = y - 2 - lay->list_y;
 
-  /* .card-settings .card-note: 14px under the box; .card-links 10px under that */
+  /* .card-settings .card-note: 14px under the box; .card-links 6px under that with >=40px hitbox height */
   lay->note_y = lay->list_y + lay->list_h + 14;
-  lay->links_y = lay->note_y + note_lines(ui, lay->cw - 4) * NOTE_LINE + 10;
-  lay->content_h = lay->links_y + NOTE_LINE + 4 + pad_bottom;
+  lay->links_y = lay->note_y + note_lines(ui, lay->cw - 4) * NOTE_LINE + 6;
+  int footer_h = LINK_HIT_H;
+  if (ui && ui->confirm_forget) {
+    int cbtn_h = (h < 500) ? DP_TOK_TOUCH_BTN_MIN_H : BTN_H;
+    lay->cf_cancel_w = dp_font_measure(DP_FONT_15, "Cancel") + 36;
+    lay->cf_ok_w = dp_font_measure(DP_FONT_15, "Forget") + 36;
+    lay->cf_cancel_h = cbtn_h;
+    lay->cf_ok_h = cbtn_h;
+    int pw = dp_font_measure(DP_FONT_15, "Forget remembered choices?");
+    int btns_w = lay->cf_cancel_w + 10 + lay->cf_ok_w;
+    int inner_w = lay->list_w - 32;
+    if (pw + 16 + btns_w <= inner_w) {
+      lay->cf_h = lay->row_pad * 2 + cbtn_h;
+      lay->cf_ok_x = lay->list_x + lay->list_w - 16 - lay->cf_ok_w;
+      lay->cf_cancel_x = lay->cf_ok_x - 10 - lay->cf_cancel_w;
+      lay->cf_cancel_y = lay->cf_ok_y = lay->links_y + (lay->cf_h - cbtn_h) / 2;
+    } else {
+      lay->cf_h = lay->row_pad + LABEL_LINE + 12 + cbtn_h + lay->row_pad;
+      lay->cf_cancel_x = lay->list_x + 16;
+      lay->cf_ok_x = lay->cf_cancel_x + lay->cf_cancel_w + 10;
+      lay->cf_cancel_y = lay->cf_ok_y = lay->links_y + lay->row_pad + LABEL_LINE + 12;
+    }
+    footer_h = lay->cf_h;
+  }
+  lay->content_h = lay->links_y + footer_h + 4 + pad_bottom;
   lay->max_scroll = lay->content_h - lay->band_h;
   if (lay->max_scroll < 0) lay->max_scroll = 0;
 
@@ -324,25 +428,47 @@ static uint32_t blend_rgba(uint32_t dst, uint32_t src, int alpha) {
   return 0xFF000000u | (b << 16) | (g << 8) | r;
 }
 
-static void composite_layer(
+static void clear_layer_rect(uint32_t *layer, int lw, int lh, int rx, int ry, int rw, int rh) {
+  if (!layer || lw <= 0 || lh <= 0 || rw <= 0 || rh <= 0) return;
+  int x0 = clamp_int(rx, 0, lw);
+  int y0 = clamp_int(ry, 0, lh);
+  int x1 = clamp_int(rx + rw, 0, lw);
+  int y1 = clamp_int(ry + rh, 0, lh);
+  if (x1 <= x0 || y1 <= y0) return;
+  size_t row_bytes = (size_t)(x1 - x0) * sizeof(uint32_t);
+  for (int y = y0; y < y1; y++) {
+    memset(layer + (size_t)y * (size_t)lw + (size_t)x0, 0, row_bytes);
+  }
+}
+
+static void composite_layer_rect(
   uint32_t *dst,
   int W,
   int H,
   const uint32_t *layer,
   int lw,
   int lh,
+  int rx,
+  int ry,
+  int rw,
+  int rh,
   int dy,
   double opacity
 ) {
   int op = (int)(opacity * 255.0 + 0.5);
-  if (op <= 0 || lw != W) return;
+  if (op <= 0 || lw != W || rw <= 0 || rh <= 0) return;
   if (op > 255) op = 255;
-  for (int y = 0; y < lh; y++) {
+  int x0 = clamp_int(rx, 0, W);
+  int x1 = clamp_int(rx + rw, 0, W);
+  int y0 = clamp_int(ry, 0, lh);
+  int y1 = clamp_int(ry + rh, 0, lh);
+  if (x1 <= x0 || y1 <= y0) return;
+  for (int y = y0; y < y1; y++) {
     int out_y = y + dy;
     if (out_y < 0 || out_y >= H) continue;
     const uint32_t *srow = layer + (size_t)y * (size_t)lw;
     uint32_t *drow = dst + (size_t)out_y * (size_t)W;
-    for (int x = 0; x < W; x++) {
+    for (int x = x0; x < x1; x++) {
       uint32_t sp = srow[x];
       uint32_t sa = sp >> 24;
       if (sa == 0u) continue;
@@ -564,17 +690,29 @@ void dp_settings_ui_drop_underlay(dp_settings_ui *ui) {
   ui->underlay_h = 0;
 }
 
+static void free_layer_buf(dp_settings_ui *ui) {
+  if (!ui) return;
+  free(ui->layer_pixels);
+  ui->layer_pixels = NULL;
+  ui->layer_cap = 0;
+}
+
 void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms) {
   if (!ui || dt_ms == 0u) return;
   if (dt_ms > 100u) dt_ms = 100u;
   ui->scroll_ticked = 1;
   (void)dp_ui_smooth_scroll_step(&ui->scroll_vis, (double)ui->scroll_px, dt_ms, ui->last_motion == DP_MOTION_CALM);
+  if (ui->switch_anim_ms > 0u) {
+    ui->switch_anim_ms = (dt_ms >= ui->switch_anim_ms) ? 0u : (ui->switch_anim_ms - dt_ms);
+  }
   if (ui->view_phase == 1) {
     ui->view_ms += dt_ms;
     uint32_t total = (ui->anim_motion == DP_MOTION_CALM) ? VIEW_OPEN_CALM_MS : VIEW_OPEN_TOTAL_MS;
     if (ui->view_ms >= total) {
       ui->view_phase = 0;
       ui->view_ms = total;
+      free_layer_buf(ui);
+      if (ui->underlay_refresh_fn) dp_settings_ui_drop_underlay(ui);
     }
   } else if (ui->view_phase == 2) {
     ui->view_ms += dt_ms;
@@ -582,6 +720,8 @@ void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms) {
     if (ui->view_ms >= total) {
       ui->view_phase = 3;
       ui->view_ms = total;
+      free_layer_buf(ui);
+      dp_settings_ui_drop_underlay(ui);
     }
   }
   dp_mark_morph_tick(ui->mark_morph, dt_ms);
@@ -589,6 +729,23 @@ void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms) {
 
 int dp_settings_ui_close_done(const dp_settings_ui *ui) {
   return (ui && ui->view_phase == 3) ? 1 : 0;
+}
+
+int dp_settings_ui_is_animating(const dp_settings_ui *ui) {
+  if (!ui) return 0;
+  if (ui->view_phase == 1 || ui->view_phase == 2) return 1;
+  if (ui->mark_morph && dp_mark_morph_active(ui->mark_morph)) return 1;
+  if (ui->switch_anim_ms > 0u) return 1;
+  if (ui->scroll_ticked && ui->last_motion != DP_MOTION_CALM &&
+      fabs(ui->scroll_vis - (double)ui->scroll_px) >= 0.5) {
+    return 1;
+  }
+  return 0;
+}
+
+void dp_settings_ui_set_confirm_forget(dp_settings_ui *ui, int enable) {
+  if (!ui) return;
+  ui->confirm_forget_on_key = enable ? 1 : 0;
 }
 
 void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h) {
@@ -896,7 +1053,8 @@ static void row_control_of(const settings_layout *lay, int box, const row_text *
   memset(c, 0, sizeof *c);
   const set_box *sb = &lay->box[box];
   int kind = box_kind(box);
-  int mid = sb->y + lay->row_pad + sb->content_h / 2;
+  int row_top = sb->y + sb->sec_h;
+  int mid = row_top + lay->row_pad + sb->content_h / 2;
   switch (kind) {
     case KIND_SWITCH:
       /* .card-settings .switch: its right edge 2px past the row's, so its frame ends where a choice's does */
@@ -935,7 +1093,7 @@ static void row_control_of(const settings_layout *lay, int box, const row_text *
       break;
     case KIND_LOGO: {
       int inner_l = lay->content_x, inner_r = lay->content_r;
-      int y = sb->y + lay->row_pad + LABEL_LINE + 14;
+      int y = row_top + lay->row_pad + LABEL_LINE + 14;
       c->mark_x = inner_l + (inner_r - inner_l - MARK_SZ) / 2;
       c->mark_y = y + lay->mark_margin;
       y += MARK_SZ + 2 * lay->mark_margin + 14;
@@ -1037,15 +1195,37 @@ static void draw_mark_with_morph(
 }
 
 static void draw_part_title(
+  const dp_settings_ui *ui,
   uint32_t *band,
   int W,
   int BH,
   const settings_layout *lay,
   int oy,
+  int hx,
+  int hy,
   const dp_theme_palette *pal
 ) {
   dp_font_draw(band, W, BH, lay->x0, text_y(lay->title_y + oy, TITLE_LINE, DP_FONT_24), DP_FONT_24, pal->ink,
                "Settings");
+  if (lay->tab_shown && ui && !ui->flow_active) {
+    int cur_sec = section_of_row(ui->focus);
+    for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
+      int tx = lay->tab_x[s];
+      int ty = lay->tab_y + oy;
+      int tw = lay->tab_w[s];
+      int th = lay->tab_h;
+      int active = (s == cur_sec);
+      int hov = point_in_box(hx, hy, tx, lay->tab_y, tw, th);
+      int pdy = (hov && ui->mouse_down) ? 1 : 0;
+      uint32_t bg = active ? pal->sky : (hov ? pal->hover : pal->paper);
+      uint32_t bd = active ? pal->sky : (hov ? pal->blue : pal->line);
+      uint32_t fg = active ? DP_TOK_ON_SKY : (hov ? pal->ink : pal->dim);
+      dp_ui_draw_notched_box(band, W, BH, tx, ty + pdy, tw, th, bg, bd, 2);
+      int lw = dp_font_measure(DP_FONT_12_5, SECTION_NAMES[s]);
+      dp_font_draw(band, W, BH, tx + (tw - lw) / 2, text_y(ty + pdy, th, DP_FONT_12_5),
+                   DP_FONT_12_5, fg, SECTION_NAMES[s]);
+    }
+  }
 }
 
 static void draw_part_box(
@@ -1080,9 +1260,20 @@ static void draw_part_box(
     row_control c;
     row_control_of(lay, b, &t, &c);
     int focus_here = box_of(ui->focus) == b;
+    int row_top = sb->y + sb->sec_h;
+    int row_h_body = sb->h - sb->sec_h;
+
+    /* Inline visual section header at the top of Audio & Display and Controls & Touch */
+    if (sb->sec_h > 0) {
+      const char *shdr = box_section_header(b);
+      if (shdr) {
+        dp_font_draw(band, W, BH, lay->content_x, text_y(sb->y + 4 + oy, sb->sec_h - 4, DP_FONT_12_5),
+                     DP_FONT_12_5, pal->blue, shdr);
+      }
+    }
 
     if (kind == KIND_LOGO) {
-      dp_font_draw(band, W, BH, lay->content_x, text_y(sb->y + lay->row_pad + oy, LABEL_LINE, DP_FONT_15), DP_FONT_15,
+      dp_font_draw(band, W, BH, lay->content_x, text_y(row_top + lay->row_pad + oy, LABEL_LINE, DP_FONT_15), DP_FONT_15,
                    pal->ink, t.label);
       draw_mark_with_morph(ui, band, W, BH, c.mark_x, c.mark_y + oy, v);
       int pi = (v->logo_pose == DP_LOGO_POSE_JUMP) ? 1 : ((v->logo_pose == DP_LOGO_POSE_SLEEP) ? 2 : 0);
@@ -1102,9 +1293,14 @@ static void draw_part_box(
       continue;
     }
 
+    int row_over = point_in_box(hx, hy, lay->list_x, row_top, lay->list_w, row_h_body);
+    if (kind == KIND_SWITCH && row_over) {
+      dp_ui_fill_rect(band, W, BH, lay->list_x, row_top + oy, lay->list_w, row_h_body, pal->hover);
+    }
+
     /* the name, and under it what changes, in the middle of the row's height */
     int text_h = LABEL_LINE + (t.desc[0] ? DESC_GAP + DESC_LINE : 0);
-    int ty = sb->y + lay->row_pad + (sb->content_h - text_h) / 2 + oy;
+    int ty = row_top + lay->row_pad + (sb->content_h - text_h) / 2 + oy;
     int name_w = c.x - 18 - lay->content_x;
     dp_font_draw_clipped(band, W, BH, lay->content_x, text_y(ty, LABEL_LINE, DP_FONT_15), name_w, DP_FONT_15, pal->ink,
                          t.label);
@@ -1113,7 +1309,9 @@ static void draw_part_box(
                            name_w, DP_FONT_13_5, pal->dim, t.desc);
     }
 
-    int over = point_in_box(hx, hy, c.x, c.y, c.w, c.h);
+    int over = (kind == KIND_SWITCH || kind == KIND_BTN || kind == KIND_BTN_ALT)
+      ? row_over
+      : point_in_box(hx, hy, c.x, c.y, c.w, c.h);
     if (kind == KIND_SWITCH) {
       int pdy = (over && ui->mouse_down) ? 2 : 0;
       uint32_t wid = 0x53455400u | (uint32_t)focus_of_box(b);
@@ -1225,6 +1423,45 @@ static void draw_part_note(
   dp_font_draw_wrapped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4, 0,
                        note_gap(), DP_FONT_13_5,
                        ui->note[0] ? (ui->note_is_error ? pal->err : pal->ok) : pal->dim, note_words(ui));
+
+  if (ui->confirm_forget) {
+    dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->links_y + oy, lay->list_w, lay->cf_h,
+                           pal->paper, pal->err, 2);
+    const char *cprompt = "Forget remembered choices?";
+    int stacked = (lay->cf_cancel_y > lay->links_y + lay->row_pad + LABEL_LINE);
+    int pty = stacked ? (lay->links_y + lay->row_pad) : (lay->links_y + (lay->cf_h - LABEL_LINE) / 2);
+    int pmax = stacked ? (lay->list_w - 32) : (lay->cf_cancel_x - (lay->list_x + 16) - 12);
+    if (pmax < 60) pmax = 60;
+    dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(pty + oy, LABEL_LINE, DP_FONT_15),
+                         pmax, DP_FONT_15, pal->ink, cprompt);
+
+    int chov = point_in_box(hx, hy, lay->cf_cancel_x, lay->cf_cancel_y, lay->cf_cancel_w, lay->cf_cancel_h);
+    int cdy = (chov && ui->mouse_down) ? 2 : 0;
+    dp_ui_draw_notched_box(band, W, BH, lay->cf_cancel_x, lay->cf_cancel_y + oy + cdy, lay->cf_cancel_w, lay->cf_cancel_h,
+                           chov ? pal->hover : pal->paper, chov ? pal->sky : pal->line, 2);
+    if (ui->keyed && ui->confirm_forget_choice == 0) {
+      dp_ui_draw_outline(band, W, BH, lay->cf_cancel_x, lay->cf_cancel_y + oy + cdy, lay->cf_cancel_w, lay->cf_cancel_h,
+                         DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+    }
+    int clw = dp_font_measure(DP_FONT_15, "Cancel");
+    dp_font_draw(band, W, BH, lay->cf_cancel_x + (lay->cf_cancel_w - clw) / 2,
+                 text_y(lay->cf_cancel_y + oy + cdy, lay->cf_cancel_h, DP_FONT_15), DP_FONT_15, pal->ink, "Cancel");
+
+    int ohov = point_in_box(hx, hy, lay->cf_ok_x, lay->cf_ok_y, lay->cf_ok_w, lay->cf_ok_h);
+    int ody = (ohov && ui->mouse_down) ? 2 : 0;
+    uint32_t obg = ohov ? settings_err_hover(pal->err, ui->theme_mode) : pal->err;
+    uint32_t ofg = (ui->theme_mode == DP_THEME_MODE_DARK) ? DP_TOK_ON_SKY : 0xFFFFFFFFu;
+    dp_ui_draw_notched_box(band, W, BH, lay->cf_ok_x, lay->cf_ok_y + oy + ody, lay->cf_ok_w, lay->cf_ok_h, obg, obg, 2);
+    if (ui->keyed && ui->confirm_forget_choice == 1) {
+      dp_ui_draw_outline(band, W, BH, lay->cf_ok_x, lay->cf_ok_y + oy + ody, lay->cf_ok_w, lay->cf_ok_h,
+                         DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+    }
+    int olw = dp_font_measure(DP_FONT_15, "Forget");
+    dp_font_draw(band, W, BH, lay->cf_ok_x + (lay->cf_ok_w - olw) / 2,
+                 text_y(lay->cf_ok_y + oy + ody, lay->cf_ok_h, DP_FONT_15), DP_FONT_15, ofg, "Forget");
+    return;
+  }
+
   int undo_mode = settings_undo_active(ui);
   const char *forget = undo_mode ? "Undo" : "Forget my choices";
   const char *sep = " \xC2\xB7 ";
@@ -1233,15 +1470,16 @@ static void draw_part_note(
   int fw_ = dp_font_measure(DP_FONT_13_5, forget);
   int sw_ = dp_font_measure(DP_FONT_13_5, sep);
   int pw_ = dp_font_measure(DP_FONT_13_5, priv);
-  int fy = text_y(lay->links_y + oy, NOTE_LINE, DP_FONT_13_5);
+  int text_box_y = lay->links_y + (LINK_HIT_H - NOTE_LINE) / 2;
+  int fy = text_y(text_box_y + oy, NOTE_LINE, DP_FONT_13_5);
   int fx = lay->x0 + 2;
   int px = show_forget ? (fx + fw_ + sw_) : fx;
-  int fhov = show_forget && point_in_box(hx, hy, fx, lay->links_y, fw_, NOTE_LINE);
-  int phov = point_in_box(hx, hy, px, lay->links_y, pw_, NOTE_LINE);
+  int fhov = show_forget && point_in_box(hx, hy, fx - 6, lay->links_y, fw_ + 12, LINK_HIT_H);
+  int phov = point_in_box(hx, hy, px - 6, lay->links_y, pw_ + 12, LINK_HIT_H);
   if (show_forget) {
     int fdy = (fhov && ui->mouse_down) ? 1 : 0;
     if (fhov) {
-      dp_ui_fill_rect(band, W, BH, fx - 4, lay->links_y + oy, fw_ + 8, NOTE_LINE, pal->hover);
+      dp_ui_fill_rect(band, W, BH, fx - 6, lay->links_y + oy + 4, fw_ + 12, LINK_HIT_H - 8, pal->hover);
     }
     dp_font_draw(band, W, BH, fx, fy + fdy, DP_FONT_13_5, fhov ? pal->ink : pal->blue, forget);
     /* .linkish: underlined 3px under the words */
@@ -1251,16 +1489,16 @@ static void draw_part_note(
   {
     int pdy = (phov && ui->mouse_down) ? 1 : 0;
     if (phov) {
-      dp_ui_fill_rect(band, W, BH, px - 4, lay->links_y + oy, pw_ + 8, NOTE_LINE, pal->hover);
+      dp_ui_fill_rect(band, W, BH, px - 6, lay->links_y + oy + 4, pw_ + 12, LINK_HIT_H - 8, pal->hover);
     }
     dp_font_draw(band, W, BH, px, fy + pdy, DP_FONT_13_5, phov ? pal->ink : pal->blue, priv);
     dp_ui_fill_rect(band, W, BH, px, fy + pdy + dp_font_line_height(DP_FONT_13_5) + 1, pw_, phov ? 2 : 1, pal->blue);
   }
   if (ui->keyed && show_forget && ui->focus == ROW_FORGET) {
-    dp_ui_draw_outline(band, W, BH, fx, lay->links_y + oy + 2, fw_, NOTE_LINE - 4,
+    dp_ui_draw_outline(band, W, BH, fx - 4, lay->links_y + oy + 4, fw_ + 8, LINK_HIT_H - 8,
                        DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
   } else if (ui->keyed && ui->focus == ROW_PRIVACY) {
-    dp_ui_draw_outline(band, W, BH, px, lay->links_y + oy + 2, pw_, NOTE_LINE - 4,
+    dp_ui_draw_outline(band, W, BH, px - 4, lay->links_y + oy + 4, pw_ + 8, LINK_HIT_H - 8,
                        DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
   }
 }
@@ -1294,7 +1532,6 @@ static uint32_t *ensure_layer_buf(dp_settings_ui *ui, int need) {
     }
     ui->layer_cap = need;
   }
-  memset(ui->layer_pixels, 0, (size_t)need * sizeof(uint32_t));
   return ui->layer_pixels;
 }
 
@@ -1323,6 +1560,14 @@ void dp_settings_ui_render(
     ui->mark_morph = dp_mark_morph_create(v->logo_pose, v->logo_colour, ui->theme_mode);
   } else {
     dp_mark_morph_set(ui->mark_morph, v->logo_pose, v->logo_colour, ui->theme_mode, v->motion);
+  }
+  if (ui->view_synced && v->motion != DP_MOTION_CALM) {
+    int sw_changed = ((v->menu_sounds ? 1 : 0) != ui->last_menu_sounds) ||
+                     ((v->early_dreamports ? 1 : 0) != ui->last_early) ||
+                     ((v->muted ? 1 : 0) != ui->last_muted) ||
+                     ((v->fullscreen ? 1 : 0) != ui->last_fullscreen) ||
+                     ((v->integer_scale ? 1 : 0) != ui->last_scale);
+    if (sw_changed) ui->switch_anim_ms = (uint32_t)DP_TOK_MS_SWITCH_KNOB + 20u;
   }
   ui->last_motion = v->motion;
   ui->last_transition = v->transition;
@@ -1430,7 +1675,7 @@ void dp_settings_ui_render(
     if (fade_top > 0 || fade_bot > 0) {
       dp_ui_fade_capture(&ui->fade_buf, fb, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
     }
-    draw_part_title(band, W, BH, &lay, oy, pal);
+    draw_part_title(ui, band, W, BH, &lay, oy, hx, hy, pal);
     draw_part_box(ui, band, W, BH, &lay, v, oy, hx, hy, pal);
     draw_part_note(ui, band, W, BH, &lay, v, oy, hx, hy, pal);
     if (v->drag_hover) {
@@ -1446,30 +1691,46 @@ void dp_settings_ui_render(
   } else if (ui->view_phase == 1 || ui->view_phase == 2) {
     int dy = 0;
     double alpha = 0.0;
-    uint32_t *layer = NULL;
+    uint32_t *layer = ensure_layer_buf(ui, W * H);
+    if (layer) {
+      part_anim_pose(ui, W, H, 0, &dy, &alpha);
+      if (alpha > 0.004) {
+        int rx = lay.x0 - 6, ry = lay.title_y + oy - 6, rw = lay.cw + 12, rh = TITLE_LINE + 14;
+        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        draw_part_title(ui, layer, W, BH, &lay, oy, hx, hy, pal);
+        composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
+        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+      }
 
-    part_anim_pose(ui, W, H, 0, &dy, &alpha);
-    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * BH)) != NULL) {
-      draw_part_title(layer, W, BH, &lay, oy, pal);
-      composite_layer(band, W, BH, layer, W, BH, dy, alpha);
-    }
+      part_anim_pose(ui, W, H, 1, &dy, &alpha);
+      if (alpha > 0.004) {
+        int bh_part = ui->flow_active ? lay.flow_h : lay.list_h;
+        int rx = lay.list_x - 10, ry = lay.list_y + oy - 10, rw = lay.list_w + 20, rh = bh_part + 20;
+        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        draw_part_box(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
+        composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
+        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+      }
 
-    part_anim_pose(ui, W, H, 1, &dy, &alpha);
-    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * BH)) != NULL) {
-      draw_part_box(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
-      composite_layer(band, W, BH, layer, W, BH, dy, alpha);
-    }
+      part_anim_pose(ui, W, H, 2, &dy, &alpha);
+      if (alpha > 0.004) {
+        int foot_h = ui->confirm_forget ? lay.cf_h : LINK_HIT_H;
+        int rx = lay.x0 - 10, ry = lay.note_y + oy - 10, rw = lay.cw + 20;
+        int rh = (lay.links_y + foot_h - lay.note_y) + 20;
+        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        draw_part_note(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
+        composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
+        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+      }
 
-    part_anim_pose(ui, W, H, 2, &dy, &alpha);
-    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * BH)) != NULL) {
-      draw_part_note(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
-      composite_layer(band, W, BH, layer, W, BH, dy, alpha);
-    }
-
-    part_anim_pose(ui, W, H, 3, &dy, &alpha);
-    if (alpha > 0.004 && (layer = ensure_layer_buf(ui, W * H)) != NULL) {
-      draw_part_back(ui, layer, W, H, &lay, pal);
-      composite_layer(fb, W, H, layer, W, H, dy, alpha);
+      part_anim_pose(ui, W, H, 3, &dy, &alpha);
+      if (alpha > 0.004) {
+        int rx = lay.back_x - 10, ry = lay.corner_y - 10, rw = lay.back_w + 20, rh = lay.corner_h + 20;
+        clear_layer_rect(layer, W, H, rx, ry, rw, rh);
+        draw_part_back(ui, layer, W, H, &lay, pal);
+        composite_layer_rect(fb, W, H, layer, W, H, rx, ry, rw, rh, dy, alpha);
+        clear_layer_rect(layer, W, H, rx, ry, rw, rh);
+      }
     }
   }
 
@@ -1561,11 +1822,11 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
   int sw = dp_font_measure(DP_FONT_13_5, " \xC2\xB7 ");
   int pw = dp_font_measure(DP_FONT_13_5, "Your privacy");
   int px = show_forget ? (lay->x0 + 2 + fw + sw) : (lay->x0 + 2);
-  if (show_forget && point_in_box(mx, py, lay->x0 + 2, lay->links_y, fw, NOTE_LINE)) {
+  if (show_forget && point_in_box(mx, py, lay->x0 - 4, lay->links_y, fw + 12, LINK_HIT_H)) {
     *out_click = undo_mode ? DP_SETTINGS_ACT_UNDO_FORGET : DP_SETTINGS_ACT_FORGET_CHOICES;
     return ROW_FORGET;
   }
-  if (point_in_box(mx, py, px, lay->links_y, pw, NOTE_LINE)) {
+  if (point_in_box(mx, py, px - 6, lay->links_y, pw + 12, LINK_HIT_H)) {
     *out_click = DP_SETTINGS_ACT_PRIVACY;
     return ROW_PRIVACY;
   }
@@ -1580,7 +1841,9 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
 
   for (int b = 0; b < BOX_COUNT; b++) {
     const set_box *sb = &lay->box[b];
-    if (!point_in_box(mx, py, lay->list_x, sb->y, lay->list_w, sb->h)) continue;
+    int row_top = sb->y + sb->sec_h;
+    int row_h_body = sb->h - sb->sec_h;
+    if (row_h_body <= 0 || !point_in_box(mx, py, lay->list_x, row_top, lay->list_w, row_h_body)) continue;
     int row = focus_of_box(b);
     int kind = box_kind(b);
     row_text t;
@@ -1672,6 +1935,11 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
       return -1;
     }
 
+    /* Switches and buttons are clickable across their entire row body */
+    if (kind == KIND_SWITCH || kind == KIND_BTN || kind == KIND_BTN_ALT) {
+      *out_click = action_for_row(row, 1);
+      return row;
+    }
     if (point_in_box(mx, py, c.x, c.y, c.w, c.h)) {
       *out_click = action_for_row(row, 1);
       return row;
@@ -1712,6 +1980,88 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_NONE;
   }
 
+  /* Inline Forget my choices confirmation bar handling */
+  if (ui->confirm_forget) {
+    if (ui_keys & DP_UI_BACK) {
+      ui->confirm_forget = 0;
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_THEME) {
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_SETTINGS_ACT_THEME;
+    }
+    if (ui_keys & DP_UI_SOUND) {
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
+    }
+    if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
+      if (point_in_box(mouse_x, mouse_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h)) {
+        ui->last_sound = DP_UI_SND_TICK;
+        return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
+      }
+      if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
+        ui->confirm_forget = 0;
+        ui->last_sound = DP_UI_SND_CLOSE;
+        return DP_SETTINGS_ACT_BACK;
+      }
+      if (mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
+        int py = mouse_y - lay.band_y + current_vis_scroll(ui, &lay);
+        if (point_in_box(mouse_x, py, lay.cf_ok_x, lay.cf_ok_y, lay.cf_ok_w, lay.cf_ok_h)) {
+          ui->confirm_forget = 0;
+          ui->last_sound = DP_UI_SND_TICK;
+          return DP_SETTINGS_ACT_FORGET_CHOICES;
+        }
+        if (point_in_box(mouse_x, py, lay.cf_cancel_x, lay.cf_cancel_y, lay.cf_cancel_w, lay.cf_cancel_h)) {
+          ui->confirm_forget = 0;
+          ui->last_sound = DP_UI_SND_CLOSE;
+          return DP_SETTINGS_ACT_NONE;
+        }
+      }
+      ui->confirm_forget = 0;
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_LEFT) {
+      if (ui->confirm_forget_choice != 0) {
+        ui->confirm_forget_choice = 0;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_RIGHT) {
+      if (ui->confirm_forget_choice != 1) {
+        ui->confirm_forget_choice = 1;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_NEXT_PANE) {
+      ui->confirm_forget_choice = !ui->confirm_forget_choice;
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_ACTIVATE) {
+      int do_forget = (ui->confirm_forget_choice == 1);
+      ui->confirm_forget = 0;
+      if (do_forget) {
+        ui->last_sound = DP_UI_SND_TICK;
+        return DP_SETTINGS_ACT_FORGET_CHOICES;
+      }
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_UP | DP_UI_DOWN | DP_UI_HOME | DP_UI_END | DP_UI_TAB_PREV | DP_UI_TAB_NEXT)) {
+      ui->confirm_forget = 0;
+    } else {
+      return DP_SETTINGS_ACT_NONE;
+    }
+  }
+
   if (ui_keys & DP_UI_BACK) {
     ui->last_sound = DP_UI_SND_CLOSE;
     return DP_SETTINGS_ACT_BACK;
@@ -1725,10 +2075,36 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
   }
 
+  /* LB/RB section quick-jump across Appearance, Audio & Display, and Controls & Touch */
+  if (ui_keys & (DP_UI_TAB_PREV | DP_UI_TAB_NEXT)) {
+    int cur_sec = section_of_row(ui->focus);
+    int next_sec = (ui_keys & DP_UI_TAB_NEXT) ? (cur_sec + 1) : (cur_sec - 1);
+    if (next_sec >= 0 && next_sec < SETTINGS_SEC_COUNT) {
+      ui->focus = SECTION_START_ROW[next_sec];
+      show_focus(ui, &lay);
+      ui->last_sound = (ui_keys & DP_UI_TAB_NEXT) ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV;
+    } else {
+      ui->last_sound = DP_UI_SND_EDGE;
+    }
+    return DP_SETTINGS_ACT_NONE;
+  }
+
   ui->prev_mouse_x = mouse_x;
   ui->prev_mouse_y = mouse_y;
 
   if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
+    /* Click on title-row section quick-jump pills */
+    if (lay.tab_shown && mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
+      int py = mouse_y - lay.band_y + current_vis_scroll(ui, &lay);
+      for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
+        if (point_in_box(mouse_x, py, lay.tab_x[s], lay.tab_y, lay.tab_w[s], lay.tab_h)) {
+          ui->focus = SECTION_START_ROW[s];
+          show_focus(ui, &lay);
+          ui->last_sound = DP_UI_SND_MOVE;
+          return DP_SETTINGS_ACT_NONE;
+        }
+      }
+    }
     int click = DP_SETTINGS_ACT_NONE;
     int edge = 0;
     int target = pointer_target(ui, &lay, mouse_x, mouse_y, &click, &edge);
@@ -1741,6 +2117,14 @@ int dp_settings_ui_step_input(
       ui->undo_available = 0;
       ui->last_sound = DP_UI_SND_ON;
       return click;
+    }
+    if (click == DP_SETTINGS_ACT_FORGET_CHOICES) {
+      ui->confirm_forget = 1;
+      ui->confirm_forget_choice = 0;
+      ui->last_sound = DP_UI_SND_TICK;
+      compute_layout(ui, &lay);
+      set_scroll_target(ui, &lay, lay.max_scroll);
+      return DP_SETTINGS_ACT_NONE;
     }
     if (click != DP_SETTINGS_ACT_NONE) {
       ui->last_sound = (click == DP_SETTINGS_ACT_BACK) ? DP_UI_SND_CLOSE : DP_UI_SND_TICK;
@@ -1888,6 +2272,14 @@ int dp_settings_ui_step_input(
       ui->undo_available = 0;
       ui->last_sound = DP_UI_SND_ON;
       return DP_SETTINGS_ACT_UNDO_FORGET;
+    }
+    if (ui->focus == ROW_FORGET && ui->confirm_forget_on_key) {
+      ui->confirm_forget = 1;
+      ui->confirm_forget_choice = 0;
+      ui->last_sound = DP_UI_SND_TICK;
+      compute_layout(ui, &lay);
+      set_scroll_target(ui, &lay, lay.max_scroll);
+      return DP_SETTINGS_ACT_NONE;
     }
     int act = action_for_row(ui->focus, 1);
     ui->last_sound = (act == DP_SETTINGS_ACT_BACK) ? DP_UI_SND_CLOSE : DP_UI_SND_TICK;

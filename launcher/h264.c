@@ -859,6 +859,35 @@ typedef struct coefs_t {
   uint8_t n8[4]; /* coefficients in each 8x8 block */
 } coefs_t;
 
+/* Fast lookup tables for CAVLC VLC tables (9.2): O(1) for codes <= 9 bits, fallback for longer codes. */
+typedef struct vlc_lut {
+  uint16_t *fast;      /* (1 << bits) entries: (len << 8) | sym, or 0 if len > bits or invalid */
+  const uint8_t *len;
+  const uint8_t *code;
+  uint8_t bits;
+  uint8_t n;
+  uint8_t has_long;
+} vlc_lut;
+
+typedef struct vlc_tables {
+  int ready;
+  vlc_lut ct[4];
+  vlc_lut cdc;
+  vlc_lut tz[15];
+  vlc_lut tzc[3];
+  vlc_lut rb[7];
+  uint16_t ct0_buf[512];
+  uint16_t ct1_buf[512];
+  uint16_t ct2_buf[512];
+  uint16_t ct3_buf[64];
+  uint16_t cdc_buf[256];
+  uint16_t tz0_buf[512];
+  uint16_t tz_rest_buf[14][64];
+  uint16_t tzc_buf[3][8];
+  uint16_t rb_short_buf[6][8];
+  uint16_t rb6_buf[512];
+} vlc_tables;
+
 struct dp_h264 {
   sps_t sps[MAX_SPS];
   pps_t pps[MAX_PPS];
@@ -910,6 +939,7 @@ struct dp_h264 {
   int nparts;
   coefs_t co;
   cabac_t cab;
+  vlc_tables vlc;
   uint8_t tmp[2][16 * 16 + 2 * 8 * 8]; /* a partition's prediction from each list */
   uint8_t edge[24 * 21];
   int16_t hv[16 * 21];
@@ -1295,13 +1325,67 @@ static void mb_start(dp_h264 *d, int addr) {
 
 /* ---------------------------------------------------------------- CAVLC residual blocks (9.2) */
 
-static int read_vlc(br *b, const uint8_t *len, const uint8_t *code, int n) {
-  uint32_t v = br_peek(b);
+static void vlc_build(vlc_lut *t, uint16_t *storage, uint8_t bits,
+                      const uint8_t *len, const uint8_t *code, int n) {
+  size_t sz = (size_t)1u << bits;
+  memset(storage, 0, sz * sizeof(uint16_t));
+  t->fast = storage;
+  t->len = len;
+  t->code = code;
+  t->bits = bits;
+  t->n = (uint8_t)n;
+  t->has_long = 0u;
   for (int k = 0; k < n; k++) {
     int l = len[k];
-    if (l && (v >> (32 - l)) == code[k]) {
-      br_skip(b, l);
-      return k;
+    if (l == 0) continue;
+    if (l <= (int)bits) {
+      int shift = (int)bits - l;
+      uint32_t base = (uint32_t)code[k] << shift;
+      uint32_t count = 1u << shift;
+      uint16_t entry = (uint16_t)(((uint32_t)l << 8) | (uint32_t)k);
+      for (uint32_t j = 0u; j < count; j++) {
+        storage[base + j] = entry;
+      }
+    } else {
+      t->has_long = 1u;
+    }
+  }
+}
+
+static void vlc_init_tables(vlc_tables *v) {
+  vlc_build(&v->ct[0], v->ct0_buf, 9u, CT_LEN[0], CT_CODE[0], 68);
+  vlc_build(&v->ct[1], v->ct1_buf, 9u, CT_LEN[1], CT_CODE[1], 68);
+  vlc_build(&v->ct[2], v->ct2_buf, 9u, CT_LEN[2], CT_CODE[2], 68);
+  vlc_build(&v->ct[3], v->ct3_buf, 6u, CT_LEN[3], CT_CODE[3], 68);
+  vlc_build(&v->cdc, v->cdc_buf, 8u, CDC_LEN, CDC_CODE, 20);
+  vlc_build(&v->tz[0], v->tz0_buf, 9u, TZ_LEN[0], TZ_CODE[0], 16);
+  for (int tc = 2; tc <= 15; tc++) {
+    vlc_build(&v->tz[tc - 1], v->tz_rest_buf[tc - 2], 6u, TZ_LEN[tc - 1], TZ_CODE[tc - 1], 16 - tc + 1);
+  }
+  for (int tc = 1; tc <= 3; tc++) {
+    vlc_build(&v->tzc[tc - 1], v->tzc_buf[tc - 1], 3u, TZC_LEN[tc - 1], TZC_CODE[tc - 1], 4 - tc + 1);
+  }
+  for (int r = 0; r < 6; r++) {
+    vlc_build(&v->rb[r], v->rb_short_buf[r], 3u, RB_LEN[r], RB_CODE[r], r + 2);
+  }
+  vlc_build(&v->rb[6], v->rb6_buf, 9u, RB_LEN[6], RB_CODE[6], 15);
+  v->ready = 1;
+}
+
+static inline int read_vlc(br *b, const vlc_lut *t) {
+  uint32_t v = br_peek(b);
+  uint16_t entry = t->fast[v >> (32 - t->bits)];
+  if (entry) {
+    br_skip(b, (int)(entry >> 8));
+    return (int)(entry & 0xFFu);
+  }
+  if (t->has_long) {
+    for (int k = 0; k < (int)t->n; k++) {
+      int l = t->len[k];
+      if (l > (int)t->bits && (v >> (32 - l)) == t->code[k]) {
+        br_skip(b, l);
+        return k;
+      }
     }
   }
   b->err = 1;
@@ -1310,9 +1394,9 @@ static int read_vlc(br *b, const uint8_t *len, const uint8_t *code, int n) {
 
 /* Reads one block: its levels go to lev[] and their scan positions to pos[]; returns TotalCoeff, -1 on a broken
    stream. `nc` is -1 for the 4:2:0 chroma DC block. */
-static int cavlc_block(br *b, int16_t *lev, uint8_t *pos, int maxn, int nc) {
+static int cavlc_block(const vlc_tables *vt, br *b, int16_t *lev, uint8_t *pos, int maxn, int nc) {
   int t = nc < 2 ? 0 : (nc < 4 ? 1 : (nc < 8 ? 2 : 3));
-  int k = nc < 0 ? read_vlc(b, CDC_LEN, CDC_CODE, 20) : read_vlc(b, CT_LEN[t], CT_CODE[t], 68);
+  int k = nc < 0 ? read_vlc(b, &vt->cdc) : read_vlc(b, &vt->ct[t]);
   if (k < 0) return -1;
   int tc = k >> 2, t1 = k & 3;
   if (tc == 0) return 0;
@@ -1339,15 +1423,15 @@ static int cavlc_block(br *b, int16_t *lev, uint8_t *pos, int maxn, int nc) {
   }
   int zeros = 0;
   if (tc < maxn) {
-    zeros = maxn == 4 ? read_vlc(b, TZC_LEN[tc - 1], TZC_CODE[tc - 1], 4 - tc + 1)
-                      : read_vlc(b, TZ_LEN[tc - 1], TZ_CODE[tc - 1], 16 - tc + 1);
+    zeros = maxn == 4 ? read_vlc(b, &vt->tzc[tc - 1])
+                      : read_vlc(b, &vt->tz[tc - 1]);
     if (zeros < 0 || zeros + tc > maxn) return -1;
   }
   int left = zeros;
   for (int i = 0; i < tc - 1; i++) {
     if (left > 0) {
       int r = left < 7 ? left - 1 : 6;
-      run[i] = read_vlc(b, RB_LEN[r], RB_CODE[r], r < 6 ? r + 2 : 15);
+      run[i] = read_vlc(b, &vt->rb[r]);
       if (run[i] < 0 || run[i] > left) return -1;
     } else {
       run[i] = 0;
@@ -2375,6 +2459,7 @@ static int residual(dp_h264 *d, const slice_t *s, br *b, res_t *r) {
   coefs_t *co = &d->co;
   cabac_t *c = &d->cab;
   int cabac = s->pps->cabac, i16 = m->type == MB_I16;
+  if (!cabac && !d->vlc.ready) vlc_init_tables(&d->vlc);
   int16_t lev[16];
   uint8_t pos[16];
   if (i16) {
@@ -2385,7 +2470,7 @@ static int residual(dp_h264 *d, const slice_t *s, br *b, res_t *r) {
         m->cbf_dc |= 1;
       }
     } else {
-      int tc = cavlc_block(b, lev, pos, 16, nc_luma(d, 0, 0));
+      int tc = cavlc_block(&d->vlc, b, lev, pos, 16, nc_luma(d, 0, 0));
       if (tc < 0) return 0;
       for (int k = 0; k < tc; k++) co->ldc[ZIGZAG[pos[k]]] = lev[k];
       r->ldc = tc;
@@ -2413,7 +2498,7 @@ static int residual(dp_h264 *d, const slice_t *s, br *b, res_t *r) {
           m->cbf |= (uint16_t)(1u << rs);
         }
       } else {
-        n = cavlc_block(b, lev, pos, i16 ? 15 : 16, nc_luma(d, bx, by));
+        n = cavlc_block(&d->vlc, b, lev, pos, i16 ? 15 : 16, nc_luma(d, bx, by));
         if (n < 0) return 0;
         m->nz[rs] = (uint8_t)n;
         if (m->t8) {
@@ -2444,7 +2529,7 @@ static int residual(dp_h264 *d, const slice_t *s, br *b, res_t *r) {
           m->cbf_dc |= (uint8_t)(2u << k);
         }
       } else {
-        int tc = cavlc_block(b, lev, pos, 4, -1);
+        int tc = cavlc_block(&d->vlc, b, lev, pos, 4, -1);
         if (tc < 0) return 0;
         for (int j = 0; j < tc; j++) co->cdc[k][pos[j]] = lev[j];
         r->cdc[k] = tc;
@@ -2462,7 +2547,7 @@ static int residual(dp_h264 *d, const slice_t *s, br *b, res_t *r) {
             m->cbfc[k] |= (uint8_t)(1u << blk);
           }
         } else {
-          n = cavlc_block(b, lev, pos, 15, nc_chroma(d, k, bx, by));
+          n = cavlc_block(&d->vlc, b, lev, pos, 15, nc_chroma(d, k, bx, by));
           if (n < 0) return 0;
           m->nzc[k][blk] = (uint8_t)n;
           for (int j = 0; j < n; j++) co->cac[k][blk][ZIGZAG[pos[j] + 1]] = lev[j];

@@ -92,6 +92,18 @@ void dp_ui_draw_line_v(uint32_t *fb, int fb_w, int fb_h, int x, int y, int len, 
 void dp_ui_draw_dashed_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int thickness, int dash, uint32_t rgba);
 
 /**
+ * Ensures `cache` holds the rendered radial `--page-glow` background for `(w, h, pal, mode)`
+ * and returns `cache->pixels` (or NULL on invalid arguments or allocation failure).
+ */
+const uint32_t *dp_ui_page_bg_ensure(
+  int w,
+  int h,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_ui_bg_cache *cache
+);
+
+/**
  * Fills `fb` (`w x h`) with `pal->page` plus the CSS radial `--page-glow` gradient.
  * Reuses cached pixels in O(1) when `(w, h, mode)` is unchanged.
  */
@@ -120,6 +132,22 @@ void dp_ui_draw_notched_box(
   uint32_t fill,
   uint32_t border,
   int border_px
+);
+
+/**
+ * Draws a 2px pixel-notched box whose outer border edges stay strictly inside
+ * `[x, x + w) x [y, y + h)`.
+ */
+void dp_ui_draw_notched_outer(
+  uint32_t *fb,
+  int W,
+  int H,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border
 );
 
 /** Draws a notched keycap hint pill at `(x, y)` and returns its outer content width (`>= 20`). */

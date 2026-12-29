@@ -26,7 +26,8 @@ PSP_HEAP_SIZE_KB(-1024);
 #define PSP_W 480
 #define PSP_H 272
 #define PSP_STRIDE 512
-#define PSP_AUDIO_GRAIN 768
+/* 704 = 11 * 64 (valid PSP 64-sample grain), below 735 samples/frame at 44.1 kHz / 60 Hz so every frame feeds audio without 25-frame vblank hitches. */
+#define PSP_AUDIO_GRAIN 704
 
 static volatile int g_psp_running = 1;
 
@@ -159,18 +160,16 @@ int dp_handheld_main_psp(const dp_module_info *info, void (*extra_set)(uint32_t,
     fb_idx ^= 1;
 
     if (ch >= 0) {
-#if defined(DP_HANDHELD_MOCK)
+      int drained = 0;
       while (dp_handheld_audio_available(hh) >= PSP_AUDIO_GRAIN) {
         dp_handheld_sound_pcm16(hh, pcm, PSP_AUDIO_GRAIN);
         sceAudioOutputPannedBlocking(ch, PSP_AUDIO_VOLUME_MAX, PSP_AUDIO_VOLUME_MAX, pcm);
+        drained = 1;
       }
+#if !defined(DP_HANDHELD_MOCK)
+      if (!drained) sceDisplayWaitVblankStart();
 #else
-      if (dp_handheld_audio_available(hh) >= PSP_AUDIO_GRAIN) {
-        dp_handheld_sound_pcm16(hh, pcm, PSP_AUDIO_GRAIN);
-        sceAudioOutputPannedBlocking(ch, PSP_AUDIO_VOLUME_MAX, PSP_AUDIO_VOLUME_MAX, pcm);
-      } else {
-        sceDisplayWaitVblankStart();
-      }
+      (void)drained;
 #endif
     } else {
       sceDisplayWaitVblankStart();

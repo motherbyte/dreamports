@@ -59,8 +59,9 @@ static void test_labels_and_consoles(void) {
   CHECK(dp_pad_from_id("LT") == DP_PAD_LT, "parse LT");
 
   const char *consoles[] = {
-    "gba", "nes", "snes", "gb", "gbc", "md", "n64", "ps1", "ps2", "gamecube", "nds", "psp"
+    "gba", "nes", "snes", "gb", "gbc", "md", "n64", "ps1", "ps2", "gamecube", "nds", "psp", "made-up"
   };
+  CHECK(dp_controls_console_count() == 13u, "13 built-in consoles");
   for (size_t i = 0u; i < sizeof consoles / sizeof consoles[0]; i++) {
     uint32_t cnt = 0u;
     const char *const *btns = dp_controls_console_buttons(consoles[i], &cnt);
@@ -68,8 +69,37 @@ static void test_labels_and_consoles(void) {
     dp_console_controls cc;
     dp_controls_resolve(NULL, consoles[i], NULL, btns, cnt, &cc);
     CHECK(cc.button_count == cnt, "resolved console button count");
-    CHECK(cc.buttons[0].key != DP_KEY_NONE, "default primary key set");
-    CHECK(cc.buttons[0].pad != DP_PAD_NONE, "default primary pad set");
+    /* Every button on every built-in console ships bound with unique keyboard & pad defaults. */
+    for (uint32_t a = 0u; a < cc.button_count; a++) {
+      CHECK(cc.buttons[a].key != DP_KEY_NONE, "default key bound for every button");
+      CHECK(cc.buttons[a].pad != DP_PAD_NONE, "default pad bound for every button");
+      for (uint32_t b = a + 1u; b < cc.button_count; b++) {
+        CHECK(cc.buttons[a].key != cc.buttons[b].key, "default keys do not collide within console");
+        CHECK(cc.buttons[a].pad != cc.buttons[b].pad, "default pads do not collide within console");
+      }
+    }
+  }
+
+  /* Verify STICK_* defaults use W/A/S/D instead of D-pad arrows, and MD Y/Z + GC Z ship bound. */
+  {
+    dp_console_controls ps2, gc, md;
+    dp_controls_resolve(NULL, "ps2", NULL, NULL, 0u, &ps2);
+    dp_controls_resolve(NULL, "gamecube", NULL, NULL, 0u, &gc);
+    dp_controls_resolve(NULL, "md", NULL, NULL, 0u, &md);
+    int saw_stick_w = 0, saw_dpad_up = 0, saw_gc_z = 0, saw_md_y = 0, saw_md_z = 0;
+    for (uint32_t i = 0u; i < ps2.button_count; i++) {
+      if (strcmp(ps2.buttons[i].name, "STICK_UP") == 0 && ps2.buttons[i].key == DP_KEY_W) saw_stick_w = 1;
+      if (strcmp(ps2.buttons[i].name, "UP") == 0 && ps2.buttons[i].key == DP_KEY_UP) saw_dpad_up = 1;
+    }
+    for (uint32_t i = 0u; i < gc.button_count; i++) {
+      if (strcmp(gc.buttons[i].name, "Z") == 0 && gc.buttons[i].pad == DP_PAD_RB) saw_gc_z = 1;
+    }
+    for (uint32_t i = 0u; i < md.button_count; i++) {
+      if (strcmp(md.buttons[i].name, "Y") == 0 && md.buttons[i].pad == DP_PAD_LB) saw_md_y = 1;
+      if (strcmp(md.buttons[i].name, "Z") == 0 && md.buttons[i].pad == DP_PAD_RB) saw_md_z = 1;
+    }
+    CHECK(saw_stick_w && saw_dpad_up, "PS2 STICK_UP=W distinct from UP=ArrowUp");
+    CHECK(saw_gc_z && saw_md_y && saw_md_z, "GameCube Z and Mega Drive Y/Z ship bound to shoulders");
   }
 
   /* GBA buttons use KEYINPUT bit positions even though BTNS_GBA is in display order. */
@@ -90,41 +120,44 @@ static void test_labels_and_consoles(void) {
 }
 
 static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
-  dp_profile prof;
+  dp_profile *prof = (dp_profile *)calloc(1u, sizeof *prof);
+  dp_controls_store *store = (dp_controls_store *)calloc(1u, sizeof *store);
+  dp_controls_store *loaded = (dp_controls_store *)calloc(1u, sizeof *loaded);
+  dp_controls_store *reloaded = (dp_controls_store *)calloc(1u, sizeof *reloaded);
+  CHECK(prof && store && loaded && reloaded, "alloc profile/stores");
   char err[256];
   char pdir[4096];
   snprintf(pdir, sizeof pdir, "%s/profile", tmp_dir);
-  CHECK(dp_profile_init(&prof, pdir, 1, err, sizeof err), "profile init");
+  CHECK(dp_profile_init(prof, pdir, 1, err, sizeof err), "profile init");
 
-  dp_controls_store store;
-  dp_controls_store_init(&store);
+  dp_controls_store_init(store);
 
   dp_console_controls gba;
-  dp_controls_resolve(&store, "gba", NULL, NULL, 0u, &gba);
+  dp_controls_resolve(store, "gba", NULL, NULL, 0u, &gba);
   CHECK(gba.buttons[0].key == DP_KEY_Z && gba.buttons[0].pad == DP_PAD_A, "GBA default A");
   CHECK(gba.buttons[1].key == DP_KEY_X && gba.buttons[1].pad == DP_PAD_B, "GBA default B");
 
   /* Esc is reserved and refused without mutating bindings */
   char note[256];
-  CHECK(!dp_controls_rebind_key(&store, &gba, 0u, DP_KEY_ESCAPE, note, sizeof note), "Esc refused");
+  CHECK(!dp_controls_rebind_key(store, &gba, 0u, DP_KEY_ESCAPE, note, sizeof note), "Esc refused");
   CHECK(strstr(note, "Esc") != NULL, "Esc refusal message");
   CHECK(gba.buttons[0].key == DP_KEY_Z, "GBA A unchanged after Esc refusal");
 
   /* Rebind A -> K (no collision), then rebind A -> X (swaps with B: A=X, B=K!) */
-  CHECK(dp_controls_rebind_key(&store, &gba, 0u, DP_KEY_K, note, sizeof note), "rebind A -> K");
+  CHECK(dp_controls_rebind_key(store, &gba, 0u, DP_KEY_K, note, sizeof note), "rebind A -> K");
   CHECK(gba.buttons[0].key == DP_KEY_K, "A key is K");
-  CHECK(dp_controls_rebind_key(&store, &gba, 0u, DP_KEY_X, note, sizeof note), "rebind A -> X");
+  CHECK(dp_controls_rebind_key(store, &gba, 0u, DP_KEY_X, note, sizeof note), "rebind A -> X");
   CHECK(gba.buttons[0].key == DP_KEY_X, "A key is X after swap");
   CHECK(gba.buttons[1].key == DP_KEY_K, "B key swapped to K");
   CHECK(strstr(note, "swapped") != NULL, "swap message reported");
 
   /* Pad rebind + swap: A pad -> Y, then B pad -> Y (A gets B, B gets Y) */
-  CHECK(dp_controls_rebind_pad(&store, &gba, 0u, DP_PAD_Y, note, sizeof note), "rebind A pad -> Y");
-  CHECK(dp_controls_rebind_pad(&store, &gba, 1u, DP_PAD_Y, note, sizeof note), "rebind B pad -> Y");
+  CHECK(dp_controls_rebind_pad(store, &gba, 0u, DP_PAD_Y, note, sizeof note), "rebind A pad -> Y");
+  CHECK(dp_controls_rebind_pad(store, &gba, 1u, DP_PAD_Y, note, sizeof note), "rebind B pad -> Y");
   CHECK(gba.buttons[1].pad == DP_PAD_Y && gba.buttons[0].pad == DP_PAD_B, "pad swap works");
 
   /* Add an unknown console + unknown button + leftover .tmp, verify preservation */
-  FILE *f = fopen(prof.controls_path, "wb");
+  FILE *f = fopen(prof->controls_path, "wb");
   CHECK(f != NULL, "write custom base controls.tsv");
   fprintf(f, "# dreamports controls v1\n");
   fprintf(f, "dreamcast\tA\tkey\tZ\n");
@@ -133,72 +166,102 @@ static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
   fclose(f);
 
   char tmp_stale[4128];
-  snprintf(tmp_stale, sizeof tmp_stale, "%s.tmp", prof.controls_path);
+  snprintf(tmp_stale, sizeof tmp_stale, "%s.tmp", prof->controls_path);
   FILE *ft = fopen(tmp_stale, "wb");
   CHECK(ft != NULL, "create stale tmp");
   fprintf(ft, "gba\tA\tkey\tQ\n");
   fclose(ft);
 
-  dp_controls_store loaded;
-  CHECK(dp_controls_load(&loaded, prof.controls_path, err, sizeof err), "load ignoring .tmp");
+  CHECK(dp_controls_load(loaded, prof->controls_path, err, sizeof err), "load ignoring .tmp");
   dp_console_controls gba_loaded;
-  dp_controls_resolve(&loaded, "gba", NULL, NULL, 0u, &gba_loaded);
+  dp_controls_resolve(loaded, "gba", NULL, NULL, 0u, &gba_loaded);
   CHECK(gba_loaded.buttons[0].key == DP_KEY_Z, ".tmp stale write was ignored");
 
   /* Mutate NES on `loaded`, save atomically, reload, verify unknown dreamcast/TURBO entries survived */
   dp_console_controls nes;
-  dp_controls_resolve(&loaded, "nes", NULL, NULL, 0u, &nes);
-  CHECK(dp_controls_rebind_key(&loaded, &nes, 0u, DP_KEY_J, note, sizeof note), "rebind NES A -> J");
-  CHECK(dp_controls_rebind_pad(&loaded, &nes, 0u, DP_PAD_RB, note, sizeof note), "rebind NES A pad -> RB");
-  CHECK(dp_controls_save(&loaded, prof.controls_path, err, sizeof err), "atomic save controls.tsv");
+  dp_controls_resolve(loaded, "nes", NULL, NULL, 0u, &nes);
+  CHECK(dp_controls_rebind_key(loaded, &nes, 0u, DP_KEY_J, note, sizeof note), "rebind NES A -> J");
+  CHECK(dp_controls_rebind_pad(loaded, &nes, 0u, DP_PAD_RB, note, sizeof note), "rebind NES A pad -> RB");
+  CHECK(dp_controls_save(loaded, prof->controls_path, err, sizeof err), "atomic save controls.tsv");
 
-  dp_controls_store reloaded;
-  CHECK(dp_controls_load(&reloaded, prof.controls_path, err, sizeof err), "reload controls.tsv");
+  CHECK(dp_controls_load(reloaded, prof->controls_path, err, sizeof err), "reload controls.tsv");
   dp_console_controls nes_reloaded;
-  dp_controls_resolve(&reloaded, "nes", NULL, NULL, 0u, &nes_reloaded);
+  dp_controls_resolve(reloaded, "nes", NULL, NULL, 0u, &nes_reloaded);
   CHECK(nes_reloaded.buttons[0].key == DP_KEY_J && nes_reloaded.buttons[0].pad == DP_PAD_RB, "NES remaps reloaded");
 
   const char *unknown_btns[] = { "TURBO" };
   dp_console_controls gba_extra;
-  dp_controls_resolve(&reloaded, "gba", NULL, unknown_btns, 1u, &gba_extra);
+  dp_controls_resolve(reloaded, "gba", NULL, unknown_btns, 1u, &gba_extra);
   CHECK(gba_extra.buttons[0].key == DP_KEY_T, "unknown button preserved");
 
   const char *dc_btns[] = { "A" };
   dp_console_controls dc;
-  dp_controls_resolve(&reloaded, "dreamcast", "Dreamcast", dc_btns, 1u, &dc);
+  dp_controls_resolve(reloaded, "dreamcast", "Dreamcast", dc_btns, 1u, &dc);
   CHECK(dc.buttons[0].key == DP_KEY_Z, "unknown console preserved");
 
   /* Reset single button and reset single console cleanly */
-  dp_controls_reset_console(&reloaded, &nes_reloaded);
-  dp_controls_resolve(&reloaded, "nes", NULL, NULL, 0u, &nes_reloaded);
+  dp_controls_reset_console(reloaded, &nes_reloaded);
+  dp_controls_resolve(reloaded, "nes", NULL, NULL, 0u, &nes_reloaded);
   CHECK(nes_reloaded.buttons[0].key == DP_KEY_Z && nes_reloaded.buttons[0].pad == DP_PAD_A, "console reset");
+
+  /* Conflict swap must never silently wipe a second pre-existing duplicate binding to DP_KEY_NONE */
+  {
+    dp_controls_store_init(store);
+    dp_console_controls dup_cc;
+    dp_controls_resolve(store, "gba", NULL, NULL, 0u, &dup_cc);
+    dup_cc.buttons[1].key = DP_KEY_Q;
+    dup_cc.buttons[2].key = DP_KEY_Q;
+    CHECK(dp_controls_rebind_key(store, &dup_cc, 0u, DP_KEY_Q, note, sizeof note), "swap against duplicate");
+    CHECK(dup_cc.buttons[0].key == DP_KEY_Q && dup_cc.buttons[1].key == DP_KEY_Z, "first duplicate swapped cleanly");
+    CHECK(dup_cc.buttons[2].key == DP_KEY_Q, "second duplicate was not silently wiped to DP_KEY_NONE");
+  }
+
+  /* Single-column reset, unbind, and style-aware pad rebind notes */
+  {
+    dp_controls_store_init(store);
+    dp_console_controls sc_cc;
+    dp_controls_resolve(store, "gba", NULL, NULL, 0u, &sc_cc);
+    CHECK(dp_controls_rebind_key(store, &sc_cc, 0u, DP_KEY_K, note, sizeof note), "rebind key A -> K");
+    CHECK(dp_controls_rebind_pad_styled(store, &sc_cc, 0u, DP_PAD_Y, DP_UI_PAD_STYLE_PS, note, sizeof note),
+          "styled PS pad rebind");
+    CHECK(strstr(note, "Triangle") != NULL, "PS rebind note uses Triangle label");
+    dp_controls_reset_key(store, &sc_cc, 0u);
+    CHECK(sc_cc.buttons[0].key == DP_KEY_Z && sc_cc.buttons[0].pad == DP_PAD_Y,
+          "reset_key only resets keyboard column");
+    dp_controls_reset_pad(store, &sc_cc, 0u);
+    CHECK(sc_cc.buttons[0].pad == DP_PAD_A, "reset_pad restores controller column");
+    CHECK(dp_controls_unbind_key(store, &sc_cc, 0u, note, sizeof note) && sc_cc.buttons[0].key == DP_KEY_NONE,
+          "unbind_key sets DP_KEY_NONE");
+    CHECK(dp_controls_unbind_pad(store, &sc_cc, 0u, note, sizeof note) && sc_cc.buttons[0].pad == DP_PAD_NONE,
+          "unbind_pad sets DP_PAD_NONE");
+  }
 
   /* Interactive UI check: open listening on row 0 col 0, cancel with Esc, rebind K, switch to col 1, bind Xbox B */
   dp_controls_ui *ui = (dp_controls_ui *)malloc(sizeof *ui);
   CHECK(ui != NULL, "alloc controls_ui");
   dp_controls_ui_init(ui, &nes_reloaded);
 
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->listening == 1, "entered listening mode without same-frame Enter bind");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->listening == 0 && nes_reloaded.buttons[0].key == DP_KEY_Z, "Esc canceled listening");
 
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             0u, DP_KEY_K, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->listening == 0 && nes_reloaded.buttons[0].key == DP_KEY_K && ui->dirty == 1, "captured K");
 
   /* Controller column: Xbox B sends DP_PAD_B AND DP_UI_BACK; must bind B rather than cancel */
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_RIGHT, DP_KEY_RIGHT, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->focus_col == 1, "focused controller col");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_NONE, DP_PAD_A, -1, -1, 0);
   CHECK(ui->listening == 1, "listening controller col");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_BACK, DP_KEY_NONE, DP_PAD_B, -1, -1, 0);
   CHECK(ui->listening == 0 && nes_reloaded.buttons[0].pad == DP_PAD_B, "Xbox B bound cleanly on controller col");
 
@@ -209,16 +272,16 @@ static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
   /* Gamepad Back on Keyboard column (col 0) cancels listening cleanly */
   ui->focus_row = 0;
   ui->focus_col = 0;
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_NONE, DP_PAD_A, -1, -1, 0);
   CHECK(ui->listening == 1, "entered listen on col 0");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_BACK, DP_KEY_NONE, DP_PAD_B, -1, -1, 0);
   CHECK(ui->listening == 0 && dp_controls_ui_last_sound(ui) == DP_UI_SND_CLOSE,
         "pad Back cancels keyboard-col listening");
 
   /* Auto-cancel listening after 5000 ms timeout */
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->listening == 1, "re-entered listen for timeout test");
   dp_controls_ui_tick(ui, 2500u);
@@ -228,51 +291,106 @@ static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
         "listening auto-cancels after 5000 ms");
 
   /* Clicking outside active listening cell cancels cleanly */
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->listening == 1, "re-entered listen for outside click test");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             0u, DP_KEY_NONE, DP_PAD_NONE, 10, 10, 1);
   CHECK(ui->listening == 0, "click outside listening cell cancels listening");
 
   /* Inline Reset defaults confirmation: Cancel keeps binding, Reset restores defaults */
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_END, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->focus_row == (int)nes_reloaded.button_count && ui->focus_col == 0, "End focuses Reset defaults");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->confirm_reset == 1 && nes_reloaded.buttons[0].key == DP_KEY_K, "first Activate asks confirmation");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->confirm_reset == 0 && nes_reloaded.buttons[0].key == DP_KEY_K, "Back cancels reset confirm");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_RIGHT, DP_KEY_RIGHT, DP_PAD_NONE, -1, -1, 0);
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->confirm_reset == 0 && nes_reloaded.buttons[0].key == DP_KEY_Z, "confirmed Reset restores defaults");
 
   /* Mouse hover does not steal keyboard focus; Home jumps back to row 0 */
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             DP_UI_HOME, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
   CHECK(ui->focus_row == 0, "Home returns to row 0");
-  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                             0u, DP_KEY_NONE, DP_PAD_NONE, 42, 376, 0);
   CHECK(ui->focus_row == 0, "mouse hover over Back does not steal keyboard focus");
 
-  int back_act = dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  /* Scoped single-column reset via DP_UI_SECONDARY only resets focus_col */
+  ui->focus_row = 0;
+  ui->focus_col = 0;
+  CHECK(dp_controls_rebind_key(reloaded, &nes_reloaded, 0u, DP_KEY_K, note, sizeof note), "rebind key for scoped reset");
+  CHECK(dp_controls_rebind_pad(reloaded, &nes_reloaded, 0u, DP_PAD_Y, note, sizeof note), "rebind pad for scoped reset");
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                            DP_UI_SECONDARY, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(nes_reloaded.buttons[0].key == DP_KEY_Z && nes_reloaded.buttons[0].pad == DP_PAD_Y,
+        "DP_UI_SECONDARY in col 0 resets key only");
+  ui->focus_col = 1;
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                            DP_UI_SECONDARY, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(nes_reloaded.buttons[0].pad == DP_PAD_A, "DP_UI_SECONDARY in col 1 resets pad only");
+
+  /* Down from Controller column hits Reset defaults (bar_row) before Back (bar_row + 1) */
+  ui->focus_row = (int)nes_reloaded.button_count - 1;
+  ui->focus_col = 1;
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                            DP_UI_DOWN, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->focus_row == (int)nes_reloaded.button_count, "Down from Controller col lands on Reset defaults");
+  dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                            DP_UI_DOWN, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->focus_row == (int)nes_reloaded.button_count + 1, "Down from Reset defaults lands on Back");
+  CHECK(dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                                  DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0) == DP_CONTROLS_ACT_BACK,
+        "Activating Back stop returns DP_CONTROLS_ACT_BACK");
+
+  /* Console switcher strip via LB/RB and is_animating() */
+  {
+    const char *cids[2] = { "gba", "nes" };
+    const char *cnames[2] = { "Game Boy Advance", "NES" };
+    dp_controls_ui_set_console_list(ui, cids, cnames, 2, 1);
+    CHECK(dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                                    DP_UI_TAB_PREV, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) == DP_CONTROLS_ACT_PREV_CONSOLE,
+          "LB/TabPrev triggers PREV_CONSOLE");
+    CHECK(dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                                    DP_UI_TAB_NEXT, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) == DP_CONTROLS_ACT_NEXT_CONSOLE,
+          "RB/TabNext triggers NEXT_CONSOLE");
+    dp_controls_ui_render(ui, &nes_reloaded, &frame);
+    CHECK(dp_controls_ui_is_animating(ui) == 0, "settled controls UI is not animating");
+    ui->focus_row = 0;
+    ui->focus_col = 0;
+    dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                              DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
+    CHECK(dp_controls_ui_is_animating(ui) == 1, "listening controls UI reports animating");
+    dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
+                              DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0);
+    dp_controls_ui_tick(ui, 3000u);
+    CHECK(dp_controls_ui_is_animating(ui) == 0, "canceled listen stops animating once note expires");
+  }
+
+  int back_act = dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                                            DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0);
   CHECK(back_act == DP_CONTROLS_ACT_BACK, "Back closes UI cleanly");
 
   /* Input is ignored while closing transition is active */
   dp_controls_ui_begin_close(ui, DP_MOTION_FULL);
-  CHECK(dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+  CHECK(dp_controls_ui_step_input(ui, reloaded, &nes_reloaded, prof->controls_path,
                                   DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0) == DP_CONTROLS_ACT_NONE,
         "closing phase ignores input");
 
   dp_controls_ui_free(ui);
   free(ui);
+  free(reloaded);
+  free(loaded);
+  free(store);
+  free(prof);
   remove(tmp_stale);
 }
 

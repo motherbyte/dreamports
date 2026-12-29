@@ -128,7 +128,11 @@ int main(void) {
   if (dp_rewind_keep(rw, parts, toy_parts(&t, parts)) || rw->point_count != 0 || rw->bytes_held != 0u) {
     return fail("a moment over the limit alone should not be kept");
   }
+  if (rw->slab_count != 0u) return fail("oversize snapshot should short-circuit before allocating any slabs");
   if (dp_rewind_due(rw)) return fail("a moment that couldn't be kept should not be tried again the next frame");
+  /* Advancing another 5 seconds should stay short-circuited instead of wasting CPU repeatedly */
+  for (uint32_t f = 0u; f < 400u; f++) dp_rewind_played(rw, NULL);
+  if (dp_rewind_due(rw)) return fail("oversize snapshot should stay disabled on future 5-second boundaries");
   dp_rewind_free(rw);
 
   /* more than the most moments: the oldest goes, and 5 minutes back is still reached */

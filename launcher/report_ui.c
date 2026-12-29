@@ -52,6 +52,43 @@ typedef struct report_layout {
   dp_ui_status_box status;
 } report_layout;
 
+/* Draws a 2px-bordered notched box whose outer edges sit strictly inside [x, x + w) x [y, y + h). */
+static void draw_outer_notched(
+  uint32_t *fb,
+  int W,
+  int H,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border
+) {
+  if (w <= 4 || h <= 4) return;
+  dp_ui_draw_notched_box(fb, W, H, x + 2, y + 2, w - 4, h - 4, fill, border, 2);
+}
+
+static double abs_d(double v) {
+  return v < 0.0 ? -v : v;
+}
+
+static void format_summary(dp_report_ui *ui) {
+  if (!ui) return;
+  uint64_t frames = ui->last_frames;
+  unsigned secs = (unsigned)((frames + 30u) / 60u);
+  const char *title = ui->last_title[0] ? ui->last_title : "Last session";
+  const char *save_txt;
+  if (ui->last_has_save) {
+    save_txt = "Start save kept";
+  } else if (ui->save_omitted_bytes > 0u || ui->last_kept_save) {
+    save_txt = "Save too large to attach (> 128 KiB)";
+  } else {
+    save_txt = "No save";
+  }
+  snprintf(ui->summary_shown, sizeof ui->summary_shown, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
+           title, secs, (unsigned long long)frames, save_txt);
+}
+
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
 }
@@ -300,6 +337,8 @@ void dp_report_ui_init(dp_report_ui *ui, int in_session) {
   ui->theme_mode = DP_THEME_MODE_LIGHT;
   ui->logo_pose = DP_LOGO_POSE_LEAP;
   ui->logo_colour = DP_LOGO_COLOUR_DEEP;
+  snprintf(ui->last_title, sizeof ui->last_title, "Last session");
+  format_summary(ui);
 }
 
 void dp_report_ui_free(dp_report_ui *ui) {
@@ -405,6 +444,34 @@ void dp_report_ui_set_send_state(dp_report_ui *ui, int can_send, int sending, in
   ui->report_sent = sent ? 1 : 0;
 }
 
+void dp_report_ui_sync_session(dp_report_ui *ui, const dp_report_session *session) {
+  if (!ui) return;
+  ui->last_frames = session ? session->frames : 0u;
+  ui->last_has_save = (session && session->initial_save != NULL && session->initial_save_size > 0u) ? 1 : 0;
+  ui->last_kept_save = (session && session->kept_save) ? 1 : 0;
+  snprintf(ui->last_title, sizeof ui->last_title, "%s",
+           (session && session->game_title[0]) ? session->game_title : "Last session");
+  ui->can_send = (ui->last_frames >= DP_REPORT_FEWEST_FRAMES) ? 1 : 0;
+  ui->session_synced = 1;
+  format_summary(ui);
+}
+
+void dp_report_ui_set_save_omitted_bytes(dp_report_ui *ui, uint64_t omitted_bytes) {
+  if (!ui) return;
+  ui->save_omitted_bytes = omitted_bytes;
+  format_summary(ui);
+}
+
+int dp_report_ui_is_animating(const dp_report_ui *ui) {
+  if (!ui) return 0;
+  if (ui->view_anim.phase == 1 || ui->view_anim.phase == 2) return 1;
+  if (ui->animate_scroll && ui->view_anim.motion != DP_MOTION_CALM &&
+      abs_d(ui->scroll_vis - (double)ui->scroll_top) > 0.5) {
+    return 1;
+  }
+  return 0;
+}
+
 void dp_report_ui_set_keyed(dp_report_ui *ui, int keyed) {
   if (!ui) return;
   ui->keyed = keyed ? 1 : 0;
@@ -458,15 +525,7 @@ void dp_report_ui_render(
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = report_fb(ui, &W, &H);
-  {
-    uint64_t frames = session ? session->frames : 0u;
-    unsigned secs = (unsigned)((frames + 30u) / 60u);
-    const char *title = (session && session->game_title[0]) ? session->game_title : "Last session";
-    const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
-    snprintf(ui->summary_shown, sizeof ui->summary_shown, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
-             title, secs, (unsigned long long)frames, save_txt);
-    ui->can_send = (frames >= DP_REPORT_FEWEST_FRAMES) ? 1 : 0;
-  }
+  dp_report_ui_sync_session(ui, session);
   report_layout lay;
   compute_layout(ui, &lay);
   clamp_scroll(ui, &lay);
@@ -532,9 +591,9 @@ void dp_report_ui_render(
 
     int save_hov = point_in_box(hx, hy, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h);
     int save_dy = (save_hov && ui->mouse_down) ? 2 : 0;
-    dp_ui_draw_notched_box(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h,
-                           save_hov ? pal->hover : pal->paper,
-                           save_hov ? pal->blue : pal->line, 2);
+    draw_outer_notched(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h,
+                       save_hov ? pal->hover : pal->paper,
+                       save_hov ? pal->blue : pal->line);
     if (ui->keyed && foc_save) {
       dp_ui_draw_outline(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h,
                          DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
@@ -548,7 +607,7 @@ void dp_report_ui_render(
     uint32_t send_bg = send_live ? (send_hov ? pal->act : pal->sky) : pal->hover;
     uint32_t send_fg = send_live ? (send_hov ? pal->on_act : DP_TOK_ON_SKY) : pal->dim;
     uint32_t send_bd = send_live ? (send_hov ? pal->act : pal->sky) : pal->line;
-    dp_ui_draw_notched_box(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h, send_bg, send_bd, 2);
+    draw_outer_notched(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h, send_bg, send_bd);
     if (ui->keyed && foc_send) {
       dp_ui_draw_outline(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h,
                          DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
@@ -572,13 +631,6 @@ void dp_report_ui_render(
 
     dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-    /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-    dp_ui_status_box st = lay.status;
-    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
-    if (st_hov && ui->mouse_down) st.y += 2;
-    dp_ui_draw_status_for(dst, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
-
     /* Bottom-left ViewBar corner */
     int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
     int back_dy = (back_hov && ui->mouse_down) ? 2 : 0;
@@ -592,12 +644,35 @@ void dp_report_ui_render(
     dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
   }
 
+  /* Pinned top-bar dolphin mark and sound status drawn after view_anim so they never double-fade */
+  if (ui->view_anim.phase != 3) {
+    dp_mark_draw(fb, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX,
+                 ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_ui_status_box st = lay.status;
+    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+    if (st_hov && ui->mouse_down) st.y += 2;
+    dp_ui_draw_status_for(fb, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
+  }
+
   if (out_frame) {
     out_frame->pixels = fb;
     out_frame->width = W;
     out_frame->height = H;
     out_frame->stride_pixels = W;
   }
+}
+
+int dp_report_ui_step_input_for(
+  dp_report_ui *ui,
+  const dp_report_session *session,
+  uint32_t ui_keys,
+  int mouse_x,
+  int mouse_y,
+  int mouse_clicked
+) {
+  if (!ui) return DP_REPORT_ACT_NONE;
+  if (session) dp_report_ui_sync_session(ui, session);
+  return dp_report_ui_step_input(ui, ui_keys, mouse_x, mouse_y, mouse_clicked);
 }
 
 int dp_report_ui_step_input(
@@ -611,8 +686,6 @@ int dp_report_ui_step_input(
   if (ui->view_anim.phase == 2 || ui->view_anim.phase == 3) return DP_REPORT_ACT_NONE;
 
   int mouse_valid = (mouse_x >= 0 && mouse_y >= 0);
-  int mouse_moved = (mouse_valid && ui->mouse_seen &&
-                     (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y));
   if (mouse_valid) {
     ui->prev_mouse_x = mouse_x;
     ui->prev_mouse_y = mouse_y;
@@ -633,40 +706,36 @@ int dp_report_ui_step_input(
 
   int draw_scroll = current_draw_scroll(ui, lay.max_scroll);
 
-  if ((mouse_moved || mouse_clicked) && mouse_valid) {
+  if (mouse_clicked && mouse_valid) {
     if (point_in_box(mouse_x, mouse_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h)) {
-      if (mouse_clicked) return DP_REPORT_ACT_SOUND;
+      return DP_REPORT_ACT_SOUND;
     } else if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
       ui->focus = FOCUS_BACK;
-      if (mouse_clicked) return DP_REPORT_ACT_BACK;
+      return DP_REPORT_ACT_BACK;
     } else if (mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
       int py = mouse_y - lay.band_y + draw_scroll;
       for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
         int ry = lay.list_y + i * (lay.row_h + 2);
         if (point_in_box(mouse_x, py, lay.list_x, ry, lay.list_w, lay.row_h)) {
           ui->focus = FOCUS_REASON_BASE + i;
-          if (mouse_clicked) {
-            ui->reason = (dp_report_reason)i;
-            dp_report_ui_set_note(ui, "", 0);
-            emit_sound(ui, DP_UI_SND_TICK);
-          }
+          ui->reason = (dp_report_reason)i;
+          dp_report_ui_set_note(ui, "", 0);
+          emit_sound(ui, DP_UI_SND_TICK);
           return DP_REPORT_ACT_NONE;
         }
       }
       if (point_in_box(mouse_x, py, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h)) {
         ui->focus = FOCUS_SAVE_FILE;
         ui->action_col = 0;
-        if (mouse_clicked) return DP_REPORT_ACT_SAVE_FILE;
+        return DP_REPORT_ACT_SAVE_FILE;
       } else if (point_in_box(mouse_x, py, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h)) {
         ui->focus = FOCUS_SEND;
         ui->action_col = 1;
-        if (mouse_clicked) {
-          if (!ui->can_send || ui->sending || ui->report_sent) {
-            emit_sound(ui, DP_UI_SND_EMPTY);
-            return DP_REPORT_ACT_NONE;
-          }
-          return DP_REPORT_ACT_SEND;
+        if (!ui->can_send || ui->sending || ui->report_sent) {
+          emit_sound(ui, DP_UI_SND_EMPTY);
+          return DP_REPORT_ACT_NONE;
         }
+        return DP_REPORT_ACT_SEND;
       }
     }
   }

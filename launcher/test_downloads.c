@@ -307,6 +307,20 @@ static int test_manifest_freshness(void) {
   return 0;
 }
 
+typedef struct dl_prog_probe {
+  int calls;
+  uint64_t last_done;
+} dl_prog_probe;
+
+static void record_dl_progress(uint64_t done, uint64_t total, const char *phase, void *ud) {
+  (void)total;
+  (void)phase;
+  dl_prog_probe *p = (dl_prog_probe *)ud;
+  if (!p) return;
+  p->calls++;
+  p->last_done = done;
+}
+
 static int test_signed_artifacts(
   const char *pubkey_hex,
   const char *mod_path,
@@ -418,6 +432,55 @@ static int test_signed_artifacts(
           "reject 1-byte tampered launcher binary");
     remove(ltampered);
     free(l_bytes);
+  }
+
+  /* Test local release folder fetch_ex, configured_source, cancel, progress, unique staging, and paired swap. */
+  const char *mslash = strrchr(manifest_path, '/');
+#ifdef _WIN32
+  const char *mbslash = strrchr(manifest_path, '\\');
+  if (mbslash && (!mslash || mbslash > mslash)) mslash = mbslash;
+#endif
+  if (mslash && (size_t)(mslash - manifest_path) < 512u) {
+    char rel_dir[512];
+    size_t rlen = (size_t)(mslash - manifest_path);
+    memcpy(rel_dir, manifest_path, rlen);
+    rel_dir[rlen] = '\0';
+
+    dp_download_list *dlist = (dp_download_list *)calloc(1u, sizeof *dlist);
+    CHECK(dlist != NULL, "alloc dlist");
+    volatile int cancel_yes = 1;
+    volatile int cancel_no = 0;
+    CHECK(dp_downloads_fetch_manifest_ex(rel_dir, &pol, dlist, &cancel_yes, NULL, NULL, err, sizeof err) == 0,
+          "pre-canceled fetch_manifest_ex fails cleanly");
+    CHECK(dp_downloads_fetch_manifest_ex(rel_dir, &pol, dlist, &cancel_no, NULL, NULL, err, sizeof err) == 1,
+          "fetch_manifest_ex from local folder");
+    CHECK(strcmp(dlist->configured_source, rel_dir) == 0, "configured_source stores original source string");
+    if (dlist->count > 0u) {
+      char inst_dir[512];
+      char inst_path[768];
+      snprintf(inst_dir, sizeof inst_dir, "%s/inst_check", work_dir);
+      snprintf(inst_path, sizeof inst_path, "%s/%s", inst_dir, dlist->items[0].filename);
+      CHECK(dp_downloads_install_game_ex(&dlist->items[0], inst_dir, &pol, &cancel_yes, NULL, NULL,
+                                         err, sizeof err) == 0,
+            "pre-canceled install_game_ex aborts cleanly");
+      dl_prog_probe dpp;
+      memset(&dpp, 0, sizeof dpp);
+      CHECK(dp_downloads_install_game_ex(&dlist->items[0], inst_dir, &pol, &cancel_no,
+                                         record_dl_progress, &dpp,
+                                         err, sizeof err) == 1,
+            "install_game_ex installs verified module");
+      CHECK(dpp.calls > 0 && dpp.last_done > 0u, "install_game_ex reports progress");
+      CHECK(dp_verify_module_file(inst_path, NULL, &pol, err, sizeof err) == 1,
+            "installed module + .sig verify cleanly");
+      /* Re-install over existing binary + .sig exercises paired backup & atomic swap. */
+      CHECK(dp_downloads_install_game_ex(&dlist->items[0], inst_dir, &pol, &cancel_no,
+                                         record_dl_progress, &dpp,
+                                         err, sizeof err) == 1,
+            "re-install over existing binary + .sig succeeds");
+      CHECK(dp_verify_module_file(inst_path, NULL, &pol, err, sizeof err) == 1,
+            "re-installed module + .sig verify cleanly");
+    }
+    free(dlist);
   }
 
   free(mod_bytes);

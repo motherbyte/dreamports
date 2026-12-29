@@ -37,6 +37,7 @@ typedef struct viewer_layout {
   int pg_prev_x, pg_next_x, pg_btn_w, pg_lbl_w;
   int canvas_x, canvas_y, canvas_w, canvas_h;
   int pick_x, pick_y, pick_w, pick_h;
+  int inline_pick_x, inline_pick_y, inline_pick_w, inline_pick_h;
   int note_y, note_h;
   int corner_y, corner_h, back_x, back_w;
   dp_ui_status_box status;
@@ -123,8 +124,27 @@ static const dp_viewer_picture *current_picture(const dp_viewer_ui *ui, const dp
   return &doc->pictures[cur->pic_index];
 }
 
+static double abs_d(double v) {
+  return v < 0.0 ? -v : v;
+}
+
+static int viewer_has_content(const dp_viewer_doc *doc) {
+  return doc && (doc->has_copy || doc->part_count > 0u);
+}
+
+static const char *viewer_bpp_label(const dp_viewer_doc *doc, int bpp_mode) {
+  const char *cid = (doc && doc->console_id[0]) ? doc->console_id : "";
+  if (strcmp(cid, "nes") == 0 || strcmp(cid, "gb") == 0 || strcmp(cid, "gbc") == 0) {
+    return bpp_mode ? "1bpp" : "2bpp";
+  }
+  if (strcmp(cid, "snes") == 0) {
+    return bpp_mode ? "2bpp" : "4bpp";
+  }
+  return bpp_mode ? "8bpp" : "4bpp";
+}
+
 static int has_toolbar(const dp_viewer_ui *ui, const dp_viewer_doc *doc) {
-  return doc && doc->has_copy && current_picture(ui, doc) != NULL;
+  return viewer_has_content(doc) && current_picture(ui, doc) != NULL;
 }
 
 static int toolbar_max_ctrl(const dp_viewer_ui *ui, const dp_viewer_doc *doc) {
@@ -383,6 +403,16 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
   if (phone && lay->pick_h < DP_TOK_TOUCH_BTN_MIN_H) lay->pick_h = DP_TOK_TOUCH_BTN_MIN_H;
   lay->pick_x = lay->col_x + DP_TOK_SHEET_PAD_X;
   lay->pick_y = lay->body_y + (compact ? 92 : 114);
+
+  /* Inline "Choose copy" button in header when showing copy-free module assets */
+  if (doc && !doc->has_copy && doc->part_count > 0u) {
+    const char *ilbl = (lay->col_w >= 360) ? "Choose copy" : "Add copy";
+    lay->inline_pick_w = dp_font_measure(DP_FONT_13_5, ilbl) + 24;
+    lay->inline_pick_h = (phone && !compact) ? DP_TOK_TOUCH_BTN_MIN_H : 32;
+    lay->inline_pick_x = lay->col_x + lay->col_w - lay->inline_pick_w;
+    lay->inline_pick_y = lay->title_y + (TITLE_LINE - lay->inline_pick_h) / 2;
+    if (lay->inline_pick_y < lay->top_h + 4) lay->inline_pick_y = lay->top_h + 4;
+  }
 }
 
 /* A fact's name and value side by side, or its name over its value at 520 px or less; the value wraps, a long one
@@ -424,7 +454,7 @@ static int fact_scroll_max(const dp_viewer_doc *doc, const viewer_layout *lay) {
 static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer_layout *lay) {
   if (!ui) return;
   if (ui->zoom != 1 && ui->zoom != 2 && ui->zoom != 4) ui->zoom = 2;
-  if (!doc || !doc->has_copy || doc->part_count == 0u) {
+  if (!viewer_has_content(doc) || doc->part_count == 0u) {
     ui->part_idx = 0;
     ui->part_scroll = 0;
     ui->fact_scroll = 0;
@@ -465,7 +495,11 @@ static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer
     if (ui->sound_scroll < 0) ui->sound_scroll = 0;
   }
 
-  if (ui->focus_pane < DP_VIEWER_PANE_PARTS || ui->focus_pane > DP_VIEWER_PANE_BACK) {
+  int has_inline_pick = (!doc->has_copy && doc->part_count > 0u);
+  if (ui->focus_pane < DP_VIEWER_PANE_PARTS || ui->focus_pane > DP_VIEWER_PANE_PICK) {
+    ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
+  }
+  if (ui->focus_pane == DP_VIEWER_PANE_PICK && !has_inline_pick) {
     ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
   }
   if (ui->focus_pane == DP_VIEWER_PANE_DETAIL_TOOLBAR && !has_toolbar(ui, doc)) {
@@ -569,6 +603,7 @@ void dp_viewer_ui_init(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
   memset(ui, 0, sizeof *ui);
   ui->zoom = 2;
   ui->playing_sound = -1;
+  ui->wave_drag_sound = -1;
   ui->palette_idx = doc ? doc->palette_idx : 2;
   ui->bpp_mode = doc ? doc->bpp_mode : 0;
   ui->offset_page = doc ? doc->offset_page : 0u;
@@ -681,7 +716,11 @@ int dp_viewer_ui_take_sound(dp_viewer_ui *ui) {
 void dp_viewer_ui_set_mouse_down(dp_viewer_ui *ui, int mouse_down) {
   if (!ui) return;
   ui->mouse_down = mouse_down ? 1 : 0;
-  if (!ui->mouse_down) ui->pic_dragging = 0;
+  if (!ui->mouse_down) {
+    ui->pic_dragging = 0;
+    ui->wave_dragging = 0;
+    ui->wave_drag_sound = -1;
+  }
 }
 
 void dp_viewer_ui_begin_open(
@@ -707,6 +746,8 @@ void dp_viewer_ui_begin_replace(dp_viewer_ui *ui, dp_motion_pref motion) {
 void dp_viewer_ui_begin_close(dp_viewer_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
   ui->pic_dragging = 0;
+  ui->wave_dragging = 0;
+  ui->wave_drag_sound = -1;
   dp_ui_view_anim_begin_close(&ui->view_anim, motion);
 }
 
@@ -730,6 +771,18 @@ void dp_viewer_ui_tick(dp_viewer_ui *ui, uint32_t dt_ms) {
 
 int dp_viewer_ui_close_done(const dp_viewer_ui *ui) {
   return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
+}
+
+int dp_viewer_ui_is_animating(const dp_viewer_ui *ui) {
+  if (!ui) return 0;
+  if (ui->view_anim.phase == 1 || ui->view_anim.phase == 2) return 1;
+  if (ui->animate_scroll && !ui->pic_dragging && ui->view_anim.motion != DP_MOTION_CALM &&
+      (abs_d(ui->pic_vis_x - (double)ui->pic_scroll_x) > 0.5 ||
+       abs_d(ui->pic_vis_y - (double)ui->pic_scroll_y) > 0.5)) {
+    return 1;
+  }
+  if (ui->playing_sound >= 0) return 1;
+  return 0;
 }
 
 static void render_picture_canvas(
@@ -778,6 +831,68 @@ static void render_picture_canvas(
       out_row[dx] = in_row[sx];
     }
   }
+
+  /* Thin proportional pan scrollbar thumbs when the zoomed picture overflows the canvas */
+  int view_w = vw - 8;
+  int view_h = vh - 8;
+  uint32_t track_col = (0x44u << 24) | (pal->ink & 0x00FFFFFFu);
+  if (max_x > 0 && view_w >= 24 && scaled_w > view_w) {
+    int tx = vx + 6;
+    int ty = vy + vh - 7;
+    int tw = vw - 12 - (max_y > 0 ? 6 : 0);
+    if (tw >= 18) {
+      dp_ui_blend_rect(fb, lay->w, lay->h, tx, ty, tw, 3, track_col);
+      int thumb_w = (int)(((uint64_t)tw * (uint64_t)view_w) / (uint64_t)scaled_w);
+      if (thumb_w < 16) thumb_w = 16;
+      if (thumb_w > tw) thumb_w = tw;
+      int thumb_x = tx + (int)(((uint64_t)(tw - thumb_w) * (uint64_t)sx0) / (uint64_t)max_x);
+      dp_ui_fill_rect(fb, lay->w, lay->h, thumb_x, ty, thumb_w, 3, pal->blue);
+    }
+  }
+  if (max_y > 0 && view_h >= 24 && scaled_h > view_h) {
+    int tx = vx + vw - 7;
+    int ty = vy + 6;
+    int th = vh - 12 - (max_x > 0 ? 6 : 0);
+    if (th >= 18) {
+      dp_ui_blend_rect(fb, lay->w, lay->h, tx, ty, 3, th, track_col);
+      int thumb_h = (int)(((uint64_t)th * (uint64_t)view_h) / (uint64_t)scaled_h);
+      if (thumb_h < 16) thumb_h = 16;
+      if (thumb_h > th) thumb_h = th;
+      int thumb_y = ty + (int)(((uint64_t)(th - thumb_h) * (uint64_t)sy0) / (uint64_t)max_y);
+      dp_ui_fill_rect(fb, lay->w, lay->h, tx, thumb_y, 3, thumb_h, pal->blue);
+    }
+  }
+}
+
+typedef struct sound_row_geom {
+  int sx, sy, sw, rh;
+  int pbx, pby, pbw, pbh;
+  int show_wave, wx, wy, ww, wh;
+} sound_row_geom;
+
+static void compute_sound_row_geom(const viewer_layout *lay, int row, sound_row_geom *g) {
+  int phone_w = (lay->w <= DP_TOK_BP_PHONE_W);
+  g->sx = lay->det_x + lay->pad_x;
+  g->sw = lay->det_w - lay->pad_x * 2;
+  g->rh = lay->snd_row_h - lay->snd_gap;
+  g->sy = lay->snd_y + row * lay->snd_row_h;
+  g->pbw = 78;
+  g->pbh = phone_w ? DP_TOK_TOUCH_BTN_MIN_H : 30;
+  if (g->pbh > g->rh - 8) g->pbh = g->rh - 8;
+  g->pbx = g->sx + g->sw - 14 - g->pbw;
+  g->pby = g->sy + (g->rh - g->pbh) / 2;
+  g->show_wave = (lay->det_w >= 340) ? 1 : 0;
+  g->ww = 78;
+  g->wh = 22;
+  g->wx = g->pbx - 12 - g->ww;
+  g->wy = g->sy + (g->rh - g->wh) / 2;
+}
+
+static float wave_phase_for_x(const sound_row_geom *g, int mouse_x) {
+  float ph = (float)(mouse_x - (g->wx + 3)) / 72.0f;
+  if (ph < 0.0f) ph = 0.0f;
+  if (ph > 1.0f) ph = 1.0f;
+  return ph;
 }
 
 static void draw_parts_header(
@@ -854,13 +969,47 @@ void dp_viewer_ui_render(
 
   uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
   if (dst) {
-    dp_font_draw(dst, W, H, lay.col_x, text_y(lay.title_y, TITLE_LINE, DP_FONT_24),
-                 DP_FONT_24, pal->ink, "Assets");
-    const char *subtitle = (doc && doc->game_title[0]) ? doc->game_title : "Decoded in memory from your copy";
+    int has_content = viewer_has_content(doc);
+    int has_inline_pick = (has_content && doc && !doc->has_copy && lay.inline_pick_w > 0);
+    int title_max_w = has_inline_pick ? (lay.inline_pick_x - lay.col_x - 12) : lay.col_w;
+    if (title_max_w < 80) title_max_w = 80;
+    dp_font_draw_clipped(dst, W, H, lay.col_x, text_y(lay.title_y, TITLE_LINE, DP_FONT_24),
+                         title_max_w, DP_FONT_24, pal->ink, "Assets");
+    char subtitle_buf[320];
+    const char *subtitle;
+    if (has_inline_pick) {
+      if (doc->game_title[0]) {
+        snprintf(subtitle_buf, sizeof subtitle_buf, "%s  \xC2\xB7  Module assets (choose copy for ROM/disc data)", doc->game_title);
+      } else {
+        snprintf(subtitle_buf, sizeof subtitle_buf, "Module assets  \xC2\xB7  Choose copy to inspect ROM/disc data");
+      }
+      subtitle = subtitle_buf;
+    } else {
+      subtitle = (doc && doc->game_title[0]) ? doc->game_title : "Decoded in memory from your copy";
+    }
     dp_font_draw_clipped(dst, W, H, lay.col_x, text_y(lay.sub_y, SUB_LINE, DP_FONT_13_5),
                          lay.col_w, DP_FONT_13_5, pal->dim, subtitle);
 
-    if (!doc || !doc->has_copy) {
+    if (has_inline_pick) {
+      const char *ilbl = (lay.col_w >= 360) ? "Choose copy" : "Add copy";
+      int ihov = point_in_box(ui->hover_x, ui->hover_y, lay.inline_pick_x, lay.inline_pick_y,
+                              lay.inline_pick_w, lay.inline_pick_h);
+      int idy = (ihov && ui->mouse_down) ? 2 : 0;
+      uint32_t ibg = ihov ? pal->act : pal->sky;
+      draw_outer_notched(dst, W, H, lay.inline_pick_x, lay.inline_pick_y + idy,
+                         lay.inline_pick_w, lay.inline_pick_h, ibg, ibg);
+      if (ui->keyed && ui->focus_pane == DP_VIEWER_PANE_PICK) {
+        dp_ui_draw_outline(dst, W, H, lay.inline_pick_x, lay.inline_pick_y + idy,
+                           lay.inline_pick_w, lay.inline_pick_h,
+                           DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
+      }
+      int itw = dp_font_measure(DP_FONT_13_5, ilbl);
+      dp_font_draw(dst, W, H, lay.inline_pick_x + (lay.inline_pick_w - itw) / 2,
+                   text_y(lay.inline_pick_y + idy, lay.inline_pick_h, DP_FONT_13_5),
+                   DP_FONT_13_5, ihov ? pal->on_act : DP_TOK_ON_SKY, ilbl);
+    }
+
+    if (!has_content) {
       dp_ui_draw_notched_box(dst, W, H, lay.col_x + 2, lay.body_y, lay.col_w - 4, lay.body_h,
                              pal->paper, pal->line, 2);
       char hdr[320];
@@ -998,8 +1147,79 @@ void dp_viewer_ui_render(
           draw_words(dst, W, H, lay.det_x + lay.pad_x, lay.det_y + r2_top, LABEL_LINE,
                      lay.det_w - lay.pad_x * 2, DP_FONT_13_5, pal->ink, pinfo);
         } else {
-          dp_font_draw_clipped(dst, W, H, lay.det_x + lay.pad_x, text_y(lay.det_y, lay.det_head_h - 2, DP_FONT_15),
-                               lay.zoom_x - (lay.det_x + lay.pad_x + 16), DP_FONT_15, pal->ink, pinfo);
+          int pinfo_x = lay.det_x + lay.pad_x;
+          int pinfo_max = lay.zoom_x - (pinfo_x + 16);
+          dp_font_draw_clipped(dst, W, H, pinfo_x, text_y(lay.det_y, lay.det_head_h - 2, DP_FONT_15),
+                               pinfo_max, DP_FONT_15, pal->ink, pinfo);
+          /* Subtle shortcut hint beside toolbar when wide header leaves clean free space */
+          if (ui->input_mode != DP_UI_INPUT_TOUCH) {
+            int pinfo_end = pinfo_x + dp_font_measure(DP_FONT_15, pinfo) + 14;
+            int free_w = (lay.zoom_x - 10) - pinfo_end;
+            int hh = lay.det_head_h - 2;
+            if (ui->input_mode == DP_UI_INPUT_KEYS) {
+              int zw = dp_ui_key_width("Z");
+              int zlw = dp_font_measure(DP_FONT_12_5, "Zoom");
+              int need_z = zw + 4 + zlw;
+              if (pic->is_builtin_sheet) {
+                int pw = dp_ui_key_width("P");
+                int plw = dp_font_measure(DP_FONT_12_5, "Pal");
+                int bw = dp_ui_key_width("[");
+                int bw2 = dp_ui_key_width("]");
+                int need_all = need_z + 10 + pw + 4 + plw + 10 + bw + 2 + bw2;
+                int ky = lay.det_y + (hh - (DP_TOK_KEYCAP_H + 4)) / 2;
+                if (free_w >= need_all) {
+                  int hx = lay.zoom_x - 10 - need_all;
+                  hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "Z", pal, 0) + 4;
+                  dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Zoom");
+                  hx += zlw + 10;
+                  hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "P", pal, 0) + 4;
+                  dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Pal");
+                  hx += plw + 10;
+                  hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "[", pal, 0) + 2;
+                  (void)dp_ui_draw_keycap(dst, W, H, hx, ky, "]", pal, 0);
+                } else if (free_w >= need_z) {
+                  int hx = lay.zoom_x - 10 - need_z;
+                  hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "Z", pal, 0) + 4;
+                  dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Zoom");
+                }
+              } else if (free_w >= need_z) {
+                int ky = lay.det_y + (hh - (DP_TOK_KEYCAP_H + 4)) / 2;
+                int hx = lay.zoom_x - 10 - need_z;
+                hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "Z", pal, 0) + 4;
+                dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Zoom");
+              }
+            } else if (ui->input_mode == DP_UI_INPUT_PAD) {
+              int lsw = dp_ui_pad_chip_width("LS");
+              int zlw = dp_font_measure(DP_FONT_12_5, "Zoom");
+              int need_z = lsw + 4 + zlw;
+              int py = lay.det_y + (hh - 20) / 2;
+              if (pic->is_builtin_sheet) {
+                int ltw = dp_ui_pad_chip_width("LT");
+                int rtw = dp_ui_pad_chip_width("RT");
+                int need_all = need_z + 10 + ltw + 4 + rtw;
+                if (free_w >= need_all) {
+                  int hx = lay.zoom_x - 10 - need_all;
+                  dp_ui_draw_pad_chip_raw(dst, W, H, hx, py, "LS", 0, pal);
+                  hx += lsw + 4;
+                  dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Zoom");
+                  hx += zlw + 10;
+                  dp_ui_draw_pad_chip_raw(dst, W, H, hx, py, "LT", 0, pal);
+                  hx += ltw + 4;
+                  dp_ui_draw_pad_chip_raw(dst, W, H, hx, py, "RT", 0, pal);
+                } else if (free_w >= need_z) {
+                  int hx = lay.zoom_x - 10 - need_z;
+                  dp_ui_draw_pad_chip_raw(dst, W, H, hx, py, "LS", 0, pal);
+                  hx += lsw + 4;
+                  dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Zoom");
+                }
+              } else if (free_w >= need_z) {
+                int hx = lay.zoom_x - 10 - need_z;
+                dp_ui_draw_pad_chip_raw(dst, W, H, hx, py, "LS", 0, pal);
+                hx += lsw + 4;
+                dp_font_draw(dst, W, H, hx, text_y(lay.det_y, hh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Zoom");
+              }
+            }
+          }
         }
         dp_ui_fill_rect(dst, W, H, lay.det_x, lay.det_y + lay.det_head_h - 2, lay.det_w, 2, pal->line);
 
@@ -1033,8 +1253,8 @@ void dp_viewer_ui_render(
                                DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
           }
 
-          /* Visible 4bpp / 8bpp badge control */
-          const char *bpp_lbl = ui->bpp_mode ? "8bpp" : "4bpp";
+          /* Console-accurate bit-depth toggle label */
+          const char *bpp_lbl = viewer_bpp_label(doc, ui->bpp_mode);
           int bpp_hov = point_in_box(ui->hover_x, ui->hover_y, lay.bpp_x, lay.tb_row2_y, lay.bpp_w, lay.zoom_h);
           int bpp_dy = (bpp_hov && ui->mouse_down) ? 2 : 0;
           uint32_t bpp_bg = ui->bpp_mode ? (bpp_hov ? pal->act : pal->sky) : (bpp_hov ? pal->hover : pal->paper);
@@ -1093,8 +1313,50 @@ void dp_viewer_ui_render(
                              DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
         }
       } else if (cur && cur->kind == DP_VIEWER_PART_SOUNDS) {
-        dp_font_draw_clipped(dst, W, H, lay.det_x + lay.pad_x, text_y(lay.det_y, lay.det_head_h - 2, DP_FONT_13_5),
-                             lay.det_w - lay.pad_x * 2, DP_FONT_13_5, pal->dim, "Playable sounds decoded in memory");
+        int shh = lay.det_head_h - 2;
+        const char *shdr = "Playable sounds decoded in memory";
+        int shdr_x = lay.det_x + lay.pad_x;
+        int shdr_end = shdr_x + dp_font_measure(DP_FONT_13_5, shdr) + 14;
+        int s_right = lay.det_x + lay.det_w - lay.pad_x;
+        int shdr_max = s_right - shdr_x;
+        if (ui->input_mode != DP_UI_INPUT_TOUCH && doc->sound_count > 0u) {
+          if (ui->input_mode == DP_UI_INPUT_KEYS) {
+            int pw = dp_ui_key_width("P");
+            int plw = dp_font_measure(DP_FONT_12_5, "Play");
+            int sw_k = dp_ui_key_width("Del");
+            int slw = dp_font_measure(DP_FONT_12_5, "Stop");
+            int need = pw + 4 + plw + 10 + sw_k + 4 + slw;
+            if (s_right - need >= shdr_end) {
+              int ky = lay.det_y + (shh - (DP_TOK_KEYCAP_H + 4)) / 2;
+              int hx = s_right - need;
+              hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "P", pal, 0) + 4;
+              dp_font_draw(dst, W, H, hx, text_y(lay.det_y, shh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Play");
+              hx += plw + 10;
+              hx += dp_ui_draw_keycap(dst, W, H, hx, ky, "Del", pal, 0) + 4;
+              dp_font_draw(dst, W, H, hx, text_y(lay.det_y, shh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Stop");
+              shdr_max = (s_right - need) - shdr_x - 10;
+            }
+          } else if (ui->input_mode == DP_UI_INPUT_PAD) {
+            int aw = dp_ui_hint_width(DP_HINT_ACTIVATE, DP_UI_INPUT_PAD);
+            int plw = dp_font_measure(DP_FONT_12_5, "Play");
+            int xw = dp_ui_pad_chip_width("X");
+            int slw = dp_font_measure(DP_FONT_12_5, "Stop");
+            int need = aw + 4 + plw + 10 + xw + 4 + slw;
+            if (s_right - need >= shdr_end) {
+              int py = lay.det_y + (shh - 20) / 2;
+              int hx = s_right - need;
+              hx += dp_ui_draw_hint(dst, W, H, hx, lay.det_y, shh, DP_HINT_ACTIVATE, DP_UI_INPUT_PAD, pal, 0) + 4;
+              dp_font_draw(dst, W, H, hx, text_y(lay.det_y, shh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Play");
+              hx += plw + 10;
+              dp_ui_draw_pad_chip_raw(dst, W, H, hx, py, "X", 0, pal);
+              hx += xw + 4;
+              dp_font_draw(dst, W, H, hx, text_y(lay.det_y, shh, DP_FONT_12_5), DP_FONT_12_5, pal->dim, "Stop");
+              shdr_max = (s_right - need) - shdr_x - 10;
+            }
+          }
+        }
+        dp_font_draw_clipped(dst, W, H, shdr_x, text_y(lay.det_y, shh, DP_FONT_13_5),
+                             shdr_max, DP_FONT_13_5, pal->dim, shdr);
         dp_ui_fill_rect(dst, W, H, lay.det_x, lay.det_y + lay.det_head_h - 2, lay.det_w, 2, pal->line);
         if (doc->sound_count == 0u) {
           draw_words(dst, W, H, lay.det_x + lay.pad_x, lay.snd_y, LABEL_LINE, lay.det_w - lay.pad_x * 2,
@@ -1115,9 +1377,6 @@ void dp_viewer_ui_render(
             dp_ui_fade_capture(&ui->fade_buf, dst, W, H, s_in_x, s_in_y, s_in_w, s_in_h, s_top_fade, s_bot_fade);
           }
 
-          int show_wave = (lay.det_w >= 340);
-          int phone_w = (lay.w <= DP_TOK_BP_PHONE_W);
-          int sy0 = lay.snd_y;
           int sx = lay.det_x + lay.pad_x;
           int sw = lay.det_w - lay.pad_x * 2;
           int foc_sy = -1, foc_rh = 0;
@@ -1126,27 +1385,24 @@ void dp_viewer_ui_render(
             int si = ui->sound_scroll + r;
             if (si >= (int)doc->sound_count) break;
             const dp_viewer_sound *snd = &doc->sounds[si];
-            int sy = sy0 + r * lay.snd_row_h;
-            int rh = lay.snd_row_h - lay.snd_gap;
+            sound_row_geom rg;
+            compute_sound_row_geom(&lay, r, &rg);
+            int sy = rg.sy;
+            int rh = rg.rh;
             int foc = (si == ui->sound_idx);
             int playing = (si == ui->playing_sound);
-            int hov = point_in_box(ui->hover_x, ui->hover_y, sx, sy, sw, rh);
-            draw_outer_notched(dst, W, H, sx, sy, sw, rh, hov ? pal->hover : pal->paper, pal->line);
+            int hov = point_in_box(ui->hover_x, ui->hover_y, rg.sx, sy, rg.sw, rh);
+            draw_outer_notched(dst, W, H, rg.sx, sy, rg.sw, rh, hov ? pal->hover : pal->paper, pal->line);
             if (det_content_foc && foc) {
               foc_sy = sy;
               foc_rh = rh;
             }
 
-            int pbw = 78;
-            int pbh = phone_w ? DP_TOK_TOUCH_BTN_MIN_H : 30;
-            if (pbh > rh - 8) pbh = rh - 8;
-            int pbx = sx + sw - 14 - pbw;
-            int wx = pbx - 12 - 78;
-            int max_sw = (show_wave ? (wx - 12) : (pbx - 12)) - (sx + 16);
+            int max_sw = (rg.show_wave ? (rg.wx - 12) : (rg.pbx - 12)) - (rg.sx + 16);
             if (max_sw < 64) max_sw = 64;
 
             int text_top = sy + (rh - 40) / 2;
-            dp_font_draw_clipped(dst, W, H, sx + 16, text_y(text_top, 20, DP_FONT_13_5),
+            dp_font_draw_clipped(dst, W, H, rg.sx + 16, text_y(text_top, 20, DP_FONT_13_5),
                                  max_sw, DP_FONT_13_5, pal->ink, snd->title);
             double secs = snd->sample_rate > 0u ? (double)snd->sample_count / (double)snd->sample_rate : 0.0;
             char meta[64];
@@ -1158,12 +1414,14 @@ void dp_viewer_ui_render(
             } else {
               snprintf(meta, sizeof meta, "%.2fs  \xC2\xB7  %u Hz", secs, (unsigned)snd->sample_rate);
             }
-            dp_font_draw_clipped(dst, W, H, sx + 16, text_y(text_top + 22, 18, DP_FONT_13_5),
+            dp_font_draw_clipped(dst, W, H, rg.sx + 16, text_y(text_top + 22, 18, DP_FONT_13_5),
                                  max_sw, DP_FONT_13_5, pal->dim, meta);
 
-            if (show_wave) {
-              int wy = sy + (rh - 22) / 2;
-              dp_ui_draw_notched_box(dst, W, H, wx, wy, 78, 22, pal->page, pal->line, 1);
+            if (rg.show_wave) {
+              int whov = point_in_box(ui->hover_x, ui->hover_y, rg.wx, rg.wy, rg.ww, rg.wh) ||
+                         (ui->wave_dragging && ui->wave_drag_sound == si);
+              dp_ui_draw_notched_box(dst, W, H, rg.wx, rg.wy, rg.ww, rg.wh, pal->page,
+                                     whov ? pal->blue : pal->line, 1);
               int play_px = playing ? (int)(ui->play_phase * 72.0f + 0.5f) : -1;
               if (play_px > 71) play_px = 71;
               if (snd->left && snd->sample_count > 0u) {
@@ -1177,16 +1435,16 @@ void dp_viewer_ui_render(
                   if (bh > 16) bh = 16;
                   uint32_t bar_col = pal->ok;
                   if (playing) bar_col = (bx <= play_px) ? pal->blue : pal->dim;
-                  dp_ui_fill_rect(dst, W, H, wx + 3 + bx, wy + (22 - bh) / 2, 1, bh, bar_col);
+                  dp_ui_fill_rect(dst, W, H, rg.wx + 3 + bx, rg.wy + (rg.wh - bh) / 2, 1, bh, bar_col);
                 }
               }
               if (playing && play_px >= 0) {
-                dp_ui_fill_rect(dst, W, H, wx + 3 + play_px, wy + 2, 2, 18, pal->ink);
+                dp_ui_fill_rect(dst, W, H, rg.wx + 3 + play_px, rg.wy + 2, 2, 18, pal->ink);
               }
             }
 
-            int pby = sy + (rh - pbh) / 2;
-            int pbhov = point_in_box(ui->hover_x, ui->hover_y, pbx, pby, pbw, pbh);
+            int pby = rg.pby;
+            int pbhov = point_in_box(ui->hover_x, ui->hover_y, rg.pbx, pby, rg.pbw, rg.pbh);
             if (pbhov && ui->mouse_down) pby += 2;
             uint32_t pbg;
             if (playing) {
@@ -1195,10 +1453,10 @@ void dp_viewer_ui_render(
               pbg = pbhov ? pal->act : pal->sky;
             }
             uint32_t pfg = (playing || pbhov) ? pal->on_act : DP_TOK_ON_SKY;
-            draw_outer_notched(dst, W, H, pbx, pby, pbw, pbh, pbg, pbg);
+            draw_outer_notched(dst, W, H, rg.pbx, pby, rg.pbw, rg.pbh, pbg, pbg);
             const char *pl = playing ? "Stop" : "Play";
             int plw = dp_font_measure(DP_FONT_13_5, pl);
-            dp_font_draw(dst, W, H, pbx + (pbw - plw) / 2, text_y(pby, pbh, DP_FONT_13_5),
+            dp_font_draw(dst, W, H, rg.pbx + (rg.pbw - plw) / 2, text_y(pby, rg.pbh, DP_FONT_13_5),
                          DP_FONT_13_5, pfg, pl);
           }
 
@@ -1236,14 +1494,6 @@ void dp_viewer_ui_render(
                          DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
     }
 
-    /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2,
-                 DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-    dp_ui_status_box st = lay.status;
-    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
-    if (st_hov && ui->mouse_down) st.y += 2;
-    dp_ui_draw_status_for(dst, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
-
     /* Bottom-left ViewBar corner */
     int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
     int back_dy = (back_hov && ui->mouse_down) ? 2 : 0;
@@ -1257,6 +1507,16 @@ void dp_viewer_ui_render(
     dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
   }
 
+  /* Pinned top-bar dolphin mark and sound status drawn after view_anim so they never double-fade */
+  if (ui->view_anim.phase != 3) {
+    dp_mark_draw(fb, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2,
+                 DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_ui_status_box st = lay.status;
+    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+    if (st_hov && ui->mouse_down) st.y += 2;
+    dp_ui_draw_status_for(fb, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
+  }
+
   if (out_frame) {
     out_frame->pixels = fb;
     out_frame->width = W;
@@ -1266,17 +1526,20 @@ void dp_viewer_ui_render(
 }
 
 static void cycle_focus_pane(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
-  if (!doc || !doc->has_copy) {
+  if (!viewer_has_content(doc)) {
     ui->focus_pane = (ui->focus_pane == DP_VIEWER_PANE_BACK)
       ? DP_VIEWER_PANE_DETAIL_CONTENT : DP_VIEWER_PANE_BACK;
     return;
   }
+  int has_inline_pick = (!doc->has_copy && doc->part_count > 0u);
   if (ui->focus_pane == DP_VIEWER_PANE_PARTS) {
     ui->focus_pane = has_toolbar(ui, doc) ? DP_VIEWER_PANE_DETAIL_TOOLBAR : DP_VIEWER_PANE_DETAIL_CONTENT;
   } else if (ui->focus_pane == DP_VIEWER_PANE_DETAIL_TOOLBAR) {
     ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
   } else if (ui->focus_pane == DP_VIEWER_PANE_DETAIL_CONTENT) {
     ui->focus_pane = DP_VIEWER_PANE_BACK;
+  } else if (ui->focus_pane == DP_VIEWER_PANE_BACK) {
+    ui->focus_pane = has_inline_pick ? DP_VIEWER_PANE_PICK : DP_VIEWER_PANE_PARTS;
   } else {
     ui->focus_pane = DP_VIEWER_PANE_PARTS;
   }
@@ -1293,8 +1556,6 @@ int dp_viewer_ui_step_input(
 ) {
   if (!ui || is_closing(ui)) return DP_VIEWER_ACT_NONE;
 
-  int mouse_moved = (ui->mouse_seen && mouse_x >= 0 && mouse_y >= 0 &&
-                     (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y));
   if (mouse_x >= 0 && mouse_y >= 0) {
     ui->hover_x = mouse_x;
     ui->hover_y = mouse_y;
@@ -1332,8 +1593,10 @@ int dp_viewer_ui_step_input(
     return DP_VIEWER_ACT_BACK;
   }
 
-  if (!doc || !doc->has_copy) {
+  if (!viewer_has_content(doc)) {
     ui->pic_dragging = 0;
+    ui->wave_dragging = 0;
+    ui->wave_drag_sound = -1;
     if (mouse_clicked && point_in_box(mouse_x, mouse_y, lay.pick_x, lay.pick_y, lay.pick_w, lay.pick_h)) {
       emit_sound(ui, DP_UI_SND_OPEN);
       return DP_VIEWER_ACT_PICK_FILE;
@@ -1370,6 +1633,13 @@ int dp_viewer_ui_step_input(
       return DP_VIEWER_ACT_PICK_FILE;
     }
     return DP_VIEWER_ACT_NONE;
+  }
+
+  /* Inline "Choose copy" button click when inspecting copy-free module assets */
+  if (!doc->has_copy && lay.inline_pick_w > 0 && mouse_clicked &&
+      point_in_box(mouse_x, mouse_y, lay.inline_pick_x, lay.inline_pick_y, lay.inline_pick_w, lay.inline_pick_h)) {
+    emit_sound(ui, DP_UI_SND_OPEN);
+    return DP_VIEWER_ACT_PICK_FILE;
   }
 
   /* Mouse wheel over Parts rail scrolls part list independently */
@@ -1530,25 +1800,50 @@ int dp_viewer_ui_step_input(
   }
 
   if (cur && cur->kind == DP_VIEWER_PART_SOUNDS && doc->sound_count > 0u) {
-    if (mouse_moved || mouse_clicked) {
-      int sy0 = lay.snd_y;
-      int sx = lay.det_x + lay.pad_x;
-      int sw = lay.det_w - lay.pad_x * 2;
-      int rh = lay.snd_row_h - lay.snd_gap;
-      int phone_w = (lay.w <= DP_TOK_BP_PHONE_W);
+    if (!ui->mouse_down) {
+      ui->wave_dragging = 0;
+      ui->wave_drag_sound = -1;
+    }
+
+    /* Click-drag waveform scrubbing */
+    if (ui->mouse_down && ui->wave_dragging && ui->wave_drag_sound >= 0 &&
+        ui->wave_drag_sound < (int)doc->sound_count) {
+      sound_row_geom rg;
+      compute_sound_row_geom(&lay, 0, &rg);
+      if (rg.show_wave) {
+        float ph = wave_phase_for_x(&rg, mouse_x);
+        if (abs_d((double)ph - (double)ui->seek_phase) > 0.004) {
+          ui->sound_idx = ui->wave_drag_sound;
+          ui->seek_phase = ph;
+          ui->play_phase = ph;
+          return DP_VIEWER_ACT_SEEK;
+        }
+      }
+    }
+
+    if (mouse_clicked || (ui->mouse_down && !ui->wave_dragging)) {
       for (int r = 0; r < lay.vis_sounds; r++) {
         int si = ui->sound_scroll + r;
         if (si >= (int)doc->sound_count) break;
-        int sy = sy0 + r * lay.snd_row_h;
-        if (point_in_box(mouse_x, mouse_y, sx, sy, sw, rh)) {
+        sound_row_geom rg;
+        compute_sound_row_geom(&lay, r, &rg);
+        if (rg.show_wave && point_in_box(mouse_x, mouse_y, rg.wx, rg.wy, rg.ww, rg.wh)) {
+          float ph = wave_phase_for_x(&rg, mouse_x);
           ui->sound_idx = si;
-          if (mouse_clicked) ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
-          int pbw = 78;
-          int pbh = phone_w ? DP_TOK_TOUCH_BTN_MIN_H : 30;
-          if (pbh > rh - 8) pbh = rh - 8;
-          int pbx = sx + sw - 14 - pbw;
-          int pby = sy + (rh - pbh) / 2;
-          if (mouse_clicked && point_in_box(mouse_x, mouse_y, pbx, pby, pbw, pbh)) {
+          ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
+          ui->seek_phase = ph;
+          ui->play_phase = ph;
+          if (ui->mouse_down) {
+            ui->wave_dragging = 1;
+            ui->wave_drag_sound = si;
+          }
+          emit_sound(ui, DP_UI_SND_TICK);
+          return DP_VIEWER_ACT_SEEK;
+        }
+        if (mouse_clicked && point_in_box(mouse_x, mouse_y, rg.sx, rg.sy, rg.sw, rg.rh)) {
+          ui->sound_idx = si;
+          ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
+          if (point_in_box(mouse_x, mouse_y, rg.pbx, rg.pby, rg.pbw, rg.pbh)) {
             emit_sound(ui, DP_UI_SND_TICK);
             return DP_VIEWER_ACT_TOGGLE_PLAY;
           }
@@ -1571,6 +1866,9 @@ int dp_viewer_ui_step_input(
       emit_sound(ui, (ui->sound_idx != prev_s) ? DP_UI_SND_MOVE : DP_UI_SND_EDGE);
       return DP_VIEWER_ACT_NONE;
     }
+  } else {
+    ui->wave_dragging = 0;
+    ui->wave_drag_sound = -1;
   }
 
   if (cur && cur->kind == DP_VIEWER_PART_FACTS && mouse_wheel_y != 0) {
@@ -1582,6 +1880,19 @@ int dp_viewer_ui_step_input(
   }
 
   /* Pane-scoped keyboard & gamepad navigation */
+  if (ui->focus_pane == DP_VIEWER_PANE_PICK) {
+    if (ui_keys & DP_UI_ACTIVATE) {
+      emit_sound(ui, DP_UI_SND_OPEN);
+      return DP_VIEWER_ACT_PICK_FILE;
+    }
+    if (ui_keys & (DP_UI_DOWN | DP_UI_RIGHT)) {
+      ui->focus_pane = DP_VIEWER_PANE_PARTS;
+      emit_sound(ui, DP_UI_SND_MOVE);
+    } else if (ui_keys & (DP_UI_UP | DP_UI_LEFT | DP_UI_HOME | DP_UI_END)) {
+      emit_sound(ui, DP_UI_SND_EDGE);
+    }
+    return DP_VIEWER_ACT_NONE;
+  }
   if (ui->focus_pane == DP_VIEWER_PANE_BACK) {
     if (ui_keys & DP_UI_ACTIVATE) {
       emit_sound(ui, DP_UI_SND_CLOSE);

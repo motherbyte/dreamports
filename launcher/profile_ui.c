@@ -8,6 +8,7 @@
 
 #include "profile_ui.h"
 #include "font.h"
+#include "profile.h"
 #include "tokens.h"
 
 #include <ctype.h>
@@ -154,8 +155,89 @@ static uint32_t *pf_fb(dp_profile_ui *ui, int w, int h) {
   return ui->dyn_pixels;
 }
 
+/* Draws a 2px-bordered notched box whose outer edges sit strictly inside [x, x + w) x [y, y + h). */
+static void draw_outer_notched(
+  uint32_t *fb,
+  int W,
+  int H,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border
+) {
+  if (w <= 4 || h <= 4) return;
+  dp_ui_draw_notched_box(fb, W, H, x + 2, y + 2, w - 4, h - 4, fill, border, 2);
+}
+
+static int pf_has_custom_server(const dp_profile_view *view) {
+  if (!view || !view->server_url || !view->server_url[0]) return 0;
+  if (strcmp(view->server_url, DP_PROFILE_DEFAULT_SERVER) == 0) return 0;
+  if (strcmp(view->server_url, "dreamports.net") == 0) return 0;
+  return 1;
+}
+
+static int pf_format_sync_banner(const dp_profile_ui *ui, char *out, size_t out_sz) {
+  if (!ui || !out || out_sz == 0u) return 0;
+  out[0] = '\0';
+  if (ui->sync_status[0]) {
+    snprintf(out, out_sz, "%s", ui->sync_status);
+    return 1;
+  }
+  if (ui->sync_session_expired && ui->sync_pending_unlocks > 0u) {
+    snprintf(out, out_sz, "Session expired. Sign in again to sync %u pending unlock%s.",
+             (unsigned)ui->sync_pending_unlocks, ui->sync_pending_unlocks == 1u ? "" : "s");
+    return 1;
+  }
+  if (ui->sync_session_expired) {
+    snprintf(out, out_sz, "Session expired. Sign in again to resume achievement sync.");
+    return 1;
+  }
+  if (ui->sync_pending_unlocks > 0u) {
+    snprintf(out, out_sz, "%u offline achievement%s waiting to sync.",
+             (unsigned)ui->sync_pending_unlocks, ui->sync_pending_unlocks == 1u ? "" : "s");
+    return 1;
+  }
+  return 0;
+}
+
+static int pf_ensure_stops(dp_profile_ui *ui, int need) {
+  if (!ui) return 0;
+  if (need <= ui->stop_cap) return 1;
+  int new_cap = (ui->stop_cap > 0) ? ui->stop_cap : 64;
+  while (new_cap < need) new_cap *= 2;
+  int *buf = (int *)malloc((size_t)new_cap * 6u * sizeof(int));
+  if (!buf) return 0;
+  int *na = buf;
+  int *ng = buf + new_cap;
+  int *nx = buf + new_cap * 2;
+  int *ny = buf + new_cap * 3;
+  int *nw = buf + new_cap * 4;
+  int *nh = buf + new_cap * 5;
+  if (ui->stop_count > 0 && ui->stop_act) {
+    size_t n = (size_t)ui->stop_count * sizeof(int);
+    memcpy(na, ui->stop_act, n);
+    memcpy(ng, ui->stop_arg, n);
+    memcpy(nx, ui->stop_x, n);
+    memcpy(ny, ui->stop_y, n);
+    memcpy(nw, ui->stop_w, n);
+    memcpy(nh, ui->stop_h, n);
+  }
+  free(ui->stop_act);
+  ui->stop_act = na;
+  ui->stop_arg = ng;
+  ui->stop_x = nx;
+  ui->stop_y = ny;
+  ui->stop_w = nw;
+  ui->stop_h = nh;
+  ui->stop_cap = new_cap;
+  return 1;
+}
+
 static void pf_add_stop(dp_profile_ui *ui, int act, int arg, int x, int y, int w, int h) {
-  if (!ui || ui->stop_count >= 96) return;
+  if (!ui) return;
+  if (!pf_ensure_stops(ui, ui->stop_count + 1)) return;
   int i = ui->stop_count++;
   ui->stop_act[i] = act;
   ui->stop_arg[i] = arg;
@@ -175,9 +257,24 @@ static void pf_draw_btn(
   uint32_t bg = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->hover : pal->paper);
   uint32_t br = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->sky : pal->line);
   uint32_t ink = primary ? (hov ? pal->on_act : PF_NAVY_INK) : pal->ink;
-  dp_ui_draw_notched_box(cb, W, CH, x, y + dy, w, h, bg, br, 2);
+  draw_outer_notched(cb, W, CH, x, y + dy, w, h, bg, br);
   int tw = dp_font_measure(DP_FONT_15, label);
   dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dy + dp_font_line_top(DP_FONT_15, h), DP_FONT_15, ink, label);
+}
+
+static void pf_draw_btn_sm(
+  uint32_t *cb, int W, int CH,
+  int x, int y, int w, int h,
+  const char *label, int primary, int hov, int pressed,
+  const dp_theme_palette *pal
+) {
+  int dy = (hov && pressed) ? 2 : 0;
+  uint32_t bg = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->hover : pal->paper);
+  uint32_t br = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->blue : pal->line);
+  uint32_t ink = primary ? (hov ? pal->on_act : PF_NAVY_INK) : pal->ink;
+  draw_outer_notched(cb, W, CH, x, y + dy, w, h, bg, br);
+  int tw = dp_font_measure(DP_FONT_13_5, label);
+  dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dy + dp_font_line_top(DP_FONT_13_5, h), DP_FONT_13_5, ink, label);
 }
 
 static int pf_in_band(const dp_profile_ui *ui) {
@@ -394,7 +491,7 @@ static int pf_box_pass(
       } else if (rows[i].kind == 3) {
         int ihov = in_band && pf_pt_in(ui->hover_x, hy_band, cx, cy_ctrl + sy_off, inp_w, ctrl_h);
         uint32_t br = ui->lookup_editing ? pal->blue : (ihov ? pal->sky : pal->line);
-        dp_ui_draw_notched_box(cb, W, CH, cx, cy_ctrl + sy_off, inp_w, ctrl_h, pal->hollow, br, 2);
+        draw_outer_notched(cb, W, CH, cx, cy_ctrl + sy_off, inp_w, ctrl_h, pal->hollow, br);
         char shown[80];
         uint32_t col;
         if (ui->player_query[0]) {
@@ -570,22 +667,129 @@ static int pf_draw_centered_wrapped(
   return n;
 }
 
+static void pf_build_flow_row(const dp_profile_view *view, char *fdesc, size_t fdesc_size, pf_row_spec *out) {
+  if (view && view->flow_kind == 2 && view->flow_code && view->flow_code[0]) {
+    snprintf(fdesc, fdesc_size, "Code: %s   Open %s to approve.",
+             view->flow_code, (view->flow_url && view->flow_url[0]) ? view->flow_url : "your browser");
+    out->label = "Waiting for device-code sign-in";
+  } else {
+    snprintf(fdesc, fdesc_size, "Finish signing in from your browser window.");
+    out->label = "Waiting for browser sign-in";
+  }
+  out->desc = fdesc;
+  out->kind = 0;
+  out->btn_text = "Cancel";
+  out->sw_on = 0;
+  out->act = DP_PROFILE_ACT_FLOW_CANCEL;
+}
+
+static int pf_box_measure_height(const dp_profile_ui *ui, int col_w, const pf_row_spec *rows, int row_count) {
+  int vp_w = 0, vp_h = 0;
+  pf_dims(ui, &vp_w, &vp_h);
+  int pad_x = DP_TOK_ROW_PAD_X;
+  int pad_y = (vp_h < 500) ? DP_TOK_ROW_PAD_Y_COMPACT
+                           : ((vp_w >= 700 && vp_h <= 820) ? DP_TOK_ROW_PAD_Y_TIGHT : DP_TOK_ROW_PAD_Y);
+  enum { PF_ROW_GAP = 18 };
+  int view_btn_w = dp_font_measure(DP_FONT_15, "View") + 32;
+  int cy = 0;
+  for (int i = 0; i < row_count && i < 8; i++) {
+    if (i > 0) cy += 2;
+    int ctrl_w = 0;
+    if (rows[i].kind == 2) {
+      ctrl_w = 40;
+    } else if (rows[i].kind == 3) {
+      int iw = (col_w < 460) ? 130 : 168;
+      ctrl_w = iw + 8 + view_btn_w;
+    } else {
+      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + 44;
+    }
+    int text_w = col_w - pad_x * 2 - ctrl_w - PF_ROW_GAP;
+    if (text_w < 100) text_w = 100;
+    int dlines = (rows[i].desc && rows[i].desc[0])
+      ? pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, rows[i].desc) : 0;
+    int th = 20 + (dlines > 0 ? 4 + dlines * 20 : 0);
+    int ch = (rows[i].kind == 2) ? 32 : PF_ROW_BTN_H;
+    int body = th > ch ? th : ch;
+    cy += pad_y * 2 + body;
+  }
+  return cy;
+}
+
+static int pf_sync_banner_pass(
+  dp_profile_ui *ui,
+  uint32_t *cb, int W, int CH,
+  int col_x, int col_w, int cy, int sy_off,
+  int show_signin_btn,
+  const dp_theme_palette *pal, int record_stops
+) {
+  char msg[256];
+  if (!pf_format_sync_banner(ui, msg, sizeof msg)) return 0;
+  int pad_x = 14;
+  int pad_y = 10;
+  int btn_w = show_signin_btn ? (dp_font_measure(DP_FONT_13_5, "Sign in") + 24) : 0;
+  int btn_h = 30;
+  int inner_w = col_w - 4 - pad_x * 2;
+  int text_w = show_signin_btn ? (inner_w - btn_w - 12) : inner_w;
+  int stacked = show_signin_btn && text_w < 120;
+  if (stacked) text_w = inner_w;
+  if (text_w < 80) text_w = 80;
+  int lines = pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, msg);
+  if (lines < 1) lines = 1;
+  int text_h = lines * 20;
+  int box_h = stacked ? (pad_y * 2 + text_h + 8 + btn_h) : (pad_y * 2 + (text_h > btn_h ? text_h : (show_signin_btn ? btn_h : text_h)));
+  int bx = stacked ? (col_x + 2 + pad_x) : (col_x + col_w - 2 - pad_x - btn_w);
+  int by = stacked ? (cy + pad_y + text_h + 8) : (cy + (box_h - btn_h) / 2);
+  if (record_stops && show_signin_btn) {
+    pf_add_stop(ui, DP_PROFILE_ACT_SIGN_IN_BROWSER, 0, bx, by, btn_w, btn_h);
+  }
+  if (cb && pal) {
+    uint32_t br = ui->sync_session_expired ? pal->err : (ui->sync_pending_unlocks > 0u ? pal->warn : pal->line);
+    uint32_t fg = ui->sync_session_expired ? pal->err : (ui->sync_pending_unlocks > 0u ? pal->warn : pal->dim);
+    dp_ui_draw_notched_box(cb, W, CH, col_x + 2, cy + sy_off, col_w - 4, box_h, pal->hover, br, 2);
+    int ty = stacked ? (cy + pad_y) : (cy + (box_h - text_h) / 2);
+    pf_draw_wrapped(cb, W, CH, col_x + 2 + pad_x, ty + sy_off, text_w, 20, DP_FONT_13_5, fg, msg);
+    if (show_signin_btn) {
+      int in_band = pf_in_band(ui);
+      int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
+      int hov = in_band && pf_pt_in(ui->hover_x, hy_band, bx, by + sy_off, btn_w, btn_h);
+      pf_draw_btn_sm(cb, W, CH, bx, by + sy_off, btn_w, btn_h, "Sign in", 1, hov, ui->mouse_down, pal);
+    }
+  }
+  return box_h;
+}
+
 static int pf_door_measure_height(const dp_profile_ui *ui, const dp_profile_view *view, int door_w) {
   int h = 32 + 14; /* title + gap */
   if (ui->note[0]) {
-    int n = pf_wrap(DP_FONT_13_5, ui->note, door_w, (int[32]){0}, (int[32]){0});
+    int st[PF_MAX_LINES], ln[PF_MAX_LINES];
+    int n = pf_wrap(DP_FONT_13_5, ui->note, door_w, st, ln);
     h += (n > 0 ? n : 1) * 20 + 10;
   }
   const char *lead = "Keep the achievements you earn on Dreamports, on any device.";
-  int ln = pf_wrap(DP_FONT_15, lead, door_w, (int[32]){0}, (int[32]){0});
-  h += (ln > 0 ? ln : 1) * 24 + 26;
+  int lst[PF_MAX_LINES], lln[PF_MAX_LINES];
+  int ln_cnt = pf_wrap(DP_FONT_15, lead, door_w, lst, lln);
+  h += (ln_cnt > 0 ? ln_cnt : 1) * 24 + 26;
+  char sb_msg[256];
+  if (pf_format_sync_banner(ui, sb_msg, sizeof sb_msg)) {
+    int lines = pf_draw_wrapped(NULL, 0, 0, 0, 0, door_w - 32, 20, DP_FONT_13_5, 0, sb_msg);
+    if (lines < 1) lines = 1;
+    h += (20 + lines * 20) + 12;
+  }
+  if (pf_has_custom_server(view)) {
+    pf_row_spec srv_row = { "Custom server", view->server_url, 0, "Reset", 0, DP_PROFILE_ACT_SERVER_RESET };
+    h += pf_box_measure_height(ui, door_w, &srv_row, 1) + 12;
+  }
   if (view && view->flow_kind != 0) {
-    h += 96;
+    pf_row_spec flow_row;
+    char fdesc[256];
+    pf_build_flow_row(view, fdesc, sizeof fdesc, &flow_row);
+    h += pf_box_measure_height(ui, door_w, &flow_row, 1);
   } else {
     h += DP_TOK_BTN_H + 12 + DP_TOK_BTN_H; /* two 48px .pf-way buttons */
   }
   const char *priv = "Dreamports keeps only an id from the account you pick: never its email, password or friends. Your profile is private until you make it public.";
-  int pn = pf_wrap(DP_FONT_13_5, priv, door_w, (int[32]){0}, (int[32]){0});
+  int pst[PF_MAX_LINES], pln[PF_MAX_LINES];
+  int pn = pf_wrap(DP_FONT_13_5, priv, door_w, pst, pln);
   h += 18 + (pn > 0 ? pn : 1) * 20 + 6 + 20; /* privacy + Your privacy link */
   h += 24 + 20; /* quiet device tools footer */
   if (ui->lookup_editing) {
@@ -736,23 +940,21 @@ static int pf_own_pass(
                                       pal ? pal->dim : 0, lead);
     cy += (ln > 0 ? ln : 1) * 24 + 26;
 
+    {
+      int sbh = pf_sync_banner_pass(ui, cb, W, CH, door_x, door_w, cy, sy_off, 0, pal, record_stops);
+      if (sbh > 0) cy += sbh + 12;
+    }
+
+    if (pf_has_custom_server(view)) {
+      pf_row_spec srv_row = { "Custom server", view->server_url, 0, "Reset", 0, DP_PROFILE_ACT_SERVER_RESET };
+      cy += pf_box_pass(ui, cb, W, CH, door_x, door_w, cy, sy_off, &srv_row, 1, pal, record_stops) + 12;
+    }
+
     ui->soft_top = cy;
     if (view && view->flow_kind != 0) {
       pf_row_spec flow_row;
       char fdesc[256];
-      if (view->flow_kind == 2 && view->flow_code && view->flow_code[0]) {
-        snprintf(fdesc, sizeof fdesc, "Code: %s   Open %s to approve.",
-                 view->flow_code, (view->flow_url && view->flow_url[0]) ? view->flow_url : "your browser");
-        flow_row.label = "Waiting for device-code sign-in";
-      } else {
-        snprintf(fdesc, sizeof fdesc, "Finish signing in from your browser window.");
-        flow_row.label = "Waiting for browser sign-in";
-      }
-      flow_row.desc = fdesc;
-      flow_row.kind = 0;
-      flow_row.btn_text = "Cancel";
-      flow_row.sw_on = 0;
-      flow_row.act = DP_PROFILE_ACT_FLOW_CANCEL;
+      pf_build_flow_row(view, fdesc, sizeof fdesc, &flow_row);
       cy += pf_box_pass(ui, cb, W, CH, door_x, door_w, cy, sy_off, &flow_row, 1, pal, record_stops);
     } else {
       static const char *const WAY_LABELS[2] = {
@@ -764,8 +966,8 @@ static int pf_own_pass(
         DP_PROFILE_ACT_SIGN_IN_CODE
       };
       for (int i = 0; i < 2; i++) {
-        int bx = door_x + 2;
-        int bw = door_w - 4;
+        int bx = door_x;
+        int bw = door_w;
         int bh = DP_TOK_BTN_H;
         if (record_stops) pf_add_stop(ui, WAY_ACTS[i], 0, bx, cy, bw, bh);
         if (cb && pal) {
@@ -811,7 +1013,7 @@ static int pf_own_pass(
         pf_add_stop(ui, PF_INT_VIEW_SUBMIT, 0, vx, cy, vbw, ih);
       }
       if (cb && pal) {
-        dp_ui_draw_notched_box(cb, W, CH, ix, cy + sy_off, iw, ih, pal->paper, pal->blue, 2);
+        draw_outer_notched(cb, W, CH, ix, cy + sy_off, iw, ih, pal->paper, pal->blue);
         char qbuf[80];
         uint32_t qcol;
         if (ui->player_query[0]) {
@@ -862,11 +1064,47 @@ static int pf_own_pass(
   char since[256];
   snprintf(since, sizeof since, "Signed in on %s",
            (view->server_url && view->server_url[0]) ? view->server_url : "dreamports.net");
-  if (cb && pal) {
-    dp_font_draw_clipped(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20),
-                         col_w, DP_FONT_13_5, pal->dim, since);
+  if (pf_has_custom_server(view)) {
+    const char *rst_lbl = "Reset server";
+    int rw = dp_font_measure(DP_FONT_13_5, rst_lbl) + 22;
+    int rh = 28;
+    int rx = col_x + col_w - rw;
+    int stacked_rst = (col_w < rw + 180);
+    if (stacked_rst) {
+      if (cb && pal) {
+        dp_font_draw_clipped(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20),
+                             col_w, DP_FONT_13_5, pal->dim, since);
+      }
+      cy += 24;
+      rx = col_x;
+      if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_SERVER_RESET, 0, rx, cy, rw, rh);
+      if (cb && pal) {
+        int rhov = in_band && pf_pt_in(ui->hover_x, hy_band, rx, cy + sy_off, rw, rh);
+        pf_draw_btn_sm(cb, W, CH, rx, cy + sy_off, rw, rh, rst_lbl, 0, rhov, ui->mouse_down, pal);
+      }
+      cy += rh + 12;
+    } else {
+      if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_SERVER_RESET, 0, rx, cy - 4, rw, rh);
+      if (cb && pal) {
+        dp_font_draw_clipped(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20),
+                             rx - col_x - 12, DP_FONT_13_5, pal->dim, since);
+        int rhov = in_band && pf_pt_in(ui->hover_x, hy_band, rx, cy - 4 + sy_off, rw, rh);
+        pf_draw_btn_sm(cb, W, CH, rx, cy - 4 + sy_off, rw, rh, rst_lbl, 0, rhov, ui->mouse_down, pal);
+      }
+      cy += 28 + 10;
+    }
+  } else {
+    if (cb && pal) {
+      dp_font_draw_clipped(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20),
+                           col_w, DP_FONT_13_5, pal->dim, since);
+    }
+    cy += 20 + 14;
   }
-  cy += 20 + 14;
+
+  {
+    int sbh = pf_sync_banner_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, ui->sync_session_expired, pal, record_stops);
+    if (sbh > 0) cy += sbh + 12;
+  }
 
   if (ui->note[0]) {
     int n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 20, DP_FONT_13_5,
@@ -895,25 +1133,40 @@ static int pf_own_pass(
       any_ach_game = 1;
       int box_y = cy;
       int head_h = 46;
-      int earned_idx[64];
+      int *earned_idx = NULL;
+      int *item_y = NULL;
+      pf_ach_metrics *metrics = NULL;
       int earned_n = 0;
-      if (g->achievements) {
-        for (uint32_t ai = 0u; ai < g->achievement_count && earned_n < 64; ai++) {
-          if (g->achievements[ai].earned) earned_idx[earned_n++] = (int)ai;
-        }
-        for (int a = 0; a < earned_n; a++) {
-          for (int b = a + 1; b < earned_n; b++) {
-            if (g->achievements[earned_idx[b]].timestamp_ms > g->achievements[earned_idx[a]].timestamp_ms) {
-              int t = earned_idx[a]; earned_idx[a] = earned_idx[b]; earned_idx[b] = t;
+      if (g->achievements && g->achievement_count > 0u) {
+        size_t cap = (size_t)g->achievement_count;
+        earned_idx = (int *)malloc(cap * sizeof(int));
+        if (earned_idx) {
+          for (uint32_t ai = 0u; ai < g->achievement_count; ai++) {
+            if (g->achievements[ai].earned) earned_idx[earned_n++] = (int)ai;
+          }
+          for (int a = 0; a < earned_n; a++) {
+            for (int b = a + 1; b < earned_n; b++) {
+              if (g->achievements[earned_idx[b]].timestamp_ms > g->achievements[earned_idx[a]].timestamp_ms) {
+                int t = earned_idx[a]; earned_idx[a] = earned_idx[b]; earned_idx[b] = t;
+              }
             }
           }
         }
       }
       int ry = box_y + head_h;
-      int item_y[64];
-      pf_ach_metrics metrics[64];
       char none_txt[180];
       snprintf(none_txt, sizeof none_txt, "None yet. Play %.80s and they'll show up here.", g->title);
+      if (earned_n > 0) {
+        item_y = (int *)malloc((size_t)earned_n * sizeof(int));
+        metrics = (pf_ach_metrics *)malloc((size_t)earned_n * sizeof(pf_ach_metrics));
+        if (!item_y || !metrics) {
+          free(item_y);
+          free(metrics);
+          item_y = NULL;
+          metrics = NULL;
+          earned_n = 0;
+        }
+      }
       if (earned_n == 0) {
         int nl = pf_draw_wrapped(NULL, 0, 0, 0, 0, col_w - 36, 20, DP_FONT_13_5, 0, none_txt);
         ry += 2 + 24 + (nl > 0 ? nl : 1) * 20;
@@ -959,6 +1212,9 @@ static int pf_own_pass(
           }
         }
       }
+      free(metrics);
+      free(item_y);
+      free(earned_idx);
       cy += bh + 12;
     }
   }
@@ -1081,6 +1337,15 @@ void dp_profile_ui_free(dp_profile_ui *ui) {
   free(ui->base_pixels);
   ui->base_pixels = NULL;
   ui->base_cap = 0;
+  free(ui->stop_act);
+  ui->stop_act = NULL;
+  ui->stop_arg = NULL;
+  ui->stop_x = NULL;
+  ui->stop_y = NULL;
+  ui->stop_w = NULL;
+  ui->stop_h = NULL;
+  ui->stop_cap = 0;
+  ui->stop_count = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
   dp_ui_fade_buf_free(&ui->fade_buf);
 }
@@ -1138,6 +1403,29 @@ void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error) {
   if (!ui) return;
   snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
   ui->note_is_error = is_error ? 1 : 0;
+}
+
+void dp_profile_ui_set_sync_status(
+  dp_profile_ui *ui,
+  int session_expired,
+  uint32_t pending_unlocks,
+  const char *status_text
+) {
+  if (!ui) return;
+  ui->sync_session_expired = session_expired ? 1 : 0;
+  ui->sync_pending_unlocks = pending_unlocks;
+  snprintf(ui->sync_status, sizeof ui->sync_status, "%s", status_text ? status_text : "");
+}
+
+int dp_profile_ui_is_animating(const dp_profile_ui *ui) {
+  if (!ui) return 0;
+  if (ui->view_phase == 1 || ui->view_phase == 2) return 1;
+  if (ui->soft_ms > 0u) return 1;
+  if (ui->motion != DP_MOTION_CALM && ui->scroll_ticked &&
+      fabs(ui->scroll_vis - (double)ui->scroll_px) > 0.5) {
+    return 1;
+  }
+  return 0;
 }
 
 void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
@@ -1559,12 +1847,27 @@ static int pf_trigger_stop(
       ui->last_sound = DP_UI_SND_OPEN;
       return DP_PROFILE_ACT_VIEW_PLAYER;
     }
+    if (view && view->input_mode == DP_UI_INPUT_PAD) {
+      ui->lookup_editing = 0;
+      dp_profile_ui_set_note(ui, "Connect a keyboard to search players by name.", 0);
+      ui->last_sound = DP_UI_SND_EMPTY;
+      return DP_PROFILE_ACT_NONE;
+    }
     ui->lookup_editing = 1;
     ui->last_sound = DP_UI_SND_EMPTY;
     return DP_PROFILE_ACT_NONE;
   }
   if (act == DP_PROFILE_ACT_VIEW_PLAYER) {
     if (!ui->lookup_editing) {
+      if (view && view->input_mode == DP_UI_INPUT_PAD) {
+        if (ui->player_query[0]) {
+          ui->last_sound = DP_UI_SND_OPEN;
+          return DP_PROFILE_ACT_VIEW_PLAYER;
+        }
+        dp_profile_ui_set_note(ui, "Connect a keyboard to search players by name.", 0);
+        ui->last_sound = DP_UI_SND_EMPTY;
+        return DP_PROFILE_ACT_NONE;
+      }
       ui->lookup_editing = 1;
       int ch = pf_content_pass(ui, view, player, NULL, 0, 0, col_x, col_w, 0, NULL, 1);
       ui->last_content_h = ch;
@@ -1676,9 +1979,21 @@ int dp_profile_ui_step_input(
         ui->last_sound = DP_UI_SND_OPEN;
         return DP_PROFILE_ACT_VIEW_PLAYER;
       }
+      if (view && view->input_mode == DP_UI_INPUT_PAD) {
+        ui->lookup_editing = 0;
+        ui->last_sound = DP_UI_SND_CLOSE;
+        return DP_PROFILE_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_EMPTY;
+      return DP_PROFILE_ACT_NONE;
     }
-    return DP_PROFILE_ACT_NONE;
+    if ((ui_keys & (DP_UI_UP | DP_UI_DOWN)) ||
+        (view && view->input_mode == DP_UI_INPUT_PAD &&
+         (ui_keys & (DP_UI_LEFT | DP_UI_RIGHT | DP_UI_HOME | DP_UI_END)))) {
+      ui->lookup_editing = 0;
+    } else {
+      return DP_PROFILE_ACT_NONE;
+    }
   }
 
   if (ui->confirm_sign_out) {

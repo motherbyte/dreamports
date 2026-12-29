@@ -138,18 +138,16 @@ int dp_handheld_main_vita(const dp_module_info *info, void (*extra_set)(uint32_t
     fb_idx ^= 1;
 
     if (audio_port >= 0) {
-#if defined(DP_HANDHELD_MOCK)
+      int drained = 0;
       while (dp_handheld_audio_available(hh) >= VITA_AUDIO_GRAIN) {
         dp_handheld_sound_pcm16(hh, pcm, VITA_AUDIO_GRAIN);
         sceAudioOutOutput(audio_port, pcm);
+        drained = 1;
       }
+#if !defined(DP_HANDHELD_MOCK)
+      if (!drained) sceDisplayWaitVblankStart();
 #else
-      if (dp_handheld_audio_available(hh) >= VITA_AUDIO_GRAIN) {
-        dp_handheld_sound_pcm16(hh, pcm, VITA_AUDIO_GRAIN);
-        sceAudioOutOutput(audio_port, pcm);
-      } else {
-        sceDisplayWaitVblankStart();
-      }
+      (void)drained;
 #endif
     } else {
       sceDisplayWaitVblankStart();

@@ -169,9 +169,20 @@ static uint32_t pending_save_size;
 static uint32_t pending_save_cap;
 static int pending_save_dirty;
 
+static void release_pending_save(void) {
+  free(pending_save);
+  pending_save = NULL;
+  pending_save_size = 0u;
+  pending_save_cap = 0u;
+  pending_save_dirty = 0;
+}
+
 void kit_host_on_save(kit_host_save_hook hook, void *with) {
   save_hook = hook;
   save_with = with;
+  if (!hook && !with && !in_frame && !pending_save_dirty) {
+    release_pending_save();
+  }
 }
 
 static kit_unlock_fn unlock_hook;
@@ -207,7 +218,7 @@ int kit_host_save_at(const char *path) {
   if (strlen(path) >= sizeof save_path) return went_wrong("The save's path is too long", path, 0);
   strcpy(save_path, path);
   snprintf(save_new, sizeof save_new, "%s.tmp", path);
-  pending_save_dirty = 0;
+  release_pending_save();
   return 1;
 }
 uint32_t kit_host_saves(void) { return saves; }
@@ -218,6 +229,22 @@ uint32_t kit_host_saves_lost(void) { return saves_lost; }
 void host_save_read(uint8_t *bytes, uint32_t size) {
   if (!save_path[0]) return;
   FILE *file = fopen(save_path, "rb");
+#if defined(__vita__) || defined(__psp__) || defined(PSP) || defined(__3ds__) || defined(_3DS) || defined(DP_TEST_FAT32_SWAP)
+  if (!file && errno == ENOENT) {
+    char bak[PATH_MOST + 12];
+    if (snprintf(bak, sizeof bak, "%s.bak", save_path) < (int)sizeof bak) {
+      FILE *bf = fopen(bak, "rb");
+      if (bf) {
+        fclose(bf);
+        if (rename(bak, save_path) == 0) {
+          file = fopen(save_path, "rb");
+        } else {
+          file = fopen(bak, "rb");
+        }
+      }
+    }
+  }
+#endif
   if (!file) {
     if (errno != ENOENT) went_wrong("Can't read the save", save_path, errno);
     return;
