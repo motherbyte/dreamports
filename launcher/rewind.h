@@ -32,12 +32,12 @@ extern "C" {
 #define DP_REWIND_CHOICES 5
 extern const int dp_rewind_choice_seconds[DP_REWIND_CHOICES];
 
-typedef struct dp_rewind_page dp_rewind_page;
+typedef struct dp_rewind_slab dp_rewind_slab;
 
 typedef struct dp_rewind_point {
   uint64_t frame;
   uint64_t part_size[DP_REWIND_MOST_PARTS];
-  dp_rewind_page **pages[DP_REWIND_MOST_PARTS];
+  uint32_t *pages[DP_REWIND_MOST_PARTS];
   int part_count;
 } dp_rewind_point;
 
@@ -55,6 +55,12 @@ typedef struct dp_rewind {
   /* the input of each of the last `input_room` frames, frame f at f % input_room */
   dp_input *inputs;
   uint32_t input_room;
+  /* pooled 4 KB-aligned page slabs with parallel refcount arrays */
+  dp_rewind_slab *slabs;
+  uint32_t slab_count;
+  uint32_t slab_cap;
+  uint32_t alloc_slab_hint;
+  int too_large;
 } dp_rewind;
 
 /** Starts keeping nothing, for a game of `frames_per_second`, under `bytes_most` bytes (0 for the default). Returns 1,

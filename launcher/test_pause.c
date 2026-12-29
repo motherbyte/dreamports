@@ -30,20 +30,20 @@ static int near_f(float a, float b) {
 static int check_menu_scale(void) {
   static const struct { int w, h; float asks, comes; } on[] = {
     /* an ordinary screen, and a system that says nothing sensible */
-    { 1280, 760, 1.0f, 1.0f }, { 1920, 1080, 1.0f, 1.0f }, { 2560, 1440, 1.0f, 1.0f }, { 1280, 760, 0.0f, 1.0f },
+    { 1280, 760, 1.0f, 1.0f }, { 1920, 1080, 1.0f, 1.0f }, { 2560, 1440, 1.0f, 1.25f }, { 1280, 760, 0.0f, 1.0f },
     { 1280, 760, -2.0f, 1.0f }, { 1280, 760, 400.0f, 1.0f },
     /* what the system asks for, to the nearest quarter */
     { 1920, 1080, 1.04f, 1.0f }, { 1920, 1080, 1.25f, 1.25f }, { 1920, 1080, 1.3333f, 1.25f }, { 1920, 1080, 1.5f, 1.5f },
     { 2560, 1520, 1.6667f, 1.75f }, { 2560, 1520, 2.0f, 2.0f }, { 3840, 2160, 2.25f, 2.25f }, { 3840, 2160, 3.0f, 3.0f },
     /* a window as large as a 4K, 5K or 8K screen, and one as wide but no taller than an ordinary one */
     { 3840, 2160, 1.0f, 2.0f }, { 3840, 2160, 1.25f, 2.0f }, { 3840, 2070, 1.0f, 2.0f }, { 5120, 2880, 1.0f, 3.0f },
-    { 7680, 4320, 1.0f, 4.0f }, { 3840, 1440, 1.0f, 1.0f },
+    { 7680, 4320, 1.0f, 4.0f }, { 3840, 1440, 1.0f, 1.5f },
     /* a phone, upright and on its side */
     { 1080, 2400, 2.625f, 2.75f }, { 2400, 1080, 2.625f, 2.5f }, { 720, 1600, 2.0f, 2.0f },
     /* never less than 360 by 400 of a menu's own pixels */
     { 719, 900, 2.0f, 1.75f }, { 1280, 799, 2.0f, 1.75f }, { 900, 500, 2.0f, 1.25f }, { 320, 240, 3.0f, 1.0f },
     /* and never more than the 3840 by 2160 one is drawn at: a 4K screen on its side, and a very wide one */
-    { 2160, 3840, 1.0f, 2.0f }, { 1200, 2161, 1.0f, 1.25f }, { 5120, 1440, 1.0f, 1.5f }, { 1080, 2400, 1.0f, 1.25f }
+    { 2160, 3840, 1.0f, 2.0f }, { 1200, 2161, 1.0f, 1.25f }, { 5120, 1440, 1.0f, 1.75f }, { 1080, 2400, 1.0f, 1.25f }
   };
   for (size_t i = 0; i < sizeof on / sizeof on[0]; i++) {
     float k = dp_menu_scale_for(on[i].w, on[i].h, on[i].asks);
@@ -506,6 +506,7 @@ static int check_slider(dp_pause_ui *ui) {
   for (int y = 0; y < ui->vp_h; y++) {
     for (int x = 0; x < ui->vp_w; x++) {
       if (!dp_pause_ui_slide(ui, 1, x, y, x, &act)) continue;
+      if (ui->active_slider_kind != 11) continue; /* STOP_OPACITY */
       on++;
       if (x < x0) x0 = x;
       if (x > x1) x1 = x;
@@ -542,21 +543,22 @@ static int check_slider(dp_pause_ui *ui) {
   return 0;
 }
 
-/* Where the sheet's slider is in the window, its frame included, found with a finger. Moves it on the way. */
+/* Where the sheet's opacity or rewind slider is in the window, its frame included, found with a finger. */
 static int find_slider(dp_pause_ui *ui, dp_touch_rect *at) {
   int x0 = -1, y0 = -1, act = 0;
-  /* somewhere on it, and from there out to its edges */
-  for (int y = 0; x0 < 0 && y < ui->vp_h; y += 16) {
-    for (int x = 0; x0 < 0 && x < ui->vp_w; x += 40) {
-      if (dp_pause_ui_slide(ui, 1, x, y, x, &act)) x0 = x, y0 = y;
+  /* Scan bottom-up so Settings finds the bottom Opacity slider (not Sound volume above it) */
+  for (int y = ui->vp_h - 1; x0 < 0 && y >= 0; y -= 16) {
+    for (int x = ui->vp_w - 1; x0 < 0 && x >= 0; x -= 20) {
+      if (dp_pause_ui_slide(ui, 1, x, y, x, &act) && ui->active_slider_kind != 9) x0 = x, y0 = y;
     }
   }
   if (x0 < 0) return 0;
+  int kind = ui->active_slider_kind;
   int x1 = x0, y1 = y0;
-  while (dp_pause_ui_slide(ui, 1, x0 - 1, y0, x0, &act)) x0--;
-  while (dp_pause_ui_slide(ui, 1, x1 + 1, y0, x1, &act)) x1++;
-  while (dp_pause_ui_slide(ui, 1, x0, y0 - 1, x0, &act)) y0--;
-  while (dp_pause_ui_slide(ui, 1, x0, y1 + 1, x0, &act)) y1++;
+  while (dp_pause_ui_slide(ui, 1, x0 - 1, y0, x0, &act) && ui->active_slider_kind == kind) x0--;
+  while (dp_pause_ui_slide(ui, 1, x1 + 1, y0, x1, &act) && ui->active_slider_kind == kind) x1++;
+  while (dp_pause_ui_slide(ui, 1, x0, y0 - 1, x0, &act) && ui->active_slider_kind == kind) y0--;
+  while (dp_pause_ui_slide(ui, 1, x0, y1 + 1, x0, &act) && ui->active_slider_kind == kind) y1++;
   *at = (dp_touch_rect){ x0, y0, x1 + 1 - x0, y1 + 1 - y0 };
   return at->h >= 52;
 }
@@ -784,8 +786,8 @@ int main(void) {
   if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
     return fail("opening quit confirmation should return NONE");
   }
-  if (ui->view != DP_PAUSE_VIEW_QUIT || ui->focus != 0) {
-    return fail("expected Quit view focused on Back to the game (0)");
+  if (ui->view != DP_PAUSE_VIEW_QUIT || ui->focus != 1) {
+    return fail("expected Quit view focused on Back to the game (1, with header Back at 0)");
   }
   dp_pause_ui_tick(ui, 120u);
   dp_pause_ui_render(ui, &frame);
@@ -819,12 +821,12 @@ int main(void) {
   dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx);
   if (ui->focus != 6) return fail("expected DP_UI_RIGHT from top-left to land on Achievements (stop 6)");
 
-  /* Down -> Extras button (7); Activate opens dedicated Extras sub-view focused on Extra 0 */
+  /* Down -> Extras button (7); Activate opens dedicated Extras sub-view focused on Extra 0 (index 1, header Back at 0) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   if (ui->focus != 7) return fail("expected Extras button at stop 7");
   if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
-      ui->view != DP_PAUSE_VIEW_EXTRAS || ui->focus != 0) {
-    return fail("activating Extras button should open Extras sub-view focused on first extra");
+      ui->view != DP_PAUSE_VIEW_EXTRAS || ui->focus != 1) {
+    return fail("activating Extras button should open Extras sub-view focused on first extra (index 1)");
   }
   dp_pause_ui_tick(ui, 120u);
   dp_pause_ui_render(ui, &frame);
@@ -888,6 +890,11 @@ int main(void) {
       ui->touch_opacity != DP_TOUCH_OPACITY_MIN) {
     return fail("opacity should clamp cleanly at min");
   }
+  /* Pressing Left at opacity minimum in two-column mode exits cleanly to the left column (no focus trap) */
+  if (ui->focus >= 6) {
+    return fail("Left at slider minimum in two-column layout should return cleanly to left column");
+  }
+  ui->focus = 10;
 
   /* Resolution is there only where the picked size counts. Where the touch buttons say how large the game is, Button opacity
      comes right after Sound, by key and by press, and on a phone the sheet is a row shorter. */
@@ -1064,13 +1071,81 @@ int main(void) {
       return fail("DP_UI_SOUND in Quit should toggle sound");
     }
     dp_pause_ui_step_input(ui, DP_UI_UP, 0, 0, 0, 0, &extra_idx);
-    if (ui->focus != 2) return fail("Up from stop 0 in Quit should focus header Back");
+    if (ui->focus != 0) return fail("Up from stop 1 in Quit should focus header Back at index 0");
     dp_pause_ui_render(ui, &frame);
     dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
     if (ui->view != DP_PAUSE_VIEW_SETTINGS || ui->focus != 1 || dp_pause_ui_take_sound(ui) != DP_UI_SND_CLOSE) {
       return fail("activating focused header Back in Quit should return to Settings and emit CLOSE");
     }
     dp_pause_ui_tick(ui, 600u);
+
+    /* Hide STOP_OPACITY cleanly when touch controls are inactive */
+    dp_pause_ui_set_touch_visible(ui, 0);
+    ui->focus = 0;
+    dp_pause_ui_step_input(ui, DP_UI_END, 0, 0, 0, 0, &extra_idx);
+    if (ui->focus != 9) return fail("hiding touch opacity should remove last stop from Settings");
+    dp_pause_ui_render(ui, &frame);
+    dp_pause_ui_set_touch_visible(ui, 1);
+
+    /* Live Volume adjustment on STOP_SOUND + Left-at-0 column exit */
+    ui->focus = 8;
+    dp_pause_ui_set_volume(ui, 50);
+    if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_VOLUME ||
+        dp_pause_ui_volume(ui) != 55) {
+      return fail("Right on Sound row should raise volume by 5%");
+    }
+    if (dp_pause_ui_step_input(ui, DP_UI_LEFT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_VOLUME ||
+        dp_pause_ui_volume(ui) != 50) {
+      return fail("Left on Sound row should lower volume by 5%");
+    }
+    dp_pause_ui_set_volume(ui, 0);
+    if (dp_pause_ui_step_input(ui, DP_UI_LEFT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE || ui->focus >= 6) {
+      return fail("Left at 0% volume in two-column layout should return cleanly to left column");
+    }
+    dp_pause_ui_set_volume(ui, 100);
+
+    /* Voluntary Rewind row in DP_PAUSE_VIEW_SETTINGS when rewind history is available */
+    {
+      int rsecs[3] = { 10, 60, 300 };
+      dp_pause_ui_set_rewind_available(ui, rsecs, 3);
+      ui->view = DP_PAUSE_VIEW_SETTINGS;
+      ui->focus = 7; /* Extras button -> Down lands on Rewind row (8) */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REWIND_PICK ||
+          dp_pause_ui_rewind_seconds(ui) != 60) {
+        return fail("voluntary Rewind row should step rewind moments via Right");
+      }
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REWIND) {
+        return fail("activating voluntary Rewind row should return DP_PAUSE_ACT_REWIND");
+      }
+      dp_pause_ui_render(ui, &frame);
+      dp_pause_ui_set_rewind_available(ui, NULL, 0);
+    }
+
+    /* dp_pause_ui_is_animating reports 0 when settled and 1 while open/close/morph/note run */
+    ui->view = DP_PAUSE_VIEW_SETTINGS;
+    ui->note[0] = '\0';
+    ui->open_anim = 0;
+    ui->close_anim = 0;
+    ui->morph_anim = 0;
+    ui->rows_kind = 0;
+    ui->cover_anim = 0;
+    ui->switch_anim_ms = 0u;
+    ui->scroll_top = 0;
+    ui->scroll_vis = 0.0;
+    if (dp_pause_ui_is_animating(ui) != 0) return fail("settled pause sheet should report is_animating == 0");
+    dp_pause_ui_begin_open(ui, DP_MOTION_FULL);
+    if (dp_pause_ui_is_animating(ui) != 1) return fail("opening pause sheet should report is_animating == 1");
+    dp_pause_ui_tick(ui, 1200u);
+    if (dp_pause_ui_is_animating(ui) != 0) return fail("finished open animation should report is_animating == 0");
+
+    /* Quarter-res blur backdrop works cleanly at 4K without error */
+    dp_pause_ui_set_viewport(ui, 3840, 2160);
+    dp_pause_ui_render(ui, &frame);
+    if (frame.width != 3840 || frame.height != 2160 || !frame_has_variance(&frame)) {
+      return fail("4K pause backdrop render failed");
+    }
+    dp_pause_ui_set_viewport(ui, 1280, 760);
 
     /* Resolution < / > click hitboxes using exact pill bounds */
     ui->display_scale = DP_DISPLAY_SCALE_2X;

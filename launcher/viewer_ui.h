@@ -30,14 +30,16 @@ typedef enum dp_viewer_ui_action {
   DP_VIEWER_ACT_TOGGLE_PLAY = 4,
   DP_VIEWER_ACT_STOP_AUDIO = 5,
   DP_VIEWER_ACT_UPDATE_SHEET = 6,
-  DP_VIEWER_ACT_SOUND = 7
+  DP_VIEWER_ACT_SOUND = 7,
+  DP_VIEWER_ACT_SEEK = 8
 } dp_viewer_ui_action;
 
 typedef enum dp_viewer_focus_pane {
   DP_VIEWER_PANE_PARTS = 0,
   DP_VIEWER_PANE_DETAIL_TOOLBAR = 1,
   DP_VIEWER_PANE_DETAIL_CONTENT = 2,
-  DP_VIEWER_PANE_BACK = 3
+  DP_VIEWER_PANE_BACK = 3,
+  DP_VIEWER_PANE_PICK = 4
 } dp_viewer_focus_pane;
 
 typedef enum dp_viewer_toolbar_ctrl {
@@ -77,6 +79,9 @@ typedef struct dp_viewer_ui {
   int playing_sound;
   float play_phase;
   float play_duration_s;
+  float seek_phase;
+  int wave_dragging;
+  int wave_drag_sound;
   int palette_idx;
   int bpp_mode;
   uint32_t offset_page;
@@ -176,6 +181,9 @@ void dp_viewer_ui_tick(dp_viewer_ui *ui, uint32_t dt_ms);
 
 /** Returns 1 once a closing animation started by `dp_viewer_ui_begin_close` has completed. */
 int dp_viewer_ui_close_done(const dp_viewer_ui *ui);
+
+/** Returns 1 while a view transition, smooth picture pan, or active audio playback needs animation frames. */
+int dp_viewer_ui_is_animating(const dp_viewer_ui *ui);
 
 /** Renders the split-pane Asset Viewer into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_viewer_ui_render(

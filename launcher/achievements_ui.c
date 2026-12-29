@@ -533,6 +533,17 @@ int dp_achievements_ui_close_done(const dp_achievements_ui *ui) {
   return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
 }
 
+int dp_achievements_ui_is_animating(const dp_achievements_ui *ui) {
+  if (!ui) return 0;
+  if (ui->view_anim.phase == 1 || ui->view_anim.phase == 2) return 1;
+  if (ui->motion != DP_MOTION_CALM && ui->scroll_ticked &&
+      fabs(ui->scroll_vis - (double)ui->scroll) > 0.5) {
+    return 1;
+  }
+  if (ui->labels_bg && ui->labels_draw && ui->motion != DP_MOTION_CALM) return 1;
+  return 0;
+}
+
 static void draw_group(
   uint32_t *lband,
   int W,
@@ -964,8 +975,8 @@ int dp_achievements_ui_step_input(
   return DP_ACHIEVEMENTS_ACT_NONE;
 }
 
-void dp_achievements_render_toast(
-  const char *title,
+void dp_achievements_render_toast_ex(
+  const dp_achievement_toast_opts *opts,
   dp_theme_mode mode,
   uint32_t *pixels,
   int width,
@@ -975,22 +986,98 @@ void dp_achievements_render_toast(
   if (!pixels || width <= 0 || height <= 0) return;
   const dp_theme_palette *pal = dp_theme_palette_for(mode);
   memset(pixels, 0, (size_t)width * (size_t)height * sizeof(uint32_t));
-  uint32_t gold_border = TROPHY_GOLD_LIGHT;
-  uint32_t gold_hdr = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_TEXT_LIGHT;
+
+  dp_toast_accent accent = opts ? opts->accent : DP_TOAST_ACCENT_DEFAULT;
+  const char *title = (opts && opts->title) ? opts->title : "";
+  const char *desc = (opts && opts->description && opts->description[0]) ? opts->description : NULL;
+  int overflow = (opts && opts->overflow_count > 0) ? opts->overflow_count : 0;
+
+  uint32_t border_col = TROPHY_GOLD_LIGHT;
+  uint32_t hdr_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_TEXT_LIGHT;
+  const char *default_kicker = "Achievement unlocked";
+  if (accent == DP_TOAST_ACCENT_BEATEN) {
+    border_col = pal->ok;
+    hdr_col = pal->ok;
+    default_kicker = "Game beaten";
+  } else if (accent == DP_TOAST_ACCENT_MASTERED) {
+    border_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_LIGHT;
+    hdr_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_TEXT_LIGHT;
+    default_kicker = "Game mastered";
+  }
+  const char *kicker = (opts && opts->kicker && opts->kicker[0]) ? opts->kicker : default_kicker;
+
   if (width > 4 && height > 4) {
-    dp_ui_draw_notched_box(pixels, width, height, 2, 2, width - 4, height - 4, pal->paper, gold_border, 2);
+    dp_ui_draw_notched_box(pixels, width, height, 2, 2, width - 4, height - 4, pal->paper, border_col, 2);
   } else {
     dp_ui_fill_rect(pixels, width, height, 0, 0, width, height, pal->paper);
   }
-  dp_ui_draw_trophy(pixels, width, height, 10, (height - DP_UI_TROPHY_H * 2) / 2, 2, 1);
-  dp_font_draw_clipped(pixels, width, height, 42, 6, width - 50, DP_FONT_SM,
-                       gold_hdr, "Achievement unlocked");
-  dp_font_draw_clipped(pixels, width, height, 42, 22, width - 50, DP_FONT_MD,
-                       pal->ink, title ? title : "");
+
+  /* Subtle inner accent bar for milestone Beaten/Mastered banners while keeping (2,2) == pal->paper */
+  if ((accent == DP_TOAST_ACCENT_BEATEN || accent == DP_TOAST_ACCENT_MASTERED) && width > 12 && height > 12) {
+    dp_ui_fill_rect(pixels, width, height, 4, 6, 3, height - 12, border_col);
+  }
+
+  int trophy_x = (accent == DP_TOAST_ACCENT_BEATEN || accent == DP_TOAST_ACCENT_MASTERED) ? 13 : 12;
+  dp_ui_draw_trophy(pixels, width, height, trophy_x, (height - DP_UI_TROPHY_H * 2) / 2, 2, 1);
+
+  int tx = trophy_x + DP_UI_TROPHY_W * 2 + 10;
+  int right_pad = 10;
+  int avail_w = width - tx - right_pad;
+  if (avail_w < 20) avail_w = 20;
+
+  int hdr_max_w = avail_w;
+  int hdr_y = desc ? 5 : (height >= 52 ? 10 : 6);
+  int hdr_lh = desc ? 14 : 16;
+  if (overflow > 0) {
+    char ov[24];
+    snprintf(ov, sizeof ov, "+%d more", overflow);
+    int ov_tw = dp_font_measure(DP_FONT_12_5, ov);
+    int pill_w = ov_tw + 10;
+    int pill_h = 15;
+    int pill_x = width - right_pad - pill_w;
+    if (pill_x > tx + 40) {
+      int pill_y = hdr_y + (hdr_lh - pill_h) / 2;
+      dp_ui_draw_notched_box(pixels, width, height, pill_x + 1, pill_y + 1, pill_w - 2, pill_h - 2,
+                             pal->chip, pal->chip, 1);
+      dp_font_draw(pixels, width, height, pill_x + 5, text_y(pill_y, pill_h, DP_FONT_12_5),
+                   DP_FONT_12_5, pal->on_chip, ov);
+      hdr_max_w = pill_x - tx - 6;
+    }
+  }
+
+  dp_font_draw_clipped(pixels, width, height, tx, text_y(hdr_y, hdr_lh, DP_FONT_12_5),
+                       hdr_max_w, DP_FONT_12_5, hdr_col, kicker);
+
+  if (desc) {
+    dp_font_draw_clipped(pixels, width, height, tx, text_y(hdr_y + hdr_lh + 1, 18, DP_FONT_14_BOLD),
+                         avail_w, DP_FONT_14_BOLD, pal->ink, title);
+    dp_font_draw_clipped(pixels, width, height, tx, text_y(hdr_y + hdr_lh + 19, 14, DP_FONT_12_5),
+                         avail_w, DP_FONT_12_5, pal->dim, desc);
+  } else {
+    int title_y = (height >= 52) ? 28 : 22;
+    dp_font_draw_clipped(pixels, width, height, tx, text_y(title_y, 20, DP_FONT_14_BOLD),
+                         avail_w, DP_FONT_14_BOLD, pal->ink, title);
+  }
+
   if (out_frame) {
     out_frame->pixels = pixels;
     out_frame->width = width;
     out_frame->height = height;
     out_frame->stride_pixels = width;
   }
+}
+
+void dp_achievements_render_toast(
+  const char *title,
+  dp_theme_mode mode,
+  uint32_t *pixels,
+  int width,
+  int height,
+  dp_frame *out_frame
+) {
+  dp_achievement_toast_opts opts;
+  memset(&opts, 0, sizeof opts);
+  opts.title = title;
+  opts.accent = DP_TOAST_ACCENT_DEFAULT;
+  dp_achievements_render_toast_ex(&opts, mode, pixels, width, height, out_frame);
 }

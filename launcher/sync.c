@@ -40,6 +40,8 @@ const char *dp_sync_default_label(void) {
   return "Dreamports on Windows";
 #elif defined(__APPLE__)
   return "Dreamports on macOS";
+#elif defined(__ANDROID__)
+  return "Dreamports on Android";
 #else
   return "Dreamports on Linux";
 #endif
@@ -474,7 +476,8 @@ static int finish_sign_in_json(
   }
   (void)json_get_i64(body, body_len, "expires", &creds.expires_ms);
 
-  if (!dp_profile_save_auth(profile, &creds, err, err_size)) {
+  int in_memory = (store && store->path[0] == '\0') ? 1 : 0;
+  if (!in_memory && !dp_profile_save_auth(profile, &creds, err, err_size)) {
     memset(&creds, 0, sizeof creds);
     return 0;
   }
@@ -483,7 +486,7 @@ static int finish_sign_in_json(
 
   snprintf(profile->settings.server_url, sizeof profile->settings.server_url, "%s", norm_server);
   profile->settings.sync_enabled = 1;
-  if (!dp_profile_save_settings(profile, err, err_size)) return 0;
+  if (!in_memory && !dp_profile_save_settings(profile, err, err_size)) return 0;
 
   dp_sync_result sync_r;
   memset(&sync_r, 0, sizeof sync_r);
@@ -566,23 +569,27 @@ int dp_sync_begin_loopback(dp_sync_flow *flow, const char *server_url, char *err
   snprintf(flow->server_url, sizeof flow->server_url, "%s", norm);
   snprintf(flow->pkce_verifier, sizeof flow->pkce_verifier, "%s", verifier);
   snprintf(flow->pkce_state, sizeof flow->pkce_state, "%s", state);
+  flow->expires_ms = (int64_t)dp_net_clock_ms() + (10LL * 60LL * 1000LL);
   flow->loopback = srv;
   memset(verifier, 0, sizeof verifier);
   return 1;
 }
 
-int dp_sync_poll_loopback(
+int dp_sync_poll_loopback_code(
   dp_sync_flow *flow,
-  dp_profile *profile,
-  dp_profile_auth *auth,
-  dp_achievements_store *store,
-  dp_sync_result *out_res,
+  char *out_code,
+  size_t code_sz,
   char *err,
   size_t err_size
 ) {
-  if (out_res) memset(out_res, 0, sizeof *out_res);
+  if (out_code && code_sz > 0u) out_code[0] = '\0';
   if (!flow || flow->kind != DP_SYNC_FLOW_LOOPBACK || !flow->loopback) {
     set_err(err, err_size, "No active browser sign-in.");
+    return -1;
+  }
+  if (flow->expires_ms > 0 && (int64_t)dp_net_clock_ms() >= flow->expires_ms) {
+    set_err(err, err_size, "Browser sign-in timed out. Try again from the app.");
+    dp_sync_flow_cancel(flow);
     return -1;
   }
 
@@ -598,7 +605,41 @@ int dp_sync_poll_loopback(
   }
 
   if (!dp_net_consttime_eq(state, flow->pkce_state)) {
+    memset(code, 0, sizeof code);
     set_err(err, err_size, "Sign-in state mismatch. Try again from the app.");
+    dp_sync_flow_cancel(flow);
+    return -1;
+  }
+
+  dp_loopback_close(flow->loopback);
+  flow->loopback = NULL;
+  if (out_code && code_sz > 0u) {
+    int w = snprintf(out_code, code_sz, "%s", code);
+    memset(code, 0, sizeof code);
+    if (w <= 0 || (size_t)w >= code_sz) {
+      set_err(err, err_size, "Sign-in code buffer too small.");
+      dp_sync_flow_cancel(flow);
+      return -1;
+    }
+  } else {
+    memset(code, 0, sizeof code);
+  }
+  return 1;
+}
+
+int dp_sync_finish_loopback_code(
+  dp_sync_flow *flow,
+  const char *code,
+  dp_profile *profile,
+  dp_profile_auth *auth,
+  dp_achievements_store *store,
+  dp_sync_result *out_res,
+  char *err,
+  size_t err_size
+) {
+  if (out_res) memset(out_res, 0, sizeof *out_res);
+  if (!flow || flow->kind != DP_SYNC_FLOW_LOOPBACK || !code || !code[0]) {
+    set_err(err, err_size, "No active browser sign-in.");
     dp_sync_flow_cancel(flow);
     return -1;
   }
@@ -643,6 +684,24 @@ int dp_sync_poll_loopback(
   dp_http_res_free(&res);
   dp_sync_flow_cancel(flow);
   return done_ok ? 1 : -1;
+}
+
+int dp_sync_poll_loopback(
+  dp_sync_flow *flow,
+  dp_profile *profile,
+  dp_profile_auth *auth,
+  dp_achievements_store *store,
+  dp_sync_result *out_res,
+  char *err,
+  size_t err_size
+) {
+  if (out_res) memset(out_res, 0, sizeof *out_res);
+  char code[128];
+  int cr = dp_sync_poll_loopback_code(flow, code, sizeof code, err, err_size);
+  if (cr <= 0) return cr;
+  int fr = dp_sync_finish_loopback_code(flow, code, profile, auth, store, out_res, err, err_size);
+  memset(code, 0, sizeof code);
+  return fr;
 }
 
 int dp_sync_begin_device(dp_sync_flow *flow, const char *server_url, int64_t now_ms, char *err, size_t err_size) {
@@ -849,8 +908,10 @@ static int whole_list_body(const dp_achievements_store *store, str_buf *out) {
 }
 
 /** The site no longer takes this sign-in: it is forgotten here too. */
-static void sign_in_revoked(const dp_profile *profile, dp_profile_auth *auth) {
-  (void)dp_profile_clear_auth(profile, NULL, 0u);
+static void sign_in_revoked(const dp_profile *profile, dp_profile_auth *auth, int in_memory) {
+  if (!in_memory && profile && profile->auth_path[0]) {
+    (void)dp_profile_clear_auth(profile, NULL, 0u);
+  }
   if (auth) memset(auth, 0, sizeof *auth);
 }
 
@@ -898,9 +959,10 @@ int dp_sync_achievements(
   free(body.data);
   if (!net_ok) return 0;
 
+  int in_memory = (store && store->path[0] == '\0') ? 1 : 0;
   if (res.status_code == 401) {
     dp_http_res_free(&res);
-    sign_in_revoked(profile, auth);
+    sign_in_revoked(profile, auth, in_memory);
     if (out_res) out_res->signed_out_401 = 1;
     set_err(err, err_size, "App sign-in was revoked. Sign in again.");
     return 0;
@@ -1139,7 +1201,13 @@ int dp_sync_send_unlock(
   return send_behind(one);
 }
 
-int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_achievements_store *store) {
+int dp_sync_take_answer_ex(
+  const dp_profile *profile,
+  dp_profile_auth *auth,
+  dp_achievements_store *store,
+  int *out_revoked
+) {
+  if (out_revoked) *out_revoked = 0;
   char norm[256];
   int syncing = profile && profile->settings.sync_enabled && sync_server(profile, norm, sizeof norm) &&
                 dp_sync_is_signed_in_for_server(auth, norm);
@@ -1152,10 +1220,12 @@ int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_ach
   request_free(unsent);
 
   int gained = 0;
+  int in_memory = (store && store->path[0] == '\0') ? 1 : 0;
   /* an answer to a sign-in that isn't the one in use any more says nothing about this one */
   if (answer && syncing && strcmp(answer->token, auth->token) == 0 && strcmp(answer->server_url, norm) == 0) {
     if (answer->res.status_code == 401) {
-      sign_in_revoked(profile, auth);
+      sign_in_revoked(profile, auth, in_memory);
+      if (out_revoked) *out_revoked = 1;
     } else {
       char err[256];
       (void)dp_sync_merge_json_response(store, answer->res.body, answer->res.body_len, &gained, err, sizeof err);
@@ -1163,6 +1233,10 @@ int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_ach
   }
   request_free(answer);
   return gained > 0;
+}
+
+int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_achievements_store *store) {
+  return dp_sync_take_answer_ex(profile, auth, store, NULL);
 }
 
 int dp_sync_wait_sent(int wait_ms) {
@@ -1201,5 +1275,6 @@ int dp_sync_sign_out(const dp_profile *profile, dp_profile_auth *auth, char *err
     }
   }
   if (auth) memset(auth, 0, sizeof *auth);
+  if (!profile->auth_path[0]) return 1;
   return dp_profile_clear_auth(profile, err, err_size);
 }

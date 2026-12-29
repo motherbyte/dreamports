@@ -53,7 +53,8 @@ typedef enum dp_pause_ui_action {
   DP_PAUSE_ACT_OPACITY = 12,
   DP_PAUSE_ACT_REWIND = 13,
   DP_PAUSE_ACT_REWIND_PICK = 14,
-  DP_PAUSE_ACT_SEND_REPORT = 15
+  DP_PAUSE_ACT_SEND_REPORT = 15,
+  DP_PAUSE_ACT_VOLUME = 16
 } dp_pause_ui_action;
 
 typedef struct dp_pause_extra_item {
@@ -179,6 +180,18 @@ typedef struct dp_pause_ui {
   int cover_w;
   int cover_h;
   int cover_mode;
+
+  int show_opacity;
+  int volume_pct;
+  int settings_rewind_seconds[DP_PAUSE_MOST_REWINDS];
+  int settings_rewind_count;
+  int settings_rewind_pick;
+  int active_slider_kind;
+  uint32_t *blur_a;
+  int blur_a_cap;
+  uint32_t *blur_b;
+  int blur_b_cap;
+  uint32_t switch_anim_ms;
 } dp_pause_ui;
 
 /** Initializes in-game Settings sheet state cleanly. */
@@ -247,6 +260,24 @@ void dp_pause_ui_span_words(int seconds, char *out, size_t out_size);
 
 /** Updates hover coordinates and pressed state for clickable sheet rows/buttons. */
 void dp_pause_ui_set_mouse(dp_pause_ui *ui, int mouse_x, int mouse_y, int mouse_down);
+
+/** Shows or hides the Touch button opacity row (defaults to 1 for backward compatibility). */
+void dp_pause_ui_set_touch_visible(dp_pause_ui *ui, int visible);
+
+/** Sets the live game volume percentage (`0..100`) shown on the Sound row slider. */
+void dp_pause_ui_set_volume(dp_pause_ui *ui, int volume_pct);
+
+/** Returns the current live game volume percentage (`0..100`). */
+int dp_pause_ui_volume(const dp_pause_ui *ui);
+
+/**
+ * Exposes an optional voluntary Rewind row inside DP_PAUSE_VIEW_SETTINGS when rewind
+ * history is available (`count > 0`, shortest span first in `seconds`). Pass `count == 0` to hide.
+ */
+void dp_pause_ui_set_rewind_available(dp_pause_ui *ui, const int *seconds, int count);
+
+/** Returns 1 while open/close/morph/row-rise/quit-cover/scroll/note/switch animations are running. */
+int dp_pause_ui_is_animating(const dp_pause_ui *ui);
 
 /** Starts the Web sheet rise + veil + backdrop blur open transition. */
 void dp_pause_ui_begin_open(dp_pause_ui *ui, dp_motion_pref motion);

@@ -270,9 +270,34 @@ static void test_ui_screens_render_and_toggle(void) {
   free(cc);
 }
 
+static void test_menu_scale_area_cap(void) {
+  /* Standard 1080p stays 1.0x; 4K/5K/8K keep integer roomy scaling. */
+  CHECK(fabsf(dp_menu_scale_for(1280, 760, 1.0f) - 1.0f) < 1e-4f, "760p scale 1.0");
+  CHECK(fabsf(dp_menu_scale_for(1920, 1080, 1.0f) - 1.0f) < 1e-4f, "1080p scale 1.0");
+  CHECK(fabsf(dp_menu_scale_for(3840, 2160, 1.0f) - 2.0f) < 1e-4f, "4K scale 2.0");
+  CHECK(fabsf(dp_menu_scale_for(5120, 2880, 1.0f) - 3.0f) < 1e-4f, "5K scale 3.0");
+  CHECK(fabsf(dp_menu_scale_for(7680, 4320, 1.0f) - 4.0f) < 1e-4f, "8K scale 4.0");
+
+  /* 1440p and ultrawide windows scale up to keep software canvas <= 2.5M pixels (~10 MB RGBA). */
+  static const struct { int w; int h; float want; } wide[] = {
+    { 2560, 1440, 1.25f },
+    { 3440, 1440, 1.50f },
+    { 3840, 1440, 1.50f },
+    { 5120, 1440, 1.75f },
+  };
+  for (size_t i = 0; i < sizeof wide / sizeof wide[0]; i++) {
+    float k = dp_menu_scale_for(wide[i].w, wide[i].h, 1.0f);
+    CHECK(fabsf(k - wide[i].want) < 1e-4f, "1440p/ultrawide menu scale capped");
+    int mw = dp_menu_side(wide[i].w, k);
+    int mh = dp_menu_side(wide[i].h, k);
+    CHECK((int64_t)mw * (int64_t)mh <= 2500000LL, "menu canvas pixel area <= 2.5M");
+  }
+}
+
 int main(void) {
   test_parsing_and_resolution();
   test_palettes_match_global_css();
+  test_menu_scale_area_cap();
   test_ui_screens_render_and_toggle();
   printf("theme tests passed\n");
   return 0;

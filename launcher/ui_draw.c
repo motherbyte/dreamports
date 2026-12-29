@@ -253,6 +253,31 @@ static void render_page_bg(uint32_t *dst, int w, int h, const dp_theme_palette *
   }
 }
 
+const uint32_t *dp_ui_page_bg_ensure(
+  int w,
+  int h,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_ui_bg_cache *cache
+) {
+  if (w <= 0 || h <= 0 || !pal || !cache) return NULL;
+  size_t n = (size_t)w * (size_t)h;
+  dp_contrast_mode contrast = dp_theme_get_contrast();
+  if (!cache->valid || !cache->pixels || cache->width != w || cache->height != h ||
+      cache->mode != mode || cache->contrast != contrast) {
+    uint32_t *buf = (uint32_t *)realloc(cache->pixels, n * sizeof(uint32_t));
+    if (!buf) return NULL;
+    cache->pixels = buf;
+    cache->width = w;
+    cache->height = h;
+    cache->mode = mode;
+    cache->contrast = contrast;
+    cache->valid = 1;
+    render_page_bg(cache->pixels, w, h, pal, mode);
+  }
+  return cache->pixels;
+}
+
 void dp_ui_draw_page_bg(
   uint32_t *fb,
   int w,
@@ -262,25 +287,9 @@ void dp_ui_draw_page_bg(
   dp_ui_bg_cache *cache
 ) {
   if (!fb || w <= 0 || h <= 0 || !pal) return;
-  size_t n = (size_t)w * (size_t)h;
-  dp_contrast_mode contrast = dp_theme_get_contrast();
-  if (cache) {
-    if (!cache->valid || !cache->pixels || cache->width != w || cache->height != h ||
-        cache->mode != mode || cache->contrast != contrast) {
-      uint32_t *buf = (uint32_t *)realloc(cache->pixels, n * sizeof(uint32_t));
-      if (!buf) {
-        render_page_bg(fb, w, h, pal, mode);
-        return;
-      }
-      cache->pixels = buf;
-      cache->width = w;
-      cache->height = h;
-      cache->mode = mode;
-      cache->contrast = contrast;
-      cache->valid = 1;
-      render_page_bg(cache->pixels, w, h, pal, mode);
-    }
-    memcpy(fb, cache->pixels, n * sizeof(uint32_t));
+  const uint32_t *cached = dp_ui_page_bg_ensure(w, h, pal, mode, cache);
+  if (cached) {
+    memcpy(fb, cached, (size_t)w * (size_t)h * sizeof(uint32_t));
     return;
   }
   render_page_bg(fb, w, h, pal, mode);
@@ -308,12 +317,25 @@ void dp_ui_draw_notched_box(
   }
 }
 
-static int keycap_inner_width(const char *label) {
-  const char *text = label ? label : "";
-  int tw = dp_font_measure(DP_FONT_11, text);
-  int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
-  dp_font_ink_bounds(DP_FONT_11, text, &ix0, &ix1, &iy0, &iy1);
-  int iw = (ix1 > ix0) ? (ix1 - ix0) : tw;
+void dp_ui_draw_notched_outer(
+  uint32_t *fb,
+  int W,
+  int H,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border
+) {
+  if (!fb || w <= DP_TOK_FRAME_PX * 2 || h <= DP_TOK_FRAME_PX * 2) return;
+  dp_ui_draw_notched_box(fb, W, H,
+                         x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX,
+                         w - DP_TOK_FRAME_PX * 2, h - DP_TOK_FRAME_PX * 2,
+                         fill, border, DP_TOK_FRAME_PX);
+}
+
+static int keycap_inner_width_from(int tw, int iw) {
   int w = tw + 8;
   if (w < DP_TOK_KEYCAP_MIN_W) {
     w = DP_TOK_KEYCAP_MIN_W;
@@ -321,6 +343,15 @@ static int keycap_inner_width(const char *label) {
     if (((w - iw) & 1) != 0) w += 1;
   }
   return w;
+}
+
+static int keycap_inner_width(const char *label) {
+  const char *text = label ? label : "";
+  int tw = dp_font_measure(DP_FONT_11, text);
+  int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
+  dp_font_ink_bounds(DP_FONT_11, text, &ix0, &ix1, &iy0, &iy1);
+  int iw = (ix1 > ix0) ? (ix1 - ix0) : tw;
+  return keycap_inner_width_from(tw, iw);
 }
 
 int dp_ui_draw_keycap(
@@ -340,7 +371,7 @@ int dp_ui_draw_keycap(
   dp_font_ink_bounds(DP_FONT_11, text, &ix0, &ix1, &iy0, &iy1);
   int iw = (ix1 > ix0) ? (ix1 - ix0) : tw;
   int ih = iy1 - iy0;
-  int w = keycap_inner_width(text);
+  int w = keycap_inner_width_from(tw, iw);
   int h = DP_TOK_KEYCAP_H;
   uint32_t bg = active ? pal->act : pal->chip;
   uint32_t fg = active ? pal->on_act : pal->on_chip;
@@ -727,23 +758,30 @@ int dp_ui_draw_system_icon(
   return dp_ui_draw_system_icon_opacity(fb, fb_w, fb_h, x, y, size, console_id, pal, 255);
 }
 
-int dp_ui_draw_system_icon_opacity(
-  uint32_t *fb,
-  int fb_w,
-  int fb_h,
-  int x,
-  int y,
-  int size,
-  const char *console_id,
-  const dp_theme_palette *pal,
-  int opacity
-) {
-  if (opacity < 0) opacity = 0;
-  if (opacity > 255) opacity = 255;
-  const dp_system_icon_entry *entry = find_system_icon(console_id);
-  if (!entry) return 0;
-  if (!fb || !pal || size <= 0 || fb_w <= 0 || fb_h <= 0) return 1;
+#define SYS_ICON_CACHE_SLOTS 16
+#define SYS_ICON_CACHE_MAX_SIZE 512
 
+typedef struct sys_icon_cache_slot {
+  const dp_system_icon_entry *entry;
+  int size;
+  uint32_t mk_b1;
+  uint32_t mk_b2;
+  uint32_t mk_b3;
+  uint32_t *pixels; /* straight RGBA: (a << 24) | (b << 16) | (g << 8) | r */
+  uint64_t use_tick;
+} sys_icon_cache_slot;
+
+static sys_icon_cache_slot s_sys_icon_cache[SYS_ICON_CACHE_SLOTS];
+static uint64_t s_sys_icon_cache_tick = 0u;
+
+static int rasterize_system_icon(
+  const dp_system_icon_entry *entry,
+  int size,
+  uint32_t mk_b1,
+  uint32_t mk_b2,
+  uint32_t mk_b3,
+  uint32_t *out_rgba
+) {
   int sw = (int)entry->width;
   int sh = (int)entry->height;
   size_t total = (size_t)sw * (size_t)sh;
@@ -765,25 +803,19 @@ int dp_ui_draw_system_icon_opacity(
   if (dst_pos < total) memset(alpha + dst_pos, 0, total - dst_pos);
 
   uint8_t r1, g1, b1, r2, g2, b2, r3, g3, b3;
-  dp_theme_rgba_to_rgb(pal->mk_b1, &r1, &g1, &b1);
-  dp_theme_rgba_to_rgb(pal->mk_b2, &r2, &g2, &b2);
-  dp_theme_rgba_to_rgb(pal->mk_b3, &r3, &g3, &b3);
+  dp_theme_rgba_to_rgb(mk_b1, &r1, &g1, &b1);
+  dp_theme_rgba_to_rgb(mk_b2, &r2, &g2, &b2);
+  dp_theme_rgba_to_rgb(mk_b3, &r3, &g3, &b3);
+  float denom = (float)(2 * size > 0 ? 2 * size : 1);
 
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + size > fb_w ? fb_w : x + size;
-  int y1 = y + size > fb_h ? fb_h : y + size;
-
-  for (int dy = y0; dy < y1; dy++) {
-    int ry = dy - y;
+  for (int ry = 0; ry < size; ry++) {
     int sy0 = (int)(((int64_t)ry * sh) / size);
     int sy1 = (int)(((int64_t)(ry + 1) * sh) / size);
     if (sy1 <= sy0) sy1 = sy0 + 1;
     if (sy1 > sh) sy1 = sh;
-    uint32_t *drow = fb + (size_t)dy * (size_t)fb_w;
+    uint32_t *orow = out_rgba + (size_t)ry * (size_t)size;
 
-    for (int dx = x0; dx < x1; dx++) {
-      int rx = dx - x;
+    for (int rx = 0; rx < size; rx++) {
       int sx0 = (int)(((int64_t)rx * sw) / size);
       int sx1 = (int)(((int64_t)(rx + 1) * sw) / size);
       if (sx1 <= sx0) sx1 = sx0 + 1;
@@ -798,11 +830,13 @@ int dp_ui_draw_system_icon_opacity(
         }
       }
       uint32_t a = cnt > 0u ? (sum_a / cnt) : 0u;
-      a = (a * (uint32_t)opacity) / 255u;
-      if (a == 0u) continue;
+      if (a == 0u) {
+        orow[rx] = 0u;
+        continue;
+      }
 
       /* CSS: linear-gradient(to bottom right, mk-b1 0%, mk-b2 55%, mk-b3 100%). */
-      float t = (float)(rx + ry) / (float)(2 * size > 0 ? 2 * size : 1);
+      float t = (float)(rx + ry) / denom;
       uint32_t gr = 0u, gg = 0u, gb = 0u;
       if (t <= 0.55f) {
         float u = t / 0.55f;
@@ -815,12 +849,121 @@ int dp_ui_draw_system_icon_opacity(
         gg = (uint32_t)((float)g2 + ((float)g3 - (float)g2) * u + 0.5f);
         gb = (uint32_t)((float)b2 + ((float)b3 - (float)b2) * u + 0.5f);
       }
-      drow[dx] = blend_pixel(drow[dx], gr, gg, gb, a);
+      orow[rx] = (a << 24) | (gb << 16) | (gg << 8) | gr;
     }
   }
 
   free(alpha);
   return 1;
+}
+
+static void composite_system_icon(
+  uint32_t *fb,
+  int fb_w,
+  int x,
+  int y,
+  int size,
+  int x0,
+  int y0,
+  int x1,
+  int y1,
+  const uint32_t *icon_rgba,
+  int opacity
+) {
+  uint32_t op = (uint32_t)opacity;
+  int span = x1 - x0;
+  for (int dy = y0; dy < y1; dy++) {
+    const uint32_t *sp = icon_rgba + (size_t)(dy - y) * (size_t)size + (size_t)(x0 - x);
+    uint32_t *dp = fb + (size_t)dy * (size_t)fb_w + (size_t)x0;
+    if (op == 255u) {
+      for (int i = 0; i < span; i++) {
+        uint32_t px = sp[i];
+        uint32_t a = px >> 24;
+        if (a == 0u) continue;
+        dp[i] = blend_pixel(dp[i], px & 0xFFu, (px >> 8) & 0xFFu, (px >> 16) & 0xFFu, a);
+      }
+    } else {
+      for (int i = 0; i < span; i++) {
+        uint32_t px = sp[i];
+        uint32_t a = ((px >> 24) * op) / 255u;
+        if (a == 0u) continue;
+        dp[i] = blend_pixel(dp[i], px & 0xFFu, (px >> 8) & 0xFFu, (px >> 16) & 0xFFu, a);
+      }
+    }
+  }
+}
+
+int dp_ui_draw_system_icon_opacity(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int size,
+  const char *console_id,
+  const dp_theme_palette *pal,
+  int opacity
+) {
+  if (opacity < 0) opacity = 0;
+  if (opacity > 255) opacity = 255;
+  const dp_system_icon_entry *entry = find_system_icon(console_id);
+  if (!entry) return 0;
+  if (!fb || !pal || size <= 0 || fb_w <= 0 || fb_h <= 0 || opacity == 0) return 1;
+
+  int x0 = x < 0 ? 0 : x;
+  int y0 = y < 0 ? 0 : y;
+  int x1 = x + size > fb_w ? fb_w : x + size;
+  int y1 = y + size > fb_h ? fb_h : y + size;
+  if (x0 >= x1 || y0 >= y1) return 1;
+
+  uint32_t b1 = pal->mk_b1, b2 = pal->mk_b2, b3 = pal->mk_b3;
+  if (size <= SYS_ICON_CACHE_MAX_SIZE) {
+    int victim = 0;
+    for (int i = 0; i < SYS_ICON_CACHE_SLOTS; i++) {
+      sys_icon_cache_slot *s = &s_sys_icon_cache[i];
+      if (s->pixels && s->entry == entry && s->size == size &&
+          s->mk_b1 == b1 && s->mk_b2 == b2 && s->mk_b3 == b3) {
+        s->use_tick = ++s_sys_icon_cache_tick;
+        composite_system_icon(fb, fb_w, x, y, size, x0, y0, x1, y1, s->pixels, opacity);
+        return 1;
+      }
+      if (!s->pixels) {
+        if (s_sys_icon_cache[victim].pixels) victim = i;
+      } else if (s_sys_icon_cache[victim].pixels && s->use_tick < s_sys_icon_cache[victim].use_tick) {
+        victim = i;
+      }
+    }
+
+    sys_icon_cache_slot *slot = &s_sys_icon_cache[victim];
+    size_t npx = (size_t)size * (size_t)size;
+    uint32_t *buf = (slot->pixels && slot->size == size) ? slot->pixels
+                                                         : (uint32_t *)malloc(npx * sizeof(uint32_t));
+    if (!buf) return 0;
+    if (!rasterize_system_icon(entry, size, b1, b2, b3, buf)) {
+      if (buf != slot->pixels) free(buf);
+      else slot->entry = NULL;
+      return 0;
+    }
+    if (buf != slot->pixels) {
+      free(slot->pixels);
+      slot->pixels = buf;
+    }
+    slot->entry = entry;
+    slot->size = size;
+    slot->mk_b1 = b1;
+    slot->mk_b2 = b2;
+    slot->mk_b3 = b3;
+    slot->use_tick = ++s_sys_icon_cache_tick;
+    composite_system_icon(fb, fb_w, x, y, size, x0, y0, x1, y1, slot->pixels, opacity);
+    return 1;
+  }
+
+  uint32_t *tmp = (uint32_t *)malloc((size_t)size * (size_t)size * sizeof(uint32_t));
+  if (!tmp) return 0;
+  int ok = rasterize_system_icon(entry, size, b1, b2, b3, tmp);
+  if (ok) composite_system_icon(fb, fb_w, x, y, size, x0, y0, x1, y1, tmp, opacity);
+  free(tmp);
+  return ok;
 }
 
 int dp_ui_key_width(const char *key) {

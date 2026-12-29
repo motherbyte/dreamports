@@ -857,6 +857,18 @@ static void test_catalog_game_page_details(void) {
       saw_lang_switch = 1;
       dp_frame f_lang;
       dp_catalog_ui_render(ui, cat, &f_lang);
+    } else if (!saw_lang_switch && saw_built_toggle) {
+      int before_r = ui->detail_item;
+      dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+      if (ui->detail_item != before_r) {
+        int prev_l = ui->ins_lang_idx;
+        dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+        if (ui->ins_lang_idx != prev_l) {
+          saw_lang_switch = 1;
+          dp_frame f_lang;
+          dp_catalog_ui_render(ui, cat, &f_lang);
+        }
+      }
     }
   }
   CHECK(saw_article, "Article link fact opens external URL");
@@ -1218,9 +1230,9 @@ static void test_motion_fades_press_labels(const dp_theme_palette *light) {
   dp_catalog_ui_tick(cui, cat, 360u);
   CHECK(cui->nudge_ms == 0u, "checkbox nudge finishes cleanly");
 
-  /* Step from STOP_PLAY (1) -> STOP_EXTRA 0 (2) -> STOP_EXTRA 1 (3) -> starts 220 ms panel animation */
-  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
-  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  /* Step from STOP_PLAY (left col) -> STOP_EXTRA 0 (right col) -> STOP_EXTRA 1 -> starts 220 ms panel animation */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, NULL);
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, NULL);
   CHECK(cui->extra_sel == 1 && cui->ex_anim_ms > 0u, "switching extra starts 220 ms rise/fade animation");
   dp_catalog_ui_tick(cui, cat, 100u);
   dp_catalog_ui_render(cui, cat, &f_nudge);

@@ -55,6 +55,9 @@ typedef struct dp_disc_window_info {
   uint32_t data_sector_size;
 } dp_disc_window_info;
 
+/** Optional progress callback for streaming file/disc hashing. */
+typedef void (*dp_hash_progress_fn)(uint64_t done_bytes, uint64_t total_bytes, void *userdata);
+
 /**
  * Computes the SHA-1 and byte size of `path`. When `is_disc` is non-zero,
  * inspects .cue, CSO/ZSO, and CHD formats so compressed or multi-file discs
@@ -66,6 +69,23 @@ int dp_hash_file_image(
   const char *path,
   int is_disc,
   uint64_t max_bytes,
+  dp_hash_result *out,
+  char *error_buf,
+  size_t error_size
+);
+
+/**
+ * Like `dp_hash_file_image`, with optional cooperative cancellation
+ * (`cancel_flag != NULL && *cancel_flag != 0`) and byte-level progress callback.
+ * Returns 1 on success, or 0 on error or cancellation.
+ */
+int dp_hash_file_image_ex(
+  const char *path,
+  int is_disc,
+  uint64_t max_bytes,
+  volatile int *cancel_flag,
+  dp_hash_progress_fn on_progress,
+  void *progress_userdata,
   dp_hash_result *out,
   char *error_buf,
   size_t error_size

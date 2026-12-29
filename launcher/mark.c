@@ -830,6 +830,10 @@ struct dp_mark_morph {
   uint8_t *cov_buf;
   uint8_t *body_mask;
   int scratch_side;
+  int scratch_valid;
+  dp_logo_pose cached_pose;
+  dp_logo_colour cached_colour;
+  dp_theme_mode cached_mode;
   float ac[DP_MM_BODY_N];
   float as[DP_MM_BODY_N];
   float bc[DP_MM_BODY_N];
@@ -1118,6 +1122,7 @@ void dp_mark_morph_set(
   if (!m) return;
   if (pose != m->target_pose) {
     m->target_pose = pose;
+    m->scratch_valid = 0;
     mm_pose_to_look(pose, &m->to);
     if (motion == DP_MOTION_CALM) {
       m->calm_from = (m->pose_mode == 2 || m->pose_mode == 3) ? m->calm_alpha : 1.0f;
@@ -1135,6 +1140,7 @@ void dp_mark_morph_set(
   if (colour != m->target_colour || mode != m->target_mode) {
     m->target_colour = colour;
     m->target_mode = mode;
+    m->scratch_valid = 0;
     get_mark_palette(colour, mode, &m->pal_to);
     if (motion == DP_MOTION_CALM) {
       m->pal_now = m->pal_to;
@@ -1154,6 +1160,7 @@ void dp_mark_morph_tick(dp_mark_morph *m, uint32_t dt_ms) {
 
   if (m->pose_mode == 1) {
     m->pose_ms += dt_ms;
+    m->scratch_valid = 0;
     if (m->pose_ms >= DP_MM_MOVE_MS) {
       m->now = m->to;
       m->pose_mode = 0;
@@ -1168,6 +1175,7 @@ void dp_mark_morph_tick(dp_mark_morph *m, uint32_t dt_ms) {
     if (m->pose_ms >= DP_MM_FADE_OUT_MS) {
       uint32_t rem = m->pose_ms - DP_MM_FADE_OUT_MS;
       m->now = m->to;
+      m->scratch_valid = 0;
       m->calm_from = 1.0f;
       if (rem >= DP_MM_FADE_IN_MS) {
         m->pose_mode = 0;
@@ -1197,6 +1205,7 @@ void dp_mark_morph_tick(dp_mark_morph *m, uint32_t dt_ms) {
 
   if (m->col_anim) {
     m->col_ms += dt_ms;
+    m->scratch_valid = 0;
     if (m->col_ms >= DP_MM_COLOUR_MS) {
       m->pal_now = m->pal_to;
       m->col_anim = 0;
@@ -1549,20 +1558,14 @@ static void mm_fluke_fit(
   }
 }
 
-static void mm_render_look(
+static void mm_rasterize_look(
   const mm_look *s,
   const mark_palette *mp,
-  float calm_alpha,
   int alone,
   uint32_t *scratch,
   uint8_t *cov_buf,
   uint8_t *body_mask,
   float *fluke_pts,
-  uint32_t *dst,
-  int dst_w,
-  int dst_h,
-  int x,
-  int y,
   int size
 ) {
   size_t npx = (size_t)size * (size_t)size;
@@ -1646,19 +1649,33 @@ static void mm_render_look(
       mm_fill_poly(scratch, row_cov, size, sp, 32, DP_MM_POSES[2].gs, mp->s1, mp->s2, mp->s3, 3, s->props[2]);
     }
   }
+}
 
-  /* 10. Composite premultiplied scratch canvas onto dst with calm_alpha */
+/* Composite premultiplied scratch canvas onto dst with calm_alpha */
+static void mm_composite_premul(
+  const uint32_t *scratch,
+  int size,
+  float calm_alpha,
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int x,
+  int y
+) {
   uint32_t ca = (uint32_t)(calm_alpha * 255.0f + 0.5f);
+  if (ca == 0u) return;
   if (ca > 255u) ca = 255u;
   int sy0 = (y < 0) ? -y : 0;
   int sx0 = (x < 0) ? -x : 0;
   int sy1 = (y + size > dst_h) ? (dst_h - y) : size;
   int sx1 = (x + size > dst_w) ? (dst_w - x) : size;
+  if (sy0 >= sy1 || sx0 >= sx1) return;
+  int span = sx1 - sx0;
   for (int py = sy0; py < sy1; py++) {
-    const uint32_t *srow = scratch + (size_t)py * (size_t)size;
-    uint32_t *drow = dst + (size_t)(y + py) * (size_t)dst_w + (size_t)x;
-    for (int px = sx0; px < sx1; px++) {
-      uint32_t p = srow[px];
+    const uint32_t *sp = scratch + (size_t)py * (size_t)size + (size_t)sx0;
+    uint32_t *dp = dst + (size_t)(y + py) * (size_t)dst_w + (size_t)(x + sx0);
+    for (int i = 0; i < span; i++) {
+      uint32_t p = sp[i];
       uint32_t pa = (p >> 24) & 0xFFu;
       if (!pa) continue;
       uint32_t pr = p & 0xFFu;
@@ -1671,9 +1688,9 @@ static void mm_render_look(
         pa = (pa * ca + 127u) / 255u;
       }
       if (pa >= 255u) {
-        drow[px] = RGBA(pr, pg, pb);
+        dp[i] = RGBA(pr, pg, pb);
       } else if (pa > 0u) {
-        uint32_t bg = drow[px];
+        uint32_t bg = dp[i];
         uint32_t inv = 255u - pa;
         uint32_t r = pr + ((bg & 0xFFu) * inv + 127u) / 255u;
         uint32_t g = pg + (((bg >> 8) & 0xFFu) * inv + 127u) / 255u;
@@ -1681,10 +1698,57 @@ static void mm_render_look(
         if (r > 255u) r = 255u;
         if (g > 255u) g = 255u;
         if (b > 255u) b = 255u;
-        drow[px] = RGBA(r, g, b);
+        dp[i] = RGBA(r, g, b);
       }
     }
   }
+}
+
+#define DP_MARK_CACHE_SLOTS 8
+#define DP_MARK_CACHE_MAX_SIZE 512
+
+typedef struct mark_cache_slot {
+  uint32_t *pixels;
+  int size;
+  int pose;
+  int colour;
+  int mode;
+  int alone;
+  uint64_t use_tick;
+} mark_cache_slot;
+
+static mark_cache_slot s_mark_cache[DP_MARK_CACHE_SLOTS];
+static uint64_t s_mark_cache_tick = 0u;
+
+static int mm_rasterize_into(
+  const mm_look *look,
+  const mark_palette *mp,
+  int alone,
+  uint32_t *out_premul,
+  int size
+) {
+  if (size <= 48) {
+    uint8_t cov_buf[48 * 48];
+    uint8_t body_mask[48 * 48];
+    float fluke_pts[DP_MM_FLUKE_N * 2];
+    mm_rasterize_look(look, mp, alone, out_premul, cov_buf, body_mask, fluke_pts, size);
+    return 1;
+  }
+  size_t npx = (size_t)size * (size_t)size;
+  uint8_t *cov_buf = (uint8_t *)malloc(npx);
+  uint8_t *body_mask = (uint8_t *)malloc(npx);
+  float *fluke_pts = (float *)malloc((size_t)(DP_MM_FLUKE_N * 2) * sizeof(float));
+  if (!cov_buf || !body_mask || !fluke_pts) {
+    free(cov_buf);
+    free(body_mask);
+    free(fluke_pts);
+    return 0;
+  }
+  mm_rasterize_look(look, mp, alone, out_premul, cov_buf, body_mask, fluke_pts, size);
+  free(cov_buf);
+  free(body_mask);
+  free(fluke_pts);
+  return 1;
 }
 
 void dp_mark_draw(
@@ -1702,6 +1766,7 @@ void dp_mark_draw(
   static mm_look s_pose_looks[3];
   static int s_pose_looks_init = 0;
   if (!dst || dst_w <= 0 || dst_h <= 0 || size < 10 || size > 4096) return;
+  if (x >= dst_w || y >= dst_h || x + size <= 0 || y + size <= 0) return;
   if (!s_pose_looks_init) {
     mm_pose_to_look(DP_LOGO_POSE_LEAP, &s_pose_looks[0]);
     mm_pose_to_look(DP_LOGO_POSE_JUMP, &s_pose_looks[1]);
@@ -1709,32 +1774,62 @@ void dp_mark_draw(
     s_pose_looks_init = 1;
   }
   int pi = (pose == DP_LOGO_POSE_JUMP) ? 1 : ((pose == DP_LOGO_POSE_SLEEP) ? 2 : 0);
+  int ci = (colour == DP_LOGO_COLOUR_SOFT) ? 1 : ((colour == DP_LOGO_COLOUR_LAGOON) ? 2 : 0);
+  int mi = (mode == DP_THEME_MODE_DARK) ? 1 : 0;
+  int ai = alone ? 1 : 0;
+
+  if (size <= DP_MARK_CACHE_MAX_SIZE) {
+    int victim = 0;
+    for (int i = 0; i < DP_MARK_CACHE_SLOTS; i++) {
+      mark_cache_slot *e = &s_mark_cache[i];
+      if (e->pixels && e->size == size && e->pose == pi && e->colour == ci && e->mode == mi && e->alone == ai) {
+        e->use_tick = ++s_mark_cache_tick;
+        mm_composite_premul(e->pixels, size, 1.0f, dst, dst_w, dst_h, x, y);
+        return;
+      }
+      if (!e->pixels) {
+        if (s_mark_cache[victim].pixels) victim = i;
+      } else if (s_mark_cache[victim].pixels && e->use_tick < s_mark_cache[victim].use_tick) {
+        victim = i;
+      }
+    }
+
+    size_t npx = (size_t)size * (size_t)size;
+    mark_cache_slot *slot = &s_mark_cache[victim];
+    uint32_t *buf = (slot->pixels && slot->size == size) ? slot->pixels
+                                                         : (uint32_t *)malloc(npx * sizeof(uint32_t));
+    if (buf) {
+      mark_palette mp;
+      get_mark_palette(colour, mode, &mp);
+      if (mm_rasterize_into(&s_pose_looks[pi], &mp, ai, buf, size)) {
+        if (buf != slot->pixels) {
+          free(slot->pixels);
+          slot->pixels = buf;
+        }
+        slot->size = size;
+        slot->pose = pi;
+        slot->colour = ci;
+        slot->mode = mi;
+        slot->alone = ai;
+        slot->use_tick = ++s_mark_cache_tick;
+        mm_composite_premul(slot->pixels, size, 1.0f, dst, dst_w, dst_h, x, y);
+        return;
+      }
+      if (buf != slot->pixels) free(buf);
+      else slot->size = 0; /* slot pixels were overwritten during failed attempt */
+    }
+  }
+
   mark_palette mp;
   get_mark_palette(colour, mode, &mp);
-
-  if (size <= 48) {
-    uint32_t scratch[48 * 48];
-    uint8_t cov_buf[48 * 48];
-    uint8_t body_mask[48 * 48];
-    float fluke_pts[DP_MM_FLUKE_N * 2];
-    mm_render_look(&s_pose_looks[pi], &mp, 1.0f, alone, scratch, cov_buf, body_mask, fluke_pts,
-                   dst, dst_w, dst_h, x, y, size);
-    return;
-  }
-
   size_t npx = (size_t)size * (size_t)size;
   uint32_t *scratch = (uint32_t *)malloc(npx * sizeof(uint32_t));
-  uint8_t *cov_buf = (uint8_t *)malloc(npx);
-  uint8_t *body_mask = (uint8_t *)malloc(npx);
-  float *fluke_pts = (float *)malloc((size_t)(DP_MM_FLUKE_N * 2) * sizeof(float));
-  if (scratch && cov_buf && body_mask && fluke_pts) {
-    mm_render_look(&s_pose_looks[pi], &mp, 1.0f, alone, scratch, cov_buf, body_mask, fluke_pts,
-                   dst, dst_w, dst_h, x, y, size);
+  if (scratch) {
+    if (mm_rasterize_into(&s_pose_looks[pi], &mp, ai, scratch, size)) {
+      mm_composite_premul(scratch, size, 1.0f, dst, dst_w, dst_h, x, y);
+    }
+    free(scratch);
   }
-  free(scratch);
-  free(cov_buf);
-  free(body_mask);
-  free(fluke_pts);
 }
 
 void dp_mark_morph_draw(
@@ -1748,6 +1843,7 @@ void dp_mark_morph_draw(
 ) {
   if (!m || !dst || dst_w <= 0 || dst_h <= 0 || size < 10 || size > 4096) return;
   if (m->calm_alpha <= 0.001f) return;
+  if (x >= dst_w || y >= dst_h || x + size <= 0 || y + size <= 0) return;
 
   if (m->scratch_side != size || !m->scratch || !m->cov_buf || !m->body_mask) {
     free(m->scratch);
@@ -1762,12 +1858,30 @@ void dp_mark_morph_draw(
       free(m->cov_buf); m->cov_buf = NULL;
       free(m->body_mask); m->body_mask = NULL;
       m->scratch_side = 0;
+      m->scratch_valid = 0;
       return;
     }
     m->scratch_side = size;
+    m->scratch_valid = 0;
   }
 
-  mm_render_look(&m->now, &m->pal_now, m->calm_alpha, 0,
-                 m->scratch, m->cov_buf, m->body_mask, m->fluke_pts,
-                 dst, dst_w, dst_h, x, y, size);
+  int active = dp_mark_morph_active(m);
+  int need_raster = active || !m->scratch_valid ||
+                    m->cached_pose != m->target_pose ||
+                    m->cached_colour != m->target_colour ||
+                    m->cached_mode != m->target_mode;
+  if (need_raster) {
+    mm_rasterize_look(&m->now, &m->pal_now, 0,
+                      m->scratch, m->cov_buf, m->body_mask, m->fluke_pts, size);
+    if (!active) {
+      m->scratch_valid = 1;
+      m->cached_pose = m->target_pose;
+      m->cached_colour = m->target_colour;
+      m->cached_mode = m->target_mode;
+    } else {
+      m->scratch_valid = 0;
+    }
+  }
+
+  mm_composite_premul(m->scratch, size, m->calm_alpha, dst, dst_w, dst_h, x, y);
 }

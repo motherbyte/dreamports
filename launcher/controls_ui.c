@@ -34,6 +34,9 @@ typedef struct controls_layout {
   int list_x, list_w;
   int title_y;
   int sub_y;
+  int sw_y, sw_h;
+  int sw_prev_x, sw_prev_w;
+  int sw_next_x, sw_next_w;
   int col_lbl_y;
   int list_y;
   int row_pad;
@@ -52,6 +55,22 @@ typedef struct controls_layout {
   int corner_y, corner_h, back_x, back_w;
   dp_ui_status_box status;
 } controls_layout;
+
+static uint32_t blend_err_hover(uint32_t err, dp_theme_mode mode) {
+  uint32_t r = err & 0xFFu;
+  uint32_t g = (err >> 8) & 0xFFu;
+  uint32_t b = (err >> 16) & 0xFFu;
+  if (mode == DP_THEME_MODE_DARK) {
+    r = (r * 3u + 255u) / 4u;
+    g = (g * 3u + 255u) / 4u;
+    b = (b * 3u + 255u) / 4u;
+  } else {
+    r = (r * 4u) / 5u;
+    g = (g * 4u) / 5u;
+    b = (b * 4u) / 5u;
+  }
+  return 0xFF000000u | (b << 16) | (g << 8) | r;
+}
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
   return x >= bx && x < bx + bw && y >= by && y < by + bh;
@@ -93,17 +112,30 @@ static void controls_listen_prompt(const dp_controls_ui *ui, char *out, size_t o
   int calm = (ui->motion == DP_MOTION_CALM);
   if (ui->focus_col == 0) {
     if (calm) {
-      snprintf(out, out_size, "Press a key, or Esc / click to cancel");
+      snprintf(out, out_size, "Press a key, or Esc / click to cancel \xC2\xB7 Cancels after 5s");
     } else {
       snprintf(out, out_size, "Press a key, or Esc / click to cancel (%ds)", secs);
     }
   } else {
     if (calm) {
-      snprintf(out, out_size, "Press a controller button, or click to cancel");
+      snprintf(out, out_size, "Press a controller button, or click to cancel \xC2\xB7 Cancels after 5s");
     } else {
       snprintf(out, out_size, "Press a controller button (%ds to cancel)", secs);
     }
   }
+}
+
+static void controls_reset_hint(const dp_controls_ui *ui, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  if (ui && ui->input_mode == DP_UI_INPUT_TOUCH) {
+    out[0] = '\0';
+    return;
+  }
+  if (ui && ui->input_mode == DP_UI_INPUT_PAD) {
+    snprintf(out, out_size, "%s resets one", dp_pad_label_for(DP_PAD_X, dp_ui_get_pad_style()));
+    return;
+  }
+  snprintf(out, out_size, "Delete resets one");
 }
 
 /* The line under the title: the console and how to rebind, or active listening / status message. */
@@ -165,7 +197,20 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
 
   lay->title_y = compact ? 14 : (phone ? 22 : 30);
   lay->sub_y = lay->title_y + TITLE_LINE + 6;
-  lay->col_lbl_y = lay->sub_y + sub_lines(ui, cc, lay->cw) * SUB_LINE + (compact ? 10 : DP_TOK_SECTION_GAP);
+  int after_sub = lay->sub_y + sub_lines(ui, cc, lay->cw) * SUB_LINE;
+  if (ui && ui->console_count > 1) {
+    lay->sw_y = after_sub + (compact ? 8 : 12);
+    lay->sw_h = 34;
+    lay->sw_prev_w = 38;
+    lay->sw_next_w = 38;
+    lay->sw_prev_x = lay->list_x;
+    lay->sw_next_x = lay->list_x + lay->list_w - lay->sw_next_w;
+    lay->col_lbl_y = lay->sw_y + lay->sw_h + (compact ? 8 : 12);
+  } else {
+    lay->sw_y = 0;
+    lay->sw_h = 0;
+    lay->col_lbl_y = after_sub + (compact ? 10 : DP_TOK_SECTION_GAP);
+  }
   lay->list_y = lay->col_lbl_y + SUB_LINE + 6;
 
   lay->row_pad = compact ? DP_TOK_ROW_PAD_Y_COMPACT
@@ -220,25 +265,29 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
     lay->cancel_y = lay->ok_y = lay->reset_y + lay->row_pad + LABEL_LINE + 12;
   }
 
-  /* Subtle hint: "Delete / X resets one" beside Reset defaults or below on narrow screens */
-  const char *hint = "Delete / X resets one";
-  int hw = dp_font_measure(DP_FONT_13_5, hint);
+  /* Dynamic single-button reset hint based on active input mode and controller style */
+  char hint[64];
+  controls_reset_hint(ui, hint, sizeof hint);
+  int hw = hint[0] ? dp_font_measure(DP_FONT_13_5, hint) : 0;
   int footer_end = 0;
   if (ui && ui->confirm_reset) {
     lay->hint_below = 1;
     lay->hint_x = lay->list_x;
     lay->hint_y = lay->reset_y + lay->confirm_h + 10;
-    footer_end = lay->hint_y + NOTE_LINE;
-  } else if (lay->reset_w + 16 + hw <= lay->list_w) {
+    footer_end = hint[0] ? (lay->hint_y + NOTE_LINE) : (lay->reset_y + lay->confirm_h);
+  } else if (hint[0] && lay->reset_w + 16 + hw <= lay->list_w) {
     lay->hint_below = 0;
     lay->hint_x = lay->list_x + lay->list_w - hw;
     lay->hint_y = lay->reset_y + (lay->reset_h - NOTE_LINE) / 2;
     footer_end = lay->reset_y + lay->reset_h;
-  } else {
+  } else if (hint[0]) {
     lay->hint_below = 1;
     lay->hint_x = lay->list_x;
     lay->hint_y = lay->reset_y + lay->reset_h + 10;
     footer_end = lay->hint_y + NOTE_LINE;
+  } else {
+    lay->hint_below = 0;
+    footer_end = lay->reset_y + lay->reset_h;
   }
 
   int pad_bottom = DP_TOK_FADE_TROPHIES_BOT_PX;
@@ -282,9 +331,17 @@ static int current_vis_scroll(const dp_controls_ui *ui) {
   return v;
 }
 
+static int pinned_banner_height(const dp_controls_ui *ui, const controls_layout *lay, int vis_scroll) {
+  if (!ui || !lay) return 0;
+  if ((ui->listening || ui->note[0]) && lay->sub_y - vis_scroll < 0 && lay->band_h > 96) {
+    return 44;
+  }
+  return 0;
+}
+
 static void clamp_state(dp_controls_ui *ui, const dp_console_controls *cc, const controls_layout *lay) {
   int count = cc ? (int)cc->button_count : 0;
-  int max_row = count; /* 0..count-1 buttons, count = Reset defaults / Back */
+  int max_row = count + 1; /* 0..count-1 buttons, count = Reset defaults, count+1 = Back */
   if (ui->focus_row < 0) ui->focus_row = 0;
   if (ui->focus_row > max_row) ui->focus_row = max_row;
   if (ui->focus_col < 0) ui->focus_col = 0;
@@ -299,20 +356,26 @@ static void show_focus(dp_controls_ui *ui, const dp_console_controls *cc, const 
     set_scroll_target(ui, lay, 0);
     return;
   }
-  if (ui->focus_row >= count) {
-    if (ui->focus_col == 0) set_scroll_target(ui, lay, lay->max_scroll);
+  if (ui->focus_row == count) {
+    set_scroll_target(ui, lay, lay->max_scroll);
     return;
   }
+  if (ui->focus_row > count) {
+    return;
+  }
+  int ban_h = ((ui->listening || ui->note[0]) && lay->band_h > 96) ? 44 : 0;
+  int eff_band_h = lay->band_h - ban_h;
+  if (eff_band_h < 40) eff_band_h = 40;
   int ry = lay->list_y + ui->focus_row * (lay->row_h + 2);
-  int top_margin = (lay->band_h > DP_TOK_FADE_TROPHIES_TOP_PX + DP_TOK_FADE_TROPHIES_BOT_PX + lay->row_h + 24)
+  int top_margin = (eff_band_h > DP_TOK_FADE_TROPHIES_TOP_PX + DP_TOK_FADE_TROPHIES_BOT_PX + lay->row_h + 24)
     ? (DP_TOK_FADE_TROPHIES_TOP_PX + 8) : 8;
-  int bot_margin = (lay->band_h > DP_TOK_FADE_TROPHIES_TOP_PX + DP_TOK_FADE_TROPHIES_BOT_PX + lay->row_h + 24)
+  int bot_margin = (eff_band_h > DP_TOK_FADE_TROPHIES_TOP_PX + DP_TOK_FADE_TROPHIES_BOT_PX + lay->row_h + 24)
     ? (DP_TOK_FADE_TROPHIES_BOT_PX + 8) : 12;
   int top = ry - top_margin;
   int bot = ry + lay->row_h + bot_margin;
   int target = ui->scroll_top;
   if (top < target) target = top;
-  if (bot > target + lay->band_h) target = bot - lay->band_h;
+  if (bot > target + eff_band_h) target = bot - eff_band_h;
   set_scroll_target(ui, lay, target);
 }
 
@@ -462,7 +525,16 @@ void dp_controls_ui_tick(dp_controls_ui *ui, uint32_t dt_ms) {
   if (!ui) return;
   ui->scroll_ticked = 1;
   dp_ui_view_anim_tick(&ui->view_anim, dt_ms);
-  (void)dp_ui_smooth_scroll_step(&ui->scroll_vis, (double)ui->scroll_top, dt_ms, ui->motion == DP_MOTION_CALM);
+  if (ui->motion == DP_MOTION_CALM) {
+    ui->scroll_vis = (double)ui->scroll_top;
+  } else {
+    uint32_t rem = dt_ms;
+    do {
+      uint32_t chunk = rem > 100u ? 100u : rem;
+      rem -= chunk;
+      if (!dp_ui_smooth_scroll_step(&ui->scroll_vis, (double)ui->scroll_top, chunk, 0)) break;
+    } while (rem > 0u);
+  }
   if (ui->listening && dt_ms > 0u) {
     if (dt_ms >= ui->listen_ms) {
       ui->listening = 0;
@@ -477,6 +549,56 @@ void dp_controls_ui_tick(dp_controls_ui *ui, uint32_t dt_ms) {
 
 int dp_controls_ui_close_done(const dp_controls_ui *ui) {
   return ui ? dp_ui_view_anim_close_done(&ui->view_anim) : 1;
+}
+
+int dp_controls_ui_is_animating(const dp_controls_ui *ui) {
+  if (!ui) return 0;
+  if (dp_ui_view_anim_active(&ui->view_anim)) return 1;
+  if (ui->listening) return 1;
+  if (ui->scroll_ticked && ui->motion != DP_MOTION_CALM &&
+      fabs(ui->scroll_vis - (double)ui->scroll_top) >= 0.5) {
+    return 1;
+  }
+  return 0;
+}
+
+void dp_controls_ui_set_console_list(
+  dp_controls_ui *ui,
+  const char *const *console_ids,
+  const char *const *console_names,
+  int count,
+  int active_index
+) {
+  if (!ui) return;
+  int prev_idx = ui->console_index;
+  int prev_cnt = ui->console_count;
+  if (!console_ids || count <= 0) {
+    ui->console_count = 0;
+    ui->console_index = 0;
+    return;
+  }
+  int n = count > DP_CONTROLS_MAX_CONSOLES ? DP_CONTROLS_MAX_CONSOLES : count;
+  ui->console_count = n;
+  for (int i = 0; i < n; i++) {
+    const char *cid = console_ids[i] ? console_ids[i] : "";
+    const char *cname = (console_names && console_names[i] && console_names[i][0])
+      ? console_names[i] : dp_controls_console_name(cid);
+    snprintf(ui->console_ids[i], sizeof ui->console_ids[i], "%s", cid);
+    snprintf(ui->console_names[i], sizeof ui->console_names[i], "%s", cname);
+  }
+  if (active_index < 0) active_index = 0;
+  if (active_index >= n) active_index = n - 1;
+  ui->console_index = active_index;
+  if (prev_cnt > 0 && active_index != prev_idx) {
+    ui->listening = 0;
+    ui->listen_ms = 0u;
+    ui->confirm_reset = 0;
+    ui->focus_row = 0;
+    ui->scroll_top = 0;
+    ui->scroll_vis = 0.0;
+    ui->last_scroll_target = 0;
+    dp_controls_ui_set_note(ui, "", 0);
+  }
 }
 
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame) {
@@ -495,18 +617,23 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
 
   uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
   if (dst) {
-    uint32_t *band = dst + (size_t)lay.band_y * (size_t)W;
-    int BH = lay.band_h;
-    if (lay.band_y + BH > H) BH = H - lay.band_y;
+    int pin_h = pinned_banner_height(ui, &lay, vis_scroll);
+    int scroll_y = lay.band_y + pin_h;
+    int BH = lay.band_h - pin_h;
+    if (scroll_y + BH > H) BH = H - scroll_y;
+    if (BH < 1) BH = 1;
+    uint32_t *band = dst + (size_t)scroll_y * (size_t)W;
     int fade_top = (ui->vp_w > 0 && ui->vp_h > 0 && vis_scroll > 0) ? DP_TOK_FADE_TROPHIES_TOP_PX : 0;
     int fade_bot = (ui->vp_w > 0 && ui->vp_h > 0 && ui->max_scroll > 0 && vis_scroll < ui->max_scroll)
       ? DP_TOK_FADE_TROPHIES_BOT_PX : 0;
-    dp_ui_fade_capture(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
+    if (fade_top > BH / 3) fade_top = BH / 3;
+    if (fade_bot > BH / 3) fade_bot = BH / 3;
+    dp_ui_fade_capture(&ui->fade_buf, dst, W, H, lay.x0 - 4, scroll_y, lay.cw + 8, BH, fade_top, fade_bot);
 
     int oy = -vis_scroll;
     int hx = ui->hover_x;
-    int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
-      ? (ui->hover_y - lay.band_y - oy) : -100000;
+    int hy = (ui->hover_y >= scroll_y && ui->hover_y < scroll_y + BH)
+      ? (ui->hover_y - scroll_y - oy) : -100000;
     int show_focus = ui->keyed;
 
     dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
@@ -518,6 +645,63 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
     else if (ui->note[0]) sub_col = ui->note_is_error ? pal->err : pal->ok;
     dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
                          DP_FONT_13_5, sub_col, sub);
+
+    /* Console switcher strip when configured with multiple consoles */
+    if (lay.sw_h > 0 && ui->console_count > 1) {
+      int sy = lay.sw_y + oy;
+      int prev_hov = !ui->listening && point_in_box(hx, hy, lay.sw_prev_x, lay.sw_y, lay.sw_prev_w, lay.sw_h);
+      int next_hov = !ui->listening && point_in_box(hx, hy, lay.sw_next_x, lay.sw_y, lay.sw_next_w, lay.sw_h);
+      int prev_dy = (prev_hov && ui->mouse_down) ? 2 : 0;
+      int next_dy = (next_hov && ui->mouse_down) ? 2 : 0;
+
+      dp_ui_draw_notched_box(band, W, BH, lay.sw_prev_x, sy + prev_dy, lay.sw_prev_w, lay.sw_h,
+                             prev_hov ? pal->hover : pal->paper, prev_hov ? pal->blue : pal->line, 2);
+      int lw = dp_font_measure(DP_FONT_15, "<");
+      dp_font_draw(band, W, BH, lay.sw_prev_x + (lay.sw_prev_w - lw) / 2,
+                   text_y(sy + prev_dy, lay.sw_h, DP_FONT_15), DP_FONT_15, pal->ink, "<");
+
+      dp_ui_draw_notched_box(band, W, BH, lay.sw_next_x, sy + next_dy, lay.sw_next_w, lay.sw_h,
+                             next_hov ? pal->hover : pal->paper, next_hov ? pal->blue : pal->line, 2);
+      int rw = dp_font_measure(DP_FONT_15, ">");
+      dp_font_draw(band, W, BH, lay.sw_next_x + (lay.sw_next_w - rw) / 2,
+                   text_y(sy + next_dy, lay.sw_h, DP_FONT_15), DP_FONT_15, pal->ink, ">");
+
+      int mid_x = lay.sw_prev_x + lay.sw_prev_w + 8;
+      int mid_w = lay.sw_next_x - 8 - mid_x;
+      if (mid_w > 40) {
+        dp_ui_draw_notched_box(band, W, BH, mid_x, sy, mid_w, lay.sw_h, pal->paper, pal->line, 2);
+        const char *cname = (ui->console_index >= 0 && ui->console_index < ui->console_count &&
+                             ui->console_names[ui->console_index][0])
+          ? ui->console_names[ui->console_index]
+          : ((cc && cc->console_name[0]) ? cc->console_name : "Console");
+        char sw_lbl[192];
+        snprintf(sw_lbl, sizeof sw_lbl, "%.120s (%d / %d)", cname, ui->console_index + 1, ui->console_count);
+        int inner_l = mid_x + 10;
+        int inner_r = mid_x + mid_w - 10;
+        if (ui->input_mode == DP_UI_INPUT_PAD && mid_w >= 240) {
+          int lbw = dp_ui_pad_chip_width("LB");
+          int rbw = dp_ui_pad_chip_width("RB");
+          dp_ui_draw_pad_chip_raw(band, W, BH, inner_l, sy + (lay.sw_h - 20) / 2, "LB", 0u, pal);
+          dp_ui_draw_pad_chip_raw(band, W, BH, inner_r - rbw, sy + (lay.sw_h - 20) / 2, "RB", 0u, pal);
+          inner_l += lbw + 8;
+          inner_r -= rbw + 8;
+        } else if (ui->input_mode == DP_UI_INPUT_KEYS && mid_w >= 240) {
+          int lw_k = dp_ui_key_width("L");
+          int rw_k = dp_ui_key_width("R");
+          (void)dp_ui_draw_keycap(band, W, BH, inner_l, sy + (lay.sw_h - 22) / 2, "L", pal, 0);
+          (void)dp_ui_draw_keycap(band, W, BH, inner_r - rw_k, sy + (lay.sw_h - 22) / 2, "R", pal, 0);
+          inner_l += lw_k + 8;
+          inner_r -= rw_k + 8;
+        }
+        int max_sw_w = inner_r - inner_l;
+        if (max_sw_w < 24) max_sw_w = 24;
+        int stw = dp_font_measure(DP_FONT_13_5, sw_lbl);
+        int stx = inner_l + (max_sw_w - stw) / 2;
+        if (stx < inner_l) stx = inner_l;
+        dp_font_draw_clipped(band, W, BH, stx, text_y(sy, lay.sw_h, DP_FONT_13_5),
+                             max_sw_w, DP_FONT_13_5, pal->ink, sw_lbl);
+      }
+    }
 
     dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
                  DP_FONT_13_5, pal->dim, "Button");
@@ -592,10 +776,10 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       }
     }
 
-    /* Reset defaults button or inline .pf-confirm bar */
+    /* Reset defaults button or inline .pf-confirm bar (destructive pal->err accent) */
     if (ui->confirm_reset) {
       dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.reset_y + oy, lay.list_w, lay.confirm_h,
-                             pal->paper, pal->line, 2);
+                             pal->paper, pal->err, 2);
       char cprompt[160];
       controls_confirm_text(cc, cprompt, sizeof cprompt);
       int pty = (lay.cancel_y > lay.reset_y + lay.row_pad + LABEL_LINE)
@@ -622,8 +806,8 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
 
       int ohov = point_in_box(hx, hy, lay.ok_x, lay.ok_y, lay.ok_w, lay.ok_h);
       int ody = (ohov && ui->mouse_down) ? 2 : 0;
-      uint32_t obg = ohov ? pal->act : pal->sky;
-      uint32_t ofg = ohov ? pal->on_act : DP_TOK_ON_SKY;
+      uint32_t obg = ohov ? blend_err_hover(pal->err, ui->theme_mode) : pal->err;
+      uint32_t ofg = (ui->theme_mode == DP_THEME_MODE_DARK) ? DP_TOK_ON_SKY : 0xFFFFFFFFu;
       dp_ui_draw_notched_box(band, W, BH, lay.ok_x, lay.ok_y + oy + ody, lay.ok_w, lay.ok_h, obg, obg, 2);
       if (show_focus && ui->confirm_choice == 1) {
         dp_ui_draw_outline(band, W, BH, lay.ok_x, lay.ok_y + oy + ody, lay.ok_w, lay.ok_h,
@@ -633,7 +817,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       dp_font_draw(band, W, BH, lay.ok_x + (lay.ok_w - olw) / 2,
                    text_y(lay.ok_y + oy + ody, lay.ok_h, DP_FONT_15), DP_FONT_15, ofg, "Reset");
     } else {
-      int reset_foc = (ui->focus_row == bar_row && ui->focus_col == 0);
+      int reset_foc = (ui->focus_row == bar_row);
       int reset_hov = !ui->listening && point_in_box(hx, hy, lay.reset_x, lay.reset_y, lay.reset_w, lay.reset_h);
       int reset_dy = (reset_hov && ui->mouse_down) ? 2 : 0;
       dp_ui_draw_notched_box(band, W, BH, lay.reset_x, lay.reset_y + oy + reset_dy, lay.reset_w, lay.reset_h,
@@ -649,16 +833,20 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
                    text_y(lay.reset_y + oy + reset_dy, lay.reset_h, DP_FONT_15), DP_FONT_15, pal->ink, rlbl);
     }
 
-    /* Subtle single-button reset hint */
-    dp_font_draw_clipped(band, W, BH, lay.hint_x, text_y(lay.hint_y + oy, NOTE_LINE, DP_FONT_13_5),
-                         lay.list_w, DP_FONT_13_5, pal->dim, "Delete / X resets one");
+    /* Dynamic single-button reset hint */
+    char r_hint[64];
+    controls_reset_hint(ui, r_hint, sizeof r_hint);
+    if (r_hint[0]) {
+      dp_font_draw_clipped(band, W, BH, lay.hint_x, text_y(lay.hint_y + oy, NOTE_LINE, DP_FONT_13_5),
+                           lay.list_w, DP_FONT_13_5, pal->dim, r_hint);
+    }
 
-    dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
+    dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, scroll_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-    /* If scrolled past the subtitle while listening or showing a status note, pin a visible header banner */
-    if ((ui->listening || ui->note[0]) && lay.sub_y + oy < 0) {
+    /* Reserved header space above scrollable band when scrolled past subtitle during listen/status */
+    if (pin_h > 0) {
       int ban_h = 34;
-      int ban_y = lay.band_y + 8;
+      int ban_y = lay.band_y + 4;
       uint32_t bbg = ui->listening ? pal->listen_bg : pal->paper;
       uint32_t bbd = ui->listening ? pal->focus : (ui->note_is_error ? pal->err : pal->ok);
       uint32_t bfg = ui->listening ? pal->listen_fg : (ui->note_is_error ? pal->err : pal->ok);
@@ -667,8 +855,8 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
                            lay.list_w - 28, DP_FONT_13_5, bfg, sub);
     }
 
-    /* Bottom-left ViewBar corner (animates with view bar) */
-    int back_foc = (!ui->confirm_reset && ui->focus_row == bar_row && ui->focus_col == 1);
+    /* Bottom-left ViewBar corner (distinct vertical stop bar_row + 1) */
+    int back_foc = (!ui->confirm_reset && ui->focus_row == bar_row + 1);
     int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
     int back_dy = (back_hov && ui->mouse_down) ? 2 : 0;
     dp_ui_draw_corner_for(dst, W, H, lay.back_x, lay.corner_y + back_dy, lay.back_w, lay.corner_h,
@@ -739,6 +927,9 @@ int dp_controls_ui_step_input(
   clamp_state(ui, cc, &lay);
   int bar_row = (int)cc->button_count;
   int vis_scroll = current_vis_scroll(ui);
+  int pin_h = pinned_banner_height(ui, &lay, vis_scroll);
+  int scroll_y = lay.band_y + pin_h;
+  int scroll_h = lay.band_h - pin_h;
 
   if (ui->listening) {
     /* Allow Esc, gamepad Back on Keyboard column, or synthetic Back with no pad input to cancel */
@@ -751,12 +942,30 @@ int dp_controls_ui_step_input(
       dp_controls_ui_set_note(ui, "Canceled rebind.", 0);
       return DP_CONTROLS_ACT_NONE;
     }
+    /* Delete while listening unbinds the focused binding cleanly without capturing a key/pad */
+    if (ui->focus_row >= 0 && ui->focus_row < bar_row && (ui_keys & DP_UI_SECONDARY) &&
+        ((ui->focus_col == 0 && captured_key == DP_KEY_NONE) ||
+         (ui->focus_col == 1 && captured_pad == DP_PAD_NONE))) {
+      char msg[256];
+      if (ui->focus_col == 0) {
+        (void)dp_controls_unbind_key(store, cc, (uint32_t)ui->focus_row, msg, sizeof msg);
+      } else {
+        (void)dp_controls_unbind_pad(store, cc, (uint32_t)ui->focus_row, msg, sizeof msg);
+      }
+      ui->listening = 0;
+      ui->listen_ms = 0u;
+      ui->dirty = 1;
+      ui->last_sound = DP_UI_SND_TICK;
+      dp_controls_ui_set_note(ui, msg, 0);
+      persist_controls(ui, store, controls_path);
+      return DP_CONTROLS_ACT_NONE;
+    }
     /* Clicking Back or anywhere outside the active listening cell cancels cleanly */
     if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
       int inside_cell = 0;
       if (ui->focus_row >= 0 && ui->focus_row < bar_row &&
-          mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
-        int py = mouse_y - lay.band_y + vis_scroll;
+          mouse_y >= scroll_y && mouse_y < scroll_y + scroll_h) {
+        int py = mouse_y - scroll_y + vis_scroll;
         int ry = lay.list_y + ui->focus_row * (lay.row_h + 2);
         int cy = ry + (lay.row_h - lay.cell_h) / 2;
         int cx = (ui->focus_col == 0) ? lay.key_x : lay.pad_x;
@@ -788,7 +997,8 @@ int dp_controls_ui_step_input(
         return DP_CONTROLS_ACT_NONE;
       }
       if (ui->focus_col == 1 && captured_pad != DP_PAD_NONE) {
-        if (dp_controls_rebind_pad(store, cc, (uint32_t)ui->focus_row, captured_pad, msg, sizeof msg)) {
+        if (dp_controls_rebind_pad_styled(store, cc, (uint32_t)ui->focus_row, captured_pad,
+                                          dp_ui_get_pad_style(), msg, sizeof msg)) {
           ui->listening = 0;
           ui->listen_ms = 0u;
           ui->dirty = 1;
@@ -829,8 +1039,8 @@ int dp_controls_ui_step_input(
         ui->last_sound = DP_UI_SND_CLOSE;
         return DP_CONTROLS_ACT_BACK;
       }
-      if (mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
-        int py = mouse_y - lay.band_y + vis_scroll;
+      if (mouse_y >= scroll_y && mouse_y < scroll_y + scroll_h) {
+        int py = mouse_y - scroll_y + vis_scroll;
         if (point_in_box(mouse_x, py, lay.ok_x, lay.ok_y, lay.ok_w, lay.ok_h)) {
           dp_controls_reset_console(store, cc);
           ui->dirty = 1;
@@ -900,16 +1110,24 @@ int dp_controls_ui_step_input(
       return DP_CONTROLS_ACT_SOUND;
     }
     if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
-      ui->focus_row = bar_row;
-      ui->focus_col = 1;
+      ui->focus_row = bar_row + 1;
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_CONTROLS_ACT_BACK;
     }
-    if (mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
-      int py = mouse_y - lay.band_y + vis_scroll;
+    if (mouse_y >= scroll_y && mouse_y < scroll_y + scroll_h) {
+      int py = mouse_y - scroll_y + vis_scroll;
+      if (lay.sw_h > 0 && ui->console_count > 1) {
+        if (point_in_box(mouse_x, py, lay.sw_prev_x, lay.sw_y, lay.sw_prev_w, lay.sw_h)) {
+          ui->last_sound = DP_UI_SND_FILTER_PREV;
+          return DP_CONTROLS_ACT_PREV_CONSOLE;
+        }
+        if (point_in_box(mouse_x, py, lay.sw_next_x, lay.sw_y, lay.sw_next_w, lay.sw_h)) {
+          ui->last_sound = DP_UI_SND_FILTER_NEXT;
+          return DP_CONTROLS_ACT_NEXT_CONSOLE;
+        }
+      }
       if (point_in_box(mouse_x, py, lay.reset_x, lay.reset_y, lay.reset_w, lay.reset_h)) {
         ui->focus_row = bar_row;
-        ui->focus_col = 0;
         ui->confirm_reset = 1;
         ui->confirm_choice = 0;
         ui->last_sound = DP_UI_SND_TICK;
@@ -924,12 +1142,14 @@ int dp_controls_ui_step_input(
           ui->focus_row = idx;
           ui->focus_col = 0;
           start_listen(ui);
+          show_focus(ui, cc, &lay);
           return DP_CONTROLS_ACT_NONE;
         }
         if (point_in_box(mouse_x, py, lay.pad_x, cy, lay.pad_w, lay.cell_h)) {
           ui->focus_row = idx;
           ui->focus_col = 1;
           start_listen(ui);
+          show_focus(ui, cc, &lay);
           return DP_CONTROLS_ACT_NONE;
         }
       }
@@ -942,8 +1162,18 @@ int dp_controls_ui_step_input(
   }
   if (ui_keys & DP_UI_THEME) return DP_CONTROLS_ACT_THEME;
   if (ui_keys & DP_UI_SOUND) return DP_CONTROLS_ACT_SOUND;
+  if (ui->console_count > 1) {
+    if (ui_keys & DP_UI_TAB_PREV) {
+      ui->last_sound = DP_UI_SND_FILTER_PREV;
+      return DP_CONTROLS_ACT_PREV_CONSOLE;
+    }
+    if (ui_keys & DP_UI_TAB_NEXT) {
+      ui->last_sound = DP_UI_SND_FILTER_NEXT;
+      return DP_CONTROLS_ACT_NEXT_CONSOLE;
+    }
+  }
 
-  int max_row = bar_row;
+  int max_row = bar_row + 1;
   if (ui_keys & DP_UI_HOME) {
     if (ui->focus_row != 0) {
       ui->focus_row = 0;
@@ -955,8 +1185,8 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_END) {
-    if (ui->focus_row != max_row || ui->focus_col != 0) {
-      ui->focus_row = max_row;
+    if (ui->focus_row != bar_row || ui->focus_col != 0) {
+      ui->focus_row = bar_row;
       ui->focus_col = 0;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -986,7 +1216,7 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->focus_col > 0) {
+    if (ui->focus_row < bar_row && ui->focus_col > 0) {
       ui->focus_col = 0;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -996,7 +1226,7 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->focus_col < 1) {
+    if (ui->focus_row < bar_row && ui->focus_col < 1) {
       ui->focus_col = 1;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -1006,18 +1236,27 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_NEXT_PANE) {
-    ui->focus_col = !ui->focus_col;
-    show_focus(ui, cc, &lay);
-    ui->last_sound = DP_UI_SND_MOVE;
+    if (ui->focus_row < bar_row) {
+      ui->focus_col = !ui->focus_col;
+      show_focus(ui, cc, &lay);
+      ui->last_sound = DP_UI_SND_MOVE;
+    } else {
+      ui->last_sound = DP_UI_SND_EDGE;
+    }
     return DP_CONTROLS_ACT_NONE;
   }
 
   if ((ui_keys & DP_UI_SECONDARY) && ui->focus_row >= 0 && ui->focus_row < bar_row) {
     char blabel[64];
     char msg[128];
-    dp_controls_reset_button(store, cc, (uint32_t)ui->focus_row);
     dp_button_label(cc->buttons[ui->focus_row].name, blabel, sizeof blabel);
-    snprintf(msg, sizeof msg, "%s restored to default.", blabel);
+    if (ui->focus_col == 0) {
+      dp_controls_reset_key(store, cc, (uint32_t)ui->focus_row);
+      snprintf(msg, sizeof msg, "%s key restored to default.", blabel);
+    } else {
+      dp_controls_reset_pad(store, cc, (uint32_t)ui->focus_row);
+      snprintf(msg, sizeof msg, "%s controller restored to default.", blabel);
+    }
     ui->dirty = 1;
     ui->last_sound = DP_UI_SND_TICK;
     dp_controls_ui_set_note(ui, msg, 0);
@@ -1028,9 +1267,10 @@ int dp_controls_ui_step_input(
   if (ui_keys & DP_UI_ACTIVATE) {
     if (ui->focus_row < bar_row) {
       start_listen(ui);
+      show_focus(ui, cc, &lay);
       return DP_CONTROLS_ACT_NONE;
     }
-    if (ui->focus_col == 0) {
+    if (ui->focus_row == bar_row) {
       ui->confirm_reset = 1;
       ui->confirm_choice = 0;
       ui->last_sound = DP_UI_SND_TICK;

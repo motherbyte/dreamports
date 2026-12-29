@@ -1,7 +1,8 @@
 /*
  * OpenGL ES 2.0 / older-handheld 3D draw-list backend. Compiles GLSL ES 1.00
- * shaders, uploads per-frame textures/vertices, renders to an offscreen FBO
- * matching top-down RGBA8 output, and cleans up every GL handle deterministically.
+ * shaders, maintains a persistent LRU texture cache with O(1) open-addressed
+ * lookup, batches all frame vertices into one VBO upload, renders to an
+ * offscreen FBO matching top-down RGBA8 output, and cleans up deterministically.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -68,6 +69,27 @@ static const char gles2_fs_src[] =
   "  gl_FragColor = col;\n"
   "}\n";
 
+#define GLES2_TEX_CACHE_INIT_CAP 512u
+#define GLES2_TEX_CACHE_INIT_MAX 256u
+#define GLES2_TEX_CACHE_HARD_MAX 4096u
+
+typedef struct gles2_tex_entry {
+  uint32_t id;
+  int width;
+  int height;
+  uint64_t content_hash;
+  uint64_t last_frame;
+  dp_gl_uint gl_tex;
+  uint8_t occupied;
+} gles2_tex_entry;
+
+typedef struct gles2_expanded_draw {
+  dp_gpu_state state;
+  dp_gpu_topology topo;
+  uint32_t first_vert;
+  uint32_t vert_count;
+} gles2_expanded_draw;
+
 typedef struct gles2_impl {
   dp_gles2_procs gl;
   dp_gl_uint vs;
@@ -90,12 +112,203 @@ typedef struct gles2_impl {
   dp_gl_int loc_fog_color;
   dp_gpu_vertex *scratch_verts;
   uint32_t scratch_cap;
+  gles2_expanded_draw *expanded_draws;
+  uint32_t expanded_draw_cap;
   uint32_t *readback_row;
+  gles2_tex_entry *tex_table;
+  uint32_t tex_table_cap;
+  uint32_t tex_count;
+  uint32_t tex_max_entries;
+  uint64_t frame_counter;
 } gles2_impl;
 
 static void set_gl_err(char *err, size_t err_size, const char *msg) {
   if (!err || err_size == 0u) return;
   snprintf(err, err_size, "%s", msg ? msg : "OpenGL ES 2 error");
+}
+
+static uint32_t hash_u32(uint32_t x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+static uint64_t hash_rgba_pixels(const uint32_t *rgba, int width, int height) {
+  uint64_t h = 14695981039346656037ull;
+  size_t n = (size_t)width * (size_t)height;
+  size_t i = 0u;
+  for (; i + 1u < n; i += 2u) {
+    uint64_t pair = (uint64_t)rgba[i] | ((uint64_t)rgba[i + 1u] << 32);
+    h ^= pair;
+    h *= 1099511628211ull;
+  }
+  if (i < n) {
+    h ^= (uint64_t)rgba[i];
+    h *= 1099511628211ull;
+  }
+  return h;
+}
+
+static uint32_t gles2_expand_count(const dp_gpu_draw_call *draw, uint32_t src_vert_count) {
+  if (!draw || draw->first_vertex >= src_vert_count) return 0u;
+  uint32_t avail = src_vert_count - draw->first_vertex;
+  uint32_t count = draw->vertex_count < avail ? draw->vertex_count : avail;
+  switch (draw->state.topology) {
+    case DP_GPU_TOPOLOGY_LINES: return (count / 2u) * 2u;
+    case DP_GPU_TOPOLOGY_LINE_STRIP: return count >= 2u ? (count - 1u) * 2u : 0u;
+    case DP_GPU_TOPOLOGY_POINTS: return count * 6u;
+    case DP_GPU_TOPOLOGY_SPRITES: return (count / 2u) * 6u;
+    case DP_GPU_TOPOLOGY_TRIANGLES: return (count / 3u) * 3u;
+    case DP_GPU_TOPOLOGY_TRIANGLE_STRIP:
+    case DP_GPU_TOPOLOGY_TRIANGLE_FAN: return count >= 3u ? (count - 2u) * 3u : 0u;
+    default: return 0u;
+  }
+}
+
+static int gles2_tex_table_ensure(gles2_impl *g, uint32_t min_cap) {
+  if (g->tex_table && g->tex_table_cap >= min_cap) return 1;
+  uint32_t ncap = g->tex_table_cap ? g->tex_table_cap : GLES2_TEX_CACHE_INIT_CAP;
+  while (ncap < min_cap) ncap *= 2u;
+  gles2_tex_entry *nt = (gles2_tex_entry *)calloc(ncap, sizeof(*nt));
+  if (!nt) return 0;
+  uint32_t nmask = ncap - 1u;
+  if (g->tex_table) {
+    for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+      if (!g->tex_table[i].occupied) continue;
+      uint32_t pos = hash_u32(g->tex_table[i].id) & nmask;
+      while (nt[pos].occupied) pos = (pos + 1u) & nmask;
+      nt[pos] = g->tex_table[i];
+    }
+    free(g->tex_table);
+  }
+  g->tex_table = nt;
+  g->tex_table_cap = ncap;
+  if (g->tex_max_entries == 0u) g->tex_max_entries = GLES2_TEX_CACHE_INIT_MAX;
+  return 1;
+}
+
+static gles2_tex_entry *gles2_tex_find(gles2_impl *g, uint32_t id, uint32_t *out_slot) {
+  if (!g->tex_table || g->tex_table_cap == 0u) return NULL;
+  uint32_t mask = g->tex_table_cap - 1u;
+  uint32_t pos = hash_u32(id) & mask;
+  for (uint32_t probe = 0u; probe < g->tex_table_cap; probe++) {
+    gles2_tex_entry *e = &g->tex_table[pos];
+    if (!e->occupied) {
+      if (out_slot) *out_slot = pos;
+      return NULL;
+    }
+    if (e->id == id) {
+      if (out_slot) *out_slot = pos;
+      return e;
+    }
+    pos = (pos + 1u) & mask;
+  }
+  return NULL;
+}
+
+static void gles2_tex_remove_slot(gles2_impl *g, uint32_t idx) {
+  uint32_t mask = g->tex_table_cap - 1u;
+  if (g->tex_table[idx].gl_tex) {
+    g->gl.glDeleteTextures(1, &g->tex_table[idx].gl_tex);
+  }
+  g->tex_table[idx].occupied = 0u;
+  g->tex_table[idx].gl_tex = 0u;
+  g->tex_count--;
+
+  uint32_t empty = idx;
+  uint32_t cur = (idx + 1u) & mask;
+  while (g->tex_table[cur].occupied) {
+    uint32_t home = hash_u32(g->tex_table[cur].id) & mask;
+    uint32_t dist_cur = (cur - home) & mask;
+    uint32_t dist_empty = (empty - home) & mask;
+    if (dist_empty < dist_cur) {
+      g->tex_table[empty] = g->tex_table[cur];
+      g->tex_table[cur].occupied = 0u;
+      g->tex_table[cur].gl_tex = 0u;
+      empty = cur;
+    }
+    cur = (cur + 1u) & mask;
+  }
+}
+
+static int gles2_tex_evict_lru(gles2_impl *g) {
+  if (!g->tex_table || g->tex_count == 0u) return 0;
+  uint32_t best_slot = UINT32_MAX;
+  uint64_t oldest = UINT64_MAX;
+  for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+    if (!g->tex_table[i].occupied) continue;
+    if (g->tex_table[i].last_frame < g->frame_counter && g->tex_table[i].last_frame < oldest) {
+      oldest = g->tex_table[i].last_frame;
+      best_slot = i;
+    }
+  }
+  if (best_slot == UINT32_MAX) return 0;
+  gles2_tex_remove_slot(g, best_slot);
+  return 1;
+}
+
+static int gles2_tex_sync(gles2_impl *g, const dp_gpu_texture_desc *td) {
+  if (!td || !td->rgba || td->width <= 0 || td->height <= 0) return 1;
+  if (!gles2_tex_table_ensure(g, GLES2_TEX_CACHE_INIT_CAP)) return 0;
+
+  uint64_t h = hash_rgba_pixels(td->rgba, td->width, td->height);
+  uint32_t slot = 0u;
+  gles2_tex_entry *e = gles2_tex_find(g, td->id, &slot);
+  if (e) {
+    e->last_frame = g->frame_counter;
+    if (e->width == td->width && e->height == td->height && e->content_hash == h && e->gl_tex) {
+      return 1;
+    }
+    if (!e->gl_tex) g->gl.glGenTextures(1, &e->gl_tex);
+    g->gl.glBindTexture(DP_GL_TEXTURE_2D, e->gl_tex);
+    g->gl.glTexImage2D(DP_GL_TEXTURE_2D, 0, (dp_gl_int)DP_GL_RGBA,
+                       td->width, td->height, 0, DP_GL_RGBA, DP_GL_UNSIGNED_BYTE, td->rgba);
+    e->width = td->width;
+    e->height = td->height;
+    e->content_hash = h;
+    return 1;
+  }
+
+  if (g->tex_count >= g->tex_max_entries) {
+    if (!gles2_tex_evict_lru(g)) {
+      if (g->tex_max_entries < GLES2_TEX_CACHE_HARD_MAX) {
+        g->tex_max_entries *= 2u;
+        if (!gles2_tex_table_ensure(g, g->tex_max_entries * 2u)) return 0;
+      } else {
+        /* Evict any oldest slot if a single frame exceeds hard max. */
+        uint32_t any_slot = 0u;
+        for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+          if (g->tex_table[i].occupied) { any_slot = i; break; }
+        }
+        gles2_tex_remove_slot(g, any_slot);
+      }
+    }
+    (void)gles2_tex_find(g, td->id, &slot);
+  } else if ((g->tex_count + 1u) * 2u >= g->tex_table_cap) {
+    if (!gles2_tex_table_ensure(g, g->tex_table_cap * 2u)) return 0;
+    (void)gles2_tex_find(g, td->id, &slot);
+  }
+
+  dp_gl_uint tex = 0u;
+  g->gl.glGenTextures(1, &tex);
+  if (!tex) return 0;
+  g->gl.glBindTexture(DP_GL_TEXTURE_2D, tex);
+  g->gl.glTexImage2D(DP_GL_TEXTURE_2D, 0, (dp_gl_int)DP_GL_RGBA,
+                     td->width, td->height, 0, DP_GL_RGBA, DP_GL_UNSIGNED_BYTE, td->rgba);
+
+  gles2_tex_entry *dst = &g->tex_table[slot];
+  dst->id = td->id;
+  dst->width = td->width;
+  dst->height = td->height;
+  dst->content_hash = h;
+  dst->last_frame = g->frame_counter;
+  dst->gl_tex = tex;
+  dst->occupied = 1u;
+  g->tex_count++;
+  return 1;
 }
 
 void dp_gpu_gles2_shader_sources(const char **out_vs, const char **out_fs) {
@@ -294,17 +507,6 @@ static dp_gl_enum gl_depth_fn(dp_gpu_depth_func func) {
   }
 }
 
-static const dp_gpu_texture_desc *find_tex_desc(const dp_gpu_frame *frame, uint32_t id) {
-  if (!frame || !frame->textures) return NULL;
-  for (uint32_t i = 0u; i < frame->texture_count; i++) {
-    if (frame->textures[i].id == id && frame->textures[i].width > 0 &&
-        frame->textures[i].height > 0 && frame->textures[i].rgba) {
-      return &frame->textures[i];
-    }
-  }
-  return NULL;
-}
-
 static void apply_gl_blend(const dp_gles2_procs *gl, dp_gpu_blend_mode mode) {
   if (mode == DP_GPU_BLEND_OPAQUE) {
     gl->glDisable(DP_GL_BLEND);
@@ -346,23 +548,57 @@ static int gles2_render(
   }
   if (!ensure_targets(g, w, h, err, err_size)) return 0;
 
-  dp_gl_uint *frame_tex_ids = NULL;
-  uint32_t frame_tex_count = frame->texture_count;
-  if (frame_tex_count > 0u && frame->textures) {
-    frame_tex_ids = (dp_gl_uint *)calloc(frame_tex_count, sizeof(dp_gl_uint));
-    if (!frame_tex_ids) {
-      set_gl_err(err, err_size, "out of memory creating GLES2 texture table");
+  g->frame_counter++;
+  if (frame->texture_count > 0u && frame->textures) {
+    g->gl.glPixelStorei(DP_GL_UNPACK_ALIGNMENT, 4);
+    for (uint32_t i = 0u; i < frame->texture_count; i++) {
+      if (!gles2_tex_sync(g, &frame->textures[i])) {
+        set_gl_err(err, err_size, "out of memory caching GLES2 textures");
+        return 0;
+      }
+    }
+  }
+
+  /* Expand all draws once into a single vertex array for one VBO upload per frame. */
+  if (frame->draw_count > g->expanded_draw_cap) {
+    gles2_expanded_draw *nd = (gles2_expanded_draw *)realloc(
+      g->expanded_draws, (size_t)(frame->draw_count ? frame->draw_count : 1u) * sizeof(*nd)
+    );
+    if (!nd) {
+      set_gl_err(err, err_size, "out of memory allocating GLES2 draw array");
       return 0;
     }
-    g->gl.glGenTextures((dp_gl_sizei)frame_tex_count, frame_tex_ids);
-    g->gl.glPixelStorei(DP_GL_UNPACK_ALIGNMENT, 4);
-    for (uint32_t i = 0u; i < frame_tex_count; i++) {
-      const dp_gpu_texture_desc *td = &frame->textures[i];
-      if (!td->rgba || td->width <= 0 || td->height <= 0) continue;
-      g->gl.glBindTexture(DP_GL_TEXTURE_2D, frame_tex_ids[i]);
-      g->gl.glTexImage2D(DP_GL_TEXTURE_2D, 0, (dp_gl_int)DP_GL_RGBA,
-                         td->width, td->height, 0, DP_GL_RGBA, DP_GL_UNSIGNED_BYTE, td->rgba);
+    g->expanded_draws = nd;
+    g->expanded_draw_cap = frame->draw_count;
+  }
+
+  uint32_t total_verts = 0u;
+  uint32_t ed_count = 0u;
+  for (uint32_t di = 0u; di < frame->draw_count; di++) {
+    const dp_gpu_draw_call *draw = &frame->draws[di];
+    uint32_t needed = gles2_expand_count(draw, frame->vertex_count);
+    if (needed == 0u) continue;
+    if (total_verts + needed > g->scratch_cap) {
+      uint32_t cap = g->scratch_cap ? g->scratch_cap : 256u;
+      while (cap < total_verts + needed) cap *= 2u;
+      dp_gpu_vertex *nv = (dp_gpu_vertex *)realloc(g->scratch_verts, (size_t)cap * sizeof(*nv));
+      if (!nv) {
+        set_gl_err(err, err_size, "out of memory expanding GLES2 vertices");
+        return 0;
+      }
+      g->scratch_verts = nv;
+      g->scratch_cap = cap;
     }
+    dp_gpu_topology topo = DP_GPU_TOPOLOGY_TRIANGLES;
+    uint32_t wrote = dp_gpu_expand_draw(draw, frame->vertices, frame->vertex_count,
+                                        g->scratch_verts + total_verts, g->scratch_cap - total_verts, &topo);
+    if (wrote == 0u) continue;
+    g->expanded_draws[ed_count].state = draw->state;
+    g->expanded_draws[ed_count].topo = topo;
+    g->expanded_draws[ed_count].first_vert = total_verts;
+    g->expanded_draws[ed_count].vert_count = wrote;
+    ed_count++;
+    total_verts += wrote;
   }
 
   g->gl.glBindFramebuffer(DP_GL_FRAMEBUFFER, g->fbo);
@@ -389,6 +625,10 @@ static int gles2_render(
   g->gl.glUniform4f(g->loc_viewport, 2.0f / (float)w, 2.0f / (float)h, 0.0f, 0.0f);
   g->gl.glUniform1i(g->loc_tex, 0);
   g->gl.glBindBuffer(DP_GL_ARRAY_BUFFER, g->vbo);
+  if (total_verts > 0u) {
+    g->gl.glBufferData(DP_GL_ARRAY_BUFFER, (ptrdiff_t)((size_t)total_verts * sizeof(dp_gpu_vertex)),
+                       g->scratch_verts, DP_GL_DYNAMIC_DRAW);
+  }
 
   dp_gl_sizei stride = (dp_gl_sizei)sizeof(dp_gpu_vertex);
   if (g->loc_pos >= 0) {
@@ -407,27 +647,10 @@ static int gles2_render(
                                 (const void *)offsetof(dp_gpu_vertex, u));
   }
 
-  for (uint32_t di = 0u; di < frame->draw_count; di++) {
-    const dp_gpu_draw_call *draw = &frame->draws[di];
-    dp_gpu_topology topo = DP_GPU_TOPOLOGY_TRIANGLES;
-    uint32_t needed = dp_gpu_expand_draw(draw, frame->vertices, frame->vertex_count, NULL, 0u, &topo);
-    if (needed == 0u) continue;
-    if (needed > g->scratch_cap) {
-      dp_gpu_vertex *nv = (dp_gpu_vertex *)realloc(g->scratch_verts, (size_t)needed * sizeof(dp_gpu_vertex));
-      if (!nv) {
-        if (frame_tex_ids) {
-          g->gl.glDeleteTextures((dp_gl_sizei)frame_tex_count, frame_tex_ids);
-          free(frame_tex_ids);
-        }
-        set_gl_err(err, err_size, "out of memory expanding GLES2 vertices");
-        return 0;
-      }
-      g->scratch_verts = nv;
-      g->scratch_cap = needed;
-    }
-    uint32_t vcount = dp_gpu_expand_draw(draw, frame->vertices, frame->vertex_count,
-                                         g->scratch_verts, g->scratch_cap, &topo);
-    const dp_gpu_state *st = &draw->state;
+  g->gl.glActiveTexture(DP_GL_TEXTURE0);
+  for (uint32_t i = 0u; i < ed_count; i++) {
+    const gles2_expanded_draw *ed = &g->expanded_draws[i];
+    const dp_gpu_state *st = &ed->state;
 
     if (st->scissor_enable) {
       int sx = st->scissor_x;
@@ -454,15 +677,12 @@ static int gles2_render(
     apply_gl_blend(&g->gl, st->blend_mode);
 
     dp_gl_uint bound_tex = g->white_tex;
-    if (st->textured && frame_tex_ids && find_tex_desc(frame, st->texture_id)) {
-      for (uint32_t ti = 0u; ti < frame_tex_count; ti++) {
-        if (frame->textures[ti].id == st->texture_id && frame_tex_ids[ti]) {
-          bound_tex = frame_tex_ids[ti];
-          break;
-        }
+    if (st->textured) {
+      gles2_tex_entry *te = gles2_tex_find(g, st->texture_id, NULL);
+      if (te && te->last_frame == g->frame_counter && te->gl_tex) {
+        bound_tex = te->gl_tex;
       }
     }
-    g->gl.glActiveTexture(DP_GL_TEXTURE0);
     g->gl.glBindTexture(DP_GL_TEXTURE_2D, bound_tex);
     dp_gl_int filter = st->filter == DP_GPU_FILTER_LINEAR ? (dp_gl_int)DP_GL_LINEAR : (dp_gl_int)DP_GL_NEAREST;
     dp_gl_int wrap_u = st->wrap_u == DP_GPU_WRAP_CLAMP ? (dp_gl_int)DP_GL_CLAMP_TO_EDGE : (dp_gl_int)DP_GL_REPEAT;
@@ -488,10 +708,8 @@ static int gles2_render(
       (float)((st->fog_rgba >> 24) & 0xFFu) / 255.0f
     );
 
-    g->gl.glBufferData(DP_GL_ARRAY_BUFFER, (ptrdiff_t)((size_t)vcount * sizeof(dp_gpu_vertex)),
-                       g->scratch_verts, DP_GL_DYNAMIC_DRAW);
-    g->gl.glDrawArrays(topo == DP_GPU_TOPOLOGY_LINES ? DP_GL_LINES : DP_GL_TRIANGLES, 0,
-                       (dp_gl_sizei)vcount);
+    g->gl.glDrawArrays(ed->topo == DP_GPU_TOPOLOGY_LINES ? DP_GL_LINES : DP_GL_TRIANGLES,
+                       (dp_gl_int)ed->first_vert, (dp_gl_sizei)ed->vert_count);
   }
 
   g->gl.glDisable(DP_GL_SCISSOR_TEST);
@@ -511,10 +729,6 @@ static int gles2_render(
   if (g->loc_uv_fog >= 0) g->gl.glDisableVertexAttribArray((dp_gl_uint)g->loc_uv_fog);
   g->gl.glBindFramebuffer(DP_GL_FRAMEBUFFER, 0u);
 
-  if (frame_tex_ids) {
-    g->gl.glDeleteTextures((dp_gl_sizei)frame_tex_count, frame_tex_ids);
-    free(frame_tex_ids);
-  }
   return 1;
 }
 
@@ -522,6 +736,14 @@ static void gles2_destroy(dp_gpu_backend *self) {
   if (!self) return;
   gles2_impl *g = (gles2_impl *)self->impl;
   if (g) {
+    if (g->tex_table) {
+      for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+        if (g->tex_table[i].occupied && g->tex_table[i].gl_tex) {
+          g->gl.glDeleteTextures(1, &g->tex_table[i].gl_tex);
+        }
+      }
+      free(g->tex_table);
+    }
     free_targets(g);
     if (g->vbo) g->gl.glDeleteBuffers(1, &g->vbo);
     if (g->white_tex) g->gl.glDeleteTextures(1, &g->white_tex);
@@ -529,6 +751,7 @@ static void gles2_destroy(dp_gpu_backend *self) {
     if (g->vs) g->gl.glDeleteShader(g->vs);
     if (g->fs) g->gl.glDeleteShader(g->fs);
     free(g->scratch_verts);
+    free(g->expanded_draws);
     free(g);
   }
   free(self);

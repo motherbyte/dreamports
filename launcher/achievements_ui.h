@@ -23,9 +23,23 @@ extern "C" {
 
 #define DP_ACHIEVEMENTS_UI_WIDTH DP_SETUP_WIDTH
 #define DP_ACHIEVEMENTS_UI_HEIGHT DP_SETUP_HEIGHT
-#define DP_ACHIEVEMENT_TOAST_WIDTH 260
-#define DP_ACHIEVEMENT_TOAST_HEIGHT 44
+#define DP_ACHIEVEMENT_TOAST_WIDTH 320
+#define DP_ACHIEVEMENT_TOAST_HEIGHT 56
 #define DP_ACHIEVEMENTS_UI_MAX_ORDERED 512
+
+typedef enum dp_toast_accent {
+  DP_TOAST_ACCENT_DEFAULT = 0,
+  DP_TOAST_ACCENT_BEATEN = 1,
+  DP_TOAST_ACCENT_MASTERED = 2
+} dp_toast_accent;
+
+typedef struct dp_achievement_toast_opts {
+  const char *kicker;      /* Optional header override (NULL uses accent-appropriate default) */
+  const char *title;       /* Primary title line */
+  const char *description; /* Optional short description line below the title */
+  dp_toast_accent accent;  /* Default gold, Beaten emerald, or Mastered gold accent */
+  int overflow_count;      /* Optional queued count > 0, shown as "+N more" in header */
+} dp_achievement_toast_opts;
 
 typedef struct dp_ach_cached_entry {
   int orig_idx;
@@ -168,6 +182,9 @@ void dp_achievements_ui_tick(dp_achievements_ui *ui, uint32_t dt_ms);
 /** Returns 1 once a closing animation started by `dp_achievements_ui_begin_close` has completed. */
 int dp_achievements_ui_close_done(const dp_achievements_ui *ui);
 
+/** Returns 1 while transitions, smooth scroll, or drifting background labels need animation frames. */
+int dp_achievements_ui_is_animating(const dp_achievements_ui *ui);
+
 /**
  * Renders the Achievements screen for `game` (using `game->achievements`
  * grouped into Earned newest-first and Locked, or an empty state).
@@ -198,6 +215,19 @@ int dp_achievements_ui_step_input(
  */
 void dp_achievements_render_toast(
   const char *title,
+  dp_theme_mode mode,
+  uint32_t *pixels,
+  int width,
+  int height,
+  dp_frame *out_frame
+);
+
+/**
+ * Extended toast renderer supporting optional description text, Beaten/Mastered emerald/gold
+ * accents, and a "+N more" overflow badge in the header.
+ */
+void dp_achievements_render_toast_ex(
+  const dp_achievement_toast_opts *opts,
   dp_theme_mode mode,
   uint32_t *pixels,
   int width,

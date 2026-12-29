@@ -807,6 +807,242 @@ static void test_wave1a_primitives_and_fixes(void) {
   free(fb2);
 }
 
+static uint32_t png_test_crc32(const uint8_t *data, size_t len) {
+  uint32_t c = 0xFFFFFFFFu;
+  for (size_t i = 0u; i < len; i++) {
+    c ^= data[i];
+    for (int k = 0; k < 8; k++) c = (c & 1u) ? ((c >> 1) ^ 0xEDB88320u) : (c >> 1);
+  }
+  return c ^ 0xFFFFFFFFu;
+}
+
+static uint32_t png_test_adler32(const uint8_t *data, size_t len) {
+  uint32_t s1 = 1u, s2 = 0u;
+  for (size_t i = 0u; i < len; i++) {
+    s1 = (s1 + data[i]) % 65521u;
+    s2 = (s2 + s1) % 65521u;
+  }
+  return (s2 << 16) | s1;
+}
+
+static void png_put_be32(uint8_t *p, uint32_t v) {
+  p[0] = (uint8_t)((v >> 24) & 0xFFu);
+  p[1] = (uint8_t)((v >> 16) & 0xFFu);
+  p[2] = (uint8_t)((v >> 8) & 0xFFu);
+  p[3] = (uint8_t)(v & 0xFFu);
+}
+
+static size_t png_append_chunk(uint8_t *out, const char type[4], const uint8_t *payload, uint32_t plen) {
+  png_put_be32(out, plen);
+  memcpy(out + 4, type, 4u);
+  if (plen > 0u && payload) memcpy(out + 8, payload, plen);
+  png_put_be32(out + 8u + plen, png_test_crc32(out + 4, (size_t)plen + 4u));
+  return (size_t)plen + 12u;
+}
+
+static void test_render_media_optimizations(const char *media_dir) {
+  const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
+  const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
+  const int W = 200, H = 160;
+  size_t n = (size_t)W * (size_t)H;
+  uint32_t *fb = (uint32_t *)malloc(n * sizeof(uint32_t));
+  uint32_t *fb2 = (uint32_t *)malloc(n * sizeof(uint32_t));
+  CHECK(fb != NULL && fb2 != NULL, "alloc opt test fbs");
+
+  /* 1. dp_ui_draw_notched_outer stays strictly inside [x, x+w) x [y, y+h) and matches notched_box. */
+  const uint32_t bg = 0xFF102030u;
+  const uint32_t fill = 0xFF405060u;
+  const uint32_t border = 0xFF708090u;
+  fill_bg(fb, n, bg);
+  fill_bg(fb2, n, bg);
+  dp_ui_draw_notched_outer(fb, W, H, 20, 30, 60, 40, fill, border);
+  dp_ui_draw_notched_box(fb2, W, H, 22, 32, 56, 36, fill, border, 2);
+  CHECK(memcmp(fb, fb2, n * sizeof(uint32_t)) == 0, "notched_outer matches notched_box inset by 2px");
+  CHECK(fb[30 * W + 20] == bg && fb[30 * W + 79] == bg, "notched_outer top corners stay open");
+  CHECK(fb[69 * W + 20] == bg && fb[69 * W + 79] == bg, "notched_outer bottom corners stay open");
+  CHECK(fb[30 * W + 22] == border && fb[69 * W + 22] == border, "notched_outer top/bottom borders at outer edge");
+  CHECK(fb[32 * W + 20] == border && fb[32 * W + 79] == border, "notched_outer left/right borders at outer edge");
+  for (int y = 0; y < H; y++) {
+    for (int x = 0; x < W; x++) {
+      if (fb[y * W + x] != bg) {
+        CHECK(x >= 20 && x < 80 && y >= 30 && y < 70, "notched_outer stays strictly inside bounds");
+      }
+    }
+  }
+  fill_bg(fb, n, bg);
+  dp_ui_draw_notched_outer(fb, W, H, 20, 30, 4, 40, fill, border);
+  dp_ui_draw_notched_outer(fb, W, H, 20, 30, 40, 4, fill, border);
+  CHECK(count_diff(fb, n, bg) == 0u, "notched_outer ignores boxes <= 4px wide or tall");
+
+  /* 2. dp_ui_page_bg_ensure returns cached pixels matching dp_ui_draw_page_bg. */
+  dp_ui_bg_cache bgc;
+  memset(&bgc, 0, sizeof bgc);
+  const uint32_t *ens = dp_ui_page_bg_ensure(W, H, light, DP_THEME_MODE_LIGHT, &bgc);
+  CHECK(ens != NULL, "page_bg_ensure populates cache");
+  dp_ui_draw_page_bg(fb, W, H, light, DP_THEME_MODE_LIGHT, NULL);
+  CHECK(memcmp(ens, fb, n * sizeof(uint32_t)) == 0, "page_bg_ensure matches uncached render");
+  const uint32_t *ens_dark = dp_ui_page_bg_ensure(W, H, dark, DP_THEME_MODE_DARK, &bgc);
+  CHECK(ens_dark != NULL, "page_bg_ensure updates on theme change");
+  dp_ui_draw_page_bg(fb, W, H, dark, DP_THEME_MODE_DARK, NULL);
+  CHECK(memcmp(ens_dark, fb, n * sizeof(uint32_t)) == 0, "page_bg_ensure dark matches uncached render");
+  dp_ui_bg_cache_free(&bgc);
+
+  /* 3. Mark LRU cache (eviction + hit parity + negative clipping) and dp_mark_morph_draw caching. */
+  fill_bg(fb, n, light->page);
+  dp_mark_draw(fb, W, H, 10, 10, 64, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT, 0);
+  uint64_t mark_first = fnv1a64_rgba(fb, n);
+  /* Cycle > 8 distinct keys to force LRU eviction, then redraw original key. */
+  for (int p = 0; p < 3; p++) {
+    for (int c = 0; c < 3; c++) {
+      for (int a = 0; a < 2; a++) {
+        fill_bg(fb2, n, light->page);
+        dp_mark_draw(fb2, W, H, 10, 10, 64, (dp_logo_pose)p, (dp_logo_colour)c, DP_THEME_MODE_LIGHT, a);
+        CHECK(count_diff(fb2, n, light->page) > 200u, "mark draw renders across cache evictions");
+      }
+    }
+  }
+  fill_bg(fb, n, light->page);
+  dp_mark_draw(fb, W, H, 10, 10, 64, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT, 0);
+  CHECK(fnv1a64_rgba(fb, n) == mark_first, "mark redraw after eviction matches bit-for-bit");
+  fill_bg(fb, n, light->page);
+  dp_mark_draw(fb, W, H, 10, 10, 64, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT, 0);
+  CHECK(fnv1a64_rgba(fb, n) == mark_first, "mark cache hit matches bit-for-bit");
+  /* Negative-coordinate and far-edge clipping stay safe and draw visible pixels. */
+  fill_bg(fb, n, light->page);
+  dp_mark_draw(fb, W, H, -20, -20, 64, DP_LOGO_POSE_SLEEP, DP_LOGO_COLOUR_LAGOON, DP_THEME_MODE_DARK, 0);
+  dp_mark_draw(fb, W, H, W - 20, H - 20, 64, DP_LOGO_POSE_JUMP, DP_LOGO_COLOUR_SOFT, DP_THEME_MODE_LIGHT, 1);
+  CHECK(count_diff(fb, n, light->page) > 100u, "mark clipped draws succeed cleanly");
+
+  dp_mark_morph *mm = dp_mark_morph_create(DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP, DP_THEME_MODE_LIGHT);
+  CHECK(mm != NULL, "create mark morph for cache check");
+  fill_bg(fb, n, light->page);
+  dp_mark_morph_draw(mm, fb, W, H, 10, 10, 64);
+  CHECK(fnv1a64_rgba(fb, n) == mark_first, "settled morph draw matches dp_mark_draw");
+  fill_bg(fb2, n, light->page);
+  dp_mark_morph_draw(mm, fb2, W, H, 10, 10, 64);
+  CHECK(memcmp(fb, fb2, n * sizeof(uint32_t)) == 0, "idle morph cache hit matches bit-for-bit");
+  /* Calm colour change keeps dp_mark_morph_active()==0, yet MUST invalidate cached bitmap immediately. */
+  dp_mark_morph_set(mm, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_LAGOON, DP_THEME_MODE_LIGHT, DP_MOTION_CALM);
+  CHECK(!dp_mark_morph_active(mm), "calm colour switch settles immediately");
+  fill_bg(fb, n, light->page);
+  dp_mark_morph_draw(mm, fb, W, H, 10, 10, 64);
+  fill_bg(fb2, n, light->page);
+  dp_mark_draw(fb2, W, H, 10, 10, 64, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_LAGOON, DP_THEME_MODE_LIGHT, 0);
+  CHECK(memcmp(fb, fb2, n * sizeof(uint32_t)) == 0, "calm colour switch updates morph cache immediately");
+  /* Full pose morph settles to exact target pose bitmap and caches it. */
+  dp_mark_morph_set(mm, DP_LOGO_POSE_SLEEP, DP_LOGO_COLOUR_LAGOON, DP_THEME_MODE_DARK, DP_MOTION_FULL);
+  for (int i = 0; i < 16; i++) dp_mark_morph_tick(mm, 60u);
+  CHECK(!dp_mark_morph_active(mm), "full pose+colour morph settled");
+  fill_bg(fb, n, dark->page);
+  dp_mark_morph_draw(mm, fb, W, H, 10, 10, 72);
+  fill_bg(fb2, n, dark->page);
+  dp_mark_draw(fb2, W, H, 10, 10, 72, DP_LOGO_POSE_SLEEP, DP_LOGO_COLOUR_LAGOON, DP_THEME_MODE_DARK, 0);
+  CHECK(memcmp(fb, fb2, n * sizeof(uint32_t)) == 0, "settled morph matches target pose/colour/mode/size");
+  dp_mark_morph_destroy(mm);
+
+  /* 4. System icon 16-slot LRU cache (eviction, opacity, clipping). */
+  static const char *const CONS[12] = {
+    "nes", "snes", "gb", "gbc", "gba", "nds", "md", "n64", "gamecube", "ps1", "ps2", "psp"
+  };
+  fill_bg(fb, n, dark->page);
+  CHECK(dp_ui_draw_system_icon_opacity(fb, W, H, 12, 12, 64, "gba", dark, 180) == 1, "draw gba icon op=180");
+  uint64_t gba_180 = fnv1a64_rgba(fb, n);
+  for (int i = 0; i < 12; i++) {
+    fill_bg(fb2, n, light->page);
+    CHECK(dp_ui_draw_system_icon_opacity(fb2, W, H, 12, 12, 48, CONS[i], light, 255) == 1, "fill icon LRU");
+    CHECK(dp_ui_draw_system_icon_opacity(fb2, W, H, 12, 12, 64, CONS[i], dark, 255) == 1, "evict icon LRU");
+  }
+  fill_bg(fb, n, dark->page);
+  CHECK(dp_ui_draw_system_icon_opacity(fb, W, H, 12, 12, 64, "gba", dark, 180) == 1, "redraw gba op=180");
+  CHECK(fnv1a64_rgba(fb, n) == gba_180, "system icon matches bit-for-bit across LRU hit/miss");
+  fill_bg(fb, n, dark->page);
+  CHECK(dp_ui_draw_system_icon_opacity(fb, W, H, 12, 12, 64, "gba", dark, 0) == 1, "opacity 0 returns 1");
+  CHECK(count_diff(fb, n, dark->page) == 0u, "opacity 0 writes zero pixels");
+  fill_bg(fb, n, dark->page);
+  CHECK(dp_ui_draw_system_icon_opacity(fb, W, H, -20, -20, 64, "snes", dark, 255) == 1, "clipped system icon");
+  CHECK(count_diff(fb, n, dark->page) > 50u, "clipped system icon draws visible portion");
+
+  /* 5. Font ASCII LUT + pre-clipping + semi-transparent exact div255 blending. */
+  fill_bg(fb, n, light->page);
+  dp_font_draw(fb, W, H, -6, -4, DP_FONT_14, 0x8038170Au, "Clipped ASCII 0123 + UTF-8 →");
+  dp_font_draw(fb, W, H, W - 18, H - 10, DP_FONT_14, 0xFF38170Au, "Edge Clip");
+  CHECK(count_diff(fb, n, light->page) > 30u, "clipped semi-transparent and edge text renders safely");
+
+  /* 6. Multi-block DEFLATE (Fixed Huffman block followed immediately by Stored block) + CRC-32 LUT. */
+  {
+    /* 1x4 grayscale scanline: filter=0, pixels = { 10, 20, 30, 40 }.
+     * Block 1 (BFINAL=0, BTYPE=01 Fixed Huffman): literals 0x00, 0x0A + EOB (256, 7-bit 0000000).
+     *   Fixed codes (MSB-first): 0x00 -> 00110000 (8b), 0x0A -> 00111010 (8b), 256 -> 0000000 (7b).
+     *   LSB-first bit stream:
+     *   hdr (3b): 0, 1, 0  -> bits 0..2 = 0b010
+     *   0x00 rev(00110000,8) = 00001100 -> bits 3..10
+     *   0x0A rev(00111010,8) = 01011100 -> bits 11..18
+     *   EOB  rev(0000000,7)  = 0000000  -> bits 19..25
+     * Block 2 (BFINAL=1, BTYPE=00 Stored):
+     *   hdr (3b): 1, 0, 0  -> bits 26..28 (total 29 bits; 3 pad bits 29..31 -> byte aligned at byte 4!)
+     *   LEN=3 (0x0003), NLEN=0xFFFC, bytes: { 20, 30, 40 }.
+     */
+    const uint8_t raw_expect[5] = { 0u, 10u, 20u, 30u, 40u };
+    uint32_t bits = 0u;
+    int nb = 0;
+    /* BFINAL=0, BTYPE=01 */
+    bits |= 2u << nb; nb += 3;
+    /* lit 0x00: 00110000 reversed -> 0x0C */
+    bits |= 0x0Cu << nb; nb += 8;
+    /* lit 0x0A: 00111010 reversed -> 0x5C */
+    bits |= 0x5Cu << nb; nb += 8;
+    /* EOB 256: 7 zero bits */
+    nb += 7;
+    /* Block 2 header: BFINAL=1, BTYPE=00 */
+    bits |= 1u << nb; nb += 3;
+    CHECK(nb == 29, "multi-block bit layout");
+
+    uint8_t zstream[2 + 4 + 4 + 3 + 4];
+    zstream[0] = 0x78u;
+    zstream[1] = 0x01u;
+    zstream[2] = (uint8_t)(bits & 0xFFu);
+    zstream[3] = (uint8_t)((bits >> 8) & 0xFFu);
+    zstream[4] = (uint8_t)((bits >> 16) & 0xFFu);
+    zstream[5] = (uint8_t)((bits >> 24) & 0xFFu);
+    /* Stored block LEN=3, NLEN=~3 */
+    zstream[6] = 3u; zstream[7] = 0u;
+    zstream[8] = 0xFCu; zstream[9] = 0xFFu;
+    zstream[10] = 20u; zstream[11] = 30u; zstream[12] = 40u;
+    png_put_be32(zstream + 13, png_test_adler32(raw_expect, sizeof raw_expect));
+
+    static const uint8_t SIG[8] = { 137u, 80u, 78u, 71u, 13u, 10u, 26u, 10u };
+    uint8_t png[256];
+    size_t pos = 0u;
+    memcpy(png + pos, SIG, 8u); pos += 8u;
+    uint8_t ihdr[13] = { 0, 0, 0, 4, 0, 0, 0, 1, 8, 0, 0, 0, 0 };
+    pos += png_append_chunk(png + pos, "IHDR", ihdr, 13u);
+    pos += png_append_chunk(png + pos, "IDAT", zstream, (uint32_t)sizeof zstream);
+    pos += png_append_chunk(png + pos, "IEND", NULL, 0u);
+
+    dp_media_frame pf;
+    char perr[128];
+    memset(&pf, 0, sizeof pf);
+    CHECK(dp_media_decode_png(png, pos, &pf, perr, sizeof perr), perr);
+    CHECK(pf.width == 4 && pf.height == 1, "multi-block PNG dims");
+    CHECK((pf.pixels[0] & 0xFFu) == 10u && (pf.pixels[1] & 0xFFu) == 20u &&
+          (pf.pixels[2] & 0xFFu) == 30u && (pf.pixels[3] & 0xFFu) == 40u,
+          "fixed-Huffman followed by stored block decodes exact bytes");
+    dp_media_frame_free(&pf);
+
+    if (media_dir && media_dir[0]) {
+      char spath[2048];
+      snprintf(spath, sizeof spath, "%s/sonic-advance-dreamport-share.png", media_dir);
+      memset(&pf, 0, sizeof pf);
+      CHECK(dp_media_load_png_file(spath, &pf, perr, sizeof perr), perr);
+      CHECK(pf.width == 1200 && pf.height == 630, "real dynamic-Huffman share PNG decodes cleanly");
+      dp_media_frame_free(&pf);
+    }
+  }
+
+  free(fb);
+  free(fb2);
+}
+
 int main(int argc, char **argv) {
   const char *media_dir = argc > 1 ? argv[1] : NULL;
   test_font_styles_and_layout();
@@ -815,6 +1051,7 @@ int main(int argc, char **argv) {
   test_webp_rejections_and_preview(media_dir);
   test_corner_and_switch_motion();
   test_wave1a_primitives_and_fixes();
+  test_render_media_optimizations(media_dir);
   printf("ui primitives tests passed\n");
   return 0;
 }

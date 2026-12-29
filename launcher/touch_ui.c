@@ -9,10 +9,15 @@
 #include "touch_ui.h"
 
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define DP_PI 3.14159265358979323846
 #define DP_TOUCH_COMBO_WAIT 4
+/* Generous outer margins (in button pixels) before sliding off non-D-pad buttons releases them cleanly. */
+#define DP_TOUCH_FACE_OUTER_MARGIN 22.0f
+#define DP_TOUCH_BTN_OUTER_MARGIN 28.0f
 /* The fewest of their own pixels the buttons need on a window's shorter side: upright, the pad, Select and the face
    buttons then stand side by side. */
 #define DP_TOUCH_LEAST_SIDE 312
@@ -119,12 +124,52 @@ int dp_touch_ui_should_show(
   return ((is_android || touch_seen) && !gamepad_connected) ? 1 : 0;
 }
 
+uint32_t dp_touch_mask_for_console(const char *console_id) {
+  if (!console_id || !console_id[0]) return DP_TOUCH_BTN_ALL_LEGACY;
+  if (ci_eq(console_id, "nes") || ci_eq(console_id, "gb") || ci_eq(console_id, "gbc") ||
+      ci_eq(console_id, "sms") || ci_eq(console_id, "gg")) {
+    return DP_TOUCH_BTN_DPAD | DP_TOUCH_BTN_A | DP_TOUCH_BTN_B | DP_TOUCH_BTN_SELECT | DP_TOUCH_BTN_START;
+  }
+  if (ci_eq(console_id, "made-up")) {
+    return DP_TOUCH_BTN_DPAD | DP_TOUCH_BTN_A | DP_TOUCH_BTN_B | DP_TOUCH_BTN_START;
+  }
+  if (ci_eq(console_id, "gba")) {
+    return DP_TOUCH_BTN_DPAD | DP_TOUCH_BTN_A | DP_TOUCH_BTN_B |
+           DP_TOUCH_BTN_LB | DP_TOUCH_BTN_RB | DP_TOUCH_BTN_SELECT | DP_TOUCH_BTN_START;
+  }
+  if (ci_eq(console_id, "snes") || ci_eq(console_id, "nds") || ci_eq(console_id, "md") || ci_eq(console_id, "genesis")) {
+    return DP_TOUCH_BTN_DPAD | DP_TOUCH_BTN_A | DP_TOUCH_BTN_B | DP_TOUCH_BTN_X | DP_TOUCH_BTN_Y |
+           DP_TOUCH_BTN_LB | DP_TOUCH_BTN_RB | DP_TOUCH_BTN_SELECT | DP_TOUCH_BTN_START;
+  }
+  if (ci_eq(console_id, "psp")) {
+    return DP_TOUCH_BTN_DPAD | DP_TOUCH_BTN_A | DP_TOUCH_BTN_B | DP_TOUCH_BTN_X | DP_TOUCH_BTN_Y |
+           DP_TOUCH_BTN_LB | DP_TOUCH_BTN_RB | DP_TOUCH_BTN_SELECT | DP_TOUCH_BTN_START | DP_TOUCH_BTN_LSTICK;
+  }
+  if (ci_eq(console_id, "n64") || ci_eq(console_id, "ps1") || ci_eq(console_id, "ps2") ||
+      ci_eq(console_id, "gamecube") || ci_eq(console_id, "gc") || ci_eq(console_id, "dc") || ci_eq(console_id, "dreamcast")) {
+    return DP_TOUCH_BTN_ALL_LEGACY | DP_TOUCH_BTN_LSTICK;
+  }
+  return DP_TOUCH_BTN_ALL_LEGACY;
+}
+
+void dp_touch_ui_set_console(dp_touch_ui *ui, const char *console_id) {
+  if (!ui) return;
+  snprintf(ui->console_id, sizeof ui->console_id, "%s", console_id ? console_id : "");
+  ui->btn_mask = dp_touch_mask_for_console(console_id);
+}
+
+void dp_touch_ui_set_button_mask(dp_touch_ui *ui, uint32_t btn_mask) {
+  if (!ui) return;
+  ui->btn_mask = btn_mask ? btn_mask : DP_TOUCH_BTN_ALL_LEGACY;
+}
+
 void dp_touch_ui_init(dp_touch_ui *ui, int opacity) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
   ui->opacity = dp_touch_clamp_opacity(opacity);
   ui->game_w = 240;
   ui->game_h = 160;
+  ui->btn_mask = DP_TOUCH_BTN_ALL_LEGACY;
 }
 
 void dp_touch_ui_set_game(
@@ -159,6 +204,9 @@ void dp_touch_ui_release_all(dp_touch_ui *ui) {
   ui->select_spent = 0;
   ui->start_spent = 0;
   ui->screen_touch_down = 0;
+  ui->stick_x = 0.0f;
+  ui->stick_y = 0.0f;
+  ui->stick_held = 0;
 }
 
 uint32_t dp_touch_eval_dpad(float dx, float dy, float pad_size) {
@@ -201,9 +249,10 @@ static void tell_covers(dp_touch_layout *layout) {
   layout->select_covers = covers_game(&layout->select_btn, layout);
   layout->start_covers = covers_game(&layout->start_btn, layout);
   layout->face_covers = covers_game(&layout->face, layout);
+  layout->stick_covers = covers_game(&layout->stick, layout);
 }
 
-void dp_touch_ui_compute_layout(
+void dp_touch_ui_compute_layout_masked(
   int win_w,
   int win_h,
   float screen_step,
@@ -211,6 +260,7 @@ void dp_touch_ui_compute_layout(
   int game_w,
   int game_h,
   int controls_visible,
+  uint32_t btn_mask,
   dp_touch_layout *out
 ) {
   if (!out) return;
@@ -219,6 +269,7 @@ void dp_touch_ui_compute_layout(
   if (win_h <= 0) win_h = 1;
   if (game_w <= 0) game_w = 240;
   if (game_h <= 0) game_h = 160;
+  if (btn_mask == 0u) btn_mask = DP_TOUCH_BTN_ALL_LEGACY;
 
   /* The buttons are laid out in their own pixels, whole ones only, so the last of them never leaves the window. */
   const float k = buttons_scale(win_w, win_h, screen_step);
@@ -250,68 +301,148 @@ void dp_touch_ui_compute_layout(
   out->portrait = win_h > win_w ? 1 : 0;
   out->controls_visible = controls_visible ? 1 : 0;
   out->pad_size = pad;
+  out->btn_mask = btn_mask;
 
-  /* Upright, the pad and the face buttons stand on either side of Select. A phone that keeps a strip at each side for
-     its own gestures, as Android does for going back, leaves less room than they take: they reach into the strips then,
-     rather than under Select, and never nearer the edge than with no strips. A screen that asks for nothing isn't a
-     phone's, and every button stays where it was there. */
+  /* Upright, always clamp pad_left/pad_right regardless of k so D-pad and Face never collide with Select/Start. */
   int pad_left = edge_left;
   int pad_right = edge_right;
-  if (out->portrait && k > 1.0f) {
+  if (out->portrait) {
     int most = (area_w - 72) / 2 - DP_TOUCH_SELECT_GAP - pad;
     if (most < edge) most = edge;
     if (pad_left > most) pad_left = most;
     if (pad_right > most) pad_right = most;
   }
 
-  /* Settings / Menu button (44x44 with 2px margin for outward 2px pixel frame). */
-  out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 2, 44, 44 };
+  /* Settings / Menu button (44x44 with 2px margin for outward 2px pixel frame):
+     top-left in portrait, directly below top-left Select in landscape so it never overlaps Select or the centered game. */
+  if (out->portrait) {
+    out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 2, 44, 44 };
+  } else {
+    out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 38, 44, 44 };
+  }
 
-  /* D-pad (bottom left) and face diamond (bottom right). */
-  out->dpad = (dp_touch_rect){ pad_left, area_h - edge_bottom - pad, pad, pad };
-  out->face = (dp_touch_rect){ area_w - pad_right - pad, area_h - edge_bottom - pad, pad, pad };
+  /* D-pad (bottom left) and face cluster (bottom right). */
+  if (btn_mask & DP_TOUCH_BTN_DPAD) {
+    out->dpad = (dp_touch_rect){ pad_left, area_h - edge_bottom - pad, pad, pad };
+  }
+  uint32_t face_bits = btn_mask & (DP_TOUCH_BTN_A | DP_TOUCH_BTN_B | DP_TOUCH_BTN_X | DP_TOUCH_BTN_Y);
+  int right_x = area_w - pad_right - pad;
+  if (face_bits != 0u) {
+    out->face = (dp_touch_rect){ right_x, area_h - edge_bottom - pad, pad, pad };
+    if (face_bits == (DP_TOUCH_BTN_A | DP_TOUCH_BTN_B)) {
+      int d2 = (int)(0.44 * (double)pad + 0.5);
+      int inset2 = (int)(0.16 * (double)pad + 0.5);
+      out->a_btn = (dp_touch_rect){ out->face.x + inset2, out->face.y + pad - d2, d2, d2 };
+      out->b_btn = (dp_touch_rect){ out->face.x + pad - d2, out->face.y + inset2, d2, d2 };
+    } else {
+      int btn_d = (int)(0.38 * (double)pad + 0.5);
+      int off31 = (int)(0.31 * (double)pad + 0.5);
+      int off62 = pad - btn_d;
+      if (btn_mask & DP_TOUCH_BTN_Y) out->y_btn = (dp_touch_rect){ out->face.x + off31, out->face.y, btn_d, btn_d };
+      if (btn_mask & DP_TOUCH_BTN_X) out->x_btn = (dp_touch_rect){ out->face.x, out->face.y + off31, btn_d, btn_d };
+      if (btn_mask & DP_TOUCH_BTN_B) out->b_btn = (dp_touch_rect){ out->face.x + off62, out->face.y + off31, btn_d, btn_d };
+      if (btn_mask & DP_TOUCH_BTN_A) out->a_btn = (dp_touch_rect){ out->face.x + off31, out->face.y + off62, btn_d, btn_d };
+    }
+  }
 
-  int btn_d = (int)(0.38 * (double)pad + 0.5);
-  int off31 = (int)(0.31 * (double)pad + 0.5);
-  int off62 = pad - btn_d;
-  out->y_btn = (dp_touch_rect){ out->face.x + off31, out->face.y, btn_d, btn_d };
-  out->x_btn = (dp_touch_rect){ out->face.x, out->face.y + off31, btn_d, btn_d };
-  out->b_btn = (dp_touch_rect){ out->face.x + off62, out->face.y + off31, btn_d, btn_d };
-  out->a_btn = (dp_touch_rect){ out->face.x + off31, out->face.y + off62, btn_d, btn_d };
+  /* Shoulders above dpad and face: 2-shoulder consoles expand L/R to full-width 40px tall pills. */
+  int has_lt_rt = (btn_mask & (DP_TOUCH_BTN_LT | DP_TOUCH_BTN_RT)) != 0u;
+  int has_lb_rb = (btn_mask & (DP_TOUCH_BTN_LB | DP_TOUCH_BTN_RB)) != 0u;
+  if (has_lb_rb && !has_lt_rt) {
+    out->single_shoulders = 1;
+    int sh_h = 44; /* 40px pill + 2px frame top/bottom */
+    int sh_y = area_h - edge_bottom - pad - 16 - sh_h;
+    if (btn_mask & DP_TOUCH_BTN_LB) {
+      out->shoulders_left = (dp_touch_rect){ pad_left, sh_y, pad, sh_h };
+      out->lb_btn = (dp_touch_rect){ pad_left + 2, sh_y + 2, pad - 4, sh_h - 4 };
+      snprintf(out->lb_label, sizeof out->lb_label, "%s", "L");
+    }
+    if (btn_mask & DP_TOUCH_BTN_RB) {
+      out->shoulders_right = (dp_touch_rect){ right_x, sh_y, pad, sh_h };
+      out->rb_btn = (dp_touch_rect){ right_x + 2, sh_y + 2, pad - 4, sh_h - 4 };
+      snprintf(out->rb_label, sizeof out->rb_label, "%s", "R");
+    }
+  } else if (has_lb_rb || has_lt_rt) {
+    int sh_y = area_h - edge_bottom - pad - 16 - 30;
+    int pill_w = (pad - 8) / 2;
+    if (btn_mask & (DP_TOUCH_BTN_LT | DP_TOUCH_BTN_LB)) {
+      out->shoulders_left = (dp_touch_rect){ pad_left, sh_y, pad, 30 };
+      if (btn_mask & DP_TOUCH_BTN_LT) {
+        out->lt_btn = (dp_touch_rect){ pad_left + 2, sh_y + 2, pill_w - 4, 26 };
+        snprintf(out->lt_label, sizeof out->lt_label, "%s", "LT");
+      }
+      if (btn_mask & DP_TOUCH_BTN_LB) {
+        out->lb_btn = (dp_touch_rect){ pad_left + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
+        snprintf(out->lb_label, sizeof out->lb_label, "%s", "LB");
+      }
+    }
+    if (btn_mask & (DP_TOUCH_BTN_RB | DP_TOUCH_BTN_RT)) {
+      out->shoulders_right = (dp_touch_rect){ right_x, sh_y, pad, 30 };
+      if (btn_mask & DP_TOUCH_BTN_RB) {
+        out->rb_btn = (dp_touch_rect){ right_x + 2, sh_y + 2, pill_w - 4, 26 };
+        snprintf(out->rb_label, sizeof out->rb_label, "%s", "RB");
+      }
+      if (btn_mask & DP_TOUCH_BTN_RT) {
+        out->rt_btn = (dp_touch_rect){ right_x + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
+        snprintf(out->rt_label, sizeof out->rt_label, "%s", "RT");
+      }
+    }
+  }
 
-  /* Shoulders above dpad and face (bottom = edge_bottom + pad + 16, height 30, 8px gap). */
-  int sh_y = area_h - edge_bottom - pad - 16 - 30;
-  int pill_w = (pad - 8) / 2;
-  int right_x = out->face.x;
-  out->shoulders_left = (dp_touch_rect){ pad_left, sh_y, pad, 30 };
-  out->shoulders_right = (dp_touch_rect){ right_x, sh_y, pad, 30 };
-  out->lt_btn = (dp_touch_rect){ pad_left + 2, sh_y + 2, pill_w - 4, 26 };
-  out->lb_btn = (dp_touch_rect){ pad_left + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
-  out->rb_btn = (dp_touch_rect){ right_x + 2, sh_y + 2, pill_w - 4, 26 };
-  out->rt_btn = (dp_touch_rect){ right_x + pill_w + 8 + 2, sh_y + 2, pill_w - 4, 26 };
+  /* Virtual analog stick for stick-enabled consoles (N64, PS1, PS2, GameCube, PSP). */
+  if (btn_mask & DP_TOUCH_BTN_LSTICK) {
+    int stick_sz = (int)(0.78 * (double)pad + 0.5);
+    if (stick_sz < 80) stick_sz = 80;
+    if (out->portrait) {
+      int top_ref = out->shoulders_left.h > 0 ? out->shoulders_left.y
+        : (out->dpad.h > 0 ? out->dpad.y : (area_h - edge_bottom - pad));
+      int sx = pad_left + (pad - stick_sz) / 2;
+      int sy = top_ref - 12 - stick_sz;
+      if (sy < edge_top + 60) sy = edge_top + 60;
+      out->stick = (dp_touch_rect){ sx, sy, stick_sz, stick_sz };
+    } else {
+      int sx = pad_left + pad + 14;
+      int max_right = (out->face.w > 0 ? out->face.x : (area_w - edge_right)) - 14;
+      if (sx + stick_sz <= max_right) {
+        out->stick = (dp_touch_rect){ sx, area_h - edge_bottom - stick_sz, stick_sz, stick_sz };
+      } else {
+        int fit_sz = max_right - sx;
+        if (fit_sz >= 64) {
+          out->stick = (dp_touch_rect){ sx, area_h - edge_bottom - fit_sz, fit_sz, fit_sz };
+        } else {
+          int top_ref = out->shoulders_left.h > 0 ? out->shoulders_left.y : out->dpad.y;
+          int sy = top_ref - 10 - stick_sz;
+          if (sy < edge_top + 40) sy = edge_top + 40;
+          out->stick = (dp_touch_rect){ pad_left + (pad - stick_sz) / 2, sy, stick_sz, stick_sz };
+        }
+      }
+    }
+  }
 
   /* Select & Start pills (72x30). */
   if (out->portrait) {
     int cx = (area_w - 72) / 2;
     int sel_y = area_h - (edge_bottom + pad / 2 + 6) - 30;
     int st_y = area_h - (edge_bottom + pad / 2 - 40) - 30;
-    out->select_btn = (dp_touch_rect){ cx, sel_y, 72, 30 };
-    out->start_btn = (dp_touch_rect){ cx, st_y, 72, 30 };
+    if (btn_mask & DP_TOUCH_BTN_SELECT) out->select_btn = (dp_touch_rect){ cx, sel_y, 72, 30 };
+    if (btn_mask & DP_TOUCH_BTN_START) out->start_btn = (dp_touch_rect){ cx, st_y, 72, 30 };
   } else {
-    out->select_btn = (dp_touch_rect){ edge_left, edge_top + 60, 72, 30 };
-    out->start_btn = (dp_touch_rect){ area_w - edge_right - 72, edge_top, 72, 30 };
+    if (btn_mask & DP_TOUCH_BTN_SELECT) out->select_btn = (dp_touch_rect){ edge_left, edge_top, 72, 30 };
+    if (btn_mask & DP_TOUCH_BTN_START) out->start_btn = (dp_touch_rect){ area_w - edge_right - 72, edge_top, 72, 30 };
   }
 
   /* Game room() and integer fit(), in the window's pixels: the room is what the buttons leave of them. */
   out->room = (dp_touch_rect){ 0, 0, win_w, win_h };
   if (out->controls_visible && out->portrait) {
     int room_top = (int)ceil((double)(edge_top + 60) * (double)k);
-    int min_bot = out->dpad.y;
-    if (out->face.y < min_bot) min_bot = out->face.y;
-    if (out->shoulders_left.y < min_bot) min_bot = out->shoulders_left.y;
-    if (out->shoulders_right.y < min_bot) min_bot = out->shoulders_right.y;
-    if (out->select_btn.y < min_bot) min_bot = out->select_btn.y;
-    if (out->start_btn.y < min_bot) min_bot = out->start_btn.y;
+    int min_bot = area_h;
+    if (out->dpad.h > 0 && out->dpad.y < min_bot) min_bot = out->dpad.y;
+    if (out->face.h > 0 && out->face.y < min_bot) min_bot = out->face.y;
+    if (out->shoulders_left.h > 0 && out->shoulders_left.y < min_bot) min_bot = out->shoulders_left.y;
+    if (out->shoulders_right.h > 0 && out->shoulders_right.y < min_bot) min_bot = out->shoulders_right.y;
+    if (out->select_btn.h > 0 && out->select_btn.y < min_bot) min_bot = out->select_btn.y;
+    if (out->start_btn.h > 0 && out->start_btn.y < min_bot) min_bot = out->start_btn.y;
+    if (out->stick.h > 0 && out->stick.y < min_bot) min_bot = out->stick.y;
     int bottom = (int)floor((double)(min_bot - 16) * (double)k);
     int least_h = (int)ceil((double)game_h * (double)k);
     int room_h = bottom - room_top;
@@ -324,6 +455,35 @@ void dp_touch_ui_compute_layout(
   out->screen_rect = picture_in_room(&out->room, game_w, game_h, scale);
   out->game_rect = out->screen_rect;
   tell_covers(out);
+}
+
+void dp_touch_ui_compute_layout_for(
+  int win_w,
+  int win_h,
+  float screen_step,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  const char *console_id,
+  dp_touch_layout *out
+) {
+  dp_touch_ui_compute_layout_masked(win_w, win_h, screen_step, safe, game_w, game_h,
+                                    controls_visible, dp_touch_mask_for_console(console_id), out);
+}
+
+void dp_touch_ui_compute_layout(
+  int win_w,
+  int win_h,
+  float screen_step,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  dp_touch_layout *out
+) {
+  dp_touch_ui_compute_layout_masked(win_w, win_h, screen_step, safe, game_w, game_h,
+                                    controls_visible, DP_TOUCH_BTN_ALL_LEGACY, out);
 }
 
 void dp_touch_ui_view_size(
@@ -372,13 +532,83 @@ static int is_face_target(dp_touch_target t) {
          t == DP_TOUCH_TGT_X || t == DP_TOUCH_TGT_Y;
 }
 
-static uint32_t eval_face_buttons(const dp_touch_layout *layout, float bx, float by) {
-  uint32_t mask = 0u;
-  if (point_in_rect(bx, by, &layout->y_btn)) mask |= pad_bit(DP_PAD_Y);
-  if (point_in_rect(bx, by, &layout->x_btn)) mask |= pad_bit(DP_PAD_X);
-  if (point_in_rect(bx, by, &layout->b_btn)) mask |= pad_bit(DP_PAD_B);
-  if (point_in_rect(bx, by, &layout->a_btn)) mask |= pad_bit(DP_PAD_A);
+static int point_in_expanded(float x, float y, const dp_touch_rect *r, float margin) {
+  if (!r || r->w <= 0 || r->h <= 0) return 0;
+  return x >= (float)r->x - margin && x < (float)(r->x + r->w) + margin &&
+         y >= (float)r->y - margin && y < (float)(r->y + r->h) + margin;
+}
+
+static const dp_touch_rect *rect_for_single_target(const dp_touch_layout *layout, dp_touch_target t) {
+  switch (t) {
+    case DP_TOUCH_TGT_MENU: return &layout->menu_btn;
+    case DP_TOUCH_TGT_LB: return &layout->lb_btn;
+    case DP_TOUCH_TGT_RB: return &layout->rb_btn;
+    case DP_TOUCH_TGT_LT: return &layout->lt_btn;
+    case DP_TOUCH_TGT_RT: return &layout->rt_btn;
+    case DP_TOUCH_TGT_SELECT: return &layout->select_btn;
+    case DP_TOUCH_TGT_START: return &layout->start_btn;
+    default: return NULL;
+  }
+}
+
+/* Radial nearest-button + adjacent diagonal chord evaluation (enables B+A and Y+B thumb rolls). */
+static uint32_t eval_face_buttons(const dp_touch_layout *layout, float bx, float by, dp_touch_target *out_primary) {
+  static const dp_pad_code CODES[4] = { DP_PAD_Y, DP_PAD_X, DP_PAD_B, DP_PAD_A };
+  static const dp_touch_target TGTS[4] = { DP_TOUCH_TGT_Y, DP_TOUCH_TGT_X, DP_TOUCH_TGT_B, DP_TOUCH_TGT_A };
+  const dp_touch_rect *rects[4] = { &layout->y_btn, &layout->x_btn, &layout->b_btn, &layout->a_btn };
+  float dist[4];
+  float rad[4];
+  int best = -1;
+
+  for (int i = 0; i < 4; i++) {
+    if (rects[i]->w <= 0 || rects[i]->h <= 0) {
+      dist[i] = 1e9f;
+      rad[i] = 0.0f;
+      continue;
+    }
+    float cx = (float)rects[i]->x + (float)rects[i]->w * 0.5f;
+    float cy = (float)rects[i]->y + (float)rects[i]->h * 0.5f;
+    dist[i] = hypotf(bx - cx, by - cy);
+    rad[i] = 0.5f * (float)rects[i]->w;
+    if (best < 0 || dist[i] < dist[best]) best = i;
+  }
+  if (best < 0 || dist[best] > rad[best] * 1.32f) {
+    if (out_primary) *out_primary = DP_TOUCH_TGT_NONE;
+    return 0u;
+  }
+  if (out_primary) *out_primary = TGTS[best];
+  uint32_t mask = pad_bit(CODES[best]);
+
+  /* Check adjacent (non-opposite) face buttons for diagonal thumb-roll chords: (0,3) Y-A and (1,2) X-B are opposite. */
+  int second = -1;
+  for (int i = 0; i < 4; i++) {
+    if (i == best || rad[i] <= 0.0f) continue;
+    if ((best + i) == 3) continue; /* opposite pair */
+    if (second < 0 || dist[i] < dist[second]) second = i;
+  }
+  if (second >= 0 && dist[second] <= rad[second] * 1.38f && dist[second] <= dist[best] * 1.35f) {
+    mask |= pad_bit(CODES[second]);
+  }
   return mask;
+}
+
+static void eval_virtual_stick(const dp_touch_layout *layout, float bx, float by, float *out_x, float *out_y) {
+  *out_x = 0.0f;
+  *out_y = 0.0f;
+  if (!layout || layout->stick.w <= 0 || layout->stick.h <= 0) return;
+  float cx = (float)layout->stick.x + (float)layout->stick.w * 0.5f;
+  float cy = (float)layout->stick.y + (float)layout->stick.h * 0.5f;
+  float r = (float)layout->stick.w * 0.42f;
+  if (r <= 1.0f) return;
+  float dx = bx - cx;
+  float dy = by - cy;
+  float dist = hypotf(dx, dy);
+  float dead = r * 0.10f;
+  if (dist <= dead) return;
+  float mag = (dist - dead) / (r - dead);
+  if (mag > 1.0f) mag = 1.0f;
+  *out_x = (dx / dist) * mag;
+  *out_y = (dy / dist) * mag;
 }
 
 static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout) {
@@ -387,6 +617,10 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
   int screen_down = 0;
   int32_t sx = ui->screen_touch_x;
   int32_t sy = ui->screen_touch_y;
+  float stick_x = 0.0f;
+  float stick_y = 0.0f;
+  int stick_held = 0;
+  const float k = (layout && layout->scale > 0.0f) ? layout->scale : 1.0f;
 
   for (uint32_t i = 0u; i < DP_TOUCH_MAX_FINGERS; i++) {
     const dp_touch_finger *f = &ui->fingers[i];
@@ -395,6 +629,13 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
       menu_held = 1;
     } else if (f->target == DP_TOUCH_TGT_DPAD) {
       mask |= f->dpad_mask;
+    } else if (f->target == DP_TOUCH_TGT_LSTICK) {
+      eval_virtual_stick(layout, f->last_x / k, f->last_y / k, &stick_x, &stick_y);
+      stick_held = 1;
+      if (stick_x < -0.35f) mask |= pad_bit(DP_PAD_LSTICK_LEFT);
+      if (stick_x > 0.35f) mask |= pad_bit(DP_PAD_LSTICK_RIGHT);
+      if (stick_y < -0.35f) mask |= pad_bit(DP_PAD_LSTICK_UP);
+      if (stick_y > 0.35f) mask |= pad_bit(DP_PAD_LSTICK_DOWN);
     } else if (f->target == DP_TOUCH_TGT_GAME_SCREEN) {
       if (ui->has_game_touch && layout && layout->screen_rect.w > 0 && layout->screen_rect.h > 0) {
         int gx = (int)floorf((f->last_x - (float)layout->screen_rect.x) * (float)ui->game_w / (float)layout->screen_rect.w);
@@ -413,6 +654,9 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
   ui->held_pad_mask = mask;
   ui->menu_held = menu_held;
   ui->screen_touch_down = screen_down;
+  ui->stick_x = stick_x;
+  ui->stick_y = stick_y;
+  ui->stick_held = stick_held;
   if (screen_down) {
     ui->screen_touch_x = sx;
     ui->screen_touch_y = sy;
@@ -420,33 +664,37 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
 }
 
 /* `x` and `y` in the buttons' own pixels. */
-static dp_touch_target hit_test_controls(const dp_touch_layout *layout, float x, float y) {
-  dp_touch_rect menu_hit = {
-    layout->menu_btn.x - 2, layout->menu_btn.y - 2,
-    layout->menu_btn.w + 4, layout->menu_btn.h + 4
-  };
-  if (point_in_rect(x, y, &menu_hit)) return DP_TOUCH_TGT_MENU;
+static dp_touch_target hit_test_controls(const dp_touch_layout *layout, float x, float y, uint32_t *out_face_mask) {
+  if (out_face_mask) *out_face_mask = 0u;
+  if (point_in_expanded(x, y, &layout->menu_btn, 2.0f)) return DP_TOUCH_TGT_MENU;
   if (!layout->controls_visible) return DP_TOUCH_TGT_NONE;
 
-  if (point_in_rect(x, y, &layout->y_btn)) return DP_TOUCH_TGT_Y;
-  if (point_in_rect(x, y, &layout->x_btn)) return DP_TOUCH_TGT_X;
-  if (point_in_rect(x, y, &layout->b_btn)) return DP_TOUCH_TGT_B;
-  if (point_in_rect(x, y, &layout->a_btn)) return DP_TOUCH_TGT_A;
+  /* Test Select/Start and shoulders first so nearby face radial halos never steal taps on adjacent pills. */
+  if (point_in_expanded(x, y, &layout->select_btn, 2.0f)) return DP_TOUCH_TGT_SELECT;
+  if (point_in_expanded(x, y, &layout->start_btn, 2.0f)) return DP_TOUCH_TGT_START;
+
+  if (point_in_expanded(x, y, &layout->lt_btn, 2.0f)) return DP_TOUCH_TGT_LT;
+  if (point_in_expanded(x, y, &layout->lb_btn, 2.0f)) return DP_TOUCH_TGT_LB;
+  if (point_in_expanded(x, y, &layout->rb_btn, 2.0f)) return DP_TOUCH_TGT_RB;
+  if (point_in_expanded(x, y, &layout->rt_btn, 2.0f)) return DP_TOUCH_TGT_RT;
+
+  if (layout->stick.w > 0 && layout->stick.h > 0) {
+    float cx = (float)layout->stick.x + (float)layout->stick.w * 0.5f;
+    float cy = (float)layout->stick.y + (float)layout->stick.h * 0.5f;
+    float r = (float)layout->stick.w * 0.5f * 1.15f;
+    if (hypotf(x - cx, y - cy) <= r) return DP_TOUCH_TGT_LSTICK;
+  }
+
   if (point_in_rect(x, y, &layout->dpad)) return DP_TOUCH_TGT_DPAD;
 
-  dp_touch_rect lt_hit = { layout->lt_btn.x - 2, layout->lt_btn.y - 2, layout->lt_btn.w + 4, layout->lt_btn.h + 4 };
-  dp_touch_rect lb_hit = { layout->lb_btn.x - 2, layout->lb_btn.y - 2, layout->lb_btn.w + 4, layout->lb_btn.h + 4 };
-  dp_touch_rect rb_hit = { layout->rb_btn.x - 2, layout->rb_btn.y - 2, layout->rb_btn.w + 4, layout->rb_btn.h + 4 };
-  dp_touch_rect rt_hit = { layout->rt_btn.x - 2, layout->rt_btn.y - 2, layout->rt_btn.w + 4, layout->rt_btn.h + 4 };
-  if (point_in_rect(x, y, &lt_hit)) return DP_TOUCH_TGT_LT;
-  if (point_in_rect(x, y, &lb_hit)) return DP_TOUCH_TGT_LB;
-  if (point_in_rect(x, y, &rb_hit)) return DP_TOUCH_TGT_RB;
-  if (point_in_rect(x, y, &rt_hit)) return DP_TOUCH_TGT_RT;
-
-  dp_touch_rect sel_hit = { layout->select_btn.x - 2, layout->select_btn.y - 2, layout->select_btn.w + 4, layout->select_btn.h + 4 };
-  dp_touch_rect st_hit = { layout->start_btn.x - 2, layout->start_btn.y - 2, layout->start_btn.w + 4, layout->start_btn.h + 4 };
-  if (point_in_rect(x, y, &sel_hit)) return DP_TOUCH_TGT_SELECT;
-  if (point_in_rect(x, y, &st_hit)) return DP_TOUCH_TGT_START;
+  if (layout->face.w > 0 && layout->face.h > 0 && point_in_expanded(x, y, &layout->face, 4.0f)) {
+    dp_touch_target primary = DP_TOUCH_TGT_NONE;
+    uint32_t fmask = eval_face_buttons(layout, x, y, &primary);
+    if (fmask != 0u && primary != DP_TOUCH_TGT_NONE) {
+      if (out_face_mask) *out_face_mask = fmask;
+      return primary;
+    }
+  }
   return DP_TOUCH_TGT_NONE;
 }
 
@@ -494,7 +742,8 @@ void dp_touch_ui_handle_pointer(
     if (slot < 0) slot = free_slot;
     if (slot < 0) return;
 
-    dp_touch_target tgt = hit_test_controls(layout, bx, by);
+    uint32_t down_face_mask = 0u;
+    dp_touch_target tgt = hit_test_controls(layout, bx, by, &down_face_mask);
     if (tgt == DP_TOUCH_TGT_NONE && ui->has_game_touch &&
         layout->screen_rect.w > 0 && layout->screen_rect.h > 0 &&
         point_in_rect(x, y, &layout->screen_rect)) {
@@ -527,7 +776,7 @@ void dp_touch_ui_handle_pointer(
       float cy = (float)layout->dpad.y + (float)layout->dpad.h * 0.5f;
       f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
     } else if (is_face_target(tgt)) {
-      f->face_mask = pad_bit(pad_code_for_target(tgt));
+      f->face_mask = down_face_mask ? down_face_mask : pad_bit(pad_code_for_target(tgt));
     }
     recompute_held_state(ui, layout);
     return;
@@ -542,14 +791,25 @@ void dp_touch_ui_handle_pointer(
     float cx = (float)layout->dpad.x + (float)layout->dpad.w * 0.5f;
     float cy = (float)layout->dpad.y + (float)layout->dpad.h * 0.5f;
     f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
-  } else if (is_face_target(f->target) && layout->controls_visible && point_in_rect(bx, by, &layout->face)) {
-    uint32_t hit = eval_face_buttons(layout, bx, by);
-    if (hit != 0u) {
-      f->face_mask = hit;
-      if (hit == pad_bit(DP_PAD_A)) f->target = DP_TOUCH_TGT_A;
-      else if (hit == pad_bit(DP_PAD_B)) f->target = DP_TOUCH_TGT_B;
-      else if (hit == pad_bit(DP_PAD_X)) f->target = DP_TOUCH_TGT_X;
-      else if (hit == pad_bit(DP_PAD_Y)) f->target = DP_TOUCH_TGT_Y;
+  } else if (f->target == DP_TOUCH_TGT_LSTICK || f->target == DP_TOUCH_TGT_GAME_SCREEN) {
+    /* Stick and game-screen touch stay tracked until finger lifts. */
+  } else if (is_face_target(f->target)) {
+    if (!layout->controls_visible || !point_in_expanded(bx, by, &layout->face, DP_TOUCH_FACE_OUTER_MARGIN)) {
+      /* Sliding past the generous outer margin releases face buttons cleanly so none stick held. */
+      memset(f, 0, sizeof *f);
+    } else {
+      dp_touch_target primary = DP_TOUCH_TGT_NONE;
+      uint32_t hit = eval_face_buttons(layout, bx, by, &primary);
+      if (hit != 0u) {
+        f->face_mask = hit;
+        if (primary != DP_TOUCH_TGT_NONE) f->target = primary;
+      }
+    }
+  } else {
+    /* Release non-D-pad pill buttons cleanly when sliding past their generous outer margin. */
+    const dp_touch_rect *r = rect_for_single_target(layout, f->target);
+    if (r && !point_in_expanded(bx, by, r, DP_TOUCH_BTN_OUTER_MARGIN)) {
+      memset(f, 0, sizeof *f);
     }
   }
   recompute_held_state(ui, layout);
@@ -756,6 +1016,12 @@ int dp_touch_ui_step_input(
     }
     if (eff & pad_bit(DP_PAD_LT)) out_input->trigger_l = 255u;
     if (eff & pad_bit(DP_PAD_RT)) out_input->trigger_r = 255u;
+    if (ui->stick_held) {
+      int lx = (int)lrintf(ui->stick_x * 32767.0f);
+      int ly = (int)lrintf(ui->stick_y * 32767.0f);
+      out_input->left_x = (int16_t)clamp_int(lx, -32767, 32767);
+      out_input->left_y = (int16_t)clamp_int(ly, -32767, 32767);
+    }
     if (ui->screen_touch_down) {
       out_input->touch_down = 1;
       out_input->touch_x = ui->screen_touch_x;
@@ -1032,6 +1298,56 @@ static void render_face_button(
   }
 }
 
+static void render_virtual_stick(
+  uint32_t *rgba,
+  int fb_w,
+  int fb_h,
+  const dp_touch_rect *r,
+  float stick_x,
+  float stick_y,
+  int held,
+  uint32_t alpha255
+) {
+  if (!r || r->w <= 0 || r->h <= 0) return;
+  int x0 = clamp_int(r->x, 0, fb_w);
+  int y0 = clamp_int(r->y, 0, fb_h);
+  int x1 = clamp_int(r->x + r->w, 0, fb_w);
+  int y1 = clamp_int(r->y + r->h, 0, fb_h);
+  int inner_sz = r->w - 6;
+  int nub_sz = (int)(0.44 * (double)r->w + 0.5);
+  if (nub_sz < 24) nub_sz = 24;
+  float travel = (float)(r->w - nub_sz) * 0.42f;
+  int nub_x = (r->w - nub_sz) / 2 + (int)lrintf(stick_x * travel);
+  int nub_y = (r->h - nub_sz) / 2 + (int)lrintf(stick_y * travel);
+  int nub_in = nub_sz - 6;
+  uint32_t nub_col = held ? DP_TOUCH_COL_HELD : DP_TOUCH_COL_INK;
+
+  for (int y = y0; y < y1; y++) {
+    int ly = y - r->y;
+    uint32_t *row = rgba + (size_t)y * (size_t)fb_w;
+    for (int x = x0; x < x1; x++) {
+      int lx = x - r->x;
+      int in_ring = in_stepped_circle(lx, ly, r->w);
+      int nx = lx - nub_x;
+      int ny = ly - nub_y;
+      int in_nub = in_stepped_circle(nx, ny, nub_sz);
+      if (!in_ring && !in_nub) continue;
+
+      uint32_t solid = DP_TOUCH_COL_FRAME;
+      if (in_nub) {
+        if (nub_in > 0 && in_stepped_circle(nx - 3, ny - 3, nub_in)) solid = nub_col;
+      } else if (inner_sz > 0 && in_stepped_circle(lx - 3, ly - 3, inner_sz)) {
+        solid = DP_TOUCH_COL_FILL;
+        int mid = r->w / 2;
+        if ((abs(lx - mid) <= 1 && abs(ly - mid) <= 5) || (abs(ly - mid) <= 1 && abs(lx - mid) <= 5)) {
+          solid = DP_TOUCH_COL_FRAME;
+        }
+      }
+      row[x] = blend_pixel(row[x], solid, alpha255);
+    }
+  }
+}
+
 void dp_touch_ui_render_rgba(
   const dp_touch_ui *ui,
   const dp_touch_layout *layout,
@@ -1050,35 +1366,66 @@ void dp_touch_ui_render_rgba(
   uint32_t normal_alpha = scale_alpha(op, 1.0);
   uint32_t cover_alpha = scale_alpha(op, 0.65);
 
-  render_dpad(rgba, width, height, layout, ui->held_pad_mask,
-              layout->dpad_covers ? cover_alpha : normal_alpha);
+  if (layout->dpad.w > 0 && layout->dpad.h > 0) {
+    render_dpad(rgba, width, height, layout, ui->held_pad_mask,
+                layout->dpad_covers ? cover_alpha : normal_alpha);
+  }
+
+  if (layout->stick.w > 0 && layout->stick.h > 0) {
+    render_virtual_stick(rgba, width, height, &layout->stick, ui->stick_x, ui->stick_y,
+                         ui->stick_held, layout->stick_covers ? cover_alpha : normal_alpha);
+  }
 
   uint32_t l_alpha = layout->left_shoulders_covers ? cover_alpha : normal_alpha;
-  render_notched_pill(rgba, width, height, &layout->lt_btn, "LT", 0,
-                      (ui->held_pad_mask & pad_bit(DP_PAD_LT)) ? 1 : 0, l_alpha);
-  render_notched_pill(rgba, width, height, &layout->lb_btn, "LB", 0,
-                      (ui->held_pad_mask & pad_bit(DP_PAD_LB)) ? 1 : 0, l_alpha);
+  if (layout->lt_btn.w > 0 && layout->lt_btn.h > 0) {
+    render_notched_pill(rgba, width, height, &layout->lt_btn,
+                        layout->lt_label[0] ? layout->lt_label : "LT", 0,
+                        (ui->held_pad_mask & pad_bit(DP_PAD_LT)) ? 1 : 0, l_alpha);
+  }
+  if (layout->lb_btn.w > 0 && layout->lb_btn.h > 0) {
+    render_notched_pill(rgba, width, height, &layout->lb_btn,
+                        layout->lb_label[0] ? layout->lb_label : "LB", 0,
+                        (ui->held_pad_mask & pad_bit(DP_PAD_LB)) ? 1 : 0, l_alpha);
+  }
 
   uint32_t r_alpha = layout->right_shoulders_covers ? cover_alpha : normal_alpha;
-  render_notched_pill(rgba, width, height, &layout->rb_btn, "RB", 0,
-                      (ui->held_pad_mask & pad_bit(DP_PAD_RB)) ? 1 : 0, r_alpha);
-  render_notched_pill(rgba, width, height, &layout->rt_btn, "RT", 0,
-                      (ui->held_pad_mask & pad_bit(DP_PAD_RT)) ? 1 : 0, r_alpha);
+  if (layout->rb_btn.w > 0 && layout->rb_btn.h > 0) {
+    render_notched_pill(rgba, width, height, &layout->rb_btn,
+                        layout->rb_label[0] ? layout->rb_label : "RB", 0,
+                        (ui->held_pad_mask & pad_bit(DP_PAD_RB)) ? 1 : 0, r_alpha);
+  }
+  if (layout->rt_btn.w > 0 && layout->rt_btn.h > 0) {
+    render_notched_pill(rgba, width, height, &layout->rt_btn,
+                        layout->rt_label[0] ? layout->rt_label : "RT", 0,
+                        (ui->held_pad_mask & pad_bit(DP_PAD_RT)) ? 1 : 0, r_alpha);
+  }
 
-  render_notched_pill(rgba, width, height, &layout->select_btn, "Select", 0,
-                      (ui->held_pad_mask & pad_bit(DP_PAD_BACK)) ? 1 : 0,
-                      layout->select_covers ? cover_alpha : normal_alpha);
-  render_notched_pill(rgba, width, height, &layout->start_btn, "Start", 0,
-                      (ui->held_pad_mask & pad_bit(DP_PAD_START)) ? 1 : 0,
-                      layout->start_covers ? cover_alpha : normal_alpha);
+  if (layout->select_btn.w > 0 && layout->select_btn.h > 0) {
+    render_notched_pill(rgba, width, height, &layout->select_btn, "Select", 0,
+                        (ui->held_pad_mask & pad_bit(DP_PAD_BACK)) ? 1 : 0,
+                        layout->select_covers ? cover_alpha : normal_alpha);
+  }
+  if (layout->start_btn.w > 0 && layout->start_btn.h > 0) {
+    render_notched_pill(rgba, width, height, &layout->start_btn, "Start", 0,
+                        (ui->held_pad_mask & pad_bit(DP_PAD_START)) ? 1 : 0,
+                        layout->start_covers ? cover_alpha : normal_alpha);
+  }
 
   uint32_t face_alpha = layout->face_covers ? cover_alpha : normal_alpha;
-  render_face_button(rgba, width, height, &layout->y_btn, "Y", DP_TOUCH_COL_Y,
-                     (ui->held_pad_mask & pad_bit(DP_PAD_Y)) ? 1 : 0, face_alpha);
-  render_face_button(rgba, width, height, &layout->x_btn, "X", DP_TOUCH_COL_X,
-                     (ui->held_pad_mask & pad_bit(DP_PAD_X)) ? 1 : 0, face_alpha);
-  render_face_button(rgba, width, height, &layout->b_btn, "B", DP_TOUCH_COL_B,
-                     (ui->held_pad_mask & pad_bit(DP_PAD_B)) ? 1 : 0, face_alpha);
-  render_face_button(rgba, width, height, &layout->a_btn, "A", DP_TOUCH_COL_A,
-                     (ui->held_pad_mask & pad_bit(DP_PAD_A)) ? 1 : 0, face_alpha);
+  if (layout->y_btn.w > 0 && layout->y_btn.h > 0) {
+    render_face_button(rgba, width, height, &layout->y_btn, "Y", DP_TOUCH_COL_Y,
+                       (ui->held_pad_mask & pad_bit(DP_PAD_Y)) ? 1 : 0, face_alpha);
+  }
+  if (layout->x_btn.w > 0 && layout->x_btn.h > 0) {
+    render_face_button(rgba, width, height, &layout->x_btn, "X", DP_TOUCH_COL_X,
+                       (ui->held_pad_mask & pad_bit(DP_PAD_X)) ? 1 : 0, face_alpha);
+  }
+  if (layout->b_btn.w > 0 && layout->b_btn.h > 0) {
+    render_face_button(rgba, width, height, &layout->b_btn, "B", DP_TOUCH_COL_B,
+                       (ui->held_pad_mask & pad_bit(DP_PAD_B)) ? 1 : 0, face_alpha);
+  }
+  if (layout->a_btn.w > 0 && layout->a_btn.h > 0) {
+    render_face_button(rgba, width, height, &layout->a_btn, "A", DP_TOUCH_COL_A,
+                       (ui->held_pad_mask & pad_bit(DP_PAD_A)) ? 1 : 0, face_alpha);
+  }
 }
