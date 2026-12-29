@@ -24,6 +24,21 @@ extern "C" {
 #define DP_TOUCH_OPACITY_DEFAULT 60
 #define DP_TOUCH_MAX_FINGERS 16u
 
+/* Console-aware touch button visibility bitmask. */
+#define DP_TOUCH_BTN_DPAD       (1u << 0)
+#define DP_TOUCH_BTN_A          (1u << 1)
+#define DP_TOUCH_BTN_B          (1u << 2)
+#define DP_TOUCH_BTN_X          (1u << 3)
+#define DP_TOUCH_BTN_Y          (1u << 4)
+#define DP_TOUCH_BTN_LB         (1u << 5)
+#define DP_TOUCH_BTN_RB         (1u << 6)
+#define DP_TOUCH_BTN_LT         (1u << 7)
+#define DP_TOUCH_BTN_RT         (1u << 8)
+#define DP_TOUCH_BTN_SELECT     (1u << 9)
+#define DP_TOUCH_BTN_START      (1u << 10)
+#define DP_TOUCH_BTN_LSTICK     (1u << 11)
+#define DP_TOUCH_BTN_ALL_LEGACY 0x7FFu
+
 /* Palette matching kit/gba/styles/kit.css (ABGR8888: R in low byte). */
 #define DP_TOUCH_COL_FRAME    0xFF945D4Au /* #4a5d94 */
 #define DP_TOUCH_COL_FILL     0xFF40120Bu /* #0b1240 */
@@ -104,6 +119,15 @@ typedef struct dp_touch_layout {
   int select_covers;
   int start_covers;
   int face_covers;
+
+  uint32_t btn_mask;
+  int single_shoulders;
+  dp_touch_rect stick;
+  int stick_covers;
+  char lb_label[8];
+  char rb_label[8];
+  char lt_label[8];
+  char rt_label[8];
 } dp_touch_layout;
 
 typedef enum dp_touch_target {
@@ -120,7 +144,8 @@ typedef enum dp_touch_target {
   DP_TOUCH_TGT_RT = 10,
   DP_TOUCH_TGT_SELECT = 11,
   DP_TOUCH_TGT_START = 12,
-  DP_TOUCH_TGT_GAME_SCREEN = 13
+  DP_TOUCH_TGT_GAME_SCREEN = 13,
+  DP_TOUCH_TGT_LSTICK = 14
 } dp_touch_target;
 
 typedef struct dp_touch_finger {
@@ -154,6 +179,12 @@ typedef struct dp_touch_ui {
   int screen_touch_down;
   int32_t screen_touch_x;
   int32_t screen_touch_y;
+
+  char console_id[32];
+  uint32_t btn_mask;
+  float stick_x;
+  float stick_y;
+  int stick_held;
 } dp_touch_ui;
 
 #define DP_TOUCH_PULL_TRAIL 8u
@@ -248,6 +279,15 @@ void dp_touch_ui_set_game(
 /** Clears all held fingers and edges (for example when a physical gamepad connects). */
 void dp_touch_ui_release_all(dp_touch_ui *ui);
 
+/** Returns the console-appropriate `DP_TOUCH_BTN_*` bitmask for `console_id` (or `DP_TOUCH_BTN_ALL_LEGACY`). */
+uint32_t dp_touch_mask_for_console(const char *console_id);
+
+/** Configures `ui` to show the touch controls appropriate for `console_id` (NULL resets to all legacy controls). */
+void dp_touch_ui_set_console(dp_touch_ui *ui, const char *console_id);
+
+/** Configures an explicit `DP_TOUCH_BTN_*` visibility bitmask on `ui` (0 resets to `DP_TOUCH_BTN_ALL_LEGACY`). */
+void dp_touch_ui_set_button_mask(dp_touch_ui *ui, uint32_t btn_mask);
+
 /**
  * Computes widget bounds, portrait room(), integer game_rect fit, and .covers overlap flags. `win_w`, `win_h` and `safe`
  * are in the window's own pixels. A pixel of the buttons takes `screen_step` of them, what the system asks for on the
@@ -261,6 +301,32 @@ void dp_touch_ui_compute_layout(
   int game_w,
   int game_h,
   int controls_visible,
+  dp_touch_layout *out
+);
+
+/** Console-aware layout: hides unused buttons, expands 2-shoulder L/R pills, and places virtual analog stick when used. */
+void dp_touch_ui_compute_layout_for(
+  int win_w,
+  int win_h,
+  float screen_step,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  const char *console_id,
+  dp_touch_layout *out
+);
+
+/** Explicit button-mask variant of `dp_touch_ui_compute_layout_for`. */
+void dp_touch_ui_compute_layout_masked(
+  int win_w,
+  int win_h,
+  float screen_step,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  uint32_t btn_mask,
   dp_touch_layout *out
 );
 

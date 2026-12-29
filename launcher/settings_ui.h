@@ -179,6 +179,10 @@ typedef struct dp_settings_ui {
   int layer_cap;
   dp_settings_underlay_refresh_fn underlay_refresh_fn;
   void *underlay_refresh_ctx;
+  int confirm_forget;
+  int confirm_forget_choice;
+  int confirm_forget_on_key;
+  uint32_t switch_anim_ms;
 } dp_settings_ui;
 
 /** Initializes Settings screen state cleanly. */
@@ -242,6 +246,15 @@ void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms);
 
 /** Returns 1 once a closing animation started by `dp_settings_ui_begin_close` has completed. */
 int dp_settings_ui_close_done(const dp_settings_ui *ui);
+
+/** Returns 1 while a view transition, logo morph, switch slide, or smooth scroll is active. */
+int dp_settings_ui_is_animating(const dp_settings_ui *ui);
+
+/**
+ * Enables inline confirmation when activating "Forget my choices" via keyboard/gamepad
+ * (pointer clicks always show the inline confirmation bar). Defaults to 0 for scripted parity.
+ */
+void dp_settings_ui_set_confirm_forget(dp_settings_ui *ui, int enable);
 
 /** Moves the page by a mouse wheel's notches (`wheel_y > 0` moves it down, to what is above). */
 int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y);

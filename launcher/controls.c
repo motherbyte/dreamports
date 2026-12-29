@@ -278,6 +278,15 @@ const char *dp_controls_console_name(const char *console_id) {
   return console_id;
 }
 
+uint32_t dp_controls_console_count(void) {
+  return (uint32_t)(sizeof CONSOLE_DEFS / sizeof CONSOLE_DEFS[0]);
+}
+
+const char *dp_controls_console_id_at(uint32_t index) {
+  if (index >= (uint32_t)(sizeof CONSOLE_DEFS / sizeof CONSOLE_DEFS[0])) return NULL;
+  return CONSOLE_DEFS[index].id;
+}
+
 uint32_t dp_controls_button_bit(const char *console_id, const char *button_name, uint32_t fallback_index) {
   if (!console_id || strcmp(console_id, "gba") != 0 || !button_name) return fallback_index;
   static const struct {
@@ -500,9 +509,26 @@ static const dp_key_code FACE_KEYS[] = {
   DP_KEY_E, DP_KEY_R
 };
 
+/* Distinct face/shoulder keys for consoles with STICK_* on W/A/S/D and C_* on I/J/K/L. */
+static const dp_key_code STICK_FACE_KEYS[] = {
+  DP_KEY_Z, DP_KEY_X, DP_KEY_C, DP_KEY_V,
+  DP_KEY_Q, DP_KEY_E, DP_KEY_R, DP_KEY_F,
+  DP_KEY_G, DP_KEY_T, DP_KEY_1, DP_KEY_2,
+  DP_KEY_3, DP_KEY_4
+};
+
 static const dp_pad_code FACE_PADS[] = {
   DP_PAD_A, DP_PAD_B, DP_PAD_X, DP_PAD_Y
 };
+
+static const dp_pad_code EXTRA_SHOULDER_PADS[] = {
+  DP_PAD_LB, DP_PAD_RB, DP_PAD_RT, DP_PAD_LT, DP_PAD_LS, DP_PAD_RS
+};
+
+static uint32_t pad_used_bit(dp_pad_code pad) {
+  if (pad <= DP_PAD_NONE || pad >= DP_PAD_COUNT || (int)pad >= 31) return 0u;
+  return 1u << (uint32_t)pad;
+}
 
 void dp_controls_resolve(
   const dp_controls_store *store,
@@ -532,10 +558,24 @@ void dp_controls_resolve(
   uint32_t n = button_count > DP_CONTROLS_MAX_BUTTONS ? DP_CONTROLS_MAX_BUTTONS : button_count;
   out->button_count = n;
 
+  int has_stick = 0;
+  int has_gc_triggers = 0;
+  int has_n64_z = 0;
+  for (uint32_t i = 0u; i < n; i++) {
+    const char *name = buttons[i] ? buttons[i] : "";
+    if (strncmp(name, "STICK_", 6u) == 0) has_stick = 1;
+    if (strcmp(name, "L_ANALOG") == 0 || strcmp(name, "R_ANALOG") == 0) has_gc_triggers = 1;
+  }
+  if (strcmp(cid, "n64") == 0) has_n64_z = 1;
+
+  const dp_key_code *face_key_pool = has_stick ? STICK_FACE_KEYS : FACE_KEYS;
+  size_t num_face_keys = has_stick
+    ? (sizeof STICK_FACE_KEYS / sizeof STICK_FACE_KEYS[0])
+    : (sizeof FACE_KEYS / sizeof FACE_KEYS[0]);
   size_t face_key = 0u;
   size_t face_pad = 0u;
-  size_t num_face_keys = sizeof FACE_KEYS / sizeof FACE_KEYS[0];
   size_t num_face_pads = sizeof FACE_PADS / sizeof FACE_PADS[0];
+  uint32_t used_pads = 0u;
 
   for (uint32_t i = 0u; i < n; i++) {
     dp_button_binding *b = &out->buttons[i];
@@ -558,16 +598,16 @@ void dp_controls_resolve(
       dk = DP_KEY_RIGHT;
       dp = DP_PAD_DPAD_RIGHT;
     } else if (strcmp(name, "STICK_LEFT") == 0) {
-      dk = DP_KEY_LEFT;
+      dk = DP_KEY_A;
       dp = DP_PAD_LSTICK_LEFT;
     } else if (strcmp(name, "STICK_RIGHT") == 0) {
-      dk = DP_KEY_RIGHT;
+      dk = DP_KEY_D;
       dp = DP_PAD_LSTICK_RIGHT;
     } else if (strcmp(name, "STICK_UP") == 0) {
-      dk = DP_KEY_UP;
+      dk = DP_KEY_W;
       dp = DP_PAD_LSTICK_UP;
     } else if (strcmp(name, "STICK_DOWN") == 0) {
-      dk = DP_KEY_DOWN;
+      dk = DP_KEY_S;
       dp = DP_PAD_LSTICK_DOWN;
     } else if (strcmp(name, "C_UP") == 0) {
       dk = DP_KEY_I;
@@ -587,29 +627,52 @@ void dp_controls_resolve(
     } else if (strcmp(name, "SELECT") == 0 || strcmp(name, "MODE") == 0) {
       dk = DP_KEY_BACKSPACE;
       dp = DP_PAD_BACK;
-    } else if (strcmp(name, "L") == 0 || strcmp(name, "L1") == 0) {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
-      dp = DP_PAD_LB;
-    } else if (strcmp(name, "R") == 0 || strcmp(name, "R1") == 0) {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+    } else if (strcmp(name, "Z") == 0 && (has_gc_triggers || strcmp(cid, "gamecube") == 0)) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
       dp = DP_PAD_RB;
-    } else if (strcmp(name, "L2") == 0 || strcmp(name, "L_ANALOG") == 0) {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+    } else if (strcmp(name, "Z") == 0 && has_n64_z) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
       dp = DP_PAD_LT;
-    } else if (strcmp(name, "R2") == 0 || strcmp(name, "R_ANALOG") == 0) {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+    } else if (strcmp(name, "L") == 0 || strcmp(name, "L1") == 0) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
+      dp = has_gc_triggers ? DP_PAD_LT : DP_PAD_LB;
+    } else if (strcmp(name, "R") == 0 || strcmp(name, "R1") == 0) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
+      dp = has_gc_triggers ? DP_PAD_RT : DP_PAD_RB;
+    } else if (strcmp(name, "L2") == 0) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
+      dp = DP_PAD_LT;
+    } else if (strcmp(name, "R2") == 0) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
       dp = DP_PAD_RT;
+    } else if (strcmp(name, "L_ANALOG") == 0) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
+      dp = DP_PAD_LB;
+    } else if (strcmp(name, "R_ANALOG") == 0) {
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
+      dp = DP_PAD_RS;
     } else if (strcmp(name, "L3") == 0) {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
       dp = DP_PAD_LS;
     } else if (strcmp(name, "R3") == 0) {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
       dp = DP_PAD_RS;
     } else {
-      if (face_key < num_face_keys) dk = FACE_KEYS[face_key++];
-      if (face_pad < num_face_pads) dp = FACE_PADS[face_pad++];
+      if (face_key < num_face_keys) dk = face_key_pool[face_key++];
+      if (face_pad < num_face_pads) {
+        dp = FACE_PADS[face_pad++];
+      } else {
+        for (size_t s = 0u; s < sizeof EXTRA_SHOULDER_PADS / sizeof EXTRA_SHOULDER_PADS[0]; s++) {
+          dp_pad_code cand = EXTRA_SHOULDER_PADS[s];
+          if ((used_pads & pad_used_bit(cand)) == 0u) {
+            dp = cand;
+            break;
+          }
+        }
+      }
     }
 
+    used_pads |= pad_used_bit(dp);
     b->default_key = dk;
     b->default_pad = dp;
     b->key = dk;
@@ -672,17 +735,14 @@ int dp_controls_rebind_key(
   dp_button_label(target->name, blabel, sizeof blabel);
 
   int swapped_idx = -1;
-  if (new_key != DP_KEY_NONE) {
+  if (new_key != DP_KEY_NONE && new_key != old_key) {
     for (uint32_t i = 0u; i < cc->button_count; i++) {
       if (i == button_index) continue;
       if (cc->buttons[i].key == new_key) {
-        if (swapped_idx < 0) {
-          cc->buttons[i].key = old_key;
-          swapped_idx = (int)i;
-        } else {
-          cc->buttons[i].key = DP_KEY_NONE;
-        }
+        cc->buttons[i].key = old_key;
+        swapped_idx = (int)i;
         sync_button_store(store, cc->console_id, &cc->buttons[i]);
+        break;
       }
     }
   }
@@ -691,10 +751,16 @@ int dp_controls_rebind_key(
   sync_button_store(store, cc->console_id, target);
 
   if (note && note_size > 0u) {
-    if (swapped_idx >= 0) {
+    if (new_key == DP_KEY_NONE) {
+      snprintf(note, note_size, "%s key unbound.", blabel);
+    } else if (swapped_idx >= 0) {
       char olabel[64];
       dp_button_label(cc->buttons[swapped_idx].name, olabel, sizeof olabel);
-      snprintf(note, note_size, "%s set to %s (swapped with %s).", blabel, dp_key_label(new_key), olabel);
+      if (old_key == DP_KEY_NONE) {
+        snprintf(note, note_size, "%s set to %s (%s unbound).", blabel, dp_key_label(new_key), olabel);
+      } else {
+        snprintf(note, note_size, "%s set to %s (swapped with %s).", blabel, dp_key_label(new_key), olabel);
+      }
     } else {
       snprintf(note, note_size, "%s key set to %s.", blabel, dp_key_label(new_key));
     }
@@ -702,11 +768,12 @@ int dp_controls_rebind_key(
   return 1;
 }
 
-int dp_controls_rebind_pad(
+int dp_controls_rebind_pad_styled(
   dp_controls_store *store,
   dp_console_controls *cc,
   uint32_t button_index,
   dp_pad_code new_pad,
+  int pad_style,
   char *note,
   size_t note_size
 ) {
@@ -720,17 +787,14 @@ int dp_controls_rebind_pad(
   dp_button_label(target->name, blabel, sizeof blabel);
 
   int swapped_idx = -1;
-  if (new_pad != DP_PAD_NONE) {
+  if (new_pad != DP_PAD_NONE && new_pad != old_pad) {
     for (uint32_t i = 0u; i < cc->button_count; i++) {
       if (i == button_index) continue;
       if (cc->buttons[i].pad == new_pad) {
-        if (swapped_idx < 0) {
-          cc->buttons[i].pad = old_pad;
-          swapped_idx = (int)i;
-        } else {
-          cc->buttons[i].pad = DP_PAD_NONE;
-        }
+        cc->buttons[i].pad = old_pad;
+        swapped_idx = (int)i;
         sync_button_store(store, cc->console_id, &cc->buttons[i]);
+        break;
       }
     }
   }
@@ -739,15 +803,69 @@ int dp_controls_rebind_pad(
   sync_button_store(store, cc->console_id, target);
 
   if (note && note_size > 0u) {
-    if (swapped_idx >= 0) {
-      char olabel[64];
-      dp_button_label(cc->buttons[swapped_idx].name, olabel, sizeof olabel);
-      snprintf(note, note_size, "%s set to %s (swapped with %s).", blabel, dp_pad_label(new_pad), olabel);
+    if (new_pad == DP_PAD_NONE) {
+      snprintf(note, note_size, "%s controller unbound.", blabel);
     } else {
-      snprintf(note, note_size, "%s controller set to %s.", blabel, dp_pad_label(new_pad));
+      const char *plabel = dp_pad_label_for(new_pad, pad_style);
+      if (swapped_idx >= 0) {
+        char olabel[64];
+        dp_button_label(cc->buttons[swapped_idx].name, olabel, sizeof olabel);
+        if (old_pad == DP_PAD_NONE) {
+          snprintf(note, note_size, "%s set to %s (%s unbound).", blabel, plabel, olabel);
+        } else {
+          snprintf(note, note_size, "%s set to %s (swapped with %s).", blabel, plabel, olabel);
+        }
+      } else {
+        snprintf(note, note_size, "%s controller set to %s.", blabel, plabel);
+      }
     }
   }
   return 1;
+}
+
+int dp_controls_rebind_pad(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_pad_styled(store, cc, button_index, new_pad, 0, note, note_size);
+}
+
+int dp_controls_unbind_key(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_key(store, cc, button_index, DP_KEY_NONE, note, note_size);
+}
+
+int dp_controls_unbind_pad(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_pad_styled(store, cc, button_index, DP_PAD_NONE, 0, note, note_size);
+}
+
+void dp_controls_reset_key(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {
+  if (!cc || button_index >= cc->button_count) return;
+  dp_button_binding *b = &cc->buttons[button_index];
+  b->key = b->default_key;
+  sync_button_store(store, cc->console_id, b);
+}
+
+void dp_controls_reset_pad(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {
+  if (!cc || button_index >= cc->button_count) return;
+  dp_button_binding *b = &cc->buttons[button_index];
+  b->pad = b->default_pad;
+  sync_button_store(store, cc->console_id, b);
 }
 
 void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {

@@ -115,16 +115,19 @@ static void test_layout_plain_screen(void) {
   dp_touch_ui_compute_layout(400, 800, 1.0f, &sa, 240, 160, 1, &lay);
   assert(lay.scale == 1.0f && lay.area_w == 400 && lay.area_h == 800 && lay.pad_size == 128);
   assert(is_rect(&lay.menu_btn, 28, 26, 44, 44));
-  assert(is_rect(&lay.dpad, 26, 636, 128, 128) && is_rect(&lay.face, 238, 636, 128, 128));
-  assert(is_rect(&lay.y_btn, 278, 636, 49, 49) && is_rect(&lay.a_btn, 278, 715, 49, 49));
-  assert(is_rect(&lay.lt_btn, 28, 592, 56, 26) && is_rect(&lay.rt_btn, 308, 592, 56, 26));
+  /* Portrait overlap clamp applies at k == 1.0f too so Face stays clear of Select/Start */
+  assert(is_rect(&lay.dpad, 26, 636, 128, 128) && is_rect(&lay.face, 244, 636, 128, 128));
+  assert(lay.face.x - (lay.select_btn.x + lay.select_btn.w) >= 8);
+  assert(is_rect(&lay.y_btn, 284, 636, 49, 49) && is_rect(&lay.a_btn, 284, 715, 49, 49));
+  assert(is_rect(&lay.lt_btn, 28, 592, 56, 26) && is_rect(&lay.rt_btn, 314, 592, 56, 26));
   assert(is_rect(&lay.select_btn, 164, 664, 72, 30) && is_rect(&lay.start_btn, 164, 710, 72, 30));
   assert(is_rect(&lay.game_rect, 80, 249, 240, 160));
 
   dp_touch_ui_compute_layout(3840, 2160, 1.0f, NULL, 240, 160, 1, &lay);
   assert(lay.scale == 1.0f && lay.area_w == 3840 && lay.area_h == 2160 && lay.pad_size == 148);
-  assert(is_rect(&lay.menu_btn, 16, 16, 44, 44) && is_rect(&lay.dpad, 14, 1998, 148, 148));
-  assert(is_rect(&lay.select_btn, 14, 74, 72, 30) && is_rect(&lay.start_btn, 3754, 14, 72, 30));
+  /* In landscape, Menu sits top-center safely separated from top-left Select and top-right Start */
+  assert(is_rect(&lay.menu_btn, 1898, 16, 44, 44) && is_rect(&lay.dpad, 14, 1998, 148, 148));
+  assert(is_rect(&lay.select_btn, 14, 14, 72, 30) && is_rect(&lay.start_btn, 3754, 14, 72, 30));
 }
 
 /* A phone of 1080 by 2400 whose system asks for everything 2.625 times as large, 2.75 to the nearest quarter: its pad
@@ -162,7 +165,13 @@ static void test_layout_dense_phone(void) {
     }
     /* and no further in than that takes */
     const dp_touch_safe_area *edge = &on[i].edge;
-    assert(lay.menu_btn.x == edge->left + 2 && lay.menu_btn.y == edge->top + 2);
+    if (lay.portrait) {
+      assert(lay.menu_btn.x == edge->left + 2 && lay.menu_btn.y == edge->top + 2);
+    } else {
+      assert(lay.menu_btn.y == edge->top + 2);
+      assert(lay.menu_btn.x >= lay.select_btn.x + lay.select_btn.w + 24);
+      assert(lay.start_btn.x >= lay.menu_btn.x + lay.menu_btn.w + 24);
+    }
     assert(lay.dpad.x == edge->left && lay.dpad.y + lay.dpad.h == lay.area_h - edge->bottom);
     assert(lay.face.x + lay.face.w == lay.area_w - edge->right && lay.face.y == lay.dpad.y);
 
@@ -576,6 +585,7 @@ static void test_profile_and_settings_row(void) {
   assert(prof->settings.touch_opacity == 60);
   (void)err;
   (void)dir;
+  dp_settings_ui_free(sui);
   free(sui);
   free(prof);
 }
@@ -843,30 +853,118 @@ static void test_face_button_thumb_roll(void) {
     dp_touch_ui_handle_pointer(&ui, &lay, 11u, ax, ay, DP_TOUCH_MOVE);
     assert(ui.held_pad_mask == (1u << DP_PAD_A));
 
-    /* Roll onto X then Y */
+    /* Roll onto Y then bridge Y+B (run+jump single-thumb roll) */
     dp_touch_ui_handle_pointer(&ui, &lay, 11u, (ax + xx) * 0.5f, (ay + xy) * 0.5f, DP_TOUCH_MOVE);
     assert(ui.held_pad_mask == ((1u << DP_PAD_A) | (1u << DP_PAD_X)));
     dp_touch_ui_handle_pointer(&ui, &lay, 11u, xx, xy, DP_TOUCH_MOVE);
     assert(ui.held_pad_mask == (1u << DP_PAD_X));
     dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, yy, DP_TOUCH_MOVE);
     assert(ui.held_pad_mask == (1u << DP_PAD_Y));
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, (yx + bx) * 0.5f, (yy + by) * 0.5f, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == ((1u << DP_PAD_Y) | (1u << DP_PAD_B)));
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, yy, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == (1u << DP_PAD_Y));
 
-    /* Slight drift outside face cluster keeps last button held until lifted */
+    /* Slight drift within generous outer margin keeps last button held */
     dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, (float)(lay.face.y - 6) * lay.scale, DP_TOUCH_MOVE);
     assert(ui.held_pad_mask == (1u << DP_PAD_Y));
 
+    /* Sliding past generous outer margin releases face buttons cleanly so none stick held */
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, (float)(lay.face.y - 40) * lay.scale, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == 0u);
     dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, yy, DP_TOUCH_UP);
     assert(ui.held_pad_mask == 0u);
 
-    /* Shoulder finger sliding onto face buttons does not hijack face cluster */
+    /* Shoulder finger stays held on slight drift, and releases cleanly without hijacking face buttons when dragged far away */
     float rbx = mid_x(&lay, &lay.rb_btn), rby = mid_y(&lay, &lay.rb_btn);
     dp_touch_ui_handle_pointer(&ui, &lay, 12u, rbx, rby, DP_TOUCH_DOWN);
     assert(ui.held_pad_mask == (1u << DP_PAD_RB));
-    dp_touch_ui_handle_pointer(&ui, &lay, 12u, ax, ay, DP_TOUCH_MOVE);
+    dp_touch_ui_handle_pointer(&ui, &lay, 12u, rbx, rby - 10.0f * lay.scale, DP_TOUCH_MOVE);
     assert(ui.held_pad_mask == (1u << DP_PAD_RB));
+    dp_touch_ui_handle_pointer(&ui, &lay, 12u, ax, ay, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == 0u);
     dp_touch_ui_handle_pointer(&ui, &lay, 12u, ax, ay, DP_TOUCH_UP);
     assert(ui.held_pad_mask == 0u);
   }
+}
+
+static void test_console_aware_and_virtual_stick(void) {
+  dp_touch_layout lay;
+  dp_touch_ui ui;
+
+  /* GBA: 2-shoulder full-width >=40px tall L/R pills, hides X/Y and LT/RT */
+  dp_touch_ui_compute_layout_for(800, 480, 1.0f, NULL, 240, 160, 1, "gba", &lay);
+  assert(lay.single_shoulders == 1);
+  assert(lay.lb_btn.h >= 40 && lay.rb_btn.h >= 40);
+  assert(lay.lb_btn.w == lay.pad_size - 4 && lay.rb_btn.w == lay.pad_size - 4);
+  assert(strcmp(lay.lb_label, "L") == 0 && strcmp(lay.rb_label, "R") == 0);
+  assert(lay.lt_btn.w == 0 && lay.rt_btn.w == 0);
+  assert(lay.x_btn.w == 0 && lay.y_btn.w == 0);
+  assert(lay.a_btn.w > 0 && lay.b_btn.w > 0);
+  assert(lay.stick.w == 0);
+
+  /* GBA B+A diagonal chord works cleanly on enlarged 2-button face cluster */
+  dp_touch_ui_init(&ui, 60);
+  dp_touch_ui_set_console(&ui, "gba");
+  float gba_ax = mid_x(&lay, &lay.a_btn), gba_ay = mid_y(&lay, &lay.a_btn);
+  float gba_bx = mid_x(&lay, &lay.b_btn), gba_by = mid_y(&lay, &lay.b_btn);
+  dp_touch_ui_handle_pointer(&ui, &lay, 70u, (gba_ax + gba_bx) * 0.5f, (gba_ay + gba_by) * 0.5f, DP_TOUCH_DOWN);
+  assert(ui.held_pad_mask == ((1u << DP_PAD_A) | (1u << DP_PAD_B)));
+  dp_touch_ui_handle_pointer(&ui, &lay, 70u, gba_ax, gba_ay, DP_TOUCH_UP);
+
+  /* NES / GB / GBC: hides all shoulders and X/Y */
+  static const char *TWO_BTN[] = { "nes", "gb", "gbc" };
+  for (size_t i = 0u; i < sizeof TWO_BTN / sizeof TWO_BTN[0]; i++) {
+    dp_touch_ui_compute_layout_for(400, 800, 1.0f, NULL, 256, 240, 1, TWO_BTN[i], &lay);
+    assert(lay.lt_btn.w == 0 && lay.lb_btn.w == 0 && lay.rb_btn.w == 0 && lay.rt_btn.w == 0);
+    assert(lay.shoulders_left.w == 0 && lay.shoulders_right.w == 0);
+    assert(lay.x_btn.w == 0 && lay.y_btn.w == 0);
+    assert(lay.a_btn.w > 0 && lay.b_btn.w > 0 && lay.dpad.w > 0);
+    assert(lay.stick.w == 0);
+  }
+
+  /* Portrait overlap clamp prevents D-pad/Face collision with Select/Start even with huge safe area at k == 1.0f */
+  dp_touch_safe_area big_sa = { 24, 36, 48, 48 };
+  dp_touch_ui_compute_layout_for(400, 800, 1.0f, &big_sa, 240, 160, 1, "snes", &lay);
+  assert(!rects_overlap_chk(&lay.dpad, &lay.select_btn));
+  assert(!rects_overlap_chk(&lay.face, &lay.select_btn));
+  assert(!rects_overlap_chk(&lay.dpad, &lay.start_btn));
+  assert(!rects_overlap_chk(&lay.face, &lay.start_btn));
+
+  /* Stick-enabled consoles (PS1 / N64 / PSP / GameCube) render virtual analog stick populating left_x / left_y */
+  dp_touch_ui_compute_layout_for(800, 480, 1.0f, NULL, 320, 240, 1, "ps1", &lay);
+  assert(lay.stick.w >= 80 && lay.stick.h >= 80);
+  assert(!rects_overlap_chk(&lay.stick, &lay.dpad));
+  assert(!rects_overlap_chk(&lay.stick, &lay.face));
+  dp_touch_ui_init(&ui, 60);
+  dp_touch_ui_set_console(&ui, "ps1");
+  dp_console_controls ps1_cc;
+  dp_controls_resolve(NULL, "ps1", NULL, NULL, 0u, &ps1_cc);
+
+  float scx = mid_x(&lay, &lay.stick), scy = mid_y(&lay, &lay.stick);
+  dp_touch_ui_handle_pointer(&ui, &lay, 81u, scx, scy, DP_TOUCH_DOWN);
+  assert(ui.stick_held == 1 && fabsf(ui.stick_x) < 0.01f && fabsf(ui.stick_y) < 0.01f);
+  dp_touch_ui_handle_pointer(&ui, &lay, 81u, scx + (float)lay.stick.w * 0.45f, scy - (float)lay.stick.h * 0.25f, DP_TOUCH_MOVE);
+  dp_input in;
+  memset(&in, 0, sizeof in);
+  (void)dp_touch_ui_step_input(&ui, &ps1_cc, &in);
+  assert(in.left_x > 20000 && in.left_y < -10000);
+  assert((ui.held_pad_mask & (1u << DP_PAD_LSTICK_RIGHT)) != 0u);
+  assert((ui.held_pad_mask & (1u << DP_PAD_LSTICK_UP)) != 0u);
+
+  /* Render both GBA and PS1 overlays cleanly into RGBA canvas */
+  alloc_fb(800, 480, 0x00000000u);
+  dp_touch_ui_render_rgba(&ui, &lay, g_rgba, 800, 480);
+  assert(px_at(lay.stick.x + lay.stick.w / 2, lay.stick.y + 1) != 0u);
+  dp_touch_ui_handle_pointer(&ui, &lay, 81u, scx, scy, DP_TOUCH_UP);
+  assert(ui.stick_held == 0 && ui.stick_x == 0.0f && ui.stick_y == 0.0f);
+
+  /* Portrait PS1 places virtual analog stick cleanly below game_rect */
+  dp_touch_ui_compute_layout_for(400, 800, 1.0f, NULL, 320, 240, 1, "ps1", &lay);
+  assert(lay.stick.w >= 80 && !rects_overlap_chk(&lay.stick, &lay.game_rect));
+  assert(!rects_overlap_chk(&lay.stick, &lay.shoulders_left));
+  free(g_rgba);
+  g_rgba = NULL;
 }
 
 int main(void) {
@@ -879,6 +977,7 @@ int main(void) {
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
   test_face_button_thumb_roll();
+  test_console_aware_and_virtual_stick();
   test_finger_on_a_menu();
   test_render_palette_alpha_and_circles();
   test_profile_and_settings_row();
