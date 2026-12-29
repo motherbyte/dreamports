@@ -2294,32 +2294,31 @@ void dp_touch_editor_render_rgba(
     }
   }
 
-  /* Live floating status pill on the selected group ("D-pad · 110% · +12, -8") */
-  dp_touch_rect sboxes[2];
-  if (editor_group_boxes(layout, sel, sboxes) > 0) {
-    const dp_touch_group_adj *adjs = editor_active_adjs_c(ed, layout);
-    int spct = clamp_scale_pct(adjs[sel].scale_pct);
+  /* 5. Auto-flipping floating toolbar (top-center or bottom-center) */
+  editor_toolbar tb;
+  editor_toolbar_layout(ed, layout, &ed->last_safe, &tb);
+  ed_notched_box(rgba, width, height, tb.bar.x, tb.bar.y, tb.bar.w, tb.bar.h, pal->paper, pal->line);
+
+  /* Live floating status pill anchored cleanly beside the toolbar ("D-pad · 110% · +12, -8") */
+  {
+    const dp_touch_group_adj *padjs = editor_active_adjs_c(ed, layout);
+    int spct = clamp_scale_pct(padjs[sel].scale_pct);
     char pill[96];
     snprintf(pill, sizeof pill, "%s \xC2\xB7 %d%% \xC2\xB7 %+d, %+d",
-             editor_group_name(sel), spct, adjs[sel].dx, adjs[sel].dy);
+             editor_group_name(sel), spct, padjs[sel].dx, padjs[sel].dy);
     int pscale = (width >= 480) ? 2 : 1;
-    int pw = ed_text_width(pill, pscale) + 16;
-    int ph = 7 * pscale + 10;
-    int px = sboxes[0].x + (sboxes[0].w - pw) / 2;
-    int py = sboxes[0].y - ph - 8;
-    if (py < 8) py = sboxes[0].y + sboxes[0].h + 8;
+    int pw = ed_text_width(pill, pscale) + 18;
+    int ph = 7 * pscale + 14;
+    int px = tb.bar.x + (tb.bar.w - pw) / 2;
+    int py = ed->toolbar_at_bottom ? (tb.bar.y - ph - 8) : (tb.bar.y + tb.bar.h + 8);
     if (px < 6) px = 6;
     if (px + pw > width - 6) px = width - 6 - pw;
+    if (py < 6) py = 6;
     if (py + ph > height - 6) py = height - 6 - ph;
     dp_touch_rect pr = { px, py, pw, ph };
     ed_notched_box(rgba, width, height, pr.x, pr.y, pr.w, pr.h, pal->paper, pal->blue);
     ed_draw_text_centered(rgba, width, height, &pr, pscale, pal->ink, pill);
   }
-
-  /* 5. Auto-flipping floating toolbar (top-center or bottom-center) */
-  editor_toolbar tb;
-  editor_toolbar_layout(ed, layout, &ed->last_safe, &tb);
-  ed_notched_box(rgba, width, height, tb.bar.x, tb.bar.y, tb.bar.w, tb.bar.h, pal->paper, pal->line);
 
   if (tb.show_badge) {
     const char *orient = layout->portrait

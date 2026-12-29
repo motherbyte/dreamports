@@ -866,7 +866,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
           int fw = sws[i] - (i == 0 ? 2 : 2);
           if (fw < 0) fw = 0;
           if (act) {
-            dp_ui_fill_rect(band, W, BH, fx, scy + 2, fw, lay.scope_h - 4, pal->act);
+            dp_ui_fill_rect(band, W, BH, fx, scy + 2, fw, lay.scope_h - 4, pal->sky);
           } else if (hov) {
             dp_ui_fill_rect(band, W, BH, fx, scy + 2, fw, lay.scope_h - 4, pal->hover);
           }
@@ -881,7 +881,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
           int tx = sxs[i] + (sws[i] - tw) / 2;
           if (tx < sxs[i] + 6) tx = sxs[i] + 6;
           dp_font_draw_clipped(band, W, BH, tx, text_y(scy, lay.scope_h, DP_FONT_13_5),
-                               sws[i] - 10, DP_FONT_13_5, act ? pal->on_act : pal->ink, slbls[i]);
+                               sws[i] - 10, DP_FONT_13_5, act ? DP_TOK_ON_SKY : pal->ink, slbls[i]);
         }
       } else if (ui->ports_enabled && lay.ports_x > lay.list_x + 120) {
         dp_font_draw(band, W, BH, lay.list_x, text_y(lay.ports_y + oy, lay.ports_h, DP_FONT_13_5),
@@ -902,7 +902,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
           int fw = pw - (p == 0 ? 2 : 0) - (p == 3 ? 2 : 0);
           if (fw < 0) fw = 0;
           if (act) {
-            dp_ui_fill_rect(band, W, BH, fx, py0 + 2, fw, lay.ports_h - 4, pal->act);
+            dp_ui_fill_rect(band, W, BH, fx, py0 + 2, fw, lay.ports_h - 4, pal->sky);
           } else if (hov) {
             dp_ui_fill_rect(band, W, BH, fx, py0 + 2, fw, lay.ports_h - 4, pal->hover);
           }
@@ -920,11 +920,15 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
           int cx0 = px + (pw - content_w) / 2;
           if (cx0 < px + 4) cx0 = px + 4;
           if (conn) {
-            dp_ui_fill_rect(band, W, BH, cx0, py0 + (lay.ports_h - 6) / 2, 6, 6, pal->ok);
+            int dot_y = py0 + (lay.ports_h - 6) / 2;
+            if (act) {
+              dp_ui_fill_rect(band, W, BH, cx0 - 1, dot_y - 1, 8, 8, DP_TOK_ON_SKY);
+            }
+            dp_ui_fill_rect(band, W, BH, cx0, dot_y, 6, 6, pal->ok);
             cx0 += 11;
           }
           dp_font_draw(band, W, BH, cx0, text_y(py0, lay.ports_h, DP_FONT_13_5),
-                       DP_FONT_13_5, act ? pal->on_act : pal->ink, plbl);
+                       DP_FONT_13_5, act ? DP_TOK_ON_SKY : pal->ink, plbl);
         }
       }
     }

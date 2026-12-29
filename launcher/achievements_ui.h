@@ -27,7 +27,7 @@ extern "C" {
 #define DP_ACHIEVEMENT_TOAST_HEIGHT 56
 #define DP_ACHIEVEMENTS_UI_MAX_ORDERED 512
 #define DP_HUD_TOAST_QUEUE_MAX 8
-#define DP_PERF_HUD_MAX_W 264
+#define DP_PERF_HUD_MAX_W 340
 #define DP_PERF_HUD_MAX_H 44
 
 typedef enum dp_toast_accent {
