@@ -20,11 +20,12 @@
 
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { arch, availableParallelism, platform } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { LOCAL } from '../lib/paths.mjs';
+import { makeOnce } from '../lib/shared.mjs';
 import { fetchChecked } from '../lib/download.mjs';
 
 const PORT = 'https://raw.githubusercontent.com/decomp-meadow/ee-gcc-macos/5d7d41618273ee13ea1219c96d724bc5e63cce00';
@@ -47,8 +48,9 @@ export const EE_GCC = {
     ],
   },
 };
+// every folder of work on this computer has the compiler from here (../lib/workspace.mjs)
 const FOLDER = join(LOCAL, 'ps2', 'ee-gcc');
-// what this file is, so a build made by another version of it is made again
+// what this file is, so a build made by another version of it is made again, beside it, as another folder may use that
 const RECIPE = createHash('sha1').update(readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 // the computers it builds on, by the name GCC's configure knows each by
 const HOSTS = { 'linux-x64': 'x86_64-pc-linux-gnu', 'linux-arm64': 'aarch64-unknown-linux-gnu', 'darwin-x64': 'x86_64-apple-darwin', 'darwin-arm64': 'aarch64-apple-darwin' };
@@ -105,7 +107,10 @@ export async function ensureEeGcc(version = '2.9-ee-991111-01', log = console.lo
   const known = EE_GCC[version];
   if (!known) throw new Error(`The tools build Sony's EE-GCC ${Object.keys(EE_GCC).join(', ')} for the PlayStation 2, and not ${version}.`);
   const paths = eeGccPaths(version);
-  if (existsSync(join(paths.folder, 'checked'))) return paths;
+  return makeOnce(FOLDER, () => (existsSync(join(paths.folder, 'checked')) ? paths : null), () => build(version, known, paths, log), { doing: `building Sony's EE-GCC ${version}` });
+}
+
+async function build(version, known, paths, log) {
   const host = HOSTS[`${platform()}-${arch()}`];
   if (!host) throw new Error(`Sony's compiler for the PlayStation 2 is built on Linux and on a Mac, and not on ${platform()} ${arch()}: on Windows, the tools run in WSL.`);
   // what the build runs, before a few minutes go on getting the source
@@ -186,13 +191,12 @@ export async function ensureEeGcc(version = '2.9-ee-991111-01', log = console.lo
       if (got !== sha256) throw new Error(`The EE-GCC built here doesn't make the original's object of ${file} with ${flags.join(' ')}, so it isn't kept: the tools' build of it differs from Sony's on this computer.`);
     }
     writeFileSync(join(made, 'checked'), `${known.selftest.length} objects the same as the original compiler's\n`);
-    for (const name of existsSync(FOLDER) ? readdirSync(FOLDER) : []) if (name.startsWith(`${version}-`)) rmSync(join(FOLDER, name), { recursive: true, force: true });
+    rmSync(paths.folder, { recursive: true, force: true });
     renameSync(made, paths.folder);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
   log(`Sony's EE-GCC ${version} is built, and makes the original compiler's objects.`);
-  return paths;
 }
 
 // a folder of its own for one run, in .dreamports/tmp

@@ -61,6 +61,34 @@ export function writeWhole(file, text) {
   }
 }
 
+// how long a folder waits for another that's making what it needs, which takes a slow computer many minutes, and what
+// this process is making, by the folder it goes in
+export const MAKING = 30 * 60 * 1000;
+const turns = new Map();
+
+/**
+ * Something several folders of work share in `dir` that takes minutes to make, such as a compiler: what `found()`
+ * gives once it's there, which it says with anything but null. Where it isn't, `make()` makes it, one at a time on this
+ * computer, so of several folders that need it at once one makes it and the others wait and find it (#2870). In this
+ * process too, as waiting for the turn stops everything else the process does. So `make` never asks for another thing
+ * of the same `dir`.
+ */
+export async function makeOnce(dir, found, make, { doing }) {
+  const there = found();
+  if (there !== null) return there;
+  const turn = (turns.get(dir) ?? Promise.resolve()).then(() => {
+    mkdirSync(dir, { recursive: true });
+    return oneAtATime(dir, async () => {
+      if (found() === null) await make();
+      return found();
+    }, { wait: MAKING, doing });
+  });
+  const settled = turn.then(() => {}, () => {});
+  turns.set(dir, settled);
+  settled.then(() => { if (turns.get(dir) === settled) turns.delete(dir); });
+  return turn;
+}
+
 /**
  * Installs a tool in `folder`, which other folders of work may share: `fill(making)` writes it in a folder of its own
  * beside, and it's moved into place in one go, so a session stopped halfway leaves nothing that looks whole. `whole()`

@@ -23,6 +23,7 @@ import { arch, platform } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { LOCAL } from '../lib/paths.mjs';
+import { makeOnce } from '../lib/shared.mjs';
 import { fetchChecked } from '../lib/download.mjs';
 import { filesIn } from '../lib/binaryen.mjs';
 
@@ -51,6 +52,7 @@ export const WIBO = {
   'darwin-x64': { url: `${WIBO_RELEASE}/wibo-macos`, sha256: '2b3000ef6a7a490c24ccd71967735ae0005e218922e51806cca1b8d77fd3cf7c' },
   'darwin-arm64': { url: `${WIBO_RELEASE}/wibo-macos`, sha256: '2b3000ef6a7a490c24ccd71967735ae0005e218922e51806cca1b8d77fd3cf7c', rosetta: true },
 };
+// every folder of work on this computer has the compilers from here (../lib/workspace.mjs)
 const FOLDER = join(LOCAL, 'ps2', 'sn-gcc');
 
 /** Whether a Mac with Apple's chip has Rosetta 2, which runs wibo's build for Intel's chip. */
@@ -63,12 +65,11 @@ export async function ensureWibo(log = console.log) {
   if (!known) throw new Error(`SN Systems' compilers are programs for Windows, which wibo runs on Linux on Intel's or AMD's chip and on a Mac, and not on ${platform()} ${arch()}: on Windows, the tools run in WSL.`);
   if (known.rosetta && !hasRosetta()) throw new Error('SN Systems\' compilers run through wibo, which a Mac with Apple\'s chip runs through Rosetta 2, Apple\'s own translator, and this Mac hasn\'t it yet: softwareupdate --install-rosetta installs it, from Apple.');
   const file = join(FOLDER, `wibo-${known.sha256.slice(0, 12)}`);
-  if (existsSync(file)) return file;
-  log('Getting wibo 1.2.0, which runs the compiler\'s programs for Windows (decompals/wibo, MIT)…');
-  mkdirSync(FOLDER, { recursive: true });
-  writeFileSync(`${file}.part`, await fetchChecked(known.url, known.sha256, 'wibo 1.2.0'), { mode: 0o755 });
-  renameSync(`${file}.part`, file);
-  return file;
+  return makeOnce(FOLDER, () => (existsSync(file) ? file : null), async () => {
+    log('Getting wibo 1.2.0, which runs the compiler\'s programs for Windows (decompals/wibo, MIT)…');
+    writeFileSync(`${file}.part`, await fetchChecked(known.url, known.sha256, 'wibo 1.2.0'), { mode: 0o755 });
+    renameSync(`${file}.part`, file);
+  }, { doing: 'getting wibo' });
 }
 
 // runs the driver of a build in `cwd`, its temporary files in `temporary`: through wibo, or by itself on Windows
@@ -100,7 +101,10 @@ export async function ensureSnGcc(version, log = console.log) {
   const known = SN_GCC[version];
   if (!known) throw new Error(`The tools fetch SN Systems' GCC ${Object.keys(SN_GCC).join(', ')}, and not ${version}.`);
   const wibo = await ensureWibo(log), folder = join(FOLDER, `${version}-${known.sha256.slice(0, 12)}`);
-  if (existsSync(join(folder, 'checked'))) return { wibo, folder };
+  return makeOnce(FOLDER, () => (existsSync(join(folder, 'checked')) ? { wibo, folder } : null), () => fetchBuild(version, known, wibo, folder, log), { doing: `getting SN Systems' GCC ${version}` });
+}
+
+async function fetchBuild(version, known, wibo, folder, log) {
   log(`Getting SN Systems' GCC ${version} for the PlayStation 2, from decompme/compilers' release…`);
   const files = filesIn(gunzipSync(await fetchChecked(known.url, known.sha256, `SN Systems' GCC ${version}`)));
   const making = `${folder}.making-${process.pid}`;
@@ -123,7 +127,6 @@ export async function ensureSnGcc(version, log = console.log) {
   } finally {
     rmSync(making, { recursive: true, force: true });
   }
-  return { wibo, folder };
 }
 
 /**
