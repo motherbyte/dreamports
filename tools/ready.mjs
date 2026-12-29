@@ -7,7 +7,8 @@
 // the whole of it kept in .dreamports/ready/, as their full output costs an agent thousands of tokens on every request after it.
 // Once everything passes it prints the two lines of numbers a pull request asks for, before and after (#2888).
 // With --joined, which `update` gives it for a merge of two sides that each passed all of it, the type checks, the unit tests and
-// the site's build are left out, and the version in C is built alone (lib/both-passed.mjs, #2894).
+// the site's build are left out, and the version in C is built alone (lib/both-passed.mjs, #2894). They're left out too when
+// nothing but notes changed since they last passed here, which the notes' check and the test that reads real notes cover (#2912).
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,7 +25,7 @@ import { asksForProofs, groupNamed } from './lib/proofs.mjs';
 import { tasksOf } from './lib/part-functions.mjs';
 import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
 import { readProof } from './readme.mjs';
-import { notePassed, treeOf } from './lib/both-passed.mjs';
+import { forget, lastPassed, notePassed, onlyNotesSince, treeOf } from './lib/both-passed.mjs';
 import { buildGame } from './lib/c.mjs';
 
 const KEPT_LINES = 30;
@@ -232,16 +233,23 @@ export async function run(args) {
   ];
   // the files as the checks start on them, which is what passes when they're still the same after
   const tree = treeHere();
+  const last = lastPassed(), reworded = !merging(REPO) && onlyNotesSince(tree, game, { last });
   if (joined) await joinedChecks(game, recordStep, failed);
-  else step('check', checkCmd);
-  if (!joined && !failed.length) {
+  else if (reworded) {
+    console.log('check and build: these files passed them here but for their notes, which are all that changed since, so only what reads a note is checked again.');
+    step('what reads a note', [process.execPath, ['--test', join(REPO, 'tools', 'test', 'notes.test.mjs')]]);
+  } else {
+    forget(tree);
+    step('check', checkCmd);
+  }
+  if (!joined && !reworded && !failed.length) {
     const [buildProg, buildArgs, buildOpts = {}] = npm('build');
     // nobody sees this build, so its Make pages show what dreamports.net last read from GitHub (src/lib/making.ts)
     const finalOpts = { ...buildOpts, env: { ...process.env, DP_LAST_READ: '1', ...(onlyThisGame ? { DP_READY_GAME: baseGame } : {}) } };
     step('build', [buildProg, buildArgs, finalOpts]);
   }
   if (!joined && !failed.length) {
-    if (tree && treeHere() === tree) notePassed({ game, tree });
+    if (tree && treeHere() === tree) notePassed({ game, tree, reworded, joined: reworded && Boolean(last.joined) });
   }
   // a pull request says both numbers as main has them where the branch started, and as the code is now, committed or
   // not. `share` writes them too, with the preview it publishes

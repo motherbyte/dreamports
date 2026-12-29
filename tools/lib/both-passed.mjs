@@ -3,7 +3,8 @@
 // the type checks, the unit tests and the site's build read little a game's files change. A branch that passed `ready`
 // and a main that passed its own checks can still break each other, so `ready` then checks what the two can break
 // together (tools/check.mjs --joined, the game's own build, its proofs and its recordings), and the pull request's
-// Check runs all of it on the two again before anything is merged.
+// Check runs all of it on the two again before anything is merged. It's also how `ready` knows that nothing but a note
+// changed since it passed (#2912).
 
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,6 +16,8 @@ import { settlesItself } from './merge-main.mjs';
 const STAMP = join(LOCAL, 'ready', 'last.json');
 const git = (cwd, args, env = {}) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } });
 const paths = text => text.split('\0').filter(Boolean);
+// the files two trees don't have the same
+const between = (cwd, a, b) => paths(git(cwd, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', a, b]));
 
 // what main writes by itself from the other files, which comes in with every update and which nobody's work is
 const mainsOwn = path => writtenOnMain(path) || path === 'docs/STATUS.md' || path.startsWith('docs/progress/');
@@ -53,14 +56,35 @@ export function lastPassed(file = STAMP) {
   }
 }
 
-/** Notes that these files, a `tree` as treeOf gives one, passed: with `joined`, as two sides that each had. */
-export function notePassed({ game, tree, joined = false }, file = STAMP) {
+/** Notes that these files, a `tree` as treeOf gives one, passed: with `joined`, as two sides that each had, and with
+ *  `reworded`, as files that had but for their notes. */
+export function notePassed({ game, tree, joined = false, reworded = false }, file = STAMP) {
   mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify({ game, tree, ...(joined ? { joined } : { check: true, build: true }), at: new Date().toISOString() }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ game, tree, ...(joined ? { joined } : { check: true, build: true }), ...(reworded ? { reworded } : {}), at: new Date().toISOString() }, null, 2)}\n`);
+}
+
+/** Forgets what passed last when it's these files, which are about to be checked again: they may not pass now. */
+export function forget(tree, file = STAMP) {
+  if (lastPassed(file)?.tree === tree) rmSync(file, { force: true });
 }
 
 /** Whether what passed last is these files. */
 export const passed = (tree, last = lastPassed()) => Boolean(last?.tree) && last.tree === tree && Boolean(last.joined || (last.check && last.build));
+
+// a game's or a kit's note (docs/NOTES.md), which its own check reads, and of the rest only the test of `notes`
+const NOTE = /^(?:games|kit)\/[^/]+\/notes\/[^/]+\.md$/;
+
+/** Whether these files, a `tree` as treeOf gives one, are what passed last for this game but for notes, one at least. */
+export function onlyNotesSince(tree, game, { cwd = REPO, last = lastPassed() } = {}) {
+  if (!tree || !last || last.game !== game || last.tree === tree || !passed(last.tree, last)) return false;
+  try {
+    const changed = between(cwd, last.tree, tree);
+    return changed.length > 0 && changed.every(path => NOTE.test(path));
+  } catch {
+    // git throws away a tree no commit has, in time
+    return false;
+  }
+}
 
 /**
  * Why a merge of main, `target`, left open in the folder, needs every check again, or null when both sides passed them
@@ -72,10 +96,9 @@ export function whyAllAgain(target, { cwd = REPO, last = lastPassed() } = {}) {
   const mine = treeOf(cwd, 'HEAD');
   if (!passed(mine, last)) return 'the branch as it was isn\'t what ready last passed in this folder';
   const theirs = treeOf(cwd, target), now = treeOf(cwd);
-  const between = (a, b) => paths(git(cwd, ['diff-tree', '-r', '-z', '--name-only', '--no-renames', a, b]));
-  const code = between(mine, theirs).find(path => !isContent(path));
+  const code = between(cwd, mine, theirs).find(path => !isContent(path));
   if (code) return `the two sides differ in more than games' files, such as ${code}`;
-  const fromMain = new Set(between(theirs, now));
-  const neither = between(mine, now).find(path => fromMain.has(path) && !settlesItself(path));
+  const fromMain = new Set(between(cwd, theirs, now));
+  const neither = between(cwd, mine, now).find(path => fromMain.has(path) && !settlesItself(path));
   return neither ? `${neither} isn't as either side had it` : null;
 }
