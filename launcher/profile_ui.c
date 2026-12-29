@@ -841,7 +841,7 @@ static void pf_draw_corners(const dp_profile_ui *ui, const dp_profile_view *view
   dp_logo_colour colour = view ? view->logo_colour : DP_LOGO_COLOUR_DEEP;
   int snd = view ? view->menu_sounds : 0;
   dp_ui_input_mode mode = view ? view->input_mode : DP_UI_INPUT_KEYS;
-  dp_mark_draw(fb, W, H, 20, (top_h - 26) / 2, 26, pose, colour, ui->theme_mode, 1);
+  dp_mark_draw(fb, W, H, DP_TOK_BAR_MARK_X, (top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, pose, colour, ui->theme_mode, 1);
   dp_ui_status_box st = ui->last_status;
   int snd_hov = pf_pt_in(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
   if (snd_hov && ui->mouse_down) st.y += 2;

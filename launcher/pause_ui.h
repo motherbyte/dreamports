@@ -32,7 +32,9 @@ typedef enum dp_pause_view {
   DP_PAUSE_VIEW_SETTINGS = 0,
   DP_PAUSE_VIEW_QUIT = 1,
   /* the game stopped by itself: what happened, Rewind where there is a moment to go back to, Send report, Quit */
-  DP_PAUSE_VIEW_STOPPED = 2
+  DP_PAUSE_VIEW_STOPPED = 2,
+  /* dedicated game extras sub-view opened from the Extras button in Settings */
+  DP_PAUSE_VIEW_EXTRAS = 3
 } dp_pause_view;
 
 typedef enum dp_pause_ui_action {

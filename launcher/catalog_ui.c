@@ -1479,7 +1479,7 @@ static void render_topbar(
   uint32_t *fb
 ) {
   int mark_sz = DP_TOK_BAR_MARK_PX;
-  dp_mark_draw(fb, lay->w, lay->h, 20, (lay->top_h - mark_sz) / 2, mark_sz,
+  dp_mark_draw(fb, lay->w, lay->h, DP_TOK_BAR_MARK_X, (lay->top_h - mark_sz) / 2, mark_sz,
                ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT) {

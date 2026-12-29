@@ -197,10 +197,14 @@ static void press_down_the_rows(dp_pause_ui *ui, int *sizes, int *opacities) {
   for (int y = 0; y < 760; y++) {
     int extra = -1;
     ui->touch_opacity = DP_TOUCH_OPACITY_MIN;
+    ui->view = DP_PAUSE_VIEW_SETTINGS;
+    ui->morph_anim = 0;
     const int act = dp_pause_ui_step_input(ui, 0u, 0, 956, y, 1, &extra);
     *sizes += act == DP_PAUSE_ACT_SCALE_NEXT || act == DP_PAUSE_ACT_SCALE_PREV;
     *opacities += act == DP_PAUSE_ACT_OPACITY;
   }
+  ui->view = DP_PAUSE_VIEW_SETTINGS;
+  ui->morph_anim = 0;
 }
 
 /* How far the sheet's rows scroll on a small phone held upright, which can't show them all at once. */
@@ -251,6 +255,7 @@ static int check_sheet_at(dp_pause_ui *ui, int w, int h, int foot, uint32_t *roo
   dp_frame f;
   dp_touch_rect was = { 0 }, now = { 0 };
   int strip = 0, top = 0, covered = 0;
+  int has_notice = (ui->view == DP_PAUSE_VIEW_SETTINGS || ui->view == DP_PAUSE_VIEW_EXTRAS);
   dp_pause_ui_set_viewport(ui, w, h);
   ui->scroll_top = 0;
   ui->focus = 0;
@@ -259,16 +264,16 @@ static int check_sheet_at(dp_pause_ui *ui, int w, int h, int foot, uint32_t *roo
     ui->note[0] = '\0';
     dp_pause_ui_render(ui, &f);
     if (!see_sheet(&f, pal->line, &was)) return fail("the sheet's frame should be whole wherever its rows are");
-    if (ui->view == DP_PAUSE_VIEW_SETTINGS) {
+    if (has_notice) {
       memcpy(plain, f.pixels, all * sizeof *plain);
       dp_pause_ui_set_note(ui, "Sound on", 0);
       dp_pause_ui_render(ui, &f);
       if (!see_sheet(&f, pal->line, &now)) return fail("and with a notice too");
       if (now.x != was.x || now.y != was.y || now.h < was.h) return fail("the sheet should stay where it is with a notice");
       if (now.y + now.h + 10 > h) return fail("and keep clear of the window's edge");
-      if (w > 720 && h >= 760 && now.h != was.h + 26) return fail("in a large window the sheet should make room only while a notice shows");
+      if (w > 720 && h >= 760 && now.h != was.h + 28) return fail("in a large window the sheet should make room only while a notice shows");
       /* the notice has a strip of its own over the foot: above it nothing is new, and in it no row shows */
-      strip = now.h > was.h ? now.h - was.h : 30;
+      strip = now.h > was.h ? now.h - was.h : 32;
       top = now.y + now.h - foot - strip;
       if (memcmp(plain, f.pixels, (size_t)top * (size_t)w * sizeof *plain) != 0) return fail("a notice should neither move nor cover a row");
       if (turn == 0) memcpy(first, f.pixels, all * sizeof *first);
@@ -292,12 +297,12 @@ static int check_sheet_at(dp_pause_ui *ui, int w, int h, int foot, uint32_t *roo
     }
     if (!dp_pause_ui_scroll_wheel(ui, -1)) break;
   }
-  if (ui->view == DP_PAUSE_VIEW_SETTINGS) {
+  if (has_notice) {
     dp_pause_ui_set_note(ui, "Sound on", 0);
     if (dp_pause_ui_scroll_wheel(ui, -1)) return fail("the rows should end where they do without a notice");
   }
   /* at their end the rows leave the strip free, so the last one is seen whole over a notice */
-  if (ui->view == DP_PAUSE_VIEW_SETTINGS && now.h == was.h) {
+  if (has_notice && now.h == was.h) {
     for (int y = top; y < top + strip; y++) {
       for (int x = now.x; x < now.x + now.w; x++) covered += plain[y * w + x] != pal->paper;
     }
@@ -305,49 +310,55 @@ static int check_sheet_at(dp_pause_ui *ui, int w, int h, int foot, uint32_t *roo
   return covered ? fail("the last row should be seen whole above a notice") : 0;
 }
 
-/* On a small phone held upright: the row a notice is about comes up out of its strip, and a finger is on it still. The
-   strip is 30 pixels, at the bottom of a sheet that ends at 628. */
+/* On a small phone held upright: the row a notice is about comes up out of its strip, and a finger is on it still. */
 static int check_pressed_row(dp_pause_ui *ui) {
   int extra = -1;
   ui->note[0] = '\0';
   const int end = scroll_to_the_end(ui);
   dp_pause_ui_set_viewport(ui, 360, 640);
+  const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
+  dp_frame f0;
+  dp_touch_rect sh = { 0 };
+  dp_pause_ui_render(ui, &f0);
+  if (!see_sheet(&f0, pal->line, &sh)) return fail("phone sheet should have a whole frame");
+  const int sheet_bot = sh.y + sh.h;
+  const int note_top = sheet_bot - 32;
   int came_up = 0;
   for (int from = 0; from <= end; from += 7) {
-    for (int y = 70; y < 628; y += 3) {
+    for (int y = 76; y < sheet_bot; y += 3) {
       ui->scroll_top = from;
       ui->note[0] = '\0';
-      const int act = dp_pause_ui_step_input(ui, 0u, 0, 326, y, 1, &extra);
+      const int act = dp_pause_ui_step_input(ui, 0u, 0, 320, y, 1, &extra);
       const int which = extra;
       ui->view = DP_PAUSE_VIEW_SETTINGS;
       ui->morph_anim = 0;
-      if (act != DP_PAUSE_ACT_TOGGLE_SOUND && act != DP_PAUSE_ACT_TOGGLE_EXTRA) continue;
+      if (act != DP_PAUSE_ACT_TOGGLE_SOUND) continue;
       dp_pause_ui_set_note(ui, "Sound on", 0);
-      const int again = dp_pause_ui_step_input(ui, 0u, 0, 326, y, 1, &extra);
-      if (y >= 598 ? again != DP_PAUSE_ACT_NONE : again != act || extra != which) return fail("a finger should be on the same row still");
+      const int again = dp_pause_ui_step_input(ui, 0u, 0, 320, y, 1, &extra);
+      if (y >= note_top ? again != DP_PAUSE_ACT_NONE : again != act || extra != which) return fail("a finger should be on the same row still");
       if (ui->scroll_top == from) continue;
       came_up++;
       /* right above the strip is the row that was pressed, and under it the next is out of sight */
-      if (dp_pause_ui_step_input(ui, 0u, 0, 326, 597, 1, &extra) != act || extra != which) return fail("the row should come up no further than it has to");
+      if (dp_pause_ui_step_input(ui, 0u, 0, 320, note_top - 1, 1, &extra) != act || extra != which) return fail("the row should come up no further than it has to");
       ui->scroll_top++;
-      if (dp_pause_ui_step_input(ui, 0u, 0, 326, 597, 1, &extra) == act && extra == which) return fail("the row should come up whole");
+      if (dp_pause_ui_step_input(ui, 0u, 0, 320, note_top - 1, 1, &extra) == act && extra == which) return fail("the row should come up whole");
     }
   }
   if (!came_up) return fail("no row was under a notice in this check");
 
   /* by key the ring around it is seen whole too, two lines of two pixels, and so is the one around each row after it */
-  const uint32_t blue = dp_theme_palette_for(ui->theme_mode)->blue;
+  const uint32_t blue = pal->blue;
   dp_frame f;
   ui->note[0] = '\0';
   ui->scroll_top = 0;
   ui->focus = 0;
   dp_pause_ui_tick(ui, 4800u);
-  for (int i = 0; i < 9; i++) (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra);
-  if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra) != DP_PAUSE_ACT_TOGGLE_SOUND) return fail("expected Sound to be the tenth row");
+  for (int i = 0; i < 8; i++) (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra);
+  if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra) != DP_PAUSE_ACT_TOGGLE_SOUND) return fail("expected Sound to be the ninth row");
   const int by_key = ui->scroll_top;
   dp_pause_ui_set_note(ui, "Sound on", 0);
   if (by_key <= 0 || ui->scroll_top != by_key) return fail("a row picked by key should be clear of a notice before it comes");
-  for (int row = 9; row < 12; row++) {
+  for (int row = 8; row < 11; row++) {
     dp_pause_ui_render(ui, &f);
     int lines = 0;
     for (int y = 0; y < f.height; y++) {
@@ -356,13 +367,13 @@ static int check_pressed_row(dp_pause_ui *ui) {
       lines += across > 250;
     }
     if (lines != 4) return fail("the ring around the row should be seen whole above a notice");
-    if (row == 10 && ui->scroll_top != by_key + 56) return fail("a key should move the rows as far with a notice as without");
-    if (row == 11 && ui->scroll_top != end) return fail("the last row should bring the rows to their end");
+    if (row == 9 && ui->scroll_top != by_key + 66) return fail("a key should move the rows as far with a notice as without");
+    if (row == 10 && ui->scroll_top != end) return fail("the last row should bring the rows to their end");
     (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra);
   }
   /* and a row reached some other way, by a wheel say, comes up with its ring */
   ui->note[0] = '\0';
-  ui->focus = 9;
+  ui->focus = 8;
   ui->scroll_top = by_key - 34;
   dp_pause_ui_set_note(ui, "Sound on", 0);
   if (ui->scroll_top != by_key) return fail("a row under a notice should come up with the ring around it");
@@ -382,10 +393,50 @@ static int check_pressed_row(dp_pause_ui *ui) {
   return 0;
 }
 
+/* The drop shadow below the sheet must have no unshadowed gap along the bottom edge. */
+static int check_bottom_shadow(dp_pause_ui *ui) {
+  const dp_theme_mode was_mode = ui->theme_mode;
+  const dp_theme_pref was_pref = ui->theme_pref;
+  dp_pause_ui_set_viewport(ui, 1280, 760);
+  dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_KEYS, 0);
+  ui->view = DP_PAUSE_VIEW_SETTINGS;
+  ui->morph_anim = 0;
+  ui->open_anim = 0;
+  ui->close_anim = 0;
+  for (int m = 0; m < 2; m++) {
+    dp_theme_mode mode = m ? DP_THEME_MODE_DARK : DP_THEME_MODE_LIGHT;
+    dp_pause_ui_set_theme(ui, m ? DP_THEME_DARK : DP_THEME_LIGHT, mode);
+    const dp_theme_palette *pal = dp_theme_palette_for(mode);
+    dp_frame f;
+    dp_pause_ui_render(ui, &f);
+    dp_touch_rect sh = { 0 };
+    if (!see_sheet(&f, pal->line, &sh)) return fail("shadow check expected whole sheet frame");
+    if (!ui->bg_blurred) return fail("shadow check expected blurred backdrop");
+    /* Immediately below the 2px bottom border (y = sh.y + sh.h + 2 .. sh.y + sh.h + 10), every pixel across the
+       sheet's middle must be darker than the unshadowed blurred backdrop (no bright transparent strip). */
+    int cx = sh.x + sh.w / 2;
+    int bot_border_end = sh.y + sh.h + 2;
+    for (int dy = 0; dy < 10; dy++) {
+      int y = bot_border_end + dy;
+      if (y >= f.height) break;
+      uint32_t px = seen_at(&f, cx, y);
+      uint32_t bg = ui->bg_blurred[y * ui->bg_w + cx];
+      int luma_px = (int)(px & 0xFFu) + (int)((px >> 8) & 0xFFu) + (int)((px >> 16) & 0xFFu);
+      int luma_bg = (int)(bg & 0xFFu) + (int)((bg >> 8) & 0xFFu) + (int)((bg >> 16) & 0xFFu);
+      if (luma_bg > 30 && luma_px >= luma_bg) {
+        fprintf(stderr, "mode %d dy=%d: shadow pixel luma %d >= bg luma %d\n", m, dy, luma_px, luma_bg);
+        return fail("bottom drop shadow should cover the strip directly beneath the sheet");
+      }
+    }
+  }
+  dp_pause_ui_set_theme(ui, was_pref, was_mode);
+  return 0;
+}
+
 static int check_frame_and_notice(dp_pause_ui *ui) {
   static const struct { int w, h, touch, foot; } on[] = {
     /* phones, upright and on their side, a tablet, and computers' windows, two of them low */
-    { 360, 640, 1, 0 }, { 393, 873, 1, 0 }, { 960, 432, 1, 0 }, { 800, 1280, 1, 0 }, { 1280, 760, 0, 38 }, { 1280, 510, 0, 38 }, { 640, 400, 0, 0 }
+    { 360, 640, 1, 0 }, { 393, 873, 1, 0 }, { 960, 432, 1, 0 }, { 800, 1280, 1, 0 }, { 1280, 760, 0, 48 }, { 1280, 510, 0, 48 }, { 640, 400, 0, 0 }
   };
   const dp_ui_input_mode mode = ui->input_mode;
   const uint32_t extras = ui->extra_count;
@@ -409,10 +460,16 @@ static int check_frame_and_notice(dp_pause_ui *ui) {
     bad = check_sheet_at(ui, 393, h, 0, room);
     if (bad) fprintf(stderr, "393x%d, scrolled %d\n", h, ui->scroll_top);
   }
+  ui->view = DP_PAUSE_VIEW_EXTRAS;
+  dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_KEYS, 0);
+  if (!bad) bad = check_sheet_at(ui, 1280, 760, 48, room);
+  dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_TOUCH, 0);
+  if (!bad) bad = check_sheet_at(ui, 360, 640, 0, room);
   ui->view = DP_PAUSE_VIEW_QUIT;
   if (!bad) bad = check_sheet_at(ui, 640, 240, 0, room);
   ui->view = DP_PAUSE_VIEW_SETTINGS;
   if (!bad) bad = check_pressed_row(ui);
+  if (!bad) bad = check_bottom_shadow(ui);
   free(room);
   dp_pause_ui_set_viewport(ui, 1280, 760);
   dp_pause_ui_set_input_mode(ui, mode, 0);
@@ -455,7 +512,7 @@ static int check_slider(dp_pause_ui *ui) {
     }
   }
   /* its track is a third of the row by 16, with its frame around it */
-  if (on != 105 * 20 || x1 - x0 != 104 || y1 - y0 != 19) return fail("only the slider's own box should take a finger");
+  if (on != 104 * 20 || x1 - x0 != 103 || y1 - y0 != 19) return fail("only the slider's own box should take a finger");
   const int y = (y0 + y1) / 2;
   int last = -1, steps = 0;
   if (!dp_pause_ui_slide(ui, 1, x0 + 2, y, x0 + 2, &act) || ui->touch_opacity != DP_TOUCH_OPACITY_MIN) return fail("its left end is the least");
@@ -514,8 +571,8 @@ static int check_slider_words(dp_pause_ui *ui) {
     for (int turn = 0; turn < 100; turn++) (void)dp_pause_ui_scroll_wheel(ui, -1);
     if (!find_slider(ui, &at)) return fail("the slider should be whole in sight at the rows' end");
     const int row = ui->focus;
-    /* the row is 54 high, with the slider in its middle */
-    for (int y = at.y - 17; y < at.y + at.h + 17; y++) {
+    /* the row is 64 high, with the slider in its middle */
+    for (int y = at.y - 22; y < at.y + at.h + 22; y++) {
       for (int x = 0; x < at.x - 6; x++) {
         ui->touch_opacity = 60;
         ui->focus = 0;
@@ -529,7 +586,7 @@ static int check_slider_words(dp_pause_ui *ui) {
         }
       }
     }
-    if (words < 54 * 100) return fail("though it should pick the row");
+    if (words < 64 * 100) return fail("though it should pick the row");
     for (int end = 0; end < 2; end++) {
       ui->touch_opacity = 60;
       act = dp_pause_ui_step_input(ui, 0u, 0, end ? at.x + at.w - 1 : at.x, at.y + at.h / 2, 1, &extra);
@@ -752,26 +809,52 @@ int main(void) {
     return fail("confirming quit should return DP_PAUSE_ACT_QUIT");
   }
 
-  /* Reset focus to top and test right-column controls: 2 extras (7,8) + Sound (9) + Resolution (10) + Opacity (11) */
+  /* Reset focus to top and test right-column controls: Achievements (6), Extras button (7), Sound (8), Resolution (9), Opacity (10) */
   ui->view = DP_PAUSE_VIEW_SETTINGS;
   ui->morph_anim = 0;
   ui->focus = 0;
   dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx);
-  if (ui->focus != 7) return fail("expected DP_UI_RIGHT from top-left to land on Extra 0 (stop 7)");
+  if (ui->focus != 6) return fail("expected DP_UI_RIGHT from top-left to land on Achievements (stop 6)");
 
+  /* Down -> Extras button (7); Activate opens dedicated Extras sub-view focused on Extra 0 */
+  dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+  if (ui->focus != 7) return fail("expected Extras button at stop 7");
+  if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+      ui->view != DP_PAUSE_VIEW_EXTRAS || ui->focus != 0) {
+    return fail("activating Extras button should open Extras sub-view focused on first extra");
+  }
+  dp_pause_ui_tick(ui, 120u);
+  dp_pause_ui_render(ui, &frame);
+  dp_pause_ui_tick(ui, 500u);
+  dp_pause_ui_render(ui, &frame);
+  if (frame.width != 1280 || frame.height != 760 || !frame_has_variance(&frame)) {
+    return fail("expected non-empty 1280x760 Extras view frame");
+  }
   int act = dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
   if (act != DP_PAUSE_ACT_TOGGLE_EXTRA || extra_idx != 0) {
-    return fail("expected DP_PAUSE_ACT_TOGGLE_EXTRA for extra 0");
+    return fail("expected DP_PAUSE_ACT_TOGGLE_EXTRA for extra 0 in Extras view");
+  }
+  dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+  act = dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
+  if (act != DP_PAUSE_ACT_TOGGLE_EXTRA || extra_idx != 1) {
+    return fail("expected DP_PAUSE_ACT_TOGGLE_EXTRA for extra 1 in Extras view");
+  }
+  /* Back returns to Settings restoring focus on Extras button (7) */
+  if (dp_pause_ui_step_input(ui, DP_UI_BACK, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
+    return fail("back from Extras view should return NONE");
+  }
+  dp_pause_ui_tick(ui, 600u);
+  if (ui->view != DP_PAUSE_VIEW_SETTINGS || ui->focus != 7) {
+    return fail("expected return to Settings with Extras button focused (7)");
   }
 
-  /* Down past Extra 1 (8) -> Sound (9) */
-  dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+  /* Down from Extras (7) -> Sound (8) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND) {
-    return fail("expected DP_PAUSE_ACT_TOGGLE_SOUND at stop 9");
+    return fail("expected DP_PAUSE_ACT_TOGGLE_SOUND at stop 8");
   }
 
-  /* Down -> Resolution scale (10) */
+  /* Down -> Resolution scale (9) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SCALE_NEXT) {
     return fail("expected DP_PAUSE_ACT_SCALE_NEXT on Resolution right press");
@@ -780,7 +863,7 @@ int main(void) {
     return fail("expected DP_PAUSE_ACT_SCALE_PREV on Resolution left press");
   }
 
-  /* Down -> Button opacity slider (11) */
+  /* Down -> Button opacity slider (10) */
   dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
   int start_op = ui->touch_opacity;
   if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY ||
@@ -808,13 +891,13 @@ int main(void) {
   {
     int sizes = 0, opacities = 0;
     press_down_the_rows(ui, &sizes, &opacities);
-    if (sizes != 54 || opacities != 54) return fail("expected a row to pick a size in and one for the buttons' opacity");
+    if (sizes != 64 || opacities != 64) return fail("expected a row to pick a size in and one for the buttons' opacity");
     const int scroll = scroll_to_the_end(ui);
     ui->size_settled = 1;
-    if (scroll <= 56 || scroll_to_the_end(ui) != scroll - 56) return fail("without Resolution the rows should close up");
+    if (scroll <= 66 || scroll_to_the_end(ui) != scroll - 66) return fail("without Resolution the rows should close up");
     press_down_the_rows(ui, &sizes, &opacities);
-    if (sizes != 0 || opacities != 54) return fail("no press should pick a size that says nothing");
-    ui->focus = 9;
+    if (sizes != 0 || opacities != 64) return fail("no press should pick a size that says nothing");
+    ui->focus = 8;
     if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND ||
         dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
         dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY) {

@@ -5673,8 +5673,8 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(wideRaw.readUInt32LE(4), 270);
 
     // (e) Under touch buttons the wider view is what they leave room for at the size the original screen has there: 16 of a phone's
-    // pixels for each of its own held upright, and 22 on its side. Turned on or off in the sheet, it's so from the next frame. The switch
-    // is the third row from the end there, with no Resolution between Sound and Button opacity.
+    // pixels for each of its own held upright, and 22 on its side. Turned on or off via the Extras button (third row from the end,
+    // with no Resolution between Sound and Button opacity), it's so from the next frame.
     for (const [size, viewW, viewH] of [['1080x2400', 66, 102], ['2400x1080', 108, 48]]) {
       for (const [atFirst, inSheet, w, h] of [[1, null, viewW, viewH], [0, 1, viewW, viewH], [1, 0, 64, 48]]) {
         const name = `${size} widescreen ${atFirst}${inSheet == null ? '' : `, then ${inSheet} in the sheet`}`;
@@ -5683,7 +5683,7 @@ void game_sound(float *left, float *right, int count) {
           modPath, copyPath,
           '--allow-unsigned', '--headless', '--profile', join(work, 'profile-touch'), '--no-remember',
           '--window-size', size, '--ui-scale', '2.625', '--touch-controls', 'on', '--extra', `widescreen=${atFirst}`,
-          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUAB']),
+          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUADABB']),
           '--dump', touchDump, '--frames', '2',
         ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
         assert.equal(touchRun.status, 0, `${name}: ${touchRun.stderr}`);
@@ -5911,7 +5911,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *path) {
       // its facts go by whole ones, of which this takes one with it
       ['the asset viewer', [...game, '--viewer'], 'viewer', { top: 250, up: 50 }],
       ['Settings in a game', inGame, 'pause'],
-      ['Report a problem', inGame, 'report', { open: [...Array(5).fill('key ArrowDown'), 'key Enter'], tall: 320, top: 60 }],
+      ['Report a problem', inGame, 'report', { open: [...Array(4).fill('key ArrowDown'), 'key Enter'], tall: 320, top: 60 }],
     ]) {
       rmSync(profile, { recursive: true, force: true });
       run(args, dump, [...open, 'wait 10'], tall);

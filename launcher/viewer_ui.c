@@ -116,19 +116,19 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
   lay->w = w;
   lay->h = h;
 
-  int narrow = w < 560;
-  int phone = w <= 640;
+  int narrow = w < DP_TOK_BP_NARROW_W;
+  int phone = w <= DP_TOK_BP_PHONE_W;
   int compact = h < 500;
-  lay->top_h = narrow ? 50 : 56;
-  lay->bot_h = narrow ? 60 : 68;
-  lay->corner_h = 38;
+  lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
+  lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
-  lay->back_x = 18;
+  lay->back_x = DP_TOK_COL_PAD_NARROW_X;
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->pad_connected : 0, imode, &lay->status);
 
-  int pad = phone ? 16 : 24;
+  int pad = phone ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   int outer_w = w < 1088 ? w : 1088;
   lay->col_w = outer_w - 2 * pad;
   if (lay->col_w < 280) lay->col_w = 280;
@@ -137,7 +137,7 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
   lay->title_y = lay->top_h + (compact ? 10 : 22);
   lay->sub_y = lay->title_y + TITLE_LINE + 4;
   lay->body_y = lay->sub_y + SUB_LINE + (compact ? 10 : 18);
-  lay->body_h = (h - lay->bot_h) - 24 - lay->body_y;
+  lay->body_h = (h - lay->bot_h) - DP_TOK_COL_PAD_X - lay->body_y;
   if (lay->body_h < 140) lay->body_h = 140;
   lay->note_y = lay->body_y + lay->body_h + 6;
 
@@ -206,10 +206,10 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
     if (lay->pal_w < 0) lay->pal_w = 0;
   }
 
-  lay->canvas_x = lay->det_x + 14;
-  lay->canvas_y = lay->zoom_y + lay->zoom_h + 12;
-  lay->canvas_w = lay->det_w - 28;
-  lay->canvas_h = lay->det_y + lay->det_h - 14 - lay->canvas_y;
+  lay->canvas_x = lay->det_x + DP_TOK_ROW_PAD_X;
+  lay->canvas_y = lay->zoom_y + lay->zoom_h + DP_TOK_ITEM_GAP;
+  lay->canvas_w = lay->det_w - DP_TOK_ROW_PAD_X * 2;
+  lay->canvas_h = lay->det_y + lay->det_h - DP_TOK_ROW_PAD_X - lay->canvas_y;
   if (lay->canvas_h < 60) lay->canvas_h = 60;
 
   lay->pick_w = 188;
@@ -595,7 +595,7 @@ void dp_viewer_ui_render(
           int fh = fact_h(&lay, &doc->facts[fi]);
           int first = (fi == (uint32_t)ui->fact_scroll);
           if (!first && fy + fh > fbot) break;
-          if (!first) dp_ui_fill_rect(dst, W, H, lay.det_x + 14, fy, lay.det_w - 28, 2, pal->line);
+          if (!first) dp_ui_fill_rect(dst, W, H, lay.det_x + DP_TOK_ROW_PAD_X, fy, lay.det_w - DP_TOK_ROW_PAD_X * 2, 2, pal->line);
           int ly = fy + (lay.fact_row_h - LABEL_LINE) / 2;
           dp_font_draw_clipped(dst, W, H, lay.det_x + 16, text_y(ly, LABEL_LINE, DP_FONT_13_5),
                                kw, DP_FONT_13_5, pal->dim, doc->facts[fi].label);
@@ -666,11 +666,11 @@ void dp_viewer_ui_render(
             int rh = lay.snd_row_h - 6;
             int foc = (si == ui->sound_idx);
             int playing = (si == ui->playing_sound);
-            int hov = point_in_box(ui->hover_x, ui->hover_y, lay.det_x + 14, sy, lay.det_w - 28, rh);
-            dp_ui_draw_notched_box(dst, W, H, lay.det_x + 14, sy, lay.det_w - 28, rh,
+            int hov = point_in_box(ui->hover_x, ui->hover_y, lay.det_x + DP_TOK_ROW_PAD_X, sy, lay.det_w - DP_TOK_ROW_PAD_X * 2, rh);
+            dp_ui_draw_notched_box(dst, W, H, lay.det_x + DP_TOK_ROW_PAD_X, sy, lay.det_w - DP_TOK_ROW_PAD_X * 2, rh,
                                    hov ? pal->hover : pal->paper, pal->line, 2);
             if (ui->keyed && foc) {
-              dp_ui_draw_outline(dst, W, H, lay.det_x + 14, sy, lay.det_w - 28, rh, 2, 2, pal->blue);
+              dp_ui_draw_outline(dst, W, H, lay.det_x + DP_TOK_ROW_PAD_X, sy, lay.det_w - DP_TOK_ROW_PAD_X * 2, rh, 2, 2, pal->blue);
             }
 
             int pbw = 76;
@@ -721,7 +721,7 @@ void dp_viewer_ui_render(
     }
 
     /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
     dp_ui_status_box st = lay.status;
     int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
     if (st_hov && ui->mouse_down) st.y += 2;
@@ -885,7 +885,7 @@ int dp_viewer_ui_step_input(
         if (si >= (int)doc->sound_count) break;
         int sy = sy0 + r * lay.snd_row_h;
         int rh = lay.snd_row_h - 6;
-        if (point_in_box(mouse_x, mouse_y, lay.det_x + 14, sy, lay.det_w - 28, rh)) {
+        if (point_in_box(mouse_x, mouse_y, lay.det_x + DP_TOK_ROW_PAD_X, sy, lay.det_w - DP_TOK_ROW_PAD_X * 2, rh)) {
           ui->sound_idx = si;
           int pbw = 76;
           int pbx = lay.det_x + lay.det_w - 24 - pbw;

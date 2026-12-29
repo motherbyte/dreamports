@@ -426,11 +426,11 @@ static const pixel_rect ICON_SOUND_OFF_R[] = {
   {6,2,1,1}, {10,2,1,1}, {7,3,1,1}, {9,3,1,1}, {8,4,1,1},
   {7,5,1,1}, {9,5,1,1}, {6,6,1,1}, {10,6,1,1}
 };
+/* Rectangular NES-style controller outline (12x7): notched casing, left D-pad, level B/A buttons. */
 static const pixel_rect ICON_PAD_R[] = {
-  {2,0,9,1}, {1,1,11,1}, {0,2,13,4}, {0,6,4,1}, {9,6,4,1}, {0,7,3,1}, {10,7,3,1}
-};
-static const pixel_rect ICON_PAD_NEG[] = {
-  {3,2,1,1}, {2,3,3,1}, {3,4,1,1}, {9,2,1,1}, {10,4,1,1}
+  {1,0,10,1}, {1,6,10,1}, {0,1,1,5}, {11,1,1,5},
+  {3,2,1,3}, {2,3,3,1},
+  {7,4,1,1}, {9,4,1,1}
 };
 static const pixel_rect ICON_LOCK_R[] = {
   {2,0,4,1}, {1,1,1,2}, {6,1,1,2}, {0,3,8,1}, {0,4,3,2}, {5,4,3,2}, {0,6,8,1}
@@ -449,6 +449,12 @@ static const pixel_rect ICON_PAD_MENU_R[] = {
 static const pixel_rect ICON_PAD_SELECT_R[] = {
   {0,0,6,2}, {0,2,2,2}, {4,2,6,2}, {0,4,6,2}, {8,4,2,2}, {4,6,6,2}
 };
+/* Hollow 4-point pixel sparkle (9x9) matching the 2px stroke outline style of Search and Info. */
+static const pixel_rect ICON_EXTRAS_R[] = {
+  {4,0,1,1}, {3,1,1,2}, {5,1,1,2}, {1,3,2,1}, {6,3,2,1},
+  {0,4,1,1}, {8,4,1,1},
+  {1,5,2,1}, {6,5,2,1}, {3,6,1,2}, {5,6,1,2}, {4,8,1,1}
+};
 
 static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* BACK       */ {  9, 9, 7, 0, ICON_BACK_R, NULL },
@@ -459,12 +465,13 @@ static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* CLOSE      */ {  7, 7, 13, 0, ICON_CLOSE_R, NULL },
   /* SOUND_ON   */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
   /* SOUND_OFF  */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
-  /* PAD        */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
+  /* PAD        */ { 12, 7, 8, 0, ICON_PAD_R, NULL },
   /* LOCK       */ {  8, 7, 7, 0, ICON_LOCK_R, NULL },
   /* GET        */ {  9, 9, 6, 0, ICON_GET_R, NULL },
   /* TROPHY     */ {  9, 9, 7, 0, ICON_TROPHY_R, NULL },
   /* PAD_MENU   */ { 10, 8, 3, 0, ICON_PAD_MENU_R, NULL },
-  /* PAD_SELECT */ { 10, 8, 6, 0, ICON_PAD_SELECT_R, NULL }
+  /* PAD_SELECT */ { 10, 8, 6, 0, ICON_PAD_SELECT_R, NULL },
+  /* EXTRAS     */ {  9, 9, 12, 0, ICON_EXTRAS_R, NULL }
 };
 
 void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {

@@ -210,20 +210,20 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   /* .view.card-settings .card-body: at most 760 wide, 24px each side, 30 over and 16 under (24 on a narrow one) */
   int phone = w <= DP_TOK_BP_PHONE_W;
   int col_w = w < DP_TOK_COL_MAX_W ? w : DP_TOK_COL_MAX_W;
-  int pad = phone ? 16 : DP_TOK_COL_PAD_X;
+  int pad = phone ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   lay->x0 = (w - col_w) / 2 + pad;
   lay->cw = col_w - 2 * pad;
   lay->title_y = phone ? 22 : 30;
-  int pad_bottom = (w >= 700) ? 16 : DP_TOK_COL_PAD_X;
+  int pad_bottom = (w >= 700) ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
 
   /* .set-list: 22px under the title, 2px in from each side */
   lay->list_x = lay->x0 + 2;
   lay->list_w = lay->cw - 4;
   lay->list_y = lay->title_y + TITLE_LINE + 22;
   /* .set-row: 14px over and under, 10 on a wide screen that isn't tall, and 16 each side */
-  lay->row_pad = (w >= 700 && h <= 820) ? 10 : 14;
-  lay->content_x = lay->list_x + 16;
-  lay->content_r = lay->list_x + lay->list_w - 16;
+  lay->row_pad = (w >= 700 && h <= 820) ? DP_TOK_ROW_PAD_Y_TIGHT : DP_TOK_ROW_PAD_Y;
+  lay->content_x = lay->list_x + DP_TOK_ROW_PAD_X;
+  lay->content_r = lay->list_x + lay->list_w - DP_TOK_ROW_PAD_X;
   lay->mark_margin = (w >= 700) ? 6 : 14;
   int inner = lay->content_r - lay->content_x;
   lay->picks_stacked = (2 * (PICK_W + 4) + 12) > inner;
@@ -1384,7 +1384,7 @@ void dp_settings_ui_render(
   }
 
   /* the top bar's corners: the logo, and the sound's button (stay fixed across transitions) */
-  dp_mark_draw(fb, W, H, 20, (lay.top_h - 26) / 2, 26, v->logo_pose, v->logo_colour, ui->theme_mode, 1);
+  dp_mark_draw(fb, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, v->logo_pose, v->logo_colour, ui->theme_mode, 1);
   dp_ui_status_box st = lay.status;
   int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
   if (st_hov && ui->mouse_down) st.y += 2;
