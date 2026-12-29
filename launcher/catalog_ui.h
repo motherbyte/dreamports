@@ -14,6 +14,7 @@
 #include "catalog.h"
 #include "labels_bg.h"
 #include "mark.h"
+#include "osk_ui.h"
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
@@ -68,8 +69,36 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_OPEN_URL = 13,
   DP_CATALOG_ACT_ABOUT = 14,
   DP_CATALOG_ACT_PROFILE = 15,
-  DP_CATALOG_ACT_COPY_TEXT = 16
+  DP_CATALOG_ACT_COPY_TEXT = 16,
+  DP_CATALOG_ACT_TOGGLE_FAVORITE = 17,
+  DP_CATALOG_ACT_QUICK_PLAY = 18
 } dp_catalog_action;
+
+#define DP_CATALOG_UI_FAVORITE_BIT (1u << 28)
+
+typedef enum dp_catalog_shelf {
+  DP_CATALOG_SHELF_SYSTEMS = 0,
+  DP_CATALOG_SHELF_CONTINUE = 1,
+  DP_CATALOG_SHELF_ALL = 2,
+  DP_CATALOG_SHELF_FAVORITES = 3
+} dp_catalog_shelf;
+
+typedef enum dp_catalog_sort {
+  DP_CATALOG_SORT_ALPHA = 0,
+  DP_CATALOG_SORT_RECENT = 1,
+  DP_CATALOG_SORT_PLAYTIME = 2,
+  DP_CATALOG_SORT_READY = 3
+} dp_catalog_sort;
+
+typedef struct dp_catalog_game_meta {
+  char game_id[64];
+  uint64_t last_played_ms;
+  uint64_t play_time_sec;
+  uint32_t launches;
+  int favorite;
+  int has_save;
+  int update_available;
+} dp_catalog_game_meta;
 
 typedef enum dp_catalog_view_mode {
   DP_CATALOG_VIEW_ROW = 0,
@@ -301,6 +330,29 @@ typedef struct dp_catalog_ui {
   double ins_labels_from;
   /* Short countdown after hover/pointer-press changes so corner/switch fades finish before idle sleep */
   uint32_t hover_anim_ms;
+  /* Shelf/View strip, responsive grid, per-game play-time/favorite metadata, Get badge, and docked OSK */
+  dp_catalog_shelf shelf;
+  int shelf_user_picked;
+  int shelf_focused;
+  int shelf_focus_idx;
+  dp_catalog_sort sort_mode;
+  int sort_user_picked;
+  int grid_mode;          /* 0 = carousel row, 1 = responsive grid */
+  int grid_scroll;
+  double grid_scroll_vis;
+  int grid_cols;
+  uint32_t grid_scroll_thumb_ms;
+  int grid_drag_start_scroll;
+  int updates_available;  /* badge count for Get corner button */
+  uint64_t now_ms;        /* wall-clock ms for "Today"/"Yesterday" formatting */
+  int async_loading;      /* 1 while background startup catalog scan is still loading */
+  int async_loaded_count;
+  dp_catalog_game_meta *game_meta;
+  int game_meta_count;
+  int game_meta_cap;
+  dp_osk_ui osk;
+  int osk_manual_toggle;
+  int osk_had_input;
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -387,6 +439,27 @@ int dp_catalog_ui_wants_text_input(const dp_catalog_ui *ui);
 
 /** Enables or disables the interactive top-level "Exit Dreamports?" confirmation card (default 0). */
 void dp_catalog_ui_set_quit_confirm(dp_catalog_ui *ui, int enabled);
+
+/** Supplies per-game play history, favorites, save, and update metadata decoupled from `dp_catalog`. */
+void dp_catalog_ui_set_game_meta(dp_catalog_ui *ui, const dp_catalog_game_meta *items, int count);
+
+/** Sets the count of available Dreamport updates shown as a warning badge dot on the Get corner button. */
+void dp_catalog_ui_set_updates_badge(dp_catalog_ui *ui, int count);
+
+/** Alias for `dp_catalog_ui_set_updates_badge` matching the Frontier UI contract. */
+void dp_catalog_ui_set_updates_available(dp_catalog_ui *ui, int count);
+
+/** Updates async startup catalog scan status (`loading != 0` shows a calm loading prompt when empty). */
+void dp_catalog_ui_set_async_loading(dp_catalog_ui *ui, int loading, int loaded_count);
+
+/** Sets current wall-clock UTC milliseconds for relative "Today"/"Yesterday"/"3d ago" formatting. */
+void dp_catalog_ui_set_wall_time_ms(dp_catalog_ui *ui, uint64_t now_ms);
+
+/** Enables (`1`) or disables (`0`) the responsive multi-column Grid View on game shelves. */
+void dp_catalog_ui_set_grid_mode(dp_catalog_ui *ui, int enabled);
+
+/** Explicitly selects a Dreamports shelf (`Systems`, `Continue`, `All`, or `Favorites`). */
+void dp_catalog_ui_set_shelf(dp_catalog_ui *ui, dp_catalog_shelf shelf);
 
 /** Ensures `ui->labels_bg` is created before startup community labels loading. */
 void dp_catalog_ui_ensure_labels_bg(dp_catalog_ui *ui);

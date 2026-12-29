@@ -546,18 +546,20 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
           cat->games[0].preview.frame_count < 2u,
         "Calm freezes clip at frame 0");
 
-  /* Enabling Early Dreamports + Next filter switches to Nintendo DS early card with typographic glow fallback */
+  /* Enabling Early Dreamports + Next pane enters system, then toggles Row/Grid on Dreamports game view */
   dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 1, DP_LOGO_POSE_JUMP, DP_LOGO_COLOUR_LAGOON);
   int gidx = -1;
-  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE, "filter pill");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE, "enter system via Tab");
+  CHECK(ui->in_system_view == 1 && ui->grid_mode == 0, "first Tab from Systems root enters first system in Row mode");
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
+  CHECK(ui->grid_mode == 1, "second Tab inside Dreamports system toggles Grid mode");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
+  CHECK(ui->grid_mode == 0, "third Tab returns to Row mode");
   dp_catalog_ui_render(ui, cat, &f1);
-  CHECK(ui->selected == 1 || strcmp(ui->filter_console, "") != 0, "switched filter or early card");
 
-  /* Reset filter back to All and test live search */
-  while (ui->filter_idx != 0) {
-    dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
-  }
+  /* Return to Systems root and test live search */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(ui->in_system_view == 0 && ui->filter_idx == 0, "Back returns to Systems root");
   dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
   CHECK(ui->search_active == 1 && ui->search_in_results == 0, "search active after /");
   dp_catalog_ui_handle_text(ui, cat, "zel", 0);
@@ -627,6 +629,7 @@ static void test_real_media_and_catalog_ui(const char *share_png, const char *cl
   uint64_t cached_h1 = hash_pixels(f1.pixels, DP_CATALOG_WIDTH * DP_CATALOG_HEIGHT);
   CHECK(cached_h0 == cached_h1, "cached catalog renders stay bit-identical");
 
+  dp_catalog_ui_free(ui);
   dp_catalog_free(cat);
   free(cat);
   free(ui);
@@ -1098,6 +1101,307 @@ static void test_catalog_ux_polish(void) {
   free(cat);
 }
 
+static void test_frontier_catalog_and_osk(void) {
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *ui = (dp_catalog_ui *)calloc(1u, sizeof *ui);
+  CHECK(cat != NULL && ui != NULL, "alloc frontier catalog + ui");
+  dp_catalog_init(cat);
+  const uint32_t N = 12u;
+  cat->games = (dp_catalog_game *)calloc(N, sizeof *cat->games);
+  CHECK(cat->games != NULL, "alloc frontier games");
+  cat->capacity = N;
+  cat->count = N;
+
+  static const char *ids[12] = {
+    "sonic-advance", "sonic-advance-2", "zelda-minish", "metroid-fusion",
+    "mario-kart-sc", "pokemon-emerald", "castlevania-aos", "golden-sun",
+    "wario-land-4", "fzero-mv", "kirby-nm", "advance-wars"
+  };
+  static const char *titles[12] = {
+    "Sonic Advance Dreamport", "Sonic Advance 2 Dreamport", "Minish Cap Dreamport",
+    "Metroid Fusion Dreamport", "Mario Kart SC Dreamport", "Emerald Dreamport",
+    "Aria of Sorrow Dreamport", "Golden Sun Dreamport", "Wario Land 4 Dreamport",
+    "F-Zero MV Dreamport", "Kirby Nightmare Dreamport", "Advance Wars Dreamport"
+  };
+  for (uint32_t i = 0u; i < N; i++) {
+    dp_catalog_game *g = &cat->games[i];
+    snprintf(g->game_id, sizeof g->game_id, "%s", ids[i]);
+    snprintf(g->title, sizeof g->title, "%s", titles[i]);
+    snprintf(g->console_id, sizeof g->console_id, "%s", (i < 8u) ? "gba" : "nds");
+    snprintf(g->platform, sizeof g->platform, "%s", (i < 8u) ? "Game Boy Advance" : "Nintendo DS");
+    snprintf(g->year, sizeof g->year, "2002");
+    g->copies_ready = (i % 3u == 0u) ? 1 : 0;
+    g->is_making = 1;
+    g->ported = 8000;
+    g->gameplay = 6000;
+  }
+
+  dp_catalog_ui_init(ui, cat);
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+
+  dp_frame f;
+  int gidx = -1;
+
+  /* 1. Fresh empty profile: Continue omitted, Systems default, Row mode (parity.mjs invariant) */
+  CHECK(ui->shelf == DP_CATALOG_SHELF_SYSTEMS && ui->grid_mode == 0 && ui->in_system_view == 0,
+        "fresh empty profile defaults to Systems shelf in Row mode");
+  char sel_kind[32], sel_id[64];
+  int slot_cnt = 0;
+  dp_catalog_ui_describe_row(ui, cat, NULL, 0u, sel_kind, sizeof sel_kind, sel_id, sizeof sel_id, &slot_cnt);
+  CHECK(strcmp(sel_kind, "system") == 0 && slot_cnt == 2, "fresh profile shows 2 systems");
+
+  /* 2. Feed play history + favorites via decoupled setter -> Continue auto-selected, sorted by recency */
+  const uint64_t now_ms = 1797000000000ULL;
+  dp_catalog_ui_set_wall_time_ms(ui, now_ms);
+  dp_catalog_game_meta meta[4];
+  memset(meta, 0, sizeof meta);
+  snprintf(meta[0].game_id, sizeof meta[0].game_id, "sonic-advance");
+  meta[0].last_played_ms = now_ms - 3600000ULL; /* Today */
+  meta[0].play_time_sec = 8100u; /* 2h 15m */
+  meta[0].launches = 6u;
+  meta[0].favorite = 1;
+  meta[0].has_save = 1;
+  snprintf(meta[1].game_id, sizeof meta[1].game_id, "metroid-fusion");
+  meta[1].last_played_ms = now_ms - 2ULL * 86400000ULL; /* 2d ago */
+  meta[1].play_time_sec = 2520u; /* 42m */
+  meta[1].launches = 3u;
+  meta[1].favorite = 0;
+  snprintf(meta[2].game_id, sizeof meta[2].game_id, "mario-kart-sc");
+  meta[2].last_played_ms = now_ms - 86400000ULL; /* Yesterday */
+  meta[2].play_time_sec = 14400u; /* 4h */
+  meta[2].launches = 9u;
+  meta[2].favorite = 1;
+  snprintf(meta[3].game_id, sizeof meta[3].game_id, "zelda-minish");
+  meta[3].last_played_ms = now_ms - 20ULL * 86400000ULL; /* Date format */
+  meta[3].play_time_sec = 30u; /* <1m */
+  meta[3].launches = 1u;
+  meta[3].favorite = 0;
+  dp_catalog_ui_set_game_meta(ui, meta, 4);
+  CHECK(ui->shelf == DP_CATALOG_SHELF_CONTINUE, "setting history auto-selects Continue shelf");
+  dp_catalog_ui_describe_row(ui, cat, NULL, 0u, sel_kind, sizeof sel_kind, sel_id, sizeof sel_id, &slot_cnt);
+  CHECK(strcmp(sel_kind, "game") == 0 && strcmp(sel_id, "sonic-advance") == 0 && slot_cnt == 4,
+        "Continue shelf shows 4 recent games sorted by most recently played");
+
+  /* Direct launch on Continue (ready game): Enter -> PLAY, Secondary -> Inspect */
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_PLAY && gidx == 0,
+        "Enter on Continue ready game launches directly");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SECONDARY, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE &&
+        ui->pane == DP_CATALOG_VIEW_INSPECT,
+        "DP_UI_SECONDARY on Continue opens Inspect");
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(f.pixels != NULL, "Inspect with play-time metadata and Favorite star renders cleanly");
+
+  /* Favorite toggle via DP_CATALOG_UI_FAVORITE_BIT on Inspect */
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_CATALOG_UI_FAVORITE_BIT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_TOGGLE_FAVORITE &&
+        gidx == 0 && ui->last_sound == DP_UI_SND_OFF,
+        "F on Inspect toggles favorite off");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_CATALOG_UI_FAVORITE_BIT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_TOGGLE_FAVORITE &&
+        gidx == 0 && ui->last_sound == DP_UI_SND_ON,
+        "F on Inspect toggles favorite back on");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_ROW, "Back closes Inspect");
+
+  /* 3. Quick Launch (DP_UI_PLAY) vs Profile (P = DP_UI_PROFILE | DP_UI_PLAY) */
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PROFILE | DP_UI_PLAY, -1, -1, 0, &gidx) == DP_CATALOG_ACT_PROFILE,
+        "P chord (DP_UI_PROFILE | DP_UI_PLAY) keeps opening Profile");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PLAY, -1, -1, 0, &gidx) == DP_CATALOG_ACT_PLAY && gidx == 0,
+        "DP_UI_PLAY on ready game returns DP_CATALOG_ACT_PLAY");
+  /* Next game on Continue is mario-kart-sc (index 4, copies_ready=0) */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+  CHECK(ui->selected == 4, "second recent game on Continue is mario-kart-sc");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PLAY, -1, -1, 0, &gidx) == DP_CATALOG_ACT_SETUP_TO_PLAY && gidx == 4,
+        "DP_UI_PLAY on unready game returns DP_CATALOG_ACT_SETUP_TO_PLAY");
+
+  /* 4. Shelf/View Strip keyboard navigation: Up -> Right -> Activate -> Sort -> Row|Grid -> Down */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_UP, -1, -1, 0, &gidx);
+  CHECK(ui->shelf_focused == 1 && ui->shelf_focus_idx == 0, "Up from Row stage focuses active Continue shelf");
+  /* Steps: 0=Continue, 1=Systems, 2=All, 3=Favorites, 4=Sort, 5=Row|Grid */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+  CHECK(ui->shelf_focus_idx == 2, "Right moves strip focus to All");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->shelf == DP_CATALOG_SHELF_ALL, "Activate switches to All shelf");
+  dp_catalog_ui_describe_row(ui, cat, NULL, 0u, sel_kind, sizeof sel_kind, sel_id, sizeof sel_id, &slot_cnt);
+  CHECK(slot_cnt == (int)N, "All shelf shows all 12 games");
+
+  /* Cycle Sort -> Recent -> Most played -> Ready first */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx); /* Favorites */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx); /* Sort */
+  CHECK(ui->shelf_focus_idx == 4, "strip focus reaches Sort button");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx); /* ALPHA -> RECENT */
+  CHECK(ui->sort_mode == DP_CATALOG_SORT_RECENT, "Sort cycles from A-Z to Recent");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx); /* RECENT -> PLAYTIME */
+  CHECK(ui->sort_mode == DP_CATALOG_SORT_PLAYTIME, "Sort cycles to Most played");
+  dp_catalog_ui_describe_row(ui, cat, NULL, 0u, sel_kind, sizeof sel_kind, sel_id, sizeof sel_id, &slot_cnt);
+  /* mario-kart-sc has 14400s (4h), highest playtime -> first when sorted by playtime (select Home) */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx); /* Row|Grid */
+  CHECK(ui->shelf_focus_idx == 5, "strip focus reaches Row|Grid toggle");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->grid_mode == 1, "Activate on Row|Grid enables Grid View");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  CHECK(ui->shelf_focused == 0, "Down returns focus from Shelf Strip to Grid stage");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_HOME, -1, -1, 0, &gidx);
+  CHECK(ui->selected == 4, "Most played sort puts 4h mario-kart-sc first");
+
+  /* 5. Responsive Grid View column counts (2/3/4/5) + 2D D-pad navigation + smooth vertical scroll */
+  dp_catalog_ui_set_size(ui, 480, 720);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->grid_cols == 2, "Grid uses 2 columns at width 480 (<640)");
+  dp_catalog_ui_set_size(ui, 800, 600);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->grid_cols == 3, "Grid uses 3 columns at width 800 (640..959)");
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->grid_cols == 4, "Grid uses 4 columns at width 1280 (960..1399)");
+  dp_catalog_ui_set_size(ui, 1440, 860);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(ui->grid_cols == 5, "Grid uses 5 columns at width 1440 (>=1400)");
+
+  /* Set back to 1280x760 (4 cols) and test 2D Grid navigation & scroll settling */
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_render(ui, cat, &f);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_HOME, -1, -1, 0, &gidx);
+  int row0_col0 = ui->selected;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+  int row0_col1 = ui->selected;
+  CHECK(row0_col1 != row0_col0, "Grid Right steps to col 1");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  int row1_col1 = ui->selected;
+  CHECK(row1_col1 != row0_col1, "Grid Down steps down by 4 columns");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_UP, -1, -1, 0, &gidx);
+  CHECK(ui->selected == row0_col1 && ui->shelf_focused == 0, "Grid Up from row 1 returns to row 0 col 1");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_UP, -1, -1, 0, &gidx);
+  CHECK(ui->shelf_focused == 1, "Grid Up from row 0 enters Shelf Strip");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(ui->shelf_focused == 0, "Back exits Shelf Strip focus");
+
+  /* Scroll wheel + settle check: grid scroll interpolates smoothly in Full and is_animating returns 0 in Calm */
+  dp_catalog_ui_set_size(ui, 1280, 520);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(dp_catalog_ui_scroll_wheel(ui, cat, -1) == 1 && ui->grid_scroll > 0, "wheel scrolls Grid View down");
+  for (int i = 0; i < 120; i++) dp_catalog_ui_tick(ui, cat, 32u);
+  CHECK(ui->grid_scroll_thumb_ms == 0u &&
+        (ui->grid_scroll_vis - (double)ui->grid_scroll) < 0.5 &&
+        ((double)ui->grid_scroll - ui->grid_scroll_vis) < 0.5,
+        "Grid View smooth scroll settles cleanly to target");
+  dp_catalog_ui_set_look(ui, DP_MOTION_CALM, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+  dp_catalog_ui_tick(ui, cat, 32u);
+  CHECK(dp_catalog_ui_is_animating(ui) == 0, "Grid View is_animating returns 0 once settled in Calm");
+  dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 0, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+
+  /* 6. Favorites shelf + empty Favorites prompt + async loading + updates badge + Get corner click */
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_set_shelf(ui, DP_CATALOG_SHELF_FAVORITES);
+  dp_catalog_ui_reclamp(ui, cat);
+  dp_catalog_ui_describe_row(ui, cat, NULL, 0u, sel_kind, sizeof sel_kind, sel_id, sizeof sel_id, &slot_cnt);
+  CHECK(slot_cnt == 2, "Favorites shelf lists the 2 favorited games");
+  /* Unfavorite both -> Favorites shelf becomes empty and renders calm prompt without crash */
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_CATALOG_UI_FAVORITE_BIT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_TOGGLE_FAVORITE,
+        "unfavorite first favorite");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_CATALOG_UI_FAVORITE_BIT, -1, -1, 0, &gidx) == DP_CATALOG_ACT_TOGGLE_FAVORITE,
+        "unfavorite second favorite");
+  dp_catalog_ui_describe_row(ui, cat, NULL, 0u, sel_kind, sizeof sel_kind, sel_id, sizeof sel_id, &slot_cnt);
+  CHECK(strcmp(sel_kind, "empty") == 0, "Favorites shelf empties cleanly when all stars removed");
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(f.pixels != NULL, "Empty Favorites shelf renders cleanly");
+
+  /* Updates badge + async loading + contextual footer across themes & input modes */
+  dp_catalog_ui_set_shelf(ui, DP_CATALOG_SHELF_ALL);
+  dp_catalog_ui_reclamp(ui, cat);
+  dp_catalog_ui_set_grid_mode(ui, 0);
+  dp_catalog_ui_set_updates_badge(ui, 3);
+  CHECK(ui->updates_available == 3, "updates badge count recorded");
+  dp_catalog_ui_set_async_loading(ui, 1, 5);
+  CHECK(ui->async_loading == 1 && ui->async_loaded_count == 5, "async loading state recorded");
+  dp_catalog_ui_set_async_loading(ui, 0, 12);
+  dp_catalog_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_ui_set_pad_style(DP_UI_PAD_STYLE_PS);
+  dp_catalog_ui_render(ui, cat, &f);
+  dp_ui_set_pad_style(DP_UI_PAD_STYLE_NINTENDO);
+  dp_catalog_ui_render(ui, cat, &f);
+  dp_ui_set_pad_style(DP_UI_PAD_STYLE_XBOX);
+  dp_catalog_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_KEYS);
+  dp_catalog_ui_render(ui, cat, &f);
+  /* Click bottom-right corners at 1280x760: Search(1231), Profile(1159), Get(1087) */
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 1087, 726, 1, &gidx) == DP_CATALOG_ACT_GET_GAMES,
+        "clicking Get corner at (1087,726) opens Get Dreamports");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 1159, 726, 1, &gidx) == DP_CATALOG_ACT_PROFILE,
+        "clicking Profile corner at (1159,726) opens Profile");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, 0u, 1231, 726, 1, &gidx) == DP_CATALOG_ACT_NONE &&
+        ui->search_active == 1,
+        "clicking Search corner at exact parity coordinate (1231,726) opens Search");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+
+  /* 7. Docked 4x10 pixel-art Controller OSK (launcher/osk_ui.{h,c}) */
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_KEYS);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 1 && ui->osk.open == 0, "OSK NEVER auto-opens in KEYS mode (parity-safe)");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+
+  /* Pad mode auto-opens OSK when Search activates */
+  dp_catalog_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 1 && ui->osk.open == 1 && ui->osk.page == 0,
+        "OSK auto-opens on Alpha page in PAD mode");
+  for (int i = 0; i < 20; i++) dp_catalog_ui_tick(ui, cat, 16u);
+  CHECK(dp_osk_ui_is_animating(&ui->osk) == 0, "OSK slide-up settles cleanly in 180ms");
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(f.pixels != NULL, "Search + Docked OSK renders cleanly at 1280x760");
+
+  /* Navigate OSK: cursor starts at (0,0) = 'q', Down->(1,0)='a', Right->'s', Activate inserts 's' */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(strcmp(ui->search_query, "s") == 0 && ui->osk_had_input == 1, "OSK inserts 's' into search_query");
+  /* Horizontal wrap left from col 0 wraps to last col of row 1 ('-') */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_LEFT, -1, -1, 0, &gidx); /* col 0 ('a') */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_LEFT, -1, -1, 0, &gidx); /* wraps to col 9 ('-') */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(strcmp(ui->search_query, "s-") == 0, "OSK horizontal wrap reaches '-'");
+  /* X (DP_UI_SECONDARY) deletes last char; Y chord (ABOUT|TROPHIES) inserts space */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SECONDARY, -1, -1, 0, &gidx);
+  CHECK(strcmp(ui->search_query, "s") == 0, "OSK X shortcut backspaces last char");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ABOUT | DP_UI_TROPHIES, -1, -1, 0, &gidx);
+  CHECK(strcmp(ui->search_query, "s ") == 0, "OSK Y shortcut inserts space");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SECONDARY, -1, -1, 0, &gidx);
+  CHECK(strcmp(ui->search_query, "s") == 0, "backspace removes space");
+  /* Switch to 123 symbols page (row 2, col 0) and back */
+  ui->osk.row = 2;
+  ui->osk.col = 0;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->osk.page == 1, "123 key switches OSK to Digits/Symbols page");
+  dp_catalog_ui_render(ui, cat, &f);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->osk.page == 0, "ABC key switches OSK back to Alpha page");
+  /* Start / DP_UI_PLAY (without DP_UI_PROFILE) commits to search results & closes OSK */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PLAY, -1, -1, 0, &gidx);
+  CHECK(ui->search_in_results == 1 && ui->osk.open == 0, "OSK Done moves focus to results and closes OSK");
+  /* Up from search results reopens OSK; first B clears OSK-typed query; second B closes Search */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_UP, -1, -1, 0, &gidx);
+  CHECK(ui->search_in_results == 0 && ui->osk.open == 1, "Up from search results reopens OSK in PAD mode");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 1 && ui->search_query[0] == '\0' && ui->osk.open == 1,
+        "first B on OSK-typed query clears query and keeps OSK open");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 0 && ui->osk.open == 0, "second B closes Search and OSK");
+
+  /* Small viewport render smoke test (384x480) with Grid + OSK */
+  dp_catalog_ui_set_size(ui, 384, 480);
+  dp_catalog_ui_set_grid_mode(ui, 1);
+  dp_catalog_ui_render(ui, cat, &f);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(f.pixels != NULL, "384x480 Grid + Docked OSK renders cleanly without clipping crash");
+
+  dp_catalog_ui_free(ui);
+  free(ui);
+  dp_catalog_free(cat);
+  free(cat);
+}
+
 int main(int argc, char **argv) {
   const char *share_png = (argc >= 2) ? argv[1] : "";
   const char *clip_dir = (argc >= 3) ? argv[2] : "";
@@ -1107,6 +1411,7 @@ int main(int argc, char **argv) {
   test_real_media_and_catalog_ui(share_png, clip_dir);
   test_community_labels_and_opening_cover(clip_dir);
   test_catalog_ux_polish();
+  test_frontier_catalog_and_osk();
   printf("look tests passed\n");
   return 0;
 }
