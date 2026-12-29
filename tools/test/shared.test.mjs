@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { install } from '../lib/shared.mjs';
+import { install, oneAtATime } from '../lib/shared.mjs';
 
 const inFolder = async work => {
   const root = mkdtempSync(join(tmpdir(), 'dreamports-shared-'));
@@ -61,4 +61,26 @@ test('of several processes that install at once, all go on and none sees files g
   })));
   assert.deepEqual(ended, Array(6).fill('fine'));
   assert.deepEqual(left(beside), ['1.0']);
+}));
+
+test('work that takes a while keeps its turn until it ends, and one that failed gives it back', () => inFolder(async (folder, beside) => {
+  mkdirSync(beside, { recursive: true });
+  // the first builds it, and the rest, which wait, find it built (#2855)
+  const program = `
+    import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+    import { setTimeout as later } from 'node:timers/promises';
+    import { oneAtATime } from ${JSON.stringify(new URL('../lib/shared.mjs', import.meta.url).href)};
+    const beside = process.argv[1], made = beside + '/made';
+    await oneAtATime(beside, async () => {
+      if (existsSync(made)) return;
+      appendFileSync(beside + '/builds', 'x');
+      await later(300);
+      writeFileSync(made, 'whole');
+    });`;
+  const ended = await Promise.all(Array.from({ length: 4 }, () => new Promise(done => {
+    spawn(process.execPath, ['--input-type=module', '-e', program, beside], { stdio: 'ignore' }).on('close', done);
+  })));
+  assert.deepEqual([ended, readFileSync(join(beside, 'builds'), 'utf8')], [[0, 0, 0, 0], 'x']);
+  await assert.rejects(oneAtATime(beside, async () => { throw new Error('stopped'); }), /stopped/);
+  assert.equal(await oneAtATime(beside, async () => 'next', { wait: 100 }), 'next');
 }));
