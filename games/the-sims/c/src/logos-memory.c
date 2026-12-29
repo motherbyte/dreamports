@@ -52,10 +52,13 @@ block *end_003269F0(const u32 *object) {
 }
 
 /** 0x00326CE8: a free block of the heap put to use, for a piece of a size that starts where it's told to in it: what's
- *  left of the block on each side stays free when it's 16 bytes or more, or goes with a block beside it */
-void *use_block_00326CE8(heap *in, void *piece, u32 size, block *from) {
+ *  left of the block on each side stays free when it's 16 bytes or more, or goes with a block beside it. It's
+ *  given two more values too, which it never looks at */
+void *use_block_00326CE8(heap *in, void *piece, u32 size, block *from, u32 more, u32 more_too) {
   block *used, *before;
   u32 skipped, left, whole;
+  (void)more;
+  (void)more_too;
   size = (size + 3) & ~3;
   size = size >= 8 ? size : 8;
   used = (block *)((u32)piece - 8);
