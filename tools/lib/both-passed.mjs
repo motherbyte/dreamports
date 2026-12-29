@@ -33,10 +33,10 @@ export function treeOf(cwd = REPO, commit = null) {
     else {
       // git's own index, which knows the files it has read already, so only the changed ones are read
       copyFileSync(resolve(cwd, git(cwd, ['rev-parse', '--git-path', 'index']).trim()), index);
-      // the packages can be a link here, which .gitignore's folder doesn't match
-      git(cwd, ['add', '--all', '--', '.', ':(exclude)node_modules'], own);
+      git(cwd, ['add', '--all'], own);
     }
-    const written = paths(git(cwd, ['ls-files', '-z'], own)).filter(mainsOwn);
+    // the packages can be a link here, which .gitignore's folder doesn't match
+    const written = paths(git(cwd, ['ls-files', '-z'], own)).filter(path => mainsOwn(path) || path === 'node_modules');
     if (written.length) git(cwd, ['rm', '--cached', '-q', '--ignore-unmatch', '--', ...written], own);
     return git(cwd, ['write-tree'], own).trim();
   } finally {

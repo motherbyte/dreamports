@@ -29,6 +29,14 @@ import { buildGame } from './lib/c.mjs';
 import { DP_CHECKS } from './check.mjs';
 
 const KEPT_LINES = 30;
+// what the files are now, or null when git can't say, and then nothing is noted as passed
+const treeHere = () => {
+  try {
+    return treeOf();
+  } catch {
+    return null;
+  }
+};
 const buildsC = game => writtenIn(versionOf(game).language) === 'c' && existsSync(join(REPO, 'games', game, 'index.html'));
 
 const npm = script => (process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath, 'run', script]] : ['npm', ['run', script], { shell: process.platform === 'win32' }]);
@@ -225,7 +233,7 @@ export async function run(args) {
     ],
   ];
   // the files as the checks start on them, which is what passes when they're still the same after
-  const tree = treeOf();
+  const tree = treeHere();
   if (joined) await joinedChecks(game, recordStep, failed);
   else step('check', checkCmd);
   if (!joined && !failed.length) {
@@ -235,9 +243,7 @@ export async function run(args) {
     step('build', [buildProg, buildArgs, finalOpts]);
   }
   if (!joined && !failed.length) {
-    try {
-      if (treeOf() === tree) notePassed({ game, tree });
-    } catch {}
+    if (tree && treeHere() === tree) notePassed({ game, tree });
   }
   // a pull request says both numbers as main has them where the branch started, and as the code is now, committed or
   // not. `share` writes them too, with the preview it publishes

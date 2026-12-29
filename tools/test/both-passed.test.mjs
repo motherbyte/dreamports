@@ -92,6 +92,9 @@ test('files that aren\'t committed yet are the same once they are, and a merge t
   write({ [`${SRC}/walk.c`]: 'walk\n' });
   const before = treeOf(cwd);
   assert.equal(git('status', '--porcelain'), `?? ${SRC}/walk.c`, 'and git\'s own index is as it was');
+  write({ node_modules: 'as a link to another folder\'s packages is' });
+  assert.equal(treeOf(cwd), before, 'the packages aren\'t the repository\'s');
+  rmSync(join(cwd, 'node_modules'));
   git('add', '.');
   git('commit', '-qm', 'step');
   assert.equal(treeOf(cwd, 'HEAD'), before);

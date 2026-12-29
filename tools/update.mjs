@@ -103,7 +103,12 @@ export async function run(args) {
     const games = [...new Set([game, ...provedOnBothSides(REPO)])];
     const added = newGames(REPO);
     // main passed its own checks, so when the branch passed ready too, only what the two could break together is checked
-    const again = checked ? whyAllAgain(target) : `${name} isn't main, whose files passed its own checks`;
+    let again = `${name} isn't main, whose files passed its own checks`;
+    try {
+      if (checked) again = whyAllAgain(target);
+    } catch (error) {
+      again = `git couldn't compare the two sides: ${error.message.split('\n')[0]}`;
+    }
     if (again) console.log(`Every check runs again: ${again}.`);
     for (const each of games) {
       let skipProve = false;
