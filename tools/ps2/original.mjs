@@ -18,7 +18,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { buildJobs } from '../lib/jobs.mjs';
-import { oneAtATime } from '../lib/shared.mjs';
+import { makeOnce } from '../lib/shared.mjs';
 import { consoleOf } from '../consoles.mjs';
 import { fetchSource } from '../libretro/build.mjs';
 import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
@@ -168,19 +168,9 @@ function sourceIsAt(source, commit) {
   return found.status === 0 && found.stdout.trim() === commit;
 }
 
-// how long a folder waits for another that's building it, which takes a slow computer many minutes
-const WAIT = 30 * 60 * 1000;
-let building = null;
-
 /** Builds the program that calls the original's functions, if this computer hasn't yet: its file. Of several folders of
  *  work that need it at once, one builds it and the others wait for it. */
 export async function buildCaller(log = console.log) {
-  // one at a time in this process too, as waiting for the turn stops everything else the process does
-  building ??= callerBuilt(log).finally(() => { building = null; });
-  return building;
-}
-
-async function callerBuilt(log) {
   const { core } = consoleOf('ps2');
   // the emulator's files are built once for this commit of it, the tools' patch of it and these flags: the patch gives
   // Play!'s processors the console's own rules (../libretro/play.patch), so another patch is another program. Each
@@ -191,13 +181,8 @@ async function callerBuilt(log) {
   const folder = `${emulator}-${createHash('sha1').update(text).digest('hex').slice(0, 8)}`;
   const program = join(folder, `call${process.platform === 'win32' ? '.exe' : ''}`), stamp = `${program}.source`;
   const whole = () => existsSync(program) && existsSync(stamp) && readFileSync(stamp, 'utf8') === text;
-  if (whole()) return program;
-  mkdirSync(FOLDER, { recursive: true });
-  return oneAtATime(FOLDER, async () => {
-    // another folder of work may have built it while this one waited
-    if (!whole()) await build({ core, patch, text, objects: join(emulator, 'objects'), folder, program, stamp, log });
-    return program;
-  }, { wait: WAIT, doing: 'building the PlayStation 2\'s processors' });
+  return makeOnce(FOLDER, () => (whole() ? program : null), () => build({ core, patch, text, objects: join(emulator, 'objects'), folder, program, stamp, log }),
+    { doing: 'building the PlayStation 2\'s processors' });
 }
 
 async function build({ core, patch, text, objects, folder, program, stamp, log }) {

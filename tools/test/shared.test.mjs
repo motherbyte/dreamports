@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { install, oneAtATime } from '../lib/shared.mjs';
+import { install, makeOnce, oneAtATime } from '../lib/shared.mjs';
 
 const inFolder = async work => {
   const root = mkdtempSync(join(tmpdir(), 'dreamports-shared-'));
@@ -83,4 +83,27 @@ test('work that takes a while keeps its turn until it ends, and one that failed 
   assert.deepEqual([ended, readFileSync(join(beside, 'builds'), 'utf8')], [[0, 0, 0, 0], 'x']);
   await assert.rejects(oneAtATime(beside, async () => { throw new Error('stopped'); }), /stopped/);
   assert.equal(await oneAtATime(beside, async () => 'next', { wait: 100 }), 'next');
+}));
+
+test('what several folders need at once is made once, in one process and across them (#2870)', () => inFolder(async (folder, beside) => {
+  const program = `
+    import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+    import { setTimeout as later } from 'node:timers/promises';
+    import { makeOnce } from ${JSON.stringify(new URL('../lib/shared.mjs', import.meta.url).href)};
+    const beside = process.argv[1];
+    const compiler = name => makeOnce(beside, () => (existsSync(beside + '/' + name) ? name : null), async () => {
+      appendFileSync(beside + '/made', name);
+      await later(150);
+      writeFileSync(beside + '/' + name, 'whole');
+    }, { doing: 'making ' + name });
+    // two of one folder asked for at once, as a file each of two compilers is built with, never wait for each other for good
+    const got = await Promise.all([compiler('a'), compiler('b'), compiler('a')]);
+    if (got.join('') !== 'aba') throw new Error(got.join(''));`;
+  const ended = await Promise.all(Array.from({ length: 4 }, () => new Promise(done => {
+    spawn(process.execPath, ['--input-type=module', '-e', program, beside], { stdio: 'ignore' }).on('close', done);
+  })));
+  assert.deepEqual([ended, [...readFileSync(join(beside, 'made'), 'utf8')].sort()], [[0, 0, 0, 0], ['a', 'b']]);
+  // one that couldn't be made says why, and the next one asked for has its turn
+  await assert.rejects(makeOnce(beside, () => null, async () => { throw new Error('stopped'); }, { doing: 'making c' }), /stopped/);
+  assert.equal(await makeOnce(beside, () => 'there', () => assert.fail('it was there'), { doing: 'making d' }), 'there');
 }));

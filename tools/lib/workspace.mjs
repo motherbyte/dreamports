@@ -109,6 +109,11 @@ export function hydrateWorktree(mainRepo, wtPath) {
     join('proofs', 'recording-cache'),
     join('twin', 'proven-cache'),
     join('twin', 'ps2-caller'),
+    // the originals' compilers: the PlayStation's, the PlayStation 2's and the Nintendo 64's
+    join('ps1', 'gcc'),
+    join('ps2', 'ee-gcc'),
+    join('ps2', 'sn-gcc'),
+    'ido',
     'memories',
   ]) {
     const src = join(mainLocal, relCache);

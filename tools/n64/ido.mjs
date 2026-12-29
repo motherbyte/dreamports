@@ -11,6 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
+import { MAKING, oneAtATime } from '../lib/shared.mjs';
 
 /** Where IDO's translation comes from, at the commit the tools fix. */
 export const IDO_SOURCE = 'https://github.com/decompals/ido-static-recomp.git';
@@ -18,6 +19,7 @@ export const IDO_COMMIT = '84a988462d0636afeabcb035e2741b68e91be1fb';
 /** The versions of IDO it builds, which games' original.json name. */
 export const IDO_VERSIONS = ['5.3', '7.1'];
 
+// every folder of work on this computer has it from here (../lib/workspace.mjs)
 const FOLDER = join(LOCAL, 'ido', IDO_COMMIT.slice(0, 12));
 const SOURCE = join(FOLDER, 'source');
 // the jobs a build runs at once: two, so a build of the translation's large files keeps to the computer's memory
@@ -45,12 +47,21 @@ export const idoFolder = version => join(SOURCE, 'build', version, 'out');
 /** Whether IDO `version` is built on this computer. */
 export const isIdoBuilt = version => existsSync(join(idoFolder(version), '.built')) && readFileSync(join(idoFolder(version), '.built'), 'utf8') === IDO_COMMIT;
 
-/** Builds IDO `version` on this computer if it isn't yet: the path of its `cc`. */
+/** Builds IDO `version` on this computer if it isn't yet: the path of its `cc`. Of several folders of work that need it
+ *  at once, one builds it and the others wait for it (#2870). */
 export function buildIdo(version, log = console.log) {
   if (!IDO_VERSIONS.includes(version)) throw new Error(`The tools build IDO ${IDO_VERSIONS.join(' and ')}, and not ${version}.`);
   const cc = join(idoFolder(version), 'cc');
   if (isIdoBuilt(version)) return cc;
   if (process.platform === 'win32') throw new Error('IDO is built on Linux and on a Mac so far: its translation\'s Makefile needs MSYS2 on Windows, which the tools don\'t set up.');
+  mkdirSync(FOLDER, { recursive: true });
+  oneAtATime(FOLDER, () => {
+    if (!isIdoBuilt(version)) build(version, cc, log);
+  }, { wait: MAKING, doing: `building IDO ${version}` });
+  return cc;
+}
+
+function build(version, cc, log) {
   const what = `Building IDO ${version}`;
   log(`${what} from decompals/ido-static-recomp's source, once, which takes some minutes…`);
   mkdirSync(SOURCE, { recursive: true });
@@ -66,5 +77,4 @@ export function buildIdo(version, log = console.log) {
   run(what, make, [JOBS, 'RELEASE=1', `VERSION=${version}`, ...PASSES.map(pass => `build/${version}/out/${pass}`)], SOURCE);
   if (!existsSync(cc)) throw new Error(`${what} made no cc in ${idoFolder(version)}.`);
   writeFileSync(join(idoFolder(version), '.built'), IDO_COMMIT);
-  return cc;
 }
