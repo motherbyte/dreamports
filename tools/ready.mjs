@@ -26,6 +26,7 @@ import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
 import { readProof } from './readme.mjs';
 import { notePassed, treeOf } from './lib/both-passed.mjs';
 import { buildGame } from './lib/c.mjs';
+import { DP_CHECKS } from './check.mjs';
 
 const KEPT_LINES = 30;
 const buildsC = game => writtenIn(versionOf(game).language) === 'c' && existsSync(join(REPO, 'games', game, 'index.html'));
@@ -98,9 +99,13 @@ export function isOnlyThisGame(repo, game, main) {
 
 // what two sides that each passed every check can still break together: what the tools check across games, and the
 // version's C, whose files are built into one
-async function joinedChecks(game, step, failed) {
+async function joinedChecks(game, recordStep, failed) {
   console.log('check and build: both sides passed them, so only what the two share is checked here. The pull request\'s own Check runs all of it on the two.');
-  step('what they share', [process.execPath, [join(REPO, 'tools', 'check.mjs'), '--joined', '--skip=notes']]);
+  // side by side, the numbers' table by itself, as it takes as long as all the others
+  const others = DP_CHECKS.map(([name]) => name).filter(name => name !== 'readme' && name !== 'notes');
+  const [shared, numbers] = await Promise.all([['readme', 'notes'], [...others, 'notes']].map(skip => runAsync(process.execPath, [join(REPO, 'tools', 'check.mjs'), '--joined', `--skip=${skip.join(',')}`])));
+  recordStep('what they share', shared);
+  recordStep('the table of numbers', numbers);
   const version = join(REPO, 'games', game);
   if (failed.length || !buildsC(game)) return;
   const out = join(LOCAL, 'tmp', `joined-${process.pid}.wasm`);
@@ -221,7 +226,7 @@ export async function run(args) {
   ];
   // the files as the checks start on them, which is what passes when they're still the same after
   const tree = treeOf();
-  if (joined) await joinedChecks(game, step, failed);
+  if (joined) await joinedChecks(game, recordStep, failed);
   else step('check', checkCmd);
   if (!joined && !failed.length) {
     const [buildProg, buildArgs, buildOpts = {}] = npm('build');

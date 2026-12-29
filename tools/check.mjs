@@ -32,7 +32,8 @@ function runProcess(name, command, args) {
   });
 }
 
-const DP_CHECKS = [
+/** The tools' own checks of the files they write, by name. */
+export const DP_CHECKS = [
   ['portmap', './portmap.mjs'],
   ['results', './results.mjs'],
   ['proofs', './proofs.mjs'],
