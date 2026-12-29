@@ -44,7 +44,8 @@ typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN = 12,
   DP_DOWNLOADS_ACT_SOURCE_REMOVE = 13,
   DP_DOWNLOADS_ACT_SOURCE_RESET = 14,
-  DP_DOWNLOADS_ACT_CANCEL = 15
+  DP_DOWNLOADS_ACT_CANCEL = 15,
+  DP_DOWNLOADS_ACT_RELAUNCH = 16
 } dp_downloads_action;
 
 typedef struct dp_downloads_ui {
@@ -106,6 +107,7 @@ typedef struct dp_downloads_ui {
   int mouse_down;
   dp_ui_view_anim view_anim;
   dp_ui_fade_buf fade_buf;
+  int restart_ready; /* 1 after launcher binary self-update: row 0 shows "Restart to update" */
 } dp_downloads_ui;
 
 /** Initializes Get Games screen state cleanly. */
@@ -168,6 +170,9 @@ void dp_downloads_ui_set_failed(dp_downloads_ui *ui, const char *failed_id, cons
 
 /** Records the raw configured source (e.g. `rad:...`, URL, or folder) that served the active list. */
 void dp_downloads_ui_set_active_source(dp_downloads_ui *ui, const char *raw_source);
+
+/** Switches the launcher row button to one-click "Restart to update" (`DP_DOWNLOADS_ACT_RELAUNCH`). */
+void dp_downloads_ui_set_restart_ready(dp_downloads_ui *ui, int ready);
 
 /** Returns 1 while a view transition, smooth scroll, busy/loading dots, or editing caret animates. */
 int dp_downloads_ui_is_animating(const dp_downloads_ui *ui);

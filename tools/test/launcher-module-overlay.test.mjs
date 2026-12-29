@@ -19,13 +19,14 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       : [];
     const libs = [
       '-lm',
-      ...(process.platform === 'linux' ? ['-ldl'] : []),
+      ...(process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : []),
       ...(process.platform === 'win32' ? ['-lbcrypt'] : []),
     ];
     const srcs = [
       join(LAUNCHER_DIR, 'test_overlay_native.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),

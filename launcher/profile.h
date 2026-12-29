@@ -150,18 +150,28 @@ typedef struct dp_game_config {
 
 /* --- Per-Console / Per-Game Touch Layout (<profile>/touch/<console_id>.tsv) --------------- */
 
+#ifndef DP_TOUCH_GROUP_ID_DEFINED
+#define DP_TOUCH_GROUP_ID_DEFINED
 typedef enum dp_touch_group_id {
   DP_TOUCH_GRP_DPAD = 0,
   DP_TOUCH_GRP_FACE = 1,
   DP_TOUCH_GRP_SHOULDERS = 2,
   DP_TOUCH_GRP_SELECT_START = 3,
+  DP_TOUCH_GRP_SYS = 3,
   DP_TOUCH_GRP_MENU = 4,
   DP_TOUCH_GRP_COUNT = 5
 } dp_touch_group_id;
+#endif
 
+#ifndef DP_TOUCH_SCALE_MIN
 #define DP_TOUCH_SCALE_MIN 75
+#endif
+#ifndef DP_TOUCH_SCALE_MAX
 #define DP_TOUCH_SCALE_MAX 150
+#endif
+#ifndef DP_TOUCH_SCALE_DEFAULT
 #define DP_TOUCH_SCALE_DEFAULT 100
+#endif
 
 typedef struct dp_touch_group_pref {
   int dx;    /* offset in logical pixels from default group anchor */

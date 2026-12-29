@@ -552,6 +552,13 @@ void dp_host_init_platform(void);
 /** Updates live on-screen touch button opacity cleanly (clamped 20..100). */
 void dp_host_set_touch_opacity(dp_host *host, int opacity_pct);
 
+/** Applies or clears a custom per-orientation touch layout and console mask for gameplay. */
+void dp_host_set_touch_layout_custom(
+  dp_host *host,
+  const char *console_id,
+  const dp_touch_custom_layout *custom
+);
+
 /** Copies the current computed touch overlay layout into `out`, for the window's own pixels. Returns 1 when valid. */
 int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out);
 

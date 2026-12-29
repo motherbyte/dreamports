@@ -1500,6 +1500,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
       join(LAUNCHER_DIR, 'controls_ui.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'media.c'),

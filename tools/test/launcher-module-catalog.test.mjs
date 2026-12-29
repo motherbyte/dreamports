@@ -23,7 +23,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
 
     const launcher = launcherIn(work);
     const testCatalog = join(work, process.platform === 'win32' ? 'test_catalog.exe' : 'test_catalog');
-    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const dlLibs = process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : [];
     const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
@@ -32,6 +32,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       join(LAUNCHER_DIR, 'test_catalog.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
@@ -652,7 +653,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
   mkdirSync(work, { recursive: true });
   try {
     const testTheme = join(work, process.platform === 'win32' ? 'test_theme.exe' : 'test_theme');
-    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const dlLibs = process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : [];
     const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
@@ -662,6 +663,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
@@ -864,7 +866,7 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
   try {
     const src = join(work, 'test_web_main.c');
     const out = join(work, process.platform === 'win32' ? 'test_web_main.exe' : 'test_web_main');
-    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const dlLibs = process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : [];
     const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
     const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
     const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
@@ -1133,6 +1135,7 @@ test('PR 3 web-matching 1280x760 catalog UI handles Systems -> Games drilldown, 
       src,
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),

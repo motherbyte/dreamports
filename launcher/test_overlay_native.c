@@ -602,7 +602,7 @@ static void test_report_native(const dp_theme_palette *light, const dp_theme_pal
   CHECK(hash_frame(&f_dark) != h0, "report light vs dark differ");
 
   dp_report_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
-  dp_report_ui_step_input(ui, 0u, 640, 210, 0);
+  dp_report_ui_step_input(ui, 0u, 640, 325, 0);
   dp_report_ui_render(ui, NULL, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "report hover changes pixels");
 
@@ -1040,8 +1040,8 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   pv.catalog = cat;
   dp_frame f_pl, f_pd;
   dp_profile_ui_render(pui, &pv, NULL, &f_pl);
-  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count == 7,
-        "Signed-out Profile door renders 7 stops (browser, code, privacy, export, import, get, view)");
+  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count == 8,
+        "Signed-out Profile door renders 8 stops (browser, code, privacy, saves, export, import, get, view)");
   uint32_t h_pl = hash_frame(&f_pl);
   int saw_export = 0, saw_import = 0, saw_get = 0, saw_priv = 0, saw_troph = 0;
   for (int i = 0; i < pui->stop_count; i++) {

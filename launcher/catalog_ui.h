@@ -115,7 +115,11 @@ typedef struct {
 
 /* A recording playing on a game's screen, over its still (play() in src/scripts/launcher.ts). */
 typedef struct dp_ui_clip {
-  dp_video *video;     /* NULL when the slot is free */
+  dp_video *video;     /* NULL when the slot is free (sync mode) */
+  dp_video_async *async_video; /* non-NULL when async background H.264 decoding is active */
+  int async_ready;     /* 1 once async_video has delivered frame >= 0 */
+  int async_w;
+  int async_h;
   int game;            /* the game's index in the catalog */
   int page;            /* on the game's page rather than its card in the row */
   char name[96];       /* the recording, as dp_catalog_game.clip */
@@ -353,6 +357,7 @@ typedef struct dp_catalog_ui {
   dp_osk_ui osk;
   int osk_manual_toggle;
   int osk_had_input;
+  int async_video_enabled; /* 1 enables off-thread H.264 clip decoding via dp_video_async_* */
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -460,6 +465,9 @@ void dp_catalog_ui_set_grid_mode(dp_catalog_ui *ui, int enabled);
 
 /** Explicitly selects a Dreamports shelf (`Systems`, `Continue`, `All`, or `Favorites`). */
 void dp_catalog_ui_set_shelf(dp_catalog_ui *ui, dp_catalog_shelf shelf);
+
+/** Enables (`1`) or disables (`0`) background asynchronous H.264 clip decoding (default 0 for deterministic tests). */
+void dp_catalog_ui_set_async_video(dp_catalog_ui *ui, int enabled);
 
 /** Ensures `ui->labels_bg` is created before startup community labels loading. */
 void dp_catalog_ui_ensure_labels_bg(dp_catalog_ui *ui);

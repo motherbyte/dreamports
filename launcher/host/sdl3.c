@@ -242,6 +242,9 @@ struct dp_host {
   int touch_controls_visible;
   dp_touch_ui touch_ui;
   dp_touch_layout touch_layout;
+  char touch_console_id[32];
+  int has_custom_touch;
+  dp_touch_custom_layout custom_touch;
   int view_w; /* how much of the game its frames were last asked to show; 0 by 0 for a game never asked */
   int view_h;
   const dp_console_controls *controls_ref;
@@ -1059,7 +1062,16 @@ static void lay_touch_out(dp_host *host, int game_w, int game_h, int shown, dp_t
     sa.bottom = real_inset(units_h - (srect.y + srect.h), win_h, units_h);
   }
 
-  dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, game_w, game_h, shown, out);
+  if (host->has_custom_touch) {
+    dp_touch_ui_compute_layout_custom(
+      win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa,
+      game_w, game_h, shown,
+      host->touch_console_id[0] ? host->touch_console_id : NULL,
+      &host->custom_touch, out
+    );
+  } else {
+    dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, game_w, game_h, shown, out);
+  }
 }
 
 /* Lays the touch buttons and the game's picture out. The room is measured for the game's original screen, and a frame
@@ -2109,6 +2121,7 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT | DP_UI_TAB_NEXT;
     case SDL_SCANCODE_SLASH: return DP_UI_SEARCH;
     case SDL_SCANCODE_G: return DP_UI_GET_GAMES;
+    case SDL_SCANCODE_F5: return DP_UI_PLAY;
     default: return 0u;
   }
 }
@@ -2426,6 +2439,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
           event_edges |= (ev.key.mod & SDL_KMOD_SHIFT) ? DP_UI_THEME : DP_UI_SOUND;
         } else if (host->text_input_active && ev.key.scancode == SDL_SCANCODE_SPACE) {
           /* Suppress Space->Activate while typing into search/text fields so multi-word typing works. */
+        } else if ((ev.key.scancode == SDL_SCANCODE_RETURN || ev.key.scancode == SDL_SCANCODE_KP_ENTER) &&
+                   (ev.key.mod & SDL_KMOD_SHIFT) && !host->text_input_active) {
+          event_edges |= DP_UI_PLAY;
         } else {
           uint32_t kb = ui_key_from_scancode(ev.key.scancode);
           event_edges |= kb;
@@ -4585,6 +4601,30 @@ void dp_host_set_touch_opacity(dp_host *host, int opacity_pct) {
   if (!host) return;
   host->touch_ui.opacity = dp_touch_clamp_opacity(opacity_pct);
   host->touch_tex_sig = 0u;
+}
+
+void dp_host_set_touch_layout_custom(
+  dp_host *host,
+  const char *console_id,
+  const dp_touch_custom_layout *custom
+) {
+  if (!host) return;
+  if (console_id && console_id[0]) {
+    snprintf(host->touch_console_id, sizeof host->touch_console_id, "%.31s", console_id);
+  } else {
+    host->touch_console_id[0] = '\0';
+  }
+  if (custom) {
+    host->custom_touch = *custom;
+    host->has_custom_touch = 1;
+    dp_touch_ui_set_console(&host->touch_ui, host->touch_console_id[0] ? host->touch_console_id : NULL);
+  } else {
+    dp_touch_custom_layout_reset(&host->custom_touch);
+    host->has_custom_touch = 0;
+    dp_touch_ui_set_console(&host->touch_ui, NULL);
+  }
+  host->touch_tex_sig = 0u;
+  refresh_touch_layout(host);
 }
 
 int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out) {

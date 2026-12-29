@@ -1704,8 +1704,19 @@ static void blit_thumb_opacity(
 #define CLIP_STEPS 4            /* frames decoded at most in one look, so a slow moment skips ahead rather than stalls */
 #define CLIP_NONE 0xFFFFFFFFu   /* clip_wait_ms: the screen waiting has no recording this launcher plays */
 
+static int clip_active(const dp_ui_clip *c) {
+  return c && (c->video != NULL || c->async_video != NULL);
+}
+
+static int clip_has_frame(const dp_ui_clip *c) {
+  if (!c) return 0;
+  if (c->async_video) return c->async_ready ? 1 : 0;
+  return c->video && dp_video_current(c->video) >= 0;
+}
+
 static void clip_free(dp_ui_clip *c) {
   dp_video_close(c->video);
+  dp_video_async_close(c->async_video);
   free(c->rgba);
   memset(c, 0, sizeof *c);
   c->game = -1;
@@ -1719,14 +1730,25 @@ static void clip_move(dp_ui_clip *to, dp_ui_clip *from) {
 }
 
 static int clip_is(const dp_ui_clip *c, int game, int page, const char *name) {
-  return c->video && c->game == game && c->page == page && strcmp(c->name, name) == 0;
+  return clip_active(c) && c->game == game && c->page == page && strcmp(c->name, name) == 0;
 }
 
 /* starts a recording from its first frame, not showing until it wakes */
-static int clip_open(const dp_catalog *cat, dp_ui_clip *c, int game, int page, const char *name) {
+static int clip_open(const dp_catalog_ui *ui, const dp_catalog *cat, dp_ui_clip *c, int game, int page, const char *name) {
   clip_free(c);
   char path[DP_CATALOG_PATH_MAX];
   if (!dp_catalog_media_path(cat, name, ".h264.mp4", path, sizeof path)) return 0;
+  if (ui && ui->async_video_enabled) {
+    dp_video_async *av = dp_video_async_open(path, NULL, 0u);
+    if (!av) return 0;
+    c->async_video = av;
+    c->rgba_frame = -1;
+    c->game = game;
+    c->page = page;
+    snprintf(c->name, sizeof c->name, "%s", name);
+    c->fade_ms = CLIP_FADE_MS;
+    return 1;
+  }
   dp_video *v = dp_video_open(path, NULL, 0u);
   if (!v) return 0;
   uint32_t *px = (uint32_t *)malloc((size_t)dp_video_width(v) * (size_t)dp_video_height(v) * sizeof(uint32_t));
@@ -1745,7 +1767,7 @@ static int clip_open(const dp_catalog *cat, dp_ui_clip *c, int game, int page, c
 }
 
 static void clip_wake(dp_ui_clip *c, int scan) {
-  if (!c || !c->video || dp_video_current(c->video) < 0) return;
+  if (!clip_has_frame(c)) return;
   c->awake = 1;
   c->fade_ms = CLIP_FADE_MS;
   c->asleep_ms = 0u;
@@ -1754,7 +1776,7 @@ static void clip_wake(dp_ui_clip *c, int scan) {
 
 /* fades out over `fade_ms`, or with 0 stays as it is until it goes */
 static void clip_sleep(dp_ui_clip *c, uint32_t fade_ms) {
-  if (!c->video || c->asleep_ms) return;
+  if (!clip_active(c) || c->asleep_ms) return;
   c->awake = 0;
   c->fade_ms = fade_ms;
   c->asleep_ms = 1u;
@@ -1762,8 +1784,36 @@ static void clip_sleep(dp_ui_clip *c, uint32_t fade_ms) {
 }
 
 static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
-  if (!c->video) return;
-  if (!c->frozen) {
+  if (!clip_active(c)) return;
+  if (c->async_video) {
+    if (!c->frozen) {
+      c->t_ms += dt_ms;
+      dp_video_async_advance(c->async_video, c->t_ms);
+    }
+    dp_video_async_frame af;
+    int pr = dp_video_async_poll_frame(c->async_video, &af);
+    if (pr < 0) {
+      clip_free(c);
+      return;
+    }
+    if (pr > 0 && af.rgba && af.width > 0 && af.height > 0) {
+      size_t need = (size_t)af.width * (size_t)af.height;
+      if (c->async_w != af.width || c->async_h != af.height || !c->rgba) {
+        uint32_t *np = (uint32_t *)realloc(c->rgba, need * sizeof(uint32_t));
+        if (np) {
+          c->rgba = np;
+          c->async_w = af.width;
+          c->async_h = af.height;
+          c->rgba_frame = -1;
+        }
+      }
+      if (c->rgba && c->rgba_frame != af.frame_index) {
+        memcpy(c->rgba, af.rgba, need * sizeof(uint32_t));
+        c->rgba_frame = af.frame_index;
+      }
+      if (c->rgba) c->async_ready = 1;
+    }
+  } else if (!c->frozen) {
     c->t_ms += dt_ms;
     (void)dp_video_seek(c->video, dp_video_frame_at(c->video, c->t_ms), CLIP_STEPS);
   }
@@ -1776,6 +1826,14 @@ static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
 
 /* the frame on show, as pixels the way a still is */
 static const dp_media_frame *clip_frame(dp_ui_clip *c, dp_media_frame *out) {
+  if (!c) return NULL;
+  if (c->async_video) {
+    if (!c->async_ready || !c->rgba || c->async_w <= 0 || c->async_h <= 0) return NULL;
+    out->pixels = c->rgba;
+    out->width = c->async_w;
+    out->height = c->async_h;
+    return out;
+  }
   int cur = c->video ? dp_video_current(c->video) : -1;
   if (cur < 0) return NULL;
   if (c->rgba_frame != cur) {
@@ -5891,6 +5949,11 @@ void dp_catalog_ui_set_async_loading(dp_catalog_ui *ui, int loading, int loaded_
   ui->async_loaded_count = loaded_count > 0 ? loaded_count : 0;
 }
 
+void dp_catalog_ui_set_async_video(dp_catalog_ui *ui, int enabled) {
+  if (!ui) return;
+  ui->async_video_enabled = enabled ? 1 : 0;
+}
+
 void dp_catalog_ui_set_wall_time_ms(dp_catalog_ui *ui, uint64_t now_ms) {
   if (!ui) return;
   ui->now_ms = now_ms;
@@ -6084,7 +6147,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
   if (ui->clip_held.video && landed) ui->clip_held.frozen = 1;
 
   if (game < 0) {
-    if (ui->clip_now.video) {
+    if (clip_active(&ui->clip_now)) {
       clip_sleep(&ui->clip_now, ui->clip_now.page ? CLIP_LIFT_MS : CLIP_FADE_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
@@ -6096,7 +6159,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
     ui->clip_want_game = -1;
     /* defer clip_wake until frame 0 is actually decoded so scanline never sweeps over a static still */
     if (!ui->clip_now.awake && !ui->clip_now.asleep_ms && (!page || landed) &&
-        dp_video_current(ui->clip_now.video) >= 0) {
+        clip_has_frame(&ui->clip_now)) {
       clip_wake(&ui->clip_now, page ? 1 : ui->clip_want_scan);
       if (page) clip_sleep(&ui->clip_held, 0u);
     }
@@ -6106,20 +6169,20 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
   if (opened && page) {
     /* sleepRow(keep): the row's recording goes on playing on the picture flying to the page, and the page's own
        starts now, to wake once it has landed (startShow()) */
-    if (ui->clip_now.video && !ui->clip_now.page && ui->clip_now.game == game && ui->clip_now.awake) {
+    if (clip_active(&ui->clip_now) && !ui->clip_now.page && ui->clip_now.game == game && ui->clip_now.awake) {
       clip_move(&ui->clip_held, &ui->clip_now);
-    } else if (ui->clip_now.video) {
+    } else if (clip_active(&ui->clip_now)) {
       clip_sleep(&ui->clip_now, CLIP_FADE_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
-    if (!clip_open(cat, &ui->clip_now, game, page, name)) clip_free(&ui->clip_held);
+    if (!clip_open(ui, cat, &ui->clip_now, game, page, name)) clip_free(&ui->clip_held);
     ui->clip_want_game = -1;
     return;
   }
 
   if (ui->clip_want_game != game || ui->clip_want_page != page || strcmp(ui->clip_want_name, name) != 0) {
     /* what showed fades out (stop()), and the new one wakes after its wait */
-    if (ui->clip_now.video) {
+    if (clip_active(&ui->clip_now)) {
       clip_sleep(&ui->clip_now, ui->clip_now.page ? CLIP_LIFT_MS : CLIP_FADE_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
@@ -6136,9 +6199,9 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
     ui->clip_wait_ms -= dt_ms;
     return;
   }
-  if (clip_open(cat, &ui->clip_now, game, page, name)) {
+  if (clip_open(ui, cat, &ui->clip_now, game, page, name)) {
     ui->clip_want_game = -1;
-    if (dp_video_current(ui->clip_now.video) >= 0) {
+    if (clip_has_frame(&ui->clip_now)) {
       clip_wake(&ui->clip_now, ui->clip_want_scan);
       if (page) clip_sleep(&ui->clip_held, 0u);
     }
@@ -6201,7 +6264,7 @@ int dp_catalog_ui_is_animating(const dp_catalog_ui *ui) {
     return 1;
   }
   if (dp_osk_ui_is_animating(&ui->osk)) return 1;
-  if (ui->clip_now.video || ui->clip_old.video || ui->clip_held.video ||
+  if (clip_active(&ui->clip_now) || clip_active(&ui->clip_old) || clip_active(&ui->clip_held) ||
       (ui->clip_want_game >= 0 && ui->clip_wait_ms != CLIP_NONE)) {
     return 1;
   }

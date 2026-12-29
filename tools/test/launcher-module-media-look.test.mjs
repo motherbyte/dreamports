@@ -28,6 +28,7 @@ test("the cards' recordings decode frame for frame as ffmpeg decodes them, High 
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       '-lm',
+      ...(process.platform === 'linux' || process.platform === 'darwin' ? ['-lpthread'] : []),
     ]);
     const res = spawnSync(out, [join(REPO, 'public', 'media')], { encoding: 'utf8' });
     assert.equal(res.status, 0, `${out} failed:\n${res.stdout}\n${res.stderr}`);
@@ -386,7 +387,7 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
     const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
       ? ['-Wstack-usage=32768']
       : [];
-    const dlLibs = process.platform === 'linux' ? ['-ldl'] : [];
+    const dlLibs = process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : [];
     const libs = [...dlLibs, '-lm', ...(process.platform === 'win32' ? ['-lbcrypt'] : [])];
     runCompile([
       '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
@@ -398,6 +399,7 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'catalog.c'),
       join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
       join(LAUNCHER_DIR, 'video.c'),
       join(LAUNCHER_DIR, 'h264.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),

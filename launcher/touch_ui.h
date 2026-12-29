@@ -397,18 +397,18 @@ void dp_touch_ui_render_rgba(
 
 #ifndef DP_TOUCH_SCALE_DEFAULT
 #define DP_TOUCH_SCALE_DEFAULT 100
-typedef enum dp_touch_group_id {
-  DP_TOUCH_GRP_DPAD      = 0,
-  DP_TOUCH_GRP_FACE      = 1,
-  DP_TOUCH_GRP_SHOULDERS = 2,
-  DP_TOUCH_GRP_SYS       = 3,
-  DP_TOUCH_GRP_MENU      = 4,
-  DP_TOUCH_GRP_COUNT     = 5
-} dp_touch_group_id;
-#else
-#ifndef DP_TOUCH_GRP_SYS
-#define DP_TOUCH_GRP_SYS DP_TOUCH_GRP_SELECT_START
 #endif
+#ifndef DP_TOUCH_GROUP_ID_DEFINED
+#define DP_TOUCH_GROUP_ID_DEFINED
+typedef enum dp_touch_group_id {
+  DP_TOUCH_GRP_DPAD = 0,
+  DP_TOUCH_GRP_FACE = 1,
+  DP_TOUCH_GRP_SHOULDERS = 2,
+  DP_TOUCH_GRP_SELECT_START = 3,
+  DP_TOUCH_GRP_SYS = 3,
+  DP_TOUCH_GRP_MENU = 4,
+  DP_TOUCH_GRP_COUNT = 5
+} dp_touch_group_id;
 #endif
 
 typedef struct dp_touch_group_adj {
