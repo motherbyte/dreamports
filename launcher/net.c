@@ -16,6 +16,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,15 @@
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <process.h>
+#ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+#define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
+#endif
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 0x00000800
+#endif
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
 typedef SOCKET dp_sock_t;
 #define DP_INVALID_SOCK INVALID_SOCKET
 #else
@@ -40,7 +50,6 @@ typedef SOCKET dp_sock_t;
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
-#include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -397,7 +406,81 @@ static int buf_append(dyn_buf *b, const void *src, size_t n, size_t max_cap) {
   return 1;
 }
 
-static dp_sock_t tcp_connect_host(const char *host, int port, int timeout_ms, char *err, size_t err_size) {
+typedef struct http_io_ctx {
+  dp_sock_t sock;
+#if defined(__linux__) && !defined(__ANDROID__)
+  SSL *ssl;
+#endif
+  const dp_http_req *req;
+  uint64_t hard_deadline_ms;
+  uint64_t idle_timeout_ms;
+  uint64_t last_activity_ms;
+} http_io_ctx;
+
+static int req_canceled(const dp_http_req *req) {
+  return (req && req->cancel_flag && *req->cancel_flag != 0) ? 1 : 0;
+}
+
+static int io_remaining_ms(const http_io_ctx *ctx) {
+  uint64_t now = dp_net_clock_ms();
+  uint64_t deadline = ctx->hard_deadline_ms;
+  if (ctx->idle_timeout_ms > 0u) {
+    uint64_t idle_dl = ctx->last_activity_ms + ctx->idle_timeout_ms;
+    if (idle_dl < deadline) deadline = idle_dl;
+  }
+  if (now >= deadline) return 0;
+  uint64_t rem = deadline - now;
+  return rem > (uint64_t)INT_MAX ? INT_MAX : (int)rem;
+}
+
+static int wait_sock_ready(dp_sock_t s, int want_write, const http_io_ctx *ctx, char *err, size_t err_size) {
+  for (;;) {
+    if (req_canceled(ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      return 0;
+    }
+    int rem = io_remaining_ms(ctx);
+    if (rem <= 0) {
+      set_err(err, err_size, "Network operation timed out.");
+      return 0;
+    }
+    int slice = (ctx->req && ctx->req->cancel_flag && rem > 100) ? 100 : rem;
+#ifdef _WIN32
+    WSAPOLLFD pfd;
+    memset(&pfd, 0, sizeof pfd);
+    pfd.fd = s;
+    pfd.events = want_write ? POLLWRNORM : POLLRDNORM;
+    int n = WSAPoll(&pfd, 1, slice);
+    if (n > 0) return 1;
+    if (n == 0) continue;
+    set_err(err, err_size, "Network poll failed.");
+    return 0;
+#else
+    struct pollfd pfd;
+    pfd.fd = s;
+    pfd.events = want_write ? POLLOUT : POLLIN;
+    pfd.revents = 0;
+    int n = poll(&pfd, 1, slice);
+    if (n > 0) return 1;
+    if (n == 0) continue;
+    if (errno == EINTR) continue;
+    set_err(err, err_size, "Network poll failed.");
+    return 0;
+#endif
+  }
+}
+
+static dp_sock_t tcp_connect_host(
+  const char *host,
+  int port,
+  const http_io_ctx *deadline_ctx,
+  char *err,
+  size_t err_size
+) {
+  if (req_canceled(deadline_ctx->req)) {
+    set_err(err, err_size, "Request cancelled.");
+    return DP_INVALID_SOCK;
+  }
   if (!ensure_net_init()) {
     set_err(err, err_size, "Failed initializing network sockets.");
     return DP_INVALID_SOCK;
@@ -416,9 +499,25 @@ static dp_sock_t tcp_connect_host(const char *host, int port, int timeout_ms, ch
   }
 
   dp_sock_t sock = DP_INVALID_SOCK;
+  char last_wait_err[128];
+  last_wait_err[0] = '\0';
   for (struct addrinfo *ai = res; ai; ai = ai->ai_next) {
+    if (req_canceled(deadline_ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      break;
+    }
+    if (io_remaining_ms(deadline_ctx) <= 0) {
+      set_err(err, err_size, "Could not connect to server (timed out).");
+      break;
+    }
     dp_sock_t s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
     if (s == DP_INVALID_SOCK) continue;
+#ifdef SO_NOSIGPIPE
+    {
+      int one = 1;
+      (void)setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    }
+#endif
     (void)sock_set_nonblock(s, 1);
 
     int rc = connect(s, ai->ai_addr, (int)ai->ai_addrlen);
@@ -428,33 +527,23 @@ static dp_sock_t tcp_connect_host(const char *host, int port, int timeout_ms, ch
       int werr = WSAGetLastError();
       int pending = (werr == WSAEWOULDBLOCK || werr == WSAEINPROGRESS);
 #else
-      int pending = (errno == EINPROGRESS);
+      int pending = (errno == EINPROGRESS || errno == EINTR);
 #endif
       if (pending) {
-        fd_set wfds;
-        FD_ZERO(&wfds);
-        FD_SET(s, &wfds);
-        struct timeval tv;
-        int ms = timeout_ms > 0 ? timeout_ms : DP_NET_DEFAULT_TIMEOUT_MS;
-        tv.tv_sec = ms / 1000;
-        tv.tv_usec = (ms % 1000) * 1000;
-#ifdef _WIN32
-        int sret = select(0, NULL, &wfds, NULL, &tv);
-#else
-        int sret = select((int)(s + 1), NULL, &wfds, NULL, &tv);
-#endif
-        if (sret > 0) {
+        if (wait_sock_ready(s, 1, deadline_ctx, last_wait_err, sizeof last_wait_err)) {
           int soerr = 0;
           socklen_t slen = (socklen_t)sizeof soerr;
           if (getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&soerr, &slen) == 0 && soerr == 0) {
             connected = 1;
           }
+        } else if (req_canceled(deadline_ctx->req)) {
+          sock_close(s);
+          set_err(err, err_size, "Request cancelled.");
+          break;
         }
       }
     }
     if (connected) {
-      (void)sock_set_nonblock(s, 0);
-      sock_set_timeouts(s, timeout_ms);
       sock = s;
       break;
     }
@@ -462,12 +551,14 @@ static dp_sock_t tcp_connect_host(const char *host, int port, int timeout_ms, ch
   }
   freeaddrinfo(res);
 
-  if (sock == DP_INVALID_SOCK) set_err(err, err_size, "Could not connect to server.");
+  if (sock == DP_INVALID_SOCK && (!err || !err[0])) {
+    set_err(err, err_size, last_wait_err[0] ? last_wait_err : "Could not connect to server.");
+  }
   return sock;
 }
 
-typedef int (*http_write_fn)(void *ctx, const char *buf, size_t len);
-typedef int (*http_read_fn)(void *ctx, char *buf, size_t cap);
+typedef int (*http_write_fn)(void *ctx, const char *buf, size_t len, char *err, size_t err_size);
+typedef int (*http_read_fn)(void *ctx, char *buf, size_t cap, char *err, size_t err_size);
 
 static int sock_write_cb(void *ctx, const char *buf, size_t len) {
   dp_sock_t s = *(dp_sock_t *)ctx;
@@ -475,7 +566,11 @@ static int sock_write_cb(void *ctx, const char *buf, size_t len) {
   int n = send(s, buf, (int)len, 0);
   return n > 0 ? n : -1;
 #else
-  ssize_t n = send(s, buf, len, 0);
+  int flags = 0;
+#ifdef MSG_NOSIGNAL
+  flags = MSG_NOSIGNAL;
+#endif
+  ssize_t n = send(s, buf, len, flags);
   if (n < 0 && errno == EINTR) return 0;
   return n >= 0 ? (int)n : -1;
 #endif
@@ -493,6 +588,80 @@ static int sock_read_cb(void *ctx, char *buf, size_t cap) {
 #endif
 }
 
+static int http_io_write_plain(void *vctx, const char *buf, size_t len, char *err, size_t err_size) {
+  http_io_ctx *ctx = (http_io_ctx *)vctx;
+  for (;;) {
+    if (req_canceled(ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      return -1;
+    }
+#ifdef _WIN32
+    int n = send(ctx->sock, buf, (int)len, 0);
+    if (n > 0) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return n;
+    }
+    if (n == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
+      if (!wait_sock_ready(ctx->sock, 1, ctx, err, err_size)) return -1;
+      continue;
+    }
+    return -1;
+#else
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    ssize_t n = send(ctx->sock, buf, len, flags);
+    if (n > 0) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return (int)n;
+    }
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (!wait_sock_ready(ctx->sock, 1, ctx, err, err_size)) return -1;
+      continue;
+    }
+    return -1;
+#endif
+  }
+}
+
+static int http_io_read_plain(void *vctx, char *buf, size_t cap, char *err, size_t err_size) {
+  http_io_ctx *ctx = (http_io_ctx *)vctx;
+  for (;;) {
+    if (req_canceled(ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      return -1;
+    }
+#ifdef _WIN32
+    int n = recv(ctx->sock, buf, (int)cap, 0);
+    if (n > 0) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return n;
+    }
+    if (n == 0) return 0;
+    if (n == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
+      if (!wait_sock_ready(ctx->sock, 0, ctx, err, err_size)) return -1;
+      continue;
+    }
+    return -1;
+#else
+    ssize_t n = recv(ctx->sock, buf, cap, 0);
+    if (n > 0) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return (int)n;
+    }
+    if (n == 0) return 0;
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (!wait_sock_ready(ctx->sock, 0, ctx, err, err_size)) return -1;
+      continue;
+    }
+    return -1;
+#endif
+  }
+}
+
 static const char *find_nocase_substr(const char *hay, size_t hay_len, const char *needle) {
   size_t nlen = strlen(needle);
   if (nlen == 0u || hay_len < nlen) return NULL;
@@ -503,6 +672,8 @@ static const char *find_nocase_substr(const char *hay, size_t hay_len, const cha
   }
   return NULL;
 }
+
+static int is_redirect_status(int status);
 
 static int decode_chunked_body(const char *src, size_t src_len, size_t max_resp, dyn_buf *out) {
   size_t pos = 0u;
@@ -542,13 +713,14 @@ static int decode_chunked_body(const char *src, size_t src_len, size_t max_resp,
   }
 }
 
-static void extract_location_header(const char *hdr_data, size_t hdr_len, char *out_loc, size_t loc_sz) {
-  if (!out_loc || loc_sz == 0u) return;
-  out_loc[0] = '\0';
-  if (!hdr_data || hdr_len == 0u) return;
-  const char *loc = find_nocase_substr(hdr_data, hdr_len, "\r\nlocation:");
+static void extract_header_value(const char *hdr_data, size_t hdr_len, const char *hdr_needle, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (!hdr_data || hdr_len == 0u || !hdr_needle) return;
+  size_t nlen = strlen(hdr_needle);
+  const char *loc = find_nocase_substr(hdr_data, hdr_len, hdr_needle);
   if (!loc) return;
-  const char *val = loc + 11;
+  const char *val = loc + nlen;
   const char *end = hdr_data + hdr_len;
   const char *eol = (const char *)memchr(val, '\r', (size_t)(end - val));
   if (!eol) eol = (const char *)memchr(val, '\n', (size_t)(end - val));
@@ -556,10 +728,71 @@ static void extract_location_header(const char *hdr_data, size_t hdr_len, char *
   while (val < eol && (*val == ' ' || *val == '\t')) val++;
   while (eol > val && (eol[-1] == ' ' || eol[-1] == '\t')) eol--;
   size_t len = (size_t)(eol - val);
-  if (len > 0u && len < loc_sz) {
-    memcpy(out_loc, val, len);
-    out_loc[len] = '\0';
+  if (len > 0u && len < out_sz) {
+    memcpy(out, val, len);
+    out[len] = '\0';
   }
+}
+
+static int parse_content_length_header(const char *hdr_data, size_t hdr_len, int *out_has_cl, uint64_t *out_cl) {
+  *out_has_cl = 0;
+  *out_cl = 0u;
+  char val[64];
+  extract_header_value(hdr_data, hdr_len, "\r\ncontent-length:", val, sizeof val);
+  if (!val[0]) return 1;
+  uint64_t v = 0u;
+  size_t i = 0u;
+  while (val[i]) {
+    if (!isdigit((unsigned char)val[i])) return 0;
+    uint64_t d = (uint64_t)(val[i] - '0');
+    if (v > (UINT64_MAX - d) / 10u) return 0;
+    v = v * 10u + d;
+    i++;
+  }
+  if (i == 0u) return 0;
+  *out_has_cl = 1;
+  *out_cl = v;
+  return 1;
+}
+
+static int status_forbids_body(int status) {
+  return (status >= 100 && status < 200) || status == 204 || status == 304;
+}
+
+static int eq_nocase_prefix_n(const char *s, size_t slen, const char *p) {
+  size_t plen = strlen(p);
+  if (slen < plen) return 0;
+  for (size_t i = 0u; i < plen; i++) {
+    if (tolower((unsigned char)s[i]) != tolower((unsigned char)p[i])) return 0;
+  }
+  return 1;
+}
+
+static int is_captive_portal_html(const char *content_type, const char *body, size_t body_len) {
+  if (content_type && content_type[0]) {
+    size_t ct_len = strlen(content_type);
+    if (find_nocase_substr(content_type, ct_len, "text/html") != NULL ||
+        find_nocase_substr(content_type, ct_len, "application/xhtml") != NULL) {
+      return 1;
+    }
+  }
+  if (!body || body_len == 0u) return 0;
+  size_t i = 0u;
+  if (body_len >= 3u && (unsigned char)body[0] == 0xEFu && (unsigned char)body[1] == 0xBBu && (unsigned char)body[2] == 0xBFu) {
+    i = 3u;
+  }
+  while (i < body_len && (body[i] == ' ' || body[i] == '\t' || body[i] == '\r' || body[i] == '\n')) i++;
+  if (i >= body_len || body[i] != '<') return 0;
+  const char *p = body + i;
+  size_t rem = body_len - i;
+  return eq_nocase_prefix_n(p, rem, "<!doctype") ||
+         eq_nocase_prefix_n(p, rem, "<html") ||
+         eq_nocase_prefix_n(p, rem, "<head") ||
+         eq_nocase_prefix_n(p, rem, "<body") ||
+         eq_nocase_prefix_n(p, rem, "<title") ||
+         eq_nocase_prefix_n(p, rem, "<meta") ||
+         eq_nocase_prefix_n(p, rem, "<script") ||
+         eq_nocase_prefix_n(p, rem, "<!--");
 }
 
 static int run_http1_exchange(
@@ -575,10 +808,14 @@ static int run_http1_exchange(
   dp_http_res *res,
   char *out_loc,
   size_t loc_sz,
+  char *out_ct,
+  size_t ct_sz,
   char *err,
   size_t err_size
 ) {
   if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
+  if (out_ct && ct_sz > 0u) out_ct[0] = '\0';
+  if (err && err_size > 0u) err[0] = '\0';
   dyn_buf wire = { NULL, 0u, 0u };
   char *hdr = (char *)malloc(4800u);
   if (!hdr) goto oom;
@@ -620,8 +857,8 @@ static int run_http1_exchange(
   if (strcmp(req->method, "POST") == 0) {
     int blen = snprintf(
       hdr, 4800u,
-      "Content-Type: application/json\r\nContent-Length: %zu\r\n",
-      req->body_len
+      "Content-Type: application/json\r\nContent-Length: %llu\r\n",
+      (unsigned long long)req->body_len
     );
     if (blen <= 0 || (size_t)blen >= 4800u || !buf_append(&wire, hdr, (size_t)blen, 65536u)) {
       free(hdr);
@@ -632,10 +869,10 @@ static int run_http1_exchange(
   if (!buf_append(&wire, "\r\n", 2u, 65536u)) goto oom;
 
   for (size_t sent = 0u; sent < wire.len;) {
-    int n = wfn(io_ctx, wire.data + sent, wire.len - sent);
+    int n = wfn(io_ctx, wire.data + sent, wire.len - sent, err, err_size);
     if (n < 0) {
       free(wire.data);
-      set_err(err, err_size, "Failed sending HTTP request.");
+      if (!err || !err[0]) set_err(err, err_size, "Failed sending HTTP request.");
       return 0;
     }
     sent += (size_t)n;
@@ -646,9 +883,9 @@ static int run_http1_exchange(
 
   if (strcmp(req->method, "POST") == 0 && req->json_body && req->body_len > 0u) {
     for (size_t sent = 0u; sent < req->body_len;) {
-      int n = wfn(io_ctx, req->json_body + sent, req->body_len - sent);
+      int n = wfn(io_ctx, req->json_body + sent, req->body_len - sent, err, err_size);
       if (n < 0) {
-        set_err(err, err_size, "Failed sending HTTP request body.");
+        if (!err || !err[0]) set_err(err, err_size, "Failed sending HTTP request body.");
         return 0;
       }
       sent += (size_t)n;
@@ -656,15 +893,21 @@ static int run_http1_exchange(
   }
 
   dyn_buf raw = { NULL, 0u, 0u };
-  char *chunk = (char *)malloc(8192u);
+  char *chunk = (char *)malloc(16384u);
   if (!chunk) goto oom;
+  int hdr_done = 0;
+  size_t hdr_len = 0u;
+  int parsed_status = 0;
+  int is_chunked = 0;
+  int has_cl = 0;
+  uint64_t declared_cl = 0u;
+
   for (;;) {
-    int n = rfn(io_ctx, chunk, 8192u);
-    if (n == -2) continue;
+    int n = rfn(io_ctx, chunk, 16384u, err, err_size);
     if (n < 0) {
       free(chunk);
       free(raw.data);
-      set_err(err, err_size, "Network read failed or timed out.");
+      if (!err || !err[0]) set_err(err, err_size, "Network read failed or timed out.");
       return 0;
     }
     if (n == 0) break;
@@ -674,57 +917,89 @@ static int run_http1_exchange(
       set_err(err, err_size, "Server response exceeded maximum size.");
       return 0;
     }
+    if (!hdr_done) {
+      size_t lim = raw.len < 65536u ? raw.len : 65536u;
+      for (size_t i = 0u; i + 3u < lim; i++) {
+        if (raw.data[i] == '\r' && raw.data[i + 1u] == '\n' &&
+            raw.data[i + 2u] == '\r' && raw.data[i + 3u] == '\n') {
+          hdr_done = 1;
+          hdr_len = i;
+          break;
+        }
+      }
+      if (!hdr_done && raw.len >= 65536u) {
+        free(chunk);
+        free(raw.data);
+        set_err(err, err_size, "Malformed HTTP response headers.");
+        return 0;
+      }
+      if (hdr_done) {
+        if (hdr_len < 12u || strncmp(raw.data, "HTTP/1.", 7) != 0) {
+          free(chunk);
+          free(raw.data);
+          set_err(err, err_size, "Unexpected HTTP protocol version.");
+          return 0;
+        }
+        const char *sp = (const char *)memchr(raw.data, ' ', hdr_len);
+        if (!sp || !isdigit((unsigned char)sp[1])) {
+          free(chunk);
+          free(raw.data);
+          set_err(err, err_size, "Missing HTTP status code.");
+          return 0;
+        }
+        parsed_status = atoi(sp + 1);
+        const char *te = find_nocase_substr(raw.data, hdr_len, "\r\ntransfer-encoding:");
+        if (te) {
+          const char *end_hdr = raw.data + hdr_len;
+          const char *eol = (const char *)memchr(te + 2u, '\n', (size_t)(end_hdr - (te + 2u)));
+          if (!eol) eol = end_hdr;
+          if (find_nocase_substr(te, (size_t)(eol - te), "chunked")) is_chunked = 1;
+        }
+        if (!is_chunked) {
+          if (!parse_content_length_header(raw.data, hdr_len, &has_cl, &declared_cl)) {
+            free(chunk);
+            free(raw.data);
+            set_err(err, err_size, "Malformed HTTP Content-Length header.");
+            return 0;
+          }
+          if (has_cl && !status_forbids_body(parsed_status) && declared_cl > (uint64_t)max_resp) {
+            free(chunk);
+            free(raw.data);
+            set_err(err, err_size, "Server response exceeded maximum size.");
+            return 0;
+          }
+        }
+      }
+    }
+    if (hdr_done) {
+      size_t body_so_far = raw.len - (hdr_len + 4u);
+      if (req->on_progress && !is_redirect_status(parsed_status)) {
+        uint64_t shown = (uint64_t)body_so_far;
+        uint64_t total = (has_cl && !is_chunked) ? declared_cl : 0u;
+        if (total > 0u && shown > total) shown = total;
+        req->on_progress(shown, total, req->progress_userdata);
+      }
+      if (has_cl && !is_chunked && !status_forbids_body(parsed_status) && (uint64_t)body_so_far >= declared_cl) {
+        break;
+      }
+    }
   }
   free(chunk);
 
-  if (!raw.data || raw.len < 12u) {
+  if (!raw.data || !hdr_done) {
     free(raw.data);
-    set_err(err, err_size, "Empty or truncated HTTP response.");
+    set_err(err, err_size, raw.len < 12u ? "Empty or truncated HTTP response." : "Malformed HTTP response headers.");
     return 0;
   }
 
-  const char *sep = NULL;
-  for (size_t i = 0u; i + 3u < raw.len && i < 65536u; i++) {
-    if (raw.data[i] == '\r' && raw.data[i + 1u] == '\n' &&
-        raw.data[i + 2u] == '\r' && raw.data[i + 3u] == '\n') {
-      sep = raw.data + i;
-      break;
-    }
-  }
-  if (!sep) {
-    free(raw.data);
-    set_err(err, err_size, "Malformed HTTP response headers.");
-    return 0;
-  }
+  res->status_code = parsed_status;
+  extract_header_value(raw.data, hdr_len, "\r\nlocation:", out_loc, loc_sz);
+  extract_header_value(raw.data, hdr_len, "\r\ncontent-type:", out_ct, ct_sz);
 
-  size_t hdr_len = (size_t)(sep - raw.data);
-  if (strncmp(raw.data, "HTTP/1.", 7) != 0) {
-    free(raw.data);
-    set_err(err, err_size, "Unexpected HTTP protocol version.");
-    return 0;
-  }
-  const char *sp = (const char *)memchr(raw.data, ' ', hdr_len);
-  if (!sp || !isdigit((unsigned char)sp[1])) {
-    free(raw.data);
-    set_err(err, err_size, "Missing HTTP status code.");
-    return 0;
-  }
-  res->status_code = atoi(sp + 1);
-  extract_location_header(raw.data, hdr_len, out_loc, loc_sz);
-
-  const char *body_src = sep + 4;
+  const char *body_src = raw.data + hdr_len + 4u;
   size_t body_raw_len = raw.len - hdr_len - 4u;
 
   dyn_buf body_out = { NULL, 0u, 0u };
-  const char *te = find_nocase_substr(raw.data, hdr_len, "\r\ntransfer-encoding:");
-  int is_chunked = 0;
-  if (te) {
-    const char *end_hdr = raw.data + hdr_len;
-    const char *eol = (const char *)memchr(te + 2u, '\n', (size_t)(end_hdr - (te + 2u)));
-    if (!eol) eol = end_hdr;
-    if (find_nocase_substr(te, (size_t)(eol - te), "chunked")) is_chunked = 1;
-  }
-
   if (is_chunked) {
     if (!decode_chunked_body(body_src, body_raw_len, max_resp, &body_out)) {
       free(body_out.data);
@@ -734,10 +1009,20 @@ static int run_http1_exchange(
     }
   } else {
     size_t take = body_raw_len;
-    const char *cl = find_nocase_substr(raw.data, hdr_len, "\r\ncontent-length:");
-    if (cl) {
-      size_t declared = (size_t)strtoull(cl + 17, NULL, 10);
-      if (declared <= take && declared <= max_resp) take = declared;
+    if (has_cl && !status_forbids_body(res->status_code)) {
+      if (declared_cl > (uint64_t)max_resp) {
+        free(body_out.data);
+        free(raw.data);
+        set_err(err, err_size, "Server response exceeded maximum size.");
+        return 0;
+      }
+      if ((uint64_t)body_raw_len < declared_cl) {
+        free(body_out.data);
+        free(raw.data);
+        set_err(err, err_size, "Server response was truncated before reaching Content-Length.");
+        return 0;
+      }
+      take = (size_t)declared_cl;
     }
     if (take > max_resp || !buf_append(&body_out, body_src, take, max_resp)) {
       free(body_out.data);
@@ -763,21 +1048,115 @@ oom:
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
-static int ssl_write_cb(void *ctx, const char *buf, size_t len) {
-  int n = SSL_write((SSL *)ctx, buf, (int)len);
-  return n > 0 ? n : -1;
+static pthread_mutex_t g_ssl_ctx_mu = PTHREAD_MUTEX_INITIALIZER;
+static SSL_CTX *g_ssl_ctx = NULL;
+
+static SSL_CTX *get_shared_ssl_ctx(char *err, size_t err_size) {
+  pthread_mutex_lock(&g_ssl_ctx_mu);
+  if (!g_ssl_ctx) {
+    SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+    if (!ctx) {
+      pthread_mutex_unlock(&g_ssl_ctx_mu);
+      set_err(err, err_size, "Failed initializing TLS context.");
+      return NULL;
+    }
+    SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+    if (!SSL_CTX_set_default_verify_paths(ctx)) {
+      SSL_CTX_free(ctx);
+      pthread_mutex_unlock(&g_ssl_ctx_mu);
+      set_err(err, err_size, "Failed loading system CA certificates.");
+      return NULL;
+    }
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    g_ssl_ctx = ctx;
+  }
+  SSL_CTX *ret = g_ssl_ctx;
+  pthread_mutex_unlock(&g_ssl_ctx_mu);
+  return ret;
 }
 
-static int ssl_read_cb(void *ctx, char *buf, size_t cap) {
-  int n = SSL_read((SSL *)ctx, buf, (int)cap);
-  if (n > 0) return n;
-  int ssl_err = SSL_get_error((SSL *)ctx, n);
-  if (ssl_err == SSL_ERROR_ZERO_RETURN) return 0;
-  return -1;
+static int http_io_write_ssl(void *vctx, const char *buf, size_t len, char *err, size_t err_size) {
+  http_io_ctx *ctx = (http_io_ctx *)vctx;
+  for (;;) {
+    if (req_canceled(ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      return -1;
+    }
+    int n = SSL_write(ctx->ssl, buf, (int)len);
+    if (n > 0) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return n;
+    }
+    int se = SSL_get_error(ctx->ssl, n);
+    if (se == SSL_ERROR_WANT_READ) {
+      if (!wait_sock_ready(ctx->sock, 0, ctx, err, err_size)) return -1;
+      continue;
+    }
+    if (se == SSL_ERROR_WANT_WRITE) {
+      if (!wait_sock_ready(ctx->sock, 1, ctx, err, err_size)) return -1;
+      continue;
+    }
+    if (se == SSL_ERROR_SYSCALL && errno == EINTR) continue;
+    return -1;
+  }
+}
+
+static int http_io_read_ssl(void *vctx, char *buf, size_t cap, char *err, size_t err_size) {
+  http_io_ctx *ctx = (http_io_ctx *)vctx;
+  for (;;) {
+    if (req_canceled(ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      return -1;
+    }
+    int n = SSL_read(ctx->ssl, buf, (int)cap);
+    if (n > 0) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return n;
+    }
+    int se = SSL_get_error(ctx->ssl, n);
+    if (se == SSL_ERROR_ZERO_RETURN) return 0;
+    if (se == SSL_ERROR_WANT_READ) {
+      if (!wait_sock_ready(ctx->sock, 0, ctx, err, err_size)) return -1;
+      continue;
+    }
+    if (se == SSL_ERROR_WANT_WRITE) {
+      if (!wait_sock_ready(ctx->sock, 1, ctx, err, err_size)) return -1;
+      continue;
+    }
+    if (se == SSL_ERROR_SYSCALL && errno == EINTR) continue;
+    return -1;
+  }
+}
+
+static int ssl_connect_with_deadline(SSL *ssl, http_io_ctx *ctx, char *err, size_t err_size) {
+  for (;;) {
+    if (req_canceled(ctx->req)) {
+      set_err(err, err_size, "Request cancelled.");
+      return 0;
+    }
+    int rc = SSL_connect(ssl);
+    if (rc == 1) {
+      ctx->last_activity_ms = dp_net_clock_ms();
+      return 1;
+    }
+    int se = SSL_get_error(ssl, rc);
+    if (se == SSL_ERROR_WANT_READ) {
+      if (!wait_sock_ready(ctx->sock, 0, ctx, err, err_size)) return 0;
+      continue;
+    }
+    if (se == SSL_ERROR_WANT_WRITE) {
+      if (!wait_sock_ready(ctx->sock, 1, ctx, err, err_size)) return 0;
+      continue;
+    }
+    if (se == SSL_ERROR_SYSCALL && errno == EINTR) continue;
+    set_err(err, err_size, "TLS certificate verification or handshake failed.");
+    return 0;
+  }
 }
 
 static int https_request_openssl(
   const dp_http_req *req,
+  const http_io_ctx *deadline_base,
   const char *path_query,
   const char *host,
   int port,
@@ -785,30 +1164,22 @@ static int https_request_openssl(
   dp_http_res *res,
   char *out_loc,
   size_t loc_sz,
+  char *out_ct,
+  size_t ct_sz,
   char *err,
   size_t err_size
 ) {
-  dp_sock_t sock = tcp_connect_host(host, port, req->timeout_ms, err, err_size);
+  dp_sock_t sock = tcp_connect_host(host, port, deadline_base, err, err_size);
   if (sock == DP_INVALID_SOCK) return 0;
 
-  SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+  SSL_CTX *ctx = get_shared_ssl_ctx(err, err_size);
   if (!ctx) {
     sock_close(sock);
-    set_err(err, err_size, "Failed initializing TLS context.");
     return 0;
   }
-  SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
-  if (!SSL_CTX_set_default_verify_paths(ctx)) {
-    SSL_CTX_free(ctx);
-    sock_close(sock);
-    set_err(err, err_size, "Failed loading system CA certificates.");
-    return 0;
-  }
-  SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
 
   SSL *ssl = SSL_new(ctx);
   if (!ssl) {
-    SSL_CTX_free(ctx);
     sock_close(sock);
     set_err(err, err_size, "Failed creating TLS session.");
     return 0;
@@ -821,7 +1192,6 @@ static int https_request_openssl(
     X509_VERIFY_PARAM *vparam = SSL_get0_param(ssl);
     if (!vparam || X509_VERIFY_PARAM_set1_ip_asc(vparam, host) != 1) {
       SSL_free(ssl);
-      SSL_CTX_free(ctx);
       sock_close(sock);
       set_err(err, err_size, "TLS IP verification setup failed.");
       return 0;
@@ -831,19 +1201,21 @@ static int https_request_openssl(
     SSL_set1_host(ssl, host);
   }
 
-  if (SSL_connect(ssl) != 1) {
+  http_io_ctx io = *deadline_base;
+  io.sock = sock;
+  io.ssl = ssl;
+  io.last_activity_ms = dp_net_clock_ms();
+
+  if (!ssl_connect_with_deadline(ssl, &io, err, err_size)) {
     SSL_free(ssl);
-    SSL_CTX_free(ctx);
     sock_close(sock);
-    set_err(err, err_size, "TLS certificate verification or handshake failed.");
     return 0;
   }
 
-  int ok = run_http1_exchange(ssl, ssl_write_cb, ssl_read_cb, req, path_query, host, port, 1,
-                              max_resp, res, out_loc, loc_sz, err, err_size);
-  SSL_shutdown(ssl);
+  int ok = run_http1_exchange(&io, http_io_write_ssl, http_io_read_ssl, req, path_query, host, port, 1,
+                              max_resp, res, out_loc, loc_sz, out_ct, ct_sz, err, err_size);
+  (void)SSL_shutdown(ssl);
   SSL_free(ssl);
-  SSL_CTX_free(ctx);
   sock_close(sock);
   return ok;
 }
@@ -869,11 +1241,19 @@ static int https_request_winhttp(
   dp_http_res *res,
   char *out_loc,
   size_t loc_sz,
+  char *out_ct,
+  size_t ct_sz,
   char *err,
   size_t err_size
 ) {
   if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
-  int ms = req->timeout_ms > 0 ? req->timeout_ms : DP_NET_DEFAULT_TIMEOUT_MS;
+  if (out_ct && ct_sz > 0u) out_ct[0] = '\0';
+  if (req_canceled(req)) {
+    set_err(err, err_size, "Request cancelled.");
+    return 0;
+  }
+  int io_ms = (req->idle_timeout_ms > 0) ? req->idle_timeout_ms : (req->timeout_ms > 0 ? req->timeout_ms : DP_NET_DEFAULT_TIMEOUT_MS);
+  int conn_ms = req->timeout_ms > 0 ? (req->timeout_ms < 30000 ? req->timeout_ms : 30000) : DP_NET_DEFAULT_TIMEOUT_MS;
   wchar_t *w_host = utf8_to_wide(host);
   wchar_t *w_method = utf8_to_wide(req->method);
   wchar_t *w_path = utf8_to_wide(path_query);
@@ -886,14 +1266,24 @@ static int https_request_winhttp(
   }
 
   int ok = 0;
-  HINTERNET sess = WinHttpOpen(L"DreamportsLauncher/1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  HINTERNET sess = WinHttpOpen(L"DreamportsLauncher/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!sess) {
+    sess = WinHttpOpen(L"DreamportsLauncher/1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  }
   HINTERNET conn = NULL;
   HINTERNET hreq = NULL;
   if (!sess) {
     set_err(err, err_size, "WinHTTP session failed.");
     goto cleanup;
   }
-  WinHttpSetTimeouts(sess, ms, ms, ms, ms);
+  {
+    DWORD protos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+    if (!WinHttpSetOption(sess, WINHTTP_OPTION_SECURE_PROTOCOLS, &protos, sizeof protos)) {
+      protos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
+      (void)WinHttpSetOption(sess, WINHTTP_OPTION_SECURE_PROTOCOLS, &protos, sizeof protos);
+    }
+  }
+  WinHttpSetTimeouts(sess, conn_ms, conn_ms, io_ms, io_ms);
   conn = WinHttpConnect(sess, w_host, (INTERNET_PORT)port, 0);
   if (!conn) {
     set_err(err, err_size, "Could not connect to server.");
@@ -958,11 +1348,44 @@ static int https_request_winhttp(
       free(wloc);
     }
   }
+  if (out_ct && ct_sz > 0u) {
+    wchar_t wct[128];
+    DWORD wct_bytes = (DWORD)sizeof wct;
+    if (WinHttpQueryHeaders(hreq, WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX,
+                            wct, &wct_bytes, WINHTTP_NO_HEADER_INDEX)) {
+      (void)WideCharToMultiByte(CP_UTF8, 0, wct, -1, out_ct, (int)ct_sz, NULL, NULL);
+    }
+  }
+
+  int has_cl = 0;
+  uint64_t declared_cl = 0u;
+  {
+    wchar_t wcl[32];
+    DWORD wcl_bytes = (DWORD)sizeof wcl;
+    if (WinHttpQueryHeaders(hreq, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX,
+                            wcl, &wcl_bytes, WINHTTP_NO_HEADER_INDEX)) {
+      char cl_str[32];
+      if (WideCharToMultiByte(CP_UTF8, 0, wcl, -1, cl_str, (int)sizeof cl_str, NULL, NULL) > 0 && isdigit((unsigned char)cl_str[0])) {
+        declared_cl = (uint64_t)strtoull(cl_str, NULL, 10);
+        has_cl = 1;
+        if (!status_forbids_body(res->status_code) && declared_cl > (uint64_t)max_resp) {
+          set_err(err, err_size, "Server response exceeded maximum size.");
+          goto cleanup;
+        }
+      }
+    }
+  }
 
   dyn_buf out = { NULL, 0u, 0u };
-  char *chunk = (char *)malloc(8192u);
+  char *chunk = (char *)malloc(16384u);
   if (!chunk) goto cleanup;
   for (;;) {
+    if (req_canceled(req)) {
+      free(chunk);
+      free(out.data);
+      set_err(err, err_size, "Request cancelled.");
+      goto cleanup;
+    }
     DWORD avail = 0;
     if (!WinHttpQueryDataAvailable(hreq, &avail)) {
       free(chunk);
@@ -972,7 +1395,13 @@ static int https_request_winhttp(
     }
     if (avail == 0) break;
     while (avail > 0) {
-      DWORD want = avail > 8192u ? 8192u : avail;
+      if (req_canceled(req)) {
+        free(chunk);
+        free(out.data);
+        set_err(err, err_size, "Request cancelled.");
+        goto cleanup;
+      }
+      DWORD want = avail > 16384u ? 16384u : avail;
       DWORD got = 0;
       if (!WinHttpReadData(hreq, chunk, want, &got)) {
         free(chunk);
@@ -987,10 +1416,18 @@ static int https_request_winhttp(
         set_err(err, err_size, "Server response exceeded maximum size.");
         goto cleanup;
       }
+      if (req->on_progress && !is_redirect_status(res->status_code)) {
+        req->on_progress((uint64_t)out.len, has_cl ? declared_cl : 0u, req->progress_userdata);
+      }
       avail -= got;
     }
   }
   free(chunk);
+  if (has_cl && !status_forbids_body(res->status_code) && (uint64_t)out.len < declared_cl) {
+    free(out.data);
+    set_err(err, err_size, "Server response was truncated before reaching Content-Length.");
+    goto cleanup;
+  }
   if (!out.data) out.data = (char *)calloc(1u, 1u);
   if (!out.data) goto cleanup;
   res->body = out.data;
@@ -1012,20 +1449,35 @@ cleanup:
 typedef struct curl_write_ctx {
   dyn_buf buf;
   size_t max_bytes;
+  const dp_http_req *req;
 } curl_write_ctx;
 
 typedef struct curl_loc_ctx {
   char *out;
   size_t cap;
+  char *ct;
+  size_t ct_cap;
 } curl_loc_ctx;
 
 static size_t curl_write_cb(void *ptr, size_t size, size_t nmemb, void *userdata) {
   curl_write_ctx *ctx = (curl_write_ctx *)userdata;
+  if (req_canceled(ctx->req)) return 0u;
   if (size == 0u || nmemb == 0u) return 0u;
   if (nmemb > ctx->max_bytes / size) return 0u;
   size_t total = size * nmemb;
   if (!buf_append(&ctx->buf, ptr, total, ctx->max_bytes)) return 0u;
   return total;
+}
+
+static int curl_xferinfo_cb(void *userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal, curl_off_t ulnow) {
+  (void)ultotal;
+  (void)ulnow;
+  const dp_http_req *req = (const dp_http_req *)userdata;
+  if (req_canceled(req)) return 1;
+  if (req && req->on_progress && dlnow >= 0) {
+    req->on_progress((uint64_t)dlnow, dltotal > 0 ? (uint64_t)dltotal : 0u, req->progress_userdata);
+  }
+  return 0;
 }
 
 static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *userdata) {
@@ -1041,6 +1493,17 @@ static size_t curl_header_cb(char *buffer, size_t size, size_t nitems, void *use
     if (n > 0u && n < lctx->cap) {
       memcpy(lctx->out, v, n);
       lctx->out[n] = '\0';
+    }
+  } else if (lctx && lctx->ct && lctx->ct_cap > 0u && total > 13u &&
+             find_nocase_substr(buffer, total, "content-type:") == buffer) {
+    const char *v = buffer + 13;
+    const char *e = buffer + total;
+    while (v < e && (*v == ' ' || *v == '\t')) v++;
+    while (e > v && (e[-1] == '\r' || e[-1] == '\n' || e[-1] == ' ' || e[-1] == '\t')) e--;
+    size_t n = (size_t)(e - v);
+    if (n > 0u && n < lctx->ct_cap) {
+      memcpy(lctx->ct, v, n);
+      lctx->ct[n] = '\0';
     }
   }
   return total;
@@ -1058,10 +1521,17 @@ static int https_request_curl(
   dp_http_res *res,
   char *out_loc,
   size_t loc_sz,
+  char *out_ct,
+  size_t ct_sz,
   char *err,
   size_t err_size
 ) {
   if (out_loc && loc_sz > 0u) out_loc[0] = '\0';
+  if (out_ct && ct_sz > 0u) out_ct[0] = '\0';
+  if (req_canceled(req)) {
+    set_err(err, err_size, "Request cancelled.");
+    return 0;
+  }
   static pthread_once_t once = PTHREAD_ONCE_INIT;
   (void)pthread_once(&once, start_curl);
 
@@ -1083,8 +1553,8 @@ static int https_request_curl(
     return 0;
   }
 
-  curl_write_ctx wctx = { { NULL, 0u, 0u }, max_resp };
-  curl_loc_ctx lctx = { out_loc, loc_sz };
+  curl_write_ctx wctx = { { NULL, 0u, 0u }, max_resp, req };
+  curl_loc_ctx lctx = { out_loc, loc_sz, out_ct, ct_sz };
   struct curl_slist *headers = NULL;
   headers = curl_slist_append(headers, "User-Agent: DreamportsLauncher/1");
   {
@@ -1103,6 +1573,7 @@ static int https_request_curl(
   }
 
   long ms = req->timeout_ms > 0 ? (long)req->timeout_ms : (long)DP_NET_DEFAULT_TIMEOUT_MS;
+  long conn_ms = ms < 30000L ? ms : 30000L;
   curl_easy_setopt(curl, CURLOPT_URL, full_url);
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
   curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
@@ -1117,12 +1588,23 @@ static int https_request_curl(
 #else
   curl_easy_setopt(curl, CURLOPT_PROTOCOLS, (long)CURLPROTO_HTTPS);
 #endif
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, ms);
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, conn_ms);
   curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ms);
+  if (req->idle_timeout_ms > 0) {
+    long idle_s = (long)((req->idle_timeout_ms + 999) / 1000);
+    if (idle_s < 1L) idle_s = 1L;
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, idle_s);
+  }
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_write_cb);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
   curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header_cb);
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, &lctx);
+  if (req->cancel_flag || req->on_progress) {
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_xferinfo_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void *)req);
+  }
 
   if (strcmp(req->method, "POST") == 0) {
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -1141,7 +1623,7 @@ static int https_request_curl(
 
   if (cc != CURLE_OK) {
     free(wctx.buf.data);
-    set_err(err, err_size, curl_easy_strerror(cc));
+    set_err(err, err_size, req_canceled(req) ? "Request cancelled." : curl_easy_strerror(cc));
     return 0;
   }
   if (!wctx.buf.data) {
@@ -1324,8 +1806,29 @@ int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t 
   int allow_redir = (strcmp(req->method, "GET") == 0 && (!req->bearer_token || !req->bearer_token[0]) && req->max_redirects > 0);
   int max_hops = allow_redir ? (req->max_redirects > DP_NET_MAX_REDIRECTS ? DP_NET_MAX_REDIRECTS : req->max_redirects) : 0;
 
+  uint64_t now_ms = dp_net_clock_ms();
+  uint64_t total_ms = (req->timeout_ms > 0) ? (uint64_t)req->timeout_ms : (uint64_t)DP_NET_DEFAULT_TIMEOUT_MS;
+  uint64_t idle_ms = (req->idle_timeout_ms > 0) ? (uint64_t)req->idle_timeout_ms : 0u;
+  if (idle_ms > 0u && req->timeout_ms <= 0) total_ms = 600000u;
+
+  http_io_ctx deadline_base;
+  memset(&deadline_base, 0, sizeof deadline_base);
+  deadline_base.sock = DP_INVALID_SOCK;
+  deadline_base.req = req;
+  deadline_base.hard_deadline_ms = now_ms + total_ms;
+  deadline_base.idle_timeout_ms = idle_ms;
+  deadline_base.last_activity_ms = now_ms;
+
+  char content_type[128];
+  content_type[0] = '\0';
+
   int ok = 0;
   for (int hop = 0; ; hop++) {
+    if (req_canceled(req)) {
+      set_err(err, err_size, "Request cancelled.");
+      ok = 0;
+      break;
+    }
     int is_https = 0;
     char host[200];
     int port = 0;
@@ -1336,11 +1839,16 @@ int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t 
     }
 
     loc[0] = '\0';
+    content_type[0] = '\0';
+    deadline_base.last_activity_ms = dp_net_clock_ms();
     if (!is_https) {
-      dp_sock_t sock = tcp_connect_host(host, port, req->timeout_ms, err, err_size);
+      dp_sock_t sock = tcp_connect_host(host, port, &deadline_base, err, err_size);
       if (sock == DP_INVALID_SOCK) { ok = 0; break; }
-      ok = run_http1_exchange(&sock, sock_write_cb, sock_read_cb, req, cur_path, host, port, 0,
-                              max_resp, res, loc, 4096u, err, err_size);
+      http_io_ctx io = deadline_base;
+      io.sock = sock;
+      io.last_activity_ms = dp_net_clock_ms();
+      ok = run_http1_exchange(&io, http_io_write_plain, http_io_read_plain, req, cur_path, host, port, 0,
+                              max_resp, res, loc, 4096u, content_type, sizeof content_type, err, err_size);
       sock_close(sock);
     } else if (g_android_http_fn) {
       size_t full_sz = strlen(cur_origin) + strlen(cur_path) + 4u;
@@ -1358,11 +1866,14 @@ int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t 
       set_err(err, err_size, "Android HTTPS bridge is not initialized.");
       ok = 0;
 #elif defined(__linux__)
-      ok = https_request_openssl(req, cur_path, host, port, max_resp, res, loc, 4096u, err, err_size);
+      ok = https_request_openssl(req, &deadline_base, cur_path, host, port, max_resp, res,
+                                 loc, 4096u, content_type, sizeof content_type, err, err_size);
 #elif defined(_WIN32)
-      ok = https_request_winhttp(req, cur_path, host, port, max_resp, res, loc, 4096u, err, err_size);
+      ok = https_request_winhttp(req, cur_path, host, port, max_resp, res,
+                                 loc, 4096u, content_type, sizeof content_type, err, err_size);
 #elif defined(__APPLE__)
-      ok = https_request_curl(req, cur_origin, cur_path, max_resp, res, loc, 4096u, err, err_size);
+      ok = https_request_curl(req, cur_origin, cur_path, max_resp, res,
+                              loc, 4096u, content_type, sizeof content_type, err, err_size);
 #else
       set_err(err, err_size, "HTTPS is not supported on this platform.");
       ok = 0;
@@ -1394,6 +1905,17 @@ int dp_http_request(const dp_http_req *req, dp_http_res *res, char *err, size_t 
     snprintf(cur_origin, 256u, "%s", next_origin);
     snprintf(cur_path, 4096u, "%s", next_path);
     free(next_path);
+  }
+
+  if (ok) {
+    int wants_json = (!req->accept || !req->accept[0] ||
+                      find_nocase_substr(req->accept, strlen(req->accept), "application/json") != NULL);
+    if (wants_json && res->status_code >= 200 && res->status_code < 300 &&
+        is_captive_portal_html(content_type, res->body, res->body_len)) {
+      dp_http_res_free(res);
+      set_err(err, err_size, "Network returned an HTML page instead of JSON (possible captive portal).");
+      ok = 0;
+    }
   }
 
   free(cur_origin);

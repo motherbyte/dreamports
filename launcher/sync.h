@@ -57,10 +57,41 @@ int dp_sync_begin_loopback(dp_sync_flow *flow, const char *server_url, char *err
 
 /**
  * Polls loopback sign-in. Returns 0 while waiting, 1 once signed in & synced,
- * or -1 on error/cancel (cleaning up `flow`).
+ * or -1 on error/cancel/expiry (cleaning up `flow`).
  */
 int dp_sync_poll_loopback(
   dp_sync_flow *flow,
+  dp_profile *profile,
+  dp_profile_auth *auth,
+  dp_achievements_store *store,
+  dp_sync_result *out_res,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Non-blocking first half of loopback sign-in: checks timeout and polls `127.0.0.1`
+ * for the OAuth callback without performing any network token exchange.
+ * Returns 0 while waiting, 1 with verified `out_code` ready for
+ * `dp_sync_finish_loopback_code()` (loopback listener closed), or -1 on error/expiry.
+ */
+int dp_sync_poll_loopback_code(
+  dp_sync_flow *flow,
+  char *out_code,
+  size_t code_sz,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Second half of loopback sign-in: exchanges `code` + PKCE verifier at `/api/app/token`
+ * and runs initial achievement sync. Safe to run on a worker thread when `store->path[0] == '\0'`
+ * (in-memory mode avoids touching `achievements.jsonl`, `auth.tsv`, or `settings.tsv` on disk).
+ * Cleans up and zeroes `flow` before returning. Returns 1 on success, -1 on error.
+ */
+int dp_sync_finish_loopback_code(
+  dp_sync_flow *flow,
+  const char *code,
   dp_profile *profile,
   dp_profile_auth *auth,
   dp_achievements_store *store,
@@ -131,6 +162,17 @@ int dp_sync_send_achievements(const dp_profile *profile, const dp_profile_auth *
  * Never waits. Returns 1 when `store` gained something.
  */
 int dp_sync_take_answer(const dp_profile *profile, dp_profile_auth *auth, dp_achievements_store *store);
+
+/**
+ * Like `dp_sync_take_answer`, and sets `*out_revoked = 1` (when non-NULL) if the server
+ * rejected the session with HTTP 401 so callers can alert the player rather than clearing silently.
+ */
+int dp_sync_take_answer_ex(
+  const dp_profile *profile,
+  dp_profile_auth *auth,
+  dp_achievements_store *store,
+  int *out_revoked
+);
 
 /** Waits up to `wait_ms` for what is being sent. Returns 1 when nothing is, with its thread gone. */
 int dp_sync_wait_sent(int wait_ms);

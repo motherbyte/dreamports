@@ -101,6 +101,12 @@ typedef struct dp_viewer_doc {
 const char *dp_viewer_palette_name(int palette_idx);
 
 /**
+ * Returns the accurate bit-depth label for `doc`'s built-in tile sheet:
+ * "2bpp"/"1bpp" for NES/GB/GBC, "4bpp"/"2bpp" for SNES, and "4bpp"/"8bpp" for GBA/other.
+ */
+const char *dp_viewer_bpp_label(const dp_viewer_doc *doc, int bpp_mode);
+
+/**
  * Loads facts, pictures, and playable sounds into `doc` from a game's module info
  * and an explicit copy path (or missing state when `copy_path` is NULL/empty).
  * Zero decoded copy files are written to disk.

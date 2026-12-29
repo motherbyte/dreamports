@@ -226,32 +226,51 @@ static int test_round_trip_and_privacy(const char *root) {
   }
   dp_achievements_free(&ach);
 
-  char save1[DP_PROFILE_PATH_MAX + 64u], save2[DP_PROFILE_PATH_MAX + 64u];
-  if (!dp_profile_save_path(src, "sonic-advance", save1, sizeof save1) ||
-      !dp_profile_save_path(src, "ghosts-n-goblins", save2, sizeof save2)) goto out;
+  char *save1 = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *save2 = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *bak_p = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *tmp_p = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *tok_p = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  if (!save1 || !save2 || !bak_p || !tmp_p || !tok_p) {
+    free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+    goto out;
+  }
+  if (!dp_profile_save_path(src, "sonic-advance", save1, DP_PROFILE_PATH_MAX + 64u) ||
+      !dp_profile_save_path(src, "ghosts-n-goblins", save2, DP_PROFILE_PATH_MAX + 64u)) {
+    free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+    goto out;
+  }
   const uint8_t sv1[] = { 0x53, 0x41, 0x56, 0x31, 0xAA, 0xBB };
   const uint8_t sv2[] = { 0x47, 0x4E, 0x47, 0x32 };
-  if (!write_bytes(save1, sv1, sizeof sv1) || !write_bytes(save2, sv2, sizeof sv2)) goto out;
+  if (!write_bytes(save1, sv1, sizeof sv1) || !write_bytes(save2, sv2, sizeof sv2)) {
+    free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+    goto out;
+  }
 
   /* Sensitive / non-portable files that MUST NEVER appear in exported bytes */
   const char *secret_copies = "/home/alice/secret-rom.gba\tsonic\tsha1\n";
   const char *secret_bak = "OLD_BACKUP_SECRET";
   const char *secret_tmp = "TEMP_SECRET_DATA";
   const char *secret_tok = "AUTH_SECRET_TOKEN_XYZ";
-  char bak_p[DP_PROFILE_PATH_MAX + 64u], tmp_p[DP_PROFILE_PATH_MAX + 64u], tok_p[DP_PROFILE_PATH_MAX + 64u];
-  snprintf(bak_p, sizeof bak_p, "%s/sonic-advance.sav.bak", src->saves_dir);
-  snprintf(tmp_p, sizeof tmp_p, "%s.tmp", src->settings_path);
-  snprintf(tok_p, sizeof tok_p, "%s/token.txt", src->dir);
-  if (!write_bytes(src->copies_path, secret_copies, strlen(secret_copies)) ||
-      !write_bytes(bak_p, secret_bak, strlen(secret_bak)) ||
-      !write_bytes(tmp_p, secret_tmp, strlen(secret_tmp)) ||
-      !write_bytes(tok_p, secret_tok, strlen(secret_tok))) goto out;
+  snprintf(bak_p, DP_PROFILE_PATH_MAX + 64u, "%s/sonic-advance.sav.bak", src->saves_dir);
+  snprintf(tmp_p, DP_PROFILE_PATH_MAX + 64u, "%s.tmp", src->settings_path);
+  snprintf(tok_p, DP_PROFILE_PATH_MAX + 64u, "%s/token.txt", src->dir);
+  int wrote_secrets = write_bytes(src->copies_path, secret_copies, strlen(secret_copies)) &&
+                      write_bytes(bak_p, secret_bak, strlen(secret_bak)) &&
+                      write_bytes(tmp_p, secret_tmp, strlen(secret_tmp)) &&
+                      write_bytes(tok_p, secret_tok, strlen(secret_tok));
+  free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+  if (!wrote_secrets) goto out;
 
 #ifndef _WIN32
-  char outside_p[1024], symlink_save[DP_PROFILE_PATH_MAX + 64u];
+  char outside_p[1024];
+  char *symlink_save = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  if (!symlink_save) goto out;
   snprintf(outside_p, sizeof outside_p, "%s/outside.bin", root);
-  snprintf(symlink_save, sizeof symlink_save, "%s/sym-escape.sav", src->saves_dir);
-  if (!write_bytes(outside_p, "OUTSIDE_SYMLINK_SECRET", 22u) || symlink(outside_p, symlink_save) != 0) goto out;
+  snprintf(symlink_save, DP_PROFILE_PATH_MAX + 64u, "%s/sym-escape.sav", src->saves_dir);
+  int sym_ok = write_bytes(outside_p, "OUTSIDE_SYMLINK_SECRET", 22u) && symlink(outside_p, symlink_save) == 0;
+  free(symlink_save);
+  if (!sym_ok) goto out;
 #endif
 
   uint32_t st_saves = 0u, st_ach = 0u;
@@ -332,8 +351,8 @@ static int test_non_destructive_merge(const char *root) {
   const char *local_copies = "/home/bob/bob.gba\tsonic\tabcd\n";
   if (!write_bytes(mp->copies_path, local_copies, strlen(local_copies))) goto out;
 
-  char s1[DP_PROFILE_PATH_MAX + 64u], s2[DP_PROFILE_PATH_MAX + 64u], s3[DP_PROFILE_PATH_MAX + 64u];
-  char s1_bak[DP_PROFILE_PATH_MAX + 80u], s2_bak[DP_PROFILE_PATH_MAX + 80u];
+  char s1[1024], s2[1024], s3[1024];
+  char s1_bak[1040], s2_bak[1040];
   if (!dp_profile_save_path(mp, "sonic-advance", s1, sizeof s1) ||
       !dp_profile_save_path(mp, "ghosts-n-goblins", s2, sizeof s2) ||
       !dp_profile_save_path(mp, "local-only", s3, sizeof s3)) goto out;
@@ -412,6 +431,76 @@ static int check_sentinel_untouched(const char *set_p, const char *sav_p) {
         "sentinel save untouched");
   free(buf);
   return 0;
+}
+
+static int test_repeat_backups_and_local_settings(const char *root) {
+  int rc = 1;
+  char arch[1024], prof_dir[1024], err[256];
+  snprintf(arch, sizeof arch, "%s/out1.dpprofile", root);
+  snprintf(prof_dir, sizeof prof_dir, "%s/repeat_prof", root);
+
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  uint8_t *buf = NULL;
+  if (!p) goto out;
+  if (!dp_profile_init(p, prof_dir, 1, err, sizeof err)) goto out;
+
+  /* Machine-local display and server keys should survive importing settings.tsv over an existing profile. */
+  p->settings.window_scale = 4;
+  p->settings.integer_scale = 0;
+  p->settings.display_scale = DP_DISPLAY_SCALE_FIT;
+  snprintf(p->settings.theme, sizeof p->settings.theme, "light");
+  snprintf(p->settings.server_url, sizeof p->settings.server_url, "https://local-sync.example");
+  snprintf(p->settings.releases_url, sizeof p->settings.releases_url, "https://local-rel.example/dist");
+  if (!dp_profile_save_settings(p, err, sizeof err)) goto out;
+
+  char sav1[1024];
+  char bak0[1040];
+  char bak1[1040];
+  char set_bak[DP_PROFILE_PATH_MAX + 16u];
+  if (!dp_profile_save_path(p, "sonic-advance", sav1, sizeof sav1)) goto out;
+  snprintf(bak0, sizeof bak0, "%s.bak", sav1);
+  snprintf(bak1, sizeof bak1, "%s.bak.1", sav1);
+  snprintf(set_bak, sizeof set_bak, "%s.bak", p->settings_path);
+
+  const uint8_t local_a[] = { 0x11, 0x22, 0x33 };
+  const uint8_t local_b[] = { 0x44, 0x55, 0x66, 0x77 };
+  if (!write_bytes(sav1, local_a, sizeof local_a)) goto out;
+
+  dp_profile_archive_summary sum1;
+  if (!dp_profile_import(p, arch, &sum1, err, sizeof err)) goto out;
+  if (sum1.backup_count != 1u) goto out;
+
+  /* Verify settings.tsv.bak was written and machine-local keys were preserved while portable theme updated. */
+  size_t blen = 0u;
+  if (!read_bytes(set_bak, &buf, &blen) || !buf_contains_ascii(buf, blen, "local-sync.example")) goto out;
+  free(buf); buf = NULL;
+
+  if (!dp_profile_load_settings(p, err, sizeof err)) goto out;
+  if (p->settings.window_scale != 4 || p->settings.integer_scale != 0 ||
+      p->settings.display_scale != DP_DISPLAY_SCALE_FIT ||
+      strcmp(p->settings.server_url, "https://local-sync.example") != 0 ||
+      strcmp(p->settings.releases_url, "https://local-rel.example/dist") != 0 ||
+      strcmp(p->settings.theme, "dark") != 0) {
+    goto out;
+  }
+
+  /* Modify local save again and re-import: first .sav.bak must stay intact and second goes to .sav.bak.1. */
+  if (!write_bytes(sav1, local_b, sizeof local_b)) goto out;
+  dp_profile_archive_summary sum2;
+  if (!dp_profile_import(p, arch, &sum2, err, sizeof err)) goto out;
+  if (sum2.backup_count != 1u) goto out;
+
+  if (!read_bytes(bak0, &buf, &blen) || blen != sizeof local_a || memcmp(buf, local_a, blen) != 0) goto out;
+  free(buf); buf = NULL;
+  if (!read_bytes(bak1, &buf, &blen) || blen != sizeof local_b || memcmp(buf, local_b, blen) != 0) goto out;
+  free(buf); buf = NULL;
+
+  rc = 0;
+out:
+  free(buf);
+  free(p);
+  if (rc != 0) fprintf(stderr, "FAIL in test_repeat_backups_and_local_settings\n");
+  return rc;
 }
 
 static int test_adversarial_validation(const char *root) {
@@ -603,6 +692,7 @@ int main(int argc, char **argv) {
     (void)mk_dir(argv[2]);
     if (test_round_trip_and_privacy(argv[2]) != 0) return 1;
     if (test_non_destructive_merge(argv[2]) != 0) return 1;
+    if (test_repeat_backups_and_local_settings(argv[2]) != 0) return 1;
     if (test_adversarial_validation(argv[2]) != 0) return 1;
   }
 

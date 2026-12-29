@@ -74,6 +74,11 @@ typedef struct dp_report_session {
   uint32_t prev_mask;
   int has_prev_mask;
   uint64_t frames;
+
+  /* 1 only when initial_save bytes exist and fit within both the 128 KiB and 24000-char packed limits. */
+  int save_attached;
+  /* Original byte size when a pre-existing save was too large to attach (> 128 KiB or > 24000 packed chars). */
+  uint64_t omitted_save_bytes;
 } dp_report_session;
 
 typedef struct dp_report_send_result {
