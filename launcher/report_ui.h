@@ -60,6 +60,12 @@ typedef struct dp_report_ui {
   char note[256];
   /* the line under the title as last drawn (the game, how long, its save), so what is under it follows its lines */
   char summary_shown[320];
+  uint64_t save_omitted_bytes;
+  uint64_t last_frames;
+  char last_title[256];
+  int last_has_save;
+  int last_kept_save;
+  int session_synced;
   int note_is_error;
   int note_kind; /* 0 = info (dim), 1 = success (ok), 2 = error (err) */
   dp_theme_pref theme_pref;
@@ -113,6 +119,15 @@ void dp_report_ui_set_note_kind(dp_report_ui *ui, const char *note, int kind);
 /** Updates send button availability and in-flight/sent state. */
 void dp_report_ui_set_send_state(dp_report_ui *ui, int can_send, int sending, int sent);
 
+/** Syncs summary lines and send eligibility immediately from `session` before first render/input. */
+void dp_report_ui_sync_session(dp_report_ui *ui, const dp_report_session *session);
+
+/** Records omitted save size (> 128 KiB) so the summary clearly notes the save could not be attached. */
+void dp_report_ui_set_save_omitted_bytes(dp_report_ui *ui, uint64_t omitted_bytes);
+
+/** Returns 1 while a view transition, smooth scroll, or send state needs continuous animation ticks. */
+int dp_report_ui_is_animating(const dp_report_ui *ui);
+
 /** Sets whether keyboard/controller focus rings are initially shown (init defaults to 0). */
 void dp_report_ui_set_keyed(dp_report_ui *ui, int keyed);
 
@@ -153,6 +168,19 @@ void dp_report_ui_render(
  */
 int dp_report_ui_step_input(
   dp_report_ui *ui,
+  uint32_t ui_keys,
+  int mouse_x,
+  int mouse_y,
+  int mouse_clicked
+);
+
+/**
+ * Same as `dp_report_ui_step_input`, syncing `session` summary lines and send state
+ * immediately before computing hitboxes so frame 1 has zero layout lag.
+ */
+int dp_report_ui_step_input_for(
+  dp_report_ui *ui,
+  const dp_report_session *session,
   uint32_t ui_keys,
   int mouse_x,
   int mouse_y,

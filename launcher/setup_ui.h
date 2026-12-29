@@ -20,6 +20,7 @@ extern "C" {
 
 #define DP_SETUP_WIDTH 640
 #define DP_SETUP_HEIGHT 400
+#define DP_SETUP_MAX_ITEMS 128
 
 typedef struct dp_setup_rect {
   int x;
@@ -38,7 +39,8 @@ typedef enum dp_setup_action {
   DP_SETUP_ACT_CONTROLS = 4,
   DP_SETUP_ACT_THEME = 5,
   DP_SETUP_ACT_VIEWER = 6,
-  DP_SETUP_ACT_SOUND = 7
+  DP_SETUP_ACT_SOUND = 7,
+  DP_SETUP_ACT_CANCEL = 8
 } dp_setup_action;
 
 typedef struct dp_setup_ui {
@@ -62,10 +64,16 @@ typedef struct dp_setup_ui {
   int mouse_seen;
   int last_sound; /* pending dp_ui_sound_kind or -1 */
   int item_count;
-  dp_setup_rect items[96];
+  dp_setup_rect items[DP_SETUP_MAX_ITEMS];
   char note[256];
   int note_is_error;
   int extras_dirty;
+  int hash_active;
+  int hash_pct;
+  uint64_t hash_done;
+  uint64_t hash_total;
+  char hash_label[128];
+  uint32_t anim_ms;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
@@ -110,6 +118,22 @@ void dp_setup_ui_set_bar(
 
 /** Updates the footer status line shown below the action buttons. */
 void dp_setup_ui_set_note(dp_setup_ui *ui, const char *note, int is_error);
+
+/**
+ * Updates inline copy verification/hashing progress banner with a Cancel action (`DP_SETUP_ACT_CANCEL`).
+ * Pass `active = 0` to hide the progress banner.
+ */
+void dp_setup_ui_set_progress(
+  dp_setup_ui *ui,
+  int active,
+  int pct,
+  uint64_t done,
+  uint64_t total,
+  const char *label
+);
+
+/** Returns 1 while a view transition, smooth scroll, or hashing banner is animating. */
+int dp_setup_ui_is_animating(const dp_setup_ui *ui);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_setup_ui_set_mouse_down(dp_setup_ui *ui, int mouse_down);

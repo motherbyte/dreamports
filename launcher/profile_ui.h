@@ -125,6 +125,9 @@ typedef struct dp_profile_ui {
   char open_url[512];
   char note[256];
   int note_is_error;
+  int sync_session_expired;
+  uint32_t sync_pending_unlocks;
+  char sync_status[256];
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_motion_pref motion;
@@ -152,14 +155,15 @@ typedef struct dp_profile_ui {
   int soft_flow;           /* the sign-in state last drawn, -1 before the first frame */
   uint32_t soft_ms;        /* since it changed, plus one; 0 at rest */
   int soft_top, soft_bot;  /* the rows it stands in among the words */
-  /* cached hit-boxes from latest layout */
+  /* cached hit-boxes from latest layout (dynamically grown so large catalogs never clip) */
   int stop_count;
-  int stop_act[96];
-  int stop_arg[96];
-  int stop_x[96];
-  int stop_y[96];
-  int stop_w[96];
-  int stop_h[96];
+  int stop_cap;
+  int *stop_act;
+  int *stop_arg;
+  int *stop_x;
+  int *stop_y;
+  int *stop_w;
+  int *stop_h;
   int last_band_y, last_band_h;
   int last_back_x, last_back_y, last_back_w, last_back_h;
   dp_ui_status_box last_status;
@@ -188,6 +192,20 @@ int dp_profile_ui_last_sound(const dp_profile_ui *ui);
 
 /** Sets the footer/banner status or error note shown on the Profile screen. */
 void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error);
+
+/**
+ * Updates the visible sync status banner shown on Profile (e.g. expired 401 session
+ * or offline pending unlocks waiting to upload). Pass zeros and NULL to clear.
+ */
+void dp_profile_ui_set_sync_status(
+  dp_profile_ui *ui,
+  int session_expired,
+  uint32_t pending_unlocks,
+  const char *status_text
+);
+
+/** Returns 1 while a view transition, soft crossfade, or smooth scroll is actively animating. */
+int dp_profile_ui_is_animating(const dp_profile_ui *ui);
 
 /** Switches between own Profile (`is_player == 0`) and public Player view (`is_player == 1`). */
 void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player);

@@ -43,7 +43,8 @@ typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_SOURCE_MOVE_UP = 11,
   DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN = 12,
   DP_DOWNLOADS_ACT_SOURCE_REMOVE = 13,
-  DP_DOWNLOADS_ACT_SOURCE_RESET = 14
+  DP_DOWNLOADS_ACT_SOURCE_RESET = 14,
+  DP_DOWNLOADS_ACT_CANCEL = 15
 } dp_downloads_action;
 
 typedef struct dp_downloads_ui {
@@ -69,6 +70,14 @@ typedef struct dp_downloads_ui {
   int loading;
   int busy;
   char busy_label[64];
+  int progress_pct; /* 0..100 or -1 indeterminate */
+  uint64_t progress_done;
+  uint64_t progress_total;
+  uint64_t progress_bps;
+  char progress_phase[64];
+  char failed_id[80];
+  char failed_reason[192];
+  char active_source[512];
   int drag_hover;
   uint32_t anim_ms;
   int keyed;
@@ -137,6 +146,31 @@ void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading);
 
 /** Sets async install/update busy state and status label shown on screen. */
 void dp_downloads_ui_set_busy(dp_downloads_ui *ui, int busy, const char *label);
+
+/**
+ * Updates inline download/install progress shown in the busy banner with speed, ETA,
+ * and an explicit Cancel button (`DP_DOWNLOADS_ACT_CANCEL`). Pass `pct = -1` for indeterminate.
+ */
+void dp_downloads_ui_set_progress(
+  dp_downloads_ui *ui,
+  int pct,
+  uint64_t done,
+  uint64_t total,
+  uint64_t bps,
+  const char *phase
+);
+
+/**
+ * Marks a failed install/update row (`game_id`, or `"launcher"` for the launcher row)
+ * so its action button displays "Retry". Pass NULL or empty string to clear.
+ */
+void dp_downloads_ui_set_failed(dp_downloads_ui *ui, const char *failed_id, const char *reason);
+
+/** Records the raw configured source (e.g. `rad:...`, URL, or folder) that served the active list. */
+void dp_downloads_ui_set_active_source(dp_downloads_ui *ui, const char *raw_source);
+
+/** Returns 1 while a view transition, smooth scroll, busy/loading dots, or editing caret animates. */
+int dp_downloads_ui_is_animating(const dp_downloads_ui *ui);
 
 /** Sets whether a drag-and-drop file/folder is currently hovering over the window. */
 void dp_downloads_ui_set_drag_hover(dp_downloads_ui *ui, int hover);
