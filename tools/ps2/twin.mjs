@@ -30,12 +30,15 @@
 // (twin-vu.mjs), each checked in a build of its own, as its addresses are its own. And the EE's code works on vector unit 0 in macro mode, so every call gives the twin the
 // unit's registers through the kit and compares what each side left in them.
 //
-// What a function is given decides which of its paths run, so the check learns as it goes: the original says what each
-// call read, and later calls change a few of those values, mostly to numbers at the edges of what a value holds, and give
-// pointers it read as arguments, but never a word that points back into the function's own code, which is a switch's
-// table. The same memory is a proof of the paths the calls took, and of no other, so the original also says which of its
-// instructions ran and which way each branch went, and a function counts as proven only when every instruction ran and
-// each branch went both ways (../lib/played.mjs).
+// What a function is given decides which of its paths run, so the check learns as it goes: the original says what
+// each call read, and later calls change a few of those values, mostly to numbers at the edges of what a value holds,
+// and give pointers it read as arguments, but never a word that points back into the function's own code, which is a
+// switch's table. About half of the calls go on from one before them, kept for each way through the function any
+// took, with a little of it changed (../lib/call-variations.mjs), to the numbers the function's own code has in it
+// and to values the call read elsewhere among others, and the rest are made up from nothing. The same memory is a
+// proof of the paths the calls took, and of no other, so the original also says which of its instructions ran and
+// which way each branch went, and a function counts as proven only when every instruction ran and each branch went
+// both ways (../lib/played.mjs).
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -50,6 +53,7 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { openBuild } from '../gba/twin.mjs';
 import { keyIn } from '../gba/match.mjs';
@@ -168,7 +172,50 @@ export function chooser(seed, free = null) {
       const value = bytes === 4 && below(4) === 0 ? place(pointers) : number();
       return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
     },
+    /** A value of so many bytes a function is likely to tell from others: one of `numbers`, those of its own code,
+     *  or of `seen`, what a call read, or one beside it, or a float; or any, as `sized` gives. */
+    likely(bytes, pointers, numbers, seen) {
+      const from = [numbers, seen, bytes === 4 ? FLOAT_EDGES : [], []][below(4)];
+      if (!from.length) return this.sized(bytes, pointers);
+      const value = from[below(from.length)] + (from === FLOAT_EDGES ? 0 : [0, 0, 0, 0, 1, -1][below(6)]);
+      return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
+    },
   };
+}
+
+/** The numbers a function's own code has in it, to compare or work with, as 32 bits: each instruction's own, and
+ *  the same below 0 for those it adds, as a compiler adds -5 to tell a 5, and those made of two halves. Not where it
+ *  loads from or stores to, and not the console's addresses. */
+export function numbersIn(wordAt, f, points = inMemory) {
+  const numbers = new Set(), halves = new Map();
+  // one made of a half and nothing, or of two, unless it's a place
+  const made = value => { if (!points(value >>> 0)) numbers.add(value >>> 0); };
+  for (let offset = 0; offset < f.size; offset += 4) {
+    const word = wordAt(f.address + offset);
+    if (word === null) continue;
+    const op = word >>> 26, rs = (word >>> 21) & 31, rt = (word >>> 16) & 31, low = word & 0xFFFF, signed = (low << 16) >> 16;
+    // ADDI, ADDIU, SLTI, SLTIU, DADDI and DADDIU take theirs with its sign, and ANDI, ORI and XORI without
+    const adds = [0x08, 0x09, 0x18, 0x19].includes(op), tests = op === 0x0A || op === 0x0B, logic = op >= 0x0C && op <= 0x0E;
+    if (op === 0x0F) {
+      halves.set(rt, low * 0x10000);
+      made(low * 0x10000);
+    } else if ((adds || logic || tests) && rs !== 28 && rs !== 29) {
+      if (halves.has(rs) && (adds || op === 0x0D)) made(halves.get(rs) + (adds ? signed : low));
+      else {
+        numbers.add((logic ? low : signed) >>> 0);
+        if (adds) numbers.add(-signed >>> 0);
+      }
+    }
+  }
+  return [...numbers];
+}
+
+/** An argument of a type from the numbers of the function's own code, or one beside it. */
+function ownNumber(type, numbers, choose) {
+  const value = (numbers[choose.below(numbers.length)] + (type.float ? 0 : [0, 0, 0, 0, 1, -1][choose.below(6)])) >>> 0;
+  if (type.bits === 64) return BigInt.asUintN(64, type.signed ? BigInt(value | 0) : BigInt(value));
+  if (type.bits === 32) return value;
+  return (type.signed ? (value << (32 - type.bits)) >> (32 - type.bits) : value & (2 ** type.bits - 1)) >>> 0;
 }
 
 /** A call's arguments, one for each of its parameters, each pointer made up knowing those before it. */
@@ -499,11 +546,11 @@ export const EE = {
 
 /**
  * Calls one function of the original and its twin until `options.calls` calls were compared, each from the image with
- * a few values changed, on `machine`, the EE unless said. `f` is { name, address, size, params, returns, call }. Answers what the check came to:
- * { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
+ * a few values changed, on `machine`, the EE unless said. `f` is { name, address, size, params, returns, call }, and
+ * `numbers`, those of its own code (numbersIn). Answers what the check came to: { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
  */
 export async function checkFunction({ f, original, runner, gp, options, choose, image, memories = [], machine = EE }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {}, numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const { places, room } = machine.places(f.params), placed = address => inImage(address, machine.kind);
   // Where the calls start from: the function's own memories of play, a share of the calls from each, one after
   // another, or the program as the console loads it for a function with none. A memory's first call is the one play
@@ -518,6 +565,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       source = turn;
       from = sources[source];
       made = 0;
+      before.clear();
       // the image only when it's another than the last call started from
       if (runner.image !== (from?.image ?? image)) {
         await original.image(from?.image ?? image);
@@ -533,15 +581,24 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     const read = address => placed(address) >= 0 && !(address >= sp - SAVES && address < sp + room) && !(address >= f.code.from && address < f.code.to);
     const registers = from ? [...from.registers] : Array.from({ length: machine.words }, () => choose.next());
     // what play gave the function, read back from where a caller puts it
-    const args = asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
-    const changes = [];
-    if (!asPlayed && pool.size && choose.below(2)) {
-      const places = [...pool];
+    const earlier = asPlayed ? null : before.next();
+    const varied = earlier && before.vary(earlier, {
+      argument: (k, given) => {
+        const type = f.params[k];
+        return !type.pointer && !type.boolean && choose.below(2) ? ownNumber(type, numbers, choose) : choose.value(type, pointers, given.filter((_, n) => n < k && f.params[n].pointer));
+      },
+      value: (bytes, { reads }) => choose.likely(bytes, pointers, numbers, reads.map(([, , value]) => value)),
+    });
+    const args = varied ? varied.args : asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
+    const changes = varied ? varied.changes : [];
+    if (!asPlayed && !varied && pool.length && choose.below(2)) {
       for (let k = 1 + choose.below(3); k; k--) {
-        const [address, bytes] = places[choose.below(places.length)];
+        const [address, bytes] = pool[choose.below(pool.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    // what was put in memory for it, before what a caller puts on the stack
+    const put = [...changes], reads = [];
     if (!from) machine.start(registers, gp);
     // the arguments, as the caller puts them
     if (!asPlayed) f.params.forEach((type, k) => machine.give(registers, changes, sp, places[k], type, args[k]));
@@ -549,7 +606,11 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     for (const { address, bytes, value } of answer.reads) {
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || (bytes === 4 && value >= f.code.from && value < f.code.to)) continue;
-      pool.set(address, bytes);
+      reads.push([address, bytes, value]);
+      if (!pooled.has(address)) {
+        pooled.add(address);
+        pool.push([address, bytes]);
+      }
       if (bytes === 4 && machine.inMemory(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
     }
     const reason = answer.end === CAME_BACK ? null
@@ -594,6 +655,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { ...addressAt(twin.differs.at, machine.kind), ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   from?.drop();
   return { compared, aside, ran, result: null };
@@ -691,6 +753,7 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
         continue;
       }
       const f = { ...call, params: types.slice(0, call.params.length), returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
+      f.numbers = numbersIn(program.wordAt, f, machine.inMemory);
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose, image, memories: memories?.of(f.address) ?? [], machine });
       const { kind, line } = outcome(f, checked, all);
       // jumps and nops nothing leads to never run, so no call is asked to (#2824): a module's for the IOP all count
