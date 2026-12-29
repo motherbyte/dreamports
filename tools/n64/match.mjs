@@ -19,6 +19,7 @@ import { matchGameOn } from '../ps1/match.mjs';
 import { matchObject, objectOf } from '../ps2/match.mjs';
 import { ps1Resolve } from '../ps1/read.mjs';
 import { decode } from '../lib/mips.mjs';
+import { inOrder } from '../lib/stretches.mjs';
 import { buildIdo, IDO_VERSIONS } from './ido.mjs';
 import { n64Cartridge, programOf } from './functions.mjs';
 import { gpOf } from './twin.mjs';
@@ -53,9 +54,8 @@ export function readCompiler(original, where) {
       throw new Error(`${where} needs each of the compiler's "stretches" with its first and last address, "from" and "to", as eight capital hexadecimal digits.`);
     }
     return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
-  }).sort((a, b) => a.from - b.from);
-  for (let i = 1; i < stretches.length; i++) if (stretches[i].from <= stretches[i - 1].to) throw new Error(`${where} has two of the compiler's "stretches" that overlap.`);
-  return { ...compilerOf(compiler, where, ''), stretches };
+  });
+  return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
 
 /** The way the original's code at `address` was built: a stretch's, or the game's own. */

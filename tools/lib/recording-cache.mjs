@@ -15,6 +15,7 @@ import { hasC } from './dreamport.mjs';
 import { LOCAL, REPO, gameFolder, proofFolder, sharedProofFolder } from './paths.mjs';
 import { readRows } from './progress.mjs';
 import { marksIn, twinMarks } from './proofs.mjs';
+import { STRETCHES } from './stretches.mjs';
 import { versionTwins } from './twins.mjs';
 import { piecesIn } from '../gba/match.mjs';
 
@@ -152,6 +153,8 @@ function buildContextWith(game, original, codeMap, reference, io, { vtFiles, raw
   }
   // and the names it gives, a file for each file of C (proof-pieces.mjs)
   for (const proof of new Set([sharedProof, ownProof])) hashPieces(base, 'names', io, join(proof, 'addresses'));
+  // and the parts of the original built another way, a file each (stretches.mjs)
+  hashPieces(base, 'stretches', io, join(sharedProof, STRETCHES));
 
   const nameToKeys = new Map();
   const keyToBody = new Map();

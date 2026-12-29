@@ -2,6 +2,7 @@
 // results/, progress.json and port-map.json, in games/<game>/<language>/proof/ (src/lib/languages.mjs):
 // - original.json: the copy of the original the proof is measured on, { console, name, title, code, sha1 }, and for a game
 //   that chooses its own screen, `screen` (lib/screens.mjs)
+// - stretches/<address>.json: a part of that copy built another way than the rest (stretches.mjs)
 // - code-map.json: every function in that copy, its address and size, and nothing of its code: those in the cartridge,
 //   those the game makes in its work RAM, by their address there and their first bytes, and where the game copies
 //   the cartridge's code to run it, or has the BIOS unpack it there from the cartridge
@@ -17,6 +18,7 @@ import { bytesAt as ndsBytesAt, ndsCartridge } from '../nds/functions.mjs';
 import { join, basename } from 'node:path';
 import { REPO, gameFolder, proofFolder, sharedProofFolder } from './paths.mjs';
 import { readRecording } from './recording.mjs';
+import { withStretches } from './stretches.mjs';
 import { nesProgram } from '../nes/functions.mjs';
 import { exeReader, ps1Program, readProgram } from '../ps1/functions.mjs';
 import { readCartridge } from '../snes/cartridge.mjs';
@@ -82,7 +84,8 @@ export function readOriginal(game) {
     throw new Error(`${base} has no version in ${languageOf(language).name} yet: npm run dp -- new ${game} starts one.`);
   }
   if (!existsSync(file)) throw new Error(`games/${base}/proof/original.json is missing: it names the copy of the original the proof uses (tools/README.md).`);
-  const original = { ...JSON.parse(readFileSync(file, 'utf8')), ...ownOriginal(game) };
+  // with the parts of the original built another way, a file each (stretches.mjs)
+  const original = withStretches({ ...JSON.parse(readFileSync(file, 'utf8')), ...ownOriginal(game) }, sharedProofFolder(game), `games/${base}/proof`);
   for (const key of ['console', 'name', 'title', 'code', 'sha1']) {
     if (typeof original[key] !== 'string') throw new Error(`games/${base}/proof/original.json needs "${key}".`);
   }

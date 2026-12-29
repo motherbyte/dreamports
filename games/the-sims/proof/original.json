@@ -8,19 +8,6 @@
   "compiler": {
     "name": "sn-gcc",
     "version": "2.95.2-273a",
-    "flags": ["-O2", "-G0"],
-    "stretches": [
-      { "from": "001EFF90", "to": "001F1653", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G0"] },
-      { "from": "002139D8", "to": "00213A13", "name": "sn-gcc", "flags": ["-O2", "-G8"] },
-      { "from": "00252AE0", "to": "00252B1B", "name": "sn-gcc", "flags": ["-O2", "-G8"] },
-      { "from": "00258DE8", "to": "00258E23", "name": "sn-gcc", "flags": ["-O2", "-G8"] },
-      { "from": "00296578", "to": "00299417", "name": "sn-gcc", "flags": ["-O0", "-G0"] },
-      { "from": "002E1E08", "to": "002EEB77", "name": "sn-gcc", "flags": ["-O0", "-G0"] },
-      { "from": "0030F048", "to": "00315957", "name": "sn-gcc", "flags": ["-O0", "-G0"] },
-      { "from": "00331610", "to": "00334AAF", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G0"] },
-      { "from": "00343208", "to": "0034330B", "name": "sn-gcc", "flags": ["-O2", "-G0", "-fno-gcse"] },
-      { "from": "00344A50", "to": "003460AB", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G0"] },
-      { "from": "00359438", "to": "00359977", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G0"] }
-    ]
+    "flags": ["-O2", "-G0"]
   }
 }

@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { loadClang } from '../lib/clang.mjs';
 import { LOCAL } from '../lib/paths.mjs';
+import { inOrder } from '../lib/stretches.mjs';
 import { namesOf } from '../portmap.mjs';
 import { snesTwinsIn } from '../snes/contracts.mjs';
 import { assemble } from './thumb.mjs';
@@ -46,12 +47,9 @@ export function readCompiler(original, where) {
       throw new Error(`${where} needs each of the compiler's "stretches" as { "from", "to", "name", "flags" }, its first and last address as eight capital hexadecimal digits.`);
     }
     return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf(stretch, where, ` for ${stretch.from} to ${stretch.to}`) };
-  }).sort((a, b) => a.from - b.from);
+  });
   if (!Array.isArray(compiler.stretches ?? [])) throw new Error(`${where} needs the compiler's "stretches" as a list.`);
-  for (let i = 1; i < stretches.length; i++) {
-    if (stretches[i].from <= stretches[i - 1].to) throw new Error(`${where} has two of the compiler's "stretches" that overlap.`);
-  }
-  return { ...compilerOf(compiler, where, ''), stretches };
+  return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
 
 /** The compiler that built the original's code at `address`, { name, flags }: a stretch's, or the game's own. */
