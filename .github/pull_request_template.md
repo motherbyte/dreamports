@@ -15,8 +15,8 @@ Branch: <type>/<issue>-<slug>, new from the latest main and used only for this i
 <!-- For a change to a game in games/ or a kit in kit/. Delete this part for anything else. -->
 
 Clips: <the clips npm run dp -- prove made, the original next to the Dreamport, as npm run dp -- share keeps them in .dreamports/share/clips.md, each a frame and a link, pasted as they are and checked with npm run dp -- share --check; only if you don't want to share them or can't, drag them here; at least one when it changes a game's code or recordings, each at least five seconds of what changed, H.264 MP4 under about 2 MB, never written by hand; for a step that changes a game's code and no frame, the line share gives for the record of its proof, in the same file, and for one that only proves functions of a game with no recording yet, the lines share gives for their proofs>
-Code ported: <before, from find on main or the game's page> → <after, as ready printed it>
-Gameplay proven: <before, with its parts> → <after, with its parts>
+Code ported: <before, as main has it> → <after, both as ready prints them once everything passes>
+Gameplay proven: <before, with its parts> → <after, with its parts, both as ready prints them>
 Sources: <every source used, such as a decompilation or a port made elsewhere, with its license and whether code came in from it>
 Start points: <for each new recording with one, where the character starts and the frame they can first move, after the game's own opening, or none (tools/README.md#start-points)>
 Notes: <the titles of the notes this adds or changes (docs/NOTES.md), or none>
