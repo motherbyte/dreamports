@@ -10,6 +10,7 @@
 #include "font.h"
 #include "tokens.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,45 @@
 #define TITLE_LINE 32
 #define SUB_LINE 20
 #define LABEL_LINE 20
+#define V_RGBA(r, g, b) (0xFF000000u | ((uint32_t)(b) << 16) | ((uint32_t)(g) << 8) | (uint32_t)(r))
+
+static const uint32_t VIEWER_FALLBACK_PALETTES[DP_VIEWER_PALETTE_COUNT][16] = {
+  /* 0: DMG Green */
+  {
+    V_RGBA(224, 248, 208), V_RGBA(136, 192, 112), V_RGBA(52, 104, 86), V_RGBA(8, 24, 32),
+    V_RGBA(224, 248, 208), V_RGBA(180, 220, 160), V_RGBA(136, 192, 112), V_RGBA(94, 148, 99),
+    V_RGBA(52, 104, 86), V_RGBA(30, 64, 59), V_RGBA(8, 24, 32), V_RGBA(168, 210, 140),
+    V_RGBA(110, 170, 100), V_RGBA(72, 128, 92), V_RGBA(28, 48, 42), V_RGBA(242, 255, 232)
+  },
+  /* 1: Crisp Grayscale */
+  {
+    V_RGBA(16, 18, 24), V_RGBA(88, 92, 102), V_RGBA(168, 174, 184), V_RGBA(246, 248, 252),
+    V_RGBA(32, 34, 40), V_RGBA(48, 52, 60), V_RGBA(68, 72, 82), V_RGBA(104, 110, 120),
+    V_RGBA(124, 130, 142), V_RGBA(146, 152, 164), V_RGBA(186, 192, 202), V_RGBA(204, 210, 218),
+    V_RGBA(222, 226, 234), V_RGBA(236, 240, 246), V_RGBA(60, 64, 72), V_RGBA(255, 255, 255)
+  },
+  /* 2: Vibrant Pixel */
+  {
+    V_RGBA(18, 24, 48), V_RGBA(255, 208, 64), V_RGBA(58, 152, 248), V_RGBA(242, 76, 88),
+    V_RGBA(76, 212, 118), V_RGBA(250, 134, 56), V_RGBA(186, 114, 246), V_RGBA(255, 255, 255),
+    V_RGBA(110, 134, 178), V_RGBA(248, 174, 198), V_RGBA(92, 224, 224), V_RGBA(180, 118, 72),
+    V_RGBA(56, 84, 140), V_RGBA(208, 220, 242), V_RGBA(38, 122, 84), V_RGBA(140, 44, 62)
+  },
+  /* 3: Warm Amber fallback */
+  {
+    V_RGBA(24, 18, 14), V_RGBA(184, 124, 72), V_RGBA(232, 190, 134), V_RGBA(255, 242, 214),
+    V_RGBA(64, 42, 28), V_RGBA(104, 68, 42), V_RGBA(144, 96, 56), V_RGBA(210, 156, 98),
+    V_RGBA(246, 218, 168), V_RGBA(88, 128, 96), V_RGBA(128, 172, 134), V_RGBA(168, 78, 58),
+    V_RGBA(218, 108, 82), V_RGBA(92, 104, 138), V_RGBA(148, 164, 198), V_RGBA(255, 250, 236)
+  },
+  /* 4: Cool Slate fallback */
+  {
+    V_RGBA(12, 20, 38), V_RGBA(56, 102, 168), V_RGBA(132, 188, 240), V_RGBA(236, 246, 255),
+    V_RGBA(26, 42, 74), V_RGBA(40, 68, 118), V_RGBA(84, 142, 208), V_RGBA(176, 218, 252),
+    V_RGBA(248, 198, 84), V_RGBA(218, 86, 106), V_RGBA(84, 198, 148), V_RGBA(166, 134, 224),
+    V_RGBA(48, 84, 96), V_RGBA(102, 154, 168), V_RGBA(182, 202, 218), V_RGBA(255, 255, 255)
+  }
+};
 
 typedef struct viewer_layout {
   int w, h;
@@ -49,6 +89,15 @@ typedef struct viewer_layout {
   int facts_one_col;
   /* the picture's buttons on a line of their own, under its name, when the name doesn't fit beside them */
   int pic_row2;
+  /* Hidden-until-'/' search filter bar inside Parts rail */
+  int search_x, search_y, search_w, search_h;
+  /* Pictures 24px telemetry strip (palette swatches + hex ROM offset, desktop built-in sheets) */
+  int has_sheet_telemetry;
+  int telem_y, telem_h;
+  /* Sounds header right compact 110px Preview Volume slider */
+  int vol_x, vol_y, vol_w, vol_h;
+  int vol_icon_x, vol_icon_w;
+  int vol_track_x, vol_track_w;
 } viewer_layout;
 
 /* Draws a 2px-bordered notched box whose outer edges sit strictly inside [x, x + w) x [y, y + h). */
@@ -81,6 +130,136 @@ static void emit_sound(dp_viewer_ui *ui, int sound_kind) {
 
 static int is_closing(const dp_viewer_ui *ui) {
   return ui && (ui->view_anim.phase == 2 || ui->view_anim.phase == 3);
+}
+
+static void set_vol_internal(dp_viewer_ui *ui, int pct) {
+  if (!ui) return;
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+  ui->preview_volume = pct;
+  ui->preview_volume_pct = pct;
+  if (pct > 0) ui->vol_saved = pct;
+}
+
+static int str_contains_ci(const char *hay, const char *needle) {
+  if (!needle || !needle[0]) return 1;
+  if (!hay || !hay[0]) return 0;
+  size_t nlen = strlen(needle);
+  for (const char *p = hay; *p; p++) {
+    size_t k = 0u;
+    while (k < nlen && p[k] &&
+           tolower((unsigned char)p[k]) == tolower((unsigned char)needle[k])) {
+      k++;
+    }
+    if (k == nlen) return 1;
+  }
+  return 0;
+}
+
+static int filter_active(const dp_viewer_ui *ui) {
+  return ui && ui->search_active && ui->search_query[0] != '\0';
+}
+
+static int part_matches_filter(const dp_viewer_ui *ui, const dp_viewer_doc *doc, uint32_t pi) {
+  if (!doc || pi >= doc->part_count) return 0;
+  if (!filter_active(ui)) return 1;
+  const char *q = ui->search_query;
+  const dp_viewer_part *p = &doc->parts[pi];
+  if (str_contains_ci(p->title, q)) return 1;
+  if (p->kind == DP_VIEWER_PART_FACTS) {
+    for (uint32_t fi = 0u; fi < doc->fact_count; fi++) {
+      if (str_contains_ci(doc->facts[fi].label, q) || str_contains_ci(doc->facts[fi].value, q)) {
+        return 1;
+      }
+    }
+  } else if (p->kind == DP_VIEWER_PART_PICTURE && p->pic_index < doc->picture_count) {
+    if (str_contains_ci(doc->pictures[p->pic_index].title, q)) return 1;
+  } else if (p->kind == DP_VIEWER_PART_SOUNDS) {
+    for (uint32_t si = 0u; si < doc->sound_count; si++) {
+      if (str_contains_ci(doc->sounds[si].title, q)) return 1;
+    }
+  }
+  return 0;
+}
+
+static int collect_filtered_parts(const dp_viewer_ui *ui, const dp_viewer_doc *doc, int out[DP_VIEWER_MAX_PARTS]) {
+  if (!doc) return 0;
+  int n = 0;
+  for (uint32_t i = 0u; i < doc->part_count && i < DP_VIEWER_MAX_PARTS; i++) {
+    if (part_matches_filter(ui, doc, i)) out[n++] = (int)i;
+  }
+  return n;
+}
+
+static int collect_filtered_facts(const dp_viewer_ui *ui, const dp_viewer_doc *doc, int out[DP_VIEWER_MAX_FACTS]) {
+  if (!doc) return 0;
+  int filt = filter_active(ui);
+  int n = 0;
+  for (uint32_t i = 0u; i < doc->fact_count && i < DP_VIEWER_MAX_FACTS; i++) {
+    if (!filt || str_contains_ci(doc->facts[i].label, ui->search_query) ||
+        str_contains_ci(doc->facts[i].value, ui->search_query)) {
+      out[n++] = (int)i;
+    }
+  }
+  return n;
+}
+
+static int collect_filtered_sounds(const dp_viewer_ui *ui, const dp_viewer_doc *doc, int out[DP_VIEWER_MAX_SOUNDS]) {
+  if (!doc) return 0;
+  int filt = filter_active(ui);
+  int n = 0;
+  for (uint32_t i = 0u; i < doc->sound_count && i < DP_VIEWER_MAX_SOUNDS; i++) {
+    if (!filt || str_contains_ci(doc->sounds[i].title, ui->search_query)) {
+      out[n++] = (int)i;
+    }
+  }
+  return n;
+}
+
+static int find_in_list(const int *list, int count, int target) {
+  for (int i = 0; i < count; i++) {
+    if (list[i] == target) return i;
+  }
+  return -1;
+}
+
+static void resolve_ui_palette16(const dp_viewer_ui *ui, const dp_viewer_doc *doc, uint32_t out_pal[16]) {
+  if (ui && ui->has_active_palette) {
+    memcpy(out_pal, ui->active_palette, 16u * sizeof(uint32_t));
+    return;
+  }
+  int idx = ui ? ((ui->palette_idx % DP_VIEWER_PALETTE_COUNT + DP_VIEWER_PALETTE_COUNT) % DP_VIEWER_PALETTE_COUNT) : 2;
+  if (doc && (idx == 3 || idx == 4) && doc->scanned_palette_count > (uint32_t)(idx - 3)) {
+    memcpy(out_pal, doc->scanned_palettes[idx - 3], 16u * sizeof(uint32_t));
+    return;
+  }
+  memcpy(out_pal, VIEWER_FALLBACK_PALETTES[idx], 16u * sizeof(uint32_t));
+}
+
+static uint64_t resolve_ui_sheet_offset(const dp_viewer_ui *ui, const dp_viewer_doc *doc) {
+  if (ui && ui->has_sheet_offset) return ui->sheet_byte_offset;
+  if (!doc || !doc->raw_data || doc->raw_size == 0u) {
+    return ui ? ((uint64_t)ui->offset_page * 4096ULL) : 0ULL;
+  }
+  size_t len = doc->raw_size;
+  size_t base_off = 0u;
+  if (strcmp(doc->console_id, "nes") == 0 && len > 16u && memcmp(doc->raw_data, "NES\x1a", 4u) == 0) {
+    size_t prg_bytes = (size_t)doc->raw_data[4] * 16384u;
+    size_t chr_off = 16u + ((doc->raw_data[6] & 4u) ? 512u : 0u) + prg_bytes;
+    base_off = (chr_off + 256u <= len) ? chr_off : 16u;
+  } else if (strcmp(doc->console_id, "gb") == 0 || strcmp(doc->console_id, "gbc") == 0) {
+    base_off = (len > 0x4200u) ? 0x4000u : 0u;
+  } else if (strcmp(doc->console_id, "snes") == 0) {
+    size_t smc = (len >= 512u && (len % 1024u) == 512u) ? 512u : 0u;
+    base_off = smc + (len > smc + 0x8000u ? 0x8000u : 0u);
+  } else if (strcmp(doc->console_id, "gba") == 0) {
+    base_off = (len > 0x1000u) ? 0x1000u : 0u;
+  }
+  uint32_t mp = doc->max_pages ? doc->max_pages : 1u;
+  uint32_t page = ui ? (ui->offset_page % mp) : 0u;
+  size_t off = base_off + (size_t)page * 4096u;
+  if (off >= len) off = base_off;
+  return (uint64_t)off;
 }
 
 /* How high a run of words stands in lines `line` high, wrapped to `max_w`; one long word breaks where it must. */
@@ -262,20 +441,21 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
   int list_pad_bot = compact ? 8 : DP_TOK_ROW_PAD_X;
 
   lay->stacked = w < DP_TOK_BP_NARROW_W;
+  int search_extra = (ui && ui->search_active) ? (32 + 8) : 0;
   if (lay->stacked) {
     /* the list takes the column's width and as many rows as it has parts, keeping room for the details under
        it, and scrolls past what fits */
     int stack_gap = compact ? 10 : 16;
     int det_reserve = compact ? 200 : 280;
     int parts = (doc && doc->part_count > 0u) ? (int)doc->part_count : 1;
-    int fit = (lay->body_h - stack_gap - det_reserve - lay->rail_head_h - list_pad_top - list_pad_bot + lay->part_gap) /
+    int fit = (lay->body_h - stack_gap - det_reserve - lay->rail_head_h - search_extra - list_pad_top - list_pad_bot + lay->part_gap) /
               lay->part_row_h;
     if (fit < 2) fit = 2;
     lay->rail_w = lay->col_w - 4;
     lay->vis_parts = parts < fit ? parts : fit;
     lay->rail_y = lay->body_y;
-    lay->rail_list_y = lay->rail_y + lay->rail_head_h + list_pad_top;
-    lay->rail_h = lay->rail_head_h + list_pad_top + lay->vis_parts * lay->part_row_h - lay->part_gap + list_pad_bot;
+    lay->rail_list_y = lay->rail_y + lay->rail_head_h + search_extra + list_pad_top;
+    lay->rail_h = lay->rail_head_h + search_extra + list_pad_top + lay->vis_parts * lay->part_row_h - lay->part_gap + list_pad_bot;
     lay->det_x = lay->rail_x;
     lay->det_w = lay->rail_w;
     lay->det_y = lay->rail_y + lay->rail_h + stack_gap;
@@ -285,14 +465,21 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
     int pane_gap = compact ? 12 : 20;
     lay->rail_y = lay->body_y;
     lay->rail_h = lay->body_h;
-    lay->rail_list_y = lay->rail_y + lay->rail_head_h + list_pad_top;
-    lay->vis_parts = (lay->rail_h - lay->rail_head_h - list_pad_top - list_pad_bot + lay->part_gap) / lay->part_row_h;
-    if (lay->vis_parts < 2) lay->vis_parts = 2;
+    lay->rail_list_y = lay->rail_y + lay->rail_head_h + search_extra + list_pad_top;
+    lay->vis_parts = (lay->rail_h - lay->rail_head_h - search_extra - list_pad_top - list_pad_bot + lay->part_gap) / lay->part_row_h;
+    if (lay->vis_parts < 1) lay->vis_parts = 1;
     lay->det_x = lay->rail_x + lay->rail_w + pane_gap;
     lay->det_w = (lay->col_x + lay->col_w - 2) - lay->det_x;
     if (lay->det_w < 180) lay->det_w = 180;
     lay->det_y = lay->body_y;
     lay->det_h = lay->body_h;
+  }
+
+  if (ui && ui->search_active) {
+    lay->search_x = lay->rail_x + pad_x;
+    lay->search_y = lay->rail_y + lay->rail_head_h + 8;
+    lay->search_w = lay->rail_w - pad_x * 2;
+    lay->search_h = 32;
   }
 
   lay->det_head_h = lay->rail_head_h;
@@ -308,6 +495,19 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
   lay->snd_y = lay->det_y + lay->det_head_h + list_pad_top;
   lay->vis_sounds = (lay->det_h - lay->det_head_h - list_pad_top - list_pad_bot + lay->snd_gap) / lay->snd_row_h;
   if (lay->vis_sounds < 2) lay->vis_sounds = 2;
+
+  /* Sounds header right compact 110px Preview Volume slider (above row 0, zero row geometry shift) */
+  if (lay->det_w >= 220) {
+    int shh = lay->det_head_h - 2;
+    lay->vol_w = 110;
+    lay->vol_h = shh < 32 ? shh : 32;
+    lay->vol_x = lay->det_x + lay->det_w - pad_x - lay->vol_w;
+    lay->vol_y = lay->det_y + (shh - lay->vol_h) / 2;
+    lay->vol_icon_x = lay->vol_x;
+    lay->vol_icon_w = 16;
+    lay->vol_track_x = lay->vol_x + 20;
+    lay->vol_track_w = 54;
+  }
 
   /* Picture toolbar: only reserve palette/bpp/page width when viewing a built-in tile sheet. */
   const dp_viewer_picture *pic = current_picture(ui, doc);
@@ -392,8 +592,12 @@ static void compute_layout(const dp_viewer_ui *ui, const dp_viewer_doc *doc, vie
   }
 
   int cpad = pad_x;
+  /* 24px hairline telemetry sub-header (palette swatches + hex offset) on built-in sheets in desktop/non-compact views */
+  lay->has_sheet_telemetry = (is_sheet && !compact && lay->det_h >= 220) ? 1 : 0;
+  lay->telem_y = lay->det_y + lay->det_head_h;
+  lay->telem_h = lay->has_sheet_telemetry ? 24 : 0;
   lay->canvas_x = lay->det_x + cpad;
-  lay->canvas_y = lay->det_y + lay->det_head_h + cpad;
+  lay->canvas_y = lay->det_y + lay->det_head_h + lay->telem_h + cpad;
   lay->canvas_w = lay->det_w - cpad * 2;
   lay->canvas_h = lay->det_y + lay->det_h - cpad - lay->canvas_y;
   if (lay->canvas_h < 48) lay->canvas_h = 48;
@@ -442,6 +646,15 @@ static int facts_room(const viewer_layout *lay) {
 }
 
 /* the furthest the facts scroll: the first fact from which every one after it fits */
+static int fact_scroll_max_filtered(const dp_viewer_doc *doc, const viewer_layout *lay, const int *ffacts, int fcount) {
+  int used = 0;
+  for (int i = fcount - 1; i >= 0; i--) {
+    used += fact_h(lay, &doc->facts[ffacts[i]]);
+    if (used > facts_room(lay)) return (i + 1 < fcount) ? i + 1 : i;
+  }
+  return 0;
+}
+
 static int fact_scroll_max(const dp_viewer_doc *doc, const viewer_layout *lay) {
   int used = 0;
   for (int i = (int)doc->fact_count - 1; i >= 0; i--) {
@@ -454,6 +667,9 @@ static int fact_scroll_max(const dp_viewer_doc *doc, const viewer_layout *lay) {
 static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer_layout *lay) {
   if (!ui) return;
   if (ui->zoom != 1 && ui->zoom != 2 && ui->zoom != 4) ui->zoom = 2;
+  if (ui->preview_volume < 0) ui->preview_volume = 0;
+  if (ui->preview_volume > 100) ui->preview_volume = 100;
+  ui->preview_volume_pct = ui->preview_volume;
   if (!viewer_has_content(doc) || doc->part_count == 0u) {
     ui->part_idx = 0;
     ui->part_scroll = 0;
@@ -464,33 +680,49 @@ static void clamp_state(dp_viewer_ui *ui, const dp_viewer_doc *doc, const viewer
     ui->toolbar_focus = DP_VIEWER_TB_ZOOM;
     return;
   }
-  int cnt = (int)doc->part_count;
-  if (ui->part_idx < 0) ui->part_idx = 0;
-  if (ui->part_idx >= cnt) ui->part_idx = cnt - 1;
-  if (ui->lists_free) {
-    if (ui->part_scroll > cnt - lay->vis_parts) ui->part_scroll = cnt - lay->vis_parts;
-  } else {
-    if (ui->part_idx < ui->part_scroll) ui->part_scroll = ui->part_idx;
-    if (ui->part_idx >= ui->part_scroll + lay->vis_parts) ui->part_scroll = ui->part_idx - lay->vis_parts + 1;
-  }
-  if (ui->part_scroll < 0) ui->part_scroll = 0;
 
-  int max_facts = fact_scroll_max(doc, lay);
+  int fparts[DP_VIEWER_MAX_PARTS];
+  int fpc = collect_filtered_parts(ui, doc, fparts);
+  if (fpc <= 0) {
+    ui->part_idx = -1;
+    ui->part_scroll = 0;
+  } else {
+    int ppos = find_in_list(fparts, fpc, ui->part_idx);
+    if (ppos < 0) {
+      ppos = 0;
+      ui->part_idx = fparts[0];
+    }
+    if (ui->lists_free) {
+      if (ui->part_scroll > fpc - lay->vis_parts) ui->part_scroll = fpc - lay->vis_parts;
+    } else {
+      if (ppos < ui->part_scroll) ui->part_scroll = ppos;
+      if (ppos >= ui->part_scroll + lay->vis_parts) ui->part_scroll = ppos - lay->vis_parts + 1;
+    }
+    if (ui->part_scroll < 0) ui->part_scroll = 0;
+  }
+
+  int ffacts[DP_VIEWER_MAX_FACTS];
+  int ffc = collect_filtered_facts(ui, doc, ffacts);
+  int max_facts = fact_scroll_max_filtered(doc, lay, ffacts, ffc);
   if (ui->fact_scroll < 0) ui->fact_scroll = 0;
   if (ui->fact_scroll > max_facts) ui->fact_scroll = max_facts;
 
-  if (doc->sound_count == 0u) {
+  int fsounds[DP_VIEWER_MAX_SOUNDS];
+  int fsc = collect_filtered_sounds(ui, doc, fsounds);
+  if (fsc <= 0) {
     ui->sound_idx = 0;
     ui->sound_scroll = 0;
   } else {
-    int scnt = (int)doc->sound_count;
-    if (ui->sound_idx < 0) ui->sound_idx = 0;
-    if (ui->sound_idx >= scnt) ui->sound_idx = scnt - 1;
+    int spos = find_in_list(fsounds, fsc, ui->sound_idx);
+    if (spos < 0) {
+      spos = 0;
+      ui->sound_idx = fsounds[0];
+    }
     if (ui->lists_free) {
-      if (ui->sound_scroll > scnt - lay->vis_sounds) ui->sound_scroll = scnt - lay->vis_sounds;
+      if (ui->sound_scroll > fsc - lay->vis_sounds) ui->sound_scroll = fsc - lay->vis_sounds;
     } else {
-      if (ui->sound_idx < ui->sound_scroll) ui->sound_scroll = ui->sound_idx;
-      if (ui->sound_idx >= ui->sound_scroll + lay->vis_sounds) ui->sound_scroll = ui->sound_idx - lay->vis_sounds + 1;
+      if (spos < ui->sound_scroll) ui->sound_scroll = spos;
+      if (spos >= ui->sound_scroll + lay->vis_sounds) ui->sound_scroll = spos - lay->vis_sounds + 1;
     }
     if (ui->sound_scroll < 0) ui->sound_scroll = 0;
   }
@@ -602,6 +834,9 @@ void dp_viewer_ui_init(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
   if (!ui) return;
   memset(ui, 0, sizeof *ui);
   ui->zoom = 2;
+  ui->preview_volume = 100;
+  ui->preview_volume_pct = 100;
+  ui->vol_saved = 100;
   ui->playing_sound = -1;
   ui->wave_drag_sound = -1;
   ui->palette_idx = doc ? doc->palette_idx : 2;
@@ -696,6 +931,76 @@ void dp_viewer_ui_set_playback(dp_viewer_ui *ui, int playing_idx, float phase, f
   ui->play_duration_s = (duration_s > 0.0f) ? duration_s : 0.0f;
 }
 
+void dp_viewer_ui_set_volume(dp_viewer_ui *ui, int volume_pct) {
+  set_vol_internal(ui, volume_pct);
+}
+
+int dp_viewer_ui_volume(const dp_viewer_ui *ui) {
+  if (!ui) return 100;
+  int v = ui->preview_volume;
+  if (v < 0) v = 0;
+  if (v > 100) v = 100;
+  return v;
+}
+
+void dp_viewer_ui_set_sheet_meta(
+  dp_viewer_ui *ui,
+  const uint32_t *palette16,
+  int count,
+  uint64_t byte_offset
+) {
+  if (!ui) return;
+  if (palette16 && count > 0) {
+    int n = count < 16 ? count : 16;
+    for (int i = 0; i < 16; i++) {
+      ui->active_palette[i] = (i < n) ? palette16[i] : palette16[n - 1];
+    }
+    ui->has_active_palette = 1;
+  } else {
+    ui->has_active_palette = 0;
+  }
+  ui->sheet_byte_offset = byte_offset;
+  ui->has_sheet_offset = 1;
+}
+
+void dp_viewer_ui_text_input(dp_viewer_ui *ui, const char *utf8, int backspace) {
+  if (!ui || !ui->search_active) return;
+  size_t len = strlen(ui->search_query);
+  int changed = 0;
+  if (backspace && len > 0u) {
+    /* Step back one UTF-8 codepoint */
+    size_t pos = len - 1u;
+    while (pos > 0u && ((unsigned char)ui->search_query[pos] & 0xC0u) == 0x80u) pos--;
+    ui->search_query[pos] = '\0';
+    len = pos;
+    changed = 1;
+  }
+  if (utf8) {
+    for (const char *p = utf8; *p && len + 1u < sizeof(ui->search_query); p++) {
+      unsigned char c = (unsigned char)*p;
+      if (c >= 0x20u && c != 0x7Fu) {
+        ui->search_query[len++] = (char)c;
+        ui->search_query[len] = '\0';
+        changed = 1;
+      }
+    }
+  }
+  if (changed) {
+    ui->part_scroll = 0;
+    ui->fact_scroll = 0;
+    ui->sound_scroll = 0;
+    ui->lists_free = 0;
+  }
+}
+
+void dp_viewer_ui_handle_text(dp_viewer_ui *ui, const char *utf8, int backspace) {
+  dp_viewer_ui_text_input(ui, utf8, backspace);
+}
+
+int dp_viewer_ui_wants_text_input(const dp_viewer_ui *ui) {
+  return (ui && ui->search_active) ? 1 : 0;
+}
+
 void dp_viewer_ui_set_drag_hover(dp_viewer_ui *ui, int hover) {
   if (!ui) return;
   ui->drag_hover = hover ? 1 : 0;
@@ -720,6 +1025,7 @@ void dp_viewer_ui_set_mouse_down(dp_viewer_ui *ui, int mouse_down) {
     ui->pic_dragging = 0;
     ui->wave_dragging = 0;
     ui->wave_drag_sound = -1;
+    ui->vol_dragging = 0;
   }
 }
 
@@ -748,6 +1054,7 @@ void dp_viewer_ui_begin_close(dp_viewer_ui *ui, dp_motion_pref motion) {
   ui->pic_dragging = 0;
   ui->wave_dragging = 0;
   ui->wave_drag_sound = -1;
+  ui->vol_dragging = 0;
   dp_ui_view_anim_begin_close(&ui->view_anim, motion);
 }
 
@@ -783,6 +1090,113 @@ int dp_viewer_ui_is_animating(const dp_viewer_ui *ui) {
   }
   if (ui->playing_sound >= 0) return 1;
   return 0;
+}
+
+static void render_sheet_telemetry(
+  const dp_viewer_ui *ui,
+  const dp_viewer_doc *doc,
+  const viewer_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *dst
+) {
+  if (!lay->has_sheet_telemetry) return;
+  int ty = lay->telem_y;
+  int inner_h = lay->telem_h - 2; /* 22px content + 2px bottom hairline */
+  dp_ui_fill_rect(dst, lay->w, lay->h, lay->det_x, ty, lay->det_w, inner_h, pal->hover);
+
+  uint32_t pal16[16];
+  resolve_ui_palette16(ui, doc, pal16);
+  uint64_t off = resolve_ui_sheet_offset(ui, doc);
+  char hex_buf[24];
+  snprintf(hex_buf, sizeof hex_buf, "0x%08llX", (unsigned long long)off);
+  int hex_w = dp_font_measure(DP_FONT_12_5, hex_buf);
+  int hex_x = lay->det_x + lay->det_w - lay->pad_x - hex_w;
+  dp_font_draw(dst, lay->w, lay->h, hex_x, text_y(ty, inner_h, DP_FONT_12_5), DP_FONT_12_5, pal->dim, hex_buf);
+
+  int sx = lay->det_x + lay->pad_x;
+  int max_left = hex_x - 10 - sx;
+  if (lay->det_w >= 420 && max_left >= 224) {
+    const char *plbl = "Pal";
+    int plw = dp_font_measure(DP_FONT_11, plbl);
+    dp_font_draw(dst, lay->w, lay->h, sx, text_y(ty, inner_h, DP_FONT_11), DP_FONT_11, pal->dim, plbl);
+    sx += plw + 6;
+    max_left -= (plw + 6);
+  }
+  int sw_px = (max_left >= 194) ? 12 : ((max_left >= 130) ? 8 : 0);
+  if (sw_px > 0) {
+    int strip_w = sw_px * 16 + 2;
+    int strip_h = 12 + 2;
+    int sy = ty + (inner_h - strip_h) / 2;
+    /* 1px pal->line frame around 16 crisp swatches */
+    dp_ui_fill_rect(dst, lay->w, lay->h, sx, sy, strip_w, strip_h, pal->line);
+    for (int i = 0; i < 16; i++) {
+      dp_ui_fill_rect(dst, lay->w, lay->h, sx + 1 + i * sw_px, sy + 1, sw_px, 12, pal16[i]);
+    }
+  }
+  dp_ui_fill_rect(dst, lay->w, lay->h, lay->det_x, ty + inner_h, lay->det_w, 2, pal->line);
+}
+
+static void render_sounds_volume(
+  const dp_viewer_ui *ui,
+  const viewer_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *dst
+) {
+  if (lay->vol_w <= 0) return;
+  int vx = lay->vol_x;
+  int vy = lay->vol_y;
+  int vh = lay->vol_h;
+  int vol = dp_viewer_ui_volume(ui);
+  int hov = point_in_box(ui->hover_x, ui->hover_y, vx, vy, lay->vol_w, vh) || ui->vol_dragging;
+
+  /* Left speaker micro-icon */
+  dp_ui_icon_id ic = (vol > 0) ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF;
+  int ic_hov = point_in_box(ui->hover_x, ui->hover_y, lay->vol_icon_x, vy, lay->vol_icon_w, vh);
+  dp_ui_draw_pixel_icon_fit(dst, lay->w, lay->h, lay->vol_icon_x + 2, vy + (vh - 12) / 2,
+                            12, 12, ic, ic_hov ? pal->blue : (vol > 0 ? pal->ink : pal->dim));
+
+  /* Tactile pixel slider track */
+  int tx = lay->vol_track_x;
+  int tw = lay->vol_track_w;
+  int th = 8;
+  int ty = vy + (vh - th) / 2;
+  draw_outer_notched(dst, lay->w, lay->h, tx, ty, tw, th, pal->hollow, hov ? pal->blue : pal->line);
+  int inner_w = tw - 4;
+  int fill_w = (inner_w * vol + 50) / 100;
+  if (fill_w > 0) {
+    dp_ui_fill_rect(dst, lay->w, lay->h, tx + 2, ty + 2, fill_w, th - 4, pal->blue);
+  }
+  int knob_w = 10, knob_h = 14;
+  int knob_x = tx + 2 + ((inner_w - knob_w) * vol + 50) / 100;
+  if (knob_x < tx) knob_x = tx;
+  if (knob_x + knob_w > tx + tw) knob_x = tx + tw - knob_w;
+  int knob_y = vy + (vh - knob_h) / 2;
+  uint32_t kbg = ui->vol_dragging ? pal->act : (hov ? pal->sky : pal->paper);
+  uint32_t kbd = (ui->vol_dragging || hov) ? pal->blue : pal->line;
+  draw_outer_notched(dst, lay->w, lay->h, knob_x, knob_y, knob_w, knob_h, kbg, kbd);
+
+  /* Right percentage label */
+  char vbuf[12];
+  snprintf(vbuf, sizeof vbuf, "%d%%", vol);
+  int px = tx + tw + 6;
+  int max_pw = (vx + lay->vol_w) - px;
+  if (max_pw > 8) {
+    dp_font_draw_clipped(dst, lay->w, lay->h, px, text_y(vy, vh, DP_FONT_11), max_pw, DP_FONT_11, pal->dim, vbuf);
+  }
+}
+
+static int volume_pct_for_x(const viewer_layout *lay, int mouse_x) {
+  int inner_x = lay->vol_track_x + 2;
+  int inner_w = lay->vol_track_w - 4;
+  if (inner_w <= 1) return 100;
+  int rx = mouse_x - inner_x;
+  if (rx < 0) rx = 0;
+  if (rx > inner_w) rx = inner_w;
+  int raw = (rx * 100 + inner_w / 2) / inner_w;
+  int snapped = ((raw + 2) / 5) * 5;
+  if (snapped < 0) snapped = 0;
+  if (snapped > 100) snapped = 100;
+  return snapped;
 }
 
 static void render_picture_canvas(
@@ -1040,12 +1454,45 @@ void dp_viewer_ui_render(
                              pal->paper, parts_pane_foc ? pal->blue : pal->line, 2);
       draw_parts_header(dst, W, H, ui, &lay, pal);
 
+      /* Hidden-until-'/' live Search filter bar at top of Parts rail */
+      if (ui->search_active && lay.search_h > 0) {
+        draw_outer_notched(dst, W, H, lay.search_x, lay.search_y, lay.search_w, lay.search_h,
+                           pal->hollow, pal->blue);
+        dp_ui_draw_pixel_icon_fit(dst, W, H, lay.search_x + 8, lay.search_y + (lay.search_h - 12) / 2,
+                                  12, 12, DP_ICON_SEARCH, pal->dim);
+        int clr_x = lay.search_x + lay.search_w - 24;
+        int clr_y = lay.search_y + (lay.search_h - 20) / 2;
+        int clr_hov = point_in_box(ui->hover_x, ui->hover_y, clr_x, clr_y, 20, 20);
+        if (clr_hov) dp_ui_fill_rect(dst, W, H, clr_x, clr_y, 20, 20, pal->hover);
+        dp_ui_draw_pixel_icon_fit(dst, W, H, clr_x + 5, clr_y + 5, 10, 10, DP_ICON_CLOSE,
+                                  clr_hov ? pal->ink : pal->dim);
+        int qx = lay.search_x + 26;
+        int qw = clr_x - 4 - qx;
+        if (qw > 16) {
+          char qshown[72];
+          uint32_t qcol;
+          if (ui->search_query[0]) {
+            snprintf(qshown, sizeof qshown, "%s_", ui->search_query);
+            qcol = pal->ink;
+          } else {
+            snprintf(qshown, sizeof qshown, "Filter...");
+            qcol = pal->dim;
+          }
+          dp_font_draw_clipped(dst, W, H, qx, text_y(lay.search_y, lay.search_h, DP_FONT_12_5),
+                               qw, DP_FONT_12_5, qcol, qshown);
+        }
+      }
+
+      int fparts[DP_VIEWER_MAX_PARTS];
+      int fpc = collect_filtered_parts(ui, doc, fparts);
+
       int r_in_x = lay.rail_x + 4;
-      int r_in_y = lay.rail_y + lay.rail_head_h;
+      int r_in_y = lay.rail_list_y - 4;
       int r_in_w = lay.rail_w - 8;
-      int r_in_h = lay.rail_h - lay.rail_head_h - 4;
+      int r_in_h = (lay.rail_y + lay.rail_h - 4) - r_in_y;
+      if (r_in_h < 0) r_in_h = 0;
       int r_top_fade = (ui->part_scroll > 0) ? clamp_fade_px(DP_TOK_FADE_TROPHIES_TOP_PX, r_in_h) : 0;
-      int r_bot_fade = (ui->part_scroll + lay.vis_parts < (int)doc->part_count)
+      int r_bot_fade = (ui->part_scroll + lay.vis_parts < fpc)
         ? clamp_fade_px(DP_TOK_FADE_TROPHIES_BOT_PX, r_in_h) : 0;
       if (r_top_fade > 0 || r_bot_fade > 0) {
         dp_ui_fade_capture(&ui->fade_buf, dst, W, H, r_in_x, r_in_y, r_in_w, r_in_h, r_top_fade, r_bot_fade);
@@ -1055,22 +1502,28 @@ void dp_viewer_ui_render(
       int rx = lay.rail_x + lay.pad_x;
       int rw = lay.rail_w - lay.pad_x * 2;
       int rh = lay.part_row_h - lay.part_gap;
-      for (int row = 0; row < lay.vis_parts; row++) {
-        int idx = ui->part_scroll + row;
-        if (idx >= (int)doc->part_count) break;
-        int ry = lay.rail_list_y + row * lay.part_row_h;
-        int active = (idx == ui->part_idx);
-        int hov = point_in_box(ui->hover_x, ui->hover_y, rx, ry, rw, rh);
-        int rdy = (hov && ui->mouse_down) ? 2 : 0;
-        uint32_t pbg = active ? pal->sky : (hov ? pal->hover : pal->paper);
-        uint32_t pbd = active ? pal->sky : (hov ? pal->blue : pal->line);
-        uint32_t pfg = active ? DP_TOK_ON_SKY : pal->ink;
-        draw_outer_notched(dst, W, H, rx, ry + rdy, rw, rh, pbg, pbd);
-        dp_font_draw_clipped(dst, W, H, rx + 14, text_y(ry + rdy, rh, DP_FONT_13_5),
-                             rw - 28, DP_FONT_13_5, pfg, doc->parts[idx].title);
-        if (active && parts_pane_foc) {
-          foc_part_ry = ry + rdy;
-          foc_part_rh = rh;
+      if (fpc == 0) {
+        dp_font_draw_clipped(dst, W, H, rx + 4, text_y(lay.rail_list_y, LABEL_LINE, DP_FONT_12_5),
+                             rw - 8, DP_FONT_12_5, pal->dim, "No matching parts.");
+      } else {
+        for (int row = 0; row < lay.vis_parts; row++) {
+          int fpos = ui->part_scroll + row;
+          if (fpos >= fpc) break;
+          int idx = fparts[fpos];
+          int ry = lay.rail_list_y + row * lay.part_row_h;
+          int active = (idx == ui->part_idx);
+          int hov = point_in_box(ui->hover_x, ui->hover_y, rx, ry, rw, rh);
+          int rdy = (hov && ui->mouse_down) ? 2 : 0;
+          uint32_t pbg = active ? pal->sky : (hov ? pal->hover : pal->paper);
+          uint32_t pbd = active ? pal->sky : (hov ? pal->blue : pal->line);
+          uint32_t pfg = active ? DP_TOK_ON_SKY : pal->ink;
+          draw_outer_notched(dst, W, H, rx, ry + rdy, rw, rh, pbg, pbd);
+          dp_font_draw_clipped(dst, W, H, rx + 14, text_y(ry + rdy, rh, DP_FONT_13_5),
+                               rw - 28, DP_FONT_13_5, pfg, doc->parts[idx].title);
+          if (active && parts_pane_foc) {
+            foc_part_ry = ry + rdy;
+            foc_part_rh = rh;
+          }
         }
       }
       if (r_top_fade > 0 || r_bot_fade > 0) {
@@ -1101,7 +1554,9 @@ void dp_viewer_ui_render(
         int fbot = fy + facts_room(&lay);
         int kw = lay.facts_one_col ? lay.det_w - lay.pad_x * 2 : fact_key_w(&lay);
 
-        int max_f = fact_scroll_max(doc, &lay);
+        int ffacts[DP_VIEWER_MAX_FACTS];
+        int ffc = collect_filtered_facts(ui, doc, ffacts);
+        int max_f = fact_scroll_max_filtered(doc, &lay, ffacts, ffc);
         int f_in_x = lay.det_x + 4;
         int f_in_y = lay.det_y + lay.det_head_h;
         int f_in_w = lay.det_w - 8;
@@ -1112,9 +1567,14 @@ void dp_viewer_ui_render(
           dp_ui_fade_capture(&ui->fade_buf, dst, W, H, f_in_x, f_in_y, f_in_w, f_in_h, f_top_fade, f_bot_fade);
         }
 
-        for (uint32_t fi = (uint32_t)ui->fact_scroll; fi < doc->fact_count; fi++) {
+        if (ffc == 0) {
+          dp_font_draw_clipped(dst, W, H, lay.det_x + lay.pad_x, text_y(fy, LABEL_LINE, DP_FONT_13_5),
+                               lay.det_w - lay.pad_x * 2, DP_FONT_13_5, pal->dim, "No matching facts.");
+        }
+        for (int fpos = ui->fact_scroll; fpos < ffc; fpos++) {
+          int fi = ffacts[fpos];
           int fh = fact_h(&lay, &doc->facts[fi]);
-          int first = (fi == (uint32_t)ui->fact_scroll);
+          int first = (fpos == ui->fact_scroll);
           if (!first && fy + fh > fbot) break;
           if (!first) {
             dp_ui_fill_rect(dst, W, H, lay.det_x + lay.pad_x, fy,
@@ -1307,6 +1767,7 @@ void dp_viewer_ui_render(
           }
         }
 
+        render_sheet_telemetry(ui, doc, &lay, pal, dst);
         render_picture_canvas(ui, &lay, pic, pal, dst);
         if (det_content_foc) {
           dp_ui_draw_outline(dst, W, H, lay.canvas_x, lay.canvas_y, lay.canvas_w, lay.canvas_h,
@@ -1317,7 +1778,7 @@ void dp_viewer_ui_render(
         const char *shdr = "Playable sounds decoded in memory";
         int shdr_x = lay.det_x + lay.pad_x;
         int shdr_end = shdr_x + dp_font_measure(DP_FONT_13_5, shdr) + 14;
-        int s_right = lay.det_x + lay.det_w - lay.pad_x;
+        int s_right = (lay.vol_w > 0) ? (lay.vol_x - 12) : (lay.det_x + lay.det_w - lay.pad_x);
         int shdr_max = s_right - shdr_x;
         if (ui->input_mode != DP_UI_INPUT_TOUCH && doc->sound_count > 0u) {
           if (ui->input_mode == DP_UI_INPUT_KEYS) {
@@ -1355,12 +1816,21 @@ void dp_viewer_ui_render(
             }
           }
         }
-        dp_font_draw_clipped(dst, W, H, shdr_x, text_y(lay.det_y, shh, DP_FONT_13_5),
-                             shdr_max, DP_FONT_13_5, pal->dim, shdr);
+        if (shdr_max > 24) {
+          dp_font_draw_clipped(dst, W, H, shdr_x, text_y(lay.det_y, shh, DP_FONT_13_5),
+                               shdr_max, DP_FONT_13_5, pal->dim, shdr);
+        }
+        render_sounds_volume(ui, &lay, pal, dst);
         dp_ui_fill_rect(dst, W, H, lay.det_x, lay.det_y + lay.det_head_h - 2, lay.det_w, 2, pal->line);
-        if (doc->sound_count == 0u) {
+
+        int fsounds[DP_VIEWER_MAX_SOUNDS];
+        int fsc = collect_filtered_sounds(ui, doc, fsounds);
+        if (doc->sound_count == 0u || fsc == 0) {
+          const char *empty_snd = (doc->sound_count == 0u)
+            ? "No sound banks or audio tracks found in this copy window."
+            : "No matching sounds.";
           draw_words(dst, W, H, lay.det_x + lay.pad_x, lay.snd_y, LABEL_LINE, lay.det_w - lay.pad_x * 2,
-                     DP_FONT_15, pal->dim, "No sound banks or audio tracks found in this copy window.");
+                     DP_FONT_15, pal->dim, empty_snd);
           if (det_content_foc) {
             dp_ui_draw_outline(dst, W, H, lay.det_x, lay.det_y, lay.det_w, lay.det_h,
                                DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->blue);
@@ -1371,7 +1841,7 @@ void dp_viewer_ui_render(
           int s_in_w = lay.det_w - 8;
           int s_in_h = lay.det_h - lay.det_head_h - 4;
           int s_top_fade = (ui->sound_scroll > 0) ? clamp_fade_px(DP_TOK_FADE_TROPHIES_TOP_PX, s_in_h) : 0;
-          int s_bot_fade = (ui->sound_scroll + lay.vis_sounds < (int)doc->sound_count)
+          int s_bot_fade = (ui->sound_scroll + lay.vis_sounds < fsc)
             ? clamp_fade_px(DP_TOK_FADE_TROPHIES_BOT_PX, s_in_h) : 0;
           if (s_top_fade > 0 || s_bot_fade > 0) {
             dp_ui_fade_capture(&ui->fade_buf, dst, W, H, s_in_x, s_in_y, s_in_w, s_in_h, s_top_fade, s_bot_fade);
@@ -1382,8 +1852,9 @@ void dp_viewer_ui_render(
           int foc_sy = -1, foc_rh = 0;
 
           for (int r = 0; r < lay.vis_sounds; r++) {
-            int si = ui->sound_scroll + r;
-            if (si >= (int)doc->sound_count) break;
+            int spos = ui->sound_scroll + r;
+            if (spos >= fsc) break;
+            int si = fsounds[spos];
             const dp_viewer_sound *snd = &doc->sounds[si];
             sound_row_geom rg;
             compute_sound_row_geom(&lay, r, &rg);
@@ -1572,8 +2043,34 @@ int dp_viewer_ui_step_input(
   clamp_state(ui, doc, &lay);
 
   if (ui_keys & DP_UI_BACK) {
+    if (ui->search_active) {
+      if (ui->search_query[0]) {
+        ui->search_query[0] = '\0';
+        ui->part_scroll = 0;
+        ui->fact_scroll = 0;
+        ui->sound_scroll = 0;
+        clamp_state(ui, doc, &lay);
+        emit_sound(ui, DP_UI_SND_TICK);
+      } else {
+        ui->search_active = 0;
+        ui->part_scroll = 0;
+        ui->fact_scroll = 0;
+        ui->sound_scroll = 0;
+        clamp_state(ui, doc, &lay);
+        emit_sound(ui, DP_UI_SND_CLOSE);
+      }
+      return DP_VIEWER_ACT_NONE;
+    }
     emit_sound(ui, DP_UI_SND_CLOSE);
     return DP_VIEWER_ACT_BACK;
+  }
+  if ((ui_keys & DP_UI_SEARCH) && viewer_has_content(doc)) {
+    if (!ui->search_active) {
+      ui->search_active = 1;
+      ui->focus_pane = DP_VIEWER_PANE_PARTS;
+      emit_sound(ui, DP_UI_SND_OPEN);
+    }
+    return DP_VIEWER_ACT_NONE;
   }
   if (ui_keys & DP_UI_THEME) {
     emit_sound(ui, DP_UI_SND_TICK);
@@ -1642,9 +2139,35 @@ int dp_viewer_ui_step_input(
     return DP_VIEWER_ACT_PICK_FILE;
   }
 
+  /* Search bar click (clear/close X button or focus input) when open */
+  if (ui->search_active && lay.search_h > 0 && mouse_clicked &&
+      point_in_box(mouse_x, mouse_y, lay.search_x, lay.search_y, lay.search_w, lay.search_h)) {
+    int clr_x = lay.search_x + lay.search_w - 24;
+    if (mouse_x >= clr_x) {
+      if (ui->search_query[0]) {
+        ui->search_query[0] = '\0';
+        ui->part_scroll = 0;
+        ui->fact_scroll = 0;
+        ui->sound_scroll = 0;
+        clamp_state(ui, doc, &lay);
+        emit_sound(ui, DP_UI_SND_TICK);
+      } else {
+        ui->search_active = 0;
+        clamp_state(ui, doc, &lay);
+        emit_sound(ui, DP_UI_SND_CLOSE);
+      }
+    } else {
+      ui->focus_pane = DP_VIEWER_PANE_PARTS;
+    }
+    return DP_VIEWER_ACT_NONE;
+  }
+
+  int fparts[DP_VIEWER_MAX_PARTS];
+  int fpc = collect_filtered_parts(ui, doc, fparts);
+
   /* Mouse wheel over Parts rail scrolls part list independently */
   if (mouse_wheel_y != 0 && point_in_box(mouse_x, mouse_y, lay.rail_x, lay.rail_y, lay.rail_w, lay.rail_h)) {
-    int max_ps = (int)doc->part_count - lay.vis_parts;
+    int max_ps = fpc - lay.vis_parts;
     if (max_ps < 0) max_ps = 0;
     int prev_ps = ui->part_scroll;
     ui->part_scroll += (mouse_wheel_y > 0) ? -1 : 1;
@@ -1661,8 +2184,9 @@ int dp_viewer_ui_step_input(
     int rw = lay.rail_w - lay.pad_x * 2;
     int rh = lay.part_row_h - lay.part_gap;
     for (int row = 0; row < lay.vis_parts; row++) {
-      int idx = ui->part_scroll + row;
-      if (idx >= (int)doc->part_count) break;
+      int fpos = ui->part_scroll + row;
+      if (fpos >= fpc) break;
+      int idx = fparts[fpos];
       int ry = lay.rail_list_y + row * lay.part_row_h;
       if (point_in_box(mouse_x, mouse_y, rx, ry, rw, rh)) {
         int changed = (ui->part_idx != idx);
@@ -1679,9 +2203,12 @@ int dp_viewer_ui_step_input(
 
   /* Direct part switch shortcuts (Q/E or LB/RB) */
   if (ui_keys & (DP_UI_PREV_PART | DP_UI_NEXT_PART)) {
-    if (doc->part_count > 0u) {
+    if (fpc > 0) {
       int dir = (ui_keys & DP_UI_PREV_PART) ? -1 : 1;
-      ui->part_idx = (ui->part_idx + (int)doc->part_count + dir) % (int)doc->part_count;
+      int cur_pos = find_in_list(fparts, fpc, ui->part_idx);
+      if (cur_pos < 0) cur_pos = 0;
+      int next_pos = (cur_pos + fpc + dir) % fpc;
+      ui->part_idx = fparts[next_pos];
       ui->lists_free = 0;
       if (ui->focus_pane != DP_VIEWER_PANE_PARTS) ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
       reset_pic_scroll(ui);
@@ -1716,6 +2243,7 @@ int dp_viewer_ui_step_input(
     if (pic->is_builtin_sheet) {
       if (mouse_clicked && point_in_box(mouse_x, mouse_y, lay.pal_x, lay.tb_row2_y, lay.pal_w, lay.zoom_h)) {
         ui->palette_idx = (ui->palette_idx + 1) % DP_VIEWER_PALETTE_COUNT;
+        ui->has_active_palette = 0;
         emit_sound(ui, DP_UI_SND_TICK);
         return DP_VIEWER_ACT_UPDATE_SHEET;
       }
@@ -1727,12 +2255,14 @@ int dp_viewer_ui_step_input(
       if (mouse_clicked && point_in_box(mouse_x, mouse_y, lay.pg_prev_x, lay.zoom_y, lay.pg_btn_w, lay.zoom_h)) {
         uint32_t mp = doc->max_pages ? doc->max_pages : 1u;
         ui->offset_page = (ui->offset_page + mp - 1u) % mp;
+        ui->has_sheet_offset = 0;
         emit_sound(ui, DP_UI_SND_TICK);
         return DP_VIEWER_ACT_UPDATE_SHEET;
       }
       if (mouse_clicked && point_in_box(mouse_x, mouse_y, lay.pg_next_x, lay.zoom_y, lay.pg_btn_w, lay.zoom_h)) {
         uint32_t mp = doc->max_pages ? doc->max_pages : 1u;
         ui->offset_page = (ui->offset_page + 1u) % mp;
+        ui->has_sheet_offset = 0;
         emit_sound(ui, DP_UI_SND_TICK);
         return DP_VIEWER_ACT_UPDATE_SHEET;
       }
@@ -1770,6 +2300,7 @@ int dp_viewer_ui_step_input(
     }
     if (pic->is_builtin_sheet && (ui_keys & DP_UI_PLAY)) {
       ui->palette_idx = (ui->palette_idx + 1) % DP_VIEWER_PALETTE_COUNT;
+      ui->has_active_palette = 0;
       emit_sound(ui, DP_UI_SND_TICK);
       return DP_VIEWER_ACT_UPDATE_SHEET;
     }
@@ -1782,6 +2313,7 @@ int dp_viewer_ui_step_input(
       uint32_t mp = doc->max_pages ? doc->max_pages : 1u;
       if (ui_keys & DP_UI_PAGE_PREV) ui->offset_page = (ui->offset_page + mp - 1u) % mp;
       else ui->offset_page = (ui->offset_page + 1u) % mp;
+      ui->has_sheet_offset = 0;
       emit_sound(ui, DP_UI_SND_TICK);
       return DP_VIEWER_ACT_UPDATE_SHEET;
     }
@@ -1799,76 +2331,130 @@ int dp_viewer_ui_step_input(
     ui->pic_dragging = 0;
   }
 
-  if (cur && cur->kind == DP_VIEWER_PART_SOUNDS && doc->sound_count > 0u) {
+  if (cur && cur->kind == DP_VIEWER_PART_SOUNDS) {
     if (!ui->mouse_down) {
       ui->wave_dragging = 0;
       ui->wave_drag_sound = -1;
+      ui->vol_dragging = 0;
     }
 
-    /* Click-drag waveform scrubbing */
-    if (ui->mouse_down && ui->wave_dragging && ui->wave_drag_sound >= 0 &&
-        ui->wave_drag_sound < (int)doc->sound_count) {
-      sound_row_geom rg;
-      compute_sound_row_geom(&lay, 0, &rg);
-      if (rg.show_wave) {
-        float ph = wave_phase_for_x(&rg, mouse_x);
-        if (abs_d((double)ph - (double)ui->seek_phase) > 0.004) {
-          ui->sound_idx = ui->wave_drag_sound;
-          ui->seek_phase = ph;
-          ui->play_phase = ph;
-          return DP_VIEWER_ACT_SEEK;
+    /* Sounds Preview Volume slider (header right, works even with 0 sounds or filtered sounds) */
+    if (lay.vol_w > 0) {
+      if (ui->mouse_down && ui->vol_dragging) {
+        int np = volume_pct_for_x(&lay, mouse_x);
+        if (np != ui->preview_volume) {
+          set_vol_internal(ui, np);
+          return DP_VIEWER_ACT_VOLUME;
         }
+        return DP_VIEWER_ACT_NONE;
       }
-    }
-
-    if (mouse_clicked || (ui->mouse_down && !ui->wave_dragging)) {
-      for (int r = 0; r < lay.vis_sounds; r++) {
-        int si = ui->sound_scroll + r;
-        if (si >= (int)doc->sound_count) break;
-        sound_row_geom rg;
-        compute_sound_row_geom(&lay, r, &rg);
-        if (rg.show_wave && point_in_box(mouse_x, mouse_y, rg.wx, rg.wy, rg.ww, rg.wh)) {
-          float ph = wave_phase_for_x(&rg, mouse_x);
-          ui->sound_idx = si;
-          ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
-          ui->seek_phase = ph;
-          ui->play_phase = ph;
-          if (ui->mouse_down) {
-            ui->wave_dragging = 1;
-            ui->wave_drag_sound = si;
-          }
+      if ((mouse_clicked || (ui->mouse_down && !ui->vol_dragging && !ui->wave_dragging)) &&
+          point_in_box(mouse_x, mouse_y, lay.vol_x, lay.vol_y, lay.vol_w, lay.vol_h)) {
+        if (mouse_clicked && point_in_box(mouse_x, mouse_y, lay.vol_icon_x, lay.vol_y, lay.vol_icon_w, lay.vol_h)) {
+          int next_v = (ui->preview_volume > 0) ? 0 : (ui->vol_saved > 0 ? ui->vol_saved : 100);
+          set_vol_internal(ui, next_v);
           emit_sound(ui, DP_UI_SND_TICK);
-          return DP_VIEWER_ACT_SEEK;
+          return DP_VIEWER_ACT_VOLUME;
         }
-        if (mouse_clicked && point_in_box(mouse_x, mouse_y, rg.sx, rg.sy, rg.sw, rg.rh)) {
-          ui->sound_idx = si;
-          ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
-          if (point_in_box(mouse_x, mouse_y, rg.pbx, rg.pby, rg.pbw, rg.pbh)) {
-            emit_sound(ui, DP_UI_SND_TICK);
-            return DP_VIEWER_ACT_TOGGLE_PLAY;
-          }
-          break;
+        if (mouse_x >= lay.vol_track_x - 4) {
+          int np = volume_pct_for_x(&lay, mouse_x);
+          int changed = (np != ui->preview_volume);
+          set_vol_internal(ui, np);
+          if (ui->mouse_down) ui->vol_dragging = 1;
+          emit_sound(ui, DP_UI_SND_TICK);
+          return changed || mouse_clicked ? DP_VIEWER_ACT_VOLUME : DP_VIEWER_ACT_NONE;
         }
       }
     }
-    if (ui_keys & DP_UI_PLAY) {
-      emit_sound(ui, DP_UI_SND_TICK);
-      return DP_VIEWER_ACT_TOGGLE_PLAY;
-    }
-    if (ui_keys & DP_UI_SECONDARY) {
-      emit_sound(ui, DP_UI_SND_CLOSE);
-      return DP_VIEWER_ACT_STOP_AUDIO;
-    }
-    if (mouse_wheel_y != 0) {
-      int prev_s = ui->sound_idx;
-      ui->sound_idx += (mouse_wheel_y > 0) ? -1 : 1;
-      clamp_state(ui, doc, &lay);
-      emit_sound(ui, (ui->sound_idx != prev_s) ? DP_UI_SND_MOVE : DP_UI_SND_EDGE);
+    if (ui_keys & (DP_UI_PAGE_PREV | DP_UI_PAGE_NEXT)) {
+      int delta = (ui_keys & DP_UI_PAGE_PREV) ? -5 : 5;
+      int next_v = ui->preview_volume + delta;
+      if (next_v < 0) next_v = 0;
+      if (next_v > 100) next_v = 100;
+      if (next_v != ui->preview_volume) {
+        set_vol_internal(ui, next_v);
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_VIEWER_ACT_VOLUME;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
       return DP_VIEWER_ACT_NONE;
+    }
+
+    int fsounds[DP_VIEWER_MAX_SOUNDS];
+    int fsc = collect_filtered_sounds(ui, doc, fsounds);
+    if (fsc > 0) {
+      /* Click-drag waveform scrubbing */
+      if (ui->mouse_down && ui->wave_dragging && ui->wave_drag_sound >= 0 &&
+          ui->wave_drag_sound < (int)doc->sound_count) {
+        sound_row_geom rg;
+        compute_sound_row_geom(&lay, 0, &rg);
+        if (rg.show_wave) {
+          float ph = wave_phase_for_x(&rg, mouse_x);
+          if (abs_d((double)ph - (double)ui->seek_phase) > 0.004) {
+            ui->sound_idx = ui->wave_drag_sound;
+            ui->seek_phase = ph;
+            ui->play_phase = ph;
+            return DP_VIEWER_ACT_SEEK;
+          }
+        }
+      }
+
+      if (mouse_clicked || (ui->mouse_down && !ui->wave_dragging)) {
+        for (int r = 0; r < lay.vis_sounds; r++) {
+          int spos = ui->sound_scroll + r;
+          if (spos >= fsc) break;
+          int si = fsounds[spos];
+          sound_row_geom rg;
+          compute_sound_row_geom(&lay, r, &rg);
+          if (rg.show_wave && point_in_box(mouse_x, mouse_y, rg.wx, rg.wy, rg.ww, rg.wh)) {
+            float ph = wave_phase_for_x(&rg, mouse_x);
+            ui->sound_idx = si;
+            ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
+            ui->seek_phase = ph;
+            ui->play_phase = ph;
+            if (ui->mouse_down) {
+              ui->wave_dragging = 1;
+              ui->wave_drag_sound = si;
+            }
+            emit_sound(ui, DP_UI_SND_TICK);
+            return DP_VIEWER_ACT_SEEK;
+          }
+          if (mouse_clicked && point_in_box(mouse_x, mouse_y, rg.sx, rg.sy, rg.sw, rg.rh)) {
+            ui->sound_idx = si;
+            ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
+            if (point_in_box(mouse_x, mouse_y, rg.pbx, rg.pby, rg.pbw, rg.pbh)) {
+              emit_sound(ui, DP_UI_SND_TICK);
+              return DP_VIEWER_ACT_TOGGLE_PLAY;
+            }
+            break;
+          }
+        }
+      }
+      if (ui_keys & DP_UI_PLAY) {
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_VIEWER_ACT_TOGGLE_PLAY;
+      }
+      if (ui_keys & DP_UI_SECONDARY) {
+        emit_sound(ui, DP_UI_SND_CLOSE);
+        return DP_VIEWER_ACT_STOP_AUDIO;
+      }
+      if (mouse_wheel_y != 0) {
+        int cur_spos = find_in_list(fsounds, fsc, ui->sound_idx);
+        if (cur_spos < 0) cur_spos = 0;
+        int next_spos = cur_spos + ((mouse_wheel_y > 0) ? -1 : 1);
+        if (next_spos < 0) next_spos = 0;
+        if (next_spos >= fsc) next_spos = fsc - 1;
+        int changed = (next_spos != cur_spos);
+        ui->sound_idx = fsounds[next_spos];
+        clamp_state(ui, doc, &lay);
+        emit_sound(ui, changed ? DP_UI_SND_MOVE : DP_UI_SND_EDGE);
+        return DP_VIEWER_ACT_NONE;
+      }
     }
   } else {
     ui->wave_dragging = 0;
     ui->wave_drag_sound = -1;
+    ui->vol_dragging = 0;
   }
 
   if (cur && cur->kind == DP_VIEWER_PART_FACTS && mouse_wheel_y != 0) {
@@ -1911,10 +2497,10 @@ int dp_viewer_ui_step_input(
   }
 
   if (ui->focus_pane == DP_VIEWER_PANE_PARTS) {
-    int cnt = (int)doc->part_count;
+    int ppos = find_in_list(fparts, fpc, ui->part_idx);
     if (ui_keys & DP_UI_UP) {
-      if (ui->part_idx > 0) {
-        ui->part_idx--;
+      if (ppos > 0) {
+        ui->part_idx = fparts[ppos - 1];
         reset_pic_scroll(ui);
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
@@ -1922,8 +2508,8 @@ int dp_viewer_ui_step_input(
         emit_sound(ui, DP_UI_SND_EDGE);
       }
     } else if (ui_keys & DP_UI_DOWN) {
-      if (ui->part_idx + 1 < cnt) {
-        ui->part_idx++;
+      if (ppos >= 0 && ppos + 1 < fpc) {
+        ui->part_idx = fparts[ppos + 1];
         reset_pic_scroll(ui);
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
@@ -1932,8 +2518,8 @@ int dp_viewer_ui_step_input(
         emit_sound(ui, DP_UI_SND_MOVE);
       }
     } else if (ui_keys & DP_UI_HOME) {
-      if (ui->part_idx != 0) {
-        ui->part_idx = 0;
+      if (fpc > 0 && ppos != 0) {
+        ui->part_idx = fparts[0];
         reset_pic_scroll(ui);
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
@@ -1941,8 +2527,8 @@ int dp_viewer_ui_step_input(
         emit_sound(ui, DP_UI_SND_EDGE);
       }
     } else if (ui_keys & DP_UI_END) {
-      if (cnt > 0 && ui->part_idx != cnt - 1) {
-        ui->part_idx = cnt - 1;
+      if (fpc > 0 && ppos != fpc - 1) {
+        ui->part_idx = fparts[fpc - 1];
         reset_pic_scroll(ui);
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
@@ -2010,6 +2596,7 @@ int dp_viewer_ui_step_input(
       if (pic->is_builtin_sheet) {
         if (ui->toolbar_focus == DP_VIEWER_TB_PALETTE) {
           ui->palette_idx = (ui->palette_idx + 1) % DP_VIEWER_PALETTE_COUNT;
+          ui->has_active_palette = 0;
           emit_sound(ui, DP_UI_SND_TICK);
           return DP_VIEWER_ACT_UPDATE_SHEET;
         }
@@ -2021,12 +2608,14 @@ int dp_viewer_ui_step_input(
         if (ui->toolbar_focus == DP_VIEWER_TB_PAGE_PREV) {
           uint32_t mp = doc->max_pages ? doc->max_pages : 1u;
           ui->offset_page = (ui->offset_page + mp - 1u) % mp;
+          ui->has_sheet_offset = 0;
           emit_sound(ui, DP_UI_SND_TICK);
           return DP_VIEWER_ACT_UPDATE_SHEET;
         }
         if (ui->toolbar_focus == DP_VIEWER_TB_PAGE_NEXT) {
           uint32_t mp = doc->max_pages ? doc->max_pages : 1u;
           ui->offset_page = (ui->offset_page + 1u) % mp;
+          ui->has_sheet_offset = 0;
           emit_sound(ui, DP_UI_SND_TICK);
           return DP_VIEWER_ACT_UPDATE_SHEET;
         }
@@ -2037,7 +2626,9 @@ int dp_viewer_ui_step_input(
 
   /* DP_VIEWER_PANE_DETAIL_CONTENT */
   if (cur && cur->kind == DP_VIEWER_PART_FACTS) {
-    int max_f = fact_scroll_max(doc, &lay);
+    int ffacts[DP_VIEWER_MAX_FACTS];
+    int ffc = collect_filtered_facts(ui, doc, ffacts);
+    int max_f = fact_scroll_max_filtered(doc, &lay, ffacts, ffc);
     if (ui_keys & DP_UI_HOME) {
       if (ui->fact_scroll > 0) {
         ui->fact_scroll = 0;
@@ -2155,7 +2746,9 @@ int dp_viewer_ui_step_input(
   }
 
   if (cur && cur->kind == DP_VIEWER_PART_SOUNDS) {
-    if (doc->sound_count == 0u) {
+    int fsounds[DP_VIEWER_MAX_SOUNDS];
+    int fsc = collect_filtered_sounds(ui, doc, fsounds);
+    if (fsc == 0) {
       if (ui_keys & (DP_UI_UP | DP_UI_LEFT)) {
         ui->focus_pane = DP_VIEWER_PANE_PARTS;
         emit_sound(ui, DP_UI_SND_MOVE);
@@ -2167,26 +2760,27 @@ int dp_viewer_ui_step_input(
       }
       return DP_VIEWER_ACT_NONE;
     }
-    int scnt = (int)doc->sound_count;
+    int spos = find_in_list(fsounds, fsc, ui->sound_idx);
+    if (spos < 0) spos = 0;
     if (ui_keys & DP_UI_HOME) {
-      if (ui->sound_idx > 0) {
-        ui->sound_idx = 0;
+      if (spos > 0) {
+        ui->sound_idx = fsounds[0];
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
       } else {
         emit_sound(ui, DP_UI_SND_EDGE);
       }
     } else if (ui_keys & DP_UI_END) {
-      if (ui->sound_idx < scnt - 1) {
-        ui->sound_idx = scnt - 1;
+      if (spos < fsc - 1) {
+        ui->sound_idx = fsounds[fsc - 1];
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
       } else {
         emit_sound(ui, DP_UI_SND_EDGE);
       }
     } else if (ui_keys & DP_UI_UP) {
-      if (ui->sound_idx > 0) {
-        ui->sound_idx--;
+      if (spos > 0) {
+        ui->sound_idx = fsounds[spos - 1];
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
       } else {
@@ -2194,8 +2788,8 @@ int dp_viewer_ui_step_input(
         emit_sound(ui, DP_UI_SND_MOVE);
       }
     } else if (ui_keys & DP_UI_DOWN) {
-      if (ui->sound_idx + 1 < scnt) {
-        ui->sound_idx++;
+      if (spos + 1 < fsc) {
+        ui->sound_idx = fsounds[spos + 1];
         clamp_state(ui, doc, &lay);
         emit_sound(ui, DP_UI_SND_MOVE);
       } else {

@@ -240,6 +240,118 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(toast_px[2] != light->ok && toast_px[2] != 0x00000000u);
   free(toast_px);
 
+  /* 6. Generalized HUD Toast Queue (6 kinds, max 8, slide/dwell/fade, Calm instant, Light & Dark) */
+  dp_hud_toast_queue *tq = (dp_hud_toast_queue *)calloc(1u, sizeof *tq);
+  ASSERT_TRUE(tq != NULL);
+  dp_hud_toast_queue_init(tq);
+  ASSERT_TRUE(dp_hud_toast_queue_active(tq) == 0);
+  dp_frame hframe;
+  ASSERT_TRUE(dp_hud_toast_queue_render(tq, DP_THEME_MODE_DARK, &hframe) == 0);
+
+  static const dp_toast_kind KINDS[6] = {
+    DP_TOAST_TROPHY, DP_TOAST_SCREENSHOT, DP_TOAST_SAVE_STATE,
+    DP_TOAST_SAVE_WARN, DP_TOAST_CONTROLLER, DP_TOAST_SYNC
+  };
+  for (int i = 0; i < DP_HUD_TOAST_QUEUE_MAX; i++) {
+    dp_hud_toast_item it;
+    memset(&it, 0, sizeof it);
+    it.kind = KINDS[i % 6];
+    it.is_error = (i == 3) ? 1 : 0;
+    snprintf(it.title, sizeof it.title, "Toast %d", i);
+    if (i % 2 == 0) snprintf(it.detail, sizeof it.detail, "Detail line %d", i);
+    ASSERT_TRUE(dp_hud_toast_queue_push(tq, &it) == 1);
+  }
+  {
+    dp_hud_toast_item extra;
+    memset(&extra, 0, sizeof extra);
+    extra.kind = DP_TOAST_SCREENSHOT;
+    snprintf(extra.title, sizeof extra.title, "Overflow");
+    ASSERT_TRUE(dp_hud_toast_queue_push(tq, &extra) == 0);
+  }
+  ASSERT_TRUE(dp_hud_toast_queue_active(tq) == 1 && tq->count == DP_HUD_TOAST_QUEUE_MAX);
+
+  /* Render all 6 kinds in Light & Dark and verify 4px left accent bar + transparent notched corners */
+  for (int k = 0; k < 6; k++) {
+    dp_hud_toast_queue *one = (dp_hud_toast_queue *)calloc(1u, sizeof *one);
+    ASSERT_TRUE(one != NULL);
+    dp_hud_toast_queue_init(one);
+    dp_hud_toast_item it;
+    memset(&it, 0, sizeof it);
+    it.kind = KINDS[k];
+    it.is_error = (k == 3) ? 1 : 0;
+    snprintf(it.title, sizeof it.title, "Kind %d", k);
+    ASSERT_TRUE(dp_hud_toast_queue_push(one, &it) == 1);
+    ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_LIGHT, &hframe) == 1);
+    ASSERT_TRUE(hframe.width == 320 && hframe.height == 56);
+    ASSERT_TRUE(one->pixels[0] == 0x00000000u);
+    ASSERT_TRUE(one->pixels[10 * 320 + 5] != light->paper && one->pixels[10 * 320 + 5] != 0x00000000u);
+    ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_DARK, &hframe) == 1);
+    ASSERT_TRUE(one->pixels[10 * 320 + 5] != dark->paper && one->pixels[10 * 320 + 5] != 0x00000000u);
+    free(one);
+  }
+
+  /* Timing: 220ms slide-in, 3200ms dwell, 180ms fade-out, instant under Calm */
+  uint8_t ta = 0u;
+  int tx = 0;
+  ASSERT_TRUE(dp_hud_toast_queue_render(tq, DP_THEME_MODE_DARK, &hframe) == 1);
+  ASSERT_TRUE(dp_hud_toast_queue_tick(tq, 100u, DP_MOTION_FULL, &ta, &tx) == 1);
+  ASSERT_TRUE(ta > 0u && ta < 255u && tx > 0);
+  ASSERT_TRUE(dp_hud_toast_queue_tick(tq, 100u, DP_MOTION_CALM, &ta, &tx) == 1);
+  ASSERT_TRUE(ta == 255u && tx == 0);
+  ASSERT_TRUE(dp_hud_toast_queue_tick(tq, 300u, DP_MOTION_FULL, &ta, &tx) == 1);
+  ASSERT_TRUE(ta == 255u && tx == 0);
+  ASSERT_TRUE(dp_hud_toast_queue_tick(tq, 3000u, DP_MOTION_FULL, &ta, &tx) == 1);
+  ASSERT_TRUE(ta < 255u && tx == 0); /* 3500ms -> fade-out window */
+  ASSERT_TRUE(dp_hud_toast_queue_tick(tq, 200u, DP_MOTION_FULL, &ta, &tx) == 1);
+  ASSERT_TRUE(tq->count == DP_HUD_TOAST_QUEUE_MAX - 1); /* popped head at 3600ms */
+  free(tq);
+
+  /* 7. Performance HUD Pill renderer (Off / FPS / Detailed desktop & narrow) */
+  uint32_t *perf_px = (uint32_t *)calloc((size_t)DP_PERF_HUD_MAX_W * (size_t)DP_PERF_HUD_MAX_H, sizeof(uint32_t));
+  ASSERT_TRUE(perf_px != NULL);
+  dp_perf_hud_stats pstats;
+  memset(&pstats, 0, sizeof pstats);
+  pstats.fps = 60.0f;
+  pstats.target_fps = 60.0f;
+  pstats.frame_ms = 16.6f;
+  pstats.audio_skew_pct = 0.1f;
+  pstats.speed_pct = 100;
+  snprintf(pstats.scale_label, sizeof pstats.scale_label, "2x");
+
+  dp_frame pframe;
+  ASSERT_TRUE(dp_hud_render_perf(DP_PERF_HUD_OFF, &pstats, 0, perf_px, DP_PERF_HUD_MAX_W, DP_PERF_HUD_MAX_H, &pframe) == 0);
+
+  ASSERT_TRUE(dp_hud_render_perf(DP_PERF_HUD_FPS, &pstats, 0, perf_px, DP_PERF_HUD_MAX_W, DP_PERF_HUD_MAX_H, &pframe) == 1);
+  ASSERT_TRUE(pframe.width == 88 && pframe.height == 26);
+  ASSERT_TRUE(perf_px[0] == 0x00000000u); /* notched corner transparent */
+  ASSERT_TRUE(((perf_px[2 * 88 + 2] >> 24) & 0xFFu) == 209u); /* 82% DP_TOK_NIGHT scrim */
+  int saw_green = 0;
+  for (int i = 0; i < pframe.width * pframe.height; i++) {
+    if (perf_px[i] == dark->ok) saw_green = 1;
+  }
+  ASSERT_TRUE(saw_green);
+
+  pstats.fps = 48.0f;
+  ASSERT_TRUE(dp_hud_render_perf(DP_PERF_HUD_FPS, &pstats, 0, perf_px, DP_PERF_HUD_MAX_W, DP_PERF_HUD_MAX_H, &pframe) == 1);
+  int saw_amber = 0;
+  for (int i = 0; i < pframe.width * pframe.height; i++) {
+    if (perf_px[i] == dark->warn) saw_amber = 1;
+  }
+  ASSERT_TRUE(saw_amber);
+
+  pstats.fps = 60.0f;
+  ASSERT_TRUE(dp_hud_render_perf(DP_PERF_HUD_DETAILED, &pstats, 0, perf_px, DP_PERF_HUD_MAX_W, DP_PERF_HUD_MAX_H, &pframe) == 1);
+  ASSERT_TRUE(pframe.width >= 248 && pframe.width <= DP_PERF_HUD_MAX_W && pframe.height == 26);
+  int saw_ink = 0;
+  for (int i = 0; i < pframe.width * pframe.height; i++) {
+    if (perf_px[i] == dark->ink) saw_ink = 1;
+  }
+  ASSERT_TRUE(saw_ink);
+
+  ASSERT_TRUE(dp_hud_render_perf(DP_PERF_HUD_DETAILED, &pstats, 1, perf_px, DP_PERF_HUD_MAX_W, DP_PERF_HUD_MAX_H, &pframe) == 1);
+  ASSERT_TRUE(pframe.width == 216 && pframe.height == 42);
+  free(perf_px);
+
   dp_achievements_ui_free(ui);
   free(ui);
   free(empty_cg);

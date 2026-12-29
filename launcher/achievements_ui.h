@@ -26,12 +26,56 @@ extern "C" {
 #define DP_ACHIEVEMENT_TOAST_WIDTH 320
 #define DP_ACHIEVEMENT_TOAST_HEIGHT 56
 #define DP_ACHIEVEMENTS_UI_MAX_ORDERED 512
+#define DP_HUD_TOAST_QUEUE_MAX 8
+#define DP_PERF_HUD_MAX_W 264
+#define DP_PERF_HUD_MAX_H 44
 
 typedef enum dp_toast_accent {
   DP_TOAST_ACCENT_DEFAULT = 0,
   DP_TOAST_ACCENT_BEATEN = 1,
   DP_TOAST_ACCENT_MASTERED = 2
 } dp_toast_accent;
+
+typedef enum dp_toast_kind {
+  DP_TOAST_TROPHY = 0,
+  DP_TOAST_SCREENSHOT = 1,
+  DP_TOAST_SAVE_STATE = 2,
+  DP_TOAST_STATE = 2,
+  DP_TOAST_SAVE_WARN = 3,
+  DP_TOAST_CONTROLLER = 4,
+  DP_TOAST_SYNC = 5
+} dp_toast_kind;
+
+typedef struct dp_hud_toast_item {
+  dp_toast_kind kind;
+  dp_toast_accent accent;
+  int is_error;
+  char kicker[48];
+  char title[96];
+  char detail[128];
+} dp_hud_toast_item;
+
+typedef struct dp_hud_toast_queue {
+  dp_hud_toast_item items[DP_HUD_TOAST_QUEUE_MAX];
+  int count;
+  uint32_t elapsed_ms;
+  uint32_t pixels[DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT];
+} dp_hud_toast_queue;
+
+typedef enum dp_perf_hud_mode {
+  DP_PERF_HUD_OFF = 0,
+  DP_PERF_HUD_FPS = 1,
+  DP_PERF_HUD_DETAILED = 2
+} dp_perf_hud_mode;
+
+typedef struct dp_perf_hud_stats {
+  float fps;
+  float target_fps;
+  float frame_ms;
+  float audio_skew_pct;
+  int speed_pct;        /* 100 = 1x */
+  char scale_label[16]; /* e.g. "2x", "Fit" */
+} dp_perf_hud_stats;
 
 typedef struct dp_achievement_toast_opts {
   const char *kicker;      /* Optional header override (NULL uses accent-appropriate default) */
@@ -232,6 +276,50 @@ void dp_achievements_render_toast_ex(
   uint32_t *pixels,
   int width,
   int height,
+  dp_frame *out_frame
+);
+
+/** Initializes a generalized in-game HUD toast queue cleanly. */
+void dp_hud_toast_queue_init(dp_hud_toast_queue *q);
+
+/** Enqueues a toast (capacity DP_HUD_TOAST_QUEUE_MAX). Returns 1 if queued, 0 if full or invalid. */
+int dp_hud_toast_queue_push(dp_hud_toast_queue *q, const dp_hud_toast_item *item);
+
+/**
+ * Advances the active toast clock by `dt_ms` (220ms slide-in, 3200ms dwell, 180ms fade-out;
+ * instant snap under DP_MOTION_CALM), pops expired entries, and outputs compositor alpha & X offset.
+ * Returns 1 while a toast remains active, 0 when the queue is empty.
+ */
+int dp_hud_toast_queue_tick(
+  dp_hud_toast_queue *q,
+  uint32_t dt_ms,
+  dp_motion_pref motion,
+  uint8_t *out_alpha,
+  int *out_offset_x
+);
+
+/**
+ * Renders the active head toast into `q->pixels` (320x56 with "+N more" overflow badge when queued)
+ * and fills `out_frame` ready for `dp_host_set_hud_slot(DP_HUD_SLOT_TOAST, ...)`. Returns 1 when drawn.
+ */
+int dp_hud_toast_queue_render(dp_hud_toast_queue *q, dp_theme_mode mode, dp_frame *out_frame);
+
+/** Returns 1 if at least one toast is currently active in `q`, 0 otherwise. */
+int dp_hud_toast_queue_active(const dp_hud_toast_queue *q);
+
+/**
+ * Renders the top-left Performance HUD pill (`DP_PERF_HUD_FPS` or `DP_PERF_HUD_DETAILED`)
+ * into `pixels` (`cap_w x cap_h`, expected `DP_PERF_HUD_MAX_W x DP_PERF_HUD_MAX_H`) with
+ * `DP_TOK_NIGHT` 82% scrim and `#eef4ff` ink, filling `out_frame` with the tight pill bounds.
+ * Returns 0 when `mode == DP_PERF_HUD_OFF`.
+ */
+int dp_hud_render_perf(
+  dp_perf_hud_mode mode,
+  const dp_perf_hud_stats *stats,
+  int compact,
+  uint32_t *pixels,
+  int cap_w,
+  int cap_h,
   dp_frame *out_frame
 );
 

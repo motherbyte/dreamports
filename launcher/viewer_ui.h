@@ -31,7 +31,8 @@ typedef enum dp_viewer_ui_action {
   DP_VIEWER_ACT_STOP_AUDIO = 5,
   DP_VIEWER_ACT_UPDATE_SHEET = 6,
   DP_VIEWER_ACT_SOUND = 7,
-  DP_VIEWER_ACT_SEEK = 8
+  DP_VIEWER_ACT_SEEK = 8,
+  DP_VIEWER_ACT_VOLUME = 9
 } dp_viewer_ui_action;
 
 typedef enum dp_viewer_focus_pane {
@@ -107,6 +108,16 @@ typedef struct dp_viewer_ui {
   int mouse_down;
   dp_ui_view_anim view_anim;
   dp_ui_fade_buf fade_buf;
+  int preview_volume;      /* 0..100, default 100 */
+  int preview_volume_pct;  /* synced alias of preview_volume (0..100) */
+  int vol_saved;           /* non-zero restore value for mute toggle */
+  int vol_dragging;
+  int search_active;
+  char search_query[64];
+  uint32_t active_palette[16];
+  int has_active_palette;
+  uint64_t sheet_byte_offset;
+  int has_sheet_offset;
 } dp_viewer_ui;
 
 /** Initializes Asset Viewer UI state cleanly. */
@@ -148,6 +159,33 @@ void dp_viewer_ui_set_playing(dp_viewer_ui *ui, int sound_index);
 
 /** Updates active sound playback progress (`phase` in [0, 1]) and optional duration in seconds. */
 void dp_viewer_ui_set_playback(dp_viewer_ui *ui, int playing_idx, float phase, float duration_s);
+
+/** Sets the Sounds preview volume slider percentage (`0..100`). */
+void dp_viewer_ui_set_volume(dp_viewer_ui *ui, int volume_pct);
+
+/** Returns the current Sounds preview volume percentage (`0..100`). */
+int dp_viewer_ui_volume(const dp_viewer_ui *ui);
+
+/**
+ * Sets the active 16-color tile-sheet palette swatches and ROM byte offset displayed
+ * in the Pictures telemetry strip. Pass `palette16 == NULL` or `count <= 0` to revert
+ * to the built-in/scanned palette LUT.
+ */
+void dp_viewer_ui_set_sheet_meta(
+  dp_viewer_ui *ui,
+  const uint32_t *palette16,
+  int count,
+  uint64_t byte_offset
+);
+
+/** Handles typed UTF-8 text and backspace while the `/` asset filter bar is open. */
+void dp_viewer_ui_text_input(dp_viewer_ui *ui, const char *utf8, int backspace);
+
+/** Alias of `dp_viewer_ui_text_input` for callers using handle_text naming. */
+void dp_viewer_ui_handle_text(dp_viewer_ui *ui, const char *utf8, int backspace);
+
+/** Returns 1 while the `/` asset search filter bar is open and accepting text input. */
+int dp_viewer_ui_wants_text_input(const dp_viewer_ui *ui);
 
 /** Sets whether a drag-and-drop copy file is hovering over the Asset Viewer window. */
 void dp_viewer_ui_set_drag_hover(dp_viewer_ui *ui, int hover);

@@ -28,7 +28,9 @@ typedef enum dp_report_ui_action {
   DP_REPORT_ACT_SEND = 2,
   DP_REPORT_ACT_BACK = 3,
   DP_REPORT_ACT_THEME = 4,
-  DP_REPORT_ACT_SOUND = 5
+  DP_REPORT_ACT_SOUND = 5,
+  DP_REPORT_ACT_TOGGLE_SAVE = 6,
+  DP_REPORT_ACT_OPEN_FOLDER = 7
 } dp_report_ui_action;
 
 typedef struct dp_report_ui {
@@ -78,6 +80,12 @@ typedef struct dp_report_ui {
   int mouse_down;
   dp_ui_view_anim view_anim;
   dp_ui_fade_buf fade_buf;
+  int include_save;          /* default 1 when save_attached */
+  int can_toggle_save;       /* 1 only when session->save_attached != 0 */
+  uint32_t last_input_count; /* session->change_count */
+  uint32_t last_save_bytes;  /* session->initial_save_size when save_attached */
+  uint32_t est_payload_bytes;
+  char saved_folder[DP_PROFILE_PATH_MAX];
 } dp_report_ui;
 
 /** Initializes Report UI screen state cleanly. */
@@ -124,6 +132,12 @@ void dp_report_ui_sync_session(dp_report_ui *ui, const dp_report_session *sessio
 
 /** Records omitted save size (> 128 KiB) so the summary clearly notes the save could not be attached. */
 void dp_report_ui_set_save_omitted_bytes(dp_report_ui *ui, uint64_t omitted_bytes);
+
+/** Returns 1 if the starting save is toggled on for inclusion in the report, 0 otherwise. */
+int dp_report_ui_include_save(const dp_report_ui *ui);
+
+/** Reveals the post-save "Open reports folder" action button when `folder_path` is non-empty. */
+void dp_report_ui_set_saved_folder(dp_report_ui *ui, const char *folder_path);
 
 /** Returns 1 while a view transition, smooth scroll, or send state needs continuous animation ticks. */
 int dp_report_ui_is_animating(const dp_report_ui *ui);

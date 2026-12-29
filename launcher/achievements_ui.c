@@ -1081,3 +1081,363 @@ void dp_achievements_render_toast(
   opts.accent = DP_TOAST_ACCENT_DEFAULT;
   dp_achievements_render_toast_ex(&opts, mode, pixels, width, height, out_frame);
 }
+
+/* ---- Generalized In-Game HUD Toast Queue & Performance HUD Pill ---- */
+
+#define HUD_TOAST_IN_MS 220u
+#define HUD_TOAST_DWELL_MS 3200u
+#define HUD_TOAST_OUT_MS 180u
+#define HUD_TOAST_TOTAL_MS (HUD_TOAST_IN_MS + HUD_TOAST_DWELL_MS + HUD_TOAST_OUT_MS)
+#define HUD_TOAST_SLIDE_PX 28
+
+static void draw_toast_camera_icon(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col, uint32_t bg) {
+  /* 16x16 pixel camera icon */
+  dp_ui_fill_rect(fb, fw, fh, x + 5, y + 2, 6, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 1, y + 4, 14, 10, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 3, y + 6, 10, 6, bg);
+  dp_ui_fill_rect(fb, fw, fh, x + 6, y + 6, 4, 6, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 5, y + 7, 6, 4, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 7, y + 8, 2, 2, bg);
+  dp_ui_fill_rect(fb, fw, fh, x + 11, y + 5, 2, 1, bg);
+}
+
+static void draw_toast_slot_icon(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col, uint32_t bg) {
+  /* 16x16 pixel save-state disk/slot icon */
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y + 1, 10, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y + 3, 12, 12, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 4, y + 2, 6, 4, bg);
+  dp_ui_fill_rect(fb, fw, fh, x + 8, y + 2, 1, 3, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 4, y + 9, 8, 5, bg);
+  dp_ui_fill_rect(fb, fw, fh, x + 5, y + 11, 6, 1, col);
+}
+
+static void draw_toast_warn_icon(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col, uint32_t bg) {
+  /* 16x16 pixel warning triangle with exclamation mark */
+  dp_ui_fill_rect(fb, fw, fh, x + 7, y + 2, 2, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 6, y + 4, 4, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 5, y + 6, 6, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 4, y + 8, 8, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 3, y + 10, 10, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y + 12, 12, 2, col);
+  dp_ui_fill_rect(fb, fw, fh, x + 7, y + 6, 2, 4, bg);
+  dp_ui_fill_rect(fb, fw, fh, x + 7, y + 11, 2, 2, bg);
+}
+
+void dp_hud_toast_queue_init(dp_hud_toast_queue *q) {
+  if (!q) return;
+  memset(q, 0, sizeof *q);
+}
+
+int dp_hud_toast_queue_push(dp_hud_toast_queue *q, const dp_hud_toast_item *item) {
+  if (!q || !item) return 0;
+  if (q->count >= DP_HUD_TOAST_QUEUE_MAX) return 0;
+  q->items[q->count] = *item;
+  q->items[q->count].kicker[sizeof(q->items[0].kicker) - 1u] = '\0';
+  q->items[q->count].title[sizeof(q->items[0].title) - 1u] = '\0';
+  q->items[q->count].detail[sizeof(q->items[0].detail) - 1u] = '\0';
+  if (q->count == 0) q->elapsed_ms = 0u;
+  q->count++;
+  return 1;
+}
+
+int dp_hud_toast_queue_active(const dp_hud_toast_queue *q) {
+  return (q && q->count > 0) ? 1 : 0;
+}
+
+int dp_hud_toast_queue_tick(
+  dp_hud_toast_queue *q,
+  uint32_t dt_ms,
+  dp_motion_pref motion,
+  uint8_t *out_alpha,
+  int *out_offset_x
+) {
+  if (!q || q->count <= 0) {
+    if (out_alpha) *out_alpha = 0u;
+    if (out_offset_x) *out_offset_x = 0;
+    return 0;
+  }
+  q->elapsed_ms += dt_ms;
+  while (q->count > 0 && q->elapsed_ms >= HUD_TOAST_TOTAL_MS) {
+    q->elapsed_ms -= HUD_TOAST_TOTAL_MS;
+    if (q->count > 1) {
+      memmove(&q->items[0], &q->items[1], (size_t)(q->count - 1) * sizeof(q->items[0]));
+    }
+    q->count--;
+  }
+  if (q->count <= 0) {
+    q->elapsed_ms = 0u;
+    if (out_alpha) *out_alpha = 0u;
+    if (out_offset_x) *out_offset_x = 0;
+    return 0;
+  }
+
+  uint8_t alpha = 255u;
+  int offset_x = 0;
+  if (motion != DP_MOTION_CALM) {
+    if (q->elapsed_ms < HUD_TOAST_IN_MS) {
+      double t = (double)q->elapsed_ms / (double)HUD_TOAST_IN_MS;
+      double inv = 1.0 - t;
+      double ease = 1.0 - inv * inv * inv;
+      int a = (int)(ease * 255.0 + 0.5);
+      if (a < 0) a = 0;
+      if (a > 255) a = 255;
+      alpha = (uint8_t)a;
+      offset_x = (int)((1.0 - ease) * (double)HUD_TOAST_SLIDE_PX + 0.5);
+    } else if (q->elapsed_ms >= HUD_TOAST_IN_MS + HUD_TOAST_DWELL_MS) {
+      uint32_t out_elapsed = q->elapsed_ms - (HUD_TOAST_IN_MS + HUD_TOAST_DWELL_MS);
+      double t = (double)out_elapsed / (double)HUD_TOAST_OUT_MS;
+      if (t > 1.0) t = 1.0;
+      int a = (int)((1.0 - t) * 255.0 + 0.5);
+      if (a < 0) a = 0;
+      if (a > 255) a = 255;
+      alpha = (uint8_t)a;
+      offset_x = 0;
+    }
+  }
+  if (out_alpha) *out_alpha = alpha;
+  if (out_offset_x) *out_offset_x = offset_x;
+  return 1;
+}
+
+int dp_hud_toast_queue_render(dp_hud_toast_queue *q, dp_theme_mode mode, dp_frame *out_frame) {
+  if (!q || q->count <= 0) {
+    if (out_frame) memset(out_frame, 0, sizeof *out_frame);
+    return 0;
+  }
+  const int W = DP_ACHIEVEMENT_TOAST_WIDTH;
+  const int H = DP_ACHIEVEMENT_TOAST_HEIGHT;
+  const dp_theme_palette *pal = dp_theme_palette_for(mode);
+  const dp_hud_toast_item *it = &q->items[0];
+  int overflow = q->count > 1 ? (q->count - 1) : 0;
+
+  memset(q->pixels, 0, (size_t)W * (size_t)H * sizeof(uint32_t));
+
+  /* Semantic accent bar, border, and WCAG AA (>= 4.5:1) kicker text colors for Light & Dark */
+  uint32_t bar_col = TROPHY_GOLD_LIGHT;
+  uint32_t border_col = TROPHY_GOLD_LIGHT;
+  uint32_t kicker_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_TEXT_LIGHT;
+  uint32_t icon_col = pal->blue;
+  const char *def_kicker = "Achievement unlocked";
+
+  switch (it->kind) {
+    case DP_TOAST_TROPHY:
+      if (it->accent == DP_TOAST_ACCENT_BEATEN) {
+        bar_col = border_col = kicker_col = pal->ok;
+        def_kicker = "Game beaten";
+      } else if (it->accent == DP_TOAST_ACCENT_MASTERED) {
+        bar_col = border_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_LIGHT;
+        kicker_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_TEXT_LIGHT;
+        def_kicker = "Game mastered";
+      } else {
+        bar_col = border_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_LIGHT;
+        kicker_col = (mode == DP_THEME_MODE_DARK) ? TROPHY_GOLD_HIGHLIGHT : TROPHY_GOLD_TEXT_LIGHT;
+        def_kicker = "Achievement unlocked";
+      }
+      break;
+    case DP_TOAST_SCREENSHOT:
+      bar_col = pal->sky;
+      border_col = pal->sky;
+      kicker_col = pal->blue;
+      icon_col = pal->blue;
+      def_kicker = "Screenshot";
+      break;
+    case DP_TOAST_SAVE_STATE:
+      bar_col = border_col = kicker_col = icon_col = pal->ok;
+      def_kicker = "Save state";
+      break;
+    case DP_TOAST_SAVE_WARN:
+      bar_col = border_col = kicker_col = icon_col = it->is_error ? pal->err : pal->warn;
+      def_kicker = it->is_error ? "Save error" : "Save notice";
+      break;
+    case DP_TOAST_CONTROLLER:
+      bar_col = border_col = kicker_col = icon_col = pal->blue;
+      def_kicker = "Controller";
+      break;
+    case DP_TOAST_SYNC:
+      bar_col = border_col = kicker_col = icon_col = it->is_error ? pal->err : pal->warn;
+      def_kicker = "Profile sync";
+      break;
+  }
+
+  dp_ui_draw_notched_box(q->pixels, W, H, 2, 2, W - 4, H - 4, pal->paper, border_col, 2);
+  /* 4px semantic left accent bar inside frame */
+  dp_ui_fill_rect(q->pixels, W, H, 4, 4, 4, H - 8, bar_col);
+
+  int icon_x = 14;
+  int icon_w = 16;
+  if (it->kind == DP_TOAST_TROPHY) {
+    icon_w = DP_UI_TROPHY_W * 2;
+    dp_ui_draw_trophy(q->pixels, W, H, icon_x, (H - DP_UI_TROPHY_H * 2) / 2, 2, 1);
+  } else if (it->kind == DP_TOAST_SCREENSHOT) {
+    draw_toast_camera_icon(q->pixels, W, H, icon_x, (H - 16) / 2, icon_col, pal->paper);
+  } else if (it->kind == DP_TOAST_SAVE_STATE) {
+    draw_toast_slot_icon(q->pixels, W, H, icon_x, (H - 16) / 2, icon_col, pal->paper);
+  } else if (it->kind == DP_TOAST_SAVE_WARN) {
+    if (it->is_error) {
+      draw_toast_warn_icon(q->pixels, W, H, icon_x, (H - 16) / 2, icon_col, pal->paper);
+    } else {
+      dp_ui_draw_pixel_icon_fit(q->pixels, W, H, icon_x, (H - 16) / 2, 16, 16, DP_ICON_LOCK, icon_col);
+    }
+  } else if (it->kind == DP_TOAST_CONTROLLER) {
+    dp_ui_draw_pixel_icon_fit(q->pixels, W, H, icon_x, (H - 16) / 2, 16, 16, DP_ICON_PAD, icon_col);
+  } else {
+    dp_ui_draw_pixel_icon_fit(q->pixels, W, H, icon_x, (H - 16) / 2, 16, 16, DP_ICON_PROFILE, icon_col);
+  }
+
+  int tx = icon_x + icon_w + 10;
+  int right_pad = 10;
+  int avail_w = W - tx - right_pad;
+  if (avail_w < 20) avail_w = 20;
+
+  const char *kicker = it->kicker[0] ? it->kicker : def_kicker;
+  const char *title = it->title;
+  const char *detail = it->detail[0] ? it->detail : NULL;
+
+  int hdr_max_w = avail_w;
+  int hdr_y = detail ? 5 : 10;
+  int hdr_lh = detail ? 14 : 15;
+  if (overflow > 0) {
+    char ov[24];
+    snprintf(ov, sizeof ov, "+%d more", overflow);
+    int ov_tw = dp_font_measure(DP_FONT_11, ov);
+    int pill_w = ov_tw + 10;
+    int pill_h = 15;
+    int pill_x = W - right_pad - pill_w;
+    if (pill_x > tx + 40) {
+      int pill_y = hdr_y + (hdr_lh - pill_h) / 2;
+      dp_ui_draw_notched_box(q->pixels, W, H, pill_x + 1, pill_y + 1, pill_w - 2, pill_h - 2,
+                             pal->chip, pal->chip, 1);
+      dp_font_draw(q->pixels, W, H, pill_x + 5, text_y(pill_y, pill_h, DP_FONT_11),
+                   DP_FONT_11, pal->on_chip, ov);
+      hdr_max_w = pill_x - tx - 6;
+    }
+  }
+
+  dp_font_draw_clipped(q->pixels, W, H, tx, text_y(hdr_y, hdr_lh, DP_FONT_11),
+                       hdr_max_w, DP_FONT_11, kicker_col, kicker);
+  if (detail) {
+    dp_font_draw_clipped(q->pixels, W, H, tx, text_y(hdr_y + hdr_lh + 1, 17, DP_FONT_13_5_BOLD),
+                         avail_w, DP_FONT_13_5_BOLD, pal->ink, title);
+    dp_font_draw_clipped(q->pixels, W, H, tx, text_y(hdr_y + hdr_lh + 19, 13, DP_FONT_11),
+                         avail_w, DP_FONT_11, pal->dim, detail);
+  } else {
+    dp_font_draw_clipped(q->pixels, W, H, tx, text_y(27, 19, DP_FONT_13_5_BOLD),
+                         avail_w, DP_FONT_13_5_BOLD, pal->ink, title);
+  }
+
+  if (out_frame) {
+    out_frame->pixels = q->pixels;
+    out_frame->width = W;
+    out_frame->height = H;
+    out_frame->stride_pixels = W;
+  }
+  return 1;
+}
+
+int dp_hud_render_perf(
+  dp_perf_hud_mode mode,
+  const dp_perf_hud_stats *stats,
+  int compact,
+  uint32_t *pixels,
+  int cap_w,
+  int cap_h,
+  dp_frame *out_frame
+) {
+  if (mode == DP_PERF_HUD_OFF || !stats || !pixels || cap_w < 32 || cap_h < 18) {
+    if (out_frame) memset(out_frame, 0, sizeof *out_frame);
+    return 0;
+  }
+
+  float fps = stats->fps >= 0.0f ? stats->fps : 0.0f;
+  float target = stats->target_fps > 1.0f ? stats->target_fps : 60.0f;
+  float frame_ms = stats->frame_ms >= 0.0f ? stats->frame_ms : (fps > 0.1f ? (1000.0f / fps) : 0.0f);
+
+  char fps_str[24], ms_str[24], aud_str[32], tail_str[24];
+  snprintf(fps_str, sizeof fps_str, "%.1f FPS", (double)fps);
+  snprintf(ms_str, sizeof ms_str, "%.1f ms", (double)frame_ms);
+  snprintf(aud_str, sizeof aud_str, "Audio %+.1f%%", (double)stats->audio_skew_pct);
+  if (stats->scale_label[0]) {
+    snprintf(tail_str, sizeof tail_str, "%s", stats->scale_label);
+  } else if (stats->speed_pct > 0 && stats->speed_pct != 100) {
+    if ((stats->speed_pct % 100) == 0) snprintf(tail_str, sizeof tail_str, "%dx", stats->speed_pct / 100);
+    else snprintf(tail_str, sizeof tail_str, "%.1fx", (double)stats->speed_pct / 100.0);
+  } else {
+    snprintf(tail_str, sizeof tail_str, "1x");
+  }
+
+  const char *sep = " \xC2\xB7 ";
+  int w = 88;
+  int h = 26;
+  char rest_line[96];
+  rest_line[0] = '\0';
+
+  if (mode == DP_PERF_HUD_FPS) {
+    w = 88;
+    h = 26;
+  } else if (compact) {
+    w = 216;
+    h = 42;
+  } else {
+    snprintf(rest_line, sizeof rest_line, "%s%s%s%s%s%s", sep, ms_str, sep, aud_str, sep, tail_str);
+    int full_tw = dp_font_measure(DP_FONT_11, fps_str) + dp_font_measure(DP_FONT_11, rest_line);
+    w = full_tw + 16;
+    if (w < 248) w = 248;
+    if (w > DP_PERF_HUD_MAX_W) w = DP_PERF_HUD_MAX_W;
+    h = 26;
+  }
+  if (w > cap_w) w = cap_w;
+  if (h > cap_h) h = cap_h;
+
+  /* Direct straight-alpha scrim (#050a24 at 82% = alpha 209) + 1px notched border */
+  uint32_t scrim = DP_TOK_RGBA8888(DP_TOK_NIGHT_R, DP_TOK_NIGHT_G, DP_TOK_NIGHT_B, 209u);
+  uint32_t border = DP_TOK_RGBA(DP_TOK_DARK_LINE);
+  uint32_t ink = DP_TOK_RGBA(DP_TOK_DARK_INK); /* #eef4ff: >12:1 contrast over any game pixel */
+  int healthy = (fps >= target * 0.975f) ? 1 : 0;
+  uint32_t fps_col = healthy ? DP_TOK_RGBA(DP_TOK_DARK_OK) : DP_TOK_RGBA(DP_TOK_DARK_WARN);
+
+  memset(pixels, 0, (size_t)w * (size_t)h * sizeof(uint32_t));
+  for (int y = 1; y < h - 1; y++) {
+    uint32_t *row = pixels + (size_t)y * (size_t)w;
+    row[0] = border;
+    for (int x = 1; x < w - 1; x++) row[x] = scrim;
+    row[w - 1] = border;
+  }
+  for (int x = 1; x < w - 1; x++) {
+    pixels[x] = border;
+    pixels[(size_t)(h - 1) * (size_t)w + (size_t)x] = border;
+  }
+
+  if (mode == DP_PERF_HUD_FPS) {
+    int fw = dp_font_measure(DP_FONT_11, fps_str);
+    int fx = (w > fw) ? (w - fw) / 2 : 4;
+    dp_font_draw_clipped(pixels, w, h, fx, text_y(0, h, DP_FONT_11), w - 8, DP_FONT_11, fps_col, fps_str);
+  } else if (!compact) {
+    int x = 8;
+    int ty = text_y(0, h, DP_FONT_11);
+    dp_font_draw_clipped(pixels, w, h, x, ty, w - 16, DP_FONT_11, fps_col, fps_str);
+    x += dp_font_measure(DP_FONT_11, fps_str);
+    if (x < w - 8) {
+      dp_font_draw_clipped(pixels, w, h, x, ty, (w - 8) - x, DP_FONT_11, ink, rest_line);
+    }
+  } else {
+    char row1_rest[40], row2[72];
+    snprintf(row1_rest, sizeof row1_rest, "%s%s", sep, ms_str);
+    snprintf(row2, sizeof row2, "%s%s%s", aud_str, sep, tail_str);
+    int x = 8;
+    int ty1 = text_y(4, 16, DP_FONT_11);
+    dp_font_draw_clipped(pixels, w, h, x, ty1, w - 16, DP_FONT_11, fps_col, fps_str);
+    x += dp_font_measure(DP_FONT_11, fps_str);
+    if (x < w - 8) {
+      dp_font_draw_clipped(pixels, w, h, x, ty1, (w - 8) - x, DP_FONT_11, ink, row1_rest);
+    }
+    dp_font_draw_clipped(pixels, w, h, 8, text_y(22, 16, DP_FONT_11), w - 16, DP_FONT_11, ink, row2);
+  }
+
+  if (out_frame) {
+    out_frame->pixels = pixels;
+    out_frame->width = w;
+    out_frame->height = h;
+    out_frame->stride_pixels = w;
+  }
+  return 1;
+}

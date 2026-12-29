@@ -445,6 +445,38 @@ static int run_self_tests(const char *tmp_dir) {
   dp_report_ui_set_note(ui, "Could not save report.", 1);
   CHECK(ui->note_kind == 2, "error note uses err kind 2");
 
+  /* Attachment card, "Include starting save" switch (focus = -1), and post-save "Open reports folder" */
+  dp_report_ui_init(ui, 1);
+  dp_report_ui_set_viewport(ui, 1280, 760);
+  dp_report_ui_sync_session(ui, rec);
+  CHECK(ui->can_toggle_save == 1 && dp_report_ui_include_save(ui) == 1, "attached save enables include_save by default");
+  CHECK(ui->last_input_count == rec->change_count && ui->est_payload_bytes > 0u, "attachment metadata synced");
+  uint32_t est_with_save = ui->est_payload_bytes;
+  /* Up from reason 0 moves to focus = -1 (Include starting save) when save is toggleable */
+  CHECK(dp_report_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == -1,
+        "Up from Reason 0 focuses Include starting save switch");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_TOGGLE_SAVE,
+        "Activate toggles Include starting save");
+  CHECK(dp_report_ui_include_save(ui) == 0 && ui->est_payload_bytes < est_with_save,
+        "toggling save off updates include_save and shrinks payload estimate");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == 0,
+        "Down from save switch returns to Reason 0");
+  dp_report_ui_render(ui, rec, &f_light);
+  CHECK(dp_report_ui_include_save(ui) == 0, "subsequent render preserves player's toggled-off include_save choice");
+  /* Post-save "Open reports folder" stays hidden until dp_report_ui_set_saved_folder() is called */
+  ui->focus = (int)DP_REPORT_REASON_COUNT + 1; /* Send */
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EDGE, "Open reports folder hidden before set_saved_folder");
+  dp_report_ui_set_saved_folder(ui, "/tmp/demo/reports");
+  dp_report_ui_render(ui, rec, &f_light);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        ui->focus == (int)DP_REPORT_REASON_COUNT + 3, "Right from Send reaches revealed Open reports folder button");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_OPEN_FOLDER,
+        "activating Open reports folder emits DP_REPORT_ACT_OPEN_FOLDER");
+  /* Omitted >128 KiB save disables toggle cleanly */
+  dp_report_ui_set_save_omitted_bytes(ui, 0x20001u);
+  CHECK(ui->can_toggle_save == 0 && dp_report_ui_include_save(ui) == 0, "omitted save disables toggle");
+
   /* Closing guard blocks input */
   dp_report_ui_begin_close(ui, DP_MOTION_FULL);
   CHECK(dp_report_ui_step_input(ui, DP_UI_BACK | DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE,
