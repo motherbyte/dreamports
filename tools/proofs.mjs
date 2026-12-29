@@ -22,7 +22,8 @@
 //             function the code map or the code no longer has. On a computer with the game's copy it also compares
 //             the original's bytes. `match` and `twin` put a line right by proving its function again. It fails too
 //             for each function main keeps as proven that has no line here any more, where the branch last took
-//             main in, with the command that proves it again (lib/lost-proofs.mjs).
+//             main in, with the command that proves it again (lib/lost-proofs.mjs), and in a version whose tasks are
+//             cut by calls, for a new file of C with no address of its functions in its name (lib/new-files.mjs).
 //   --removed says a function's twin was taken out on purpose, so its proof isn't one that was lost: it's listed in
 //             the version's proofs, which the pull request shows. A function that still has its twin is refused,
 //             as is one that had no proof.
@@ -43,6 +44,7 @@ import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap
 import { asksForProofs, changingProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
 import { lostProofs, lostText, proofsOnMain } from './lib/lost-proofs.mjs';
 import { mainBase } from './lib/clips.mjs';
+import { cutByCalls, filesOnMain, newWithoutAddress } from './lib/new-files.mjs';
 import { planCallWaves } from './lib/call-waves.mjs';
 import { accountOf, ACCOUNTED, KINDS as BYTES } from './lib/rebuild.mjs';
 import { followsContent, readUnreachable, usedCells } from './lib/played.mjs';
@@ -358,7 +360,7 @@ function putInPlace(versions) {
 // --check: every line of each version's proofs still holds, none main has was lost, and with a task, each of its
 // functions is proven
 function checkAll(versions, task) {
-  const wrong = [], base = mainBase();
+  const wrong = [], misnamed = [], base = mainBase();
   for (const version of versions) {
     if (!asksForProofs(version)) throw new Error(`${version} keeps no proofs: it's made a part at a time.`);
     const { states, groups } = read(version), kept = readProofs(version);
@@ -372,6 +374,8 @@ function checkAll(versions, task) {
     if (loose.length || names.size) wrong.push(`${version}: ${[...(loose.length ? [`the proofs of ${plural(loose.length, 'function')}, such as ${loose[0]},`] : []), ...(names.size ? [`${plural(names.size, 'name')} in proof/addresses.json, such as ${[...names.keys()][0]},`] : [])].join(' and ')} aren't in the files for their files of C, which keep two steps from clashing. npm run dp -- proofs ${version} --place puts them there.`);
     const recorded = readRecordings(version).length > 0;
     for (const lost of lostProofs({ main: proofsOnMain(version, base), kept, states })) wrong.push(lostText(version, readOriginal(version).console, lost, { recorded }));
+    const had = cutByCalls(groups) ? filesOnMain(version, base) : null;
+    if (had) for (const { file, name } of newWithoutAddress(states.values(), had)) misnamed.push(`games/${version}/${file} is new, and another task may give a file the same name. Call it ${name.split('/').at(-1)}, with the address of a function in it, and run npm run dp -- proofs ${version} --place, which moves its proofs.`);
     if (task) {
       const group = groupNamed(groups, task);
       if (!group) throw new Error(`No task of ${version} goes by "${task}".`);
@@ -382,8 +386,10 @@ function checkAll(versions, task) {
       if (group.part && !group.recorded) wrong.push(`${version}: ${group.name} has no recording of the original yet, so nothing says which functions it runs.`);
     }
   }
+  // a name is put right by renaming, so nothing is said of proving again
+  if (misnamed.length && !wrong.length) throw new Error(misnamed.join('\n'));
   if (wrong.length) {
-    throw new Error(`${wrong.join('\n')}\nOnly npm run dp -- match <version> <function> and npm run dp -- twin <version> <function> write a proof: run them again on what changed.`);
+    throw new Error(`${[...misnamed, ...wrong].join('\n')}\nOnly npm run dp -- match <version> <function> and npm run dp -- twin <version> <function> write a proof: run them again on what changed.`);
   }
   if (!task) console.log(versions.length ? `Every proof kept still holds, in ${plural(versions.length, 'version')}${base ? ', and none that main has was lost' : '. This folder has no main to compare with, so a proof main has that was lost here wouldn\'t show'}.` : 'No version keeps its proofs yet.');
   return 0;
