@@ -104,6 +104,7 @@ typedef struct dp_host_events {
   float wheel_x_px; /* accumulated horizontal wheel scroll in menu pixels (ev.wheel.x * 48.0f) */
   float wheel_y_px; /* accumulated vertical wheel scroll in menu pixels (ev.wheel.y * 48.0f) */
   int pad_style;    /* active controller glyph style: 0 = Xbox, 1 = PlayStation, 2 = Nintendo */
+  int dialog_error; /* 1 when the completed file/folder/save dialog failed with an OS error */
 } dp_host_events;
 
 /**
@@ -233,6 +234,15 @@ void dp_host_set_fullscreen(dp_host *host, int on);
 /** With `on`, the next key is the one a player gives to a game's button: `F11` and Alt+Enter are only told, as any is. */
 void dp_host_set_key_pick(dp_host *host, int on);
 
+/**
+ * Enables (`1`) or disables (`0`) controller rebind mode. While enabled, Select+Start
+ * chord detection and hold windows are bypassed so Start/Select bind immediately.
+ */
+void dp_host_set_rebind_mode(dp_host *host, int enabled);
+
+/** Triggers controller rumble on the active gamepad (returns 1 if supported and started, 0 otherwise). */
+int dp_host_rumble(dp_host *host, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms);
+
 typedef void (*dp_host_window_fn)(const dp_window_place *place, void *userdata);
 
 /**
@@ -255,6 +265,16 @@ void dp_host_set_clear_color(dp_host *host, uint32_t rgba);
 
 /** Queues `count` frames of planar float PCM stereo audio for the pull-based audio thread. */
 int dp_host_push_audio(dp_host *host, const float *left, const float *right, int count);
+
+/**
+ * Mixes a short planar stereo UI sound directly in the audio callback at `dp_host_output_rate()`
+ * via a lock-free polyphonic voice pool, bypassing the game DRC ring buffer. When `bypass_mute`
+ * is nonzero, the sound still plays at the current volume even when game audio is muted.
+ */
+int dp_host_play_ui_sound(dp_host *host, const float *l, const float *r, int frames, int bypass_mute);
+
+/** Returns the active hardware audio output sample rate in Hz (e.g. 48000.0). */
+double dp_host_output_rate(const dp_host *host);
 
 /** Sets output playback volume cleanly in [0.0, 2.0]. */
 void dp_host_set_volume(dp_host *host, float volume);
@@ -310,7 +330,10 @@ int dp_host_dialog_count(const dp_host *host);
 /** Returns file dialog path `index`, or NULL if out of range. */
 const char *dp_host_dialog_path(const dp_host *host, int index);
 
-/** Clears completed file dialog results after handling them. */
+/** Returns the error message if the last completed dialog failed, or NULL on success/cancel. */
+const char *dp_host_last_dialog_error(const dp_host *host);
+
+/** Clears completed file dialog results and any stored dialog error after handling them. */
 void dp_host_clear_dialog(dp_host *host);
 
 /** Opens `url` in the user's default browser (suppressed cleanly in headless mode,
@@ -325,6 +348,31 @@ void dp_host_set_text_input(dp_host *host, int enabled);
 
 /** Enables or disables renderer VSync on non-headless windows. */
 void dp_host_set_vsync(dp_host *host, int enabled);
+
+/** Returns the active display refresh rate in Hz (e.g. 60.0, 120.0, 144.0), or 0.0 when headless/unknown. */
+double dp_host_display_refresh_hz(const dp_host *host);
+
+/**
+ * Enables renderer VSync for gameplay when the active display refresh rate is within +-0.5%
+ * of an integer multiple (1..8) of `target_fps`, returning that integer multiple (>= 1);
+ * otherwise disables VSync and returns 0. Always disables VSync in headless mode.
+ */
+int dp_host_set_smart_vsync(dp_host *host, double target_fps);
+
+/** Allows (`1`) or inhibits (`0`) the OS screensaver/display sleep. Enabled by default in menus. */
+void dp_host_set_screensaver(dp_host *host, int allow);
+
+/**
+ * Waits up to `timeout_ms` milliseconds for an OS window or input event without consuming it,
+ * allowing static menus to idle without burning CPU/GPU. Returns 1 if an event is ready, 0 on timeout/headless.
+ */
+int dp_host_wait_event_timeout(dp_host *host, int timeout_ms);
+
+/** Returns the 0-based index of the display currently hosting the window, or -1 if headless/unknown. */
+int dp_host_display_index(const dp_host *host);
+
+/** Returns the OS name of the display currently hosting the window, or NULL if headless/unknown. */
+const char *dp_host_display_name(const dp_host *host);
 
 /** Monotonic clock in nanoseconds. */
 uint64_t dp_host_now_ns(void);

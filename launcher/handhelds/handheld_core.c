@@ -97,6 +97,8 @@ struct dp_handheld_state {
   int audio_rd;
   int audio_wr;
   int audio_count;
+  int16_t audio_last_l;
+  int16_t audio_last_r;
 
   uint32_t ui_rgba[HH_UI_W * HH_UI_H];
   uint32_t bottom_rgba[HH_3DS_BOT_W * HH_3DS_BOT_H];
@@ -505,6 +507,15 @@ static int16_t clamp_s16_sample(float v) {
   return (int16_t)(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
 }
 
+static void clear_handheld_audio(dp_handheld_state *hh) {
+  if (!hh) return;
+  hh->audio_rd = 0;
+  hh->audio_wr = 0;
+  hh->audio_count = 0;
+  hh->audio_last_l = 0;
+  hh->audio_last_r = 0;
+}
+
 static void mix_frame_audio(dp_handheld_state *hh) {
   int rate = hh->cfg.audio_rate > 0 ? hh->cfg.audio_rate : 48000;
   uint32_t ft = (hh->info && hh->info->frame_ticks) ? hh->info->frame_ticks : 1u;
@@ -514,6 +525,18 @@ static void mix_frame_audio(dp_handheld_state *hh) {
   long long next_tot = (long long)floor((double)(hh->frame_no + 1) * spf);
   int count = (int)(next_tot - prev_tot);
   if (count <= 0) return;
+
+  /* Trim excess cleanly to half capacity once on overrun instead of dropping single samples continuously. */
+  if (hh->audio_count + count > HH_AUDIO_FIFO_CAP) {
+    int target = HH_AUDIO_FIFO_CAP / 2;
+    if (target + count > HH_AUDIO_FIFO_CAP) target = HH_AUDIO_FIFO_CAP - count;
+    if (target < 0) target = 0;
+    if (hh->audio_count > target) {
+      int drop = hh->audio_count - target;
+      hh->audio_rd = (hh->audio_rd + drop) % HH_AUDIO_FIFO_CAP;
+      hh->audio_count -= drop;
+    }
+  }
 
   int max = dp_sound_render_max();
   int running = dp_sound_running();
@@ -552,6 +575,7 @@ static void handle_3ds_touch(dp_handheld_state *hh, int tx, int ty) {
     if (hh->started) {
       hh->phase = (hh->phase == DP_HH_PHASE_PLAY) ? DP_HH_PHASE_PAUSE : DP_HH_PHASE_PLAY;
       hh->pause_focus = 0;
+      if (hh->phase == DP_HH_PHASE_PAUSE) clear_handheld_audio(hh);
     } else {
       (void)try_locate_and_start(hh);
     }
@@ -683,6 +707,7 @@ int dp_handheld_step(dp_handheld_state *hh, const dp_handheld_input *in) {
     hh->phase = (hh->phase == DP_HH_PHASE_PLAY) ? DP_HH_PHASE_PAUSE : DP_HH_PHASE_PLAY;
     hh->pause_focus = 0;
     if (hh->phase == DP_HH_PHASE_PAUSE) {
+      clear_handheld_audio(hh);
       render_pause_ui(hh);
       return 1;
     }
@@ -742,14 +767,32 @@ int dp_handheld_sound_pcm16(dp_handheld_state *hh, int16_t *out_stereo, int want
   int take = want_frames < hh->audio_count ? want_frames : hh->audio_count;
   for (int i = 0; i < take; i++) {
     int pos = hh->audio_rd * 2;
-    out_stereo[i * 2] = hh->audio_fifo[pos];
-    out_stereo[i * 2 + 1] = hh->audio_fifo[pos + 1];
+    int16_t l = hh->audio_fifo[pos];
+    int16_t r = hh->audio_fifo[pos + 1];
+    out_stereo[i * 2] = l;
+    out_stereo[i * 2 + 1] = r;
+    hh->audio_last_l = l;
+    hh->audio_last_r = r;
     hh->audio_rd = (hh->audio_rd + 1) % HH_AUDIO_FIFO_CAP;
   }
   hh->audio_count -= take;
-  for (int i = take; i < want_frames; i++) {
-    out_stereo[i * 2] = 0;
-    out_stereo[i * 2 + 1] = 0;
+  /* Fade tail smoothly to zero on underrun instead of stepping abruptly. */
+  int rem = want_frames - take;
+  if (rem > 0) {
+    int fade_len = rem < 64 ? rem : 64;
+    for (int j = 0; j < rem; j++) {
+      int idx = (take + j) * 2;
+      if (j < fade_len && (hh->audio_last_l != 0 || hh->audio_last_r != 0)) {
+        int scale = fade_len - 1 - j;
+        out_stereo[idx] = (int16_t)(((int32_t)hh->audio_last_l * scale) / fade_len);
+        out_stereo[idx + 1] = (int16_t)(((int32_t)hh->audio_last_r * scale) / fade_len);
+      } else {
+        out_stereo[idx] = 0;
+        out_stereo[idx + 1] = 0;
+      }
+    }
+    hh->audio_last_l = 0;
+    hh->audio_last_r = 0;
   }
   return take;
 }

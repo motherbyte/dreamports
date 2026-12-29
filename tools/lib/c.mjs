@@ -1383,10 +1383,72 @@ export function launcherNetLibs() {
   return [];
 }
 
+function findWindowsResourceCompiler() {
+  const compiler = process.env.CC || 'gcc';
+  const dir = dirname(compiler);
+  const windresCands = [
+    ...(dir && dir !== '.' ? [join(dir, 'windres.exe'), join(dir, 'llvm-windres.exe')] : []),
+    'windres.exe',
+    'windres',
+    'x86_64-w64-mingw32-windres',
+    'llvm-windres.exe',
+    'llvm-windres',
+  ];
+  for (const cmd of windresCands) {
+    const res = spawnSync(cmd, ['--version'], { stdio: 'ignore' });
+    if (!res.error && res.status === 0) return { kind: 'windres', cmd };
+  }
+  const llvmRcCands = [
+    ...(dir && dir !== '.' ? [join(dir, 'llvm-rc.exe')] : []),
+    'llvm-rc.exe',
+    'llvm-rc',
+  ];
+  for (const cmd of llvmRcCands) {
+    const res = spawnSync(cmd, ['/?'], { stdio: 'ignore' });
+    if (!res.error && res.status === 0) return { kind: 'llvm-rc', cmd };
+  }
+  return null;
+}
+
+function compileWindowsLauncherResource(stageDir) {
+  const rcTool = findWindowsResourceCompiler();
+  if (!rcTool) return null;
+  const pkgDir = join(LAUNCHER_DIR, 'packaging');
+  const rcSrc = join(pkgDir, 'windows.rc');
+  const manifestSrc = join(pkgDir, 'windows.manifest');
+  if (!existsSync(rcSrc) || !existsSync(manifestSrc)) return null;
+
+  mkdirSync(stageDir, { recursive: true });
+  copyFileSync(manifestSrc, join(stageDir, 'windows.manifest'));
+  let rcText = readFileSync(rcSrc, 'utf8');
+  const icoSrc = join(pkgDir, 'Dreamports.ico');
+  if (existsSync(icoSrc)) {
+    copyFileSync(icoSrc, join(stageDir, 'Dreamports.ico'));
+  } else {
+    /* Local dev builds without a pre-generated .ico still embed the PerMonitorV2 DPI + UTF-8 manifest and version info. */
+    rcText = rcText.replace(/^\s*1\s+ICON\s+"Dreamports\.ico"\s*\r?\n?/m, '');
+  }
+  writeFileSync(join(stageDir, 'windows.rc'), rcText);
+
+  const resObj = join(stageDir, rcTool.kind === 'windres' ? 'windows.res.o' : 'windows.res');
+  const args = rcTool.kind === 'windres'
+    ? ['-O', 'coff', '-i', 'windows.rc', '-o', resObj]
+    : ['/fo', resObj, 'windows.rc'];
+  const r = spawnSync(rcTool.cmd, args, { cwd: stageDir, encoding: 'utf8' });
+  return (!r.error && r.status === 0 && existsSync(resObj)) ? resObj : null;
+}
+
 export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
   const sdl = sdl3Flags();
   if (!sdl) throw new Error('SDL3 is required to build the launcher: run node launcher/sdl3.mjs or install libsdl3-dev.');
   mkdirSync(dirname(out), { recursive: true });
+  let winResDir = null;
+  const resolvedExtra = [...extraObjects];
+  if (process.platform === 'win32' && !resolvedExtra.some(o => /\.(res|res\.o|rc\.o)$/i.test(String(o)))) {
+    winResDir = join(LOCAL, 'tmp', `win-rc-${process.pid}-${Date.now()}`);
+    const resObj = compileWindowsLauncherResource(winResDir);
+    if (resObj) resolvedExtra.push(resObj);
+  }
   const filteredSdlLibs = [];
   for (let i = 0; i < sdl.libs.length; i++) {
     const flag = sdl.libs[i];
@@ -1411,57 +1473,61 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     ...(process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : []),
     ...launcherNetLibs(),
   ];
-  compile([
-    ...FLAGS, ...COMPUTER_FLAGS,
-    '-I', LAUNCHER_DIR,
-    ...sdl.cflags,
-    '-o', out,
-    join(LAUNCHER_DIR, 'main.c'),
-    join(LAUNCHER_DIR, 'gpu.c'),
-    join(LAUNCHER_DIR, 'loader.c'),
-    join(LAUNCHER_DIR, 'ed25519.c'),
-    join(LAUNCHER_DIR, 'verify.c'),
-    join(LAUNCHER_DIR, 'downloads.c'),
-    join(LAUNCHER_DIR, 'downloads_ui.c'),
-    join(LAUNCHER_DIR, 'audio.c'),
-    join(LAUNCHER_DIR, 'disc_hash.c'),
-    join(LAUNCHER_DIR, 'copies.c'),
-    join(LAUNCHER_DIR, 'profile.c'),
-    join(LAUNCHER_DIR, 'profile_archive.c'),
-    join(LAUNCHER_DIR, 'net.c'),
-    join(LAUNCHER_DIR, 'sync.c'),
-    join(LAUNCHER_DIR, 'report.c'),
-    join(LAUNCHER_DIR, 'report_ui.c'),
-    join(LAUNCHER_DIR, 'rewind.c'),
-    join(LAUNCHER_DIR, 'controls.c'),
-    join(LAUNCHER_DIR, 'controls_ui.c'),
-    join(LAUNCHER_DIR, 'catalog.c'),
-    join(LAUNCHER_DIR, 'catalog_ui.c'),
-    join(LAUNCHER_DIR, 'video.c'),
-    join(LAUNCHER_DIR, 'h264.c'),
-    join(LAUNCHER_DIR, 'media.c'),
-    join(LAUNCHER_DIR, 'mark.c'),
-    join(LAUNCHER_DIR, 'font.c'),
-    join(LAUNCHER_DIR, 'ui_draw.c'),
-    join(LAUNCHER_DIR, 'labels_bg.c'),
-    join(LAUNCHER_DIR, 'label_scenes.c'),
-    join(LAUNCHER_DIR, 'setup_ui.c'),
-    join(LAUNCHER_DIR, 'settings_ui.c'),
-    join(LAUNCHER_DIR, 'pause_ui.c'),
-    join(LAUNCHER_DIR, 'about_ui.c'),
-    join(LAUNCHER_DIR, 'profile_ui.c'),
-    join(LAUNCHER_DIR, 'viewer.c'),
-    join(LAUNCHER_DIR, 'viewer_ui.c'),
-    join(LAUNCHER_DIR, 'achievements.c'),
-    join(LAUNCHER_DIR, 'achievements_ui.c'),
-    join(LAUNCHER_DIR, 'touch_ui.c'),
-    join(LAUNCHER_DIR, 'theme.c'),
-    join(LAUNCHER_DIR, 'host', 'gles2.c'),
-    join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
-    join(LAUNCHER_DIR, 'host', 'sdl3.c'),
-    ...extraObjects,
-    ...libs,
-  ]);
+  try {
+    compile([
+      ...FLAGS, ...COMPUTER_FLAGS,
+      '-I', LAUNCHER_DIR,
+      ...sdl.cflags,
+      '-o', out,
+      join(LAUNCHER_DIR, 'main.c'),
+      join(LAUNCHER_DIR, 'gpu.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'downloads.c'),
+      join(LAUNCHER_DIR, 'downloads_ui.c'),
+      join(LAUNCHER_DIR, 'audio.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'profile_archive.c'),
+      join(LAUNCHER_DIR, 'net.c'),
+      join(LAUNCHER_DIR, 'sync.c'),
+      join(LAUNCHER_DIR, 'report.c'),
+      join(LAUNCHER_DIR, 'report_ui.c'),
+      join(LAUNCHER_DIR, 'rewind.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'controls_ui.c'),
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'label_scenes.c'),
+      join(LAUNCHER_DIR, 'setup_ui.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'pause_ui.c'),
+      join(LAUNCHER_DIR, 'about_ui.c'),
+      join(LAUNCHER_DIR, 'profile_ui.c'),
+      join(LAUNCHER_DIR, 'viewer.c'),
+      join(LAUNCHER_DIR, 'viewer_ui.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'achievements_ui.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'host', 'gles2.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+      ...resolvedExtra,
+      ...libs,
+    ]);
+  } finally {
+    if (winResDir) rmSync(winResDir, { recursive: true, force: true });
+  }
   if (process.platform === 'win32' && sdl.dllPath && existsSync(sdl.dllPath)) {
     copyFileSync(sdl.dllPath, join(dirname(out), 'SDL3.dll'));
   }
