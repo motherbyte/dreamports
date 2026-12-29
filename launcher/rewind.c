@@ -1,5 +1,7 @@
 /*
  * Kept moments of a visit for the Dreamports native launcher (rewind.h).
+ * Uses pooled 4 KB-aligned page slabs and parallel refcount arrays so snapshots
+ * avoid per-page malloc/free overhead and heap fragmentation.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -11,18 +13,160 @@
 
 const int dp_rewind_choice_seconds[DP_REWIND_CHOICES] = { 10, 30, 60, 120, 300 };
 
-/* one page of a part as it was, shared by every moment in a row that found it unchanged */
-struct dp_rewind_page {
-  uint32_t refs;
-  uint8_t bytes[DP_REWIND_PAGE];
+#define DP_REWIND_SLAB_PAGES 256u
+#define DP_REWIND_NO_PAGE UINT32_MAX
+#define DP_REWIND_PAGE_COST ((uint64_t)DP_REWIND_PAGE + (uint64_t)sizeof(uint32_t))
+
+struct dp_rewind_slab {
+  void *raw_data;
+  uint8_t *pages;
+  uint32_t *refs;
+  uint32_t *free_next;
+  uint32_t cap;
+  uint32_t free_head;
+  uint32_t used;
 };
 
 static uint64_t pages_of(uint64_t size) { return (size + DP_REWIND_PAGE - 1u) / DP_REWIND_PAGE; }
 
-static void drop_page(dp_rewind *rw, dp_rewind_page *page) {
-  if (!page || --page->refs > 0u) return;
-  rw->bytes_held -= sizeof *page;
-  free(page);
+static void free_slab_storage(dp_rewind_slab *s) {
+  if (!s) return;
+  free(s->raw_data);
+  free(s->refs);
+  free(s->free_next);
+  memset(s, 0, sizeof *s);
+  s->free_head = DP_REWIND_NO_PAGE;
+}
+
+static int init_slab_storage(dp_rewind_slab *s, uint32_t cap) {
+  memset(s, 0, sizeof *s);
+  s->free_head = DP_REWIND_NO_PAGE;
+  if (cap == 0u || cap > 65535u) return 0;
+
+  size_t raw_bytes = (size_t)cap * DP_REWIND_PAGE + DP_REWIND_PAGE;
+  void *raw = malloc(raw_bytes);
+  uint32_t *refs = (uint32_t *)calloc(cap, sizeof(uint32_t));
+  uint32_t *free_next = (uint32_t *)malloc((size_t)cap * sizeof(uint32_t));
+  if (!raw || !refs || !free_next) {
+    free(raw);
+    free(refs);
+    free(free_next);
+    return 0;
+  }
+
+  uintptr_t aligned = ((uintptr_t)raw + (uintptr_t)(DP_REWIND_PAGE - 1u)) & ~(uintptr_t)(DP_REWIND_PAGE - 1u);
+  s->raw_data = raw;
+  s->pages = (uint8_t *)aligned;
+  s->refs = refs;
+  s->free_next = free_next;
+  s->cap = cap;
+  s->used = 0u;
+  s->free_head = 0u;
+  for (uint32_t i = 0u; i + 1u < cap; i++) s->free_next[i] = i + 1u;
+  s->free_next[cap - 1u] = DP_REWIND_NO_PAGE;
+  return 1;
+}
+
+static uint32_t choose_slab_pages(const dp_rewind *rw) {
+  uint32_t cap = DP_REWIND_SLAB_PAGES;
+  uint64_t limit_pages = rw->bytes_most / DP_REWIND_PAGE + 1u;
+  if (limit_pages < (uint64_t)cap) {
+    cap = (uint32_t)limit_pages;
+    if (cap < 16u) cap = 16u;
+  }
+  return cap;
+}
+
+static uint32_t alloc_page(dp_rewind *rw) {
+  /* Fast path: reuse a free slot from an existing loaded slab starting at hint. */
+  if (rw->slab_count > 0u) {
+    uint32_t start = rw->alloc_slab_hint < rw->slab_count ? rw->alloc_slab_hint : 0u;
+    for (uint32_t step = 0u; step < rw->slab_count; step++) {
+      uint32_t idx = (start + step) % rw->slab_count;
+      dp_rewind_slab *s = &rw->slabs[idx];
+      if (s->pages && s->free_head != DP_REWIND_NO_PAGE) {
+        uint32_t slot = s->free_head;
+        s->free_head = s->free_next[slot];
+        s->refs[slot] = 1u;
+        s->used++;
+        rw->alloc_slab_hint = idx;
+        rw->bytes_held += DP_REWIND_PAGE_COST;
+        return (idx << 16) | slot;
+      }
+    }
+  }
+
+  /* Reuse a previously released slab header slot if one exists. */
+  uint32_t target_idx = rw->slab_count;
+  for (uint32_t i = 0u; i < rw->slab_count; i++) {
+    if (!rw->slabs[i].pages) {
+      target_idx = i;
+      break;
+    }
+  }
+  if (target_idx == rw->slab_count) {
+    if (rw->slab_count >= 65534u) return DP_REWIND_NO_PAGE;
+    if (rw->slab_count >= rw->slab_cap) {
+      uint32_t ncap = rw->slab_cap ? rw->slab_cap * 2u : 8u;
+      if (ncap > 65534u) ncap = 65534u;
+      dp_rewind_slab *ns = (dp_rewind_slab *)realloc(rw->slabs, (size_t)ncap * sizeof(*ns));
+      if (!ns) return DP_REWIND_NO_PAGE;
+      rw->slabs = ns;
+      rw->slab_cap = ncap;
+    }
+    rw->slab_count++;
+  }
+
+  dp_rewind_slab *s = &rw->slabs[target_idx];
+  if (!init_slab_storage(s, choose_slab_pages(rw))) {
+    if (target_idx + 1u == rw->slab_count) rw->slab_count--;
+    return DP_REWIND_NO_PAGE;
+  }
+
+  uint32_t slot = s->free_head;
+  s->free_head = s->free_next[slot];
+  s->refs[slot] = 1u;
+  s->used++;
+  rw->alloc_slab_hint = target_idx;
+  rw->bytes_held += DP_REWIND_PAGE_COST;
+  return (target_idx << 16) | slot;
+}
+
+static uint8_t *page_bytes(const dp_rewind *rw, uint32_t id) {
+  uint32_t si = id >> 16;
+  uint32_t slot = id & 0xFFFFu;
+  return rw->slabs[si].pages + (size_t)slot * DP_REWIND_PAGE;
+}
+
+static void ref_page(dp_rewind *rw, uint32_t id) {
+  uint32_t si = id >> 16;
+  uint32_t slot = id & 0xFFFFu;
+  rw->slabs[si].refs[slot]++;
+}
+
+static void drop_page(dp_rewind *rw, uint32_t id) {
+  if (id == DP_REWIND_NO_PAGE) return;
+  uint32_t si = id >> 16;
+  uint32_t slot = id & 0xFFFFu;
+  if (si >= rw->slab_count) return;
+  dp_rewind_slab *s = &rw->slabs[si];
+  if (!s->refs || slot >= s->cap || s->refs[slot] == 0u) return;
+  if (--s->refs[slot] > 0u) return;
+
+  s->free_next[slot] = s->free_head;
+  s->free_head = slot;
+  s->used--;
+  rw->bytes_held -= DP_REWIND_PAGE_COST;
+  rw->alloc_slab_hint = si;
+
+  /* Keep up to 2 warm empty slabs for zero-malloc churn; release excess empty slabs cleanly. */
+  if (s->used == 0u) {
+    uint32_t empty_loaded = 0u;
+    for (uint32_t i = 0u; i < rw->slab_count; i++) {
+      if (rw->slabs[i].pages && rw->slabs[i].used == 0u) empty_loaded++;
+    }
+    if (empty_loaded > 2u) free_slab_storage(s);
+  }
 }
 
 static void drop_point(dp_rewind *rw, dp_rewind_point *point) {
@@ -30,7 +174,7 @@ static void drop_point(dp_rewind *rw, dp_rewind_point *point) {
     uint64_t count = pages_of(point->part_size[p]);
     if (point->pages[p]) {
       for (uint64_t i = 0; i < count; i++) drop_page(rw, point->pages[p][i]);
-      rw->bytes_held -= count * sizeof(dp_rewind_page *);
+      rw->bytes_held -= count * sizeof(uint32_t);
       free(point->pages[p]);
     }
   }
@@ -65,17 +209,38 @@ int dp_rewind_init(dp_rewind *rw, double frames_per_second, uint64_t bytes_most)
 void dp_rewind_free(dp_rewind *rw) {
   if (!rw) return;
   while (rw->point_count > 0) drop_oldest(rw);
+  for (uint32_t i = 0u; i < rw->slab_count; i++) free_slab_storage(&rw->slabs[i]);
+  free(rw->slabs);
   free(rw->inputs);
   memset(rw, 0, sizeof *rw);
 }
 
 int dp_rewind_due(const dp_rewind *rw) {
-  return rw->inputs && rw->frames >= rw->next_due;
+  return rw && rw->inputs && !rw->too_large && rw->frames >= rw->next_due;
 }
 
 int dp_rewind_keep(dp_rewind *rw, const dp_state_part *parts, int part_count) {
-  if (!rw->inputs || !parts || part_count <= 0 || part_count > DP_REWIND_MOST_PARTS) return 0;
+  if (!rw || !rw->inputs || !parts || part_count <= 0 || part_count > DP_REWIND_MOST_PARTS) return 0;
   rw->next_due = rw->frames + rw->every_frames;
+
+  /* Short-circuit immediately before scanning/allocating if one snapshot alone exceeds bytes_most. */
+  uint64_t total_pages = 0u;
+  for (int p = 0; p < part_count; p++) {
+    uint64_t count = pages_of(parts[p].size);
+    if (count > 0u && (!parts[p].bytes || count > SIZE_MAX / sizeof(uint32_t))) return 0;
+    if (count > UINT64_MAX - total_pages) {
+      rw->too_large = 1;
+      return 0;
+    }
+    total_pages += count;
+  }
+  const uint64_t min_per_page = DP_REWIND_PAGE_COST + (uint64_t)sizeof(uint32_t);
+  if (total_pages > rw->bytes_most / min_per_page) {
+    rw->too_large = 1;
+    return 0;
+  }
+  rw->too_large = 0;
+
   if (rw->point_count == DP_REWIND_MOST_POINTS) drop_oldest(rw);
 
   const dp_rewind_point *before = rw->point_count > 0 ? &rw->points[rw->point_count - 1] : NULL;
@@ -88,40 +253,35 @@ int dp_rewind_keep(dp_rewind *rw, const dp_state_part *parts, int part_count) {
     uint64_t size = parts[p].size, count = pages_of(size);
     point->part_size[p] = size;
     if (!count) continue;
-    if (!parts[p].bytes || count > SIZE_MAX / sizeof(dp_rewind_page *)) {
-      point->part_size[p] = 0u;
-      ok = 0;
-      break;
-    }
-    point->pages[p] = (dp_rewind_page **)calloc((size_t)count, sizeof(dp_rewind_page *));
+    point->pages[p] = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
     if (!point->pages[p]) {
       point->part_size[p] = 0u;
       ok = 0;
       break;
     }
-    rw->bytes_held += count * sizeof(dp_rewind_page *);
+    for (uint64_t j = 0; j < count; j++) point->pages[p][j] = DP_REWIND_NO_PAGE;
+    rw->bytes_held += count * sizeof(uint32_t);
     uint64_t before_count = (before && p < before->part_count) ? pages_of(before->part_size[p]) : 0u;
     for (uint64_t i = 0; i < count; i++) {
       const uint8_t *now = parts[p].bytes + i * DP_REWIND_PAGE;
       size_t length = (i + 1u == count && size % DP_REWIND_PAGE) ? (size_t)(size % DP_REWIND_PAGE) : DP_REWIND_PAGE;
-      dp_rewind_page *same = i < before_count ? before->pages[p][i] : NULL;
+      uint32_t same = i < before_count ? before->pages[p][i] : DP_REWIND_NO_PAGE;
       /* a last page shorter than a whole one is zeros after its end, in the copy as in what it is compared with */
-      if (same && memcmp(same->bytes, now, length) == 0 &&
+      if (same != DP_REWIND_NO_PAGE && memcmp(page_bytes(rw, same), now, length) == 0 &&
           (length == DP_REWIND_PAGE || i + 1u == before_count)) {
-        same->refs++;
+        ref_page(rw, same);
         point->pages[p][i] = same;
         continue;
       }
-      dp_rewind_page *page = (dp_rewind_page *)malloc(sizeof *page);
-      if (!page) {
+      uint32_t id = alloc_page(rw);
+      if (id == DP_REWIND_NO_PAGE) {
         ok = 0;
         break;
       }
-      page->refs = 1u;
-      memcpy(page->bytes, now, length);
-      if (length < DP_REWIND_PAGE) memset(page->bytes + length, 0, DP_REWIND_PAGE - length);
-      point->pages[p][i] = page;
-      rw->bytes_held += sizeof *page;
+      uint8_t *dst = page_bytes(rw, id);
+      memcpy(dst, now, length);
+      if (length < DP_REWIND_PAGE) memset(dst + length, 0, DP_REWIND_PAGE - length);
+      point->pages[p][i] = id;
     }
   }
   if (!ok) {
@@ -133,6 +293,7 @@ int dp_rewind_keep(dp_rewind *rw, const dp_state_part *parts, int part_count) {
   while (rw->bytes_held > rw->bytes_most && rw->point_count > 1) drop_oldest(rw);
   if (rw->bytes_held > rw->bytes_most) {
     drop_oldest(rw);
+    rw->too_large = 1;
     return 0;
   }
   return 1;
@@ -181,7 +342,7 @@ int dp_rewind_back(dp_rewind *rw, int seconds, const dp_state_part *parts, int p
     uint64_t size = point->part_size[p], count = pages_of(size);
     for (uint64_t i = 0; i < count; i++) {
       size_t length = (i + 1u == count && size % DP_REWIND_PAGE) ? (size_t)(size % DP_REWIND_PAGE) : DP_REWIND_PAGE;
-      memcpy(parts[p].bytes + i * DP_REWIND_PAGE, point->pages[p][i]->bytes, length);
+      memcpy(parts[p].bytes + i * DP_REWIND_PAGE, page_bytes(rw, point->pages[p][i]), length);
     }
     if (parts[p].size > size) memset(parts[p].bytes + size, 0, (size_t)(parts[p].size - size));
   }

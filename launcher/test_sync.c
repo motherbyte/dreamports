@@ -35,6 +35,7 @@ typedef SOCKET test_sock_t;
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -552,13 +553,14 @@ static int test_sending_behind(const char *tmp_dir) {
   CHECK(!dp_achievements_earned_at(store, "elsewhere", "seven", NULL), "and nothing of it stays");
   p->settings.sync_enabled = 1;
 
-  /* a sign-in the site no longer takes is forgotten here too */
+  /* a sign-in the site no longer takes is forgotten here too, and _ex reports revoked=1 */
   CHECK(dp_sync_send_unlock(p, &auth, store, "made-up", "one", 1770000000001LL), "one more unlock");
   second = next_request(server, req, 16384u, 5000);
   CHECK(second != TEST_INVALID_SOCK, "it arrived");
   answer_request(second, "401 Unauthorized", "{\"error\":\"no\"}");
   CHECK(dp_sync_wait_sent(5000), "answered");
-  CHECK(!dp_sync_take_answer(p, &auth, store) && !auth.token[0], "signed out");
+  int revoked = 0;
+  CHECK(!dp_sync_take_answer_ex(p, &auth, store, &revoked) && revoked == 1 && !auth.token[0], "signed out + revoked flag");
   FILE *f = fopen(p->auth_path, "rb");
   if (f) fclose(f);
   CHECK(!f, "and its file is gone");
@@ -568,6 +570,174 @@ static int test_sending_behind(const char *tmp_dir) {
   free(req);
   free(store);
   free(p);
+  return 0;
+}
+
+#ifndef _WIN32
+typedef struct progress_probe {
+  int calls;
+  uint64_t last_done;
+  uint64_t last_total;
+} progress_probe;
+
+static void record_http_progress(uint64_t done, uint64_t total, void *ud) {
+  progress_probe *pp = (progress_probe *)ud;
+  if (!pp) return;
+  pp->calls++;
+  pp->last_done = done;
+  pp->last_total = total;
+}
+
+typedef struct one_shot_http_server {
+  test_sock_t listen_sock;
+  const char *raw_response;
+} one_shot_http_server;
+
+static void *one_shot_http_thread(void *arg) {
+  one_shot_http_server *s = (one_shot_http_server *)arg;
+  char req[2048];
+  test_sock_t c = next_request(s->listen_sock, req, sizeof req, 5000);
+  if (c != TEST_INVALID_SOCK) {
+    size_t len = strlen(s->raw_response);
+    (void)send(c, s->raw_response, len, 0);
+    t_sock_close(c);
+  }
+  return NULL;
+}
+#endif
+
+static int test_http_hardening_and_sync_modes(const char *tmp_dir) {
+  char err[256];
+  CHECK(dp_sync_default_label() != NULL && dp_sync_default_label()[0] != '\0', "default device label non-empty");
+
+  /* 1. Loopback flow carries a 10-minute expiry and expires cleanly */
+  dp_sync_flow *flow = (dp_sync_flow *)calloc(1u, sizeof *flow);
+  CHECK(flow != NULL, "alloc flow");
+  CHECK(dp_sync_begin_loopback(flow, "https://dreamports.net", err, sizeof err), "begin loopback");
+  int64_t now = dp_net_clock_ms();
+  CHECK(flow->expires_ms > now + 500000 && flow->expires_ms <= now + 610000, "loopback 10m expiry");
+  flow->expires_ms = now - 1;
+  char got_code[64];
+  CHECK(dp_sync_poll_loopback_code(flow, got_code, sizeof got_code, err, sizeof err) < 0, "expired loopback fails");
+  dp_sync_flow_cancel(flow);
+  free(flow);
+
+  /* 2. Cooperative pre-set cancel_flag stops dp_http_request immediately */
+  volatile int cancel = 1;
+  dp_http_req creq;
+  dp_http_res cres;
+  memset(&creq, 0, sizeof creq);
+  memset(&cres, 0, sizeof cres);
+  creq.method = "GET";
+  creq.server_url = "http://127.0.0.1:9";
+  creq.path_query = "/never";
+  creq.timeout_ms = 2000;
+  creq.cancel_flag = &cancel;
+  CHECK(dp_http_request(&creq, &cres, err, sizeof err) == 0, "pre-canceled request fails cleanly");
+
+#ifndef _WIN32
+  /* 3. Truncated Content-Length fails cleanly instead of returning 1 */
+  uint16_t port = 0u;
+  test_sock_t srv = listen_loopback_nonblock(&port);
+  CHECK(srv != TEST_INVALID_SOCK, "listen trunc");
+  char origin[64];
+  snprintf(origin, sizeof origin, "http://127.0.0.1:%u", (unsigned)port);
+  one_shot_http_server job = {
+    srv,
+    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{\"short\":1}"
+  };
+  pthread_t th;
+  CHECK(pthread_create(&th, NULL, one_shot_http_thread, &job) == 0, "spawn trunc server");
+  dp_http_req req;
+  dp_http_res res;
+  memset(&req, 0, sizeof req);
+  memset(&res, 0, sizeof res);
+  req.method = "GET";
+  req.server_url = origin;
+  req.path_query = "/trunc";
+  req.timeout_ms = 3000;
+  int ok_trunc = dp_http_request(&req, &res, err, sizeof err);
+  pthread_join(th, NULL);
+  dp_http_res_free(&res);
+  CHECK(ok_trunc == 0, "truncated body must fail");
+
+  /* 4. Captive-portal HTML 200 rejected on JSON endpoint, accepted when Accept: text/html */
+  job.raw_response =
+    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 27\r\nConnection: close\r\n\r\n"
+    "<html>Sign in to WiFi</html>";
+  CHECK(pthread_create(&th, NULL, one_shot_http_thread, &job) == 0, "spawn captive json");
+  memset(&req, 0, sizeof req);
+  memset(&res, 0, sizeof res);
+  req.method = "GET";
+  req.server_url = origin;
+  req.path_query = "/api/test";
+  req.timeout_ms = 3000;
+  int ok_captive = dp_http_request(&req, &res, err, sizeof err);
+  pthread_join(th, NULL);
+  dp_http_res_free(&res);
+  CHECK(ok_captive == 0, "captive-portal HTML rejected for JSON endpoint");
+
+  CHECK(pthread_create(&th, NULL, one_shot_http_thread, &job) == 0, "spawn captive html");
+  progress_probe pp;
+  memset(&pp, 0, sizeof pp);
+  req.accept = "text/html";
+  req.on_progress = record_http_progress;
+  req.progress_userdata = &pp;
+  int ok_html = dp_http_request(&req, &res, err, sizeof err);
+  pthread_join(th, NULL);
+  dp_http_res_free(&res);
+  CHECK(ok_html == 1 && pp.calls > 0 && pp.last_done == 27u && pp.last_total == 27u,
+        "text/html accepted and progress callback invoked");
+
+  /* 5. In-memory sync mode (store->path[0] == '\0') never writes achievements.jsonl or wipes auth.tsv on disk */
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  dp_achievements_store *mem_store = (dp_achievements_store *)calloc(1u, sizeof *mem_store);
+  CHECK(p && mem_store, "alloc mem sync");
+  char dir[1024];
+  snprintf(dir, sizeof dir, "%s/mem_sync", tmp_dir);
+  CHECK(dp_profile_init(p, dir, 1, err, sizeof err), "init mem_sync profile");
+  snprintf(p->settings.server_url, sizeof p->settings.server_url, "%s", origin);
+  p->settings.sync_enabled = 1;
+  dp_profile_auth auth;
+  memset(&auth, 0, sizeof auth);
+  snprintf(auth.server_url, sizeof auth.server_url, "%s", origin);
+  snprintf(auth.player_name, sizeof auth.player_name, "worker");
+  snprintf(auth.token, sizeof auth.token, "dpa_memtesttoken123456");
+  CHECK(dp_profile_save_auth(p, &auth, err, sizeof err), "seed auth.tsv");
+  dp_achievements_init(mem_store, NULL); /* in-memory only */
+
+  job.raw_response =
+    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 54\r\nConnection: close\r\n\r\n"
+    "{\"saved\":0,\"achievements\":{\"g1\":{\"a1\":1770000000111}}}";
+  CHECK(pthread_create(&th, NULL, one_shot_http_thread, &job) == 0, "spawn mem sync 200");
+  dp_sync_result sres;
+  int sync_ok = dp_sync_achievements(p, &auth, mem_store, &sres, err, sizeof err);
+  pthread_join(th, NULL);
+  CHECK(sync_ok == 1 && sres.synced == 1 && dp_achievements_earned_at(mem_store, "g1", "a1", NULL),
+        "in-memory sync merged remote unlock");
+  FILE *ach_chk = fopen(p->achievements_path, "rb");
+  if (ach_chk) fclose(ach_chk);
+  CHECK(ach_chk == NULL, "in-memory sync did not write achievements.jsonl on disk");
+
+  /* In-memory sync on 401 clears in-memory auth without deleting auth.tsv on disk */
+  job.raw_response =
+    "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: 14\r\nConnection: close\r\n\r\n"
+    "{\"error\":\"no\"}";
+  CHECK(pthread_create(&th, NULL, one_shot_http_thread, &job) == 0, "spawn mem sync 401");
+  int sync_401 = dp_sync_achievements(p, &auth, mem_store, &sres, err, sizeof err);
+  pthread_join(th, NULL);
+  CHECK(sync_401 == 0 && auth.token[0] == '\0', "in-memory sync 401 cleared in-memory auth");
+  FILE *auth_chk = fopen(p->auth_path, "rb");
+  CHECK(auth_chk != NULL, "in-memory sync 401 left auth.tsv untouched for main thread");
+  fclose(auth_chk);
+
+  dp_achievements_free(mem_store);
+  free(mem_store);
+  free(p);
+  t_sock_close(srv);
+#else
+  (void)tmp_dir;
+#endif
   return 0;
 }
 
@@ -705,6 +875,7 @@ int main(int argc, char **argv) {
     if (test_redirect_refusal_and_loopback(argv[2]) != 0) return 1;
     if (test_json_parser_safety(argv[2]) != 0) return 1;
     if (test_sending_behind(argv[2]) != 0) return 1;
+    if (test_http_hardening_and_sync_modes(argv[2]) != 0) return 1;
     printf("sync tests passed\n");
     return 0;
   }

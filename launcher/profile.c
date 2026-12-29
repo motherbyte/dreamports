@@ -312,11 +312,36 @@ static int on_disk(FILE *f) {
 #endif
 }
 
+#ifndef _WIN32
+static void fsync_parent_dir(const char *path) {
+  if (!path || !path[0]) return;
+  const char *slash = strrchr(path, '/');
+  char dir[DP_PROFILE_PATH_MAX];
+  if (!slash) {
+    snprintf(dir, sizeof dir, ".");
+  } else if (slash == path) {
+    snprintf(dir, sizeof dir, "/");
+  } else {
+    size_t len = (size_t)(slash - path);
+    if (len >= sizeof dir) return;
+    memcpy(dir, path, len);
+    dir[len] = '\0';
+  }
+  int dfd = open(dir, O_RDONLY);
+  if (dfd >= 0) {
+    (void)fsync(dfd);
+    close(dfd);
+  }
+}
+#endif
+
 static int atomic_replace_file(const char *tmp_path, const char *target_path) {
 #ifdef _WIN32
   return MoveFileExA(tmp_path, target_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-  return rename(tmp_path, target_path) == 0;
+  if (rename(tmp_path, target_path) != 0) return 0;
+  fsync_parent_dir(target_path);
+  return 1;
 #endif
 }
 

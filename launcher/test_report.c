@@ -41,6 +41,7 @@ static int ask_page(const char *url, const char *path, dp_http_res *res) {
   req.method = "GET";
   req.server_url = origin;
   req.path_query = path ? path : slash;
+  req.accept = "text/html";
   req.timeout_ms = 3000;
   char err[256];
   memset(res, 0, sizeof *res);
@@ -291,7 +292,8 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(sf != NULL && fwrite("BEFORE_PLAY", 1u, 11u, sf) == 11u && fclose(sf) == 0, "write initial .sav");
 
   CHECK(dp_report_session_snapshot_save(rec, sav_path), "snapshot save");
-  CHECK(rec->kept_save == 1 && rec->initial_save_size == 11u, "captured 11 pre-session bytes");
+  CHECK(rec->kept_save == 1 && rec->save_attached == 1 && rec->omitted_save_bytes == 0u &&
+        rec->initial_save_size == 11u, "captured 11 pre-session bytes as attached");
   /* Overwrite save file on disk AFTER snapshot, as gameplay would. */
   sf = fopen(sav_path, "wb");
   CHECK(sf != NULL && fwrite("AFTER_GAMEPLAY", 1u, 14u, sf) == 14u && fclose(sf) == 0, "overwrite .sav");
@@ -332,7 +334,7 @@ static int run_self_tests(const char *tmp_dir) {
   free(prof_dir2);
   free(prof_dir1);
 
-  /* Over-128-KiB save snapshot degrades cleanly to kept_save=1, initial_save=NULL */
+  /* Over-128-KiB save snapshot degrades cleanly to kept_save=1, save_attached=0, omitted_save_bytes=size */
   memset(flash128, 0xAA, 0x20000u);
   sf = fopen(sav_path, "wb");
   CHECK(sf != NULL && fwrite(flash128, 1u, 0x20000u, sf) == 0x20000u && fwrite("X", 1u, 1u, sf) == 1u && fclose(sf) == 0,
@@ -340,9 +342,33 @@ static int run_self_tests(const char *tmp_dir) {
   dp_report_session *big_rec = (dp_report_session *)calloc(1u, sizeof *big_rec);
   CHECK(big_rec != NULL && dp_report_session_init(big_rec, &info, ""), "init big_rec");
   CHECK(dp_report_session_snapshot_save(big_rec, sav_path), "snapshot >128KiB save");
+  CHECK(big_rec->kept_save == 1 && big_rec->save_attached == 0 && big_rec->omitted_save_bytes == 0x20001u &&
+        big_rec->initial_save == NULL && big_rec->initial_save_size == 0u,
+        ">128KiB save sets omitted_save_bytes and save_attached=0 without payload");
+  for (uint32_t f = 0u; f < 300u; f++) CHECK(dp_report_session_record_frame(big_rec, 0u), "record big_rec frame");
+  char *big_json = NULL;
+  size_t big_json_len = 0u;
+  CHECK(dp_report_build_json(big_rec, DP_REPORT_REASON_LOOKED, 1, &big_json, &big_json_len, err, sizeof err),
+        "build json for >128KiB omitted save");
+  CHECK(strstr(big_json, "\"keptSave\":true") != NULL && strstr(big_json, "\"saves\":[]") != NULL,
+        ">128KiB json keeps wire keptSave:true with empty saves:[]");
+  free(big_json);
+
+  dp_report_session *cloned_big = (dp_report_session *)calloc(1u, sizeof *cloned_big);
+  CHECK(cloned_big != NULL && dp_report_session_clone(cloned_big, big_rec), "clone big_rec");
+  CHECK(cloned_big->save_attached == 0 && cloned_big->omitted_save_bytes == 0x20001u,
+        "clone preserves save_attached and omitted_save_bytes");
+  dp_report_session_free(cloned_big);
+  free(cloned_big);
+
+  /* Incompressible 32 KiB save (> 24000 packed base64 chars) sets save_attached=0 and omitted_save_bytes=32768 */
+  sf = fopen(sav_path, "wb");
+  CHECK(sf != NULL && fwrite(rand32, 1u, 32768u, sf) == 32768u && fclose(sf) == 0, "write incompressible 32KiB save");
+  CHECK(dp_report_session_snapshot_save(big_rec, sav_path), "snapshot incompressible 32KiB save");
+  CHECK(big_rec->kept_save == 1 && big_rec->save_attached == 0 && big_rec->omitted_save_bytes == 32768u &&
+        big_rec->initial_save != NULL && big_rec->initial_save_size == 32768u,
+        ">24000 b64 save marks save_attached=0 and omitted_save_bytes while keeping local copy");
   free(sav_path);
-  CHECK(big_rec->kept_save == 1 && big_rec->initial_save == NULL && big_rec->initial_save_size == 0u,
-        ">128KiB save sets kept_save without payload");
   dp_report_session_free(big_rec);
   free(big_rec);
   free(flash128);

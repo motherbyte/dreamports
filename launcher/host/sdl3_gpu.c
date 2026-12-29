@@ -269,6 +269,29 @@ typedef struct sdl3_pipe_entry {
   SDL_GPUGraphicsPipeline *pipeline;
 } sdl3_pipe_entry;
 
+#define SDL3_TEX_CACHE_INIT_CAP 512u
+#define SDL3_TEX_CACHE_INIT_MAX 256u
+#define SDL3_TEX_CACHE_HARD_MAX 4096u
+
+typedef struct sdl3_tex_entry {
+  uint32_t id;
+  int width;
+  int height;
+  uint64_t content_hash;
+  uint64_t last_frame;
+  SDL_GPUTexture *texture;
+  uint8_t occupied;
+} sdl3_tex_entry;
+
+typedef struct sdl3_tex_upload {
+  SDL_GPUTexture *texture;
+  const uint32_t *rgba;
+  uint32_t width;
+  uint32_t height;
+  uint32_t xfer_offset;
+  uint32_t byte_size;
+} sdl3_tex_upload;
+
 typedef struct sdl3_expanded_draw {
   dp_gpu_state state;
   dp_gpu_topology topo;
@@ -294,6 +317,17 @@ typedef struct sdl3_gpu_impl {
   SDL_GPUTransferBuffer *vertex_xfer;
   uint32_t vertex_cap_bytes;
 
+  SDL_GPUTransferBuffer *tex_upload_xfer;
+  uint32_t tex_upload_cap_bytes;
+  sdl3_tex_upload *tex_uploads;
+  uint32_t tex_uploads_cap;
+
+  sdl3_tex_entry *tex_table;
+  uint32_t tex_table_cap;
+  uint32_t tex_count;
+  uint32_t tex_max_entries;
+  uint64_t frame_counter;
+
   sdl3_pipe_entry *pipelines;
   uint32_t pipeline_count;
   uint32_t pipeline_cap;
@@ -303,6 +337,47 @@ typedef struct sdl3_gpu_impl {
   sdl3_expanded_draw *expanded_draws;
   uint32_t expanded_draw_cap;
 } sdl3_gpu_impl;
+
+static uint32_t sdl3_hash_u32(uint32_t x) {
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  x ^= x >> 16;
+  return x;
+}
+
+static uint64_t sdl3_hash_rgba(const uint32_t *rgba, int width, int height) {
+  uint64_t h = 14695981039346656037ull;
+  size_t n = (size_t)width * (size_t)height;
+  size_t i = 0u;
+  for (; i + 1u < n; i += 2u) {
+    uint64_t pair = (uint64_t)rgba[i] | ((uint64_t)rgba[i + 1u] << 32);
+    h ^= pair;
+    h *= 1099511628211ull;
+  }
+  if (i < n) {
+    h ^= (uint64_t)rgba[i];
+    h *= 1099511628211ull;
+  }
+  return h;
+}
+
+static uint32_t sdl3_expand_count(const dp_gpu_draw_call *draw, uint32_t src_vert_count) {
+  if (!draw || draw->first_vertex >= src_vert_count) return 0u;
+  uint32_t avail = src_vert_count - draw->first_vertex;
+  uint32_t count = draw->vertex_count < avail ? draw->vertex_count : avail;
+  switch (draw->state.topology) {
+    case DP_GPU_TOPOLOGY_LINES: return (count / 2u) * 2u;
+    case DP_GPU_TOPOLOGY_LINE_STRIP: return count >= 2u ? (count - 1u) * 2u : 0u;
+    case DP_GPU_TOPOLOGY_POINTS: return count * 6u;
+    case DP_GPU_TOPOLOGY_SPRITES: return (count / 2u) * 6u;
+    case DP_GPU_TOPOLOGY_TRIANGLES: return (count / 3u) * 3u;
+    case DP_GPU_TOPOLOGY_TRIANGLE_STRIP:
+    case DP_GPU_TOPOLOGY_TRIANGLE_FAN: return count >= 3u ? (count - 2u) * 3u : 0u;
+    default: return 0u;
+  }
+}
 
 static void set_sdl3_err(char *err, size_t err_size, const char *prefix) {
   if (!err || err_size == 0u) return;
@@ -551,6 +626,128 @@ static int ensure_vertex_buf(sdl3_gpu_impl *g, uint32_t needed_bytes, char *err,
   return 1;
 }
 
+static int ensure_tex_upload_xfer(sdl3_gpu_impl *g, uint32_t needed_bytes, char *err, size_t err_size) {
+  if (needed_bytes == 0u) return 1;
+  if (needed_bytes <= g->tex_upload_cap_bytes && g->tex_upload_xfer) return 1;
+  uint32_t new_cap = g->tex_upload_cap_bytes ? g->tex_upload_cap_bytes : 65536u;
+  while (new_cap < needed_bytes) {
+    if (new_cap > (1u << 28)) { new_cap = needed_bytes; break; }
+    new_cap *= 2u;
+  }
+  if (g->tex_upload_xfer) {
+    SDL_ReleaseGPUTransferBuffer(g->device, g->tex_upload_xfer);
+    g->tex_upload_xfer = NULL;
+  }
+  g->tex_upload_cap_bytes = 0u;
+  SDL_GPUTransferBufferCreateInfo xi;
+  memset(&xi, 0, sizeof xi);
+  xi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+  xi.size = new_cap;
+  g->tex_upload_xfer = SDL_CreateGPUTransferBuffer(g->device, &xi);
+  if (!g->tex_upload_xfer) {
+    set_sdl3_err(err, err_size, "SDL_CreateGPUTransferBuffer texture staging failed");
+    return 0;
+  }
+  g->tex_upload_cap_bytes = new_cap;
+  return 1;
+}
+
+static int sdl3_tex_table_ensure(sdl3_gpu_impl *g, uint32_t min_cap) {
+  if (g->tex_table && g->tex_table_cap >= min_cap) return 1;
+  uint32_t ncap = g->tex_table_cap ? g->tex_table_cap : SDL3_TEX_CACHE_INIT_CAP;
+  while (ncap < min_cap) ncap *= 2u;
+  sdl3_tex_entry *nt = (sdl3_tex_entry *)calloc(ncap, sizeof(*nt));
+  if (!nt) return 0;
+  uint32_t nmask = ncap - 1u;
+  if (g->tex_table) {
+    for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+      if (!g->tex_table[i].occupied) continue;
+      uint32_t pos = sdl3_hash_u32(g->tex_table[i].id) & nmask;
+      while (nt[pos].occupied) pos = (pos + 1u) & nmask;
+      nt[pos] = g->tex_table[i];
+    }
+    free(g->tex_table);
+  }
+  g->tex_table = nt;
+  g->tex_table_cap = ncap;
+  if (g->tex_max_entries == 0u) g->tex_max_entries = SDL3_TEX_CACHE_INIT_MAX;
+  return 1;
+}
+
+static sdl3_tex_entry *sdl3_tex_find(sdl3_gpu_impl *g, uint32_t id, uint32_t *out_slot) {
+  if (!g->tex_table || g->tex_table_cap == 0u) return NULL;
+  uint32_t mask = g->tex_table_cap - 1u;
+  uint32_t pos = sdl3_hash_u32(id) & mask;
+  for (uint32_t probe = 0u; probe < g->tex_table_cap; probe++) {
+    sdl3_tex_entry *e = &g->tex_table[pos];
+    if (!e->occupied) {
+      if (out_slot) *out_slot = pos;
+      return NULL;
+    }
+    if (e->id == id) {
+      if (out_slot) *out_slot = pos;
+      return e;
+    }
+    pos = (pos + 1u) & mask;
+  }
+  return NULL;
+}
+
+static void sdl3_tex_remove_slot(sdl3_gpu_impl *g, uint32_t idx) {
+  uint32_t mask = g->tex_table_cap - 1u;
+  if (g->tex_table[idx].texture) {
+    SDL_ReleaseGPUTexture(g->device, g->tex_table[idx].texture);
+  }
+  g->tex_table[idx].occupied = 0u;
+  g->tex_table[idx].texture = NULL;
+  g->tex_count--;
+
+  uint32_t empty = idx;
+  uint32_t cur = (idx + 1u) & mask;
+  while (g->tex_table[cur].occupied) {
+    uint32_t home = sdl3_hash_u32(g->tex_table[cur].id) & mask;
+    uint32_t dist_cur = (cur - home) & mask;
+    uint32_t dist_empty = (empty - home) & mask;
+    if (dist_empty < dist_cur) {
+      g->tex_table[empty] = g->tex_table[cur];
+      g->tex_table[cur].occupied = 0u;
+      g->tex_table[cur].texture = NULL;
+      empty = cur;
+    }
+    cur = (cur + 1u) & mask;
+  }
+}
+
+static int sdl3_tex_evict_lru(sdl3_gpu_impl *g) {
+  if (!g->tex_table || g->tex_count == 0u) return 0;
+  uint32_t best_slot = UINT32_MAX;
+  uint64_t oldest = UINT64_MAX;
+  for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+    if (!g->tex_table[i].occupied) continue;
+    if (g->tex_table[i].last_frame < g->frame_counter && g->tex_table[i].last_frame < oldest) {
+      oldest = g->tex_table[i].last_frame;
+      best_slot = i;
+    }
+  }
+  if (best_slot == UINT32_MAX) return 0;
+  sdl3_tex_remove_slot(g, best_slot);
+  return 1;
+}
+
+static SDL_GPUTexture *sdl3_create_sampled_tex(SDL_GPUDevice *dev, int w, int h) {
+  SDL_GPUTextureCreateInfo tci;
+  memset(&tci, 0, sizeof tci);
+  tci.type = SDL_GPU_TEXTURETYPE_2D;
+  tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+  tci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+  tci.width = (Uint32)w;
+  tci.height = (Uint32)h;
+  tci.layer_count_or_depth = 1u;
+  tci.num_levels = 1u;
+  tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
+  return SDL_CreateGPUTexture(dev, &tci);
+}
+
 static int sdl3_gpu_render(
   dp_gpu_backend *self,
   const dp_gpu_frame *frame,
@@ -590,7 +787,7 @@ static int sdl3_gpu_render(
   for (uint32_t di = 0u; di < frame->draw_count; di++) {
     const dp_gpu_draw_call *draw = &frame->draws[di];
     dp_gpu_topology topo = DP_GPU_TOPOLOGY_TRIANGLES;
-    uint32_t n = dp_gpu_expand_draw(draw, frame->vertices, frame->vertex_count, NULL, 0u, &topo);
+    uint32_t n = sdl3_expand_count(draw, frame->vertex_count);
     if (n == 0u) continue;
     if (total_verts + n > g->expanded_cap) {
       uint32_t cap = g->expanded_cap ? g->expanded_cap : 256u;
@@ -605,6 +802,7 @@ static int sdl3_gpu_render(
     }
     uint32_t wrote = dp_gpu_expand_draw(draw, frame->vertices, frame->vertex_count,
                                         g->expanded_verts + total_verts, g->expanded_cap - total_verts, &topo);
+    if (wrote == 0u) continue;
     g->expanded_draws[ed_count].state = draw->state;
     g->expanded_draws[ed_count].topo = topo;
     g->expanded_draws[ed_count].first_vert = total_verts;
@@ -625,60 +823,122 @@ static int sdl3_gpu_render(
     SDL_UnmapGPUTransferBuffer(g->device, g->vertex_xfer);
   }
 
-  SDL_GPUTexture **tex_handles = NULL;
-  SDL_GPUTransferBuffer **tex_xfers = NULL;
+  /* Persistent LRU texture cache with O(1) lookup and single reusable staging upload buffer. */
+  g->frame_counter++;
+  uint32_t upload_count = 0u;
+  uint32_t total_upload_bytes = 0u;
   uint32_t tex_count = frame->texture_count;
   if (tex_count > 0u && frame->textures) {
-    tex_handles = (SDL_GPUTexture **)calloc(tex_count, sizeof(*tex_handles));
-    tex_xfers = (SDL_GPUTransferBuffer **)calloc(tex_count, sizeof(*tex_xfers));
-    if (!tex_handles || !tex_xfers) {
-      free(tex_handles);
-      free(tex_xfers);
-      set_msg(err, err_size, "out of memory allocating SDL3 texture upload tables");
+    if (!sdl3_tex_table_ensure(g, SDL3_TEX_CACHE_INIT_CAP)) {
+      set_msg(err, err_size, "out of memory allocating SDL3 texture cache");
       return 0;
+    }
+    if (tex_count > g->tex_uploads_cap) {
+      sdl3_tex_upload *nu = (sdl3_tex_upload *)realloc(g->tex_uploads, (size_t)tex_count * sizeof(*nu));
+      if (!nu) {
+        set_msg(err, err_size, "out of memory allocating SDL3 texture upload queue");
+        return 0;
+      }
+      g->tex_uploads = nu;
+      g->tex_uploads_cap = tex_count;
     }
     for (uint32_t i = 0u; i < tex_count; i++) {
       const dp_gpu_texture_desc *td = &frame->textures[i];
       if (!td->rgba || td->width <= 0 || td->height <= 0) continue;
-      SDL_GPUTextureCreateInfo tci;
-      memset(&tci, 0, sizeof tci);
-      tci.type = SDL_GPU_TEXTURETYPE_2D;
-      tci.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-      tci.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-      tci.width = (Uint32)td->width;
-      tci.height = (Uint32)td->height;
-      tci.layer_count_or_depth = 1u;
-      tci.num_levels = 1u;
-      tci.sample_count = SDL_GPU_SAMPLECOUNT_1;
-      tex_handles[i] = SDL_CreateGPUTexture(g->device, &tci);
-
-      SDL_GPUTransferBufferCreateInfo txi;
-      memset(&txi, 0, sizeof txi);
-      txi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-      txi.size = (Uint32)((size_t)td->width * (size_t)td->height * 4u);
-      tex_xfers[i] = SDL_CreateGPUTransferBuffer(g->device, &txi);
-      if (tex_handles[i] && tex_xfers[i]) {
-        void *tm = SDL_MapGPUTransferBuffer(g->device, tex_xfers[i], false);
-        if (tm) {
-          memcpy(tm, td->rgba, txi.size);
-          SDL_UnmapGPUTransferBuffer(g->device, tex_xfers[i]);
+      uint64_t h_px = sdl3_hash_rgba(td->rgba, td->width, td->height);
+      uint32_t slot = 0u;
+      sdl3_tex_entry *e = sdl3_tex_find(g, td->id, &slot);
+      int need_upload = 0;
+      if (e) {
+        e->last_frame = g->frame_counter;
+        if (e->width == td->width && e->height == td->height && e->content_hash == h_px && e->texture) {
+          need_upload = 0;
+        } else {
+          if (e->width != td->width || e->height != td->height || !e->texture) {
+            if (e->texture) SDL_ReleaseGPUTexture(g->device, e->texture);
+            e->texture = sdl3_create_sampled_tex(g->device, td->width, td->height);
+            e->width = td->width;
+            e->height = td->height;
+          }
+          e->content_hash = h_px;
+          need_upload = (e->texture != NULL);
         }
+      } else {
+        if (g->tex_count >= g->tex_max_entries) {
+          if (!sdl3_tex_evict_lru(g)) {
+            if (g->tex_max_entries < SDL3_TEX_CACHE_HARD_MAX) {
+              g->tex_max_entries *= 2u;
+              if (!sdl3_tex_table_ensure(g, g->tex_max_entries * 2u)) {
+                set_msg(err, err_size, "out of memory growing SDL3 texture cache");
+                return 0;
+              }
+            } else {
+              for (uint32_t si = 0u; si < g->tex_table_cap; si++) {
+                if (g->tex_table[si].occupied) { sdl3_tex_remove_slot(g, si); break; }
+              }
+            }
+          }
+          (void)sdl3_tex_find(g, td->id, &slot);
+        } else if ((g->tex_count + 1u) * 2u >= g->tex_table_cap) {
+          if (!sdl3_tex_table_ensure(g, g->tex_table_cap * 2u)) {
+            set_msg(err, err_size, "out of memory resizing SDL3 texture cache");
+            return 0;
+          }
+          (void)sdl3_tex_find(g, td->id, &slot);
+        }
+        SDL_GPUTexture *ntex = sdl3_create_sampled_tex(g->device, td->width, td->height);
+        if (!ntex) continue;
+        e = &g->tex_table[slot];
+        e->id = td->id;
+        e->width = td->width;
+        e->height = td->height;
+        e->content_hash = h_px;
+        e->last_frame = g->frame_counter;
+        e->texture = ntex;
+        e->occupied = 1u;
+        g->tex_count++;
+        need_upload = 1;
       }
+      if (need_upload && e->texture) {
+        uint32_t sz = (uint32_t)((size_t)td->width * (size_t)td->height * 4u);
+        uint32_t off = (total_upload_bytes + 15u) & ~15u;
+        g->tex_uploads[upload_count].texture = e->texture;
+        g->tex_uploads[upload_count].rgba = td->rgba;
+        g->tex_uploads[upload_count].width = (uint32_t)td->width;
+        g->tex_uploads[upload_count].height = (uint32_t)td->height;
+        g->tex_uploads[upload_count].xfer_offset = off;
+        g->tex_uploads[upload_count].byte_size = sz;
+        upload_count++;
+        total_upload_bytes = off + sz;
+      }
+    }
+
+    if (upload_count > 0u) {
+      if (!ensure_tex_upload_xfer(g, total_upload_bytes, err, err_size)) return 0;
+      uint8_t *tm = (uint8_t *)SDL_MapGPUTransferBuffer(g->device, g->tex_upload_xfer, true);
+      if (!tm) {
+        set_sdl3_err(err, err_size, "SDL_MapGPUTransferBuffer texture staging failed");
+        return 0;
+      }
+      for (uint32_t i = 0u; i < upload_count; i++) {
+        memcpy(tm + g->tex_uploads[i].xfer_offset, g->tex_uploads[i].rgba, g->tex_uploads[i].byte_size);
+      }
+      SDL_UnmapGPUTransferBuffer(g->device, g->tex_upload_xfer);
     }
   }
 
   SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g->device);
   if (!cmd) {
     set_sdl3_err(err, err_size, "SDL_AcquireGPUCommandBuffer failed");
-    goto fail_textures;
+    return 0;
   }
 
-  if (total_verts > 0u || tex_count > 0u) {
+  if (total_verts > 0u || upload_count > 0u) {
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cmd);
     if (!cp) {
       set_sdl3_err(err, err_size, "SDL_BeginGPUCopyPass failed");
       SDL_CancelGPUCommandBuffer(cmd);
-      goto fail_textures;
+      return 0;
     }
     if (total_verts > 0u) {
       SDL_GPUTransferBufferLocation src;
@@ -690,18 +950,19 @@ static int sdl3_gpu_render(
       dst.size = vbytes;
       SDL_UploadToGPUBuffer(cp, &src, &dst, true);
     }
-    for (uint32_t i = 0u; i < tex_count; i++) {
-      if (!tex_handles[i] || !tex_xfers[i]) continue;
+    for (uint32_t i = 0u; i < upload_count; i++) {
+      const sdl3_tex_upload *u = &g->tex_uploads[i];
       SDL_GPUTextureTransferInfo tsrc;
       memset(&tsrc, 0, sizeof tsrc);
-      tsrc.transfer_buffer = tex_xfers[i];
-      tsrc.pixels_per_row = (Uint32)frame->textures[i].width;
-      tsrc.rows_per_layer = (Uint32)frame->textures[i].height;
+      tsrc.transfer_buffer = g->tex_upload_xfer;
+      tsrc.offset = u->xfer_offset;
+      tsrc.pixels_per_row = u->width;
+      tsrc.rows_per_layer = u->height;
       SDL_GPUTextureRegion tdst;
       memset(&tdst, 0, sizeof tdst);
-      tdst.texture = tex_handles[i];
-      tdst.w = (Uint32)frame->textures[i].width;
-      tdst.h = (Uint32)frame->textures[i].height;
+      tdst.texture = u->texture;
+      tdst.w = u->width;
+      tdst.h = u->height;
       tdst.d = 1u;
       SDL_UploadToGPUTexture(cp, &tsrc, &tdst, false);
     }
@@ -731,7 +992,7 @@ static int sdl3_gpu_render(
   if (!rp) {
     set_sdl3_err(err, err_size, "SDL_BeginGPURenderPass failed");
     SDL_CancelGPUCommandBuffer(cmd);
-    goto fail_textures;
+    return 0;
   }
 
   SDL_GPUViewport vp;
@@ -746,6 +1007,20 @@ static int sdl3_gpu_render(
 
   float vs_uni[4] = { 2.0f / (float)w, 2.0f / (float)h, 0.0f, 0.0f };
   SDL_PushGPUVertexUniformData(cmd, 0u, vs_uni, (Uint32)sizeof(vs_uni));
+
+  /* Bind the shared vertex buffer once per render pass instead of per draw call. */
+  if (g->vertex_buf && total_verts > 0u) {
+    SDL_GPUBufferBinding vbind;
+    memset(&vbind, 0, sizeof vbind);
+    vbind.buffer = g->vertex_buf;
+    vbind.offset = 0u;
+    SDL_BindGPUVertexBuffers(rp, 0u, &vbind, 1u);
+  }
+
+  SDL_GPUGraphicsPipeline *bound_pipe = NULL;
+  SDL_Rect last_sc = { -1, -1, -1, -1 };
+  SDL_GPUTexture *bound_tex = NULL;
+  SDL_GPUSampler *bound_samp = NULL;
 
   for (uint32_t i = 0u; i < ed_count; i++) {
     const sdl3_expanded_draw *ed = &g->expanded_draws[i];
@@ -770,7 +1045,10 @@ static int sdl3_gpu_render(
       sc.w = w;
       sc.h = h;
     }
-    SDL_SetGPUScissor(rp, &sc);
+    if (sc.x != last_sc.x || sc.y != last_sc.y || sc.w != last_sc.w || sc.h != last_sc.h) {
+      SDL_SetGPUScissor(rp, &sc);
+      last_sc = sc;
+    }
 
     sdl3_pipe_key key;
     memset(&key, 0, sizeof key);
@@ -782,16 +1060,11 @@ static int sdl3_gpu_render(
     if (!pipe) {
       SDL_EndGPURenderPass(rp);
       SDL_CancelGPUCommandBuffer(cmd);
-      goto fail_textures;
+      return 0;
     }
-    SDL_BindGPUGraphicsPipeline(rp, pipe);
-
-    if (g->vertex_buf) {
-      SDL_GPUBufferBinding vbind;
-      memset(&vbind, 0, sizeof vbind);
-      vbind.buffer = g->vertex_buf;
-      vbind.offset = 0u;
-      SDL_BindGPUVertexBuffers(rp, 0u, &vbind, 1u);
+    if (pipe != bound_pipe) {
+      SDL_BindGPUGraphicsPipeline(rp, pipe);
+      bound_pipe = pipe;
     }
 
     float fs_uni[12] = {
@@ -808,22 +1081,25 @@ static int sdl3_gpu_render(
     SDL_PushGPUFragmentUniformData(cmd, 0u, fs_uni, (Uint32)sizeof(fs_uni));
 
     SDL_GPUTexture *tex_handle = g->white_tex;
-    if (st->textured && tex_handles) {
-      for (uint32_t ti = 0u; ti < tex_count; ti++) {
-        if (frame->textures[ti].id == st->texture_id && tex_handles[ti]) {
-          tex_handle = tex_handles[ti];
-          break;
-        }
+    if (st->textured) {
+      sdl3_tex_entry *te = sdl3_tex_find(g, st->texture_id, NULL);
+      if (te && te->last_frame == g->frame_counter && te->texture) {
+        tex_handle = te->texture;
       }
     }
     int fi = st->filter == DP_GPU_FILTER_LINEAR ? 1 : 0;
     int wu = st->wrap_u == DP_GPU_WRAP_CLAMP ? 1 : 0;
     int wv = st->wrap_v == DP_GPU_WRAP_CLAMP ? 1 : 0;
-    SDL_GPUTextureSamplerBinding sbind;
-    memset(&sbind, 0, sizeof sbind);
-    sbind.texture = tex_handle;
-    sbind.sampler = g->samplers[fi][wu][wv];
-    SDL_BindGPUFragmentSamplers(rp, 0u, &sbind, 1u);
+    SDL_GPUSampler *samp = g->samplers[fi][wu][wv];
+    if (tex_handle != bound_tex || samp != bound_samp) {
+      SDL_GPUTextureSamplerBinding sbind;
+      memset(&sbind, 0, sizeof sbind);
+      sbind.texture = tex_handle;
+      sbind.sampler = samp;
+      SDL_BindGPUFragmentSamplers(rp, 0u, &sbind, 1u);
+      bound_tex = tex_handle;
+      bound_samp = samp;
+    }
 
     SDL_DrawGPUPrimitives(rp, ed->vert_count, 1u, ed->first_vert, 0u);
   }
@@ -833,7 +1109,7 @@ static int sdl3_gpu_render(
   if (!dl_pass) {
     set_sdl3_err(err, err_size, "SDL_BeginGPUCopyPass download failed");
     SDL_CancelGPUCommandBuffer(cmd);
-    goto fail_textures;
+    return 0;
   }
   SDL_GPUTextureRegion dl_src;
   memset(&dl_src, 0, sizeof dl_src);
@@ -852,7 +1128,7 @@ static int sdl3_gpu_render(
   SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
   if (!fence) {
     set_sdl3_err(err, err_size, "SDL_SubmitGPUCommandBufferAndAcquireFence failed");
-    goto fail_textures;
+    return 0;
   }
   SDL_WaitForGPUFences(g->device, true, &fence, 1u);
   SDL_ReleaseGPUFence(g->device, fence);
@@ -860,27 +1136,11 @@ static int sdl3_gpu_render(
   void *dl_mapped = SDL_MapGPUTransferBuffer(g->device, g->download_xfer, false);
   if (!dl_mapped) {
     set_sdl3_err(err, err_size, "SDL_MapGPUTransferBuffer download failed");
-    goto fail_textures;
+    return 0;
   }
   memcpy(out_rgba, dl_mapped, (size_t)w * (size_t)h * 4u);
   SDL_UnmapGPUTransferBuffer(g->device, g->download_xfer);
-
-  for (uint32_t i = 0u; i < tex_count; i++) {
-    if (tex_handles[i]) SDL_ReleaseGPUTexture(g->device, tex_handles[i]);
-    if (tex_xfers[i]) SDL_ReleaseGPUTransferBuffer(g->device, tex_xfers[i]);
-  }
-  free(tex_handles);
-  free(tex_xfers);
   return 1;
-
-fail_textures:
-  for (uint32_t i = 0u; i < tex_count; i++) {
-    if (tex_handles && tex_handles[i]) SDL_ReleaseGPUTexture(g->device, tex_handles[i]);
-    if (tex_xfers && tex_xfers[i]) SDL_ReleaseGPUTransferBuffer(g->device, tex_xfers[i]);
-  }
-  free(tex_handles);
-  free(tex_xfers);
-  return 0;
 }
 
 static void sdl3_gpu_destroy(dp_gpu_backend *self) {
@@ -888,6 +1148,14 @@ static void sdl3_gpu_destroy(dp_gpu_backend *self) {
   sdl3_gpu_impl *g = (sdl3_gpu_impl *)self->impl;
   if (g) {
     if (g->device) {
+      if (g->tex_table) {
+        for (uint32_t i = 0u; i < g->tex_table_cap; i++) {
+          if (g->tex_table[i].occupied && g->tex_table[i].texture) {
+            SDL_ReleaseGPUTexture(g->device, g->tex_table[i].texture);
+          }
+        }
+      }
+      if (g->tex_upload_xfer) SDL_ReleaseGPUTransferBuffer(g->device, g->tex_upload_xfer);
       for (uint32_t i = 0u; i < g->pipeline_count; i++) {
         if (g->pipelines[i].pipeline) SDL_ReleaseGPUGraphicsPipeline(g->device, g->pipelines[i].pipeline);
       }
@@ -907,6 +1175,8 @@ static void sdl3_gpu_destroy(dp_gpu_backend *self) {
       if (g->fs) SDL_ReleaseGPUShader(g->device, g->fs);
       SDL_DestroyGPUDevice(g->device);
     }
+    free(g->tex_table);
+    free(g->tex_uploads);
     free(g->expanded_verts);
     free(g->expanded_draws);
     free(g);

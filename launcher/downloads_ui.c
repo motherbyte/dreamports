@@ -29,8 +29,62 @@ enum {
   DL_FOC_ROW = 0,
   DL_FOC_SOURCES = 1,
   DL_FOC_REFRESH = 2,
-  DL_FOC_BACK = 3
+  DL_FOC_BACK = 3,
+  DL_FOC_CANCEL = 4
 };
+
+/* Draws a 2px-bordered notched box whose outer edges sit strictly inside [x, x + w) x [y, y + h). */
+static void draw_outer_notched(
+  uint32_t *fb,
+  int W,
+  int H,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border
+) {
+  if (w <= 4 || h <= 4) return;
+  dp_ui_draw_notched_box(fb, W, H, x + 2, y + 2, w - 4, h - 4, fill, border, 2);
+}
+
+static double abs_d(double v) {
+  return v < 0.0 ? -v : v;
+}
+
+static void strip_trailing_dots(const char *src, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  snprintf(out, out_sz, "%s", src ? src : "");
+  size_t len = strlen(out);
+  while (len > 0u && out[len - 1u] == '.') out[--len] = '\0';
+}
+
+static void format_bytes_short(uint64_t bytes, char *out, size_t out_sz) {
+  if (bytes >= 1024u * 1024u * 1024u) {
+    snprintf(out, out_sz, "%.1f GiB", (double)bytes / (1024.0 * 1024.0 * 1024.0));
+  } else if (bytes >= 1024u * 1024u) {
+    snprintf(out, out_sz, "%.1f MiB", (double)bytes / (1024.0 * 1024.0));
+  } else if (bytes >= 1024u) {
+    snprintf(out, out_sz, "%.0f KiB", (double)bytes / 1024.0);
+  } else {
+    snprintf(out, out_sz, "%llu B", (unsigned long long)bytes);
+  }
+}
+
+static void format_eta_short(uint64_t rem_bytes, uint64_t bps, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (bps == 0u || rem_bytes == 0u) return;
+  uint64_t secs = (rem_bytes + bps - 1u) / bps;
+  if (secs < 60u) {
+    snprintf(out, out_sz, "%llus left", (unsigned long long)secs);
+  } else if (secs < 3600u) {
+    snprintf(out, out_sz, "%llum %02llus left", (unsigned long long)(secs / 60u), (unsigned long long)(secs % 60u));
+  } else {
+    snprintf(out, out_sz, "%lluh %02llum left", (unsigned long long)(secs / 3600u), (unsigned long long)((secs % 3600u) / 60u));
+  }
+}
 
 typedef struct dl_layout {
   int w, h;
@@ -50,6 +104,7 @@ typedef struct dl_layout {
   int fld_bx, fld_by, fld_bw, fld_bh;
   int hint_y;
   int busy_y, busy_h;
+  int cancel_x, cancel_y, cancel_w, cancel_h;
   int list_y;
   int row_pad;
   int row_h;
@@ -118,6 +173,9 @@ static void step_smooth_scroll(double *vis, int target, uint32_t dt_ms, int calm
 
 static int effective_games_zone(const dp_downloads_ui *ui, int cnt) {
   if (!ui) return DL_FOC_ROW;
+  if (ui->focus_zone == DL_FOC_CANCEL && !ui->busy) {
+    return (cnt > 0) ? DL_FOC_ROW : DL_FOC_REFRESH;
+  }
   if (cnt <= 0 && ui->focus_zone == DL_FOC_ROW) return DL_FOC_REFRESH;
   return ui->focus_zone;
 }
@@ -369,7 +427,14 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
     int after_sub = lay->sub_y + SUB_LINE + (compact ? 14 : 20);
     if (ui && ui->busy) {
       lay->busy_y = after_sub;
-      lay->busy_h = 36;
+      lay->busy_h = compact ? 58 : 64;
+      lay->cancel_w = dp_font_measure(DP_FONT_13_5, "Cancel") + 24;
+      lay->cancel_h = phone ? DP_TOK_TOUCH_BTN_MIN_H : 30;
+      lay->cancel_x = lay->list_x + lay->list_w - 14 - lay->cancel_w;
+      lay->cancel_y = lay->busy_y + 8;
+      if (lay->cancel_y + lay->cancel_h > lay->busy_y + lay->busy_h - 6) {
+        lay->cancel_y = lay->busy_y + (lay->busy_h - lay->cancel_h) / 2;
+      }
       lay->list_y = lay->busy_y + lay->busy_h + 12;
     } else {
       lay->list_y = after_sub;
@@ -441,7 +506,10 @@ static void clamp_state(dp_downloads_ui *ui, const dp_download_list *list, const
   }
 
   int cnt = dl_row_count(list);
-  if (ui->focus_zone < DL_FOC_ROW || ui->focus_zone > DL_FOC_BACK) ui->focus_zone = DL_FOC_ROW;
+  if (ui->focus_zone < DL_FOC_ROW || ui->focus_zone > DL_FOC_CANCEL) ui->focus_zone = DL_FOC_ROW;
+  if (ui->focus_zone == DL_FOC_CANCEL && !ui->busy) {
+    ui->focus_zone = (cnt > 0) ? DL_FOC_ROW : DL_FOC_REFRESH;
+  }
   if (cnt <= 0) {
     ui->selected = 0;
   } else {
@@ -469,7 +537,7 @@ static void show_selected(dp_downloads_ui *ui, const dl_layout *lay) {
     set_scroll_target(ui, next, 0);
     return;
   }
-  if (ui->focus_zone == DL_FOC_SOURCES || ui->focus_zone == DL_FOC_REFRESH) {
+  if (ui->focus_zone == DL_FOC_SOURCES || ui->focus_zone == DL_FOC_REFRESH || ui->focus_zone == DL_FOC_CANCEL) {
     set_scroll_target(ui, 0, 0);
     return;
   }
@@ -497,6 +565,7 @@ void dp_downloads_ui_init(dp_downloads_ui *ui) {
   ui->prev_mouse_y = -1;
   ui->mouse_seen = 0;
   ui->last_sound = -1;
+  ui->progress_pct = -1;
   ui->focus_zone = DL_FOC_ROW;
   ui->source_selected = -2;
   ui->theme_pref = DP_THEME_SYSTEM;
@@ -591,7 +660,59 @@ void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading) {
 void dp_downloads_ui_set_busy(dp_downloads_ui *ui, int busy, const char *label) {
   if (!ui) return;
   ui->busy = busy ? 1 : 0;
-  snprintf(ui->busy_label, sizeof ui->busy_label, "%s", (busy && label && label[0]) ? label : "");
+  if (ui->busy) {
+    strip_trailing_dots((label && label[0]) ? label : "", ui->busy_label, sizeof ui->busy_label);
+    ui->failed_id[0] = '\0';
+    ui->failed_reason[0] = '\0';
+  } else {
+    ui->busy_label[0] = '\0';
+    ui->progress_pct = -1;
+    ui->progress_done = 0u;
+    ui->progress_total = 0u;
+    ui->progress_bps = 0u;
+    ui->progress_phase[0] = '\0';
+  }
+}
+
+void dp_downloads_ui_set_progress(
+  dp_downloads_ui *ui,
+  int pct,
+  uint64_t done,
+  uint64_t total,
+  uint64_t bps,
+  const char *phase
+) {
+  if (!ui) return;
+  if (pct < -1) pct = -1;
+  if (pct > 100) pct = 100;
+  ui->progress_pct = pct;
+  ui->progress_done = done;
+  ui->progress_total = total;
+  ui->progress_bps = bps;
+  strip_trailing_dots(phase ? phase : "", ui->progress_phase, sizeof ui->progress_phase);
+}
+
+void dp_downloads_ui_set_failed(dp_downloads_ui *ui, const char *failed_id, const char *reason) {
+  if (!ui) return;
+  snprintf(ui->failed_id, sizeof ui->failed_id, "%s", failed_id ? failed_id : "");
+  snprintf(ui->failed_reason, sizeof ui->failed_reason, "%s", reason ? reason : "");
+}
+
+void dp_downloads_ui_set_active_source(dp_downloads_ui *ui, const char *raw_source) {
+  if (!ui) return;
+  snprintf(ui->active_source, sizeof ui->active_source, "%s", raw_source ? raw_source : "");
+}
+
+int dp_downloads_ui_is_animating(const dp_downloads_ui *ui) {
+  if (!ui) return 0;
+  if (ui->view_anim.phase == 1 || ui->view_anim.phase == 2) return 1;
+  if (ui->animate_scroll && ui->view_anim.motion != DP_MOTION_CALM &&
+      abs_d(ui->scroll_vis - (double)ui->scroll) > 0.5) {
+    return 1;
+  }
+  if ((ui->loading || ui->busy) && ui->view_anim.motion != DP_MOTION_CALM) return 1;
+  if (ui->source_editing && ui->view_anim.motion != DP_MOTION_CALM) return 1;
+  return 0;
 }
 
 void dp_downloads_ui_set_drag_hover(dp_downloads_ui *ui, int hover) {
@@ -757,15 +878,18 @@ static void draw_small_btn(
   dp_font_style font,
   int enabled, int hovered, int focused, int mouse_down,
   uint32_t active_bg, uint32_t active_fg,
+  int tight_focus,
   const dp_theme_palette *pal
 ) {
   int dy = (enabled && hovered && mouse_down) ? 2 : 0;
   uint32_t bg = !enabled ? pal->hollow : (active_bg ? active_bg : (hovered ? pal->hover : pal->paper));
   uint32_t br = !enabled ? pal->line : (hovered ? pal->blue : pal->line);
   uint32_t fg = !enabled ? pal->dim : (active_fg ? active_fg : pal->ink);
-  dp_ui_draw_notched_box(band, W, BH, x, y + dy, w, h, bg, br, 2);
+  draw_outer_notched(band, W, BH, x, y + dy, w, h, bg, br);
   if (focused) {
-    dp_ui_draw_outline(band, W, BH, x, y + dy, w, h, DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+    dp_ui_draw_outline(band, W, BH, x, y + dy, w, h,
+                       tight_focus ? DP_TOK_FOCUS_OFFSET_TIGHT : DP_TOK_FOCUS_OFFSET,
+                       DP_TOK_FOCUS_THICK, pal->focus);
   }
   int lw = dp_font_measure(font, label);
   dp_font_draw(band, W, BH, x + (w - lw) / 2, text_y(y + dy, h, font), font, fg, label);
@@ -786,7 +910,7 @@ static void draw_header_action_btn(
   uint32_t bg = !enabled ? pal->hollow : (hovered ? pal->hover : pal->paper);
   uint32_t br = !enabled ? pal->line : (hovered ? pal->blue : pal->line);
   uint32_t fg = !enabled ? pal->dim : pal->ink;
-  dp_ui_draw_notched_box(band, W, BH, x, y + dy, w, h, bg, br, 2);
+  draw_outer_notched(band, W, BH, x, y + dy, w, h, bg, br);
   if (focused) {
     dp_ui_draw_outline(band, W, BH, x, y + dy, w, h, DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
   }
@@ -845,7 +969,6 @@ static dp_downloads_action step_sources_input(
   uint32_t ui_keys,
   int mouse_x,
   int mouse_y,
-  int mouse_moved,
   int mouse_clicked,
   int *out_index
 ) {
@@ -867,39 +990,6 @@ static dp_downloads_action step_sources_input(
   int draw_scroll = current_draw_scroll(ui, lay->max_scroll);
   int in_band = (mouse_x >= 0 && mouse_y >= lay->band_y && mouse_y < lay->band_y + lay->band_h);
   int py = in_band ? (mouse_y - lay->band_y + draw_scroll) : -100000;
-
-  if (mouse_moved && mouse_x >= 0 && mouse_y >= 0) {
-    if (point_in_box(mouse_x, mouse_y, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h)) {
-      ui->source_selected = ui->source_count;
-      ui->keyed = 0;
-    } else if (in_band && !ui->sources_are_default &&
-               point_in_box(mouse_x, py, lay->reset_x, lay->reset_y, lay->reset_w, lay->reset_h)) {
-      ui->source_selected = -3;
-      ui->keyed = 0;
-    } else if (in_band && point_in_box(mouse_x, py, lay->in_x, lay->in_y, lay->in_w, lay->in_h)) {
-      ui->source_selected = -2;
-      ui->source_subbtn = 0;
-      ui->keyed = 0;
-    } else if (in_band && point_in_box(mouse_x, py, lay->add_bx, lay->add_by, lay->add_bw, lay->add_bh)) {
-      ui->source_selected = -2;
-      ui->source_subbtn = 1;
-      ui->keyed = 0;
-    } else if (in_band && point_in_box(mouse_x, py, lay->fld_bx, lay->fld_by, lay->fld_bw, lay->fld_bh)) {
-      ui->source_selected = -2;
-      ui->source_subbtn = 2;
-      ui->keyed = 0;
-    } else if (in_band) {
-      for (int row = 0; row < ui->source_count; row++) {
-        int ry = lay->list_y + row * (lay->row_h + 2);
-        if (point_in_box(mouse_x, py, lay->list_x, ry, lay->list_w, lay->row_h)) {
-          ui->source_selected = row;
-          ui->keyed = 0;
-          break;
-        }
-      }
-    }
-    sync_legacy_focus_flags(ui, games_cnt);
-  }
 
   if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
     if (point_in_box(mouse_x, mouse_y, lay->status.x, lay->status.y, lay->status.w, lay->status.h)) {
@@ -1086,8 +1176,6 @@ dp_downloads_action dp_downloads_ui_step_input(
   if (ui->view_anim.phase == 2 || ui->view_anim.phase == 3) return DP_DOWNLOADS_ACT_NONE;
 
   int mouse_valid = (mouse_x >= 0 && mouse_y >= 0);
-  int mouse_moved = (mouse_valid && ui->mouse_seen &&
-                     (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y));
   if (mouse_valid) {
     ui->prev_mouse_x = mouse_x;
     ui->prev_mouse_y = mouse_y;
@@ -1103,7 +1191,7 @@ dp_downloads_action dp_downloads_ui_step_input(
   clamp_state(ui, list, &lay);
 
   if (ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
-    return step_sources_input(ui, list, &lay, ui_keys, mouse_x, mouse_y, mouse_moved, mouse_clicked, out_index);
+    return step_sources_input(ui, list, &lay, ui_keys, mouse_x, mouse_y, mouse_clicked, out_index);
   }
 
   if (ui_keys & DP_UI_THEME) return DP_DOWNLOADS_ACT_THEME;
@@ -1131,29 +1219,6 @@ dp_downloads_action dp_downloads_ui_step_input(
   int has_launcher = dl_has_launcher(list);
   int cnt = dl_row_count(list);
 
-  if (mouse_moved) {
-    if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
-      ui->focus_zone = DL_FOC_BACK;
-      ui->keyed = 0;
-    } else if (in_band && point_in_box(mouse_x, py, lay.src_x, lay.src_y, lay.src_w, lay.src_h)) {
-      ui->focus_zone = DL_FOC_SOURCES;
-      ui->keyed = 0;
-    } else if (in_band && point_in_box(mouse_x, py, lay.ref_x, lay.ref_y, lay.ref_w, lay.ref_h)) {
-      ui->focus_zone = DL_FOC_REFRESH;
-      ui->keyed = 0;
-    } else if (in_band && cnt > 0) {
-      for (int row = 0; row < cnt; row++) {
-        if (point_in_box(mouse_x, py, lay.list_x, lay.rows_y[row], lay.list_w, lay.rows_h[row])) {
-          ui->focus_zone = DL_FOC_ROW;
-          ui->selected = row;
-          ui->keyed = 0;
-          break;
-        }
-      }
-    }
-    sync_legacy_focus_flags(ui, cnt);
-  }
-
   if (mouse_clicked && mouse_valid) {
     if (point_in_box(mouse_x, mouse_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h)) {
       return DP_DOWNLOADS_ACT_SOUND;
@@ -1162,6 +1227,13 @@ dp_downloads_action dp_downloads_ui_step_input(
       ui->focus_zone = DL_FOC_BACK;
       sync_legacy_focus_flags(ui, cnt);
       return DP_DOWNLOADS_ACT_BACK;
+    }
+    if (ui->busy && in_band &&
+        point_in_box(mouse_x, py, lay.cancel_x, lay.cancel_y, lay.cancel_w, lay.cancel_h)) {
+      ui->focus_zone = DL_FOC_CANCEL;
+      sync_legacy_focus_flags(ui, cnt);
+      emit_sound(ui, DP_UI_SND_CLOSE);
+      return DP_DOWNLOADS_ACT_CANCEL;
     }
     if (in_band && point_in_box(mouse_x, py, lay.src_x, lay.src_y, lay.src_w, lay.src_h)) {
       ui->focus_zone = DL_FOC_SOURCES;
@@ -1204,16 +1276,22 @@ dp_downloads_action dp_downloads_ui_step_input(
   if (ui_keys & DP_UI_UP) {
     if (ez == DL_FOC_SOURCES || ez == DL_FOC_REFRESH) {
       ui->focus_zone = DL_FOC_BACK;
+    } else if (ez == DL_FOC_CANCEL) {
+      ui->focus_zone = DL_FOC_SOURCES;
     } else if (ez == DL_FOC_BACK) {
       if (cnt > 0) {
         ui->focus_zone = DL_FOC_ROW;
         ui->selected = cnt - 1;
+      } else if (ui->busy) {
+        ui->focus_zone = DL_FOC_CANCEL;
       } else {
         ui->focus_zone = DL_FOC_REFRESH;
       }
     } else { /* DL_FOC_ROW */
       if (ui->selected > 0) {
         ui->selected--;
+      } else if (ui->busy) {
+        ui->focus_zone = DL_FOC_CANCEL;
       } else {
         ui->focus_zone = DL_FOC_SOURCES;
       }
@@ -1223,6 +1301,15 @@ dp_downloads_action dp_downloads_ui_step_input(
     show_selected(ui, &lay);
   } else if (ui_keys & DP_UI_DOWN) {
     if (ez == DL_FOC_SOURCES || ez == DL_FOC_REFRESH) {
+      if (ui->busy) {
+        ui->focus_zone = DL_FOC_CANCEL;
+      } else if (cnt > 0) {
+        ui->focus_zone = DL_FOC_ROW;
+        ui->selected = 0;
+      } else {
+        ui->focus_zone = DL_FOC_BACK;
+      }
+    } else if (ez == DL_FOC_CANCEL) {
       if (cnt > 0) {
         ui->focus_zone = DL_FOC_ROW;
         ui->selected = 0;
@@ -1281,6 +1368,10 @@ dp_downloads_action dp_downloads_ui_step_input(
     emit_sound(ui, (ui->focus_zone != prev_z || ui->selected != prev_s) ? DP_UI_SND_MOVE : DP_UI_SND_EDGE);
   } else if (ui_keys & (DP_UI_ACTIVATE | DP_UI_PLAY)) {
     if (ez == DL_FOC_BACK) return DP_DOWNLOADS_ACT_BACK;
+    if (ez == DL_FOC_CANCEL && ui->busy) {
+      emit_sound(ui, DP_UI_SND_CLOSE);
+      return DP_DOWNLOADS_ACT_CANCEL;
+    }
     if (ez == DL_FOC_SOURCES) {
       if (ui->busy) {
         emit_sound(ui, DP_UI_SND_EMPTY);
@@ -1331,6 +1422,34 @@ static void dl_chip_style(
   }
 }
 
+static int row_is_failed(const dp_downloads_ui *ui, const dp_download_list *list, int row) {
+  if (!ui || !ui->failed_id[0] || ui->busy || !list) return 0;
+  if (dl_has_launcher(list) && row == 0) {
+    return list->launcher.state != DP_DL_STATE_INSTALLED && strcmp(ui->failed_id, "launcher") == 0;
+  }
+  int idx = row - dl_has_launcher(list);
+  if (idx < 0 || (uint32_t)idx >= list->count) return 0;
+  return list->items[idx].state != DP_DL_STATE_INSTALLED && strcmp(ui->failed_id, list->items[idx].game_id) == 0;
+}
+
+static int source_is_active(const dp_downloads_ui *ui, const dp_download_list *list, const char *src) {
+  if (!src || !src[0]) return 0;
+  if (ui && ui->active_source[0] && strcmp(src, ui->active_source) == 0) return 1;
+  if (!list || !list->source_url[0]) return 0;
+  if (strcmp(src, list->source_url) == 0) return 1;
+  if (dp_profile_source_is_radicle(src)) {
+    char seed[256], rid[128], ref[128], sub[256];
+    if (dp_profile_parse_radicle_source(src, seed, sizeof seed, rid, sizeof rid, ref, sizeof ref, sub, sizeof sub) &&
+        rid[0]) {
+      if (seed[0] && strncmp(list->source_url, seed, strlen(seed)) != 0) return 0;
+      char needle[144];
+      snprintf(needle, sizeof needle, "/raw/%s/", rid);
+      if (strstr(list->source_url, needle) != NULL) return 1;
+    }
+  }
+  return 0;
+}
+
 static const char *source_kind_label(const char *src) {
   if (!src || !src[0]) return "Source";
   if (dp_profile_source_is_radicle(src)) return "Radicle repository";
@@ -1365,7 +1484,7 @@ static void render_sources_band(
     int rst_hov = point_in_box(hx, hy, lay->reset_x, lay->reset_y, lay->reset_w, lay->reset_h);
     int rst_foc = ui->keyed && ui->source_selected == -3;
     draw_small_btn(band, W, BH, lay->reset_x, lay->reset_y + oy, lay->reset_w, lay->reset_h,
-                   "Reset defaults", DP_FONT_13_5, 1, rst_hov, rst_foc, ui->mouse_down, 0u, 0u, pal);
+                   "Reset defaults", DP_FONT_13_5, 1, rst_hov, rst_foc, ui->mouse_down, 0u, 0u, 0, pal);
   }
 
   dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->add_y + oy, lay->list_w, lay->add_h,
@@ -1373,8 +1492,8 @@ static void render_sources_band(
   int in_hov = point_in_box(hx, hy, lay->in_x, lay->in_y, lay->in_w, lay->in_h);
   int in_foc = ui->keyed && ui->source_selected == -2 && ui->source_subbtn == 0;
   uint32_t in_br = ui->source_editing ? pal->blue : (in_hov ? pal->sky : pal->line);
-  dp_ui_draw_notched_box(band, W, BH, lay->in_x, lay->in_y + oy, lay->in_w, lay->in_h,
-                         pal->hollow, in_br, 2);
+  draw_outer_notched(band, W, BH, lay->in_x, lay->in_y + oy, lay->in_w, lay->in_h,
+                     pal->hollow, in_br);
   if (ui->source_editing) {
     dp_ui_draw_outline(band, W, BH, lay->in_x, lay->in_y + oy, lay->in_w, lay->in_h,
                        DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
@@ -1419,12 +1538,12 @@ static void render_sources_band(
   uint32_t add_bg = ui->source_input[0] ? pal->sky : 0u;
   uint32_t add_fg = ui->source_input[0] ? DP_TOK_ON_SKY : 0u;
   draw_small_btn(band, W, BH, lay->add_bx, lay->add_by + oy, lay->add_bw, lay->add_bh,
-                 "Add", DP_FONT_13_5, 1, add_hov, add_foc, ui->mouse_down, add_bg, add_fg, pal);
+                 "Add", DP_FONT_13_5, 1, add_hov, add_foc, ui->mouse_down, add_bg, add_fg, 1, pal);
 
   int fld_hov = point_in_box(hx, hy, lay->fld_bx, lay->fld_by, lay->fld_bw, lay->fld_bh);
   int fld_foc = ui->keyed && ui->source_selected == -2 && ui->source_subbtn == 2;
   draw_small_btn(band, W, BH, lay->fld_bx, lay->fld_by + oy, lay->fld_bw, lay->fld_bh,
-                 "Folder", DP_FONT_13_5, 1, fld_hov, fld_foc, ui->mouse_down, 0u, 0u, pal);
+                 "Folder", DP_FONT_13_5, 1, fld_hov, fld_foc, ui->mouse_down, 0u, 0u, 1, pal);
 
   int hy_hint = lay->hint_y + oy;
   if (ui->input_mode == DP_UI_INPUT_PAD) {
@@ -1492,7 +1611,7 @@ static void render_sources_band(
     dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(ty, LABEL_LINE, DP_FONT_15),
                          max_tw, DP_FONT_15, pal->ink, title);
 
-    int active = (list && list->source_url[0] && strcmp(ui->sources[row], list->source_url) == 0);
+    int active = source_is_active(ui, list, ui->sources[row]);
     char desc[96];
     snprintf(desc, sizeof desc, "%s%s", source_kind_label(ui->sources[row]), active ? "  \xC2\xB7  Active" : "");
     dp_font_draw_clipped(band, W, BH, lay->list_x + 16, text_y(ty + LABEL_LINE + DESC_GAP, DESC_LINE, DP_FONT_13_5),
@@ -1500,13 +1619,13 @@ static void render_sources_band(
 
     draw_small_btn(band, W, BH, ux, by + oy, uw, bh, "Up", DP_FONT_12_5,
                    row > 0, point_in_box(hx, hy, ux, by, uw, bh),
-                   foc && ui->source_subbtn == 0, ui->mouse_down, 0u, 0u, pal);
+                   foc && ui->source_subbtn == 0, ui->mouse_down, 0u, 0u, 1, pal);
     draw_small_btn(band, W, BH, dx, by + oy, dw, bh, "Dn", DP_FONT_12_5,
                    row + 1 < ui->source_count, point_in_box(hx, hy, dx, by, dw, bh),
-                   foc && ui->source_subbtn == 1, ui->mouse_down, 0u, 0u, pal);
+                   foc && ui->source_subbtn == 1, ui->mouse_down, 0u, 0u, 1, pal);
     draw_small_btn(band, W, BH, rx, by + oy, rw, bh, "Del", DP_FONT_12_5,
                    1, point_in_box(hx, hy, rx, by, rw, bh),
-                   foc && ui->source_subbtn == 2, ui->mouse_down, 0u, 0u, pal);
+                   foc && ui->source_subbtn == 2, ui->mouse_down, 0u, 0u, 1, pal);
   }
 }
 
@@ -1575,12 +1694,100 @@ void dp_downloads_ui_render(
       if (ui->busy && lay.busy_h > 0) {
         static const char *const DOTS[4] = { "", ".", "..", "..." };
         int dot_idx = (ui->view_anim.motion == DP_MOTION_CALM) ? 3 : (int)((ui->anim_ms / 300u) % 4u);
-        char bmsg[96];
-        snprintf(bmsg, sizeof bmsg, "%s%s", ui->busy_label[0] ? ui->busy_label : "Working", DOTS[dot_idx]);
+        char clean_lbl[64];
+        strip_trailing_dots(ui->busy_label[0] ? ui->busy_label : "Working", clean_lbl, sizeof clean_lbl);
+        char bmsg[144];
+        if (ui->progress_phase[0]) {
+          snprintf(bmsg, sizeof bmsg, "%s  \xC2\xB7  %s%s", clean_lbl, ui->progress_phase, DOTS[dot_idx]);
+        } else {
+          snprintf(bmsg, sizeof bmsg, "%s%s", clean_lbl, DOTS[dot_idx]);
+        }
         dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.busy_y + oy, lay.list_w, lay.busy_h,
                                pal->hover, pal->blue, 2);
-        dp_font_draw_clipped(band, W, BH, lay.list_x + 14, text_y(lay.busy_y + oy, lay.busy_h, DP_FONT_13_5),
-                             lay.list_w - 28, DP_FONT_13_5, pal->ink, bmsg);
+        int lbl_max_w = lay.cancel_x - (lay.list_x + 14) - 12;
+        if (lbl_max_w < 60) lbl_max_w = 60;
+        dp_font_draw_clipped(band, W, BH, lay.list_x + 14, text_y(lay.busy_y + 10 + oy, 20, DP_FONT_13_5),
+                             lbl_max_w, DP_FONT_13_5, pal->ink, bmsg);
+
+        int cancel_hov = point_in_box(hx, hy, lay.cancel_x, lay.cancel_y, lay.cancel_w, lay.cancel_h);
+        int cancel_foc = ui->keyed && ez == DL_FOC_CANCEL;
+        draw_small_btn(band, W, BH, lay.cancel_x, lay.cancel_y + oy, lay.cancel_w, lay.cancel_h,
+                       "Cancel", DP_FONT_13_5, 1, cancel_hov, cancel_foc, ui->mouse_down, 0u, 0u, 1, pal);
+
+        int eff_pct = ui->progress_pct;
+        if (eff_pct < 0 && ui->progress_total > 0u) {
+          eff_pct = (int)((ui->progress_done * 100u) / ui->progress_total);
+          if (eff_pct > 100) eff_pct = 100;
+        }
+        char stats[160];
+        stats[0] = '\0';
+        size_t spos = 0u;
+        if (eff_pct >= 0) {
+          int n = snprintf(stats + spos, sizeof stats - spos, "%d%%", eff_pct);
+          if (n > 0 && (size_t)n < sizeof stats - spos) spos += (size_t)n;
+        }
+        if (ui->progress_total > 0u) {
+          char d_str[32], t_str[32];
+          format_bytes_short(ui->progress_done, d_str, sizeof d_str);
+          format_bytes_short(ui->progress_total, t_str, sizeof t_str);
+          int n = snprintf(stats + spos, sizeof stats - spos, "%s%s / %s",
+                           spos > 0u ? "  \xC2\xB7  " : "", d_str, t_str);
+          if (n > 0 && (size_t)n < sizeof stats - spos) spos += (size_t)n;
+        } else if (ui->progress_done > 0u) {
+          char d_str[32];
+          format_bytes_short(ui->progress_done, d_str, sizeof d_str);
+          int n = snprintf(stats + spos, sizeof stats - spos, "%s%s",
+                           spos > 0u ? "  \xC2\xB7  " : "", d_str);
+          if (n > 0 && (size_t)n < sizeof stats - spos) spos += (size_t)n;
+        }
+        if (ui->progress_bps > 0u) {
+          char sp_str[32];
+          format_bytes_short(ui->progress_bps, sp_str, sizeof sp_str);
+          int n = snprintf(stats + spos, sizeof stats - spos, "%s%s/s",
+                           spos > 0u ? "  \xC2\xB7  " : "", sp_str);
+          if (n > 0 && (size_t)n < sizeof stats - spos) spos += (size_t)n;
+        }
+        if (ui->progress_bps > 0u && ui->progress_total > ui->progress_done) {
+          char eta[32];
+          format_eta_short(ui->progress_total - ui->progress_done, ui->progress_bps, eta, sizeof eta);
+          if (eta[0]) {
+            snprintf(stats + spos, sizeof stats - spos, "%s%s",
+                     spos > 0u ? "  \xC2\xB7  " : "", eta);
+          }
+        }
+
+        int bar_x = lay.list_x + 14;
+        int bar_y = lay.busy_y + lay.busy_h - 18 + oy;
+        int stats_w = stats[0] ? (dp_font_measure(DP_FONT_12_5, stats) + 12) : 0;
+        int bar_max_r = lay.cancel_x - 12;
+        int bar_w = (bar_max_r - bar_x) - stats_w;
+        if (bar_w < 60) {
+          bar_w = (lay.list_x + lay.list_w - 14 - bar_x) - stats_w;
+          if (bar_w < 48) bar_w = 48;
+        }
+        dp_ui_fill_rect(band, W, BH, bar_x, bar_y, bar_w, 8, pal->line);
+        if (eff_pct >= 0) {
+          int fw = (bar_w * eff_pct) / 100;
+          if (eff_pct > 0 && fw < 2) fw = 2;
+          if (fw > bar_w) fw = bar_w;
+          dp_ui_fill_rect(band, W, BH, bar_x, bar_y, fw, 8, pal->blue);
+        } else {
+          int sw = bar_w / 3;
+          if (sw < 16) sw = 16;
+          int travel = bar_w - sw;
+          int pos = (ui->view_anim.motion == DP_MOTION_CALM || travel <= 0)
+            ? (travel / 2)
+            : (int)(((ui->anim_ms / 16u) % (uint32_t)(travel * 2)));
+          if (pos > travel) pos = travel * 2 - pos;
+          dp_ui_fill_rect(band, W, BH, bar_x + pos, bar_y, sw, 8, pal->blue);
+        }
+        if (stats[0]) {
+          int st_max = (lay.list_x + lay.list_w - 14) - (bar_x + bar_w + 10);
+          if (st_max > 24) {
+            dp_font_draw_clipped(band, W, BH, bar_x + bar_w + 10, text_y(bar_y - 4, 16, DP_FONT_12_5),
+                                 st_max, DP_FONT_12_5, pal->dim, stats);
+          }
+        }
       }
 
       dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
@@ -1619,7 +1826,13 @@ void dp_downloads_ui_render(
           const char *chip_lbl = "Get";
           uint32_t chip_bg = pal->sky;
           uint32_t chip_fg = DP_TOK_ON_SKY;
-          dl_chip_style(state, is_launcher, (hov || foc) && !ui->busy, pal, &chip_lbl, &chip_bg, &chip_fg);
+          if (row_is_failed(ui, list, row)) {
+            chip_lbl = "Retry";
+            chip_bg = pal->err;
+            chip_fg = pal->on_act;
+          } else {
+            dl_chip_style(state, is_launcher, (hov || foc) && !ui->busy, pal, &chip_lbl, &chip_bg, &chip_fg);
+          }
 
           int clw = dp_font_measure(DP_FONT_13_5, chip_lbl);
           int cx, cw, max_tw;
@@ -1634,7 +1847,7 @@ void dp_downloads_ui_render(
             chip_bg = pal->hollow;
             chip_fg = pal->dim;
           }
-          dp_ui_draw_notched_box(band, W, BH, cx, cy, cw, chip_h, chip_bg, ui->busy ? pal->line : chip_bg, 2);
+          draw_outer_notched(band, W, BH, cx, cy, cw, chip_h, chip_bg, ui->busy ? pal->line : chip_bg);
           dp_font_draw(band, W, BH, cx + (cw - clw) / 2, text_y(cy, chip_h, DP_FONT_13_5),
                        DP_FONT_13_5, chip_fg, chip_lbl);
         }
@@ -1647,13 +1860,6 @@ void dp_downloads_ui_render(
     }
 
     dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
-
-    /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
-    dp_ui_status_box st = lay.status;
-    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
-    if (st_hov && ui->mouse_down) st.y += 2;
-    dp_ui_draw_status_for(dst, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
 
     /* Bottom-left ViewBar corner */
     int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h);
@@ -1668,21 +1874,31 @@ void dp_downloads_ui_render(
                          DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
     }
 
+    dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
+  }
+
+  /* Pinned top-bar dolphin mark and sound status drawn after view_anim so they never double-fade */
+  if (ui->view_anim.phase != 3) {
+    dp_mark_draw(fb, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX,
+                 ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_ui_status_box st = lay.status;
+    int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
+    if (st_hov && ui->mouse_down) st.y += 2;
+    dp_ui_draw_status_for(fb, W, H, &st, lay.top_h, ui->menu_sounds, st_hov, ui->input_mode, pal);
+
     if (ui->drag_hover) {
-      dp_ui_blend_rect(dst, W, H, 0, 0, W, H, DP_TOK_RGBA8888(5, 10, 36, 130));
-      dp_ui_draw_dashed_rect(dst, W, H, 12, 12, W - 24, H - 24, 2, 10, pal->blue);
+      dp_ui_blend_rect(fb, W, H, 0, 0, W, H, DP_TOK_RGBA8888(5, 10, 36, 130));
+      dp_ui_draw_dashed_rect(fb, W, H, 12, 12, W - 24, H - 24, 2, 10, pal->blue);
       int dw = 320;
       if (dw > W - 40) dw = W - 40;
       int dh = 60;
       int dx = (W - dw) / 2;
       int dy = (H - dh) / 2;
-      dp_ui_draw_notched_box(dst, W, H, dx, dy, dw, dh, pal->paper, pal->blue, 2);
+      dp_ui_draw_notched_box(fb, W, H, dx, dy, dw, dh, pal->paper, pal->blue, 2);
       const char *dmsg = "Drop release folder here";
       int dmw = dp_font_measure(DP_FONT_15, dmsg);
-      dp_font_draw(dst, W, H, dx + (dw - dmw) / 2, text_y(dy, dh, DP_FONT_15), DP_FONT_15, pal->ink, dmsg);
+      dp_font_draw(fb, W, H, dx + (dw - dmw) / 2, text_y(dy, dh, DP_FONT_15), DP_FONT_15, pal->ink, dmsg);
     }
-
-    dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
   }
 
   if (out_frame) {

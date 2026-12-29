@@ -554,11 +554,65 @@ static void test_viewer_ux_polish(const dp_viewer_doc *from) {
   CHECK(f.width == 340 && f.height == 480, "narrow touch layout with wrapped note and hidden waveform renders cleanly");
 
   /* Closing guard blocks input during close transition */
+  dp_viewer_ui_set_playback(ui, -1, 0.0f, 0.0f);
+  CHECK(dp_viewer_ui_is_animating(ui) == 0, "idle viewer reports is_animating == 0");
   dp_viewer_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_viewer_ui_is_animating(ui) == 1, "closing viewer reports is_animating == 1");
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "closing guard ignores BACK");
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "closing guard ignores ACTIVATE");
   dp_viewer_ui_tick(ui, 1000u);
   CHECK(dp_viewer_ui_close_done(ui) == 1, "close animation finishes cleanly");
+
+  /* Waveform click/drag seeking and passive-hover focus preservation on Sounds */
+  dp_viewer_ui_init(ui, doc);
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  ui->part_idx = 3;
+  ui->sound_idx = 0;
+  dp_viewer_ui_render(ui, doc, &f);
+  /* Passive mouse hover over row 1 must NOT overwrite ui->sound_idx */
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 450, 290, 0, 0);
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 460, 295, 0, 0);
+  CHECK(ui->sound_idx == 0, "passive mouse hover over sounds does not overwrite keyboard sound_idx");
+  /* Click inside row 0 waveform box (right side of row 0, left of Play button) triggers DP_VIEWER_ACT_SEEK */
+  /* At 960x640: col_x=24, col_w=912, rail_w=244, det_x=290, det_w=644, sx=306, sw=612, pbx=826, wx=736..814, wy=239..261 */
+  int seek_act = dp_viewer_ui_step_input(ui, doc, 0u, 775, 250, 1, 0);
+  CHECK(seek_act == DP_VIEWER_ACT_SEEK, "clicking waveform triggers DP_VIEWER_ACT_SEEK");
+  CHECK(ui->seek_phase > 0.3f && ui->seek_phase < 0.7f, "waveform click seek_phase is near middle");
+  /* Dragging waveform updates seek_phase smoothly */
+  dp_viewer_ui_set_mouse_down(ui, 1);
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 745, 250, 0, 0);
+  CHECK(ui->wave_dragging == 1, "mouse down on waveform starts scrubbing drag");
+  int drag_act = dp_viewer_ui_step_input(ui, doc, 0u, 805, 250, 0, 0);
+  CHECK(drag_act == DP_VIEWER_ACT_SEEK && ui->seek_phase > 0.85f, "waveform drag seeks near end");
+  dp_viewer_ui_set_mouse_down(ui, 0);
+  CHECK(ui->wave_dragging == 0, "mouse up ends waveform drag");
+
+  /* Copy-free module assets (has_copy == 0, part_count > 0) show split-pane viewer with inline Choose copy */
+  dp_viewer_doc *cf_doc = (dp_viewer_doc *)calloc(1u, sizeof *cf_doc);
+  CHECK(cf_doc != NULL, "alloc copy-free doc");
+  char cf_err[256] = "";
+  CHECK(dp_viewer_load_file(cf_doc, "nes", "Copy-Free NES", "NES Cart", NULL, NULL, NULL, 0, test_module_assets, cf_err, sizeof cf_err) == 1,
+        "load copy-free module assets");
+  CHECK(cf_doc->has_copy == 0 && cf_doc->part_count >= 2u, "copy-free doc has module parts");
+  dp_viewer_ui_init(ui, cf_doc);
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  dp_viewer_ui_render(ui, cf_doc, &f);
+  CHECK(dp_viewer_ui_step_input(ui, cf_doc, DP_UI_NEXT_PART, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE && ui->part_idx == 1,
+        "copy-free viewer switches between module parts");
+  /* Tab cycles through DP_VIEWER_PANE_PICK and Activate opens file picker */
+  int reached_pick = 0;
+  for (int i = 0; i < 6; i++) {
+    (void)dp_viewer_ui_step_input(ui, cf_doc, DP_UI_NEXT_PANE, -1, -1, 0, 0);
+    if (ui->focus_pane == DP_VIEWER_PANE_PICK) {
+      reached_pick = 1;
+      break;
+    }
+  }
+  CHECK(reached_pick == 1, "copy-free viewer reaches inline Choose copy focus pane");
+  CHECK(dp_viewer_ui_step_input(ui, cf_doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_PICK_FILE,
+        "activating inline Choose copy returns DP_VIEWER_ACT_PICK_FILE");
+  dp_viewer_free(cf_doc);
+  free(cf_doc);
 
   dp_viewer_ui_free(ui);
   free(ui);

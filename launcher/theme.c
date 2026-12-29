@@ -320,6 +320,8 @@ int dp_display_scale_prev(int scale) {
 #define MENU_LEAST_H 400
 #define MENU_MOST_W 3840
 #define MENU_MOST_H 2160
+/* Software menu canvas area cap (~10 MB RGBA) so 1440p and ultrawide windows do not rasterize 15-28 MB/frame. */
+#define MENU_MAX_PIXELS 2500000LL
 
 float dp_screen_scale_step(float system_scale) {
   if (!(system_scale > 1.0f && system_scale < 16.0f)) return 1.0f;
@@ -333,7 +335,12 @@ float dp_menu_scale_for(int win_w, int win_h, float system_scale) {
   if ((float)roomy > k) k = (float)roomy;
   while (k > 1.0f && ((float)win_w < (float)MENU_LEAST_W * k || (float)win_h < (float)MENU_LEAST_H * k)) k -= 0.25f;
   if (!(k > 1.0f)) k = 1.0f;
-  while ((float)win_w > (float)MENU_MOST_W * k || (float)win_h > (float)MENU_MOST_H * k) k += 0.25f;
+  while (win_w > 0 && win_h > 0 && k < 64.0f &&
+         ((float)win_w > (float)MENU_MOST_W * k ||
+          (float)win_h > (float)MENU_MOST_H * k ||
+          (int64_t)dp_menu_side(win_w, k) * (int64_t)dp_menu_side(win_h, k) > MENU_MAX_PIXELS)) {
+    k += 0.25f;
+  }
   return k;
 }
 

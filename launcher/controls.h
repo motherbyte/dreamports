@@ -122,6 +122,12 @@ const char *const *dp_controls_console_buttons(const char *console_id, uint32_t 
 /** Looks up display name for built-in `console_id`, or returns `console_id` if unknown. */
 const char *dp_controls_console_name(const char *console_id);
 
+/** Returns the number of built-in consoles in the controls table. */
+uint32_t dp_controls_console_count(void);
+
+/** Returns the built-in console id at `index`, or NULL if out of range. */
+const char *dp_controls_console_id_at(uint32_t index);
+
 /**
  * Returns the bit index in `dp_input.buttons` for `button_name` on `console_id`.
  * Most consoles pack bits in `info->buttons` order (`fallback_index`); GBA modules
@@ -176,6 +182,44 @@ int dp_controls_rebind_pad(
   char *note,
   size_t note_size
 );
+
+/**
+ * Style-aware variant of dp_controls_rebind_pad() formatting confirmation notes with
+ * dp_pad_label_for(new_pad, pad_style) (`0` = Xbox, `1` = PlayStation, `2` = Nintendo).
+ */
+int dp_controls_rebind_pad_styled(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  int pad_style,
+  char *note,
+  size_t note_size
+);
+
+/** Unbinds `button_index`'s keyboard binding (sets to DP_KEY_NONE) and updates `store`. */
+int dp_controls_unbind_key(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Unbinds `button_index`'s controller binding (sets to DP_PAD_NONE) and updates `store`. */
+int dp_controls_unbind_pad(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Restores only `button_index`'s keyboard binding to its console default and updates `store`. */
+void dp_controls_reset_key(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);
+
+/** Restores only `button_index`'s controller binding to its console default and updates `store`. */
+void dp_controls_reset_pad(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);
 
 /** Restores one button's keyboard and controller bindings to console defaults and updates `store`. */
 void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);

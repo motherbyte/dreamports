@@ -61,6 +61,16 @@ typedef struct dp_about_ui {
   int scroll_ticked;
   int nav_scroll;
   int strip_scroll;
+  uint32_t scroll_thumb_ms;
+  uint32_t hover_anim_ms;
+  int prev_hover_x;
+  int prev_hover_y;
+  uint32_t *strip_pixels;
+  int strip_cap;
+  int strip_dragging;
+  int strip_drag_moved;
+  int strip_drag_start_x;
+  int strip_drag_start_scroll;
   int focus_link;       /* -1 = nav rail focused, >= 0 = inline link index focused */
   int focus_back;       /* 1 = bottom-left Back corner focused */
   int pending_jump_sec; /* >= 0 to scroll to that section on next layout */
@@ -159,8 +169,14 @@ void dp_about_ui_tick(dp_about_ui *ui, uint32_t dt_ms);
 /** Returns 1 once a closing animation started by `dp_about_ui_begin_close` has completed. */
 int dp_about_ui_close_done(const dp_about_ui *ui);
 
+/** Returns 1 while the About screen has active motion (view transition, smooth scroll, or scroll thumb fade). */
+int dp_about_ui_is_animating(const dp_about_ui *ui);
+
 /** Scrolls the prose column by mouse wheel notches (`wheel_y > 0` scrolls up). */
 int dp_about_ui_scroll_wheel(dp_about_ui *ui, int wheel_y);
+
+/** Scrolls the narrow horizontal section strip by `wheel_x_px` pixels (>0 scrolls right). Returns 1 when changed. */
+int dp_about_ui_scroll_wheel_x(dp_about_ui *ui, float wheel_x_px);
 
 /** Scrolls the prose column vertically by `dy` pixels. Returns 1 when changed. */
 int dp_about_ui_scroll_pixels(dp_about_ui *ui, int dy);

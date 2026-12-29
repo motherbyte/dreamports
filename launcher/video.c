@@ -272,24 +272,29 @@ static int step(dp_video *v) {
   }
 }
 
-dp_video *dp_video_open_memory(const uint8_t *data, size_t len, char *err, size_t en) {
+/* Takes ownership of `owned_buf`, freeing it on failure or inside dp_video_close(). */
+static dp_video *video_open_owned(uint8_t *owned_buf, size_t len, char *err, size_t en) {
   set_err(err, en, "");
-  if (!data || len < 16u || len > DP_VIDEO_MAX_FILE_BYTES) {
+  if (!owned_buf || len < 16u || len > DP_VIDEO_MAX_FILE_BYTES) {
+    free(owned_buf);
     set_err(err, en, "The recording is empty or too big.");
     return NULL;
   }
   dp_video *v = (dp_video *)calloc(1u, sizeof *v);
-  if (!v) return NULL;
-  v->file = (uint8_t *)malloc(len);
+  if (!v) {
+    free(owned_buf);
+    set_err(err, en, "Out of memory.");
+    return NULL;
+  }
+  v->file = owned_buf;
+  v->file_len = len;
+  v->current = -1;
   v->dec = dp_h264_create();
-  if (!v->file || !v->dec) {
+  if (!v->dec) {
     set_err(err, en, "Out of memory.");
     dp_video_close(v);
     return NULL;
   }
-  memcpy(v->file, data, len);
-  v->file_len = len;
-  v->current = -1;
   const uint8_t *mb, *me;
   int found = 0;
   if (find_box(v->file, v->file + len, "moov", &mb, &me)) {
@@ -316,25 +321,49 @@ dp_video *dp_video_open_memory(const uint8_t *data, size_t len, char *err, size_
   return v;
 }
 
+dp_video *dp_video_open_memory(const uint8_t *data, size_t len, char *err, size_t en) {
+  set_err(err, en, "");
+  if (!data || len < 16u || len > DP_VIDEO_MAX_FILE_BYTES) {
+    set_err(err, en, "The recording is empty or too big.");
+    return NULL;
+  }
+  uint8_t *copy = (uint8_t *)malloc(len);
+  if (!copy) {
+    set_err(err, en, "Out of memory.");
+    return NULL;
+  }
+  memcpy(copy, data, len);
+  return video_open_owned(copy, len, err, en);
+}
+
 dp_video *dp_video_open(const char *path, char *err, size_t en) {
+  set_err(err, en, "");
   FILE *f = path ? fopen(path, "rb") : NULL;
   if (!f) {
     set_err(err, en, "The recording isn't there.");
     return NULL;
   }
-  dp_video *v = NULL;
   long len = -1;
   if (fseek(f, 0, SEEK_END) == 0) len = ftell(f);
-  if (len > 0 && (unsigned long)len <= DP_VIDEO_MAX_FILE_BYTES && fseek(f, 0, SEEK_SET) == 0) {
-    uint8_t *buf = (uint8_t *)malloc((size_t)len);
-    if (buf && fread(buf, 1u, (size_t)len, f) == (size_t)len) v = dp_video_open_memory(buf, (size_t)len, err, en);
-    else set_err(err, en, "The recording couldn't be read.");
-    free(buf);
-  } else {
+  if (len < 16 || (unsigned long)len > DP_VIDEO_MAX_FILE_BYTES || fseek(f, 0, SEEK_SET) != 0) {
+    fclose(f);
     set_err(err, en, "The recording is empty or too big.");
+    return NULL;
   }
+  uint8_t *buf = (uint8_t *)malloc((size_t)len);
+  if (!buf) {
+    fclose(f);
+    set_err(err, en, "Out of memory.");
+    return NULL;
+  }
+  size_t got = fread(buf, 1u, (size_t)len, f);
   fclose(f);
-  return v;
+  if (got != (size_t)len) {
+    free(buf);
+    set_err(err, en, "The recording couldn't be read.");
+    return NULL;
+  }
+  return video_open_owned(buf, (size_t)len, err, en);
 }
 
 void dp_video_close(dp_video *v) {

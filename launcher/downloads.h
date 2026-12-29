@@ -89,7 +89,17 @@ typedef struct dp_download_list {
   char source_url[512];
   /* a source passed over on the way, and why; empty when none was */
   char warning[1024];
+  /* the original configured source string (e.g. rad:<rid> or URL/folder) that produced this list */
+  char configured_source[512];
 } dp_download_list;
+
+/** Optional progress callback for manifest fetch, module install, and launcher update operations. */
+typedef void (*dp_downloads_progress_fn)(
+  uint64_t done_bytes,
+  uint64_t total_bytes,
+  const char *phase,
+  void *userdata
+);
 
 /* How many sources one search tries, and the built-in ones tried when the player has given none. */
 #define DP_DOWNLOADS_MAX_SOURCES 8
@@ -165,6 +175,18 @@ int dp_downloads_fetch_manifest(
   size_t err_size
 );
 
+/** Like `dp_downloads_fetch_manifest`, with cooperative cancellation and progress reporting. */
+int dp_downloads_fetch_manifest_ex(
+  const char *sources_opt,
+  const dp_verify_policy *policy,
+  dp_download_list *out,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
+  char *err,
+  size_t err_size
+);
+
 /**
  * Compares downloaded manifest entries against `<modules_dir>/<filename>` SHA-256
  * to classify each item as `AVAILABLE`, `INSTALLED`, or `UPDATE`.
@@ -183,6 +205,18 @@ int dp_downloads_install_game(
   const dp_download_item *item,
   const char *modules_dir,
   const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+);
+
+/** Like `dp_downloads_install_game`, with cooperative cancellation and progress reporting. */
+int dp_downloads_install_game_ex(
+  const dp_download_item *item,
+  const char *modules_dir,
+  const dp_verify_policy *policy,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
   char *err,
   size_t err_size
 );
@@ -208,6 +242,19 @@ int dp_downloads_update_launcher(
   const char *target_exe_path,
   const char *current_version,
   const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+);
+
+/** Like `dp_downloads_update_launcher`, with cooperative cancellation and progress reporting. */
+int dp_downloads_update_launcher_ex(
+  const dp_launcher_release *rel,
+  const char *target_exe_path,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
   char *err,
   size_t err_size
 );

@@ -140,20 +140,21 @@ static int run_tests(const char *dir) {
     ui_achs[i].beaten = DECL[i].beaten;
     mod_achs[i] = DECL[i];
   }
-  dp_catalog_game cg;
-  memset(&cg, 0, sizeof cg);
-  snprintf(cg.game_id, sizeof cg.game_id, "demo");
-  snprintf(cg.title, sizeof cg.title, "Demo Game");
-  cg.achievements = ui_achs;
-  cg.module_achievements = mod_achs;
-  cg.achievement_count = 3u;
+  dp_catalog_game *cg = (dp_catalog_game *)calloc(1u, sizeof *cg);
+  dp_catalog_game *empty_cg = (dp_catalog_game *)calloc(1u, sizeof *empty_cg);
+  ASSERT_TRUE(cg != NULL && empty_cg != NULL);
+  snprintf(cg->game_id, sizeof cg->game_id, "demo");
+  snprintf(cg->title, sizeof cg->title, "Demo Game");
+  cg->achievements = ui_achs;
+  cg->module_achievements = mod_achs;
+  cg->achievement_count = 3u;
 
   dp_achievements_ui *ui = (dp_achievements_ui *)malloc(sizeof *ui);
   ASSERT_TRUE(ui != NULL);
   dp_achievements_ui_init(ui);
   dp_achievements_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
   dp_frame f_light, f_dark;
-  dp_achievements_ui_render(ui, &cg, &reloaded, &f_light);
+  dp_achievements_ui_render(ui, cg, &reloaded, &f_light);
   ASSERT_TRUE(f_light.width == DP_ACHIEVEMENTS_UI_WIDTH && f_light.height == DP_ACHIEVEMENTS_UI_HEIGHT);
   const dp_theme_palette *light = dp_theme_palette_for(DP_THEME_MODE_LIGHT);
   const dp_theme_palette *dark = dp_theme_palette_for(DP_THEME_MODE_DARK);
@@ -161,43 +162,45 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(f_light.pixels[last_px] == light->page);
 
   dp_achievements_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
-  dp_achievements_ui_render(ui, &cg, &reloaded, &f_dark);
+  dp_achievements_ui_render(ui, cg, &reloaded, &f_dark);
   ASSERT_TRUE(f_dark.pixels[last_px] == dark->page);
 
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, DP_UI_DOWN, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, DP_UI_DOWN, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
   ASSERT_TRUE(ui->selected == 1);
   /* Up from Back wraps to total - 1 (not stale selected) */
   ui->focus_back = 1;
   ui->selected = 0;
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, DP_UI_UP, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, DP_UI_UP, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
   ASSERT_TRUE(ui->focus_back == 0 && ui->selected == 2);
   /* Mouse hover over Back does not steal keyboard focus */
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, 0u, 42, 376, 0) == DP_ACHIEVEMENTS_ACT_NONE);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, 0u, 42, 376, 0) == DP_ACHIEVEMENTS_ACT_NONE);
   ASSERT_TRUE(ui->focus_back == 0 && ui->selected == 2);
   /* Live store cache populated during render stays synced in step_input */
   ASSERT_TRUE(ui->cached_valid == 1 && ui->cached_earned_n == 3 && ui->cached_total == 3);
   /* Empty game keeps focus on Back and emits DP_UI_SND_EDGE on Up/Down */
-  dp_catalog_game empty_cg;
-  memset(&empty_cg, 0, sizeof empty_cg);
-  snprintf(empty_cg.game_id, sizeof empty_cg.game_id, "empty");
-  snprintf(empty_cg.title, sizeof empty_cg.title, "Empty Game");
-  dp_achievements_ui_render(ui, &empty_cg, &reloaded, &f_dark);
+  snprintf(empty_cg->game_id, sizeof empty_cg->game_id, "empty");
+  snprintf(empty_cg->title, sizeof empty_cg->title, "Empty Game");
+  dp_achievements_ui_render(ui, empty_cg, &reloaded, &f_dark);
   ASSERT_TRUE(ui->focus_back == 1);
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &empty_cg, DP_UI_DOWN, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, empty_cg, DP_UI_DOWN, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
   ASSERT_TRUE(ui->focus_back == 1 && dp_achievements_ui_last_sound(ui) == DP_UI_SND_EDGE);
   /* Compact 320x240 render with Mastered pill stays inside viewport cleanly */
   dp_achievements_ui_set_viewport(ui, 320, 240);
-  dp_achievements_ui_render(ui, &cg, &reloaded, &f_dark);
+  dp_achievements_ui_render(ui, cg, &reloaded, &f_dark);
   ASSERT_TRUE(f_dark.width == 320 && f_dark.height == 240);
   dp_achievements_ui_set_viewport(ui, DP_ACHIEVEMENTS_UI_WIDTH, DP_ACHIEVEMENTS_UI_HEIGHT);
-  dp_achievements_ui_render(ui, &cg, &reloaded, &f_dark);
+  dp_achievements_ui_render(ui, cg, &reloaded, &f_dark);
 
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, DP_UI_THEME, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_THEME);
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, DP_UI_BACK, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_BACK);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, DP_UI_THEME, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_THEME);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, DP_UI_BACK, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_BACK);
+  ASSERT_TRUE(dp_achievements_ui_is_animating(ui) == 0);
   dp_achievements_ui_begin_close(ui, DP_MOTION_FULL);
-  ASSERT_TRUE(dp_achievements_ui_step_input(ui, &cg, DP_UI_BACK, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
+  ASSERT_TRUE(dp_achievements_ui_is_animating(ui) == 1);
+  ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, DP_UI_BACK, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
 
-  uint32_t toast_px[DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT];
+  ASSERT_TRUE(DP_ACHIEVEMENT_TOAST_WIDTH == 320 && DP_ACHIEVEMENT_TOAST_HEIGHT == 56);
+  uint32_t *toast_px = (uint32_t *)malloc((size_t)DP_ACHIEVEMENT_TOAST_WIDTH * (size_t)DP_ACHIEVEMENT_TOAST_HEIGHT * sizeof(uint32_t));
+  ASSERT_TRUE(toast_px != NULL);
   dp_frame toast_frame;
   dp_achievements_render_toast("Stage Clear", DP_THEME_MODE_DARK, toast_px,
                                DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &toast_frame);
@@ -219,8 +222,28 @@ static int run_tests(const char *dir) {
   }
   ASSERT_TRUE(saw_accessible_gold);
 
+  /* Extended toast supports description line, Beaten emerald accent, Mastered gold accent, and +N overflow */
+  dp_achievement_toast_opts topts;
+  memset(&topts, 0, sizeof topts);
+  topts.title = "Boss Down";
+  topts.description = "Defeat the boss without taking damage";
+  topts.accent = DP_TOAST_ACCENT_BEATEN;
+  topts.overflow_count = 2;
+  dp_achievements_render_toast_ex(&topts, DP_THEME_MODE_DARK, toast_px,
+                                  DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &toast_frame);
+  ASSERT_TRUE(toast_px[2] == dark->ok);
+  ASSERT_TRUE(toast_px[DP_ACHIEVEMENT_TOAST_WIDTH * 2 + 2] == dark->paper);
+
+  topts.accent = DP_TOAST_ACCENT_MASTERED;
+  dp_achievements_render_toast_ex(&topts, DP_THEME_MODE_LIGHT, toast_px,
+                                  DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &toast_frame);
+  ASSERT_TRUE(toast_px[2] != light->ok && toast_px[2] != 0x00000000u);
+  free(toast_px);
+
   dp_achievements_ui_free(ui);
   free(ui);
+  free(empty_cg);
+  free(cg);
   dp_achievements_free(&reloaded);
   dp_achievements_free(&store);
   printf("achievements tests passed\n");

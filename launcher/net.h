@@ -26,6 +26,9 @@ extern "C" {
 #define DP_NET_MAX_REDIRECTS 5
 #define DP_NET_DEFAULT_TIMEOUT_MS 10000
 
+/** Optional byte-progress callback for HTTP responses (`total` is 0 when Content-Length is unknown). */
+typedef void (*dp_http_progress_fn)(uint64_t done, uint64_t total, void *userdata);
+
 typedef struct dp_http_req {
   const char *method;        /* "GET" or "POST" */
   const char *server_url;    /* Normalized/validated origin ("https://..." or loopback "http://...") */
@@ -37,6 +40,10 @@ typedef struct dp_http_req {
   int max_redirects;         /* 0 = never follow redirects; >0 allowed ONLY for unauthenticated GET */
   size_t max_response_bytes; /* 0 = DP_NET_MAX_RESPONSE_BYTES; max DP_NET_MAX_DOWNLOAD_BYTES */
   const char *accept;        /* Optional Accept header (defaults to "application/json") */
+  volatile int *cancel_flag; /* Optional cooperative cancel pointer (non-zero cancels transfer) */
+  dp_http_progress_fn on_progress; /* Optional transfer progress callback */
+  void *progress_userdata;   /* Optional opaque pointer passed to on_progress */
+  int idle_timeout_ms;       /* > 0 enables per-stall timeout for large downloads alongside timeout_ms cap */
 } dp_http_req;
 
 typedef struct dp_http_res {

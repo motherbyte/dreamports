@@ -218,6 +218,8 @@ int dp_report_session_snapshot_save(dp_report_session *session, const char *save
   session->initial_save = NULL;
   session->initial_save_size = 0u;
   session->kept_save = 0;
+  session->save_attached = 0;
+  session->omitted_save_bytes = 0u;
 
   if (!save_path || !save_path[0]) return 1;
   FILE *f = fopen(save_path, "rb");
@@ -235,6 +237,8 @@ int dp_report_session_snapshot_save(dp_report_session *session, const char *save
   if ((unsigned long)sz > DP_REPORT_MOST_SAVE_BYTES) {
     fclose(f);
     session->kept_save = 1;
+    session->save_attached = 0;
+    session->omitted_save_bytes = (uint64_t)sz;
     return 1;
   }
   if (fseek(f, 0, SEEK_SET) != 0) {
@@ -255,6 +259,30 @@ int dp_report_session_snapshot_save(dp_report_session *session, const char *save
   session->initial_save = buf;
   session->initial_save_size = (uint32_t)sz;
   session->kept_save = 1;
+
+  uint8_t *zdata = NULL;
+  size_t zlen = 0u;
+  if (dp_deflate_raw(buf, (size_t)sz, &zdata, &zlen)) {
+    char *b64 = NULL;
+    size_t b64len = 0u;
+    if (dp_base64_encode(zdata, zlen, &b64, &b64len)) {
+      if (b64len <= DP_REPORT_MOST_SAVES_PACKED) {
+        session->save_attached = 1;
+        session->omitted_save_bytes = 0u;
+      } else {
+        session->save_attached = 0;
+        session->omitted_save_bytes = (uint64_t)sz;
+      }
+      free(b64);
+    } else {
+      session->save_attached = 0;
+      session->omitted_save_bytes = (uint64_t)sz;
+    }
+    free(zdata);
+  } else {
+    session->save_attached = 0;
+    session->omitted_save_bytes = (uint64_t)sz;
+  }
   return 1;
 }
 
@@ -919,6 +947,7 @@ static int write_file_atomic(const char *path, const void *data, size_t len, int
   }
 
 #ifdef _WIN32
+  (void)mode_0600;
   FILE *f = fopen(tmp, "wb");
 #else
   int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, mode_0600 ? 0600 : 0644);

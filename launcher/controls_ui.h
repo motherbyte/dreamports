@@ -22,12 +22,15 @@ extern "C" {
 
 #define DP_CONTROLS_WIDTH DP_SETUP_WIDTH
 #define DP_CONTROLS_HEIGHT DP_SETUP_HEIGHT
+#define DP_CONTROLS_MAX_CONSOLES 16
 
 typedef enum dp_controls_action {
   DP_CONTROLS_ACT_NONE = 0,
   DP_CONTROLS_ACT_BACK = 1,
   DP_CONTROLS_ACT_THEME = 2,
-  DP_CONTROLS_ACT_SOUND = 3
+  DP_CONTROLS_ACT_SOUND = 3,
+  DP_CONTROLS_ACT_PREV_CONSOLE = 4,
+  DP_CONTROLS_ACT_NEXT_CONSOLE = 5
 } dp_controls_action;
 
 typedef struct dp_controls_ui {
@@ -68,6 +71,10 @@ typedef struct dp_controls_ui {
   int mouse_down;
   dp_ui_view_anim view_anim;
   dp_ui_fade_buf fade_buf;
+  int console_count;
+  int console_index;
+  char console_ids[DP_CONTROLS_MAX_CONSOLES][32];
+  char console_names[DP_CONTROLS_MAX_CONSOLES][64];
 } dp_controls_ui;
 
 /** Initializes controls remapping UI state for `cc`. */
@@ -135,6 +142,21 @@ void dp_controls_ui_tick(dp_controls_ui *ui, uint32_t dt_ms);
 
 /** Returns 1 once a closing animation started by `dp_controls_ui_begin_close` has completed. */
 int dp_controls_ui_close_done(const dp_controls_ui *ui);
+
+/** Returns 1 while an open/close transition, smooth scroll, or rebind countdown is active. */
+int dp_controls_ui_is_animating(const dp_controls_ui *ui);
+
+/**
+ * Enables the top console switcher strip when `count > 1` (navigable via LB/RB or click,
+ * returning DP_CONTROLS_ACT_PREV_CONSOLE / DP_CONTROLS_ACT_NEXT_CONSOLE).
+ */
+void dp_controls_ui_set_console_list(
+  dp_controls_ui *ui,
+  const char *const *console_ids,
+  const char *const *console_names,
+  int count,
+  int active_index
+);
 
 /** Renders the per-button Keyboard/Controller grid, Reset defaults, and Back buttons. */
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame);

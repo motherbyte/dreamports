@@ -12,13 +12,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
 import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import org.libsdl.app.SDLActivity;
 
 public class DreamportsActivity extends SDLActivity {
@@ -45,22 +45,43 @@ public class DreamportsActivity extends SDLActivity {
         return getApplicationInfo().nativeLibraryDir;
     }
 
+    private static final class DirectByteArrayOutputStream extends ByteArrayOutputStream {
+        DirectByteArrayOutputStream(int initialCapacity) {
+            super(Math.max(initialCapacity, 64));
+        }
+
+        void writeIntBE(int v) {
+            write((v >>> 24) & 0xFF);
+            write((v >>> 16) & 0xFF);
+            write((v >>> 8) & 0xFF);
+            write(v & 0xFF);
+        }
+
+        void patchIntBE(int offset, int v) {
+            buf[offset] = (byte) ((v >>> 24) & 0xFF);
+            buf[offset + 1] = (byte) ((v >>> 16) & 0xFF);
+            buf[offset + 2] = (byte) ((v >>> 8) & 0xFF);
+            buf[offset + 3] = (byte) (v & 0xFF);
+        }
+
+        byte[] toExactByteArray() {
+            if (buf.length == count) {
+                return buf;
+            }
+            return Arrays.copyOf(buf, count);
+        }
+    }
+
     private static byte[] packResult(int status, String location, byte[] payload) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        DataOutputStream dos = new DataOutputStream(out);
         byte[] locBytes = location != null ? location.getBytes(StandardCharsets.UTF_8) : new byte[0];
         byte[] bodyBytes = payload != null ? payload : new byte[0];
-        try {
-            dos.writeInt(status);
-            dos.writeInt(locBytes.length);
-            dos.write(locBytes);
-            dos.writeInt(bodyBytes.length);
-            dos.write(bodyBytes);
-            dos.flush();
-        } catch (IOException ignored) {
-            return new byte[0];
-        }
-        return out.toByteArray();
+        DirectByteArrayOutputStream out = new DirectByteArrayOutputStream(12 + locBytes.length + bodyBytes.length);
+        out.writeIntBE(status);
+        out.writeIntBE(locBytes.length);
+        if (locBytes.length > 0) out.write(locBytes, 0, locBytes.length);
+        out.writeIntBE(bodyBytes.length);
+        if (bodyBytes.length > 0) out.write(bodyBytes, 0, bodyBytes.length);
+        return out.toExactByteArray();
     }
 
     public byte[] httpRequest(
@@ -103,24 +124,43 @@ public class DreamportsActivity extends SDLActivity {
 
             int status = conn.getResponseCode();
             String location = conn.getHeaderField("Location");
+            long contentLength = conn.getContentLengthLong();
+            if (contentLength > limit) {
+                return packResult(-1, null, "HTTP response exceeded maximum size.".getBytes(StandardCharsets.UTF_8));
+            }
+            byte[] locBytes = location != null ? location.getBytes(StandardCharsets.UTF_8) : new byte[0];
+            int headerBytes = 12 + locBytes.length;
+            int initialCap = contentLength >= 0
+                ? headerBytes + (int) contentLength
+                : headerBytes + Math.min(limit, 8192);
+            DirectByteArrayOutputStream out = new DirectByteArrayOutputStream(initialCap);
+            out.writeIntBE(status);
+            out.writeIntBE(locBytes.length);
+            if (locBytes.length > 0) out.write(locBytes, 0, locBytes.length);
+            int bodyLenOffset = out.size();
+            out.writeIntBE(0);
+
             InputStream stream = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            int total = 0;
             if (stream != null) {
                 try (InputStream in = stream) {
-                    byte[] chunk = new byte[8192];
-                    int total = 0;
+                    byte[] chunk = new byte[16384];
                     int n;
                     while ((n = in.read(chunk)) >= 0) {
                         if (n == 0) continue;
-                        if (total + n > limit) {
+                        if (n > limit - total) {
                             return packResult(-1, null, "HTTP response exceeded maximum size.".getBytes(StandardCharsets.UTF_8));
                         }
-                        buf.write(chunk, 0, n);
+                        out.write(chunk, 0, n);
                         total += n;
                     }
                 }
             }
-            return packResult(status, location, buf.toByteArray());
+            if (contentLength >= 0 && status != 204 && status != 304 && total < contentLength) {
+                return packResult(-1, null, "HTTP response was truncated before reaching Content-Length.".getBytes(StandardCharsets.UTF_8));
+            }
+            out.patchIntBE(bodyLenOffset, total);
+            return out.toExactByteArray();
         } catch (Throwable err) {
             String msg = err.getMessage();
             if (msg == null || msg.isEmpty()) msg = err.getClass().getSimpleName();
