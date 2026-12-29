@@ -1,8 +1,8 @@
 // More twins of the functions of The Sims's boot program, SLUS_205.73, that switching on and the logos run and that
 // call no other: the values its start-up fills, in one step that's asked for by its number, for everything at once, a
-// few objects made ready, and a number of 64 bits taken apart. Each is named by its address in the comment above it,
-// with every value it uses where the console keeps it, as games/the-sims/c/proof/addresses/logos-numbers.json names
-// them.
+// few objects made ready, and a number of 64 bits taken apart and put together again. Each is named by its address in
+// the comment above it, with every value it uses where the console keeps it, as
+// games/the-sims/c/proof/addresses/logos-numbers.json names them.
 
 #include "ps2.h"
 
@@ -165,17 +165,68 @@ enum { NOT_A_NUMBER_LOUD, NOT_A_NUMBER, ZERO, NUMBER, ENDLESS };
 #define KEEPS_TINY 0
 
 // the same number as the console keeps it
-typedef struct {
-  u64 digits : 52;
-  u32 power : 11;
-  u32 negative : 1;
+typedef union {
+  u64 whole;
+  struct {
+    u64 digits : 52;
+    u32 power : 11;
+    u32 negative : 1;
+  } bits;
 } packed;
+
+// what kind of number its parts say it is
+#define IS_NO_NUMBER(number) ((number)->kind <= NOT_A_NUMBER)
+#define IS_ENDLESS(number) ((number)->kind == ENDLESS)
+#define IS_ZERO(number) ((number)->kind == ZERO)
+
+/** 0x001EFDC0: a number of 64 bits put together from its parts, rounded to the nearest it can keep */
+u64 pack_001EFDC0(const parts *from) {
+  packed made;
+  u64 digits = from->digits;
+  u32 negative = from->negative;
+  int power = 0;
+  if (IS_NO_NUMBER(from)) {
+    power = 0x7FF;
+    digits |= 1ull << 51;
+  } else if (IS_ENDLESS(from)) {
+    power = 0x7FF;
+    digits = 0;
+  } else if (IS_ZERO(from)) {
+    digits = 0;
+  } else if (digits != 0) {
+    if (from->power < -1022) {
+      int down = -1022 - from->power;
+      if (down > 56) digits = 0;
+      else digits >>= down;
+      digits >>= 8;
+    } else if (from->power > 1023) {
+      power = 0x7FF;
+      digits = 0;
+    } else {
+      power = from->power + 1023;
+      if ((digits & 0xFF) == 0x80) {
+        if (digits & 0x100) digits += 0x80;
+      } else {
+        digits += 0x7F;
+      }
+      if (digits > 0x1FFFFFFFFFFFFFFFull) {
+        digits >>= 1;
+        power++;
+      }
+      digits >>= 8;
+    }
+  }
+  made.bits.digits = digits;
+  made.bits.power = power;
+  made.bits.negative = negative;
+  return made.whole;
+}
 
 /** 0x001EFEF0: a number of 64 bits taken apart */
 void unpack_001EFEF0(const packed *from, parts *into) {
-  u64 digits = from->digits;
-  int power = from->power;
-  into->negative = from->negative;
+  u64 digits = from->bits.digits;
+  int power = from->bits.power;
+  into->negative = from->bits.negative;
   if (power == 0) {
     if (digits == 0 || !KEEPS_TINY) {
       into->kind = ZERO;
