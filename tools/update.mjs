@@ -19,7 +19,7 @@ import { UPSTREAM, api } from './lib/github.mjs';
 import { loadForgeConfig, tierGitTarget } from './lib/forge.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from './lib/merge-main.mjs';
 import { readRecord, treesNow, writtenOnMain } from './lib/same-proof.mjs';
-import { notePassed, treeOf, whyAllAgain } from './lib/both-passed.mjs';
+import { lastPassed, notePassed, treeOf, whyAllAgain } from './lib/both-passed.mjs';
 
 // a new process each, as the merge may have just changed the tools themselves
 const tool = (...args) => spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, stdio: 'inherit' }).status === 0;
@@ -127,7 +127,7 @@ export async function run(args) {
     if (added.length && !tool('readme')) return 1;
     keepMainsTable(REPO, added);
     finishMerge(REPO, games, message);
-    if (!again) notePassed({ game, tree: treeOf(REPO, 'HEAD'), joined: true });
+    if (!again) notePassed({ game, tree: treeOf(REPO, 'HEAD'), joined: true, reworded: Boolean(lastPassed()?.reworded) });
     console.log(`Merged ${name}, and ready.`);
     return 0;
   };

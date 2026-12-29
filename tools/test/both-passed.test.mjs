@@ -1,5 +1,5 @@
-// When `update` leaves out the checks both sides of a merge passed (../lib/both-passed.mjs, #2894), on a made-up
-// repository, with real merges.
+// When `update` leaves out the checks both sides of a merge passed (../lib/both-passed.mjs, #2894), and `ready` those of
+// files only the notes of which changed (#2912), on a made-up repository, with real merges.
 
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { lastPassed, notePassed, passed, treeOf, whyAllAgain } from '../lib/both-passed.mjs';
+import { forget, lastPassed, notePassed, onlyNotesSince, passed, treeOf, whyAllAgain } from '../lib/both-passed.mjs';
 import { buildLine } from '../lib/pull-request.mjs';
 import { startMerge } from '../lib/merge-main.mjs';
 
@@ -103,7 +103,47 @@ test('files that aren\'t committed yet are the same once they are, and a merge t
   assert.equal(JSON.parse(readFileSync(note, 'utf8')).build, undefined, 'with no word of a build that didn\'t run');
 });
 
+test('only notes changed since every check passed, or something else did too', () => {
+  const NOTE = 'games/one/notes/a-ball-rolls.md';
+  put({ [NOTE]: 'a note\n', [`${SRC}/walk.c`]: '/* on */\n' });
+  const since = (game = 'one/c') => onlyNotesSince(treeOf(cwd), game, { cwd, last: lastPassed(note) });
+  assert.equal(since(), false, 'nothing passed here yet');
+  notePassed({ game: 'one/c', tree: treeOf(cwd) }, note);
+  assert.equal(since(), false, 'run again with nothing changed, everything runs');
+  write({ [NOTE]: 'a note, said better\n' });
+  assert.equal(since(), true);
+  assert.equal(since('two/c'), false, 'another game\'s');
+  // committed, with a new one and a kit's, it's the same
+  put({ 'games/one/notes/another.md': 'new\n', 'kit/gba/notes/theirs.md': 'new\n' });
+  assert.equal(since(), true);
+  rmSync(join(cwd, NOTE));
+  assert.equal(since(), true, 'and with one taken out');
+  // anything else has everything run, words alone or not
+  for (const file of [`${SRC}/walk.c`, 'games/one/entry.md', 'docs/history/1.md', 'docs/NOTES.md', 'tools/notes.mjs', 'games/one/notes/deep/a.md', 'games/one/notes/a.txt', 'games/one/c/notes/a.md']) {
+    write({ [file]: '/* on we go */\n' });
+    assert.equal(since(), false, file);
+    rmSync(join(cwd, file));
+    git('checkout', '-q', '--', '.');
+    assert.equal(since(), true, `${file} as it was`);
+  }
+  // what passed as a merge of two sides counts, and what git has thrown away doesn't
+  notePassed({ game: 'one/c', tree: lastPassed(note).tree, joined: true }, note);
+  assert.equal(since(), true);
+  notePassed({ game: 'one/c', tree: '1'.repeat(40) }, note);
+  assert.equal(since(), false);
+});
+
+test('files about to be checked again haven\'t passed until they do', () => {
+  const tree = treeOf(cwd);
+  notePassed({ game: 'one/c', tree }, note);
+  forget('1'.repeat(40), note);
+  assert.equal(lastPassed(note).tree, tree, 'other files that passed still did');
+  forget(tree, note);
+  assert.equal(lastPassed(note), null);
+});
+
 test('the pull request\'s text says no more than what ran', () => {
+  assert.match(buildLine({ check: true, build: true, reworded: true, game: 'one/c' }, 'one/c'), /passed\)\. Only notes changed since, and their own check passed$/);
   assert.equal(buildLine({ check: true, build: true, game: 'one/c' }, 'one/c'), '`npm run dp -- ready one/c` (`npm run check` and `npm run build` passed)');
   assert.match(buildLine({ joined: true, game: 'one/c' }, 'one/c'), /passed\) before `npm run dp -- update` brought main in, with what the two share checked after$/);
 });

@@ -77,7 +77,8 @@ const withoutComments = template => template.replace(/<!--[\s\S]*?-->\n?/g, '');
 const labelOf = line => /^([A-Z][A-Za-z/ ]*?)(?: in [A-Z][A-Za-z+#]*)?:/.exec(line)?.[1] ?? null;
 
 /** What the Site build line says of what `ready` or `update` passed last (both-passed.mjs), and no more than it ran. */
-export const buildLine = (last, game) => (last.joined
+export const buildLine = (last, game) => `${ranLine(last, game)}${last.reworded ? '. Only notes changed since, and their own check passed' : ''}`;
+const ranLine = (last, game) => (last.joined
   ? `\`npm run dp -- ready ${last.game ?? game}\` (\`npm run check\` and \`npm run build\` passed) before \`npm run dp -- update\` brought main in, with what the two share checked after`
   : `\`npm run dp -- ready ${last.game ?? game}\` (\`npm run check\` and \`npm run build\` passed)`);
 
