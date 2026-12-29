@@ -44,6 +44,7 @@ function consoleOfVersion(folder) {
  *   folder    the version's folder, and shifts, how far the labels' release is from the copy (portmap.mjs)
  *   files     every .c file of the version
  *   twinsOf   a Map of each file to the functions it defines, as twinsIn gives them
+ *   twinsFrom the same for any file, one from outside the version too, whose functions are in nothing else here
  *   twins     a Map of each function's name to the addresses the version says it's the twin of
  *   definedIn a Map of each function's name to the first file that defines it
  *   named     a Map of each name the game gives an address to that address
@@ -65,7 +66,10 @@ export function versionTwins(game, more = null) {
   const givenOf = file => given.get(file) ?? null;
   const files = [...codeFiles(folder, 'c').filter(file => file.endsWith('.c')), ...given.keys()];
   const console = consoleOfVersion(folder);
-  const twinsOf = new Map(files.map(file => [file, twinsIn(readFileSync(file, 'utf8'), givenOf(file) ? [] : shifts, givenOf(file), console)]));
+  const read = file => twinsIn(readFileSync(file, 'utf8'), givenOf(file) ? [] : shifts, givenOf(file), console);
+  const twinsOf = new Map(files.map(file => [file, read(file)]));
+  // a file from outside the version, as `match` takes to try one, says what its functions are the twins of the same way
+  const twinsFrom = file => twinsOf.get(file) ?? read(file);
   const twins = new Map(), definedIn = new Map();
   for (const [file, defined] of twinsOf) {
     for (const { name, address } of defined) {
@@ -73,7 +77,7 @@ export function versionTwins(game, more = null) {
       if (!definedIn.has(name)) definedIn.set(name, file);
     }
   }
-  return { folder, shifts, files, twinsOf, twins, definedIn, named, libraries, givenOf };
+  return { folder, shifts, files, twinsOf, twinsFrom, twins, definedIn, named, libraries, givenOf };
 }
 
 /** Whether a virtual compiler tree path refers to a generated `twins.h` header. */

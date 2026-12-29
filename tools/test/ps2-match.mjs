@@ -269,6 +269,12 @@ async function wholeGame(elf, where, sources) {
     run = dp('match', VERSION);
     if (run.status !== 0 || !/4 of 4 functions the same/.test(run.out)) console.log(run.out);
     check(run.status === 0 && /4 of 4 functions the same/.test(run.out), `every twin is the same, each file built its own way: ${run.out.trim().split('\n').filter(line => /functions? the same/.test(line)).join(' ')}`);
+    // a file from outside the version, as one tries a function out before its twin is in it (#2889): small.c's is built
+    // as its stretch of the original was
+    mkdirSync(join(WORK, 'elsewhere'), { recursive: true });
+    for (const file of ['program.c', 'program.h', 'small.c']) writeFileSync(join(WORK, 'elsewhere', file), readFileSync(join(gameFolder(VERSION), 'src', file)));
+    run = dp('match', VERSION, join(WORK, 'elsewhere', 'program.c'), join(WORK, 'elsewhere', 'small.c'));
+    check(run.status === 0 && /4 of 4 functions the same/.test(run.out), `and so is every one of two files from outside the version: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('match', VERSION, 'Weigh');
     const listing = join(LOCAL, 'match', VERSION, `${hex8(where.get('Weigh').address)}.txt`);
     check(run.status === 0 && new RegExp(`The same {2}0x${hex8(where.get('Weigh').address)} Weigh`).test(run.out) && existsSync(listing) && readFileSync(listing, 'utf8').includes('jr      $ra'),

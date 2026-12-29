@@ -151,7 +151,7 @@ export async function run(args) {
   // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
   const was = codeAsItIs(game);
   // every twin of the version, by name, as a file calls the others' by theirs, and every name with an address
-  const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
+  const { folder, shifts, files, twinsOf, twinsFrom, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
   // the shared library each of the version's files from the kit is of (lib/libraries.mjs)
   const libraryOf = new Map(libraries.flatMap(library => library.files.map(file => [file, library])));
   const addressOf = addressFinder({ named, twins, shifts, startsFunction: address => sizes.has(address) });
@@ -201,7 +201,7 @@ export async function run(args) {
       else unbuilt.set(file, library.id);
       continue;
     }
-    const ways = new Map(twinsOf.get(file).filter(twin => twin.address !== null).map(twin => compilerAt(compiler, twin.address)).map(way => [`${way.name} ${way.flags.join(' ')}`, way]));
+    const ways = new Map(twinsFrom(file).filter(twin => twin.address !== null).map(twin => compilerAt(compiler, twin.address)).map(way => [`${way.name} ${way.flags.join(' ')}`, way]));
     if (ways.size > 1) mixed.set(file, [...ways.keys()]);
     builtWith.set(file, ways.size === 1 ? [...ways.values()][0] : compilerAt(compiler, -1));
   }
@@ -425,6 +425,7 @@ export async function run(args) {
   if (!asksForProofs(game)) {
     // a version made a part at a time keeps no proofs, and nothing is said of them
   } else if (more) console.log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
+  else if (metas.every(meta => !meta.inside)) console.log('Nothing was kept as proven: a proof is only of a twin in the version\'s own files.');
   else for (const line of keptText(game, keepProofs(game, was, { kind: 'bytes', proven, failed: differing.map(f => f.key), starts: differing.filter(f => f.start > 0).map(f => ({ key: f.key, bytes: f.start })) }), 'bytes')) console.log(line);
   if (kept.length === 1) {
     console.log(`Each of the original's instructions is beside the twin's in ${kept[0]}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);

@@ -422,7 +422,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
   // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
   const was = codeAsItIs(game);
-  const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
+  const { folder, shifts, files, twinsOf, twinsFrom, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
   // the shared library each of the version's files from the kit is of (../lib/libraries.mjs)
   const libraryOf = new Map(libraries.flatMap(library => library.files.map(file => [file, library.library])));
   // a name the version gives an address: its own, a twin's in another file, or a label's
@@ -463,13 +463,14 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     return 0;
   }
 
-  let same = 0, all = 0, sameBytes = 0, bytes = 0;
+  let same = 0, all = 0, sameBytes = 0, bytes = 0, outside = 0;
   const kept = [], keptSet = new Set();
   const failed = [], unknown = new Set(), proven = [], differing = [];
   for (const file of chosen) {
     const library = libraryOf.get(file) ?? null;
     const inside = library !== null || (!relative(folder, file).startsWith('..') && !isAbsolute(relative(folder, file)));
     const where = inside ? inRepo(file) : file;
+    if (!inside) outside++;
     // a shared library's file is built as its library.json says it was, whichever game it's in, from its folder alone
     let built = null;
     if (library) {
@@ -481,7 +482,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
       built = on.wayAt(on.readCompiler({ compiler: given }, inRepo(join(library.folder, 'library.json'))), -1);
     }
     // a file is built the way the original's code its twins are of was built: the game's, or a stretch's
-    const ways = new Map(library ? [] : twinsOf.get(file).filter(twin => twin.address !== null).map(twin => on.wayAt(compiler, twin.address)).map(way => [on.wayText(way), way]));
+    const ways = new Map(library ? [] : twinsFrom(file).filter(twin => twin.address !== null).map(twin => on.wayAt(compiler, twin.address)).map(way => [on.wayText(way), way]));
     if (ways.size > 1) {
       log(`${where}\n  Not compared: its twins are of code the original built two ways, ${[...ways.keys()].join(' and ')}, as original.json's compiler says, and a file is built one way. Put each way's twins in a file of its own.`);
       failed.push(`${where}: its twins are of code built two ways`);
@@ -616,6 +617,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
   if (!asksForProofs(game)) {
     // a version made a part at a time keeps no proofs, and nothing is said of them
   } else if (more) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
+  else if (outside === chosen.length) log('Nothing was kept as proven: a proof is only of a twin in the version\'s own files.');
   else for (const line of keptText(game, keepProofs(game, was, { kind: 'bytes', proven, failed: differing.map(f => f.key) }), 'bytes')) log(line);
   if (kept.length === 1) log(`Each of the original's instructions is beside the twin's in ${kept[0]}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);
   else if (kept.length > 1) log(`The differing functions' instructions are beside their twins' in:\n${kept.map(path => `  ${path}`).join('\n')}\nThey come from your copy of the game: never put them in a commit, an issue or a pull request. A coding agent that reads them sends them to the company that runs the agent's model.`);
