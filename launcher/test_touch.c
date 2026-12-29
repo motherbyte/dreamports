@@ -967,6 +967,211 @@ static void test_console_aware_and_virtual_stick(void) {
   g_rgba = NULL;
 }
 
+static void test_custom_layout_and_editor(void) {
+  dp_touch_custom_layout custom;
+  dp_touch_custom_layout_reset(&custom);
+  for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+    assert(custom.portrait[i].dx == 0 && custom.portrait[i].dy == 0 && custom.portrait[i].scale_pct == 100);
+    assert(custom.landscape[i].dx == 0 && custom.landscape[i].dy == 0 && custom.landscape[i].scale_pct == 100);
+  }
+
+  /* Zero offsets + 100% scale match dp_touch_ui_compute_layout_for identically */
+  dp_touch_safe_area sa = { 24, 36, 12, 20 };
+  dp_touch_layout base_p, cust_p, base_l, cust_l;
+  dp_touch_ui_compute_layout_for(400, 800, 1.0f, &sa, 240, 160, 1, "gba", &base_p);
+  dp_touch_ui_compute_layout_custom(400, 800, 1.0f, &sa, 240, 160, 1, "gba", &custom, &cust_p);
+  assert(memcmp(&base_p, &cust_p, sizeof base_p) == 0);
+
+  dp_touch_ui_compute_layout_for(800, 480, 1.0f, &sa, 240, 160, 1, "gba", &base_l);
+  dp_touch_ui_compute_layout_custom(800, 480, 1.0f, &sa, 240, 160, 1, "gba", &custom, &cust_l);
+  assert(memcmp(&base_l, &cust_l, sizeof base_l) == 0);
+
+  /* Portrait and landscape customizations are independent and clamped inside safe area */
+  custom.portrait[DP_TOUCH_GRP_DPAD].dx = 20;
+  custom.portrait[DP_TOUCH_GRP_DPAD].dy = -24;
+  custom.portrait[DP_TOUCH_GRP_DPAD].scale_pct = 120;
+  custom.landscape[DP_TOUCH_GRP_FACE].dx = -16;
+  custom.landscape[DP_TOUCH_GRP_FACE].dy = -12;
+  custom.landscape[DP_TOUCH_GRP_FACE].scale_pct = 85;
+
+  dp_touch_ui_compute_layout_custom(400, 800, 1.0f, &sa, 240, 160, 1, "gba", &custom, &cust_p);
+  assert(cust_p.dpad.w > base_p.dpad.w);
+  assert(cust_p.dpad.y < base_p.dpad.y);
+  assert(memcmp(&cust_p.face, &base_p.face, sizeof base_p.face) == 0);
+
+  dp_touch_ui_compute_layout_custom(800, 480, 1.0f, &sa, 240, 160, 1, "gba", &custom, &cust_l);
+  assert(cust_l.face.w < base_l.face.w);
+  assert(memcmp(&cust_l.dpad, &base_l.dpad, sizeof base_l.dpad) == 0);
+
+  /* Extreme offsets clamp strictly within safe area */
+  custom.portrait[DP_TOUCH_GRP_DPAD].dx = -9999;
+  custom.portrait[DP_TOUCH_GRP_DPAD].dy = 9999;
+  custom.portrait[DP_TOUCH_GRP_DPAD].scale_pct = 150;
+  dp_touch_ui_compute_layout_custom(400, 800, 1.0f, &sa, 240, 160, 1, "gba", &custom, &cust_p);
+  assert(cust_p.dpad.x >= sa.left + 2);
+  assert(cust_p.dpad.y + cust_p.dpad.h <= cust_p.area_h - sa.bottom - 2);
+  assert(cust_p.dpad.x + cust_p.dpad.w <= cust_p.area_w - sa.right - 2);
+
+  /* Interactive editor: pointer drag with 4px snap, auto-flip toolbar, scale, reset, cancel, done */
+  dp_touch_custom_layout init_c;
+  dp_touch_custom_layout_reset(&init_c);
+  init_c.portrait[DP_TOUCH_GRP_FACE].scale_pct = 110;
+  dp_touch_editor ed;
+  dp_touch_editor_init(&ed, &init_c);
+  assert(ed.selected_group == DP_TOUCH_GRP_DPAD);
+  assert(ed.toolbar_at_bottom == 0);
+
+  dp_touch_layout lay;
+  dp_touch_ui_compute_layout_custom(400, 800, 1.0f, &sa, 240, 160, 1, "gba", &ed.draft, &lay);
+  float dx0 = mid_x(&lay, &lay.dpad), dy0 = mid_y(&lay, &lay.dpad);
+  assert(dp_touch_editor_pointer(&ed, &lay, &sa, 1u, dx0, dy0, DP_TOUCH_DOWN) == DP_TOUCH_ED_ACT_NONE);
+  assert(ed.selected_group == DP_TOUCH_GRP_DPAD && ed.dragging == 1);
+  assert(dp_touch_editor_pointer(&ed, &lay, &sa, 1u, dx0 + 15.0f, dy0 - 21.0f, DP_TOUCH_MOVE) == DP_TOUCH_ED_ACT_NONE);
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].dx == 16);
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].dy == -20);
+  assert(dp_touch_editor_pointer(&ed, &lay, &sa, 1u, dx0 + 15.0f, dy0 - 21.0f, DP_TOUCH_UP) == DP_TOUCH_ED_ACT_NONE);
+  assert(ed.dragging == 0);
+
+  /* Selecting Menu button at top flips floating toolbar to bottom automatically */
+  dp_touch_ui_compute_layout_custom(400, 800, 1.0f, &sa, 240, 160, 1, "gba", &ed.draft, &lay);
+  float mx0 = mid_x(&lay, &lay.menu_btn), my0 = mid_y(&lay, &lay.menu_btn);
+  assert(dp_touch_editor_pointer(&ed, &lay, &sa, 2u, mx0, my0, DP_TOUCH_DOWN) == DP_TOUCH_ED_ACT_NONE);
+  assert(ed.selected_group == DP_TOUCH_GRP_MENU);
+  assert(ed.toolbar_at_bottom == 1);
+  assert(dp_touch_editor_pointer(&ed, &lay, &sa, 2u, mx0, my0, DP_TOUCH_UP) == DP_TOUCH_ED_ACT_NONE);
+
+  /* Keyboard group cycle, 4px nudge, 5% scale clamp (75..150), reset, cancel, done */
+  assert(dp_touch_editor_step_keys(&ed, &lay, DP_UI_NEXT_PANE) == DP_TOUCH_ED_ACT_NONE);
+  assert(ed.selected_group == DP_TOUCH_GRP_DPAD);
+  assert(ed.toolbar_at_bottom == 0);
+  int prev_dx = ed.draft.portrait[DP_TOUCH_GRP_DPAD].dx;
+  assert(dp_touch_editor_step_keys(&ed, &lay, DP_UI_RIGHT) == DP_TOUCH_ED_ACT_NONE);
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].dx == prev_dx + 4);
+  for (int i = 0; i < 20; i++) {
+    (void)dp_touch_editor_step_keys(&ed, &lay, DP_UI_NEXT_PART);
+  }
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].scale_pct == DP_TOUCH_SCALE_MAX);
+  for (int i = 0; i < 30; i++) {
+    (void)dp_touch_editor_step_keys(&ed, &lay, DP_UI_PREV_PART);
+  }
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].scale_pct == DP_TOUCH_SCALE_MIN);
+
+  assert(dp_touch_editor_step_keys(&ed, &lay, DP_UI_SECONDARY) == DP_TOUCH_ED_ACT_RESET);
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].dx == 0 && ed.draft.portrait[DP_TOUCH_GRP_DPAD].scale_pct == 100);
+
+  /* Cancel restores backup */
+  assert(dp_touch_editor_step_keys(&ed, &lay, DP_UI_BACK) == DP_TOUCH_ED_ACT_CANCEL);
+  assert(ed.draft.portrait[DP_TOUCH_GRP_FACE].scale_pct == 110);
+
+  /* Done preserves edits */
+  assert(dp_touch_editor_step_keys(&ed, &lay, DP_UI_RIGHT) == DP_TOUCH_ED_ACT_NONE);
+  assert(dp_touch_editor_step_keys(&ed, &lay, DP_UI_ACTIVATE) == DP_TOUCH_ED_ACT_DONE);
+  assert(ed.draft.portrait[DP_TOUCH_GRP_DPAD].dx == 4);
+
+  /* Editor rendering in Light, Dark, and NULL fallback palettes (toolbar sits at y = sa.top + 12 .. +56 = 36..80) */
+  dp_touch_ui ui;
+  dp_touch_ui_init(&ui, 60);
+  dp_touch_ui_set_console(&ui, "gba");
+  alloc_fb(400, 800, 0xFF223344u);
+  dp_touch_editor_render_rgba(&ed, &ui, &lay, dp_theme_palette_for(DP_THEME_MODE_DARK), g_rgba, 400, 800);
+  uint32_t dark_sample = px_at(200, 48);
+  alloc_fb(400, 800, 0xFF223344u);
+  dp_touch_editor_render_rgba(&ed, &ui, &lay, dp_theme_palette_for(DP_THEME_MODE_LIGHT), g_rgba, 400, 800);
+  uint32_t light_sample = px_at(200, 48);
+  assert(dark_sample != 0xFF223344u && light_sample != 0xFF223344u && dark_sample != light_sample);
+  dp_touch_editor_render_rgba(&ed, &ui, &lay, NULL, g_rgba, 400, 800);
+  free(g_rgba);
+  g_rgba = NULL;
+}
+
+static void test_settings_tabs_and_sliders(void) {
+  dp_settings_ui *sui = (dp_settings_ui *)calloc(1u, sizeof *sui);
+  assert(sui != NULL);
+  dp_settings_ui_init(sui);
+  dp_settings_ui_set_viewport(sui, 1280, 760);
+
+  dp_settings_view view;
+  memset(&view, 0, sizeof view);
+  view.volume = 0.70f;
+  view.touch_opacity = 60;
+  view.menu_sound_volume = 80;
+  view.menu_vol_explicit = 1;
+  view.stick_deadzone = 20;
+  dp_frame f;
+  dp_settings_ui_render(sui, &view, &f);
+  assert(sui->active_tab == 0);
+
+  /* Up from row 0 focuses tab bar (-1), Right switches to Tab 1 (Audio & Display), Down enters row 0 */
+  assert(dp_settings_ui_step_input(sui, DP_UI_UP, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->focus == -1);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->active_tab == 1 && sui->focus == -1);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->focus == 0);
+
+  /* Tab 1: Game volume, Menu sound volume, Display filter, Performance HUD */
+  dp_settings_ui_render(sui, &view, &f);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_VOLUME_UP);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_MENU_VOL_DOWN);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_MENU_VOL_UP);
+  /* Step down to Display filter (row 5: vol, menu_vol, mute, full, sharp, filter) */
+  for (int i = 0; i < 4; i++) assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_FILTER_SET);
+  assert(sui->out_value == 1);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_PERF_HUD_SET);
+  assert(sui->out_value == 1);
+
+  /* LB/RB tab switching into Tab 2 (Controls & Touch) */
+  assert(dp_settings_ui_step_input(sui, DP_UI_TAB_NEXT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->active_tab == 2 && sui->focus == 0);
+  dp_settings_ui_render(sui, &view, &f);
+  /* Row 0 = Controls button, Row 1 = Pad style, Row 2 = Deadzone, Row 3 = Rumble, Row 4 = Touch mode */
+  assert(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_CONTROLS);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_PAD_STYLE_SET);
+  assert(sui->out_value == 1);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_DEADZONE_DOWN);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_DEADZONE_UP);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_RUMBLE_SET);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_MODE_SET);
+  /* Touch haptics (5), Touch opacity (6), Edit touch layout (7) */
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_HAPTICS_SET);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_OPACITY_UP);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_EDIT_TOUCH_LAYOUT);
+
+  /* Tab 3 (Updates): Auto-check, Check now, Release sources, Forget */
+  assert(dp_settings_ui_step_input(sui, DP_UI_TAB_NEXT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->active_tab == 3 && sui->focus == 0);
+  dp_settings_ui_render(sui, &view, &f);
+  assert(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_AUTO_UPDATE_TOGGLE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_CHECK_UPDATES);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_RELEASE_SOURCES);
+
+  /* Narrow 384x480 keeps Tab 0 row 0 click at (330, 154) and renders < Tab > cycler on title row */
+  assert(dp_settings_ui_step_input(sui, DP_UI_TAB_NEXT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->active_tab == 3 && sui->last_sound == DP_UI_SND_EDGE);
+  for (int i = 0; i < 3; i++) {
+    assert(dp_settings_ui_step_input(sui, DP_UI_TAB_PREV, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  }
+  assert(sui->active_tab == 0);
+  dp_settings_ui_set_viewport(sui, 384, 480);
+  dp_settings_ui_render(sui, &view, &f);
+  assert(dp_settings_ui_step_input(sui, 0u, 330, 154, 1) == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE);
+
+  dp_settings_ui_free(sui);
+  free(sui);
+}
+
 int main(void) {
   test_modes_and_visibility();
   test_layout_safe_area_and_portrait();
@@ -978,6 +1183,8 @@ int main(void) {
   test_multitouch_combo_and_game_touch();
   test_face_button_thumb_roll();
   test_console_aware_and_virtual_stick();
+  test_custom_layout_and_editor();
+  test_settings_tabs_and_sliders();
   test_finger_on_a_menu();
   test_render_palette_alpha_and_circles();
   test_profile_and_settings_row();

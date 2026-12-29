@@ -261,8 +261,9 @@ static const char *row_words(const dp_download_list *list, int row, char *sub, s
 }
 
 /* Where a row's button stands, and how wide its words may run beside it. */
-static void row_chip(const dl_layout *lay, dp_dl_state state, int is_launcher, int *cx, int *cw, int *max_tw) {
-  int clw = dp_font_measure(DP_FONT_13_5, chip_label(state, is_launcher, 0));
+static void row_chip(const dp_downloads_ui *ui, const dl_layout *lay, dp_dl_state state, int is_launcher, int *cx, int *cw, int *max_tw) {
+  const char *lbl = (is_launcher && ui && ui->restart_ready) ? "Restart to update" : chip_label(state, is_launcher, 0);
+  int clw = dp_font_measure(DP_FONT_13_5, lbl);
   if (state == DP_DL_STATE_INSTALLED && !is_launcher) {
     int rlw = dp_font_measure(DP_FONT_13_5, "Reinstall");
     if (rlw > clw) clw = rlw;
@@ -451,7 +452,7 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
         int is_launcher;
         const char *title = row_words(list, row, sub, sizeof sub, &state, &is_launcher);
         int cx, cw, max_tw;
-        row_chip(lay, state, is_launcher, &cx, &cw, &max_tw);
+        row_chip(ui, lay, state, is_launcher, &cx, &cw, &max_tw);
         int th = words_h(DP_FONT_15, LABEL_LINE, max_tw, title);
         if (th < LABEL_LINE) th = LABEL_LINE;
         int dh = words_h(DP_FONT_13_5, DESC_LINE, max_tw, sub);
@@ -701,6 +702,11 @@ void dp_downloads_ui_set_failed(dp_downloads_ui *ui, const char *failed_id, cons
 void dp_downloads_ui_set_active_source(dp_downloads_ui *ui, const char *raw_source) {
   if (!ui) return;
   snprintf(ui->active_source, sizeof ui->active_source, "%s", raw_source ? raw_source : "");
+}
+
+void dp_downloads_ui_set_restart_ready(dp_downloads_ui *ui, int ready) {
+  if (!ui) return;
+  ui->restart_ready = ready ? 1 : 0;
 }
 
 int dp_downloads_ui_is_animating(const dp_downloads_ui *ui) {
@@ -1264,7 +1270,9 @@ dp_downloads_action dp_downloads_ui_step_input(
             emit_sound(ui, DP_UI_SND_EMPTY);
             return DP_DOWNLOADS_ACT_NONE;
           }
-          if (has_launcher && row == 0) return DP_DOWNLOADS_ACT_UPDATE_LAUNCHER;
+          if (has_launcher && row == 0) {
+            return ui->restart_ready ? DP_DOWNLOADS_ACT_RELAUNCH : DP_DOWNLOADS_ACT_UPDATE_LAUNCHER;
+          }
           if (out_index) *out_index = row - has_launcher;
           return DP_DOWNLOADS_ACT_INSTALL;
         }
@@ -1392,7 +1400,9 @@ dp_downloads_action dp_downloads_ui_step_input(
         emit_sound(ui, DP_UI_SND_EMPTY);
         return DP_DOWNLOADS_ACT_NONE;
       }
-      if (has_launcher && ui->selected == 0) return DP_DOWNLOADS_ACT_UPDATE_LAUNCHER;
+      if (has_launcher && ui->selected == 0) {
+        return ui->restart_ready ? DP_DOWNLOADS_ACT_RELAUNCH : DP_DOWNLOADS_ACT_UPDATE_LAUNCHER;
+      }
       if (out_index) *out_index = ui->selected - has_launcher;
       return DP_DOWNLOADS_ACT_INSTALL;
     }
@@ -1826,7 +1836,11 @@ void dp_downloads_ui_render(
           const char *chip_lbl = "Get";
           uint32_t chip_bg = pal->sky;
           uint32_t chip_fg = DP_TOK_ON_SKY;
-          if (row_is_failed(ui, list, row)) {
+          if (is_launcher && ui->restart_ready) {
+            chip_lbl = "Restart to update";
+            chip_bg = pal->act;
+            chip_fg = pal->on_act;
+          } else if (row_is_failed(ui, list, row)) {
             chip_lbl = "Retry";
             chip_bg = pal->err;
             chip_fg = pal->on_act;
@@ -1836,7 +1850,7 @@ void dp_downloads_ui_render(
 
           int clw = dp_font_measure(DP_FONT_13_5, chip_lbl);
           int cx, cw, max_tw;
-          row_chip(&lay, state, is_launcher, &cx, &cw, &max_tw);
+          row_chip(ui, &lay, state, is_launcher, &cx, &cw, &max_tw);
           int cy = ry + (row_h - chip_h) / 2 + oy + ((hov && ui->mouse_down && !ui->busy) ? 2 : 0);
           int ty = ry + lay.row_pad + oy;
           int th = draw_words(band, W, BH, lay.list_x + 16, ty, LABEL_LINE, max_tw, DP_FONT_15, pal->ink, row_title);

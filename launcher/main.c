@@ -43,6 +43,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -170,6 +171,7 @@ typedef struct launcher_opts {
   int view_motion; /* --view-motion: full-screen views move in a scripted or headless run too */
   dp_gpu_mode gpu_mode;
   dp_touch_mode touch_mode;
+  int touch_mode_set;
   int touch_opacity;
   int touch_opacity_set;
   int headless_win_w; /* --window-size or --ui-size: the window's size */
@@ -202,6 +204,116 @@ static int s_sync_session_expired;
 static int s_settings_save_dirty;
 static uint64_t s_settings_dirty_since_ns;
 static dp_profile *s_settings_dirty_profile;
+static int s_saved_argc;
+static char **s_saved_argv;
+
+static uint64_t wall_time_ms(void) {
+  time_t now = time(NULL);
+  if (now <= 0) return 0ULL;
+  return (uint64_t)now * 1000ULL;
+}
+
+static int effective_pad_style(int host_style) {
+  if (s_ui_use_profile && s_ui_profile) {
+    int ov = s_ui_profile->settings.pad_style_override;
+    if (ov >= 1 && ov <= 3) return ov - 1;
+  }
+  return host_style;
+}
+
+static int effective_menu_sound_volume(void) {
+  if (s_ui_use_profile && s_ui_profile) {
+    int v = s_ui_profile->settings.menu_sound_volume;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    return v;
+  }
+  return 100;
+}
+
+static void apply_host_global_prefs(dp_host *host, const dp_profile *profile, int use_profile) {
+  if (!host) return;
+  if (use_profile && profile) {
+    int filt = profile->settings.display_filter;
+    if (filt < 0 || filt > 2) filt = 0;
+    dp_host_set_display_filter(host, (dp_display_filter)filt);
+    dp_host_set_stick_deadzone(host, profile->settings.stick_deadzone);
+    dp_host_set_rumble_level(host, profile->settings.rumble_level);
+  }
+  dp_ui_set_pad_style(effective_pad_style(dp_host_pad_style(host)));
+}
+
+static uint32_t connected_gamepad_ports_mask(const dp_host *host) {
+  uint32_t mask = 0u;
+  if (!host) return 0u;
+  for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
+    if (dp_host_gamepad_port_connected(host, p)) mask |= (1u << (unsigned)p);
+  }
+  return mask;
+}
+
+static void touch_prefs_to_custom(const dp_touch_layout_prefs *prefs, dp_touch_custom_layout *out) {
+  if (!out) return;
+  dp_touch_custom_layout_reset(out);
+  if (!prefs) return;
+  for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+    out->portrait[i].dx = prefs->portrait[i].dx;
+    out->portrait[i].dy = prefs->portrait[i].dy;
+    out->portrait[i].scale_pct = prefs->portrait[i].scale > 0 ? prefs->portrait[i].scale : 100;
+    out->landscape[i].dx = prefs->landscape[i].dx;
+    out->landscape[i].dy = prefs->landscape[i].dy;
+    out->landscape[i].scale_pct = prefs->landscape[i].scale > 0 ? prefs->landscape[i].scale : 100;
+  }
+}
+
+static void touch_custom_to_prefs(const dp_touch_custom_layout *custom, dp_touch_layout_prefs *out) {
+  if (!out) return;
+  dp_touch_layout_prefs_default(out);
+  if (!custom) return;
+  for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+    out->portrait[i].dx = custom->portrait[i].dx;
+    out->portrait[i].dy = custom->portrait[i].dy;
+    out->portrait[i].scale = custom->portrait[i].scale_pct > 0 ? custom->portrait[i].scale_pct : 100;
+    out->landscape[i].dx = custom->landscape[i].dx;
+    out->landscape[i].dy = custom->landscape[i].dy;
+    out->landscape[i].scale = custom->landscape[i].scale_pct > 0 ? custom->landscape[i].scale_pct : 100;
+  }
+}
+
+static int touch_custom_is_default(const dp_touch_custom_layout *custom) {
+  if (!custom) return 1;
+  for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+    int ps = custom->portrait[i].scale_pct > 0 ? custom->portrait[i].scale_pct : 100;
+    int ls = custom->landscape[i].scale_pct > 0 ? custom->landscape[i].scale_pct : 100;
+    if (custom->portrait[i].dx != 0 || custom->portrait[i].dy != 0 || ps != 100) return 0;
+    if (custom->landscape[i].dx != 0 || custom->landscape[i].dy != 0 || ls != 100) return 0;
+  }
+  return 1;
+}
+
+static void format_file_url(const char *path, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (!path || !path[0]) return;
+  if (strncmp(path, "file://", 7) == 0) {
+    snprintf(out, out_sz, "%s", path);
+    return;
+  }
+  const char *prefix = (path[0] == '/') ? "file://" : "file:///";
+  size_t pos = (size_t)snprintf(out, out_sz, "%s", prefix);
+  for (const unsigned char *p = (const unsigned char *)path; *p && pos + 4u < out_sz; p++) {
+    unsigned char ch = *p;
+    if (ch == '\\') {
+      out[pos++] = '/';
+    } else if (ch == ' ' || ch == '#' || ch == '?' || ch == '%') {
+      int n = snprintf(out + pos, out_sz - pos, "%%%02X", (unsigned)ch);
+      if (n > 0) pos += (size_t)n;
+    } else {
+      out[pos++] = (char)ch;
+    }
+  }
+  out[pos] = '\0';
+}
 
 static void on_term_signal(int sig) {
   (void)sig;
@@ -619,7 +731,7 @@ static int ui_present(dp_host *host, const dp_frame *frame, uint32_t dt_ms) {
 static void poll_panel(dp_host *host, dp_host_events *ev, int sideways) {
   enum { NOWHERE = 32000 };
   dp_host_poll(host, ev);
-  dp_ui_set_pad_style(ev->pad_style);
+  dp_ui_set_pad_style(effective_pad_style(ev->pad_style));
   if (!sideways) dp_host_finger_upright(host);
   if (!ev->pointer_away || ev->mouse_clicked || (ev->mouse_down && !ev->finger.down)) return;
   ev->mouse_x = ev->mouse_y = NOWHERE;
@@ -1714,7 +1826,7 @@ static dp_host *open_window(dp_host_config *cfg, const launcher_opts *opts, char
   if (kept) (void)dp_profile_load_window(s_ui_profile, &cfg->place);
   dp_host *host = dp_host_open(cfg, err, err_size);
   if (host) {
-    dp_ui_set_pad_style(dp_host_pad_style(host));
+    apply_host_global_prefs(host, s_ui_profile, s_ui_use_profile);
     if (kept) dp_host_set_window_hook(host, keep_window_place, s_ui_profile);
   }
   return host;
@@ -1758,6 +1870,213 @@ static void menu_host_config(
   menu_host_config_for(NULL, opts, theme, title, out);
 }
 
+static int run_touch_layout_editor(
+  dp_host *host,
+  const char *console_id,
+  const dp_frame *bg_game_frame,
+  int game_w,
+  int game_h,
+  dp_profile *profile,
+  int use_profile,
+  launcher_theme_state *theme,
+  const launcher_opts *opts,
+  dp_touch_custom_layout *io_custom,
+  int *out_saved,
+  int *out_window_closed
+) {
+  if (out_saved) *out_saved = 0;
+  if (out_window_closed) *out_window_closed = 0;
+  if (!host) return -1;
+
+  const char *cid = (console_id && console_id[0]) ? console_id : "gba";
+  dp_touch_custom_layout initial;
+  dp_touch_custom_layout_reset(&initial);
+  if (io_custom) {
+    initial = *io_custom;
+  } else if (use_profile && profile) {
+    dp_touch_layout_prefs prefs;
+    char lerr[256];
+    if (dp_profile_load_touch_layout(profile, cid, &prefs, lerr, sizeof lerr)) {
+      touch_prefs_to_custom(&prefs, &initial);
+    }
+  }
+
+  dp_host_config mcfg;
+  menu_host_config_for(host, opts, theme, "Touch layout - Dreamports", &mcfg);
+  mcfg.native_ui = 1;
+  char err[512];
+  if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+    fprintf(stderr, "%s\n", err);
+    return -1;
+  }
+
+  dp_touch_editor *ed = (dp_touch_editor *)calloc(1u, sizeof *ed);
+  dp_touch_ui *tui = (dp_touch_ui *)calloc(1u, sizeof *tui);
+  if (!ed || !tui) {
+    free(ed);
+    free(tui);
+    return -1;
+  }
+  dp_touch_editor_init(ed, &initial);
+  dp_touch_ui_init(tui, opts ? opts->touch_opacity : DP_TOUCH_OPACITY_DEFAULT);
+  dp_touch_ui_set_console(tui, cid);
+
+  uint32_t *rgba = NULL;
+  size_t rgba_cap = 0u;
+  uint64_t last_frame_ns = 0ULL;
+  uint32_t dt_ms = 16u;
+  int prev_mouse_down = 0;
+  int prev_finger_down = 0;
+  int gw = game_w > 0 ? game_w : 240;
+  int gh = game_h > 0 ? game_h : 160;
+  int result = 0;
+
+  for (;;) {
+    if (ui_script_before_poll(host)) {
+      result = 0;
+      break;
+    }
+    dp_host_events ev;
+    dp_host_poll(host, &ev);
+    dp_ui_set_pad_style(effective_pad_style(ev.pad_style));
+    dp_host_hold_finger(host);
+    theme_state_sync_from_host(theme, host, &ev);
+    if (ev.quit || s_term_requested) {
+      if (out_window_closed) *out_window_closed = 1;
+      result = 0;
+      break;
+    }
+
+    int win_w = 0, win_h = 0;
+    dp_host_window_size(host, &win_w, &win_h);
+    if (win_w < 160) win_w = 640;
+    if (win_h < 120) win_h = 400;
+    float sstep = dp_host_screen_step(host);
+    dp_touch_safe_area safe;
+    memset(&safe, 0, sizeof safe);
+    dp_touch_layout layout;
+    dp_touch_ui_compute_layout_custom(win_w, win_h, sstep, &safe, gw, gh, 1, cid, &ed->draft, &layout);
+    dp_touch_editor_set_safe(ed, &safe);
+
+    float mscale = dp_host_menu_scale(host);
+    if (!(mscale > 0.0f)) mscale = 1.0f;
+    dp_touch_ed_action act = DP_TOUCH_ED_ACT_NONE;
+    if (ev.finger.down || prev_finger_down) {
+      float fx = (float)ev.finger.x * mscale;
+      float fy = (float)ev.finger.y * mscale;
+      dp_touch_event_kind fk = ev.finger.down ? (ev.finger.landed ? DP_TOUCH_DOWN : DP_TOUCH_MOVE) : DP_TOUCH_UP;
+      act = dp_touch_editor_pointer(ed, &layout, &safe, 1u, fx, fy, fk);
+      prev_finger_down = ev.finger.down ? 1 : 0;
+    } else if (ev.mouse_down || prev_mouse_down || ev.mouse_clicked) {
+      float mx = (float)ev.mouse_x * mscale;
+      float my = (float)ev.mouse_y * mscale;
+      if (!prev_mouse_down && (ev.mouse_down || ev.mouse_clicked)) {
+        act = dp_touch_editor_pointer(ed, &layout, &safe, 2u, mx, my, DP_TOUCH_DOWN);
+        if (ev.mouse_clicked && !ev.mouse_down && act == DP_TOUCH_ED_ACT_NONE) {
+          act = dp_touch_editor_pointer(ed, &layout, &safe, 2u, mx, my, DP_TOUCH_UP);
+        }
+      } else if (ev.mouse_down) {
+        act = dp_touch_editor_pointer(ed, &layout, &safe, 2u, mx, my, DP_TOUCH_MOVE);
+      } else {
+        act = dp_touch_editor_pointer(ed, &layout, &safe, 2u, mx, my, DP_TOUCH_UP);
+      }
+      prev_mouse_down = ev.mouse_down ? 1 : 0;
+    }
+
+    uint32_t keys = ev.ui_keys;
+    if (ev.escape_pressed) keys |= DP_UI_BACK;
+    if (act == DP_TOUCH_ED_ACT_NONE && keys != 0u) {
+      act = dp_touch_editor_step_keys(ed, &layout, keys);
+    }
+    if (ed->last_sound >= 0) {
+      play_ui_sound(host, s_menu_sounds, opts, ed->last_sound);
+      ed->last_sound = -1;
+    }
+
+    if (act == DP_TOUCH_ED_ACT_RESET) {
+      dp_touch_custom_layout_reset(&ed->draft);
+    } else if (act == DP_TOUCH_ED_ACT_DONE) {
+      if (io_custom) *io_custom = ed->draft;
+      if (use_profile && profile) {
+        char terr[256];
+        if (touch_custom_is_default(&ed->draft)) {
+          (void)dp_profile_reset_touch_layout(profile, cid, terr, sizeof terr);
+        } else {
+          dp_touch_layout_prefs prefs;
+          touch_custom_to_prefs(&ed->draft, &prefs);
+          (void)dp_profile_save_touch_layout(profile, cid, &prefs, terr, sizeof terr);
+        }
+      }
+      dp_host_set_touch_layout_custom(host, cid, touch_custom_is_default(&ed->draft) ? NULL : &ed->draft);
+      if (out_saved) *out_saved = 1;
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
+      result = 1;
+      break;
+    } else if (act == DP_TOUCH_ED_ACT_CANCEL) {
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_CLOSE);
+      result = 0;
+      break;
+    }
+
+    dp_touch_ui_compute_layout_custom(win_w, win_h, sstep, &safe, gw, gh, 1, cid, &ed->draft, &layout);
+    int aw = layout.area_w > 0 ? layout.area_w : 640;
+    int ah = layout.area_h > 0 ? layout.area_h : 400;
+    size_t need = (size_t)aw * (size_t)ah;
+    if (need > rgba_cap) {
+      uint32_t *np = (uint32_t *)realloc(rgba, need * sizeof(uint32_t));
+      if (!np) {
+        result = -1;
+        break;
+      }
+      rgba = np;
+      rgba_cap = need;
+    }
+    const dp_theme_palette *pal = dp_theme_palette_for(theme ? theme->mode : DP_THEME_MODE_DARK);
+    if (bg_game_frame && bg_game_frame->pixels && bg_game_frame->width > 0 && bg_game_frame->height > 0) {
+      for (size_t i = 0u; i < need; i++) rgba[i] = 0xFF000000u;
+      int dst_x = (int)((float)layout.game_rect.x / (layout.scale > 0.0f ? layout.scale : 1.0f));
+      int dst_y = (int)((float)layout.game_rect.y / (layout.scale > 0.0f ? layout.scale : 1.0f));
+      int dst_w = (int)((float)layout.game_rect.w / (layout.scale > 0.0f ? layout.scale : 1.0f));
+      int dst_h = (int)((float)layout.game_rect.h / (layout.scale > 0.0f ? layout.scale : 1.0f));
+      if (dst_w > 0 && dst_h > 0) {
+        int sstride = bg_game_frame->stride_pixels > 0 ? bg_game_frame->stride_pixels : bg_game_frame->width;
+        for (int y = 0; y < dst_h; y++) {
+          int dy = dst_y + y;
+          if (dy < 0 || dy >= ah) continue;
+          int sy = (y * bg_game_frame->height) / dst_h;
+          const uint32_t *srow = bg_game_frame->pixels + (size_t)sy * (size_t)sstride;
+          uint32_t *drow = rgba + (size_t)dy * (size_t)aw;
+          for (int x = 0; x < dst_w; x++) {
+            int dx = dst_x + x;
+            if (dx < 0 || dx >= aw) continue;
+            int sx = (x * bg_game_frame->width) / dst_w;
+            drow[dx] = srow[sx];
+          }
+        }
+      }
+    } else {
+      for (size_t i = 0u; i < need; i++) rgba[i] = pal->page;
+    }
+
+    dp_touch_editor_render_rgba(ed, tui, &layout, pal, rgba, aw, ah);
+    dp_frame frame;
+    frame.pixels = rgba;
+    frame.width = aw;
+    frame.height = ah;
+    frame.stride_pixels = aw;
+    if (!ui_present(host, &frame, dt_ms)) {
+      result = -1;
+      break;
+    }
+    if (!opts || !opts_script_active(opts)) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
+  }
+
+  free(rgba);
+  free(tui);
+  free(ed);
+  return result;
+}
+
 static int run_controls_screen(
   dp_host *host,
   dp_controls_store *store,
@@ -1766,6 +2085,8 @@ static int run_controls_screen(
   const char *console_name,
   const char *const *buttons,
   uint32_t button_count,
+  const char *game_id,
+  const char *game_title,
   const char *controls_path,
   const launcher_opts *opts,
   size_t *io_script_pos,
@@ -1808,14 +2129,29 @@ static int run_controls_screen(
     return -1;
   }
 
+  int has_game_scope = (game_id && game_id[0]) ? 1 : 0;
+  int using_game_scope = (has_game_scope && dp_controls_has_game_overrides(store, console_id, game_id, 0)) ? 1 : 0;
+  int active_port = 0;
+  int show_ports = (has_game_scope || dp_host_gamepad_count(host) > 0 || (!opts->headless && !opts_script_active(opts))) ? 1 : 0;
+
   dp_console_controls cc;
-  dp_controls_resolve(store, console_id, console_name, buttons, button_count, &cc);
+  dp_controls_resolve_ex(
+    store, console_id, console_name, buttons, button_count,
+    using_game_scope ? game_id : "", active_port, &cc
+  );
 
   dp_controls_ui *ui = (dp_controls_ui *)malloc(sizeof *ui);
   if (!ui) return -1;
   dp_controls_ui_init(ui, &cc);
   if (allow_console_switch && sw_count > 1) {
     dp_controls_ui_set_console_list(ui, sw_ids, sw_names, sw_count, sw_idx);
+  }
+  if (has_game_scope) {
+    dp_controls_ui_set_scope(ui, game_id, game_title, using_game_scope);
+    dp_controls_ui_set_game_overrides(ui, dp_controls_has_game_overrides(store, console_id, game_id, active_port));
+  }
+  if (show_ports) {
+    dp_controls_ui_set_ports(ui, active_port, connected_gamepad_ports_mask(host));
   }
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
@@ -1930,7 +2266,7 @@ static int run_controls_screen(
         : ((sw_idx + sw_count - 1) % sw_count);
       uint32_t next_bcnt = 0u;
       const char *const *next_btns = dp_controls_console_buttons(sw_ids[sw_idx], &next_bcnt);
-      dp_controls_resolve(store, sw_ids[sw_idx], sw_names[sw_idx], next_btns, next_bcnt, &cc);
+      dp_controls_resolve_ex(store, sw_ids[sw_idx], sw_names[sw_idx], next_btns, next_bcnt, "", active_port, &cc);
       int was_keyed = ui->keyed;
       dp_controls_ui_set_console_list(ui, sw_ids, sw_names, sw_count, sw_idx);
       ui->focus_row = 0;
@@ -1942,6 +2278,22 @@ static int run_controls_screen(
       ui->keyed = was_keyed;
       snprintf(title, sizeof title, "Controls - %s", sw_names[sw_idx]);
       dp_host_set_title(host, title);
+      play_ui_sound(host, s_menu_sounds, opts, ui_snd >= 0 ? ui_snd : DP_UI_SND_TICK);
+    } else if (act == DP_CONTROLS_ACT_SCOPE_TOGGLE || act == DP_CONTROLS_ACT_PORT_SELECT) {
+      using_game_scope = (has_game_scope && ui->using_game_scope) ? 1 : 0;
+      active_port = ui->ports_enabled ? ui->active_port : 0;
+      const char *cur_cid = (allow_console_switch && sw_count > 0) ? sw_ids[sw_idx] : console_id;
+      const char *cur_cname = (allow_console_switch && sw_count > 0) ? sw_names[sw_idx] : console_name;
+      uint32_t cur_bcnt = button_count;
+      const char *const *cur_btns = buttons;
+      if (allow_console_switch && sw_count > 0) cur_btns = dp_controls_console_buttons(cur_cid, &cur_bcnt);
+      dp_controls_resolve_ex(
+        store, cur_cid, cur_cname, cur_btns, cur_bcnt,
+        using_game_scope ? game_id : "", active_port, &cc
+      );
+      if (has_game_scope) {
+        dp_controls_ui_set_game_overrides(ui, dp_controls_has_game_overrides(store, cur_cid, game_id, active_port));
+      }
       play_ui_sound(host, s_menu_sounds, opts, ui_snd >= 0 ? ui_snd : DP_UI_SND_TICK);
     } else if (act == DP_CONTROLS_ACT_THEME && theme) {
       char tnote[128];
@@ -1970,6 +2322,9 @@ static int run_controls_screen(
       continue;
     }
 
+    if (show_ports) {
+      dp_controls_ui_set_ports(ui, active_port, connected_gamepad_ports_mask(host));
+    }
     uint32_t tick_dt = (opts->headless || opts->ui_keys_script) ? 16u : dt_ms;
     dp_controls_ui_tick(ui, tick_dt);
     dp_controls_ui_set_bar(ui, s_logo_pose, s_logo_colour, s_menu_sounds, cur_pad);
@@ -2366,6 +2721,33 @@ static void viewer_load_job_cancel(viewer_load_job *job) {
   if (free_here) viewer_load_job_destroy(job);
 }
 
+static void sync_viewer_sheet_meta(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
+  if (!ui || !doc || !doc->has_sheet_pic) return;
+  size_t base_off = 0u;
+  size_t len = doc->raw_size;
+  const uint8_t *src = doc->raw_data;
+  if (strcmp(doc->console_id, "nes") == 0 && src && len >= 16u && memcmp(src, "NES\x1A", 4u) == 0) {
+    uint32_t prg_bytes = (uint32_t)src[4] * 16384u;
+    uint32_t chr_bytes = (uint32_t)src[5] * 8192u;
+    base_off = (chr_bytes > 0u && 16u + (size_t)prg_bytes < len) ? (16u + (size_t)prg_bytes) : 16u;
+  } else if (strcmp(doc->console_id, "gb") == 0 || strcmp(doc->console_id, "gbc") == 0) {
+    base_off = (len > 0x4200u) ? 0x4000u : 0u;
+  } else if (strcmp(doc->console_id, "snes") == 0) {
+    size_t smc = (len >= 512u && (len % 1024u) == 512u) ? 512u : 0u;
+    base_off = smc + (len > smc + 0x8000u ? 0x8000u : 0u);
+  } else if (strcmp(doc->console_id, "gba") == 0) {
+    base_off = (len > 0x1000u) ? 0x1000u : 0u;
+  }
+  uint32_t page = doc->max_pages > 0u ? (doc->offset_page % doc->max_pages) : 0u;
+  uint64_t byte_off = (uint64_t)base_off + (uint64_t)page * 4096ULL;
+  if (len > 0u && byte_off >= (uint64_t)len) byte_off = (uint64_t)base_off;
+  if (doc->palette_idx >= 1 && (uint32_t)(doc->palette_idx - 1) < doc->scanned_palette_count) {
+    dp_viewer_ui_set_sheet_meta(ui, doc->scanned_palettes[doc->palette_idx - 1], 16, byte_off);
+  } else {
+    dp_viewer_ui_set_sheet_meta(ui, NULL, 0, byte_off);
+  }
+}
+
 static int run_viewer_screen(
   dp_host *host,
   const dp_module_info *info,
@@ -2433,6 +2815,7 @@ static int run_viewer_screen(
     const dp_copy_slot_state *slot = pick_viewer_slot(copies);
     (void)dp_viewer_load(doc, info, slot, assets_fn, verr, sizeof verr);
     dp_viewer_ui_init(ui, doc);
+    sync_viewer_sheet_meta(ui, doc);
   }
   if (theme) dp_viewer_ui_set_theme(ui, theme->pref, theme->mode);
   if (interactive_keyed_open(opts, opened_by_key)) dp_viewer_ui_set_keyed(ui, 1);
@@ -2458,6 +2841,7 @@ static int run_viewer_screen(
   int drops_applied = 0;
   int prev_mx = -32000, prev_my = -32000;
   int prev_w = 0, prev_h = 0, prev_pad = -1, prev_imode = -1;
+  int was_search_text = 0;
   uint32_t settle_ms = 260u;
   int need_first_draw = 1;
 
@@ -2487,6 +2871,7 @@ static int run_viewer_screen(
         memset(&ui->fade_buf, 0, sizeof ui->fade_buf);
         dp_viewer_ui_free(ui);
         dp_viewer_ui_init(ui, doc);
+        sync_viewer_sheet_meta(ui, doc);
         ui->view_anim = saved_anim;
         ui->fade_buf = saved_fade;
         ui->keyed = was_keyed;
@@ -2644,6 +3029,14 @@ static int run_viewer_screen(
     }
 
     uint32_t keys = ev.ui_keys;
+    if (dp_viewer_ui_wants_text_input(ui)) {
+      if (ev.text_input[0] == ' ') keys &= ~DP_UI_ACTIVATE;
+      if (ev.text_input[0] || ev.text_backspace) {
+        dp_viewer_ui_text_input(ui, ev.text_input, ev.text_backspace);
+        keys &= (DP_UI_UP | DP_UI_DOWN | DP_UI_LEFT | DP_UI_RIGHT | DP_UI_ACTIVATE | DP_UI_BACK | DP_UI_NEXT_PANE);
+        state_changed = 1;
+      }
+    }
     if (script_len > 0u && io_script_pos) {
       if (*io_script_pos < script_len) {
         keys |= parse_script_key(opts->ui_keys_script[(*io_script_pos)++]);
@@ -2702,6 +3095,12 @@ static int run_viewer_screen(
     }
 
     int act = dp_viewer_ui_step_input(ui, doc, keys, ev.mouse_x, ev.mouse_y, ev.mouse_clicked, wheel_y);
+    int wants_vtext = dp_viewer_ui_wants_text_input(ui);
+    if (wants_vtext != was_search_text) {
+      dp_host_set_text_input(host, wants_vtext);
+      was_search_text = wants_vtext;
+      state_changed = 1;
+    }
     if (act != DP_VIEWER_ACT_NONE) state_changed = 1;
     int ui_snd = dp_viewer_ui_take_sound(ui);
     if (act == DP_VIEWER_ACT_THEME && theme) {
@@ -2721,7 +3120,10 @@ static int run_viewer_screen(
       dp_host_open_file_dialog(host, copies->slots[tag].label, ext, allow_many, tag);
     } else if (act == DP_VIEWER_ACT_UPDATE_SHEET) {
       (void)dp_viewer_update_sheet(doc, ui->palette_idx, ui->bpp_mode, ui->offset_page);
+      sync_viewer_sheet_meta(ui, doc);
       play_ui_sound(host, s_menu_sounds, opts, ui_snd >= 0 ? ui_snd : DP_UI_SND_TICK);
+    } else if (act == DP_VIEWER_ACT_VOLUME) {
+      if (ui_snd >= 0) play_ui_sound(host, s_menu_sounds, opts, ui_snd);
     } else if (act == DP_VIEWER_ACT_STOP_AUDIO) {
       playing_sound = -1;
       mix_finished = 0;
@@ -2781,6 +3183,15 @@ static int run_viewer_screen(
       }
       if (need > 0) {
         int active = dp_viewer_mix_preview(snd, &play_phase, 48000.0, mix_l, mix_r, need);
+        float vgain = (float)dp_viewer_ui_volume(ui) / 100.0f;
+        if (vgain < 0.0f) vgain = 0.0f;
+        if (vgain > 1.0f) vgain = 1.0f;
+        if (vgain < 0.999f) {
+          for (int si = 0; si < need; si++) {
+            mix_l[si] *= vgain;
+            mix_r[si] *= vgain;
+          }
+        }
         dp_host_push_audio(host, mix_l, mix_r, need);
         if (!active) mix_finished = 1;
       }
@@ -2834,6 +3245,7 @@ static int run_viewer_screen(
     if (!opts || !opts->ui_keys_script) dp_host_pace_ui_frame(host, &last_frame_ns, &dt_ms);
   }
 
+  if (was_search_text) dp_host_set_text_input(host, 0);
   viewer_load_job_cancel(load_job);
   dp_host_clear_audio(host);
   dp_viewer_free(doc);
@@ -3166,15 +3578,40 @@ static int run_report_screen(
     } else if (act == DP_REPORT_ACT_SOUND) {
       toggle_ui_menu_sounds(host, opts);
       dp_report_ui_set_note_kind(ui, s_menu_sounds ? "Menu sounds: On" : "Menu sounds: Off", 0);
+    } else if (act == DP_REPORT_ACT_TOGGLE_SAVE) {
+      play_ui_sound(host, s_menu_sounds, opts, ui_snd >= 0 ? ui_snd : (dp_report_ui_include_save(ui) ? DP_UI_SND_ON : DP_UI_SND_OFF));
+    } else if (act == DP_REPORT_ACT_OPEN_FOLDER) {
+      if (ui->saved_folder[0] && !opts->headless) {
+        char furl[DP_PROFILE_PATH_MAX + 32u];
+        format_file_url(ui->saved_folder, furl, sizeof furl);
+        if (!furl[0] || !dp_host_open_url(host, furl)) {
+          dp_report_ui_set_note_kind(ui, "Could not open the reports folder.", 2);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        } else {
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
+        }
+      } else {
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+      }
     } else if (act == DP_REPORT_ACT_SAVE_FILE) {
       char saved[DP_PROFILE_PATH_MAX];
       char serr[256];
       const char *dir = (use_profile && profile && profile->reports_dir[0]) ? profile->reports_dir : ".";
-      if (dp_report_save_to_profile(session, ui->reason, dir, saved, sizeof saved, serr, sizeof serr)) {
+      dp_report_session eff_sess;
+      const dp_report_session *use_sess = session;
+      if (session && !dp_report_ui_include_save(ui)) {
+        eff_sess = *session;
+        eff_sess.initial_save = NULL;
+        eff_sess.initial_save_size = 0u;
+        eff_sess.save_attached = 0;
+        use_sess = &eff_sess;
+      }
+      if (dp_report_save_to_profile(use_sess, ui->reason, dir, saved, sizeof saved, serr, sizeof serr)) {
         const char *base = extract_basename(saved);
         char msg[256];
         snprintf(msg, sizeof msg, "Saved %.160s (+ replay) in your reports folder.",
                  (base && base[0]) ? base : "report");
+        dp_report_ui_set_saved_folder(ui, dir);
         dp_report_ui_set_note_kind(ui, msg, 1);
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
       } else {
@@ -3182,8 +3619,17 @@ static int run_report_screen(
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
       }
     } else if (act == DP_REPORT_ACT_SEND && !send_job) {
+      dp_report_session eff_sess;
+      const dp_report_session *use_sess = session;
+      if (session && !dp_report_ui_include_save(ui)) {
+        eff_sess = *session;
+        eff_sess.initial_save = NULL;
+        eff_sess.initial_save_size = 0u;
+        eff_sess.save_attached = 0;
+        use_sess = &eff_sess;
+      }
       if (async_io) {
-        send_job = report_send_job_start(opts, session, ui->reason, profile, auth, use_profile);
+        send_job = report_send_job_start(opts, use_sess, ui->reason, profile, auth, use_profile);
         if (send_job) {
           dp_report_ui_set_send_state(ui, can_send, 1, 0);
           dp_report_ui_set_note_kind(ui, "Sending your report...", 0);
@@ -3196,10 +3642,10 @@ static int run_report_screen(
         dp_frame going;
         dp_report_ui_set_send_state(ui, can_send, 1, 0);
         dp_report_ui_set_note_kind(ui, "Sending your report...", 0);
-        dp_report_ui_render(ui, session, &going);
+        dp_report_ui_render(ui, use_sess, &going);
         (void)ui_present(host, &going, 16u);
         dp_report_send_result sres;
-        int went = send_report(host, opts, session, ui->reason, profile, auth, use_profile, &sres);
+        int went = send_report(host, opts, use_sess, ui->reason, profile, auth, use_profile, &sres);
         if (sres.status == DP_REPORT_SEND_OK || sres.status == DP_REPORT_SEND_IN_BROWSER) {
           report_sent = 1;
         }
@@ -3255,7 +3701,8 @@ static int run_report_screen(
 
 enum {
   SETTINGS_DIALOG_EXPORT = 1001,
-  SETTINGS_DIALOG_IMPORT = 1002
+  SETTINGS_DIALOG_IMPORT = 1002,
+  SETTINGS_DIALOG_SAVE_EXPORT = 1003
 };
 
 static int has_dpprofile_ext(const char *path) {
@@ -3306,9 +3753,11 @@ static void reload_profile_live(
       opts->integer_scale = profile->settings.integer_scale;
       opts->display_scale = profile->settings.display_scale ? profile->settings.display_scale : DP_DISPLAY_SCALE_1X;
       opts->window_scale = profile->settings.window_scale;
+      opts->touch_mode = (dp_touch_mode)profile->settings.touch_mode;
       if (host) {
         dp_host_set_volume(host, opts->volume);
         dp_host_set_muted(host, opts->muted);
+        apply_host_global_prefs(host, profile, use_profile);
       }
     }
     if (theme) {
@@ -3361,6 +3810,15 @@ static void play_ui_sound(
   if (!(out_rate > 0.0)) out_rate = 48000.0;
   int n = dp_ui_sound_synth((dp_ui_sound_kind)kind, out_rate, s_ui_snd_l, s_ui_snd_r, UI_SND_CAP);
   if (n > 0) {
+    int mv = effective_menu_sound_volume();
+    if (mv <= 0) return;
+    if (mv < 100) {
+      float g = (float)mv / 100.0f;
+      for (int i = 0; i < n; i++) {
+        s_ui_snd_l[i] *= g;
+        s_ui_snd_r[i] *= g;
+      }
+    }
     int bypass_mute = (kind == DP_UI_SND_OFF) ? 1 : 0;
     (void)dp_host_play_ui_sound(host, s_ui_snd_l, s_ui_snd_r, n, bypass_mute);
   }
@@ -3423,7 +3881,7 @@ static int maybe_present_opening_cover(
 
   dp_host_events ev;
   dp_host_poll(host, &ev);
-  dp_ui_set_pad_style(ev.pad_style);
+  dp_ui_set_pad_style(effective_pad_style(ev.pad_style));
   if (ev.quit) {
     if (out_window_closed) *out_window_closed = 1;
     return -1;
@@ -3508,7 +3966,7 @@ static int play_catalog_transition(
   for (;;) {
     dp_host_events fev;
     dp_host_poll(host, &fev);
-    dp_ui_set_pad_style(fev.pad_style);
+    dp_ui_set_pad_style(effective_pad_style(fev.pad_style));
     if (fev.quit) {
       if (out_window_closed) *out_window_closed = 1;
       ok = 0;
@@ -3807,12 +4265,29 @@ static void fill_settings_view(
   view->drag_hover = drag_hover;
   view->pad_connected = dp_host_gamepad_connected(host);
   view->input_mode = dp_host_input_mode(host);
+  view->menu_vol_explicit = 1;
   if (use_profile && profile) {
     cached_profile_archive_stats(profile, stats_cache, &view->save_count, &view->achievement_count);
     view->sync_enabled = profile->settings.sync_enabled;
     view->server_url = profile->settings.server_url;
     view->signed_in = dp_sync_is_signed_in_for_server(auth, profile->settings.server_url);
     view->player_name = view->signed_in ? auth->player_name : "";
+    view->menu_sound_volume = profile->settings.menu_sound_volume;
+    view->display_filter = profile->settings.display_filter;
+    view->perf_hud = profile->settings.perf_hud;
+    view->pad_style_override = profile->settings.pad_style_override;
+    view->stick_deadzone = profile->settings.stick_deadzone;
+    view->rumble_level = profile->settings.rumble_level;
+    view->touch_mode = profile->settings.touch_mode;
+    view->touch_haptics = profile->settings.touch_haptics;
+    view->auto_check_updates = profile->settings.auto_check_updates;
+  } else {
+    view->menu_sound_volume = 100;
+    view->stick_deadzone = 22;
+    view->rumble_level = 2;
+    view->touch_mode = (int)opts->touch_mode;
+    view->touch_haptics = 1;
+    view->auto_check_updates = 1;
   }
   if (flow) {
     view->flow_kind = (int)flow->kind;
@@ -3840,6 +4315,121 @@ static int take_sync_answer(
   }
   if (gained && cat) dp_catalog_sync_achievements(cat, achievements);
   return gained;
+}
+
+static void resolve_primary_modules_dir(
+  const launcher_opts *opts,
+  const dp_profile *profile,
+  int use_profile,
+  char *out,
+  size_t out_sz
+);
+static const char *sources_spec(const launcher_opts *opts, const dp_profile *profile, int use_profile);
+static int run_downloads_screen(
+  dp_host *host,
+  const char *releases_url,
+  const char *modules_dir,
+  dp_profile *profile,
+  int use_profile,
+  launcher_theme_state *theme,
+  const launcher_opts *opts,
+  size_t *io_script_pos,
+  FILE *dump_dl_file,
+  const dp_frame *underlay,
+  int opened_by_key,
+  int *out_installed_any,
+  int *out_window_closed
+);
+
+typedef struct update_check_job {
+  dp_bg_mutex mu;
+  volatile int cancel_flag;
+  char profile_dir[DP_PROFILE_PATH_MAX];
+  char sources[DP_PROFILE_MAX_SOURCES * DP_PROFILE_SOURCE_MAX];
+  char modules_dir[4096];
+  char target_triple[64];
+  dp_verify_policy pol;
+  int force_refresh;
+  dp_update_check_result res;
+  char err[512];
+  int ok;
+  int done;
+  int canceled;
+} update_check_job;
+
+static void update_check_job_destroy(update_check_job *job) {
+  if (!job) return;
+  dp_bg_mutex_destroy(&job->mu);
+  free(job);
+}
+
+static void update_check_job_run(void *arg) {
+  update_check_job *job = (update_check_job *)arg;
+  int ok = dp_downloads_check_updates_cached(
+    job->profile_dir[0] ? job->profile_dir : NULL,
+    job->sources[0] ? job->sources : NULL,
+    job->modules_dir,
+    DP_LAUNCHER_VERSION,
+    &job->pol,
+    wall_time_ms(),
+    job->force_refresh,
+    &job->cancel_flag,
+    &job->res,
+    NULL,
+    job->err,
+    sizeof job->err
+  );
+  dp_bg_mutex_lock(&job->mu);
+  job->ok = ok;
+  job->done = 1;
+  int free_here = job->canceled;
+  dp_bg_mutex_unlock(&job->mu);
+  if (free_here) update_check_job_destroy(job);
+}
+
+static update_check_job *update_check_job_start(
+  const char *profile_dir,
+  const char *sources,
+  const char *modules_dir,
+  const dp_verify_policy *pol,
+  int force_refresh
+) {
+  update_check_job *job = (update_check_job *)calloc(1u, sizeof *job);
+  if (!job) return NULL;
+  if (!dp_bg_mutex_init(&job->mu)) {
+    free(job);
+    return NULL;
+  }
+  if (profile_dir && profile_dir[0]) snprintf(job->profile_dir, sizeof job->profile_dir, "%s", profile_dir);
+  if (sources && sources[0]) snprintf(job->sources, sizeof job->sources, "%s", sources);
+  if (modules_dir && modules_dir[0]) snprintf(job->modules_dir, sizeof job->modules_dir, "%s", modules_dir);
+  if (pol) {
+    job->pol = *pol;
+    if (pol->target_triple && pol->target_triple[0]) {
+      snprintf(job->target_triple, sizeof job->target_triple, "%s", pol->target_triple);
+      job->pol.target_triple = job->target_triple;
+    } else {
+      job->pol.target_triple = NULL;
+    }
+  } else {
+    dp_verify_policy_default(&job->pol);
+  }
+  job->force_refresh = force_refresh ? 1 : 0;
+  if (!dp_bg_spawn(update_check_job_run, job)) {
+    update_check_job_destroy(job);
+    return NULL;
+  }
+  return job;
+}
+
+static void update_check_job_cancel(update_check_job *job) {
+  if (!job) return;
+  job->cancel_flag = 1;
+  dp_bg_mutex_lock(&job->mu);
+  int free_here = job->done;
+  if (!free_here) job->canceled = 1;
+  dp_bg_mutex_unlock(&job->mu);
+  if (free_here) update_check_job_destroy(job);
 }
 
 static int run_settings_screen(
@@ -3927,6 +4517,7 @@ static int run_settings_screen(
   int async_io = (!opts->headless && !opts_script_active(opts)) ? 1 : 0;
   sync_bg_job *sync_job = NULL;
   profile_archive_job *arch_job = NULL;
+  update_check_job *upd_job = NULL;
   settings_forget_snapshot forget_snap;
   memset(&forget_snap, 0, sizeof forget_snap);
   int prev_mx = -32000, prev_my = -32000;
@@ -3939,6 +4530,31 @@ static int run_settings_screen(
     int state_changed = need_first_draw;
     need_first_draw = 0;
     flush_settings_save(0);
+
+    if (upd_job) {
+      dp_bg_mutex_lock(&upd_job->mu);
+      int done = upd_job->done;
+      dp_bg_mutex_unlock(&upd_job->mu);
+      if (done) {
+        if (upd_job->ok) {
+          int total = (int)upd_job->res.outdated_count + (upd_job->res.launcher_update_available ? 1 : 0);
+          char unote[192];
+          if (total > 0) {
+            snprintf(unote, sizeof unote, "%d update%s available in Get Dreamports.", total, total == 1 ? "" : "s");
+          } else {
+            snprintf(unote, sizeof unote, "Everything is up to date.");
+          }
+          dp_settings_ui_set_note(ui, unote, 0);
+          play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
+        } else {
+          dp_settings_ui_set_note(ui, upd_job->err[0] ? upd_job->err : "Could not check for updates.", 1);
+          play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_EMPTY);
+        }
+        update_check_job_destroy(upd_job);
+        upd_job = NULL;
+        state_changed = 1;
+      }
+    }
 
     if (arch_job) {
       dp_bg_mutex_lock(&arch_job->mu);
@@ -4376,6 +4992,7 @@ static int run_settings_screen(
       int keyed_open = (keys != 0u && !ev.mouse_clicked) ? 1 : 0;
       int cres = run_controls_screen(
         host, controls, theme, cid, cname, btns, bcnt,
+        NULL, NULL,
         use_profile ? profile->controls_path : NULL, opts,
         io_script_pos, caps, cap_count, io_cap_pos, dump_controls_file,
         uframe.pixels ? &uframe : NULL, 0, keyed_open, 1, &closed
@@ -4741,9 +5358,12 @@ static int run_settings_screen(
         play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
         dp_settings_ui_set_note(ui, "", 0);
       }
-    } else if (act == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN || act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP) {
+    } else if (act == DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN || act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP ||
+               act == DP_SETTINGS_ACT_TOUCH_OPACITY_SET) {
       int cur = dp_touch_clamp_opacity(opts->touch_opacity);
-      int next = dp_touch_clamp_opacity(cur + (act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP ? 5 : -5));
+      int next = (act == DP_SETTINGS_ACT_TOUCH_OPACITY_SET)
+        ? dp_touch_clamp_opacity(ui->out_value)
+        : dp_touch_clamp_opacity(cur + (act == DP_SETTINGS_ACT_TOUCH_OPACITY_UP ? 5 : -5));
       opts->touch_opacity = next;
       forget_snap.valid = 0;
       dp_settings_ui_set_undo_available(ui, 0);
@@ -4756,6 +5376,223 @@ static int run_settings_screen(
       char onote[64];
       snprintf(onote, sizeof onote, "Button opacity: %d%%", next);
       dp_settings_ui_set_note(ui, onote, 0);
+    } else if (act == DP_SETTINGS_ACT_VOLUME_SET) {
+      int pct = ui->out_value;
+      if (pct < 0) pct = 0;
+      if (pct > 200) pct = 200;
+      opts->volume = (float)pct / 100.0f;
+      dp_host_set_volume(host, opts->volume);
+      if (use_profile) {
+        profile->settings.volume = opts->volume;
+        schedule_settings_save(profile, 0);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      char vnote[64];
+      snprintf(vnote, sizeof vnote, "Sound volume: %d%%", pct);
+      dp_settings_ui_set_note(ui, vnote, 0);
+    } else if (act == DP_SETTINGS_ACT_MENU_VOL_DOWN || act == DP_SETTINGS_ACT_MENU_VOL_UP ||
+               act == DP_SETTINGS_ACT_MENU_VOL_SET) {
+      int cur = effective_menu_sound_volume();
+      int next = (act == DP_SETTINGS_ACT_MENU_VOL_SET)
+        ? ui->out_value
+        : (cur + (act == DP_SETTINGS_ACT_MENU_VOL_UP ? 5 : -5));
+      if (next < 0) next = 0;
+      if (next > 100) next = 100;
+      if (use_profile) {
+        profile->settings.menu_sound_volume = next;
+        schedule_settings_save(profile, 0);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      char mnote[64];
+      snprintf(mnote, sizeof mnote, "Menu sound volume: %d%%", next);
+      dp_settings_ui_set_note(ui, mnote, 0);
+    } else if (act == DP_SETTINGS_ACT_FILTER_SET) {
+      int fval = ui->out_value;
+      if (fval < 0 || fval > 2) fval = 0;
+      if (use_profile) {
+        profile->settings.display_filter = fval;
+        schedule_settings_save(profile, 1);
+      }
+      dp_host_set_display_filter(host, (dp_display_filter)fval);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      static const char *const FLBL[3] = { "Sharp", "LCD Grid", "CRT Scanlines" };
+      char fnote[64];
+      snprintf(fnote, sizeof fnote, "Display filter: %s", FLBL[fval]);
+      dp_settings_ui_set_note(ui, fnote, 0);
+    } else if (act == DP_SETTINGS_ACT_PERF_HUD_SET) {
+      int pval = ui->out_value;
+      if (pval < 0 || pval > 2) pval = 0;
+      if (use_profile) {
+        profile->settings.perf_hud = pval;
+        schedule_settings_save(profile, 1);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      static const char *const PLBL[3] = { "Off", "FPS", "Detailed" };
+      char pnote[64];
+      snprintf(pnote, sizeof pnote, "Performance HUD: %s", PLBL[pval]);
+      dp_settings_ui_set_note(ui, pnote, 0);
+    } else if (act == DP_SETTINGS_ACT_PAD_STYLE_SET) {
+      int sval = ui->out_value;
+      if (sval < 0 || sval > 3) sval = 0;
+      if (use_profile) {
+        profile->settings.pad_style_override = sval;
+        schedule_settings_save(profile, 1);
+      }
+      dp_ui_set_pad_style(effective_pad_style(dp_host_pad_style(host)));
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      static const char *const SLBL[4] = { "Auto", "Xbox", "PlayStation", "Nintendo" };
+      char snote[64];
+      snprintf(snote, sizeof snote, "Button prompts: %s", SLBL[sval]);
+      dp_settings_ui_set_note(ui, snote, 0);
+    } else if (act == DP_SETTINGS_ACT_DEADZONE_DOWN || act == DP_SETTINGS_ACT_DEADZONE_UP ||
+               act == DP_SETTINGS_ACT_DEADZONE_SET) {
+      int cur = (use_profile && profile) ? profile->settings.stick_deadzone : 22;
+      int next = (act == DP_SETTINGS_ACT_DEADZONE_SET)
+        ? ui->out_value
+        : (cur + (act == DP_SETTINGS_ACT_DEADZONE_UP ? 5 : -5));
+      if (next < 5) next = 5;
+      if (next > 40) next = 40;
+      if (use_profile) {
+        profile->settings.stick_deadzone = next;
+        schedule_settings_save(profile, 0);
+      }
+      dp_host_set_stick_deadzone(host, next);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      char dnote[64];
+      snprintf(dnote, sizeof dnote, "Analog deadzone: %d%%", next);
+      dp_settings_ui_set_note(ui, dnote, 0);
+    } else if (act == DP_SETTINGS_ACT_RUMBLE_SET) {
+      int rval = ui->out_value;
+      if (rval < 0 || rval > 2) rval = 2;
+      if (use_profile) {
+        profile->settings.rumble_level = rval;
+        schedule_settings_save(profile, 1);
+      }
+      dp_host_set_rumble_level(host, rval);
+      if (rval > 0 && !opts->headless) (void)dp_host_rumble(host, 24000u, 24000u, 90u);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      static const char *const RLBL[3] = { "Off", "Low", "High" };
+      char rnote[64];
+      snprintf(rnote, sizeof rnote, "Rumble: %s", RLBL[rval]);
+      dp_settings_ui_set_note(ui, rnote, 0);
+    } else if (act == DP_SETTINGS_ACT_TOUCH_MODE_SET) {
+      int tval = ui->out_value;
+      if (tval < 0 || tval > 2) tval = 0;
+      opts->touch_mode = (dp_touch_mode)tval;
+      if (use_profile) {
+        profile->settings.touch_mode = tval;
+        schedule_settings_save(profile, 1);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      static const char *const TLBL[3] = { "Auto", "On", "Off" };
+      char tnote[64];
+      snprintf(tnote, sizeof tnote, "Touch controls: %s", TLBL[tval]);
+      dp_settings_ui_set_note(ui, tnote, 0);
+    } else if (act == DP_SETTINGS_ACT_TOUCH_HAPTICS_SET) {
+      int hval = ui->out_value;
+      if (hval < 0 || hval > 2) hval = 1;
+      if (use_profile) {
+        profile->settings.touch_haptics = hval;
+        schedule_settings_save(profile, 1);
+      }
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      static const char *const HLBL[3] = { "Off", "Light", "Strong" };
+      char hnote[64];
+      snprintf(hnote, sizeof hnote, "Touch haptics: %s", HLBL[hval]);
+      dp_settings_ui_set_note(ui, hnote, 0);
+    } else if (act == DP_SETTINGS_ACT_AUTO_UPDATE_TOGGLE) {
+      if (use_profile) {
+        profile->settings.auto_check_updates = !profile->settings.auto_check_updates;
+        schedule_settings_save(profile, 1);
+        play_ui_sound(host, look.menu_sounds, opts, profile->settings.auto_check_updates ? DP_UI_SND_ON : DP_UI_SND_OFF);
+        dp_settings_ui_set_note(ui, profile->settings.auto_check_updates ? "Auto-check updates: On" : "Auto-check updates: Off", 0);
+      } else {
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      }
+    } else if (act == DP_SETTINGS_ACT_CHECK_UPDATES) {
+      if (upd_job) {
+        dp_settings_ui_set_note(ui, "Update check is already running...", 0);
+      } else {
+        char mod_target_dir[4096];
+        resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
+        const char *rurl = sources_spec(opts, profile, use_profile);
+        if (async_io) {
+          upd_job = update_check_job_start(use_profile ? profile->dir : NULL, rurl, mod_target_dir, dp_verify_global_policy(), 1);
+          dp_settings_ui_set_note(ui, upd_job ? "Checking for updates..." : "Could not start update check.", !upd_job);
+          play_ui_sound(host, look.menu_sounds, opts, upd_job ? DP_UI_SND_TICK : DP_UI_SND_EMPTY);
+        } else {
+          dp_update_check_result *ures = (dp_update_check_result *)calloc(1u, sizeof *ures);
+          char uerr[256];
+          if (ures && dp_downloads_check_updates_cached(use_profile ? profile->dir : NULL, rurl, mod_target_dir,
+                                                        DP_LAUNCHER_VERSION, dp_verify_global_policy(), wall_time_ms(),
+                                                        1, NULL, ures, NULL, uerr, sizeof uerr)) {
+            int total = (int)ures->outdated_count + (ures->launcher_update_available ? 1 : 0);
+            char unote[192];
+            if (total > 0) snprintf(unote, sizeof unote, "%d update%s available in Get Dreamports.", total, total == 1 ? "" : "s");
+            else snprintf(unote, sizeof unote, "Everything is up to date.");
+            dp_settings_ui_set_note(ui, unote, 0);
+          } else {
+            dp_settings_ui_set_note(ui, (ures && uerr[0]) ? uerr : "Could not check for updates.", 1);
+          }
+          free(ures);
+        }
+      }
+    } else if (act == DP_SETTINGS_ACT_RELEASE_SOURCES) {
+      flush_settings_save(1);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_OPEN);
+      dp_settings_view uview;
+      dp_frame uframe;
+      memset(&uframe, 0, sizeof uframe);
+      if (views_move(opts, opts_script_active(opts))) {
+        fill_settings_view(host, opts, profile, auth, use_profile, &stats_cache, &look, flow, 0, &uview);
+        dp_settings_ui_render(ui, &uview, &uframe);
+      }
+      char mod_target_dir[4096];
+      resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
+      const char *rurl = sources_spec(opts, profile, use_profile);
+      int closed = 0, inst = 0;
+      int keyed_open = (keys != 0u && !ev.mouse_clicked) ? 1 : 0;
+      int dres = run_downloads_screen(
+        host, rurl, mod_target_dir, profile, use_profile, theme, opts, io_script_pos, NULL,
+        uframe.pixels ? &uframe : NULL, keyed_open, &inst, &closed
+      );
+      if (closed || dres < 0) {
+        if (out_window_closed) *out_window_closed = closed;
+        result = dres < 0 ? -1 : 0;
+        break;
+      }
+      menu_host_config_for(host, opts, theme, "Settings - Dreamports", &mcfg);
+      if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        result = -1;
+        break;
+      }
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
+      need_first_draw = 1;
+    } else if (act == DP_SETTINGS_ACT_EDIT_TOUCH_LAYOUT) {
+      flush_settings_save(1);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_OPEN);
+      const char *cid = (opts->console_arg && opts->console_arg[0]) ? opts->console_arg : "gba";
+      int saved_tl = 0, closed = 0;
+      int tres = run_touch_layout_editor(
+        host, cid, NULL, 240, 160, profile, use_profile, theme, opts, NULL, &saved_tl, &closed
+      );
+      if (closed || tres < 0) {
+        if (out_window_closed) *out_window_closed = closed;
+        result = tres < 0 ? -1 : 0;
+        break;
+      }
+      if (saved_tl) dp_settings_ui_set_note(ui, "Saved touch layout.", 0);
+      menu_host_config_for(host, opts, theme, "Settings - Dreamports", &mcfg);
+      if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+        fprintf(stderr, "%s\n", err);
+        result = -1;
+        break;
+      }
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
+      need_first_draw = 1;
     } else if (act == DP_SETTINGS_ACT_PRIVACY) {
       flush_settings_save(1);
       play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_OPEN);
@@ -4795,7 +5632,7 @@ static int run_settings_screen(
     }
 
     if (state_changed) settle_ms = 260u;
-    int has_bg = (sync_job != NULL || arch_job != NULL || flow->kind != DP_SYNC_FLOW_NONE || s_settings_save_dirty) ? 1 : 0;
+    int has_bg = (sync_job != NULL || arch_job != NULL || upd_job != NULL || flow->kind != DP_SYNC_FLOW_NONE || s_settings_save_dirty) ? 1 : 0;
     int can_idle = (async_io && !dump_settings_file && settle_ms == 0u &&
                     !dp_settings_ui_is_animating(ui) && !ev.mouse_down && !ev.finger.down &&
                     act == DP_SETTINGS_ACT_NONE) ? 1 : 0;
@@ -4833,6 +5670,7 @@ static int run_settings_screen(
   }
 
   flush_settings_save(1);
+  update_check_job_cancel(upd_job);
   profile_archive_job_cancel(arch_job);
   sync_bg_job_cancel(sync_job);
   dp_sync_flow_cancel(flow);
@@ -4841,18 +5679,6 @@ static int run_settings_screen(
   free(ui);
   return result;
 }
-
-#define TOAST_QUEUE_CAP 8
-#define TOAST_SLIDE_IN_MS 220u
-#define TOAST_HOLD_MS 3200u
-#define TOAST_FADE_OUT_MS 200u
-#define TOAST_TOTAL_MS (TOAST_SLIDE_IN_MS + TOAST_HOLD_MS + TOAST_FADE_OUT_MS)
-
-typedef struct toast_entry {
-  char title[128];
-  char description[160];
-  dp_toast_accent accent;
-} toast_entry;
 
 #define ACH_APPEND_CAP 64
 
@@ -4992,13 +5818,8 @@ typedef struct unlock_hook_ctx {
   const launcher_opts *opts;
   double sound_rate;
   uint32_t unlocks;
-  uint32_t *toast_pixels;
-  toast_entry toast_queue[TOAST_QUEUE_CAP];
-  toast_entry toast_current;
-  int toast_head;
-  int toast_count;
-  int toast_showing;
-  uint64_t toast_elapsed_ms;
+  dp_hud_toast_queue *toasts;
+  int toast_uploaded_count;
   uint64_t toast_last_ns;
   ach_append_worker append_worker;
   int io_failed;
@@ -5019,101 +5840,110 @@ static void toast_trigger_chime(unlock_hook_ctx *ctx) {
   if (n > 0) (void)dp_host_play_ui_sound(ctx->host, s_chime_l, s_chime_r, n, 0);
 }
 
-static void toast_upload_current(unlock_hook_ctx *ctx) {
-  if (!ctx || !ctx->host || !ctx->toast_pixels || !ctx->toast_current.title[0]) return;
-  dp_frame toast_frame;
-  dp_theme_mode mode = ctx->theme ? ctx->theme->mode : DP_THEME_MODE_LIGHT;
-  dp_achievement_toast_opts topts;
-  memset(&topts, 0, sizeof topts);
-  topts.title = ctx->toast_current.title;
-  topts.description = ctx->toast_current.description[0] ? ctx->toast_current.description : NULL;
-  topts.accent = ctx->toast_current.accent;
-  topts.overflow_count = ctx->toast_count;
-  dp_achievements_render_toast_ex(
-    &topts,
-    mode,
-    ctx->toast_pixels,
-    DP_ACHIEVEMENT_TOAST_WIDTH,
-    DP_ACHIEVEMENT_TOAST_HEIGHT,
-    &toast_frame
-  );
-  (void)dp_host_set_overlay(ctx->host, &toast_frame, 10, 10);
-}
-
-static void toast_apply_anim(unlock_hook_ctx *ctx, int calm) {
-  if (!ctx || !ctx->host || !ctx->toast_showing) return;
-  if (ctx->opts && ctx->opts->headless) {
-    dp_host_set_overlay_anim(ctx->host, 0, 255u);
+static void hud_toast_upload(unlock_hook_ctx *ctx, uint8_t alpha, int offset_x) {
+  if (!ctx || !ctx->host || !ctx->toasts) return;
+  if (!dp_hud_toast_queue_active(ctx->toasts)) {
+    dp_host_clear_hud_slot(ctx->host, DP_HUD_SLOT_TOAST);
+    ctx->toast_uploaded_count = 0;
     return;
   }
-  uint64_t el = ctx->toast_elapsed_ms;
-  int offset_y = 0;
-  uint8_t alpha = 255u;
-  if (el < (uint64_t)TOAST_SLIDE_IN_MS) {
-    double p = (double)el / (double)TOAST_SLIDE_IN_MS;
-    if (p < 0.0) p = 0.0;
-    if (p > 1.0) p = 1.0;
-    if (calm) {
-      offset_y = 0;
-      alpha = (uint8_t)(p * 255.0 + 0.5);
-    } else {
-      double inv = 1.0 - p;
-      double ease = 1.0 - inv * inv * inv;
-      offset_y = (int)floor(-(1.0 - ease) * 32.0 + 0.5);
-      alpha = (uint8_t)(ease * 255.0 + 0.5);
-    }
-  } else if (el >= (uint64_t)(TOAST_SLIDE_IN_MS + TOAST_HOLD_MS)) {
-    double p = (double)(el - (uint64_t)(TOAST_SLIDE_IN_MS + TOAST_HOLD_MS)) / (double)TOAST_FADE_OUT_MS;
-    if (p < 0.0) p = 0.0;
-    if (p > 1.0) p = 1.0;
-    offset_y = calm ? 0 : (int)floor(-p * 8.0 + 0.5);
-    alpha = (uint8_t)((1.0 - p) * 255.0 + 0.5);
+  dp_frame toast_frame;
+  dp_theme_mode mode = ctx->theme ? ctx->theme->mode : DP_THEME_MODE_LIGHT;
+  if (dp_hud_toast_queue_render(ctx->toasts, mode, &toast_frame)) {
+    dp_host_set_hud_slot(ctx->host, DP_HUD_SLOT_TOAST, &toast_frame, DP_HUD_TOP_RIGHT, 16, 16, alpha);
+    dp_host_set_hud_slot_anim(ctx->host, DP_HUD_SLOT_TOAST, offset_x, 0, alpha);
+    ctx->toast_uploaded_count = ctx->toasts->count;
   }
-  dp_host_set_overlay_anim(ctx->host, offset_y, alpha);
+}
+
+static void hud_push_toast(
+  unlock_hook_ctx *ctx,
+  dp_toast_kind kind,
+  dp_toast_accent accent,
+  int is_error,
+  const char *kicker,
+  const char *title,
+  const char *detail
+) {
+  if (!ctx || !ctx->host || !ctx->toasts || !title || !title[0]) return;
+  int was_empty = !dp_hud_toast_queue_active(ctx->toasts);
+  dp_hud_toast_item item;
+  memset(&item, 0, sizeof item);
+  item.kind = kind;
+  item.accent = accent;
+  item.is_error = is_error ? 1 : 0;
+  if (kicker && kicker[0]) snprintf(item.kicker, sizeof item.kicker, "%s", kicker);
+  snprintf(item.title, sizeof item.title, "%s", title);
+  if (detail && detail[0]) snprintf(item.detail, sizeof item.detail, "%s", detail);
+  if (!dp_hud_toast_queue_push(ctx->toasts, &item)) return;
+
+  dp_motion_pref motion = (ctx->opts && ctx->opts->headless) ? DP_MOTION_CALM : current_ui_motion();
+  uint8_t alpha = 255u;
+  int offset_x = 0;
+  (void)dp_hud_toast_queue_tick(ctx->toasts, 0u, motion, &alpha, &offset_x);
+  if (was_empty) {
+    ctx->toast_last_ns = dp_host_now_ns();
+    hud_toast_upload(ctx, alpha, offset_x);
+    if (kind == DP_TOAST_TROPHY) toast_trigger_chime(ctx);
+  } else {
+    hud_toast_upload(ctx, alpha, offset_x);
+  }
 }
 
 static void toast_queue_step(unlock_hook_ctx *ctx, uint64_t now_ns, int calm) {
-  if (!ctx || !ctx->host || !ctx->toast_pixels) return;
-  if (ctx->toast_showing) {
-    if (ctx->toast_last_ns > 0ULL && now_ns > ctx->toast_last_ns) {
-      uint64_t dt = (now_ns - ctx->toast_last_ns) / 1000000ULL;
-      if (dt > 100ULL) dt = 100ULL;
-      ctx->toast_elapsed_ms += dt;
+  if (!ctx || !ctx->host || !ctx->toasts) return;
+  if (!dp_hud_toast_queue_active(ctx->toasts)) {
+    if (ctx->toast_uploaded_count > 0) {
+      dp_host_clear_hud_slot(ctx->host, DP_HUD_SLOT_TOAST);
+      ctx->toast_uploaded_count = 0;
     }
-    ctx->toast_last_ns = now_ns;
-    if (ctx->toast_elapsed_ms >= (uint64_t)TOAST_TOTAL_MS) {
-      (void)dp_host_set_overlay(ctx->host, NULL, 0, 0);
-      ctx->toast_showing = 0;
-      memset(&ctx->toast_current, 0, sizeof ctx->toast_current);
+    return;
+  }
+  uint32_t dt_ms = 0u;
+  if (ctx->toast_last_ns > 0ULL && now_ns > ctx->toast_last_ns) {
+    uint64_t dt = (now_ns - ctx->toast_last_ns) / 1000000ULL;
+    if (dt > 100ULL) dt = 100ULL;
+    dt_ms = (uint32_t)dt;
+  }
+  ctx->toast_last_ns = now_ns;
+
+  int prev_count = ctx->toasts->count;
+  dp_motion_pref motion = ((ctx->opts && ctx->opts->headless) || calm) ? DP_MOTION_CALM : DP_MOTION_FULL;
+  uint8_t alpha = 255u;
+  int offset_x = 0;
+  int active = dp_hud_toast_queue_tick(ctx->toasts, dt_ms, motion, &alpha, &offset_x);
+  if (!active) {
+    dp_host_clear_hud_slot(ctx->host, DP_HUD_SLOT_TOAST);
+    ctx->toast_uploaded_count = 0;
+    return;
+  }
+  if (ctx->toasts->count != prev_count || ctx->toast_uploaded_count != ctx->toasts->count) {
+    hud_toast_upload(ctx, alpha, offset_x);
+    if (ctx->toasts->count < prev_count && ctx->toasts->items[0].kind == DP_TOAST_TROPHY) {
+      toast_trigger_chime(ctx);
     }
-  }
-  if (!ctx->toast_showing && ctx->toast_count > 0) {
-    ctx->toast_current = ctx->toast_queue[ctx->toast_head];
-    ctx->toast_head = (ctx->toast_head + 1) % TOAST_QUEUE_CAP;
-    ctx->toast_count--;
-    ctx->toast_showing = 1;
-    ctx->toast_elapsed_ms = 0ULL;
-    ctx->toast_last_ns = now_ns;
-    toast_upload_current(ctx);
-    toast_trigger_chime(ctx);
-  }
-  if (ctx->toast_showing) {
-    toast_apply_anim(ctx, calm);
+  } else {
+    dp_host_set_hud_slot_anim(ctx->host, DP_HUD_SLOT_TOAST, offset_x, 0, alpha);
   }
 }
 
 static void toast_queue_pause(unlock_hook_ctx *ctx) {
   if (!ctx || !ctx->host) return;
-  (void)dp_host_set_overlay(ctx->host, NULL, 0, 0);
+  dp_host_clear_hud_slot(ctx->host, DP_HUD_SLOT_TOAST);
+  ctx->toast_uploaded_count = 0;
   ctx->toast_last_ns = 0ULL;
 }
 
 static void toast_queue_resume(unlock_hook_ctx *ctx, int calm) {
-  if (!ctx || !ctx->host) return;
+  if (!ctx || !ctx->host || !ctx->toasts) return;
   ctx->toast_last_ns = dp_host_now_ns();
-  if (ctx->toast_showing) {
-    toast_upload_current(ctx);
-    toast_apply_anim(ctx, calm);
+  if (dp_hud_toast_queue_active(ctx->toasts)) {
+    dp_motion_pref motion = ((ctx->opts && ctx->opts->headless) || calm) ? DP_MOTION_CALM : DP_MOTION_FULL;
+    uint8_t alpha = 255u;
+    int offset_x = 0;
+    if (dp_hud_toast_queue_tick(ctx->toasts, 0u, motion, &alpha, &offset_x)) {
+      hud_toast_upload(ctx, alpha, offset_x);
+    }
   }
 }
 
@@ -5184,7 +6014,7 @@ static void on_game_unlock(const char *id, void *userdata) {
       (void)dp_sync_send_unlock(ctx->profile, ctx->auth, ctx->store, ctx->info->game_id, id, ts);
     }
   }
-  if (ctx->host && ctx->toast_pixels && ctx->toast_count < TOAST_QUEUE_CAP) {
+  if (ctx->host && ctx->toasts) {
     const dp_achievement_desc *desc = dp_achievements_find_declared(
       ctx->info->achievements, ctx->info->achievement_count, id
     );
@@ -5195,17 +6025,7 @@ static void on_game_unlock(const char *id, void *userdata) {
     dp_toast_accent accent = DP_TOAST_ACCENT_DEFAULT;
     if (gstat == DP_GAME_STATUS_MASTERED) accent = DP_TOAST_ACCENT_MASTERED;
     else if (desc && desc->beaten) accent = DP_TOAST_ACCENT_BEATEN;
-    int tail = (ctx->toast_head + ctx->toast_count) % TOAST_QUEUE_CAP;
-    snprintf(ctx->toast_queue[tail].title, sizeof ctx->toast_queue[tail].title, "%s", title);
-    snprintf(ctx->toast_queue[tail].description, sizeof ctx->toast_queue[tail].description, "%s",
-             (desc && desc->description) ? desc->description : "");
-    ctx->toast_queue[tail].accent = accent;
-    ctx->toast_count++;
-    if (!ctx->toast_showing) {
-      toast_queue_step(ctx, dp_host_now_ns(), current_ui_motion() == DP_MOTION_CALM);
-    } else {
-      toast_upload_current(ctx);
-    }
+    hud_push_toast(ctx, DP_TOAST_TROPHY, accent, 0, NULL, title, (desc && desc->description) ? desc->description : NULL);
   }
 }
 
@@ -5314,6 +6134,224 @@ typedef struct stopped_sheet {
   int rewind_seconds;
 } stopped_sheet;
 
+static void write_u32_le(uint8_t *dst, uint32_t v) {
+  dst[0] = (uint8_t)(v & 0xFFu);
+  dst[1] = (uint8_t)((v >> 8) & 0xFFu);
+  dst[2] = (uint8_t)((v >> 16) & 0xFFu);
+  dst[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static uint32_t read_u32_le(const uint8_t *src) {
+  return (uint32_t)src[0] | ((uint32_t)src[1] << 8) | ((uint32_t)src[2] << 16) | ((uint32_t)src[3] << 24);
+}
+
+static int pack_module_state(const dp_loaded_module *mod, uint8_t **out_buf, size_t *out_size) {
+  if (out_buf) *out_buf = NULL;
+  if (out_size) *out_size = 0u;
+  if (!mod || !mod->state_fn || !out_buf || !out_size) return 0;
+  dp_state_part parts[DP_REWIND_MOST_PARTS];
+  int part_count = mod->state_fn(parts, DP_REWIND_MOST_PARTS);
+  if (part_count <= 0) return 0;
+  size_t total = 12u; /* "DPST\x01\0\0\0" + uint32 part_count */
+  for (int i = 0; i < part_count; i++) {
+    if (!parts[i].bytes && parts[i].size > 0u) return 0;
+    if (parts[i].size > DP_STATE_MAX_BYTES || total + 4u + (size_t)parts[i].size > DP_STATE_MAX_BYTES) return 0;
+    total += 4u + (size_t)parts[i].size;
+  }
+  uint8_t *buf = (uint8_t *)malloc(total);
+  if (!buf) return 0;
+  static const uint8_t MAGIC[8] = { 'D', 'P', 'S', 'T', 1u, 0u, 0u, 0u };
+  memcpy(buf, MAGIC, 8u);
+  write_u32_le(buf + 8u, (uint32_t)part_count);
+  size_t pos = 12u;
+  for (int i = 0; i < part_count; i++) {
+    write_u32_le(buf + pos, (uint32_t)parts[i].size);
+    pos += 4u;
+    if (parts[i].size > 0u) {
+      memcpy(buf + pos, parts[i].bytes, (size_t)parts[i].size);
+      pos += (size_t)parts[i].size;
+    }
+  }
+  *out_buf = buf;
+  *out_size = total;
+  return 1;
+}
+
+static int unpack_module_state(
+  const dp_loaded_module *mod,
+  const uint8_t *buf,
+  size_t size,
+  char *err,
+  size_t err_sz
+) {
+  if (err && err_sz > 0u) err[0] = '\0';
+  if (!mod || !mod->state_fn || !mod->state_restored_fn || !buf || size < 12u) {
+    if (err && err_sz > 0u) snprintf(err, err_sz, "This game does not support quick states.");
+    return 0;
+  }
+  static const uint8_t MAGIC[8] = { 'D', 'P', 'S', 'T', 1u, 0u, 0u, 0u };
+  if (memcmp(buf, MAGIC, 8u) != 0) {
+    if (err && err_sz > 0u) snprintf(err, err_sz, "Save state header is invalid.");
+    return 0;
+  }
+  dp_state_part parts[DP_REWIND_MOST_PARTS];
+  int part_count = mod->state_fn(parts, DP_REWIND_MOST_PARTS);
+  uint32_t stored_parts = read_u32_le(buf + 8u);
+  if (part_count <= 0 || stored_parts != (uint32_t)part_count) {
+    if (err && err_sz > 0u) snprintf(err, err_sz, "Save state was created by a different build of this game.");
+    return 0;
+  }
+  size_t pos = 12u;
+  for (int i = 0; i < part_count; i++) {
+    if (pos + 4u > size) {
+      if (err && err_sz > 0u) snprintf(err, err_sz, "Save state file is truncated.");
+      return 0;
+    }
+    uint32_t psz = read_u32_le(buf + pos);
+    pos += 4u;
+    if ((size_t)psz != parts[i].size || pos + (size_t)psz > size) {
+      if (err && err_sz > 0u) snprintf(err, err_sz, "Save state layout does not match this version.");
+      return 0;
+    }
+    pos += (size_t)psz;
+  }
+  if (pos != size) {
+    if (err && err_sz > 0u) snprintf(err, err_sz, "Save state file size mismatch.");
+    return 0;
+  }
+  pos = 12u;
+  for (int i = 0; i < part_count; i++) {
+    uint32_t psz = read_u32_le(buf + pos);
+    pos += 4u;
+    if (psz > 0u && parts[i].bytes) memcpy(parts[i].bytes, buf + pos, (size_t)psz);
+    pos += (size_t)psz;
+  }
+  mod->state_restored_fn();
+  if (mod->api && mod->api->clear_error) mod->api->clear_error();
+  return 1;
+}
+
+static int aspect_mode_from_display_scale(int ds) {
+  if (ds == DP_DISPLAY_SCALE_FIT) return 2;
+  if (ds == DP_DISPLAY_SCALE_AUTO) return 1;
+  return 0;
+}
+
+static int display_scale_from_aspect_mode(int am, int cur_scale) {
+  if (am == 2) return DP_DISPLAY_SCALE_FIT;
+  if (am == 1) return DP_DISPLAY_SCALE_AUTO;
+  if (cur_scale >= DP_DISPLAY_SCALE_1X && cur_scale <= DP_DISPLAY_SCALE_4X) return cur_scale;
+  return DP_DISPLAY_SCALE_1X;
+}
+
+static int take_game_screenshot(
+  const dp_profile *profile,
+  int use_profile,
+  const char *game_id,
+  const dp_frame *frame,
+  unlock_hook_ctx *hud_ctx,
+  char *out_note,
+  size_t out_note_sz
+) {
+  if (out_note && out_note_sz > 0u) out_note[0] = '\0';
+  if (!use_profile || !profile) {
+    if (out_note && out_note_sz > 0u) snprintf(out_note, out_note_sz, "Screenshots require an active profile folder.");
+    return 0;
+  }
+  if (!frame || !frame->pixels || frame->width <= 0 || frame->height <= 0) {
+    if (out_note && out_note_sz > 0u) snprintf(out_note, out_note_sz, "No gameplay frame ready for screenshot.");
+    return 0;
+  }
+  char *saved_path = (char *)calloc(1u, DP_PROFILE_PATH_MAX);
+  char serr[256];
+  serr[0] = '\0';
+  int ok = saved_path && dp_profile_save_screenshot(
+    profile, game_id, frame->pixels, frame->width, frame->height, frame->stride_pixels,
+    saved_path, DP_PROFILE_PATH_MAX, serr, sizeof serr
+  );
+  if (ok) {
+    const char *base = extract_basename(saved_path);
+    if (out_note && out_note_sz > 0u) {
+      snprintf(out_note, out_note_sz, "Saved screenshot: %.160s", (base && base[0]) ? base : "screenshot.png");
+    }
+    if (hud_ctx) {
+      hud_push_toast(hud_ctx, DP_TOAST_SCREENSHOT, DP_TOAST_ACCENT_DEFAULT, 0,
+                     "Screenshot saved", (base && base[0]) ? base : "screenshot.png", NULL);
+    }
+  } else {
+    if (out_note && out_note_sz > 0u) snprintf(out_note, out_note_sz, "%s", serr[0] ? serr : "Could not save screenshot.");
+  }
+  free(saved_path);
+  return ok;
+}
+
+static void free_pause_state_thumbs(dp_media_frame thumbs[DP_PAUSE_STATE_SLOTS]) {
+  for (int i = 0; i < DP_PAUSE_STATE_SLOTS; i++) dp_media_frame_free(&thumbs[i]);
+}
+
+static void refresh_pause_states(
+  dp_pause_ui *ui,
+  const dp_profile *profile,
+  int use_profile,
+  const dp_loaded_module *mod,
+  const dp_module_info *info,
+  dp_media_frame thumbs[DP_PAUSE_STATE_SLOTS]
+) {
+  free_pause_state_thumbs(thumbs);
+  int supported = (use_profile && profile && mod && mod->state_fn && mod->state_restored_fn) ? 1 : 0;
+  dp_pause_state_slot pslots[DP_PAUSE_STATE_SLOTS];
+  memset(pslots, 0, sizeof pslots);
+  if (supported) {
+    dp_state_slot_info *sinfo = (dp_state_slot_info *)calloc(DP_STATE_SLOT_COUNT, sizeof *sinfo);
+    if (sinfo) {
+      (void)dp_profile_list_states(profile, info->game_id, sinfo);
+      for (int i = 0; i < DP_PAUSE_STATE_SLOTS; i++) {
+        pslots[i].exists = sinfo[i].exists;
+        pslots[i].timestamp_ms = sinfo[i].timestamp_ms;
+        pslots[i].bytes = sinfo[i].bytes;
+        if (sinfo[i].exists && sinfo[i].thumb_path[0]) {
+          char terr[128];
+          if (dp_media_load_png_file(sinfo[i].thumb_path, &thumbs[i], terr, sizeof terr) &&
+              thumbs[i].pixels && thumbs[i].width > 0 && thumbs[i].height > 0) {
+            pslots[i].thumb_pixels = thumbs[i].pixels;
+            pslots[i].thumb_w = thumbs[i].width;
+            pslots[i].thumb_h = thumbs[i].height;
+            pslots[i].thumb_stride = thumbs[i].width;
+          }
+        }
+      }
+      free(sinfo);
+    }
+  }
+  dp_pause_ui_set_states(ui, supported, pslots, wall_time_ms());
+}
+
+static void sync_pause_display_opts(
+  dp_pause_ui *ui,
+  const dp_host *host,
+  const launcher_opts *opts,
+  const dp_game_config *game_cfg,
+  int is_game_scope,
+  int display_filter,
+  int perf_hud,
+  int touch_haptics,
+  int game_speed
+) {
+  dp_pause_display_opts d;
+  memset(&d, 0, sizeof d);
+  d.is_game_scope = is_game_scope ? 1 : 0;
+  d.has_game_override = (game_cfg && !dp_profile_game_config_is_default(game_cfg)) ? 1 : 0;
+  d.aspect_mode = aspect_mode_from_display_scale(opts->display_scale);
+  d.display_filter = display_filter;
+  d.fullscreen = dp_host_fullscreen(host);
+  d.can_fullscreen = dp_host_can_fullscreen();
+  d.perf_hud = perf_hud;
+  d.touch_mode = (int)opts->touch_mode;
+  d.touch_haptics = touch_haptics;
+  d.game_speed = game_speed;
+  dp_pause_ui_set_display(ui, &d);
+}
+
 /* Returns 0 to go back to the game, 1 to leave it, -1 when the sheet can't be shown, and 2 to rewind by
    `stopped->rewind_seconds` (when stopped) or `*out_rewind_seconds` (voluntary pause rewind). */
 static int run_pause_sheet(
@@ -5334,19 +6372,30 @@ static int run_pause_sheet(
   dp_achievements_store *achievements,
   launcher_theme_state *theme,
   dp_catalog_game *sync_game,
+  dp_game_config *game_cfg,
+  dp_touch_custom_layout *touch_custom,
+  int *io_game_speed,
+  int *io_display_filter,
+  int *io_perf_hud,
+  int *io_touch_haptics,
+  int speed_locked,
+  unlock_hook_ctx *hud_ctx,
   size_t *io_script_pos,
   FILE *dump_pause_file,
   int hosted,
   stopped_sheet *stopped,
   int *out_rewind_seconds,
+  int *out_state_loaded,
   int *out_window_closed
 ) {
   if (out_window_closed) *out_window_closed = 0;
   if (out_rewind_seconds) *out_rewind_seconds = 0;
+  if (out_state_loaded) *out_state_loaded = 0;
   const dp_module_info *info = mod->api->info();
 
   dp_host_clear_audio(host);
-  (void)dp_host_set_overlay(host, NULL, 0, 0);
+  dp_host_clear_hud_slot(host, DP_HUD_SLOT_TOAST);
+  dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
   if (!opts->headless) {
     dp_host_set_vsync(host, 1);
     dp_host_set_screensaver(host, 1);
@@ -5406,6 +6455,16 @@ static int run_pause_sheet(
   ui->touch_opacity = opts->touch_opacity;
   dp_pause_ui_set_volume(ui, (int)(opts->volume * 100.0f + 0.5f));
   dp_pause_ui_set_touch_visible(ui, (opts->headless || opts_script_active(opts)) ? 1 : touch_visible);
+  dp_media_frame state_thumbs[DP_PAUSE_STATE_SLOTS];
+  memset(state_thumbs, 0, sizeof state_thumbs);
+  refresh_pause_states(ui, profile, use_profile, mod, info, state_thumbs);
+  int is_game_scope = (use_profile && game_cfg && !dp_profile_game_config_is_default(game_cfg)) ? 1 : 0;
+  int cur_speed = io_game_speed ? *io_game_speed : 100;
+  int cur_filter = io_display_filter ? *io_display_filter : (use_profile ? profile->settings.display_filter : 0);
+  int cur_perf = io_perf_hud ? *io_perf_hud : (use_profile ? profile->settings.perf_hud : 0);
+  int cur_haptics = io_touch_haptics ? *io_touch_haptics : (use_profile ? profile->settings.touch_haptics : 1);
+  dp_pause_ui_set_speed(ui, cur_speed);
+  sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
   /* only a finger on the game itself brings the touch buttons out, so this can't change while the sheet is open */
   dp_touch_rect in_room;
   ui->size_settled = dp_host_game_behind(host, opts->touch_mode, ui->base_game_w, ui->base_game_h, 0, 0, &in_room);
@@ -5664,8 +6723,14 @@ static int run_pause_sheet(
       }
       dp_host_set_volume(host, opts->volume);
       if (use_profile) {
-        profile->settings.volume = opts->volume;
-        schedule_settings_save(profile, 0);
+        if (is_game_scope && game_cfg) {
+          game_cfg->volume = pct;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.volume = opts->volume;
+          schedule_settings_save(profile, 0);
+        }
       }
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_SCALE_PREV || act == DP_PAUSE_ACT_SCALE_NEXT) {
@@ -5678,19 +6743,264 @@ static int run_pause_sheet(
       dp_host_set_display_scale(host, opts->display_scale);
       dp_pause_ui_invalidate_bg(ui);
       if (use_profile) {
-        profile->settings.display_scale = opts->display_scale;
-        profile->settings.integer_scale = opts->integer_scale;
-        schedule_settings_save(profile, 1);
+        if (is_game_scope && game_cfg) {
+          game_cfg->display_scale = opts->display_scale;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.display_scale = opts->display_scale;
+          profile->settings.integer_scale = opts->integer_scale;
+          schedule_settings_save(profile, 1);
+        }
       }
+      sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_OPACITY) {
       opts->touch_opacity = ui->touch_opacity;
       dp_host_set_touch_opacity(host, opts->touch_opacity);
       if (use_profile) {
-        profile->settings.touch_opacity = opts->touch_opacity;
-        schedule_settings_save(profile, 0);
+        if (is_game_scope && game_cfg) {
+          game_cfg->touch_opacity = opts->touch_opacity;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.touch_opacity = opts->touch_opacity;
+          schedule_settings_save(profile, 0);
+        }
       }
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_SCREENSHOT) {
+      char snote[256];
+      int sok = take_game_screenshot(profile, use_profile, info->game_id,
+                                     has_game_frame ? last_game_frame : NULL, hud_ctx, snote, sizeof snote);
+      dp_pause_ui_set_note(ui, snote, !sok);
+      play_ui_sound(host, s_menu_sounds, opts, sok ? DP_UI_SND_ON : DP_UI_SND_EMPTY);
+    } else if (act == DP_PAUSE_ACT_SPEED) {
+      if (speed_locked) {
+        cur_speed = 100;
+        dp_pause_ui_set_speed(ui, 100);
+        dp_pause_ui_set_note(ui, "Speed is locked to 1x in proof or scripted mode.", 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EDGE);
+      } else {
+        cur_speed = ui->game_speed;
+        if (io_game_speed) *io_game_speed = cur_speed;
+        char spnote[64];
+        if ((cur_speed % 100) == 0) snprintf(spnote, sizeof spnote, "Game speed: %dx", cur_speed / 100);
+        else snprintf(spnote, sizeof spnote, "Game speed: %.1fx", (double)cur_speed / 100.0);
+        dp_pause_ui_set_note(ui, spnote, 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+      }
+    } else if (act == DP_PAUSE_ACT_STATE_SAVE && extra_idx >= 0 && extra_idx < DP_PAUSE_STATE_SLOTS) {
+      if (!use_profile || !profile || !mod->state_fn) {
+        dp_pause_ui_set_note(ui, "Quick states are unavailable for this session.", 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+      } else {
+        uint8_t *sbuf = NULL;
+        size_t ssz = 0u;
+        if (!pack_module_state(mod, &sbuf, &ssz)) {
+          dp_pause_ui_set_note(ui, "Could not capture game state.", 1);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        } else {
+          const uint32_t *tpx = (has_game_frame && last_game_frame) ? last_game_frame->pixels : NULL;
+          int tw = tpx ? last_game_frame->width : 0;
+          int th = tpx ? last_game_frame->height : 0;
+          int tstr = tpx ? last_game_frame->stride_pixels : 0;
+          char serr[256];
+          if (dp_profile_save_state(profile, info->game_id, extra_idx, sbuf, ssz,
+                                    tpx, tw, th, tstr, wall_time_ms(), serr, sizeof serr)) {
+            refresh_pause_states(ui, profile, use_profile, mod, info, state_thumbs);
+            char snote[96];
+            snprintf(snote, sizeof snote, "Saved quick state to Slot %d.", extra_idx + 1);
+            dp_pause_ui_set_note(ui, snote, 0);
+            if (hud_ctx) {
+              char stitle[48];
+              snprintf(stitle, sizeof stitle, "Saved Slot %d", extra_idx + 1);
+              hud_push_toast(hud_ctx, DP_TOAST_SAVE_STATE, DP_TOAST_ACCENT_DEFAULT, 0, "Save state", stitle, NULL);
+            }
+            play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
+          } else {
+            dp_pause_ui_set_note(ui, serr[0] ? serr : "Could not save state.", 1);
+            play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+          }
+          free(sbuf);
+        }
+      }
+    } else if (act == DP_PAUSE_ACT_STATE_LOAD && extra_idx >= 0 && extra_idx < DP_PAUSE_STATE_SLOTS) {
+      if (!use_profile || !profile || !mod->state_fn || !mod->state_restored_fn) {
+        dp_pause_ui_set_note(ui, "Quick states are unavailable for this session.", 1);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+      } else {
+        uint8_t *sbuf = NULL;
+        size_t ssz = 0u;
+        char serr[256];
+        if (!dp_profile_load_state(profile, info->game_id, extra_idx, &sbuf, &ssz, serr, sizeof serr)) {
+          dp_pause_ui_set_note(ui, serr[0] ? serr : "Could not read save state.", 1);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        } else if (!unpack_module_state(mod, sbuf, ssz, serr, sizeof serr)) {
+          free(sbuf);
+          dp_pause_ui_set_note(ui, serr[0] ? serr : "Could not restore save state.", 1);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        } else {
+          free(sbuf);
+          if (out_state_loaded) *out_state_loaded = 1;
+          if (hud_ctx) {
+            char stitle[48];
+            snprintf(stitle, sizeof stitle, "Loaded Slot %d", extra_idx + 1);
+            hud_push_toast(hud_ctx, DP_TOAST_SAVE_STATE, DP_TOAST_ACCENT_DEFAULT, 0, "Save state", stitle, NULL);
+          }
+          close_result = 0;
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
+          if (animate) dp_pause_ui_begin_close(ui, pause_motion);
+          else {
+            result = 0;
+            break;
+          }
+        }
+      }
+    } else if (act == DP_PAUSE_ACT_STATE_DELETE && extra_idx >= 0 && extra_idx < DP_PAUSE_STATE_SLOTS) {
+      if (use_profile && profile) {
+        char derr[256];
+        if (dp_profile_delete_state(profile, info->game_id, extra_idx, derr, sizeof derr)) {
+          refresh_pause_states(ui, profile, use_profile, mod, info, state_thumbs);
+          char dnote[64];
+          snprintf(dnote, sizeof dnote, "Deleted Slot %d.", extra_idx + 1);
+          dp_pause_ui_set_note(ui, dnote, 0);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OFF);
+        } else {
+          dp_pause_ui_set_note(ui, derr[0] ? derr : "Could not delete state.", 1);
+          play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
+        }
+      }
+    } else if (act == DP_PAUSE_ACT_DISPLAY_SCOPE) {
+      is_game_scope = ui->display.is_game_scope ? 1 : 0;
+      sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+      dp_pause_ui_set_note(ui, is_game_scope ? "Editing display overrides for this game only." : "Editing global display settings.", 0);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_DISPLAY_RESET) {
+      if (use_profile && profile && game_cfg) {
+        (void)dp_profile_delete_game_config(profile, info->game_id, err, sizeof err);
+        dp_game_config_free(game_cfg);
+        dp_game_config_init(game_cfg, info->game_id);
+        is_game_scope = 0;
+        opts->display_scale = profile->settings.display_scale ? profile->settings.display_scale : DP_DISPLAY_SCALE_1X;
+        opts->integer_scale = profile->settings.integer_scale;
+        opts->volume = profile->settings.volume;
+        opts->touch_opacity = dp_touch_clamp_opacity(profile->settings.touch_opacity);
+        opts->touch_mode = (dp_touch_mode)profile->settings.touch_mode;
+        cur_filter = profile->settings.display_filter;
+        if (io_display_filter) *io_display_filter = cur_filter;
+        ui->display_scale = opts->display_scale;
+        ui->integer_scale = opts->integer_scale;
+        ui->touch_opacity = opts->touch_opacity;
+        dp_pause_ui_set_volume(ui, (int)(opts->volume * 100.0f + 0.5f));
+        dp_host_set_display_scale(host, opts->display_scale);
+        dp_host_set_display_filter(host, (dp_display_filter)cur_filter);
+        dp_host_set_volume(host, opts->volume);
+        dp_host_set_touch_opacity(host, opts->touch_opacity);
+        dp_pause_ui_invalidate_bg(ui);
+        sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+        dp_pause_ui_set_note(ui, "Reset per-game display overrides to global.", 0);
+        play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OFF);
+      }
+    } else if (act == DP_PAUSE_ACT_ASPECT) {
+      opts->display_scale = display_scale_from_aspect_mode(ui->display.aspect_mode, opts->display_scale);
+      opts->integer_scale = (opts->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+      ui->display_scale = opts->display_scale;
+      ui->integer_scale = opts->integer_scale;
+      dp_host_set_display_scale(host, opts->display_scale);
+      dp_pause_ui_invalidate_bg(ui);
+      if (use_profile) {
+        if (is_game_scope && game_cfg) {
+          game_cfg->display_scale = opts->display_scale;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.display_scale = opts->display_scale;
+          profile->settings.integer_scale = opts->integer_scale;
+          schedule_settings_save(profile, 1);
+        }
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_FILTER) {
+      cur_filter = ui->display.display_filter;
+      if (cur_filter < 0 || cur_filter > 2) cur_filter = 0;
+      if (io_display_filter) *io_display_filter = cur_filter;
+      dp_host_set_display_filter(host, (dp_display_filter)cur_filter);
+      if (use_profile) {
+        if (is_game_scope && game_cfg) {
+          game_cfg->display_filter = cur_filter;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.display_filter = cur_filter;
+          schedule_settings_save(profile, 1);
+        }
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_FULLSCREEN) {
+      dp_host_set_fullscreen(host, ui->display.fullscreen);
+      play_ui_sound(host, s_menu_sounds, opts, ui->display.fullscreen ? DP_UI_SND_ON : DP_UI_SND_OFF);
+    } else if (act == DP_PAUSE_ACT_PERF_HUD) {
+      cur_perf = ui->display.perf_hud;
+      if (cur_perf < 0 || cur_perf > 2) cur_perf = 0;
+      if (io_perf_hud) *io_perf_hud = cur_perf;
+      if (use_profile) {
+        profile->settings.perf_hud = cur_perf;
+        schedule_settings_save(profile, 1);
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_TOUCH_MODE) {
+      int tm = ui->display.touch_mode;
+      if (tm < 0 || tm > 2) tm = 0;
+      opts->touch_mode = (dp_touch_mode)tm;
+      if (use_profile) {
+        if (is_game_scope && game_cfg) {
+          game_cfg->touch_mode = tm;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.touch_mode = tm;
+          schedule_settings_save(profile, 1);
+        }
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_TOUCH_HAPTICS) {
+      cur_haptics = ui->display.touch_haptics;
+      if (cur_haptics < 0 || cur_haptics > 2) cur_haptics = 1;
+      if (io_touch_haptics) *io_touch_haptics = cur_haptics;
+      if (use_profile) {
+        profile->settings.touch_haptics = cur_haptics;
+        schedule_settings_save(profile, 1);
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT) {
+      flush_settings_save(1);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
+      int saved_tl = 0, sub_closed = 0;
+      int tres = run_touch_layout_editor(
+        host, info->console_id, has_game_frame ? last_game_frame : NULL,
+        ui->base_game_w, ui->base_game_h, profile, use_profile, theme, opts,
+        touch_custom, &saved_tl, &sub_closed
+      );
+      if (sub_closed) {
+        if (out_window_closed) *out_window_closed = 1;
+        result = 1;
+        break;
+      }
+      if (tres < 0) {
+        result = -1;
+        break;
+      }
+      if (saved_tl) dp_pause_ui_set_note(ui, "Saved touch layout.", 0);
+      menu_host_config_for(host, opts, theme, title, &mcfg);
+      if (!dp_host_reconfigure(host, &mcfg, err, sizeof err)) {
+        result = -1;
+        break;
+      }
+      last_frame_ns = 0ULL;
+      dt_ms = 16u;
+      need_first_draw = 1;
+      continue;
     } else if (act == DP_PAUSE_ACT_TOGGLE_EXTRA && extra_idx >= 0 && (uint32_t)extra_idx < ui->extra_count) {
       dp_pause_extra_item *ex = &ui->extras[extra_idx];
       if (!ui->extras_implemented) {
@@ -5707,6 +7017,11 @@ static int run_pause_sheet(
           if (mod->api->extra_set) (void)mod->api->extra_set(ex->id, next);
           ex->enabled = next;
           if (use_profile) {
+            if (is_game_scope && game_cfg) {
+              (void)dp_game_config_set_extra(game_cfg, ex->id, next);
+              (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+              ui->display.has_game_override = 1;
+            }
             dp_profile_capture_extras(profile, copies);
             schedule_settings_save(profile, 1);
           }
@@ -5725,10 +7040,12 @@ static int run_pause_sheet(
       if (act == DP_PAUSE_ACT_CONTROLS) {
         sres = run_controls_screen(
           host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
+          info->game_id, info->title,
           use_profile ? profile->controls_path : NULL, opts,
           io_script_pos, NULL, 0, NULL, NULL, &frame, 0, keyed_open, 0, &sub_closed
         );
-        dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, resolved_cc);
+        dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                               info->game_id, 0, resolved_cc);
       } else if (act == DP_PAUSE_ACT_ACHIEVEMENTS) {
         dp_catalog_game *cur_ach = (dp_catalog_game *)calloc(1u, sizeof *cur_ach);
         if (cur_ach) {
@@ -5757,6 +7074,15 @@ static int run_pause_sheet(
         ui->display_scale = opts->display_scale;
         ui->integer_scale = opts->integer_scale;
         ui->touch_opacity = opts->touch_opacity;
+        if (use_profile && profile) {
+          if (!is_game_scope) cur_filter = profile->settings.display_filter;
+          cur_perf = profile->settings.perf_hud;
+          cur_haptics = profile->settings.touch_haptics;
+          if (io_display_filter) *io_display_filter = cur_filter;
+          if (io_perf_hud) *io_perf_hud = cur_perf;
+          if (io_touch_haptics) *io_touch_haptics = cur_haptics;
+        }
+        sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
         dp_pause_ui_invalidate_bg(ui);
       }
       if (sub_closed) {
@@ -5784,6 +7110,7 @@ static int run_pause_sheet(
 
   flush_settings_save(1);
   report_send_job_cancel(stop_send_job);
+  free_pause_state_thumbs(state_thumbs);
   /* a script that ends, or a run cut short, leaves a game that stopped: it can't be gone back to as it is */
   if (stopped && result == 0) result = 1;
   dp_pause_ui_free(ui);
@@ -5903,7 +7230,8 @@ static int offer_after_stop(
     int closed = 0;
     int res = run_pause_sheet(
       host, mod, copies, last_game_frame, has_game_frame, rec, NULL, touch_visible, opts, profile, auth, use_profile,
-      controls, resolved_cc, achievements, theme, sync_game, io_script_pos, dump, hosted, &sheet, NULL, &closed
+      controls, resolved_cc, achievements, theme, sync_game, NULL, NULL, NULL, NULL, NULL, NULL, 1, NULL,
+      io_script_pos, dump, hosted, &sheet, NULL, NULL, &closed
     );
     if (closed && out_window_closed) *out_window_closed = 1;
     if (res < 0) break;
@@ -5973,23 +7301,31 @@ static int run_game_module(
   int exit_code = 1;
   int owns_host = 0;
   dp_host *host = NULL;
-  uint32_t *toast_pixels = NULL;
+  dp_hud_toast_queue *hud_toasts = (dp_hud_toast_queue *)calloc(1u, sizeof *hud_toasts);
+  uint32_t *perf_pixels = (uint32_t *)malloc((size_t)DP_PERF_HUD_MAX_W * (size_t)DP_PERF_HUD_MAX_H * sizeof(uint32_t));
+  dp_game_config *game_cfg = (dp_game_config *)calloc(1u, sizeof *game_cfg);
+  dp_touch_custom_layout touch_custom;
+  dp_touch_custom_layout_reset(&touch_custom);
   unlock_hook_ctx unlock_ctx;
   memset(&unlock_ctx, 0, sizeof unlock_ctx);
   dp_gpu_frame_buf gpu_frame_buf;
   dp_gpu_frame_buf_init(&gpu_frame_buf);
-  uint32_t *gpu_pixels = NULL;
   uint32_t *fx_pixels = NULL;
   size_t fx_cap = 0;
-  size_t gpu_pixel_cap = 0u;
   int used_3d = 0;
   dp_report_session *rec = (dp_report_session *)calloc(1u, sizeof *rec);
-  if (!rec) {
+  if (!rec || !hud_toasts || !game_cfg) {
     record_game_error(out_err, out_err_size, "Out of memory.");
+    free(rec);
+    free(game_cfg);
+    free(perf_pixels);
+    free(hud_toasts);
     free(copies);
     dp_loader_close(&mod);
     return 1;
   }
+  dp_hud_toast_queue_init(hud_toasts);
+  dp_game_config_init(game_cfg, info->game_id);
 
   dp_copies_init(copies, info, store_path);
   copies->remember = opts->remember_opt;
@@ -6037,7 +7373,40 @@ static int run_game_module(
     }
   }
 
-  if (use_profile) dp_profile_apply_extras(profile, copies);
+  int active_filter = (use_profile && profile) ? profile->settings.display_filter : 0;
+  if (use_profile && profile) {
+    (void)dp_profile_load_game_config(profile, info->game_id, game_cfg, err, sizeof err);
+    if (!opts->display_scale_set && !opts->int_scale_set && game_cfg->display_scale != DP_GAME_CFG_INHERIT) {
+      opts->display_scale = game_cfg->display_scale;
+      opts->integer_scale = (opts->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
+    }
+    if (game_cfg->display_filter != DP_GAME_CFG_INHERIT) active_filter = game_cfg->display_filter;
+    if (!opts->volume_set && game_cfg->volume != DP_GAME_CFG_INHERIT) {
+      opts->volume = (float)game_cfg->volume / 100.0f;
+    }
+    if (!opts->touch_opacity_set && game_cfg->touch_opacity != DP_GAME_CFG_INHERIT) {
+      opts->touch_opacity = dp_touch_clamp_opacity(game_cfg->touch_opacity);
+    }
+    if (!opts->touch_mode_set && game_cfg->touch_mode != DP_GAME_CFG_INHERIT) {
+      opts->touch_mode = (dp_touch_mode)game_cfg->touch_mode;
+    }
+    dp_profile_apply_extras(profile, copies);
+    if (info->extras) {
+      for (uint32_t ei = 0u; ei < copies->extra_count && ei < info->extra_count; ei++) {
+        int ex_val = 0;
+        if (dp_copies_extra_available(copies, ei) &&
+            dp_profile_resolve_game_extra(profile, game_cfg, info->game_id, info->extras[ei].id, &ex_val)) {
+          (void)dp_copies_set_extra(copies, info->extras[ei].id, ex_val, err, sizeof err);
+        }
+      }
+    }
+    if (info->console_id && info->console_id[0]) {
+      dp_touch_layout_prefs tl_prefs;
+      if (dp_profile_load_touch_layout(profile, info->console_id, &tl_prefs, err, sizeof err)) {
+        touch_prefs_to_custom(&tl_prefs, &touch_custom);
+      }
+    }
+  }
 
   if (sync_game) {
     for (uint32_t i = 0u; i < sync_game->extra_count && i < copies->extra_count; i++) {
@@ -6094,7 +7463,8 @@ static int run_game_module(
   }
 
   dp_console_controls resolved_cc;
-  dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+  dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                         info->game_id, 0, &resolved_cc);
 
   dp_host_config hcfg;
   fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate,
@@ -6131,6 +7501,7 @@ static int run_game_module(
     int ctrl_closed = 0;
     int cres = run_controls_screen(
       host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
+      info->game_id, info->title,
       use_profile ? profile->controls_path : NULL, opts,
       &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, NULL, 0, 0, 0, &ctrl_closed
     );
@@ -6140,7 +7511,8 @@ static int run_game_module(
       exit_code = 1;
       goto cleanup;
     }
-    dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+    dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                           info->game_id, 0, &resolved_cc);
     if (!opts->show_setup) {
       exit_code = 0;
       goto cleanup;
@@ -6217,6 +7589,7 @@ static int run_game_module(
         if (setup_res == 2) {
           sub_res = run_controls_screen(
             host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
+            info->game_id, info->title,
             use_profile ? profile->controls_path : NULL, opts,
             &script_pos, cap_steps, cap_count, &cap_pos, ctrl_dump, NULL, 1, 0, 0, &setup_closed
           );
@@ -6252,20 +7625,28 @@ static int run_game_module(
       exit_code = setup_res == 0 ? 0 : 1;
       goto cleanup;
     }
-    dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+    dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                           info->game_id, 0, &resolved_cc);
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   } else {
-    dp_controls_resolve(controls, info->console_id, info->console_name, info->buttons, info->button_count, &resolved_cc);
+    dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                           info->game_id, 0, &resolved_cc);
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       record_game_error(out_err, out_err_size, err);
       goto cleanup;
     }
   }
+  apply_host_global_prefs(host, profile, use_profile);
+  dp_host_set_display_filter(host, (dp_display_filter)(active_filter >= 0 && active_filter <= 2 ? active_filter : 0));
+  dp_host_set_volume(host, opts->volume);
+  dp_host_set_muted(host, opts->muted);
+  dp_host_set_touch_opacity(host, opts->touch_opacity);
+  dp_host_set_touch_layout_custom(host, info->console_id, touch_custom_is_default(&touch_custom) ? NULL : &touch_custom);
 
   if (!catalog_mode) {
     char disabled_summary[256];
@@ -6303,7 +7684,6 @@ static int run_game_module(
   api->set_save_notify(dp_save_guard_on_write, &save_guard);
 
   ach_append_worker_init(&unlock_ctx.append_worker);
-  toast_pixels = (uint32_t *)malloc((size_t)DP_ACHIEVEMENT_TOAST_WIDTH * (size_t)DP_ACHIEVEMENT_TOAST_HEIGHT * sizeof(uint32_t));
   unlock_ctx.store = achievements;
   unlock_ctx.profile = use_profile ? profile : NULL;
   unlock_ctx.auth = auth;
@@ -6312,7 +7692,7 @@ static int run_game_module(
   unlock_ctx.theme = theme;
   unlock_ctx.opts = opts;
   unlock_ctx.sound_rate = effective_sound_rate > 0.0 ? effective_sound_rate : 48000.0;
-  unlock_ctx.toast_pixels = toast_pixels;
+  unlock_ctx.toasts = hud_toasts;
   api->set_unlock_notify(on_game_unlock, &unlock_ctx);
 
   if (!dp_copies_apply_to_module(copies, api, err, sizeof err)) {
@@ -6412,7 +7792,21 @@ static int run_game_module(
   int fx_revealing = fx_on;
   uint64_t fx_began = 0ULL;
   uint64_t next_frame_at = dp_host_now_ns();
+  uint64_t play_start_ns = next_frame_at;
   uint64_t last_save_guard_ns = next_frame_at;
+  uint32_t prev_save_backups = save_guard.backup_created;
+  int speed_locked = (opts->headless || buttons_file || dump_out || sound_out || opts->max_frames >= 0) ? 1 : 0;
+  int active_speed = 100;
+  int active_perf_hud = (use_profile && profile && !opts->headless) ? profile->settings.perf_hud : 0;
+  int active_touch_haptics = (use_profile && profile) ? profile->settings.touch_haptics : 1;
+  uint64_t perf_win_start_ns = next_frame_at;
+  uint32_t perf_win_frames = 0u;
+  uint64_t perf_last_ns = next_frame_at;
+  float perf_ema_ms = (float)(1000.0 / (target_fps > 1.0 ? target_fps : 60.0));
+  if (prev_save_backups > 0u && !opts->headless) {
+    hud_push_toast(&unlock_ctx, DP_TOAST_SAVE_WARN, DP_TOAST_ACCENT_DEFAULT, 0,
+                   "Save notice", "External save backed up", "Saved a .bak copy before playing.");
+  }
 
   for (int hk = 0; hk < opts->hold_key_count; hk++) dp_host_inject_key(host, opts->hold_keys[hk], 1);
   for (int hp = 0; hp < opts->hold_pad_count; hp++) dp_host_inject_pad(host, opts->hold_pads[hp], 1);
@@ -6444,7 +7838,28 @@ static int run_game_module(
 
     dp_host_events ev;
     dp_host_poll(host, &ev);
-    dp_ui_set_pad_style(ev.pad_style);
+    dp_ui_set_pad_style(effective_pad_style(ev.pad_style));
+    if (!opts->headless) {
+      dp_host_hotplug hp;
+      while (dp_host_hotplug_event(host, &hp)) {
+        char htitle[64];
+        int pnum = (hp.port >= 0 && hp.port < DP_MAX_GAMEPAD_PORTS) ? (hp.port + 1) : 1;
+        snprintf(htitle, sizeof htitle, "P%d %s", pnum, hp.connected ? "connected" : "disconnected");
+        hud_push_toast(&unlock_ctx, DP_TOAST_CONTROLLER, DP_TOAST_ACCENT_DEFAULT, 0,
+                       "Controller", htitle, hp.name[0] ? hp.name : NULL);
+      }
+      if (ev.captured_key == DP_KEY_F12) {
+        if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
+          dp_frame rb_frame;
+          if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
+            last_frame = rb_frame;
+            has_last_frame = 1;
+          }
+        }
+        (void)take_game_screenshot(profile, use_profile, info->game_id,
+                                   has_last_frame ? &last_frame : NULL, &unlock_ctx, NULL, 0u);
+      }
+    }
     {
       int hds = dp_host_display_scale(host);
       if (hds != DP_DISPLAY_SCALE_LEGACY && hds != opts->display_scale) {
@@ -6471,14 +7886,25 @@ static int run_game_module(
       break;
     }
     if (ev.sheet_toggle || ev.escape_pressed || ev.menu_pressed) {
+      if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
+        dp_frame rb_frame;
+        if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
+          last_frame = rb_frame;
+          has_last_frame = 1;
+        }
+      }
       ach_append_worker_flush(&unlock_ctx.append_worker, &unlock_ctx.io_failed);
       toast_queue_pause(&unlock_ctx);
+      dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       int pause_closed = 0;
       int vol_rewind_sec = 0;
+      int state_loaded = 0;
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
         opts, profile, auth, use_profile, controls, &resolved_cc, achievements, theme, sync_game,
-        pause_script_pos, pause_dump, catalog_mode, NULL, &vol_rewind_sec, &pause_closed
+        game_cfg, &touch_custom, &active_speed, &active_filter, &active_perf_hud, &active_touch_haptics,
+        speed_locked, &unlock_ctx,
+        pause_script_pos, pause_dump, catalog_mode, NULL, &vol_rewind_sec, &state_loaded, &pause_closed
       );
       if (pause_closed && out_window_closed) *out_window_closed = 1;
       if (pres < 0) {
@@ -6488,6 +7914,13 @@ static int run_game_module(
       }
       if (pres == 1) {
         break;
+      }
+      if (state_loaded && rewind) {
+        dp_rewind_free(rewind);
+        if (!dp_rewind_init(rewind, 1000000000.0 / (double)frame_ns, 0u)) {
+          free(rewind);
+          rewind = NULL;
+        }
       }
       if (pres == 2 && rewind && vol_rewind_sec > 0) {
         int rstat = replay_rewind_to_seconds(host, &mod, rec, rewind, samples_per_frame, vol_rewind_sec, !opts->headless);
@@ -6503,16 +7936,30 @@ static int run_game_module(
         exit_code = 1;
         break;
       }
+      dp_host_set_display_filter(host, (dp_display_filter)(active_filter >= 0 && active_filter <= 2 ? active_filter : 0));
+      dp_host_set_touch_layout_custom(host, info->console_id, touch_custom_is_default(&touch_custom) ? NULL : &touch_custom);
+      if (active_perf_hud == DP_PERF_HUD_OFF) dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       vsync_mult = opts->headless ? 0 : dp_host_set_smart_vsync(host, target_fps);
       if (!opts->headless) dp_host_set_screensaver(host, 0);
       toast_queue_resume(&unlock_ctx, current_ui_motion() == DP_MOTION_CALM);
       next_frame_at = dp_host_now_ns();
+      perf_win_start_ns = next_frame_at;
+      perf_win_frames = 0u;
+      perf_last_ns = next_frame_at;
       last_save_guard_ns = 0ULL;
       continue;
     }
     if (ev.report_pressed) {
+      if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
+        dp_frame rb_frame;
+        if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
+          last_frame = rb_frame;
+          has_last_frame = 1;
+        }
+      }
       dp_host_clear_audio(host);
       toast_queue_pause(&unlock_ctx);
+      dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       if (!opts->headless) {
         dp_host_set_vsync(host, 1);
         dp_host_set_screensaver(host, 1);
@@ -6546,12 +7993,23 @@ static int run_game_module(
       if (!opts->headless) dp_host_set_screensaver(host, 0);
       toast_queue_resume(&unlock_ctx, current_ui_motion() == DP_MOTION_CALM);
       next_frame_at = dp_host_now_ns();
+      perf_win_start_ns = next_frame_at;
+      perf_win_frames = 0u;
+      perf_last_ns = next_frame_at;
       last_save_guard_ns = 0ULL;
       continue;
     }
     if (ev.viewer_pressed) {
+      if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
+        dp_frame rb_frame;
+        if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
+          last_frame = rb_frame;
+          has_last_frame = 1;
+        }
+      }
       dp_host_clear_audio(host);
       toast_queue_pause(&unlock_ctx);
+      dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       if (!opts->headless) {
         dp_host_set_vsync(host, 1);
         dp_host_set_screensaver(host, 1);
@@ -6621,6 +8079,13 @@ static int run_game_module(
           exit_code = 1;
           break;
         }
+        if (save_guard.backup_created > prev_save_backups) {
+          prev_save_backups = save_guard.backup_created;
+          if (!opts->headless) {
+            hud_push_toast(&unlock_ctx, DP_TOAST_SAVE_WARN, DP_TOAST_ACCENT_DEFAULT, 0,
+                           "Save notice", "External save backed up", "Saved a .bak copy before writing.");
+          }
+        }
       }
     }
     const dp_input *stop_input = NULL;
@@ -6647,7 +8112,48 @@ static int run_game_module(
       break;
     }
 
+    int extra_steps = (!speed_locked && active_speed >= 200) ? (active_speed / 100 - 1) : 0;
+    for (int es = 0; es < extra_steps; es++) {
+      if (rewind && dp_rewind_due(rewind)) {
+        dp_state_part parts[DP_REWIND_MOST_PARTS];
+        int part_count = mod.state_fn(parts, DP_REWIND_MOST_PARTS);
+        if (part_count > 0) (void)dp_rewind_keep(rewind, parts, part_count);
+      }
+      if (!api->step(&step_in) || api->stopped()) {
+        stop_input = &step_in;
+        stop_fallback = "game step failed";
+        goto game_stopped;
+      }
+      if (rewind) dp_rewind_played(rewind, &step_in);
+      if (!dp_report_session_record_frame(rec, step_in.buttons)) {
+        record_game_error(out_err, out_err_size, "out of memory recording report frames");
+        exit_code = 1;
+        break;
+      }
+      int sc = sound_count(sound_frame, samples_per_frame);
+      if (sc > sample_room) {
+        free(left);
+        free(right);
+        sample_room = sc > 0 ? sc : 1;
+        left = (float *)calloc((size_t)sample_room, sizeof(float));
+        right = (float *)calloc((size_t)sample_room, sizeof(float));
+        if (!left || !right) {
+          record_game_error(out_err, out_err_size, "Out of memory.");
+          exit_code = 1;
+          break;
+        }
+      }
+      if (!api->sound_render(left, right, sc) || api->stopped()) {
+        stop_fallback = "game sound failed";
+        goto game_stopped;
+      }
+      frame_no++;
+      sound_frame++;
+    }
+    if (exit_code != 0) break;
+
     dp_frame frame;
+    memset(&frame, 0, sizeof frame);
     int drew_3d = 0;
     if (mod.draw_list_fn) {
       dp_draw_list_view dl;
@@ -6669,26 +8175,13 @@ static int run_game_module(
           gframe = (const dp_gpu_frame *)dl.gpu_frame;
         }
         if (gframe && gframe->width > 0 && gframe->height > 0) {
-          size_t need = (size_t)gframe->width * (size_t)gframe->height;
-          if (need > gpu_pixel_cap) {
-            uint32_t *np = (uint32_t *)realloc(gpu_pixels, need * sizeof(uint32_t));
-            if (!np) {
-              record_game_error(out_err, out_err_size, "out of memory for 3D framebuffer");
-              exit_code = 1;
-              break;
-            }
-            gpu_pixels = np;
-            gpu_pixel_cap = need;
-          }
-          if (!dp_host_render_3d(host, gframe, gpu_pixels, gframe->width, gframe->height, err, sizeof err)) {
+          int need_rb = (dump_out != NULL || opts->headless ||
+                         opts->dump_pause_path != NULL || opts->dump_stopped_path != NULL) ? 1 : 0;
+          if (!dp_host_render_3d_ex(host, gframe, need_rb, &frame, err, sizeof err)) {
             record_game_error(out_err, out_err_size, err[0] ? err : "3D GPU render failed");
             exit_code = 1;
             break;
           }
-          frame.pixels = gpu_pixels;
-          frame.width = gframe->width;
-          frame.height = gframe->height;
-          frame.stride_pixels = gframe->width;
           drew_3d = 1;
           used_3d = 1;
         }
@@ -6700,7 +8193,44 @@ static int run_game_module(
     }
     last_frame = frame;
     has_last_frame = 1;
-    toast_queue_step(&unlock_ctx, dp_host_now_ns(), current_ui_motion() == DP_MOTION_CALM);
+    uint64_t hud_now_ns = dp_host_now_ns();
+    toast_queue_step(&unlock_ctx, hud_now_ns, current_ui_motion() == DP_MOTION_CALM);
+    if (!opts->headless && active_perf_hud != DP_PERF_HUD_OFF && perf_pixels) {
+      perf_win_frames++;
+      if (hud_now_ns > perf_last_ns) {
+        float dt_f = (float)(hud_now_ns - perf_last_ns) / 1000000.0f;
+        if (dt_f > 0.1f && dt_f < 250.0f) perf_ema_ms = perf_ema_ms * 0.85f + dt_f * 0.15f;
+      }
+      perf_last_ns = hud_now_ns;
+      if (hud_now_ns >= perf_win_start_ns && (hud_now_ns - perf_win_start_ns) >= 150000000ULL) {
+        double secs = (double)(hud_now_ns - perf_win_start_ns) / 1000000000.0;
+        dp_perf_hud_stats pstats;
+        memset(&pstats, 0, sizeof pstats);
+        pstats.fps = secs > 0.001 ? (float)((double)perf_win_frames / secs) : (float)target_fps;
+        pstats.target_fps = (float)target_fps;
+        pstats.frame_ms = perf_ema_ms;
+        dp_audio_stats astats;
+        dp_host_audio_stats(host, &astats);
+        pstats.audio_skew_pct = (float)(astats.rate_adjust * 100.0);
+        pstats.speed_pct = active_speed;
+        if (active_speed != 100) {
+          if ((active_speed % 100) == 0) snprintf(pstats.scale_label, sizeof pstats.scale_label, "%dx", active_speed / 100);
+          else snprintf(pstats.scale_label, sizeof pstats.scale_label, "%.1fx", (double)active_speed / 100.0);
+        } else {
+          snprintf(pstats.scale_label, sizeof pstats.scale_label, "%s", dp_display_scale_label(opts->display_scale));
+        }
+        int mw = 0, mh = 0;
+        dp_host_menu_size(host, &mw, &mh);
+        int compact = (mw > 0 && mw < 500) ? 1 : 0;
+        dp_frame pframe;
+        if (dp_hud_render_perf((dp_perf_hud_mode)active_perf_hud, &pstats, compact,
+                               perf_pixels, DP_PERF_HUD_MAX_W, DP_PERF_HUD_MAX_H, &pframe)) {
+          dp_host_set_hud_slot(host, DP_HUD_SLOT_PERF, &pframe, DP_HUD_TOP_LEFT, 12, 12, 255u);
+        }
+        perf_win_start_ns = hud_now_ns;
+        perf_win_frames = 0u;
+      }
+    }
     if (fx_revealing) {
       uint64_t now = dp_host_now_ns();
       if (!fx_began) fx_began = now;
@@ -6750,14 +8280,15 @@ static int run_game_module(
     frame_no++;
     sound_frame++;
     if (!opts->headless) {
-      if (vsync_mult == 1) {
+      uint64_t pace_ns = (!speed_locked && active_speed == 50) ? (frame_ns * 2ULL) : frame_ns;
+      if (vsync_mult == 1 && (speed_locked || active_speed == 100)) {
         next_frame_at = dp_host_now_ns();
       } else {
-        next_frame_at += frame_ns;
+        next_frame_at += pace_ns;
         uint64_t now = dp_host_now_ns();
         if (next_frame_at > now) {
           dp_host_delay_ns(next_frame_at - now);
-        } else if (now - next_frame_at > frame_ns) {
+        } else if (now - next_frame_at > pace_ns) {
           next_frame_at = now;
         }
       }
@@ -6765,10 +8296,18 @@ static int run_game_module(
     continue;
 
   game_stopped: {
+      if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
+        dp_frame rb_frame;
+        if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
+          last_frame = rb_frame;
+          has_last_frame = 1;
+        }
+      }
       char why[512];
       snprintf(why, sizeof why, "%s", api->last_error() ? api->last_error() : stop_fallback);
       ach_append_worker_flush(&unlock_ctx.append_worker, &unlock_ctx.io_failed);
       toast_queue_pause(&unlock_ctx);
+      dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       int stop_closed = 0;
       int after = offer_after_stop(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
@@ -6806,6 +8345,12 @@ static int run_game_module(
     exit_code = 1;
   }
 
+  if (use_profile && !opts->headless && frame_no > 0) {
+    uint64_t play_end_ns = dp_host_now_ns();
+    uint64_t elapsed_sec = (play_end_ns > play_start_ns) ? ((play_end_ns - play_start_ns) / 1000000000ULL) : 0ULL;
+    (void)dp_profile_record_play(profile, info->game_id, elapsed_sec, wall_time_ms());
+  }
+
   /* quit, not closed: night goes back over the active frame (game or Pause sheet) cleanly with VSync and event pump */
   if (fx_on && exit_code == 0 && frame_no > 0 && !(out_window_closed && *out_window_closed)) {
     if (!opts->headless) {
@@ -6818,7 +8363,7 @@ static int run_game_module(
     for (;;) {
       dp_host_events fev;
       dp_host_poll(host, &fev);
-      dp_ui_set_pad_style(fev.pad_style);
+      dp_ui_set_pad_style(effective_pad_style(fev.pad_style));
       if (fev.quit || s_term_requested) {
         if (out_window_closed) *out_window_closed = 1;
         break;
@@ -6889,13 +8434,18 @@ cleanup:
     if (!owns_host && !opts->headless) dp_host_set_vsync(host, 1);
     if (!opts->headless) dp_host_set_screensaver(host, 1);
     dp_host_set_lifecycle_hook(host, NULL, NULL);
-    (void)dp_host_set_overlay(host, NULL, 0, 0);
+    dp_host_clear_hud_slot(host, DP_HUD_SLOT_TOAST);
+    dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
+    dp_host_set_touch_layout_custom(host, info->console_id, NULL);
+    apply_host_global_prefs(host, profile, use_profile);
   }
   if (host) (void)dp_host_set_cover(host, NULL);
   free(fx_pixels);
-  free(gpu_pixels);
   dp_gpu_frame_buf_free(&gpu_frame_buf);
-  free(toast_pixels);
+  dp_game_config_free(game_cfg);
+  free(game_cfg);
+  free(perf_pixels);
+  free(hud_toasts);
   for (int hk = 0; hk < opts->hold_key_count; hk++) {
     if (host) dp_host_inject_key(host, opts->hold_keys[hk], 0);
   }
@@ -7019,6 +8569,7 @@ static int run_catalog_game_setup(
       if (setup_res == 2) {
         sub_res = run_controls_screen(
           host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
+          info->game_id, info->title,
           use_profile ? profile->controls_path : NULL, opts,
           io_script_pos, caps, cap_count, io_cap_pos, ctrl_dump_file, NULL, 1, opened_by_key, 0, &closed
         );
@@ -7119,6 +8670,7 @@ static int run_catalog_game_controls(
   const dp_module_info *info = mod.api->info();
   int cres = run_controls_screen(
     host, controls, theme, info->console_id, info->console_name, info->buttons, info->button_count,
+    info->game_id, info->title,
     use_profile ? profile->controls_path : NULL, opts,
     io_script_pos, caps, cap_count, io_cap_pos, ctrl_dump_file, underlay, 0, opened_by_key, 0, out_window_closed
   );
@@ -7780,8 +9332,9 @@ static int run_downloads_screen(
           if (act_job->ok) {
             list->launcher.state = DP_DL_STATE_INSTALLED;
             dp_downloads_ui_set_failed(ui, NULL, NULL);
+            dp_downloads_ui_set_restart_ready(ui, 1);
             char note[256];
-            snprintf(note, sizeof note, "Updated Dreamports Launcher to %s (Ed25519 verified). Restart to use it.",
+            snprintf(note, sizeof note, "Updated Dreamports Launcher to %s (Ed25519 verified). Click Restart to update.",
                      act_job->launcher.version);
             dp_downloads_ui_set_note(ui, note, 0);
             play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
@@ -8097,8 +9650,9 @@ static int run_downloads_screen(
       } else if (dp_downloads_update_launcher(&list->launcher, opts->self_exe_path, DP_LAUNCHER_VERSION,
                                               pol, err, sizeof err)) {
         list->launcher.state = DP_DL_STATE_INSTALLED;
+        dp_downloads_ui_set_restart_ready(ui, 1);
         char note[256];
-        snprintf(note, sizeof note, "Updated Dreamports Launcher to %s (Ed25519 verified). Restart to use it.",
+        snprintf(note, sizeof note, "Updated Dreamports Launcher to %s (Ed25519 verified). Click Restart to update.",
                  list->launcher.version);
         dp_downloads_ui_set_note(ui, note, 0);
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_ON);
@@ -8106,6 +9660,16 @@ static int run_downloads_screen(
         dp_downloads_ui_set_note(ui, err[0] ? err : "Launcher update failed.", 1);
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
       }
+    } else if (act == DP_DOWNLOADS_ACT_RELAUNCH) {
+      flush_settings_save(1);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OPEN);
+      if (s_saved_argc > 0 && s_saved_argv && dp_downloads_relaunch_self(s_saved_argc, s_saved_argv)) {
+        if (out_window_closed) *out_window_closed = 1;
+        result = 0;
+        break;
+      }
+      dp_downloads_ui_set_note(ui, "Could not restart automatically. Reopen Dreamports to finish updating.", 1);
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_EMPTY);
     } else if (act == DP_DOWNLOADS_ACT_INSTALL && !fetch_job && !act_job && idx >= 0 && (uint32_t)idx < list->count) {
       if (async_fetch) {
         act_job = dl_action_job_start(0, &list->items[idx], NULL, modules_dir, opts->self_exe_path, pol);
@@ -8633,6 +10197,84 @@ static void fill_profile_view(
   }
 }
 
+static void refresh_profile_saves(
+  dp_profile_ui *ui,
+  const dp_profile *profile,
+  int use_profile,
+  const dp_catalog *cat
+) {
+  if (!ui) return;
+  if (!use_profile || !profile) {
+    dp_profile_ui_set_saves(ui, NULL, 0u);
+    return;
+  }
+  dp_save_entry *entries = NULL;
+  uint32_t count = 0u;
+  char serr[256];
+  if (!dp_profile_list_saves(profile, &entries, &count, serr, sizeof serr) || count == 0u) {
+    free(entries);
+    dp_profile_ui_set_saves(ui, NULL, 0u);
+    return;
+  }
+  dp_profile_save_item *items = (dp_profile_save_item *)calloc(count, sizeof *items);
+  if (!items) {
+    free(entries);
+    return;
+  }
+  for (uint32_t i = 0u; i < count; i++) {
+    snprintf(items[i].game_id, sizeof items[i].game_id, "%s", entries[i].game_id);
+    const char *title = entries[i].game_id;
+    if (cat) {
+      for (uint32_t gi = 0u; gi < cat->count; gi++) {
+        if (strcmp(cat->games[gi].game_id, entries[i].game_id) == 0 && cat->games[gi].title[0]) {
+          title = cat->games[gi].title;
+          break;
+        }
+      }
+    }
+    snprintf(items[i].title, sizeof items[i].title, "%s", title);
+    items[i].sav_bytes = entries[i].sav_bytes;
+    items[i].sav_mtime_ms = (entries[i].sav_mtime > 0 && entries[i].sav_mtime < 100000000000LL)
+      ? (entries[i].sav_mtime * 1000LL) : entries[i].sav_mtime;
+    items[i].bak_count = entries[i].bak_count;
+    items[i].latest_bak_mtime_ms = (entries[i].latest_bak_mtime > 0 && entries[i].latest_bak_mtime < 100000000000LL)
+      ? (entries[i].latest_bak_mtime * 1000LL) : entries[i].latest_bak_mtime;
+    items[i].latest_bak_bytes = entries[i].latest_bak_bytes;
+  }
+  dp_profile_ui_set_saves(ui, items, count);
+  free(items);
+  free(entries);
+}
+
+static void refresh_profile_playtimes(
+  dp_profile_ui *ui,
+  const dp_profile *profile,
+  int use_profile
+) {
+  if (!ui) return;
+  if (!use_profile || !profile) {
+    dp_profile_ui_set_playtimes(ui, NULL, 0u);
+    return;
+  }
+  dp_history_store hist;
+  dp_history_store_init(&hist);
+  char herr[256];
+  if (dp_profile_load_history(profile, &hist, herr, sizeof herr) && hist.count > 0u) {
+    dp_profile_playtime_item *items = (dp_profile_playtime_item *)calloc(hist.count, sizeof *items);
+    if (items) {
+      for (uint32_t i = 0u; i < hist.count; i++) {
+        snprintf(items[i].game_id, sizeof items[i].game_id, "%s", hist.entries[i].game_id);
+        items[i].play_time_sec = hist.entries[i].play_time_sec;
+      }
+      dp_profile_ui_set_playtimes(ui, items, hist.count);
+      free(items);
+    }
+  } else {
+    dp_profile_ui_set_playtimes(ui, NULL, 0u);
+  }
+  dp_history_store_free(&hist);
+}
+
 static int run_profile_screen(
   dp_host *host,
   launcher_opts *opts,
@@ -8678,6 +10320,8 @@ static int run_profile_screen(
     return -1;
   }
   dp_profile_ui_init(ui);
+  refresh_profile_saves(ui, profile, use_profile, cat);
+  refresh_profile_playtimes(ui, profile, use_profile);
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_profile_ui_set_theme(ui, theme->pref, theme->mode);
   if (s_sync_session_expired) {
@@ -8745,6 +10389,8 @@ static int run_profile_screen(
   int was_editing = 0;
   int prev_mx = -32000, prev_my = -32000;
   int prev_w = 0, prev_h = 0, prev_pad = -1, prev_imode = -1;
+  char pending_export_save_id[128];
+  pending_export_save_id[0] = '\0';
   uint32_t settle_ms = 260u;
   int need_first_draw = 1;
   int result = 0;
@@ -8775,6 +10421,8 @@ static int run_profile_screen(
           if (arch_job->ok) {
             reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
             stats_cache.valid = 0;
+            refresh_profile_saves(ui, profile, use_profile, cat);
+            refresh_profile_playtimes(ui, profile, use_profile);
             settings_look_sync(&look, profile, use_profile);
             if (theme) dp_profile_ui_set_theme(ui, theme->pref, theme->mode);
             char note[256];
@@ -8971,7 +10619,19 @@ static int run_profile_screen(
       } else if (!ev.dialog_canceled && dp_host_dialog_count(host) > 0) {
         const char *path = dp_host_dialog_path(host, 0);
         if (path && use_profile) {
-          if (async_io) {
+          if (ev.dialog_tag == SETTINGS_DIALOG_SAVE_EXPORT && pending_export_save_id[0]) {
+            char serr[256];
+            if (dp_profile_export_save(profile, pending_export_save_id, path, serr, sizeof serr)) {
+              char note[256];
+              snprintf(note, sizeof note, "Exported save for %.120s.", pending_export_save_id);
+              dp_profile_ui_set_note(ui, note, 0);
+              play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
+            } else {
+              dp_profile_ui_set_note(ui, serr[0] ? serr : "Could not export save.", 1);
+              play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_EMPTY);
+            }
+            pending_export_save_id[0] = '\0';
+          } else if (async_io) {
             if (arch_job) {
               dp_profile_ui_set_note(ui, "Profile archive transfer is already in progress.", 0);
             } else if (ev.dialog_tag == SETTINGS_DIALOG_EXPORT || ev.dialog_tag == SETTINGS_DIALOG_IMPORT) {
@@ -8998,6 +10658,8 @@ static int run_profile_screen(
               if (dp_profile_import(profile, path, &sum, note, sizeof note)) {
                 reload_profile_live(profile, use_profile, opts, theme, controls, achievements, ach_store_path, cat, host);
                 stats_cache.valid = 0;
+                refresh_profile_saves(ui, profile, use_profile, cat);
+                refresh_profile_playtimes(ui, profile, use_profile);
                 settings_look_sync(&look, profile, use_profile);
                 if (theme) dp_profile_ui_set_theme(ui, theme->pref, theme->mode);
                 format_archive_note("imported", &sum, note, sizeof note);
@@ -9445,6 +11107,44 @@ static int run_profile_screen(
       dp_host_set_title(host, "Player - Dreamports");
       /* the player's page takes Profile's place, as the site's card does, and Profile takes it back */
       if (views_move(opts, opts_script_active(opts))) dp_profile_ui_begin_replace(ui, look.motion);
+    } else if (act == DP_PROFILE_ACT_SAVE_BACKUP && use_profile && ui->selected_save_game_id[0]) {
+      char *bak_path = (char *)calloc(1u, DP_PROFILE_PATH_MAX);
+      char serr[256];
+      if (bak_path && dp_profile_backup_save_now(profile, ui->selected_save_game_id, bak_path, DP_PROFILE_PATH_MAX, serr, sizeof serr)) {
+        stats_cache.valid = 0;
+        refresh_profile_saves(ui, profile, use_profile, cat);
+        const char *base = extract_basename(bak_path);
+        char note[256];
+        snprintf(note, sizeof note, "Created backup %.180s.", (base && base[0]) ? base : "file");
+        dp_profile_ui_set_note(ui, note, 0);
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
+      } else {
+        dp_profile_ui_set_note(ui, (bak_path && serr[0]) ? serr : "Could not back up save.", 1);
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_EMPTY);
+      }
+      free(bak_path);
+    } else if (act == DP_PROFILE_ACT_SAVE_RESTORE && use_profile && ui->selected_save_game_id[0]) {
+      char serr[256];
+      if (dp_profile_restore_latest_backup(profile, ui->selected_save_game_id, serr, sizeof serr)) {
+        stats_cache.valid = 0;
+        refresh_profile_saves(ui, profile, use_profile, cat);
+        dp_profile_ui_set_note(ui, "Restored latest backup over current save.", 0);
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_ON);
+      } else {
+        dp_profile_ui_set_note(ui, serr[0] ? serr : "Could not restore backup.", 1);
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_EMPTY);
+      }
+    } else if (act == DP_PROFILE_ACT_SAVE_EXPORT && use_profile && ui->selected_save_game_id[0]) {
+      snprintf(pending_export_save_id, sizeof pending_export_save_id, "%s", ui->selected_save_game_id);
+      char def_name[160];
+      snprintf(def_name, sizeof def_name, "%.120s.sav", pending_export_save_id);
+      if (!dp_host_save_file_dialog(host, "Game save", def_name, "sav", SETTINGS_DIALOG_SAVE_EXPORT)) {
+        pending_export_save_id[0] = '\0';
+        dp_profile_ui_set_note(ui, "Save export dialog is unavailable in headless mode.", 0);
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      } else {
+        play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_OPEN);
+      }
     } else if (act == DP_PROFILE_ACT_OPEN_URL && ui->open_url[0]) {
       if (!opts->headless) (void)dp_host_open_url(host, ui->open_url);
       ui->open_url[0] = '\0';
@@ -9647,7 +11347,16 @@ static int play_catalog_game_and_return(
     host, &cat->games[game_idx], profile, auth, use_profile, store_path, controls, achievements, theme, opts,
     game_dump, game_sound, io_last_session, &closed, game_err, sizeof game_err, io_script_pos
   );
-  if (use_profile) (void)dp_sync_send_achievements(profile, auth, achievements);
+  if (use_profile) {
+    (void)dp_sync_send_achievements(profile, auth, achievements);
+    dp_history_store hist;
+    dp_history_store_init(&hist);
+    char herr[256];
+    if (dp_profile_load_history(profile, &hist, herr, sizeof herr)) {
+      dp_catalog_sync_history(cat, profile, &hist);
+    }
+    dp_history_store_free(&hist);
+  }
   dp_catalog_sync_achievements(cat, achievements);
   if (closed) return 0;
   if (rc != 0) {
@@ -9982,6 +11691,159 @@ static int catalog_drop_job_apply(
   return 0;
 }
 
+static void sync_catalog_meta_to_ui(
+  dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  const dp_update_check_result *upd_res
+) {
+  if (!ui) return;
+  dp_catalog_ui_set_wall_time_ms(ui, wall_time_ms());
+  if (!cat || cat->count == 0u) {
+    dp_catalog_ui_set_game_meta(ui, NULL, 0);
+    return;
+  }
+  dp_catalog_game_meta *meta = (dp_catalog_game_meta *)calloc(cat->count, sizeof *meta);
+  if (!meta) return;
+  for (uint32_t i = 0u; i < cat->count; i++) {
+    const dp_catalog_game *g = &cat->games[i];
+    snprintf(meta[i].game_id, sizeof meta[i].game_id, "%.63s", g->game_id);
+    meta[i].last_played_ms = g->last_played_ms;
+    meta[i].play_time_sec = g->play_time_sec;
+    meta[i].launches = g->launches;
+    meta[i].favorite = g->favorite ? 1 : 0;
+    meta[i].has_save = g->has_save ? 1 : 0;
+    if (upd_res) {
+      for (uint32_t u = 0u; u < upd_res->outdated_count && u < DP_UPDATES_MAX_OUTDATED; u++) {
+        if (strcmp(upd_res->outdated_game_ids[u], g->game_id) == 0) {
+          meta[i].update_available = 1;
+          break;
+        }
+      }
+    }
+  }
+  dp_catalog_ui_set_game_meta(ui, meta, (int)cat->count);
+  free(meta);
+}
+
+typedef struct catalog_scan_job {
+  dp_bg_mutex mu;
+  volatile int cancel_flag;
+  char *dirs[MAX_MODULE_DIRS];
+  int dir_count;
+  char entries_dir[4096];
+  char media_dir[4096];
+  char store_path[DP_COPIES_PATH_MAX];
+  int use_profile;
+  dp_profile *profile_copy;
+  dp_catalog cat;
+  int scanned;
+  int done;
+  int canceled;
+} catalog_scan_job;
+
+static void catalog_scan_job_destroy(catalog_scan_job *job) {
+  if (!job) return;
+  for (int i = 0; i < job->dir_count; i++) free(job->dirs[i]);
+  free(job->profile_copy);
+  dp_catalog_free(&job->cat);
+  dp_bg_mutex_destroy(&job->mu);
+  free(job);
+}
+
+static void catalog_scan_progress_cb(
+  uint32_t scanned,
+  uint32_t total,
+  const dp_catalog_game *game_opt,
+  void *userdata
+) {
+  (void)total;
+  (void)game_opt;
+  catalog_scan_job *job = (catalog_scan_job *)userdata;
+  if (!job) return;
+  dp_bg_mutex_lock(&job->mu);
+  job->scanned = (int)scanned;
+  dp_bg_mutex_unlock(&job->mu);
+}
+
+static void catalog_scan_job_run(void *arg) {
+  catalog_scan_job *job = (catalog_scan_job *)arg;
+  dp_catalog_init(&job->cat);
+  if (job->media_dir[0]) dp_catalog_set_media_dir(&job->cat, job->media_dir);
+  const char *cdirs[MAX_MODULE_DIRS];
+  for (int i = 0; i < job->dir_count; i++) cdirs[i] = job->dirs[i];
+  (void)dp_catalog_scan_dirs_ex(
+    &job->cat,
+    cdirs,
+    job->dir_count,
+    job->entries_dir[0] ? job->entries_dir : NULL,
+    job->use_profile ? job->profile_copy : NULL,
+    job->store_path[0] ? job->store_path : NULL,
+    &job->cancel_flag,
+    catalog_scan_progress_cb,
+    job
+  );
+  dp_bg_mutex_lock(&job->mu);
+  job->done = 1;
+  int free_here = job->canceled;
+  dp_bg_mutex_unlock(&job->mu);
+  if (free_here) catalog_scan_job_destroy(job);
+}
+
+static catalog_scan_job *catalog_scan_job_start(
+  const char *const *dirs,
+  int dir_count,
+  const char *entries_dir,
+  const char *media_dir,
+  const dp_profile *profile,
+  int use_profile,
+  const char *store_path
+) {
+  catalog_scan_job *job = (catalog_scan_job *)calloc(1u, sizeof *job);
+  if (!job) return NULL;
+  if (!dp_bg_mutex_init(&job->mu)) {
+    free(job);
+    return NULL;
+  }
+  for (int i = 0; i < dir_count && job->dir_count < MAX_MODULE_DIRS; i++) {
+    if (!dirs[i] || !dirs[i][0]) continue;
+    size_t len = strlen(dirs[i]) + 1u;
+    job->dirs[job->dir_count] = (char *)malloc(len);
+    if (!job->dirs[job->dir_count]) {
+      catalog_scan_job_destroy(job);
+      return NULL;
+    }
+    memcpy(job->dirs[job->dir_count], dirs[i], len);
+    job->dir_count++;
+  }
+  if (entries_dir && entries_dir[0]) snprintf(job->entries_dir, sizeof job->entries_dir, "%s", entries_dir);
+  if (media_dir && media_dir[0]) snprintf(job->media_dir, sizeof job->media_dir, "%s", media_dir);
+  if (store_path && store_path[0]) snprintf(job->store_path, sizeof job->store_path, "%s", store_path);
+  if (use_profile && profile) {
+    job->profile_copy = (dp_profile *)malloc(sizeof *job->profile_copy);
+    if (!job->profile_copy) {
+      catalog_scan_job_destroy(job);
+      return NULL;
+    }
+    *job->profile_copy = *profile;
+    job->use_profile = 1;
+  }
+  if (!dp_bg_spawn(catalog_scan_job_run, job)) {
+    catalog_scan_job_destroy(job);
+    return NULL;
+  }
+  return job;
+}
+
+static void catalog_scan_job_cancel(catalog_scan_job *job) {
+  if (!job) return;
+  job->cancel_flag = 1;
+  dp_bg_mutex_lock(&job->mu);
+  int free_here = job->done;
+  if (!free_here) job->canceled = 1;
+  dp_bg_mutex_unlock(&job->mu);
+  if (free_here) catalog_scan_job_destroy(job);
+}
+
 static int run_catalog_mode(
   const char *argv0,
   launcher_opts *opts,
@@ -10035,17 +11897,27 @@ static int run_catalog_mode(
   dp_catalog cat;
   dp_catalog_init(&cat);
   char resolved_media[4096];
+  const char *media_dir_str = "public/media";
   if (opts->media_dir && opts->media_dir[0]) {
-    dp_catalog_set_media_dir(&cat, opts->media_dir);
+    media_dir_str = opts->media_dir;
   } else if (opts->entries_dir && opts->entries_dir[0] &&
              snprintf(resolved_media, sizeof resolved_media, "%s/../public/media", opts->entries_dir) <
                (int)sizeof resolved_media) {
-    dp_catalog_set_media_dir(&cat, resolved_media);
-  } else {
-    dp_catalog_set_media_dir(&cat, "public/media");
+    media_dir_str = resolved_media;
   }
-  dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
-  dp_catalog_sync_achievements(&cat, achievements);
+  dp_catalog_set_media_dir(&cat, media_dir_str);
+
+  int async_io = (!opts->headless && !opts_script_active(opts)) ? 1 : 0;
+  int use_async_scan = (async_io && !opts->dump_catalog_path && opts->drop_count == 0) ? 1 : 0;
+  catalog_scan_job *scan_job = NULL;
+  if (use_async_scan) {
+    scan_job = catalog_scan_job_start(scan_dirs, scan_count, opts->entries_dir, media_dir_str,
+                                      profile, use_profile, store_path);
+  }
+  if (!scan_job) {
+    dp_catalog_scan_dirs(&cat, scan_dirs, scan_count, opts->entries_dir, use_profile ? profile : NULL, store_path);
+    dp_catalog_sync_achievements(&cat, achievements);
+  }
 
   dp_host_config hcfg;
   catalog_host_config(opts, theme, &hcfg);
@@ -10053,22 +11925,31 @@ static int run_catalog_mode(
   dp_host *host = open_window(&hcfg, opts, err, sizeof err);
   if (!host) {
     fprintf(stderr, "%s\n", err);
+    catalog_scan_job_cancel(scan_job);
     dp_catalog_free(&cat);
     return 1;
   }
   dp_host_set_volume(host, opts->volume);
   dp_host_set_muted(host, opts->muted);
+  apply_host_global_prefs(host, profile, use_profile);
   if (opts->input_mode_set) dp_host_set_input_mode(host, opts->input_mode);
   theme_state_sync_from_host(theme, host, NULL);
 
   dp_catalog_ui *ui = (dp_catalog_ui *)malloc(sizeof *ui);
   if (!ui) {
+    catalog_scan_job_cancel(scan_job);
     dp_host_close(host);
     dp_catalog_free(&cat);
     return 1;
   }
   dp_catalog_ui_init(ui, &cat);
+  dp_catalog_ui_set_async_video(ui, async_io);
   dp_catalog_ui_set_quit_confirm(ui, !opts->headless && !opts_script_active(opts));
+  if (scan_job) {
+    dp_catalog_ui_set_async_loading(ui, 1, 0);
+  } else {
+    sync_catalog_meta_to_ui(ui, &cat, NULL);
+  }
   if (hcfg.native_ui) {
     int ww = 0, wh = 0;
     dp_host_menu_size(host, &ww, &wh);
@@ -10122,6 +12003,7 @@ static int run_catalog_mode(
     if (dl_dump) fclose(dl_dump);
     if (game_dump) fclose(game_dump);
     if (game_sound) fclose(game_sound);
+    catalog_scan_job_cancel(scan_job);
     dp_catalog_ui_free(ui);
     free(ui);
     dp_host_close(host);
@@ -10168,9 +12050,17 @@ static int run_catalog_mode(
   s_trace_cat_ui = ui;
   s_trace_cat = &cat;
 
-  int async_io = (!opts->headless && !opts_script_active(opts)) ? 1 : 0;
   profile_archive_job *arch_job = NULL;
   catalog_drop_job *drop_job = NULL;
+  dp_update_check_result *upd_res = (dp_update_check_result *)calloc(1u, sizeof *upd_res);
+  int has_upd_res = 0;
+  update_check_job *upd_job = NULL;
+  if (async_io && use_profile && profile->settings.auto_check_updates) {
+    char mod_target_dir[4096];
+    resolve_primary_modules_dir(opts, profile, use_profile, mod_target_dir, sizeof mod_target_dir);
+    upd_job = update_check_job_start(profile->dir, sources_spec(opts, profile, use_profile),
+                                     mod_target_dir, dp_verify_global_policy(), 0);
+  }
 
   size_t script_pos = 0u;
   size_t script_len = opts->ui_keys_script ? strlen(opts->ui_keys_script) : 0u;
@@ -10192,6 +12082,45 @@ static int run_catalog_mode(
     int state_changed = need_first_draw;
     need_first_draw = 0;
     flush_settings_save(0);
+
+    if (scan_job) {
+      dp_bg_mutex_lock(&scan_job->mu);
+      int done = scan_job->done;
+      int scanned = scan_job->scanned;
+      dp_bg_mutex_unlock(&scan_job->mu);
+      if (done) {
+        dp_catalog_free(&cat);
+        cat = scan_job->cat;
+        memset(&scan_job->cat, 0, sizeof scan_job->cat);
+        dp_catalog_sync_achievements(&cat, achievements);
+        dp_catalog_ui_set_async_loading(ui, 0, (int)cat.count);
+        sync_catalog_meta_to_ui(ui, &cat, has_upd_res ? upd_res : NULL);
+        dp_catalog_ui_reclamp(ui, &cat);
+        if (cat.warning_count > 0u) dp_catalog_ui_set_note(ui, cat.warnings[0], 1);
+        catalog_scan_job_destroy(scan_job);
+        scan_job = NULL;
+        state_changed = 1;
+      } else {
+        dp_catalog_ui_set_async_loading(ui, 1, scanned);
+      }
+    }
+    if (upd_job) {
+      dp_bg_mutex_lock(&upd_job->mu);
+      int done = upd_job->done;
+      dp_bg_mutex_unlock(&upd_job->mu);
+      if (done) {
+        if (upd_job->ok && upd_res) {
+          *upd_res = upd_job->res;
+          has_upd_res = 1;
+          int total = (int)upd_res->outdated_count + (upd_res->launcher_update_available ? 1 : 0);
+          dp_catalog_ui_set_updates_badge(ui, total);
+          sync_catalog_meta_to_ui(ui, &cat, upd_res);
+        }
+        update_check_job_destroy(upd_job);
+        upd_job = NULL;
+        state_changed = 1;
+      }
+    }
 
     if (arch_job) {
       dp_bg_mutex_lock(&arch_job->mu);
@@ -10241,7 +12170,7 @@ static int run_catalog_mode(
     /* the row of games follows the finger itself, and a game's page is a panel */
     if (ui->pane == DP_CATALOG_VIEW_ROW) {
       dp_host_poll(host, &ev);
-      dp_ui_set_pad_style(ev.pad_style);
+      dp_ui_set_pad_style(effective_pad_style(ev.pad_style));
       if (ev.pointer_away && !ev.mouse_clicked && !ev.mouse_down) {
         ev.mouse_x = -1;
         ev.mouse_y = -1;
@@ -10403,6 +12332,9 @@ static int run_catalog_mode(
     if (dp_catalog_ui_wants_text_input(ui) && ev.text_input[0] == ' ') {
       step_keys &= ~DP_UI_ACTIVATE;
     }
+    if (!dp_catalog_ui_wants_text_input(ui) && !(step_keys & DP_UI_SEARCH) && ev.captured_key == DP_KEY_F) {
+      step_keys |= DP_CATALOG_UI_FAVORITE_BIT;
+    }
 
     int game_idx = -1;
     int act = dp_catalog_ui_step_input(
@@ -10451,14 +12383,22 @@ static int run_catalog_mode(
       theme_state_cycle(theme, host, tnote, sizeof tnote);
       dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
       dp_catalog_ui_set_note(ui, tnote, 0);
+    } else if (act == DP_CATALOG_ACT_TOGGLE_FAVORITE && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+      int next_fav = !cat.games[game_idx].favorite;
+      if (use_profile) (void)dp_profile_set_favorite(profile, cat.games[game_idx].game_id, next_fav);
+      cat.games[game_idx].favorite = next_fav;
+      sync_catalog_meta_to_ui(ui, &cat, has_upd_res ? upd_res : NULL);
+      dp_catalog_ui_reclamp(ui, &cat);
+      dp_catalog_ui_set_note(ui, next_fav ? "Added to Favorites." : "Removed from Favorites.", 0);
+      play_ui_sound(host, local_menu_sounds, opts, next_fav ? DP_UI_SND_ON : DP_UI_SND_OFF);
     }
 
     if (state_changed) settle_ms = 260u;
-    int can_idle = (async_io && !cat_dump && !arch_job && !drop_job && !wants_text && settle_ms == 0u &&
+    int can_idle = (async_io && !cat_dump && !scan_job && !arch_job && !drop_job && !wants_text && settle_ms == 0u &&
                     !dp_catalog_ui_is_animating(ui) && !ev.mouse_down && !ev.finger.down &&
                     act == DP_CATALOG_ACT_NONE) ? 1 : 0;
     if (can_idle) {
-      (void)dp_host_wait_event_timeout(host, 250);
+      (void)dp_host_wait_event_timeout(host, upd_job ? 100 : 250);
       last_frame_ns = dp_host_now_ns();
       dt_ms = 16u;
       continue;
@@ -10490,7 +12430,8 @@ static int run_catalog_mode(
       (act == DP_CATALOG_ACT_VIEWER && game_idx >= 0 && (uint32_t)game_idx < cat.count) ||
       ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
        game_idx >= 0 && (uint32_t)game_idx < cat.count) ||
-      (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count);
+      ((act == DP_CATALOG_ACT_PLAY || act == DP_CATALOG_ACT_QUICK_PLAY) &&
+       game_idx >= 0 && (uint32_t)game_idx < cat.count);
     if (!opening_child) {
       const char *scr = (ui->pane == DP_CATALOG_VIEW_INSPECT) ? (ui->ins_is_make ? "make" : "inspect") : "catalog";
       emit_ui_trace(host, theme, scr, NULL, NULL, NULL);
@@ -10650,7 +12591,9 @@ static int run_catalog_mode(
         break;
       }
       returned_from_child = 1;
-    } else if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY) &&
+    } else if ((act == DP_CATALOG_ACT_COPIES || act == DP_CATALOG_ACT_SETUP_TO_PLAY ||
+                (act == DP_CATALOG_ACT_QUICK_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count &&
+                 !cat.games[game_idx].copies_ready)) &&
                game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int closed = 0;
       dp_frame setup_frame;
@@ -10679,13 +12622,16 @@ static int run_catalog_mode(
           if (fatal) exit_code = 1;
           break;
         }
+        sync_catalog_meta_to_ui(ui, &cat, has_upd_res ? upd_res : NULL);
+        dp_catalog_ui_reclamp(ui, &cat);
         local_menu_sounds = s_menu_sounds;
         settle_ms = 260u;
         continue;
       }
       free(setup_px);
       returned_from_child = 1;
-    } else if (act == DP_CATALOG_ACT_PLAY && game_idx >= 0 && (uint32_t)game_idx < cat.count) {
+    } else if ((act == DP_CATALOG_ACT_PLAY || act == DP_CATALOG_ACT_QUICK_PLAY) &&
+               game_idx >= 0 && (uint32_t)game_idx < cat.count) {
       int fatal = 0;
       if (!play_catalog_game_and_return(
             host, &cat, ui, game_idx, profile, auth, use_profile, store_path, controls, achievements,
@@ -10695,6 +12641,8 @@ static int run_catalog_mode(
         if (fatal) exit_code = 1;
         break;
       }
+      sync_catalog_meta_to_ui(ui, &cat, has_upd_res ? upd_res : NULL);
+      dp_catalog_ui_reclamp(ui, &cat);
       local_menu_sounds = s_menu_sounds;
       settle_ms = 260u;
       continue;
@@ -10705,6 +12653,7 @@ static int run_catalog_mode(
       s_menu_sounds = local_menu_sounds;
       if (theme) dp_catalog_ui_set_theme(ui, theme->pref, theme->mode);
       sync_catalog_ui_look(ui, profile, use_profile);
+      sync_catalog_meta_to_ui(ui, &cat, has_upd_res ? upd_res : NULL);
       dp_catalog_ui_reclamp(ui, &cat);
       if (s_ui_script && s_ui_script->done) break;
       catalog_host_config_for(host, opts, theme, &hcfg);
@@ -10724,6 +12673,9 @@ static int run_catalog_mode(
 
   flush_settings_save(1);
   if (prev_search_active) dp_host_set_text_input(host, 0);
+  catalog_scan_job_cancel(scan_job);
+  update_check_job_cancel(upd_job);
+  free(upd_res);
   profile_archive_job_cancel(arch_job);
   catalog_drop_job_cancel(drop_job);
   s_trace_cat_ui = NULL;
@@ -10767,6 +12719,8 @@ static void on_hang_up(int sig) {
 #endif
 
 static int dp_launcher_main(int argc, char **argv) {
+  s_saved_argc = argc;
+  s_saved_argv = argv;
   (void)signal(SIGINT, on_term_signal);
   (void)signal(SIGTERM, on_term_signal);
 #ifndef _WIN32
@@ -11070,6 +13024,7 @@ static int dp_launcher_main(int argc, char **argv) {
         rc = 2;
         goto done;
       }
+      opts->touch_mode_set = 1;
     } else if (strcmp(argv[i], "--touch-opacity") == 0 && i + 1 < argc) {
       char *end = NULL;
       long val = strtol(argv[++i], &end, 10);
@@ -11248,6 +13203,9 @@ static int dp_launcher_main(int argc, char **argv) {
     }
     if (!opts->touch_opacity_set && profile->settings.touch_opacity > 0) {
       opts->touch_opacity = dp_touch_clamp_opacity(profile->settings.touch_opacity);
+    }
+    if (!opts->touch_mode_set) {
+      opts->touch_mode = (dp_touch_mode)profile->settings.touch_mode;
     }
   }
 
@@ -11578,6 +13536,7 @@ static int dp_launcher_main(int argc, char **argv) {
     int closed = 0;
     int cres = run_controls_screen(
       host, controls, &theme, cid, cname, btns, bcnt,
+      NULL, NULL,
       use_profile ? profile->controls_path : NULL, opts,
       &spos, caps, ccnt, &cpos, cdump, NULL, 0, 0, 1, &closed
     );

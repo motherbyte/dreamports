@@ -166,6 +166,35 @@ void dp_gpu_gles2_shader_sources(const char **out_vs, const char **out_fs);
 /** Creates an OpenGL ES 2.0 3D draw-list backend using the supplied GL proc table. */
 dp_gpu_backend *dp_gpu_gles2_create(const dp_gles2_procs *procs, char *err, size_t err_size);
 
+/**
+ * Renders one 3D `dp_gpu_frame` into the offscreen GLES2 FBO.
+ * When `need_readback == 0`, skips `glReadPixels` and vertical row flipping, leaving the
+ * rendered texture ready on GPU for direct presentation (`dp_gpu_gles2_color_texture`).
+ */
+int dp_gpu_gles2_render_ex(
+  dp_gpu_backend *backend,
+  const dp_gpu_frame *frame,
+  int need_readback,
+  uint32_t *out_rgba,
+  int out_width,
+  int out_height,
+  char *err,
+  size_t err_size
+);
+
+/** Returns the rendered GLES2 color attachment texture ID (or 0 if not ready). */
+dp_gl_uint dp_gpu_gles2_color_texture(const dp_gpu_backend *backend, int *out_w, int *out_h);
+
+/** Performs an on-demand top-down RGBA8 readback from the last rendered GLES2 FBO. */
+int dp_gpu_gles2_readback(
+  dp_gpu_backend *backend,
+  uint32_t *out_rgba,
+  int out_width,
+  int out_height,
+  char *err,
+  size_t err_size
+);
+
 #ifdef __cplusplus
 }
 #endif

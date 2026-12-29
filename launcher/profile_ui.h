@@ -29,6 +29,12 @@ extern "C" {
 #define DP_PLAYER_MAX_GAMES 16
 #define DP_PLAYER_MAX_ACHS 64
 
+typedef enum dp_profile_subview {
+  DP_PROFILE_VIEW_OWN = 0,
+  DP_PROFILE_VIEW_PLAYER = 1,
+  DP_PROFILE_VIEW_SAVES = 2
+} dp_profile_subview;
+
 typedef enum dp_profile_action {
   DP_PROFILE_ACT_NONE = 0,
   DP_PROFILE_ACT_BACK = 1,
@@ -47,8 +53,26 @@ typedef enum dp_profile_action {
   DP_PROFILE_ACT_PRIVACY = 14,
   DP_PROFILE_ACT_VIEW_PLAYER = 15,
   DP_PROFILE_ACT_OPEN_URL = 16,
-  DP_PROFILE_ACT_THEME = 17
+  DP_PROFILE_ACT_THEME = 17,
+  DP_PROFILE_ACT_SAVE_BACKUP = 18,
+  DP_PROFILE_ACT_SAVE_RESTORE = 19,
+  DP_PROFILE_ACT_SAVE_EXPORT = 20
 } dp_profile_action;
+
+typedef struct dp_profile_save_item {
+  char game_id[128];
+  char title[256];
+  uint64_t sav_bytes;
+  int64_t sav_mtime_ms;
+  uint32_t bak_count;
+  int64_t latest_bak_mtime_ms;
+  uint64_t latest_bak_bytes;
+} dp_profile_save_item;
+
+typedef struct dp_profile_playtime_item {
+  char game_id[128];
+  uint64_t play_time_sec;
+} dp_profile_playtime_item;
 
 typedef struct dp_player_ach_item {
   char title[96];
@@ -167,6 +191,17 @@ typedef struct dp_profile_ui {
   int last_band_y, last_band_h;
   int last_back_x, last_back_y, last_back_w, last_back_h;
   dp_ui_status_box last_status;
+  dp_profile_subview subview;
+  dp_profile_save_item *save_items;
+  uint32_t save_item_count;
+  uint32_t save_item_cap;
+  int selected_save_idx;
+  char selected_save_game_id[128];
+  int confirm_restore_idx;
+  int confirm_restore_choice;
+  dp_profile_playtime_item *playtime_items;
+  uint32_t playtime_count;
+  uint32_t playtime_cap;
 } dp_profile_ui;
 
 /** Initializes the Profile/Player screen cleanly. */
@@ -209,6 +244,15 @@ int dp_profile_ui_is_animating(const dp_profile_ui *ui);
 
 /** Switches between own Profile (`is_player == 0`) and public Player view (`is_player == 1`). */
 void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player);
+
+/** Sets the list of local game saves displayed in the Save Manager sub-view (`DP_PROFILE_VIEW_SAVES`). */
+void dp_profile_ui_set_saves(dp_profile_ui *ui, const dp_profile_save_item *items, uint32_t count);
+
+/** Switches between own Profile, public Player view, and the in-place Save Manager sub-view. */
+void dp_profile_ui_set_subview(dp_profile_ui *ui, dp_profile_subview subview);
+
+/** Sets per-game play time metadata (seconds) displayed on Profile game trophy cards when > 0. */
+void dp_profile_ui_set_playtimes(dp_profile_ui *ui, const dp_profile_playtime_item *items, uint32_t count);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_profile_ui_set_mouse_down(dp_profile_ui *ui, int mouse_down);

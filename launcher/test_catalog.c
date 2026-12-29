@@ -142,6 +142,32 @@ static void test_entry_parser(void) {
   CHECK(!dp_catalog_find_entry("sub\\game", "/tmp/x.so", "/tmp", out, sizeof out), "reject backslash traversal");
 }
 
+typedef struct scan_prog_state {
+  uint32_t calls;
+  uint32_t games_seen;
+  uint32_t last_scanned;
+  uint32_t last_total;
+  int cancel_after_first_game;
+  volatile int *cancel_flag;
+} scan_prog_state;
+
+static void on_catalog_scan_progress(
+  uint32_t scanned,
+  uint32_t total,
+  const dp_catalog_game *game_opt,
+  void *userdata
+) {
+  scan_prog_state *st = (scan_prog_state *)userdata;
+  if (!st) return;
+  st->calls++;
+  st->last_scanned = scanned;
+  st->last_total = total;
+  if (game_opt) {
+    st->games_seen++;
+    if (st->cancel_after_first_game && st->cancel_flag) *st->cancel_flag = 1;
+  }
+}
+
 static void test_catalog_scan_and_ui(
   const char *mod_dir,
   const char *entries_dir,
@@ -248,6 +274,62 @@ static void test_catalog_scan_and_ui(
   CHECK(dp_profile_load_settings(prof2, err, sizeof err), "reload settings");
   CHECK(dp_catalog_scan(cat2, mod_dir, entries_dir, prof2, prof2->copies_path), "rescan");
   CHECK(cat2->games[1].extras[0].enabled == 1, "persisted palette toggle survives rescan");
+
+  /* Record play history, favorite, and a save file for cat-sonic; verify scan populates them + progressive scan & cancel */
+  CHECK(dp_profile_record_play(prof2, "cat-sonic", 320u, 1700001234000ULL), "record play history");
+  CHECK(dp_profile_set_favorite(prof2, "cat-sonic", 1), "set favorite");
+  char *sav_p = (char *)malloc(DP_PROFILE_PATH_MAX);
+  CHECK(sav_p != NULL && dp_profile_save_path(prof2, "cat-sonic", sav_p, DP_PROFILE_PATH_MAX), "save path");
+  FILE *sf = fopen(sav_p, "wb");
+  CHECK(sf != NULL, "create dummy save");
+  fwrite("SAVE", 1u, 4u, sf);
+  fclose(sf);
+  free(sav_p);
+
+  dp_catalog *cat3 = (dp_catalog *)calloc(1u, sizeof *cat3);
+  CHECK(cat3 != NULL, "alloc catalog 3");
+  dp_catalog_init(cat3);
+  const char *dirs[1] = { mod_dir };
+  scan_prog_state pst;
+  memset(&pst, 0, sizeof pst);
+  volatile int cancel_no = 0;
+  CHECK(dp_catalog_scan_dirs_ex(cat3, dirs, 1, entries_dir, prof2, prof2->copies_path,
+                                &cancel_no, on_catalog_scan_progress, &pst) == 1,
+        "progressive scan completes");
+  CHECK(pst.calls >= 3u && pst.games_seen == 2u && pst.last_scanned == pst.last_total && pst.last_total >= 2u,
+        "progressive callbacks delivered for all scanned modules");
+  CHECK(cat3->count == 2u, "2 games from progressive scan");
+  CHECK(strcmp(cat3->games[0].game_id, "cat-beta") == 0 &&
+        cat3->games[0].launches == 0u && cat3->games[0].favorite == 0 && cat3->games[0].has_save == 0,
+        "cat-beta has zero history and no save");
+  CHECK(strcmp(cat3->games[1].game_id, "cat-sonic") == 0 &&
+        cat3->games[1].last_played_ms == 1700001234000ULL &&
+        cat3->games[1].play_time_sec == 320u &&
+        cat3->games[1].launches == 1u &&
+        cat3->games[1].favorite == 1 &&
+        cat3->games[1].has_save == 1,
+        "cat-sonic populated history, favorite, and has_save during scan");
+
+  /* Atomic cancellation inside callback stops scan cleanly after first valid game */
+  volatile int cancel_mid = 0;
+  memset(&pst, 0, sizeof pst);
+  pst.cancel_after_first_game = 1;
+  pst.cancel_flag = &cancel_mid;
+  CHECK(dp_catalog_scan_dirs_ex(cat3, dirs, 1, entries_dir, prof2, prof2->copies_path,
+                                &cancel_mid, on_catalog_scan_progress, &pst) == 0,
+        "canceled progressive scan returns 0");
+  CHECK(cancel_mid == 1 && pst.games_seen == 1u && cat3->count == 1u,
+        "cancellation halted scan after first valid game");
+
+  /* Pre-canceled scan aborts immediately */
+  volatile int cancel_pre = 1;
+  CHECK(dp_catalog_scan_dirs_ex(cat3, dirs, 1, entries_dir, prof2, prof2->copies_path,
+                                &cancel_pre, NULL, NULL) == 0,
+        "pre-canceled scan returns 0 immediately");
+  CHECK(cat3->count == 0u, "pre-canceled scan discovered 0 games");
+
+  dp_catalog_free(cat3);
+  free(cat3);
 
   dp_catalog_ui_free(ui);
   free(ui);

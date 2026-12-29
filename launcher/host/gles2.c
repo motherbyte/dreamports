@@ -102,6 +102,7 @@ typedef struct gles2_impl {
   dp_gl_uint depth_rb;
   int fb_w;
   int fb_h;
+  int has_rendered;
   dp_gl_int loc_pos;
   dp_gl_int loc_color;
   dp_gl_int loc_uv_fog;
@@ -451,6 +452,7 @@ static void free_targets(gles2_impl *g) {
   g->readback_row = NULL;
   g->fb_w = 0;
   g->fb_h = 0;
+  g->has_rendered = 0;
 }
 
 static int ensure_targets(gles2_impl *g, int w, int h, char *err, size_t err_size) {
@@ -526,16 +528,31 @@ static void apply_gl_blend(const dp_gles2_procs *gl, dp_gpu_blend_mode mode) {
   }
 }
 
-static int gles2_render(
+static void gles2_read_fbo_top_down(gles2_impl *g, uint32_t *out_rgba, int w, int h) {
+  g->gl.glPixelStorei(DP_GL_UNPACK_ALIGNMENT, 4);
+  g->gl.glReadPixels(0, 0, w, h, DP_GL_RGBA, DP_GL_UNSIGNED_BYTE, out_rgba);
+  for (int y = 0; y < h / 2; y++) {
+    uint32_t *top = out_rgba + (size_t)y * (size_t)w;
+    uint32_t *bot = out_rgba + (size_t)(h - 1 - y) * (size_t)w;
+    size_t row_bytes = (size_t)w * sizeof(uint32_t);
+    memcpy(g->readback_row, top, row_bytes);
+    memcpy(top, bot, row_bytes);
+    memcpy(bot, g->readback_row, row_bytes);
+  }
+}
+
+int dp_gpu_gles2_render_ex(
   dp_gpu_backend *self,
   const dp_gpu_frame *frame,
+  int need_readback,
   uint32_t *out_rgba,
   int out_width,
   int out_height,
   char *err,
   size_t err_size
 ) {
-  if (!self || !self->impl || !frame || !out_rgba || out_width <= 0 || out_height <= 0) {
+  if (!self || self->kind != DP_GPU_MODE_GLES2 || !self->impl || !frame || out_width <= 0 || out_height <= 0 ||
+      (need_readback && !out_rgba)) {
     set_gl_err(err, err_size, "invalid arguments to GLES2 3D backend");
     return 0;
   }
@@ -713,15 +730,9 @@ static int gles2_render(
   }
 
   g->gl.glDisable(DP_GL_SCISSOR_TEST);
-  g->gl.glPixelStorei(DP_GL_UNPACK_ALIGNMENT, 4);
-  g->gl.glReadPixels(0, 0, w, h, DP_GL_RGBA, DP_GL_UNSIGNED_BYTE, out_rgba);
-  for (int y = 0; y < h / 2; y++) {
-    uint32_t *top = out_rgba + (size_t)y * (size_t)w;
-    uint32_t *bot = out_rgba + (size_t)(h - 1 - y) * (size_t)w;
-    size_t row_bytes = (size_t)w * sizeof(uint32_t);
-    memcpy(g->readback_row, top, row_bytes);
-    memcpy(top, bot, row_bytes);
-    memcpy(bot, g->readback_row, row_bytes);
+  g->has_rendered = 1;
+  if (need_readback && out_rgba) {
+    gles2_read_fbo_top_down(g, out_rgba, w, h);
   }
 
   if (g->loc_pos >= 0) g->gl.glDisableVertexAttribArray((dp_gl_uint)g->loc_pos);
@@ -729,6 +740,51 @@ static int gles2_render(
   if (g->loc_uv_fog >= 0) g->gl.glDisableVertexAttribArray((dp_gl_uint)g->loc_uv_fog);
   g->gl.glBindFramebuffer(DP_GL_FRAMEBUFFER, 0u);
 
+  return 1;
+}
+
+static int gles2_render(
+  dp_gpu_backend *self,
+  const dp_gpu_frame *frame,
+  uint32_t *out_rgba,
+  int out_width,
+  int out_height,
+  char *err,
+  size_t err_size
+) {
+  return dp_gpu_gles2_render_ex(self, frame, 1, out_rgba, out_width, out_height, err, err_size);
+}
+
+dp_gl_uint dp_gpu_gles2_color_texture(const dp_gpu_backend *backend, int *out_w, int *out_h) {
+  if (!backend || backend->kind != DP_GPU_MODE_GLES2 || !backend->impl) return 0u;
+  const gles2_impl *g = (const gles2_impl *)backend->impl;
+  if (!g->has_rendered || !g->color_tex) return 0u;
+  if (out_w) *out_w = g->fb_w;
+  if (out_h) *out_h = g->fb_h;
+  return g->color_tex;
+}
+
+int dp_gpu_gles2_readback(
+  dp_gpu_backend *backend,
+  uint32_t *out_rgba,
+  int out_width,
+  int out_height,
+  char *err,
+  size_t err_size
+) {
+  if (!backend || backend->kind != DP_GPU_MODE_GLES2 || !backend->impl || !out_rgba) {
+    set_gl_err(err, err_size, "invalid arguments to GLES2 readback");
+    return 0;
+  }
+  gles2_impl *g = (gles2_impl *)backend->impl;
+  if (!g->has_rendered || !g->fbo || !g->readback_row || out_width != g->fb_w || out_height != g->fb_h) {
+    set_gl_err(err, err_size, "GLES2 FBO target unavailable or size mismatch");
+    return 0;
+  }
+  g->gl.glBindFramebuffer(DP_GL_FRAMEBUFFER, g->fbo);
+  g->gl.glDisable(DP_GL_SCISSOR_TEST);
+  gles2_read_fbo_top_down(g, out_rgba, g->fb_w, g->fb_h);
+  g->gl.glBindFramebuffer(DP_GL_FRAMEBUFFER, 0u);
   return 1;
 }
 

@@ -307,34 +307,65 @@ void dp_controls_store_init(dp_controls_store *store) {
   memset(store, 0, sizeof *store);
 }
 
-static void upsert_override(
+static int norm_port(int port) {
+  return (port >= 0 && port < DP_CONTROLS_MAX_PORTS) ? port : 0;
+}
+
+static const char *norm_game_id(const char *game_id) {
+  if (!game_id || !game_id[0] || strcmp(game_id, "-") == 0) return "";
+  return game_id;
+}
+
+static void upsert_override_ex(
   dp_controls_store *store,
   const char *console_id,
+  const char *game_id,
+  int port,
   const char *button_name,
   int kind,
   const char *value_id
 ) {
   if (!store || !console_id || !console_id[0] || !button_name || !button_name[0] || !value_id || !value_id[0]) return;
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
   for (uint32_t i = 0u; i < store->count; i++) {
     dp_control_override *e = &store->entries[i];
-    if (e->kind == kind && strcmp(e->console_id, console_id) == 0 && strcmp(e->button_name, button_name) == 0) {
+    if (e->kind == kind && e->port == p &&
+        strcmp(e->console_id, console_id) == 0 &&
+        strcmp(e->game_id, gid) == 0 &&
+        strcmp(e->button_name, button_name) == 0) {
       snprintf(e->value_id, sizeof e->value_id, "%s", value_id);
       return;
     }
   }
   if (store->count >= DP_CONTROLS_MAX_OVERRIDES) return;
   dp_control_override *e = &store->entries[store->count++];
+  memset(e, 0, sizeof *e);
   snprintf(e->console_id, sizeof e->console_id, "%s", console_id);
+  snprintf(e->game_id, sizeof e->game_id, "%s", gid);
+  e->port = p;
   snprintf(e->button_name, sizeof e->button_name, "%s", button_name);
   e->kind = kind;
   snprintf(e->value_id, sizeof e->value_id, "%s", value_id);
 }
 
-static void remove_override(dp_controls_store *store, const char *console_id, const char *button_name, int kind) {
+static void remove_override_ex(
+  dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  const char *button_name,
+  int kind
+) {
   if (!store || !console_id || !button_name) return;
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
   for (uint32_t i = 0u; i < store->count; i++) {
     const dp_control_override *e = &store->entries[i];
-    if (e->kind == kind && strcmp(e->console_id, console_id) == 0 && strcmp(e->button_name, button_name) == 0) {
+    if (e->kind == kind && e->port == p &&
+        strcmp(e->console_id, console_id) == 0 &&
+        strcmp(e->game_id, gid) == 0 &&
+        strcmp(e->button_name, button_name) == 0) {
       store->entries[i] = store->entries[store->count - 1u];
       store->count--;
       return;
@@ -342,16 +373,23 @@ static void remove_override(dp_controls_store *store, const char *console_id, co
   }
 }
 
-static const char *find_override_value(
+static const char *find_override_value_ex(
   const dp_controls_store *store,
   const char *console_id,
+  const char *game_id,
+  int port,
   const char *button_name,
   int kind
 ) {
   if (!store || !console_id || !button_name) return NULL;
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
   for (uint32_t i = 0u; i < store->count; i++) {
     const dp_control_override *e = &store->entries[i];
-    if (e->kind == kind && strcmp(e->console_id, console_id) == 0 && strcmp(e->button_name, button_name) == 0) {
+    if (e->kind == kind && e->port == p &&
+        strcmp(e->console_id, console_id) == 0 &&
+        strcmp(e->game_id, gid) == 0 &&
+        strcmp(e->button_name, button_name) == 0) {
       return e->value_id;
     }
   }
@@ -371,30 +409,43 @@ static int parse_controls_line(dp_controls_store *store, char *line) {
   while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
   if (len == 0u || line[0] == '#') return 1;
 
-  char *tab1 = strchr(line, '\t');
-  if (!tab1) return 0;
-  *tab1 = '\0';
-  char *tab2 = strchr(tab1 + 1, '\t');
-  if (!tab2) return 0;
-  *tab2 = '\0';
-  char *tab3 = strchr(tab2 + 1, '\t');
-  if (!tab3) return 0;
-  *tab3 = '\0';
-  char *tab4 = strchr(tab3 + 1, '\t');
-  if (tab4) *tab4 = '\0';
+  char *cols[7];
+  int ncols = 0;
+  char *p = line;
+  for (;;) {
+    if (ncols >= 7) return 0;
+    cols[ncols++] = p;
+    char *tab = strchr(p, '\t');
+    if (!tab) break;
+    *tab = '\0';
+    p = tab + 1;
+  }
+  if (ncols < 4 || ncols > 6) return 0;
 
-  const char *console_id = line;
-  const char *button = tab1 + 1;
-  const char *kind_str = tab2 + 1;
-  const char *val = tab3 + 1;
+  const char *console_id = cols[0];
+  const char *button = cols[1];
+  const char *kind_str = cols[2];
+  const char *val = cols[3];
+  const char *game_id = "";
+  int port = 0;
+
   if (!valid_tsv_token(console_id) || !valid_tsv_token(button) || !valid_tsv_token(val)) return 0;
+
+  if (ncols >= 5) {
+    if (!valid_tsv_token(cols[4])) return 0;
+    game_id = norm_game_id(cols[4]);
+  }
+  if (ncols == 6) {
+    if (cols[5][0] < '0' || cols[5][0] > '3' || cols[5][1] != '\0') return 0;
+    port = cols[5][0] - '0';
+  }
 
   int kind = -1;
   if (strcmp(kind_str, "key") == 0) kind = DP_CTRL_KEY;
   else if (strcmp(kind_str, "pad") == 0) kind = DP_CTRL_PAD;
   else return 0;
 
-  upsert_override(store, console_id, button, kind, val);
+  upsert_override_ex(store, console_id, game_id, port, button, kind, val);
   return 1;
 }
 
@@ -486,7 +537,13 @@ int dp_controls_save(const dp_controls_store *store, const char *path, char *err
   for (uint32_t i = 0u; i < store->count; i++) {
     const dp_control_override *e = &store->entries[i];
     const char *kstr = e->kind == DP_CTRL_KEY ? "key" : "pad";
-    fprintf(f, "%s\t%s\t%s\t%s\n", e->console_id, e->button_name, kstr, e->value_id);
+    if (e->game_id[0] == '\0' && norm_port(e->port) == 0) {
+      fprintf(f, "%s\t%s\t%s\t%s\n", e->console_id, e->button_name, kstr, e->value_id);
+    } else {
+      fprintf(f, "%s\t%s\t%s\t%s\t%s\t%d\n",
+              e->console_id, e->button_name, kstr, e->value_id,
+              e->game_id[0] ? e->game_id : "-", norm_port(e->port));
+    }
   }
 
   if (ferror(f) || !flush_to_disk(f)) {
@@ -530,18 +587,36 @@ static uint32_t pad_used_bit(dp_pad_code pad) {
   return 1u << (uint32_t)pad;
 }
 
-void dp_controls_resolve(
+static dp_key_code apply_key_override(dp_key_code base, const char *val) {
+  if (!val) return base;
+  if (ci_eq(val, "NONE")) return DP_KEY_NONE;
+  dp_key_code parsed = dp_key_from_id(val);
+  return parsed != DP_KEY_NONE ? parsed : base;
+}
+
+static dp_pad_code apply_pad_override(dp_pad_code base, const char *val) {
+  if (!val) return base;
+  if (ci_eq(val, "NONE")) return DP_PAD_NONE;
+  dp_pad_code parsed = dp_pad_from_id(val);
+  return parsed != DP_PAD_NONE ? parsed : base;
+}
+
+void dp_controls_resolve_ex(
   const dp_controls_store *store,
   const char *console_id,
   const char *console_name,
   const char *const *buttons,
   uint32_t button_count,
+  const char *game_id,
+  int port,
   dp_console_controls *out
 ) {
   if (!out) return;
   memset(out, 0, sizeof *out);
 
   const char *cid = (console_id && console_id[0]) ? console_id : "console";
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
   snprintf(out->console_id, sizeof out->console_id, "%s", cid);
   snprintf(
     out->console_name,
@@ -672,6 +747,7 @@ void dp_controls_resolve(
       }
     }
 
+    if (p > 0) dk = DP_KEY_NONE;
     used_pads |= pad_used_bit(dp);
     b->default_key = dk;
     b->default_pad = dp;
@@ -679,40 +755,68 @@ void dp_controls_resolve(
     b->pad = dp;
 
     if (store) {
-      const char *kval = find_override_value(store, cid, name, DP_CTRL_KEY);
-      if (kval) {
-        if (ci_eq(kval, "NONE")) {
-          b->key = DP_KEY_NONE;
-        } else {
-          dp_key_code parsed = dp_key_from_id(kval);
-          if (parsed != DP_KEY_NONE) b->key = parsed;
-        }
-      }
-      const char *pval = find_override_value(store, cid, name, DP_CTRL_PAD);
-      if (pval) {
-        if (ci_eq(pval, "NONE")) {
-          b->pad = DP_PAD_NONE;
-        } else {
-          dp_pad_code parsed = dp_pad_from_id(pval);
-          if (parsed != DP_PAD_NONE) b->pad = parsed;
-        }
-      }
+      const char *kval = gid[0] ? find_override_value_ex(store, cid, gid, p, name, DP_CTRL_KEY) : NULL;
+      if (!kval) kval = find_override_value_ex(store, cid, "", p, name, DP_CTRL_KEY);
+      b->key = apply_key_override(b->key, kval);
+
+      const char *pval = gid[0] ? find_override_value_ex(store, cid, gid, p, name, DP_CTRL_PAD) : NULL;
+      if (!pval) pval = find_override_value_ex(store, cid, "", p, name, DP_CTRL_PAD);
+      b->pad = apply_pad_override(b->pad, pval);
     }
   }
 }
 
-static void sync_button_store(dp_controls_store *store, const char *console_id, const dp_button_binding *b) {
-  if (!store || !console_id || !b) return;
-  if (b->key == b->default_key) remove_override(store, console_id, b->name, DP_CTRL_KEY);
-  else upsert_override(store, console_id, b->name, DP_CTRL_KEY, dp_key_id(b->key));
-
-  if (b->pad == b->default_pad) remove_override(store, console_id, b->name, DP_CTRL_PAD);
-  else upsert_override(store, console_id, b->name, DP_CTRL_PAD, dp_pad_id(b->pad));
+void dp_controls_resolve_for_game(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  dp_console_controls *out
+) {
+  dp_controls_resolve_ex(store, console_id, NULL, NULL, 0u, game_id, port, out);
 }
 
-int dp_controls_rebind_key(
+void dp_controls_resolve(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *console_name,
+  const char *const *buttons,
+  uint32_t button_count,
+  dp_console_controls *out
+) {
+  dp_controls_resolve_ex(store, console_id, console_name, buttons, button_count, NULL, 0, out);
+}
+
+static void sync_button_store_ex(
+  dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  const dp_button_binding *b
+) {
+  if (!store || !console_id || !b) return;
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
+
+  dp_key_code base_key = b->default_key;
+  dp_pad_code base_pad = b->default_pad;
+  if (gid[0]) {
+    base_key = apply_key_override(base_key, find_override_value_ex(store, console_id, "", p, b->name, DP_CTRL_KEY));
+    base_pad = apply_pad_override(base_pad, find_override_value_ex(store, console_id, "", p, b->name, DP_CTRL_PAD));
+  }
+
+  if (b->key == base_key) remove_override_ex(store, console_id, gid, p, b->name, DP_CTRL_KEY);
+  else upsert_override_ex(store, console_id, gid, p, b->name, DP_CTRL_KEY, dp_key_id(b->key));
+
+  if (b->pad == base_pad) remove_override_ex(store, console_id, gid, p, b->name, DP_CTRL_PAD);
+  else upsert_override_ex(store, console_id, gid, p, b->name, DP_CTRL_PAD, dp_pad_id(b->pad));
+}
+
+int dp_controls_rebind_key_for_game(
   dp_controls_store *store,
   dp_console_controls *cc,
+  const char *game_id,
+  int port,
   uint32_t button_index,
   dp_key_code new_key,
   char *note,
@@ -741,14 +845,14 @@ int dp_controls_rebind_key(
       if (cc->buttons[i].key == new_key) {
         cc->buttons[i].key = old_key;
         swapped_idx = (int)i;
-        sync_button_store(store, cc->console_id, &cc->buttons[i]);
+        sync_button_store_ex(store, cc->console_id, game_id, port, &cc->buttons[i]);
         break;
       }
     }
   }
 
   target->key = new_key;
-  sync_button_store(store, cc->console_id, target);
+  sync_button_store_ex(store, cc->console_id, game_id, port, target);
 
   if (note && note_size > 0u) {
     if (new_key == DP_KEY_NONE) {
@@ -768,9 +872,22 @@ int dp_controls_rebind_key(
   return 1;
 }
 
-int dp_controls_rebind_pad_styled(
+int dp_controls_rebind_key(
   dp_controls_store *store,
   dp_console_controls *cc,
+  uint32_t button_index,
+  dp_key_code new_key,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_key_for_game(store, cc, NULL, 0, button_index, new_key, note, note_size);
+}
+
+int dp_controls_rebind_pad_styled_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
   uint32_t button_index,
   dp_pad_code new_pad,
   int pad_style,
@@ -793,14 +910,14 @@ int dp_controls_rebind_pad_styled(
       if (cc->buttons[i].pad == new_pad) {
         cc->buttons[i].pad = old_pad;
         swapped_idx = (int)i;
-        sync_button_store(store, cc->console_id, &cc->buttons[i]);
+        sync_button_store_ex(store, cc->console_id, game_id, port, &cc->buttons[i]);
         break;
       }
     }
   }
 
   target->pad = new_pad;
-  sync_button_store(store, cc->console_id, target);
+  sync_button_store_ex(store, cc->console_id, game_id, port, target);
 
   if (note && note_size > 0u) {
     if (new_pad == DP_PAD_NONE) {
@@ -823,6 +940,31 @@ int dp_controls_rebind_pad_styled(
   return 1;
 }
 
+int dp_controls_rebind_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_pad_styled_for_game(store, cc, game_id, port, button_index, new_pad, 0, note, note_size);
+}
+
+int dp_controls_rebind_pad_styled(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  int pad_style,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_pad_styled_for_game(store, cc, NULL, 0, button_index, new_pad, pad_style, note, note_size);
+}
+
 int dp_controls_rebind_pad(
   dp_controls_store *store,
   dp_console_controls *cc,
@@ -831,7 +973,31 @@ int dp_controls_rebind_pad(
   char *note,
   size_t note_size
 ) {
-  return dp_controls_rebind_pad_styled(store, cc, button_index, new_pad, 0, note, note_size);
+  return dp_controls_rebind_pad_styled_for_game(store, cc, NULL, 0, button_index, new_pad, 0, note, note_size);
+}
+
+int dp_controls_unbind_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_key_for_game(store, cc, game_id, port, button_index, DP_KEY_NONE, note, note_size);
+}
+
+int dp_controls_unbind_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+) {
+  return dp_controls_rebind_pad_styled_for_game(store, cc, game_id, port, button_index, DP_PAD_NONE, 0, note, note_size);
 }
 
 int dp_controls_unbind_key(
@@ -841,7 +1007,7 @@ int dp_controls_unbind_key(
   char *note,
   size_t note_size
 ) {
-  return dp_controls_rebind_key(store, cc, button_index, DP_KEY_NONE, note, note_size);
+  return dp_controls_rebind_key_for_game(store, cc, NULL, 0, button_index, DP_KEY_NONE, note, note_size);
 }
 
 int dp_controls_unbind_pad(
@@ -851,21 +1017,53 @@ int dp_controls_unbind_pad(
   char *note,
   size_t note_size
 ) {
-  return dp_controls_rebind_pad_styled(store, cc, button_index, DP_PAD_NONE, 0, note, note_size);
+  return dp_controls_rebind_pad_styled_for_game(store, cc, NULL, 0, button_index, DP_PAD_NONE, 0, note, note_size);
+}
+
+void dp_controls_reset_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index
+) {
+  if (!cc || button_index >= cc->button_count) return;
+  dp_button_binding *b = &cc->buttons[button_index];
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
+  dp_key_code base_key = b->default_key;
+  if (gid[0] && store) {
+    base_key = apply_key_override(base_key, find_override_value_ex(store, cc->console_id, "", p, b->name, DP_CTRL_KEY));
+  }
+  b->key = base_key;
+  sync_button_store_ex(store, cc->console_id, gid, p, b);
+}
+
+void dp_controls_reset_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index
+) {
+  if (!cc || button_index >= cc->button_count) return;
+  dp_button_binding *b = &cc->buttons[button_index];
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
+  dp_pad_code base_pad = b->default_pad;
+  if (gid[0] && store) {
+    base_pad = apply_pad_override(base_pad, find_override_value_ex(store, cc->console_id, "", p, b->name, DP_CTRL_PAD));
+  }
+  b->pad = base_pad;
+  sync_button_store_ex(store, cc->console_id, gid, p, b);
 }
 
 void dp_controls_reset_key(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {
-  if (!cc || button_index >= cc->button_count) return;
-  dp_button_binding *b = &cc->buttons[button_index];
-  b->key = b->default_key;
-  sync_button_store(store, cc->console_id, b);
+  dp_controls_reset_key_for_game(store, cc, NULL, 0, button_index);
 }
 
 void dp_controls_reset_pad(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {
-  if (!cc || button_index >= cc->button_count) return;
-  dp_button_binding *b = &cc->buttons[button_index];
-  b->pad = b->default_pad;
-  sync_button_store(store, cc->console_id, b);
+  dp_controls_reset_pad_for_game(store, cc, NULL, 0, button_index);
 }
 
 void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index) {
@@ -873,7 +1071,60 @@ void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc,
   dp_button_binding *b = &cc->buttons[button_index];
   b->key = b->default_key;
   b->pad = b->default_pad;
-  sync_button_store(store, cc->console_id, b);
+  sync_button_store_ex(store, cc->console_id, NULL, 0, b);
+}
+
+void dp_controls_reset_game(
+  dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  dp_console_controls *cc
+) {
+  const char *cid = (console_id && console_id[0]) ? console_id : (cc ? cc->console_id : NULL);
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
+  if (store && cid && cid[0]) {
+    uint32_t write = 0u;
+    for (uint32_t i = 0u; i < store->count; i++) {
+      const dp_control_override *e = &store->entries[i];
+      if (strcmp(e->console_id, cid) == 0 && strcmp(e->game_id, gid) == 0 && e->port == p) continue;
+      store->entries[write++] = store->entries[i];
+    }
+    store->count = write;
+  }
+  if (cc && cid && cid[0]) {
+    char saved_cid[64], saved_cname[128];
+    char btn_names[DP_CONTROLS_MAX_BUTTONS][64];
+    const char *btn_ptrs[DP_CONTROLS_MAX_BUTTONS];
+    uint32_t cnt = cc->button_count > DP_CONTROLS_MAX_BUTTONS ? DP_CONTROLS_MAX_BUTTONS : cc->button_count;
+    snprintf(saved_cid, sizeof saved_cid, "%s", cid);
+    snprintf(saved_cname, sizeof saved_cname, "%s", cc->console_name);
+    for (uint32_t i = 0u; i < cnt; i++) {
+      snprintf(btn_names[i], sizeof btn_names[i], "%s", cc->buttons[i].name);
+      btn_ptrs[i] = btn_names[i];
+    }
+    dp_controls_resolve_ex(store, saved_cid, saved_cname[0] ? saved_cname : NULL,
+                           cnt > 0u ? btn_ptrs : NULL, cnt, gid, p, cc);
+  }
+}
+
+int dp_controls_has_game_overrides(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port
+) {
+  if (!store || !console_id || !console_id[0]) return 0;
+  const char *gid = norm_game_id(game_id);
+  int p = norm_port(port);
+  for (uint32_t i = 0u; i < store->count; i++) {
+    const dp_control_override *e = &store->entries[i];
+    if (strcmp(e->console_id, console_id) == 0 && strcmp(e->game_id, gid) == 0 && e->port == p) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc) {
@@ -881,7 +1132,8 @@ void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc
   if (store) {
     uint32_t write = 0u;
     for (uint32_t i = 0u; i < store->count; i++) {
-      if (strcmp(store->entries[i].console_id, cc->console_id) != 0) {
+      if (strcmp(store->entries[i].console_id, cc->console_id) != 0 ||
+          store->entries[i].game_id[0] != '\0' || store->entries[i].port != 0) {
         store->entries[write++] = store->entries[i];
       }
     }

@@ -24,6 +24,10 @@
 #define PF_INT_VIEW_SUBMIT (-1)
 #define PF_INT_SIGNOUT_KEEP (-2)
 #define PF_INT_SIGNOUT_CONFIRM (-3)
+#define PF_INT_OPEN_SAVES (-4)
+#define PF_INT_RESTORE_CANCEL (-5)
+#define PF_INT_RESTORE_CONFIRM (-6)
+#define PF_SAVE_BTN_H 40
 
 #define VIEW_MENU_FADE_MS DP_TOK_MS_VIEW_MENU_FADE_CARD
 #define VIEW_PART_WAIT_MS DP_TOK_MS_VIEW_PART_WAIT
@@ -277,6 +281,85 @@ static void pf_draw_btn_sm(
   dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dy + dp_font_line_top(DP_FONT_13_5, h), DP_FONT_13_5, ink, label);
 }
 
+static void pf_draw_btn_danger(
+  uint32_t *cb, int W, int CH,
+  int x, int y, int w, int h,
+  const char *label, int solid, int disabled, int hov, int pressed,
+  const dp_theme_palette *pal
+) {
+  int dy = (!disabled && hov && pressed) ? 2 : 0;
+  uint32_t bg, br, ink;
+  if (disabled) {
+    bg = pal->hover;
+    br = pal->line;
+    ink = pal->dim;
+  } else if (solid) {
+    /* Solid destructive confirm button: pal->err fill MUST use pal->on_act ink (WCAG AA >= 6.4:1 Light & Dark). */
+    bg = pal->err;
+    br = pal->err;
+    ink = pal->on_act;
+  } else {
+    bg = hov ? pal->hover : pal->paper;
+    br = pal->err;
+    ink = pal->err;
+  }
+  draw_outer_notched(cb, W, CH, x, y + dy, w, h, bg, br);
+  int tw = dp_font_measure(DP_FONT_13_5, label);
+  dp_font_draw_clipped(cb, W, CH, x + (w > tw ? (w - tw) / 2 : 6),
+                       y + dy + dp_font_line_top(DP_FONT_13_5, h),
+                       w - 8, DP_FONT_13_5, ink, label);
+}
+
+static uint64_t pf_find_playtime_sec(const dp_profile_ui *ui, const char *game_id) {
+  if (!ui || !game_id || !game_id[0] || !ui->playtime_items) return 0u;
+  for (uint32_t i = 0u; i < ui->playtime_count; i++) {
+    if (strcmp(ui->playtime_items[i].game_id, game_id) == 0) {
+      return ui->playtime_items[i].play_time_sec;
+    }
+  }
+  return 0u;
+}
+
+static void pf_format_playtime(uint64_t sec, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (sec == 0u) return;
+  if (sec < 60u) {
+    snprintf(out, out_sz, "<1m");
+  } else if (sec < 3600u) {
+    snprintf(out, out_sz, "%llum", (unsigned long long)(sec / 60u));
+  } else {
+    uint64_t hrs = sec / 3600u;
+    uint64_t mins = (sec % 3600u) / 60u;
+    if (mins > 0u) {
+      snprintf(out, out_sz, "%lluh %llum", (unsigned long long)hrs, (unsigned long long)mins);
+    } else {
+      snprintf(out, out_sz, "%lluh", (unsigned long long)hrs);
+    }
+  }
+}
+
+static void pf_format_bytes(uint64_t bytes, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  if (bytes < 1024u) {
+    snprintf(out, out_sz, "%llu B", (unsigned long long)bytes);
+  } else if (bytes < 1024u * 1024u) {
+    uint64_t kib = bytes / 1024u;
+    if (kib < 10u && (bytes % 1024u) >= 102u) {
+      snprintf(out, out_sz, "%.1f KiB", (double)bytes / 1024.0);
+    } else {
+      snprintf(out, out_sz, "%llu KiB", (unsigned long long)((bytes + 512u) / 1024u));
+    }
+  } else {
+    snprintf(out, out_sz, "%.1f MiB", (double)bytes / (1024.0 * 1024.0));
+  }
+}
+
+static uint32_t pf_effective_save_count(const dp_profile_ui *ui, const dp_profile_view *view) {
+  if (ui && ui->save_item_count > 0u) return ui->save_item_count;
+  return view ? view->save_count : 0u;
+}
+
 static int pf_in_band(const dp_profile_ui *ui) {
   return ui && ui->hover_y >= ui->last_band_y && ui->hover_y < ui->last_band_y + ui->last_band_h;
 }
@@ -425,7 +508,8 @@ static int pf_box_pass(
       int iw = (col_w < 460) ? 130 : 168;
       ctrl_w = iw + 8 + view_btn_w;
     } else {
-      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + 44;
+      int btn_pad = (col_w < 460) ? 24 : 44;
+      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + btn_pad;
     }
     int text_w = col_w - pad_x * 2 - ctrl_w - PF_ROW_GAP;
     if (text_w < 100) text_w = 100;
@@ -456,7 +540,8 @@ static int pf_box_pass(
       ctrl_w = inp_w + 8 + view_btn_w;
       ctrl_h = PF_ROW_BTN_H;
     } else {
-      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + 44;
+      int btn_pad = (col_w < 460) ? 24 : 44;
+      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + btn_pad;
       ctrl_h = PF_ROW_BTN_H;
     }
     int cx = col_x + col_w - pad_x - ctrl_w;
@@ -528,6 +613,16 @@ static int pf_own_pass(
   int record_stops
 );
 
+static int pf_saves_pass(
+  dp_profile_ui *ui,
+  uint32_t *cb,
+  int W, int CH,
+  int col_x, int col_w,
+  int sy_off,
+  const dp_theme_palette *pal,
+  int record_stops
+);
+
 static int pf_title_y(const dp_profile_ui *ui) {
   int vp_w = 0, vp_h = 0;
   pf_dims(ui, &vp_w, &vp_h);
@@ -552,7 +647,11 @@ static int pf_content_pass(
   int in_band = pf_in_band(ui);
   int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
 
-  if (ui->is_player) {
+  if (ui->subview == DP_PROFILE_VIEW_SAVES) {
+    return pf_saves_pass(ui, cb, W, CH, col_x, col_w, sy_off, pal, record_stops);
+  }
+
+  if (ui->is_player || ui->subview == DP_PROFILE_VIEW_PLAYER) {
     /* Public PlayerCard.astro view */
     const char *title = (player && player->name[0]) ? player->name : "Player";
     ui->title_top = cy;
@@ -701,7 +800,8 @@ static int pf_box_measure_height(const dp_profile_ui *ui, int col_w, const pf_ro
       int iw = (col_w < 460) ? 130 : 168;
       ctrl_w = iw + 8 + view_btn_w;
     } else {
-      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + 44;
+      int btn_pad = (col_w < 460) ? 24 : 44;
+      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + btn_pad;
     }
     int text_w = col_w - pad_x * 2 - ctrl_w - PF_ROW_GAP;
     if (text_w < 100) text_w = 100;
@@ -791,7 +891,8 @@ static int pf_door_measure_height(const dp_profile_ui *ui, const dp_profile_view
   int pst[PF_MAX_LINES], pln[PF_MAX_LINES];
   int pn = pf_wrap(DP_FONT_13_5, priv, door_w, pst, pln);
   h += 18 + (pn > 0 ? pn : 1) * 20 + 6 + 20; /* privacy + Your privacy link */
-  h += 24 + 20; /* quiet device tools footer */
+  h += 16 + PF_ROW_BTN_H; /* Manage saves (N) button */
+  h += 16 + 20; /* quiet device tools footer */
   if (ui->lookup_editing) {
     h += 14 + PF_ROW_BTN_H;
     if (view && view->input_mode == DP_UI_INPUT_PAD) h += 26;
@@ -896,6 +997,270 @@ static int pf_signout_confirm_pass(
   return box_h;
 }
 
+typedef struct pf_save_row_metrics {
+  int stacked;
+  int bw_bak, bw_rst, bw_exp;
+  int btn_h;
+  int base_h;
+  int confirm_h;
+  int confirm_stacked;
+  int total_h;
+  char meta[96];
+  char pill[32];
+  int pill_w;
+  int meta_w;
+  int pill_below;
+  char confirm_msg[128];
+} pf_save_row_metrics;
+
+static void pf_measure_save_row(
+  const dp_profile_save_item *item,
+  int col_w,
+  int confirming,
+  pf_save_row_metrics *m
+) {
+  memset(m, 0, sizeof *m);
+  m->btn_h = PF_SAVE_BTN_H;
+  m->bw_bak = dp_font_measure(DP_FONT_13_5, "Backup") + 24;
+  m->bw_rst = dp_font_measure(DP_FONT_13_5, "Restore") + 24;
+  m->bw_exp = dp_font_measure(DP_FONT_13_5, "Export") + 24;
+  int btns_w = m->bw_bak + 8 + m->bw_rst + 8 + m->bw_exp;
+  int inner_w = col_w - 4 - 32;
+  if (inner_w < 160) inner_w = 160;
+  m->stacked = (col_w < DP_TOK_BP_NARROW_W || (inner_w - btns_w - 16) < 150) ? 1 : 0;
+  if (m->stacked) {
+    int each = (inner_w - 16) / 3;
+    if (each < 64) each = 64;
+    m->bw_bak = each;
+    m->bw_rst = each;
+    m->bw_exp = inner_w - 16 - each * 2;
+    if (m->bw_exp < 64) m->bw_exp = 64;
+  }
+
+  char sz_str[32], date_str[32];
+  pf_format_bytes(item->sav_bytes, sz_str, sizeof sz_str);
+  dp_ui_format_date_ms(item->sav_mtime_ms, date_str, sizeof date_str);
+  if (date_str[0]) {
+    snprintf(m->meta, sizeof m->meta, "%s  \xC2\xB7  %s", sz_str, date_str);
+  } else {
+    snprintf(m->meta, sizeof m->meta, "%s", sz_str);
+  }
+  snprintf(m->pill, sizeof m->pill, "%u backup%s", (unsigned)item->bak_count,
+           item->bak_count == 1u ? "" : "s");
+  m->meta_w = dp_font_measure(DP_FONT_12_5, m->meta);
+  m->pill_w = dp_font_measure(DP_FONT_11_5, m->pill) + 14;
+  int left_w = m->stacked ? inner_w : (inner_w - btns_w - 16);
+  m->pill_below = (m->meta_w + 10 + m->pill_w > left_w) ? 1 : 0;
+
+  int text_h = 20 + 6 + 20 + (m->pill_below ? 24 : 0);
+  if (!m->stacked) {
+    int body = text_h > m->btn_h ? text_h : m->btn_h;
+    m->base_h = 14 + body + 14;
+    if (m->base_h < 68) m->base_h = 68;
+  } else {
+    m->base_h = 12 + text_h + 10 + m->btn_h + 12;
+  }
+
+  if (confirming) {
+    char bdate[32];
+    dp_ui_format_date_ms(item->latest_bak_mtime_ms, bdate, sizeof bdate);
+    if (bdate[0]) {
+      snprintf(m->confirm_msg, sizeof m->confirm_msg, "Replace current save with backup from %s?", bdate);
+    } else {
+      snprintf(m->confirm_msg, sizeof m->confirm_msg, "Replace current save with latest backup?");
+    }
+    int cw_cancel = dp_font_measure(DP_FONT_13_5, "Cancel") + 28;
+    int cw_restore = dp_font_measure(DP_FONT_13_5, "Restore") + 28;
+    int cbtns_w = cw_cancel + 8 + cw_restore;
+    int ctext_w = inner_w - 16 - cbtns_w - 12;
+    m->confirm_stacked = (col_w < DP_TOK_BP_NARROW_W || ctext_w < 140) ? 1 : 0;
+    int wrap_w = m->confirm_stacked ? (inner_w - 12) : ctext_w;
+    if (wrap_w < 100) wrap_w = 100;
+    int lines = pf_draw_wrapped(NULL, 0, 0, 0, 0, wrap_w, 18, DP_FONT_13_5, 0, m->confirm_msg);
+    if (lines < 1) lines = 1;
+    int msg_h = lines * 18;
+    if (!m->confirm_stacked) {
+      int ch = msg_h > m->btn_h ? msg_h : m->btn_h;
+      m->confirm_h = 10 + ch + 10;
+    } else {
+      m->confirm_h = 10 + msg_h + 10 + m->btn_h + 10;
+    }
+  }
+  m->total_h = m->base_h + m->confirm_h;
+}
+
+static int pf_saves_pass(
+  dp_profile_ui *ui,
+  uint32_t *cb,
+  int W, int CH,
+  int col_x, int col_w,
+  int sy_off,
+  const dp_theme_palette *pal,
+  int record_stops
+) {
+  int cy = pf_title_y(ui);
+  int in_band = pf_in_band(ui);
+  int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
+
+  ui->title_top = cy;
+  ui->title_bot = cy + 32;
+  if (cb && pal) {
+    dp_font_draw(cb, W, CH, col_x, cy + sy_off + dp_font_line_top(DP_FONT_24, 32),
+                 DP_FONT_24, pal->ink, "Saves");
+  }
+  cy += 32 + 6;
+
+  const char *sub = "Back up, restore, or export each game's save file.";
+  int sub_n = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 20, DP_FONT_13_5,
+                              pal ? pal->dim : 0u, sub);
+  cy += (sub_n > 0 ? sub_n : 1) * 20 + 14;
+
+  if (ui->note[0]) {
+    int nn = pf_draw_wrapped(cb, W, CH, col_x, cy + sy_off, col_w, 20, DP_FONT_13_5,
+                             pal ? (ui->note_is_error ? pal->err : pal->blue) : 0u, ui->note);
+    cy += (nn > 0 ? nn : 1) * 20 + 12;
+  }
+
+  if (ui->save_item_count == 0u || !ui->save_items) {
+    const char *empty_msg = "No saved games yet. Progress saves automatically while you play.";
+    int el = pf_draw_wrapped(NULL, 0, 0, 0, 0, col_w - 36, 20, DP_FONT_13_5, 0, empty_msg);
+    if (el < 1) el = 1;
+    int bh = 28 + el * 20;
+    if (cb && pal) {
+      dp_ui_draw_notched_box(cb, W, CH, col_x + 2, cy + sy_off, col_w - 4, bh, pal->paper, pal->line, 2);
+      pf_draw_wrapped(cb, W, CH, col_x + 18, cy + 14 + sy_off, col_w - 36, 20, DP_FONT_13_5,
+                      pal->dim, empty_msg);
+    }
+    return cy + bh + DP_TOK_FADE_TROPHIES_BOT_PX;
+  }
+
+  /* Single notched list box wrapping all save rows */
+  int box_y = cy;
+  int box_h = 0;
+  for (uint32_t i = 0u; i < ui->save_item_count; i++) {
+    pf_save_row_metrics m;
+    pf_measure_save_row(&ui->save_items[i], col_w, ui->confirm_restore_idx == (int)i, &m);
+    if (i > 0u) box_h += 2;
+    box_h += m.total_h;
+  }
+  if (cb && pal) {
+    dp_ui_draw_notched_box(cb, W, CH, col_x + 2, box_y + sy_off, col_w - 4, box_h, pal->paper, pal->line, 2);
+  }
+
+  int ry = box_y;
+  for (uint32_t i = 0u; i < ui->save_item_count; i++) {
+    const dp_profile_save_item *item = &ui->save_items[i];
+    int confirming = (ui->confirm_restore_idx == (int)i);
+    pf_save_row_metrics m;
+    pf_measure_save_row(item, col_w, confirming, &m);
+
+    if (i > 0u) {
+      if (cb && pal) {
+        dp_ui_fill_rect(cb, W, CH, col_x + 2, ry + sy_off, col_w - 4, 2, pal->line);
+      }
+      ry += 2;
+    }
+
+    int tx = col_x + 18;
+    int bx_bak, bx_rst, bx_exp, by_btns;
+    int left_w;
+    if (!m.stacked) {
+      bx_exp = col_x + col_w - 18 - m.bw_exp;
+      bx_rst = bx_exp - 8 - m.bw_rst;
+      bx_bak = bx_rst - 8 - m.bw_bak;
+      by_btns = ry + (m.base_h - m.btn_h) / 2;
+      left_w = bx_bak - tx - 16;
+      if (left_w < 80) left_w = 80;
+    } else {
+      bx_bak = tx;
+      bx_rst = bx_bak + m.bw_bak + 8;
+      bx_exp = bx_rst + m.bw_rst + 8;
+      int text_h = 20 + 6 + 20 + (m.pill_below ? 24 : 0);
+      by_btns = ry + 12 + text_h + 10;
+      left_w = col_w - 36;
+    }
+
+    if (record_stops) {
+      pf_add_stop(ui, DP_PROFILE_ACT_SAVE_BACKUP, (int)i, bx_bak, by_btns, m.bw_bak, m.btn_h);
+      pf_add_stop(ui, DP_PROFILE_ACT_SAVE_RESTORE, (int)i, bx_rst, by_btns, m.bw_rst, m.btn_h);
+      pf_add_stop(ui, DP_PROFILE_ACT_SAVE_EXPORT, (int)i, bx_exp, by_btns, m.bw_exp, m.btn_h);
+    }
+
+    if (cb && pal) {
+      const char *title = item->title[0] ? item->title : item->game_id;
+      int text_h = 20 + 6 + 20 + (m.pill_below ? 24 : 0);
+      int ty = m.stacked ? (ry + 12) : (ry + (m.base_h - text_h) / 2);
+      dp_font_draw_clipped(cb, W, CH, tx, ty + sy_off + dp_font_line_top(DP_FONT_15, 20),
+                           left_w, DP_FONT_15, pal->ink, title);
+      int my = ty + 26;
+      int meta_max = m.pill_below ? left_w : (left_w - m.pill_w - 10);
+      if (meta_max < 60) meta_max = 60;
+      dp_font_draw_clipped(cb, W, CH, tx, my + sy_off + dp_font_line_top(DP_FONT_12_5, 20),
+                           meta_max, DP_FONT_12_5, pal->dim, m.meta);
+
+      int px = m.pill_below ? tx : (tx + (m.meta_w < meta_max ? m.meta_w : meta_max) + 10);
+      int py = m.pill_below ? (my + 22) : (my + 1);
+      uint32_t pill_bg = item->bak_count > 0u ? pal->chip : pal->hover;
+      uint32_t pill_bd = item->bak_count > 0u ? pal->chip : pal->line;
+      uint32_t pill_fg = item->bak_count > 0u ? pal->on_chip : pal->dim;
+      dp_ui_draw_notched_box(cb, W, CH, px + 1, py + sy_off + 1, m.pill_w - 2, 18 - 2, pill_bg, pill_bd, 1);
+      dp_font_draw(cb, W, CH, px + 7, py + sy_off + dp_font_line_top(DP_FONT_11_5, 18),
+                   DP_FONT_11_5, pill_fg, m.pill);
+
+      int bhov = in_band && pf_pt_in(ui->hover_x, hy_band, bx_bak, by_btns + sy_off, m.bw_bak, m.btn_h);
+      int rhov = in_band && pf_pt_in(ui->hover_x, hy_band, bx_rst, by_btns + sy_off, m.bw_rst, m.btn_h);
+      int ehov = in_band && pf_pt_in(ui->hover_x, hy_band, bx_exp, by_btns + sy_off, m.bw_exp, m.btn_h);
+      pf_draw_btn_sm(cb, W, CH, bx_bak, by_btns + sy_off, m.bw_bak, m.btn_h, "Backup", 0, bhov, ui->mouse_down, pal);
+      pf_draw_btn_danger(cb, W, CH, bx_rst, by_btns + sy_off, m.bw_rst, m.btn_h, "Restore",
+                         0, item->bak_count == 0u, rhov, ui->mouse_down, pal);
+      pf_draw_btn_sm(cb, W, CH, bx_exp, by_btns + sy_off, m.bw_exp, m.btn_h, "Export", 0, ehov, ui->mouse_down, pal);
+    }
+
+    if (confirming) {
+      int cy_bar = ry + m.base_h;
+      int cw_cancel = dp_font_measure(DP_FONT_13_5, "Cancel") + 28;
+      int cw_restore = dp_font_measure(DP_FONT_13_5, "Restore") + 28;
+      int cx_cancel, cx_restore, cy_cbtns, wrap_w;
+      if (!m.confirm_stacked) {
+        cx_restore = col_x + col_w - 18 - cw_restore;
+        cx_cancel = cx_restore - 8 - cw_cancel;
+        cy_cbtns = cy_bar + (m.confirm_h - m.btn_h) / 2;
+        wrap_w = cx_cancel - (tx + 8) - 12;
+      } else {
+        cx_cancel = tx + 8;
+        cx_restore = cx_cancel + cw_cancel + 8;
+        wrap_w = col_w - 44;
+        int lines = pf_draw_wrapped(NULL, 0, 0, 0, 0, wrap_w > 100 ? wrap_w : 100, 18, DP_FONT_13_5, 0, m.confirm_msg);
+        if (lines < 1) lines = 1;
+        cy_cbtns = cy_bar + 10 + lines * 18 + 10;
+      }
+      if (wrap_w < 100) wrap_w = 100;
+      if (record_stops) {
+        pf_add_stop(ui, PF_INT_RESTORE_CANCEL, (int)i, cx_cancel, cy_cbtns, cw_cancel, m.btn_h);
+        pf_add_stop(ui, PF_INT_RESTORE_CONFIRM, (int)i, cx_restore, cy_cbtns, cw_restore, m.btn_h);
+      }
+      if (cb && pal) {
+        dp_ui_fill_rect(cb, W, CH, col_x + 2, cy_bar + sy_off, col_w - 4, m.confirm_h, pal->hover);
+        dp_ui_fill_rect(cb, W, CH, col_x + 2, cy_bar + sy_off, col_w - 4, 1, pal->line);
+        dp_ui_fill_rect(cb, W, CH, col_x + 2, cy_bar + sy_off, 4, m.confirm_h, pal->err);
+        int lines = pf_draw_wrapped(NULL, 0, 0, 0, 0, wrap_w, 18, DP_FONT_13_5, 0, m.confirm_msg);
+        if (lines < 1) lines = 1;
+        int msg_y = m.confirm_stacked ? (cy_bar + 10) : (cy_bar + (m.confirm_h - lines * 18) / 2);
+        pf_draw_wrapped(cb, W, CH, tx + 8, msg_y + sy_off, wrap_w, 18, DP_FONT_13_5, pal->ink, m.confirm_msg);
+        int chov = in_band && pf_pt_in(ui->hover_x, hy_band, cx_cancel, cy_cbtns + sy_off, cw_cancel, m.btn_h);
+        int shov = in_band && pf_pt_in(ui->hover_x, hy_band, cx_restore, cy_cbtns + sy_off, cw_restore, m.btn_h);
+        pf_draw_btn_sm(cb, W, CH, cx_cancel, cy_cbtns + sy_off, cw_cancel, m.btn_h, "Cancel", 0, chov, ui->mouse_down, pal);
+        pf_draw_btn_danger(cb, W, CH, cx_restore, cy_cbtns + sy_off, cw_restore, m.btn_h, "Restore",
+                           1, 0, shov, ui->mouse_down, pal);
+      }
+    }
+
+    ry += m.total_h;
+  }
+
+  return box_y + box_h + DP_TOK_FADE_TROPHIES_BOT_PX;
+}
+
 /* Own ProfileCard.astro view */
 static int pf_own_pass(
   dp_profile_ui *ui,
@@ -990,8 +1355,24 @@ static int pf_own_pass(
       cy += pf_draw_link_row(ui, cb, W, CH, door_x, door_w, cy, sy_off, 1, plbl, pact, 1, pal, record_stops);
     }
 
+    /* Local saves manager entry button (>= 42px) above quiet device tools bar */
+    cy += 16;
+    {
+      char ms_lbl[48];
+      snprintf(ms_lbl, sizeof ms_lbl, "Manage saves (%u)", (unsigned)pf_effective_save_count(ui, view));
+      int bx = door_x;
+      int bw = door_w;
+      int bh = PF_ROW_BTN_H;
+      if (record_stops) pf_add_stop(ui, PF_INT_OPEN_SAVES, 0, bx, cy, bw, bh);
+      if (cb && pal) {
+        int hov = in_band && pf_pt_in(ui->hover_x, hy_band, bx, cy + sy_off, bw, bh);
+        pf_draw_btn(cb, W, CH, bx, cy + sy_off, bw, bh, ms_lbl, 0, hov, ui->mouse_down, pal);
+      }
+      cy += bh;
+    }
+
     /* Quiet centered device tools bar */
-    cy += 24;
+    cy += 16;
     {
       static const char *const DEV_LBLS[4] = { "Export", "Import", "Get games", "View a player" };
       static const int DEV_ACTS[4] = {
@@ -1180,8 +1561,21 @@ static int pf_own_pass(
         }
       }
       int bh = ry - box_y;
+      char cnt[96];
+      uint64_t pt_sec = pf_find_playtime_sec(ui, g->game_id);
+      if (pt_sec > 0u) {
+        char pt_str[32];
+        pf_format_playtime(pt_sec, pt_str, sizeof pt_str);
+        snprintf(cnt, sizeof cnt, "%s \xC2\xB7 %u/%u trophies", pt_str,
+                 (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
+      } else {
+        snprintf(cnt, sizeof cnt, "%u of %u", (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
+      }
+      int cw = dp_font_measure(DP_FONT_13_5, cnt);
+      int title_max = col_w - 36 - cw - 12;
+      if (title_max < 80) title_max = 80;
       int tw_title = dp_font_measure(DP_FONT_15, g->title);
-      if (tw_title > col_w - 120) tw_title = col_w - 120;
+      if (tw_title > title_max) tw_title = title_max;
       if (record_stops) {
         pf_add_stop(ui, DP_PROFILE_ACT_GAME_TROPHIES, (int)gi, col_x + 18, box_y + 10, tw_title, 26);
       }
@@ -1191,13 +1585,10 @@ static int pf_own_pass(
         int gdy = (ghov && ui->mouse_down) ? 1 : 0;
         if (ghov) dp_ui_fill_rect(cb, W, CH, col_x + 14, box_y + 10 + sy_off, tw_title + 8, 26, pal->hover);
         int dy_t = box_y + sy_off + gdy + dp_font_line_top(DP_FONT_15, head_h);
-        dp_font_draw_clipped(cb, W, CH, col_x + 18, dy_t, col_w - 120, DP_FONT_15,
+        dp_font_draw_clipped(cb, W, CH, col_x + 18, dy_t, title_max, DP_FONT_15,
                              ghov ? pal->ink : pal->blue, g->title);
         dp_ui_fill_rect(cb, W, CH, col_x + 18, dy_t + dp_font_baseline(DP_FONT_15) + 3,
                         tw_title, ghov ? 2 : 1, pal->blue);
-        char cnt[48];
-        snprintf(cnt, sizeof cnt, "%u of %u", (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
-        int cw = dp_font_measure(DP_FONT_13_5, cnt);
         dp_font_draw(cb, W, CH, col_x + col_w - 18 - cw, box_y + sy_off + dp_font_line_top(DP_FONT_13_5, head_h),
                      DP_FONT_13_5, pal->dim, cnt);
         if (earned_n == 0) {
@@ -1238,7 +1629,9 @@ static int pf_own_pass(
   snprintf(exp_desc, sizeof exp_desc, "%u save%s, %u troph%s (never includes game copies).",
            (unsigned)view->save_count, view->save_count == 1u ? "" : "s",
            (unsigned)view->achievement_count, view->achievement_count == 1u ? "y" : "ies");
-  pf_row_spec dev_rows[4];
+  char ms_btn[48];
+  snprintf(ms_btn, sizeof ms_btn, "Manage saves (%u)", (unsigned)pf_effective_save_count(ui, view));
+  pf_row_spec dev_rows[5];
   dev_rows[0] = (pf_row_spec){ "Export profile", exp_desc, 0, "Export", 0, DP_PROFILE_ACT_EXPORT };
   dev_rows[1] = (pf_row_spec){
     "Import profile",
@@ -1246,14 +1639,18 @@ static int pf_own_pass(
     0, "Import", 0, DP_PROFILE_ACT_IMPORT
   };
   dev_rows[2] = (pf_row_spec){
-    "Get games", "Browse and install signed Dreamport releases.", 0, "Get games", 0, DP_PROFILE_ACT_GET_GAMES
+    "Saves", "Back up, restore, or export each game's save file.",
+    0, ms_btn, 0, PF_INT_OPEN_SAVES
   };
   dev_rows[3] = (pf_row_spec){
+    "Get games", "Browse and install signed Dreamport releases.", 0, "Get games", 0, DP_PROFILE_ACT_GET_GAMES
+  };
+  dev_rows[4] = (pf_row_spec){
     "View a player",
     (view->input_mode == DP_UI_INPUT_PAD) ? "Requires keyboard." : "Type a player name and press Enter.",
     3, NULL, 0, DP_PROFILE_ACT_VIEW_PLAYER
   };
-  cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, dev_rows, 4, pal, record_stops);
+  cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, dev_rows, 5, pal, record_stops);
 
   /* Footer .card-note links or inline Sign out confirmation */
   cy += 18;
@@ -1313,6 +1710,8 @@ void dp_profile_ui_init(dp_profile_ui *ui) {
   memset(ui, 0, sizeof *ui);
   ui->last_sound = -1;
   ui->selected_game_idx = -1;
+  ui->selected_save_idx = -1;
+  ui->confirm_restore_idx = -1;
   ui->hover_x = -1;
   ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
@@ -1346,6 +1745,14 @@ void dp_profile_ui_free(dp_profile_ui *ui) {
   ui->stop_h = NULL;
   ui->stop_cap = 0;
   ui->stop_count = 0;
+  free(ui->save_items);
+  ui->save_items = NULL;
+  ui->save_item_count = 0u;
+  ui->save_item_cap = 0u;
+  free(ui->playtime_items);
+  ui->playtime_items = NULL;
+  ui->playtime_count = 0u;
+  ui->playtime_cap = 0u;
   dp_ui_bg_cache_free(&ui->bg_cache);
   dp_ui_fade_buf_free(&ui->fade_buf);
 }
@@ -1428,20 +1835,25 @@ int dp_profile_ui_is_animating(const dp_profile_ui *ui) {
   return 0;
 }
 
-void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
+void dp_profile_ui_set_subview(dp_profile_ui *ui, dp_profile_subview subview) {
   if (!ui) return;
-  int next = is_player ? 1 : 0;
-  if (next == 1 && ui->is_player == 0) {
+  if (subview != DP_PROFILE_VIEW_OWN && subview != DP_PROFILE_VIEW_PLAYER && subview != DP_PROFILE_VIEW_SAVES) {
+    subview = DP_PROFILE_VIEW_OWN;
+  }
+  dp_profile_subview prev = ui->subview;
+  if (prev == DP_PROFILE_VIEW_OWN && subview != DP_PROFILE_VIEW_OWN) {
     ui->return_focus = ui->focus;
     ui->return_scroll = ui->scroll_px;
     ui->return_focus_back = ui->focus_back;
-    ui->is_player = 1;
+    ui->subview = subview;
+    ui->is_player = (subview == DP_PROFILE_VIEW_PLAYER) ? 1 : 0;
     ui->focus = 0;
     ui->focus_back = 0;
     ui->scroll_px = 0;
     ui->scroll_vis = 0.0;
     ui->last_scroll_target = 0;
-  } else if (next == 0 && ui->is_player == 1) {
+  } else if (prev != DP_PROFILE_VIEW_OWN && subview == DP_PROFILE_VIEW_OWN) {
+    ui->subview = DP_PROFILE_VIEW_OWN;
     ui->is_player = 0;
     ui->focus = ui->return_focus;
     ui->focus_back = ui->return_focus_back;
@@ -1449,7 +1861,8 @@ void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
     ui->scroll_vis = (double)ui->scroll_px;
     ui->last_scroll_target = ui->scroll_px;
   } else {
-    ui->is_player = next;
+    ui->subview = subview;
+    ui->is_player = (subview == DP_PROFILE_VIEW_PLAYER) ? 1 : 0;
     ui->focus = 0;
     ui->focus_back = 0;
     ui->scroll_px = 0;
@@ -1458,6 +1871,48 @@ void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
   }
   ui->lookup_editing = 0;
   ui->confirm_sign_out = 0;
+  ui->confirm_restore_idx = -1;
+  ui->confirm_restore_choice = 0;
+}
+
+void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
+  dp_profile_ui_set_subview(ui, is_player ? DP_PROFILE_VIEW_PLAYER : DP_PROFILE_VIEW_OWN);
+}
+
+void dp_profile_ui_set_saves(dp_profile_ui *ui, const dp_profile_save_item *items, uint32_t count) {
+  if (!ui) return;
+  if (!items || count == 0u) {
+    ui->save_item_count = 0u;
+    ui->confirm_restore_idx = -1;
+    return;
+  }
+  if (count > ui->save_item_cap) {
+    dp_profile_save_item *nb = (dp_profile_save_item *)realloc(ui->save_items, (size_t)count * sizeof(*nb));
+    if (!nb) return;
+    ui->save_items = nb;
+    ui->save_item_cap = count;
+  }
+  memcpy(ui->save_items, items, (size_t)count * sizeof(*items));
+  ui->save_item_count = count;
+  if (ui->confirm_restore_idx >= (int)count) {
+    ui->confirm_restore_idx = -1;
+  }
+}
+
+void dp_profile_ui_set_playtimes(dp_profile_ui *ui, const dp_profile_playtime_item *items, uint32_t count) {
+  if (!ui) return;
+  if (!items || count == 0u) {
+    ui->playtime_count = 0u;
+    return;
+  }
+  if (count > ui->playtime_cap) {
+    dp_profile_playtime_item *nb = (dp_profile_playtime_item *)realloc(ui->playtime_items, (size_t)count * sizeof(*nb));
+    if (!nb) return;
+    ui->playtime_items = nb;
+    ui->playtime_cap = count;
+  }
+  memcpy(ui->playtime_items, items, (size_t)count * sizeof(*items));
+  ui->playtime_count = count;
 }
 
 void dp_profile_ui_set_mouse_down(dp_profile_ui *ui, int mouse_down) {
@@ -1670,7 +2125,7 @@ void dp_profile_ui_render(
   /* the way in giving way to a sign-in's waiting words, or those words to the way in, comes in softly
      (.card-profile[data-state='wait'] .pf-status and pf-soft); the first frame shows what is there at once */
   int signed_in = view && view->signed_in;
-  int flow_now = (!ui->is_player && view && !signed_in) ? view->flow_kind : -2;
+  int flow_now = (ui->subview == DP_PROFILE_VIEW_OWN && !ui->is_player && view && !signed_in) ? view->flow_kind : -2;
   if (ui->soft_flow != -1 && flow_now != ui->soft_flow && flow_now != -2 && ui->soft_flow != -2) ui->soft_ms = 1u;
   ui->soft_flow = flow_now;
 
@@ -1809,6 +2264,60 @@ static int pf_trigger_stop(
 ) {
   if (idx < 0 || idx >= ui->stop_count) return DP_PROFILE_ACT_NONE;
   int act = ui->stop_act[idx];
+  if (act == PF_INT_OPEN_SAVES) {
+    dp_profile_ui_set_subview(ui, DP_PROFILE_VIEW_SAVES);
+    ui->last_sound = DP_UI_SND_OPEN;
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (act == PF_INT_RESTORE_CANCEL) {
+    ui->confirm_restore_idx = -1;
+    ui->last_sound = DP_UI_SND_CLOSE;
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (act == PF_INT_RESTORE_CONFIRM) {
+    int sidx = ui->stop_arg[idx];
+    ui->confirm_restore_idx = -1;
+    if (sidx >= 0 && (uint32_t)sidx < ui->save_item_count && ui->save_items) {
+      ui->selected_save_idx = sidx;
+      snprintf(ui->selected_save_game_id, sizeof ui->selected_save_game_id, "%s", ui->save_items[sidx].game_id);
+      ui->last_sound = DP_UI_SND_SELECT;
+      return DP_PROFILE_ACT_SAVE_RESTORE;
+    }
+    ui->last_sound = DP_UI_SND_EMPTY;
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (act == DP_PROFILE_ACT_SAVE_BACKUP || act == DP_PROFILE_ACT_SAVE_EXPORT) {
+    int sidx = ui->stop_arg[idx];
+    ui->confirm_restore_idx = -1;
+    if (sidx >= 0 && (uint32_t)sidx < ui->save_item_count && ui->save_items) {
+      ui->selected_save_idx = sidx;
+      snprintf(ui->selected_save_game_id, sizeof ui->selected_save_game_id, "%s", ui->save_items[sidx].game_id);
+      ui->last_sound = DP_UI_SND_SELECT;
+      return act;
+    }
+    ui->last_sound = DP_UI_SND_EMPTY;
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (act == DP_PROFILE_ACT_SAVE_RESTORE) {
+    int sidx = ui->stop_arg[idx];
+    if (sidx < 0 || (uint32_t)sidx >= ui->save_item_count || !ui->save_items || ui->save_items[sidx].bak_count == 0u) {
+      ui->last_sound = DP_UI_SND_EMPTY;
+      return DP_PROFILE_ACT_NONE;
+    }
+    ui->confirm_restore_idx = sidx;
+    ui->confirm_restore_choice = 0;
+    int ch = pf_content_pass(ui, view, player, NULL, 0, 0, col_x, col_w, 0, NULL, 1);
+    ui->last_content_h = ch;
+    ui->max_scroll = ch > ui->last_band_h ? (ch - ui->last_band_h) : 0;
+    int cancel_idx = pf_find_stop_by_act(ui, PF_INT_RESTORE_CANCEL);
+    if (cancel_idx >= 0) {
+      ui->focus = cancel_idx;
+      ui->focus_back = 0;
+      pf_ensure_visible(ui, cancel_idx);
+    }
+    ui->last_sound = DP_UI_SND_TICK;
+    return DP_PROFILE_ACT_NONE;
+  }
   if (act == PF_INT_SIGNOUT_KEEP) {
     ui->confirm_sign_out = 0;
     ui->last_sound = DP_UI_SND_CLOSE;
@@ -1929,6 +2438,11 @@ int dp_profile_ui_step_input(
     return DP_PROFILE_ACT_TOGGLE_SOUND;
   }
   if (ui_keys & DP_UI_BACK) {
+    if (ui->confirm_restore_idx >= 0) {
+      ui->confirm_restore_idx = -1;
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_PROFILE_ACT_NONE;
+    }
     if (ui->confirm_sign_out) {
       ui->confirm_sign_out = 0;
       ui->last_sound = DP_UI_SND_CLOSE;
@@ -1936,6 +2450,11 @@ int dp_profile_ui_step_input(
     }
     if (ui->lookup_editing) {
       ui->lookup_editing = 0;
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_PROFILE_ACT_NONE;
+    }
+    if (ui->subview == DP_PROFILE_VIEW_SAVES) {
+      dp_profile_ui_set_subview(ui, DP_PROFILE_VIEW_OWN);
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_PROFILE_ACT_NONE;
     }
@@ -1951,6 +2470,11 @@ int dp_profile_ui_step_input(
     if (pf_pt_in(mouse_x, mouse_y, ui->last_back_x, ui->last_back_y, ui->last_back_w, ui->last_back_h)) {
       ui->lookup_editing = 0;
       ui->confirm_sign_out = 0;
+      if (ui->subview == DP_PROFILE_VIEW_SAVES) {
+        dp_profile_ui_set_subview(ui, DP_PROFILE_VIEW_OWN);
+        ui->last_sound = DP_UI_SND_CLOSE;
+        return DP_PROFILE_ACT_NONE;
+      }
       ui->focus_back = 1;
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_PROFILE_ACT_BACK;
@@ -1964,11 +2488,13 @@ int dp_profile_ui_step_input(
           int sa = ui->stop_act[i];
           if (sa != DP_PROFILE_ACT_VIEW_PLAYER && sa != PF_INT_VIEW_SUBMIT) ui->lookup_editing = 0;
           if (sa != PF_INT_SIGNOUT_KEEP && sa != PF_INT_SIGNOUT_CONFIRM) ui->confirm_sign_out = 0;
+          if (sa != PF_INT_RESTORE_CANCEL && sa != PF_INT_RESTORE_CONFIRM) ui->confirm_restore_idx = -1;
           return pf_trigger_stop(ui, view, player, col_x, col_w, i);
         }
       }
       ui->lookup_editing = 0;
       ui->confirm_sign_out = 0;
+      ui->confirm_restore_idx = -1;
     }
   }
 
@@ -1991,6 +2517,49 @@ int dp_profile_ui_step_input(
         (view && view->input_mode == DP_UI_INPUT_PAD &&
          (ui_keys & (DP_UI_LEFT | DP_UI_RIGHT | DP_UI_HOME | DP_UI_END)))) {
       ui->lookup_editing = 0;
+    } else {
+      return DP_PROFILE_ACT_NONE;
+    }
+  }
+
+  if (ui->confirm_restore_idx >= 0) {
+    int cancel_idx = pf_find_stop_by_act(ui, PF_INT_RESTORE_CANCEL);
+    int ok_idx = pf_find_stop_by_act(ui, PF_INT_RESTORE_CONFIRM);
+    if (ui_keys & DP_UI_LEFT) {
+      if (ui->confirm_restore_choice != 0) {
+        ui->confirm_restore_choice = 0;
+        if (cancel_idx >= 0) ui->focus = cancel_idx;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_PROFILE_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_RIGHT) {
+      if (ui->confirm_restore_choice != 1) {
+        ui->confirm_restore_choice = 1;
+        if (ok_idx >= 0) ui->focus = ok_idx;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_PROFILE_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_ACTIVATE) {
+      int chosen = ui->confirm_restore_choice;
+      int sidx = ui->confirm_restore_idx;
+      ui->confirm_restore_idx = -1;
+      if (chosen == 1 && sidx >= 0 && (uint32_t)sidx < ui->save_item_count && ui->save_items) {
+        ui->selected_save_idx = sidx;
+        snprintf(ui->selected_save_game_id, sizeof ui->selected_save_game_id, "%s", ui->save_items[sidx].game_id);
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_PROFILE_ACT_SAVE_RESTORE;
+      }
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_PROFILE_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_UP | DP_UI_DOWN | DP_UI_HOME | DP_UI_END)) {
+      ui->confirm_restore_idx = -1;
     } else {
       return DP_PROFILE_ACT_NONE;
     }
@@ -2035,6 +2604,11 @@ int dp_profile_ui_step_input(
   if (ui->stop_count == 0) {
     ui->focus_back = 1;
     if (ui_keys & DP_UI_ACTIVATE) {
+      if (ui->subview == DP_PROFILE_VIEW_SAVES) {
+        dp_profile_ui_set_subview(ui, DP_PROFILE_VIEW_OWN);
+        ui->last_sound = DP_UI_SND_CLOSE;
+        return DP_PROFILE_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_PROFILE_ACT_BACK;
     }
@@ -2046,6 +2620,11 @@ int dp_profile_ui_step_input(
 
   if (ui->focus_back) {
     if (ui_keys & DP_UI_ACTIVATE) {
+      if (ui->subview == DP_PROFILE_VIEW_SAVES) {
+        dp_profile_ui_set_subview(ui, DP_PROFILE_VIEW_OWN);
+        ui->last_sound = DP_UI_SND_CLOSE;
+        return DP_PROFILE_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_PROFILE_ACT_BACK;
     }

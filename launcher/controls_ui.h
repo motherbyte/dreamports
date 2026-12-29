@@ -30,7 +30,9 @@ typedef enum dp_controls_action {
   DP_CONTROLS_ACT_THEME = 2,
   DP_CONTROLS_ACT_SOUND = 3,
   DP_CONTROLS_ACT_PREV_CONSOLE = 4,
-  DP_CONTROLS_ACT_NEXT_CONSOLE = 5
+  DP_CONTROLS_ACT_NEXT_CONSOLE = 5,
+  DP_CONTROLS_ACT_SCOPE_TOGGLE = 6,
+  DP_CONTROLS_ACT_PORT_SELECT = 7
 } dp_controls_action;
 
 typedef struct dp_controls_ui {
@@ -75,6 +77,15 @@ typedef struct dp_controls_ui {
   int console_index;
   char console_ids[DP_CONTROLS_MAX_CONSOLES][32];
   char console_names[DP_CONTROLS_MAX_CONSOLES][64];
+  int scope_enabled;
+  int using_game_scope;
+  int has_game_overrides;
+  char scope_game_id[128];
+  char scope_game_title[128];
+  int ports_enabled;
+  int active_port; /* 0..3 */
+  uint32_t connected_ports_mask;
+  int strip_focus_idx;
 } dp_controls_ui;
 
 /** Initializes controls remapping UI state for `cc`. */
@@ -157,6 +168,26 @@ void dp_controls_ui_set_console_list(
   int count,
   int active_index
 );
+
+/**
+ * Enables the per-game scope toggle `[Console default | This game]` when `game_id` is non-empty
+ * (passing NULL or empty disables it). Clicking or activating emits DP_CONTROLS_ACT_SCOPE_TOGGLE.
+ */
+void dp_controls_ui_set_scope(
+  dp_controls_ui *ui,
+  const char *game_id,
+  const char *game_title,
+  int using_game_scope
+);
+
+/** Updates whether the active game scope currently has saved per-game overrides. */
+void dp_controls_ui_set_game_overrides(dp_controls_ui *ui, int has_overrides);
+
+/**
+ * Enables the P1-P4 controller port selector strip (active_port in 0..3; negative disables it).
+ * Connected ports matching `(connected_mask & (1u << p))` render an online status dot.
+ */
+void dp_controls_ui_set_ports(dp_controls_ui *ui, int active_port, uint32_t connected_mask);
 
 /** Renders the per-button Keyboard/Controller grid, Reset defaults, and Back buttons. */
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame);

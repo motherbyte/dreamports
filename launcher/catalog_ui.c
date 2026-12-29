@@ -62,8 +62,27 @@ typedef struct catalog_layout {
   int btn_set_x, btn_set_w;
   int btn_about_x, btn_about_w;
   int btn_prof_x, btn_prof_w;
+  int btn_get_x, btn_get_w;
   int btn_find_x, btn_find_w;
 
+  /* Optional search-bar OSK toggle button (24x24) */
+  int osk_btn_x, osk_btn_y, osk_btn_w, osk_btn_h;
+
+  /* Dreamports Shelf/View Strip */
+  int shelf_show;
+  int shelf_y, shelf_h;
+  int shelf_seg_x, shelf_seg_w;
+  int shelf_seg_count;
+  dp_catalog_shelf shelf_ids[4];
+  char shelf_labels[4][28];
+  int shelf_seg_widths[4];
+  int shelf_compact_font;
+  int shelf_has_right;
+  int btn_sort_x, btn_sort_w;
+  char sort_label[28];
+  int btn_view_x, btn_view_w;
+  int view_icon_only;
+  int shelf_total_stops;
 } catalog_layout;
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
@@ -186,6 +205,10 @@ static int row_leaves_out(const dp_catalog_ui *ui, const dp_catalog *cat) {
 /* What an empty row says, and a second line under it, as the site's does (settleRow). */
 static const char *empty_row_note(const dp_catalog_ui *ui, const dp_catalog *cat, const char **help) {
   if (help) *help = "";
+  if (ui && ui->async_loading && (!cat || cat->count == 0u)) {
+    if (help) *help = "Scanning your installed Dreamports.";
+    return "Loading Dreamports...";
+  }
   if (!cat || cat->count == 0u) return "Get Dreamports";
   if (ui->search_query[0]) {
     if (help) {
@@ -202,11 +225,159 @@ static const char *empty_row_note(const dp_catalog_ui *ui, const dp_catalog *cat
     }
     return "Nothing matches";
   }
+  if (ui->tab_idx == 0 && ui->shelf == DP_CATALOG_SHELF_FAVORITES) {
+    if (help) {
+      if (ui->input_mode == DP_UI_INPUT_PAD) {
+        int style = dp_ui_get_pad_style();
+        if (style == DP_UI_PAD_STYLE_PS) *help = "Open a game or press Square to pin it here";
+        else if (style == DP_UI_PAD_STYLE_NINTENDO) *help = "Open a game or press Y to pin it here";
+        else *help = "Open a game or press X to pin it here";
+      } else if (ui->input_mode == DP_UI_INPUT_TOUCH) {
+        *help = "Open any game and tap the star to pin it here";
+      } else {
+        *help = "Press F on any game to pin it here";
+      }
+    }
+    return "No favorites yet";
+  }
   if (row_leaves_out(ui, cat)) {
     if (help) *help = "Settings can show the early ones.";
     return "No Dreamport is far enough along yet";
   }
   return "Nothing here yet";
+}
+
+static const dp_catalog_game_meta *find_game_meta(const dp_catalog_ui *ui, const dp_catalog_game *g) {
+  if (!ui || !g || !ui->game_meta || ui->game_meta_count <= 0 || !g->game_id[0]) return NULL;
+  for (int i = 0; i < ui->game_meta_count; i++) {
+    const dp_catalog_game_meta *m = &ui->game_meta[i];
+    if (m->game_id[0] && strncmp(m->game_id, g->game_id, sizeof m->game_id - 1u) == 0 &&
+        g->game_id[strlen(m->game_id)] == '\0') {
+      return m;
+    }
+  }
+  return NULL;
+}
+
+static dp_catalog_game_meta *ensure_game_meta_mut(dp_catalog_ui *ui, const dp_catalog_game *g) {
+  if (!ui || !g || !g->game_id[0]) return NULL;
+  for (int i = 0; i < ui->game_meta_count; i++) {
+    dp_catalog_game_meta *m = &ui->game_meta[i];
+    if (m->game_id[0] && strncmp(m->game_id, g->game_id, sizeof m->game_id - 1u) == 0 &&
+        g->game_id[strlen(m->game_id)] == '\0') {
+      return m;
+    }
+  }
+  if (ui->game_meta_count >= ui->game_meta_cap) {
+    int ncap = ui->game_meta_cap > 0 ? ui->game_meta_cap * 2 : 16;
+    dp_catalog_game_meta *nb = (dp_catalog_game_meta *)realloc(ui->game_meta, (size_t)ncap * sizeof(*nb));
+    if (!nb) return NULL;
+    ui->game_meta = nb;
+    ui->game_meta_cap = ncap;
+  }
+  dp_catalog_game_meta *m = &ui->game_meta[ui->game_meta_count++];
+  memset(m, 0, sizeof *m);
+  snprintf(m->game_id, sizeof m->game_id, "%.63s", g->game_id);
+  return m;
+}
+
+static void catalog_count_meta(const dp_catalog_ui *ui, const dp_catalog *cat, int *out_recent, int *out_favs) {
+  int rec = 0, fav = 0;
+  if (ui && cat) {
+    for (uint32_t i = 0u; i < cat->count; i++) {
+      const dp_catalog_game *g = &cat->games[i];
+      if (g->is_early && !ui->early_dreamports) continue;
+      const dp_catalog_game_meta *m = find_game_meta(ui, g);
+      if (!m) continue;
+      if (m->last_played_ms > 0u) rec++;
+      if (m->favorite) fav++;
+    }
+  }
+  if (out_recent) *out_recent = rec;
+  if (out_favs) *out_favs = fav;
+}
+
+static void format_play_duration(uint64_t sec, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (sec == 0u) return;
+  if (sec < 60u) {
+    snprintf(out, out_sz, "<1m");
+    return;
+  }
+  uint64_t mins = sec / 60u;
+  if (mins < 60u) {
+    snprintf(out, out_sz, "%llum", (unsigned long long)mins);
+    return;
+  }
+  uint64_t hrs = mins / 60u;
+  uint64_t rem = mins % 60u;
+  if (rem > 0u) snprintf(out, out_sz, "%lluh %llum", (unsigned long long)hrs, (unsigned long long)rem);
+  else snprintf(out, out_sz, "%lluh", (unsigned long long)hrs);
+}
+
+static void format_relative_played(uint64_t now_ms, uint64_t last_ms, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (last_ms == 0u) return;
+  const uint64_t day_ms = 86400000ULL;
+  if (now_ms > 0u) {
+    uint64_t diff = (now_ms > last_ms) ? (now_ms - last_ms) : 0u;
+    uint64_t days = diff / day_ms;
+    if (days == 0u) {
+      snprintf(out, out_sz, "Today");
+      return;
+    }
+    if (days == 1u) {
+      snprintf(out, out_sz, "Yesterday");
+      return;
+    }
+    if (days <= 6u) {
+      snprintf(out, out_sz, "%llud ago", (unsigned long long)days);
+      return;
+    }
+  }
+  char full[40];
+  dp_ui_format_date_ms((int64_t)last_ms, full, sizeof full);
+  if (!full[0]) return;
+  /* Trim trailing " YYYY" to keep compact "6 Dec" format matching design spec */
+  char *sp1 = strchr(full, ' ');
+  char *sp2 = sp1 ? strchr(sp1 + 1, ' ') : NULL;
+  if (sp2) *sp2 = '\0';
+  snprintf(out, out_sz, "%.*s", (int)(out_sz - 1u), full);
+}
+
+static dp_catalog_sort effective_sort_mode(const dp_catalog_ui *ui) {
+  if (!ui) return DP_CATALOG_SORT_ALPHA;
+  if (ui->tab_idx == 0 && ui->shelf == DP_CATALOG_SHELF_CONTINUE && !ui->sort_user_picked) {
+    return DP_CATALOG_SORT_RECENT;
+  }
+  return ui->sort_mode;
+}
+
+static void sync_shelf_defaults(dp_catalog_ui *ui, const dp_catalog *cat) {
+  if (!ui) return;
+  int rec = 0, fav = 0;
+  catalog_count_meta(ui, cat, &rec, &fav);
+  (void)fav;
+  if (rec > 0 && !ui->shelf_user_picked && ui->shelf == DP_CATALOG_SHELF_SYSTEMS &&
+      !ui->in_system_view && !ui->filter_console[0]) {
+    ui->shelf = DP_CATALOG_SHELF_CONTINUE;
+  } else if (rec == 0 && ui->shelf == DP_CATALOG_SHELF_CONTINUE) {
+    ui->shelf = DP_CATALOG_SHELF_SYSTEMS;
+  }
+}
+
+static void sync_osk_state(dp_catalog_ui *ui) {
+  if (!ui) return;
+  int can_osk = (ui->pane == DP_CATALOG_VIEW_ROW && ui->search_active && !ui->search_in_results && !ui->quit_confirm_open);
+  int want_open = 0;
+  if (can_osk) {
+    if (ui->input_mode == DP_UI_INPUT_PAD || ui->osk_manual_toggle) want_open = 1;
+  } else {
+    ui->osk_manual_toggle = 0;
+  }
+  dp_osk_ui_set_open(&ui->osk, want_open, ui->motion);
 }
 
 static int collect_systems(
@@ -279,6 +450,35 @@ static int game_matches_search(const dp_catalog_game *g, const char *query) {
   return 0;
 }
 
+static int compare_game_sort(
+  const dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  int ia,
+  int ib,
+  dp_catalog_sort sm
+) {
+  const dp_catalog_game *a = &cat->games[ia];
+  const dp_catalog_game *b = &cat->games[ib];
+  const dp_catalog_game_meta *ma = find_game_meta(ui, a);
+  const dp_catalog_game_meta *mb = find_game_meta(ui, b);
+  uint64_t lp_a = ma ? ma->last_played_ms : 0u;
+  uint64_t lp_b = mb ? mb->last_played_ms : 0u;
+  uint64_t pt_a = ma ? ma->play_time_sec : 0u;
+  uint64_t pt_b = mb ? mb->play_time_sec : 0u;
+
+  if (sm == DP_CATALOG_SORT_RECENT) {
+    if (lp_a != lp_b) return (lp_a > lp_b) ? -1 : 1;
+  } else if (sm == DP_CATALOG_SORT_PLAYTIME) {
+    if (pt_a != pt_b) return (pt_a > pt_b) ? -1 : 1;
+    if (lp_a != lp_b) return (lp_a > lp_b) ? -1 : 1;
+  } else if (sm == DP_CATALOG_SORT_READY) {
+    if (a->copies_ready != b->copies_ready) return a->copies_ready ? -1 : 1;
+  }
+  int cmp = dp_catalog_compare_titles(a->title, b->title);
+  if (cmp != 0) return cmp;
+  return ia - ib;
+}
+
 static int collect_visible_games(
   const dp_catalog_ui *ui,
   const dp_catalog *cat,
@@ -290,13 +490,39 @@ static int collect_visible_games(
   for (uint32_t i = 0u; i < cat->count && n < max_indices; i++) {
     const dp_catalog_game *g = &cat->games[i];
     if (!game_in_row(ui, g)) continue;
-    if (!ui->search_query[0] && ui->filter_console[0] &&
-        !ci_eq_s(ui->filter_console, "All")) {
-      const char *cid = g->console_id[0] ? g->console_id : g->platform;
-      if (!ci_eq_s(cid, ui->filter_console)) continue;
+    if (!ui->search_query[0]) {
+      if (ui->tab_idx == 0 && ui->shelf == DP_CATALOG_SHELF_CONTINUE) {
+        const dp_catalog_game_meta *m = find_game_meta(ui, g);
+        if (!m || m->last_played_ms == 0u) continue;
+      } else if (ui->tab_idx == 0 && ui->shelf == DP_CATALOG_SHELF_FAVORITES) {
+        const dp_catalog_game_meta *m = find_game_meta(ui, g);
+        if (!m || !m->favorite) continue;
+      } else if (ui->tab_idx == 0 && ui->shelf == DP_CATALOG_SHELF_ALL) {
+        /* All Dreamports games in tab */
+      } else if (ui->filter_console[0] && !ci_eq_s(ui->filter_console, "All")) {
+        const char *cid = g->console_id[0] ? g->console_id : g->platform;
+        if (!ci_eq_s(cid, ui->filter_console)) continue;
+      }
     }
     if (!game_matches_search(g, ui->search_query)) continue;
     out_indices[n++] = (int)i;
+  }
+  if (n > 1 && ui->tab_idx == 0 && !ui->search_query[0]) {
+    dp_catalog_sort sm = effective_sort_mode(ui);
+    if (sm != DP_CATALOG_SORT_ALPHA) {
+      /* In-place Shell sort: zero heap allocations, deterministic tie-breaking */
+      for (int gap = n / 2; gap > 0; gap /= 2) {
+        for (int i = gap; i < n; i++) {
+          int tmp = out_indices[i];
+          int j = i;
+          while (j >= gap && compare_game_sort(ui, cat, tmp, out_indices[j - gap], sm) < 0) {
+            out_indices[j] = out_indices[j - gap];
+            j -= gap;
+          }
+          out_indices[j] = tmp;
+        }
+      }
+    }
   }
   return n;
 }
@@ -335,31 +561,23 @@ static void vis_list_free(vis_list *vl) {
   }
 }
 
-static int count_visible_games(const dp_catalog_ui *ui, const dp_catalog *cat, int find_idx, int *out_pos) {
-  if (out_pos) *out_pos = -1;
-  if (!cat || cat->count == 0u) return 0;
-  int n = 0;
-  for (uint32_t i = 0u; i < cat->count; i++) {
-    const dp_catalog_game *g = &cat->games[i];
-    if (!game_in_row(ui, g)) continue;
-    if (!ui->search_query[0] && ui->filter_console[0] &&
-        !ci_eq_s(ui->filter_console, "All")) {
-      const char *cid = g->console_id[0] ? g->console_id : g->platform;
-      if (!ci_eq_s(cid, ui->filter_console)) continue;
-    }
-    if (!game_matches_search(g, ui->search_query)) continue;
-    if (out_pos && (int)i == find_idx) *out_pos = n;
-    n++;
-  }
-  if (out_pos && *out_pos < 0 && n > 0) *out_pos = 0;
-  return n;
-}
-
 static int find_visible_pos(const int *vis, int vis_count, int real_idx) {
   for (int i = 0; i < vis_count; i++) {
     if (vis[i] == real_idx) return i;
   }
   return vis_count > 0 ? 0 : -1;
+}
+
+static int count_visible_games(const dp_catalog_ui *ui, const dp_catalog *cat, int find_idx, int *out_pos) {
+  if (out_pos) *out_pos = -1;
+  if (!cat || cat->count == 0u) return 0;
+  vis_list vl;
+  int n = vis_list_collect(&vl, ui, cat);
+  if (out_pos && n > 0) {
+    *out_pos = find_visible_pos(vl.data, n, find_idx);
+  }
+  vis_list_free(&vl);
+  return n;
 }
 
 static int is_at_systems_level(
@@ -370,12 +588,19 @@ static int is_at_systems_level(
 ) {
   int sc = collect_systems(ui, cat, systems);
   if (out_sys_count) *out_sys_count = sc;
+  if (ui->tab_idx == 0 && !ui->search_query[0] && ui->shelf != DP_CATALOG_SHELF_SYSTEMS) {
+    return 0;
+  }
   /* a row starts with its systems, even with only one, as the site's does (#1168) */
   return ui->pane == DP_CATALOG_VIEW_ROW &&
          !ui->in_system_view &&
          sc >= 1 &&
          !ui->search_query[0] &&
          !ui->filter_console[0];
+}
+
+static int is_grid_active(const dp_catalog_ui *ui, int at_sys) {
+  return (ui && ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && ui->grid_mode && !at_sys) ? 1 : 0;
 }
 
 static void canvas_dims(const dp_catalog_ui *ui, uint32_t **out_fb, int *out_w, int *out_h) {
@@ -433,9 +658,25 @@ static void format_nameplate_text(
     return;
   }
   if (g->year[0]) {
-    snprintf(l2, l2_sz, "%.110s \xC2\xB7 %.31s", g->platform, g->year);
+    snprintf(l2, l2_sz, "%.90s \xC2\xB7 %.31s", g->platform, g->year);
   } else {
-    snprintf(l2, l2_sz, "%.150s", g->platform);
+    snprintf(l2, l2_sz, "%.110s", g->platform);
+  }
+  {
+    const dp_catalog_game_meta *meta = find_game_meta(ui, g);
+    if (meta && (meta->play_time_sec > 0u || meta->last_played_ms > 0u)) {
+      char dur[24], rel[32];
+      format_play_duration(meta->play_time_sec, dur, sizeof dur);
+      format_relative_played(ui->now_ms, meta->last_played_ms, rel, sizeof rel);
+      size_t cur = strlen(l2);
+      if (dur[0] && cur + 4u < l2_sz) {
+        snprintf(l2 + cur, l2_sz - cur, "%s%s", cur ? " \xC2\xB7 " : "", dur);
+        cur = strlen(l2);
+      }
+      if (rel[0] && cur + 4u < l2_sz) {
+        snprintf(l2 + cur, l2_sz - cur, "%s%s", cur ? " \xC2\xB7 " : "", rel);
+      }
+    }
   }
   if (g->achievement_count > 0u) {
     const char *st = (g->achievement_status == DP_GAME_STATUS_MASTERED)
@@ -490,7 +731,9 @@ static void compute_layout(
   int phone = w < DP_TOK_BP_PHONE_W;
   lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
   lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
-  int stage_h = h - lay->top_h - lay->bot_h;
+  int osk_reserve = (ui->pane == DP_CATALOG_VIEW_ROW && ui->osk.open) ? (dp_osk_ui_height(w, h) + 6) : 0;
+  int stage_h = h - lay->top_h - lay->bot_h - osk_reserve;
+  if (stage_h < 140) stage_h = 140;
   int cx = w / 2;
 
   /* Auto-width Nameplate measured up front so short windows can keep multi-line plates clear of the bottom bar. */
@@ -560,7 +803,7 @@ static void compute_layout(
   int row_y = js_round((double)lay->top_h + (double)(stage_h - block) / 2.0 + (double)head + (double)cg +
                        (double)ch / 2.0 + (double)rise);
   int np_y = (row_y - rise - ch / 2) + ch + cg + DP_TOK_NP_GAP_BELOW_CURSOR - DP_TOK_FRAME_PX;
-  int bot_limit = h - lay->bot_h - 4;
+  int bot_limit = h - lay->bot_h - osk_reserve - 4;
   if (np_y + lay->np_h > bot_limit) {
     /* Multi-line nameplate on a short window: fit card and row_y to actual np_h so it never collides with bottom bar. */
     while (s > (double)DP_TOK_CARD_MIN_W) {
@@ -690,6 +933,12 @@ static void compute_layout(
   lay->search_end_h = 24;
   lay->search_end_x = lay->search_x + lay->search_w - 2 - 3 - lay->search_end_w;
   lay->search_end_y = lay->search_y + (lay->search_h - lay->search_end_h) / 2;
+  if (ui->search_active && ui->input_mode != DP_UI_INPUT_PAD && lay->search_w >= 200) {
+    lay->osk_btn_w = 24;
+    lay->osk_btn_h = 24;
+    lay->osk_btn_x = lay->search_end_x - 4 - lay->osk_btn_w;
+    lay->osk_btn_y = lay->search_end_y;
+  }
 
   /* .status, as every screen's top bar has it (ui_draw.c) */
   {
@@ -704,41 +953,52 @@ static void compute_layout(
     lay->pad_w = st.pad_w;
   }
 
-  /* Bottom corner buttons: progressively switch to icon-only when left + right widths exceed w - 48 */
+  /* Bottom corner buttons: [Back] [Settings] [About] left, [Get] [Profile] [Search] right.
+     Collapse to icon-only below 560px or when left + right widths exceed w - 48 so 6 corners fit even at 320px. */
   lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->show_back = (ui->pane == DP_CATALOG_VIEW_INSPECT) ||
     (ui->pane == DP_CATALOG_VIEW_ROW && sys_count >= 1 && ui->filter_console[0] != '\0' && !ui->search_query[0]);
   dp_ui_input_mode cmode = ui->input_mode;
+  if (ui->pane == DP_CATALOG_VIEW_ROW && w < DP_TOK_BP_NARROW_W && cmode != DP_UI_INPUT_TOUCH) {
+    lay->corners_icon_only = 1;
+    cmode = DP_UI_INPUT_TOUCH;
+  }
   for (int pass = 0; pass < 2; pass++) {
-    int lx = DP_TOK_COL_PAD_NARROW_X;
+    int edge_pad = (w <= 360 && lay->corners_icon_only) ? 10 : DP_TOK_COL_PAD_NARROW_X;
+    int cgap = (w <= 360 && lay->corners_icon_only) ? 6 : 10;
+    int lx = edge_pad;
     if (lay->show_back) {
       lay->btn_back_x = lx;
       lay->btn_back_w = dp_ui_corner_width_for(DP_HINT_BACK, cmode);
-      lx += lay->btn_back_w + 10;
+      lx += lay->btn_back_w + cgap;
     } else {
       lay->btn_back_x = 0;
       lay->btn_back_w = 0;
     }
     lay->btn_set_x = lx;
     lay->btn_set_w = dp_ui_corner_width_for(DP_HINT_SETTINGS, cmode);
-    lx += lay->btn_set_w + 10;
+    lx += lay->btn_set_w + cgap;
     lay->btn_about_x = lx;
     lay->btn_about_w = dp_ui_corner_width_for(DP_HINT_ABOUT, cmode);
-    int left_total = (lay->btn_about_x + lay->btn_about_w) - DP_TOK_COL_PAD_NARROW_X;
+    int left_total = (lay->btn_about_x + lay->btn_about_w) - edge_pad;
 
-    int rx = w - DP_TOK_COL_PAD_NARROW_X;
+    int rx = w - edge_pad;
     if (!ui->search_active) {
       lay->btn_find_w = dp_ui_corner_width_for(DP_HINT_SEARCH, cmode);
       lay->btn_find_x = rx - lay->btn_find_w;
-      rx -= lay->btn_find_w + 10;
+      rx -= lay->btn_find_w + cgap;
     } else {
       lay->btn_find_w = 0;
       lay->btn_find_x = 0;
     }
     lay->btn_prof_w = dp_ui_corner_width_for(DP_HINT_PROFILE, cmode);
     lay->btn_prof_x = rx - lay->btn_prof_w;
-    int right_total = (w - DP_TOK_COL_PAD_NARROW_X) - lay->btn_prof_x;
+    rx -= lay->btn_prof_w + cgap;
+
+    lay->btn_get_w = dp_ui_corner_width_for(DP_HINT_GET, cmode);
+    lay->btn_get_x = rx - lay->btn_get_w;
+    int right_total = (w - edge_pad) - lay->btn_get_x;
 
     if (pass == 0 && ui->pane == DP_CATALOG_VIEW_ROW && cmode != DP_UI_INPUT_TOUCH &&
         left_total + right_total > w - 48) {
@@ -747,6 +1007,127 @@ static void compute_layout(
       continue;
     }
     break;
+  }
+
+  /* Dreamports Shelf/View Strip (hidden on Make tab, Search, Inspect, or empty catalog) */
+  lay->shelf_show = (ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && !ui->search_active && cat && cat->count > 0u);
+  if (lay->shelf_show) {
+    lay->shelf_y = lay->top_h + (h < 500 ? 6 : 10);
+    lay->shelf_h = 34;
+    int rec_cnt = 0, fav_cnt = 0;
+    catalog_count_meta(ui, cat, &rec_cnt, &fav_cnt);
+
+    int sc = 0;
+    if (rec_cnt > 0) {
+      lay->shelf_ids[sc] = DP_CATALOG_SHELF_CONTINUE;
+      snprintf(lay->shelf_labels[sc], sizeof lay->shelf_labels[sc], "Continue");
+      sc++;
+    }
+    lay->shelf_ids[sc] = DP_CATALOG_SHELF_SYSTEMS;
+    snprintf(lay->shelf_labels[sc], sizeof lay->shelf_labels[sc], "Systems");
+    sc++;
+    lay->shelf_ids[sc] = DP_CATALOG_SHELF_ALL;
+    snprintf(lay->shelf_labels[sc], sizeof lay->shelf_labels[sc], "All");
+    sc++;
+    lay->shelf_ids[sc] = DP_CATALOG_SHELF_FAVORITES;
+    if (fav_cnt > 0) snprintf(lay->shelf_labels[sc], sizeof lay->shelf_labels[sc], "Favorites (%d)", fav_cnt);
+    else snprintf(lay->shelf_labels[sc], sizeof lay->shelf_labels[sc], "Favorites");
+    sc++;
+    lay->shelf_seg_count = sc;
+    lay->shelf_has_right = !at_sys;
+    lay->view_icon_only = (w < 640);
+
+    int strip_max_w = (w < 1080 ? w : 1080) - (w < 420 ? 24 : 40);
+    if (strip_max_w < 260) strip_max_w = w - 16;
+
+    /* Right controls: Sort button + Row | Grid 2-segment toggle */
+    int right_w = 0;
+    if (lay->shelf_has_right) {
+      dp_catalog_sort sm = effective_sort_mode(ui);
+      int drop_prefix = (w < 640);
+      int tiny_sort = (w < 420);
+      if (sm == DP_CATALOG_SORT_RECENT) {
+        snprintf(lay->sort_label, sizeof lay->sort_label, "%s",
+                 tiny_sort ? "Rec" : (drop_prefix ? "Recent" : "Sort: Recent"));
+      } else if (sm == DP_CATALOG_SORT_PLAYTIME) {
+        snprintf(lay->sort_label, sizeof lay->sort_label, "%s",
+                 tiny_sort ? "Played" : (drop_prefix ? "Most played" : "Sort: Most played"));
+      } else if (sm == DP_CATALOG_SORT_READY) {
+        snprintf(lay->sort_label, sizeof lay->sort_label, "%s",
+                 tiny_sort ? "Ready" : (drop_prefix ? "Ready" : "Sort: Ready first"));
+      } else {
+        snprintf(lay->sort_label, sizeof lay->sort_label, "%s",
+                 drop_prefix ? "A-Z" : "Sort: A-Z");
+      }
+      dp_font_style sfont = (w < 480) ? DP_FONT_11 : DP_FONT_12_5;
+      lay->btn_sort_w = dp_font_measure(sfont, lay->sort_label) + (w < 480 ? 14 : 20);
+      if (lay->btn_sort_w < 44) lay->btn_sort_w = 44;
+
+      if (lay->view_icon_only) {
+        lay->btn_view_w = 2 + 30 + 2 + 30 + 2; /* 66px: two 30px icon cells + outer & divider */
+      } else {
+        int rw = 14 + 5 + dp_font_measure(DP_FONT_12_5, "Row") + 16;
+        int gw = 14 + 5 + dp_font_measure(DP_FONT_12_5, "Grid") + 16;
+        int cell = rw > gw ? rw : gw;
+        if (cell < 58) cell = 58;
+        lay->btn_view_w = 2 + cell + 2 + cell + 2;
+      }
+      right_w = lay->btn_sort_w + 8 + lay->btn_view_w;
+    }
+
+    /* Measure shelf segments; fall back to compact labels on tight narrow widths so strip never overlaps */
+    lay->shelf_compact_font = (w < 480);
+    for (int compact_pass = 0; compact_pass < 2; compact_pass++) {
+      if (compact_pass == 1) {
+        lay->shelf_compact_font = 1;
+        for (int i = 0; i < sc; i++) {
+          if (lay->shelf_ids[i] == DP_CATALOG_SHELF_CONTINUE) snprintf(lay->shelf_labels[i], sizeof lay->shelf_labels[i], "Cont");
+          else if (lay->shelf_ids[i] == DP_CATALOG_SHELF_SYSTEMS) snprintf(lay->shelf_labels[i], sizeof lay->shelf_labels[i], "Sys");
+          else if (lay->shelf_ids[i] == DP_CATALOG_SHELF_ALL) snprintf(lay->shelf_labels[i], sizeof lay->shelf_labels[i], "All");
+          else if (fav_cnt > 0) snprintf(lay->shelf_labels[i], sizeof lay->shelf_labels[i], "Fav (%d)", fav_cnt);
+          else snprintf(lay->shelf_labels[i], sizeof lay->shelf_labels[i], "Fav");
+        }
+      }
+      dp_font_style sh_font = lay->shelf_compact_font ? DP_FONT_11 : DP_FONT_12_5;
+      int pad = (compact_pass == 1) ? 10 : ((w < 640) ? 14 : 22);
+      int total_inner = 0;
+      for (int i = 0; i < sc; i++) {
+        int tw = dp_font_measure(sh_font, lay->shelf_labels[i]);
+        int sw = tw + pad + (i > 0 ? 2 : 0);
+        lay->shelf_seg_widths[i] = sw;
+        total_inner += sw;
+      }
+      lay->shelf_seg_w = total_inner + DP_TOK_FRAME_PX * 2;
+      int need = lay->shelf_seg_w + (lay->shelf_has_right ? (10 + right_w) : 0);
+      if (need <= strip_max_w || compact_pass == 1) break;
+    }
+
+    /* Shrink proportionally if still wider than strip_max_w on ultra-narrow 320px viewports */
+    {
+      int avail_seg = strip_max_w - (lay->shelf_has_right ? (8 + right_w) : 0);
+      if (avail_seg > 80 && lay->shelf_seg_w > avail_seg) {
+        int target_inner = avail_seg - DP_TOK_FRAME_PX * 2;
+        int cur_inner = lay->shelf_seg_w - DP_TOK_FRAME_PX * 2;
+        int acc = 0;
+        for (int i = 0; i < sc; i++) {
+          int sw = (i == sc - 1) ? (target_inner - acc) : ((lay->shelf_seg_widths[i] * target_inner) / cur_inner);
+          if (sw < 20) sw = 20;
+          lay->shelf_seg_widths[i] = sw;
+          acc += sw;
+        }
+        lay->shelf_seg_w = acc + DP_TOK_FRAME_PX * 2;
+      }
+    }
+
+    int strip_x = (w - strip_max_w) / 2;
+    if (!lay->shelf_has_right) {
+      lay->shelf_seg_x = (w - lay->shelf_seg_w) / 2;
+    } else {
+      lay->shelf_seg_x = strip_x;
+      lay->btn_view_x = strip_x + strip_max_w - lay->btn_view_w;
+      lay->btn_sort_x = lay->btn_view_x - 8 - lay->btn_sort_w;
+    }
+    lay->shelf_total_stops = sc + (lay->shelf_has_right ? 2 : 0);
   }
 }
 
@@ -1061,6 +1442,10 @@ static void sync_selected_game_id(dp_catalog_ui *ui, const dp_catalog *cat) {
 static void clamp_state(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (cat) ui->cat = cat;
   if (ui->search_active && !ui->search_query[0]) ui->search_in_results = 0;
+  sync_shelf_defaults(ui, cat);
+  if (ui->tab_idx != 0 || ui->search_active || ui->pane != DP_CATALOG_VIEW_ROW || !cat || cat->count == 0u) {
+    ui->shelf_focused = 0;
+  }
 
   console_entry systems[MAX_FILTER_CONSOLES];
   int sys_count = collect_systems(ui, cat, systems);
@@ -1319,8 +1704,19 @@ static void blit_thumb_opacity(
 #define CLIP_STEPS 4            /* frames decoded at most in one look, so a slow moment skips ahead rather than stalls */
 #define CLIP_NONE 0xFFFFFFFFu   /* clip_wait_ms: the screen waiting has no recording this launcher plays */
 
+static int clip_active(const dp_ui_clip *c) {
+  return c && (c->video != NULL || c->async_video != NULL);
+}
+
+static int clip_has_frame(const dp_ui_clip *c) {
+  if (!c) return 0;
+  if (c->async_video) return c->async_ready ? 1 : 0;
+  return c->video && dp_video_current(c->video) >= 0;
+}
+
 static void clip_free(dp_ui_clip *c) {
   dp_video_close(c->video);
+  dp_video_async_close(c->async_video);
   free(c->rgba);
   memset(c, 0, sizeof *c);
   c->game = -1;
@@ -1334,14 +1730,25 @@ static void clip_move(dp_ui_clip *to, dp_ui_clip *from) {
 }
 
 static int clip_is(const dp_ui_clip *c, int game, int page, const char *name) {
-  return c->video && c->game == game && c->page == page && strcmp(c->name, name) == 0;
+  return clip_active(c) && c->game == game && c->page == page && strcmp(c->name, name) == 0;
 }
 
 /* starts a recording from its first frame, not showing until it wakes */
-static int clip_open(const dp_catalog *cat, dp_ui_clip *c, int game, int page, const char *name) {
+static int clip_open(const dp_catalog_ui *ui, const dp_catalog *cat, dp_ui_clip *c, int game, int page, const char *name) {
   clip_free(c);
   char path[DP_CATALOG_PATH_MAX];
   if (!dp_catalog_media_path(cat, name, ".h264.mp4", path, sizeof path)) return 0;
+  if (ui && ui->async_video_enabled) {
+    dp_video_async *av = dp_video_async_open(path, NULL, 0u);
+    if (!av) return 0;
+    c->async_video = av;
+    c->rgba_frame = -1;
+    c->game = game;
+    c->page = page;
+    snprintf(c->name, sizeof c->name, "%s", name);
+    c->fade_ms = CLIP_FADE_MS;
+    return 1;
+  }
   dp_video *v = dp_video_open(path, NULL, 0u);
   if (!v) return 0;
   uint32_t *px = (uint32_t *)malloc((size_t)dp_video_width(v) * (size_t)dp_video_height(v) * sizeof(uint32_t));
@@ -1360,7 +1767,7 @@ static int clip_open(const dp_catalog *cat, dp_ui_clip *c, int game, int page, c
 }
 
 static void clip_wake(dp_ui_clip *c, int scan) {
-  if (!c || !c->video || dp_video_current(c->video) < 0) return;
+  if (!clip_has_frame(c)) return;
   c->awake = 1;
   c->fade_ms = CLIP_FADE_MS;
   c->asleep_ms = 0u;
@@ -1369,7 +1776,7 @@ static void clip_wake(dp_ui_clip *c, int scan) {
 
 /* fades out over `fade_ms`, or with 0 stays as it is until it goes */
 static void clip_sleep(dp_ui_clip *c, uint32_t fade_ms) {
-  if (!c->video || c->asleep_ms) return;
+  if (!clip_active(c) || c->asleep_ms) return;
   c->awake = 0;
   c->fade_ms = fade_ms;
   c->asleep_ms = 1u;
@@ -1377,8 +1784,36 @@ static void clip_sleep(dp_ui_clip *c, uint32_t fade_ms) {
 }
 
 static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
-  if (!c->video) return;
-  if (!c->frozen) {
+  if (!clip_active(c)) return;
+  if (c->async_video) {
+    if (!c->frozen) {
+      c->t_ms += dt_ms;
+      dp_video_async_advance(c->async_video, c->t_ms);
+    }
+    dp_video_async_frame af;
+    int pr = dp_video_async_poll_frame(c->async_video, &af);
+    if (pr < 0) {
+      clip_free(c);
+      return;
+    }
+    if (pr > 0 && af.rgba && af.width > 0 && af.height > 0) {
+      size_t need = (size_t)af.width * (size_t)af.height;
+      if (c->async_w != af.width || c->async_h != af.height || !c->rgba) {
+        uint32_t *np = (uint32_t *)realloc(c->rgba, need * sizeof(uint32_t));
+        if (np) {
+          c->rgba = np;
+          c->async_w = af.width;
+          c->async_h = af.height;
+          c->rgba_frame = -1;
+        }
+      }
+      if (c->rgba && c->rgba_frame != af.frame_index) {
+        memcpy(c->rgba, af.rgba, need * sizeof(uint32_t));
+        c->rgba_frame = af.frame_index;
+      }
+      if (c->rgba) c->async_ready = 1;
+    }
+  } else if (!c->frozen) {
     c->t_ms += dt_ms;
     (void)dp_video_seek(c->video, dp_video_frame_at(c->video, c->t_ms), CLIP_STEPS);
   }
@@ -1391,6 +1826,14 @@ static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
 
 /* the frame on show, as pixels the way a still is */
 static const dp_media_frame *clip_frame(dp_ui_clip *c, dp_media_frame *out) {
+  if (!c) return NULL;
+  if (c->async_video) {
+    if (!c->async_ready || !c->rgba || c->async_w <= 0 || c->async_h <= 0) return NULL;
+    out->pixels = c->rgba;
+    out->width = c->async_w;
+    out->height = c->async_h;
+    return out;
+  }
   int cur = c->video ? dp_video_current(c->video) : -1;
   if (cur < 0) return NULL;
   if (c->rgba_frame != cur) {
@@ -1769,14 +2212,15 @@ static void render_topbar(
     int blink = typing && ((ui->motion == DP_MOTION_CALM) || (((ui->anim_ms / 500u) & 1u) == 0u));
     int ty = lay->search_y + (lay->search_h - dp_font_line_height(DP_FONT_13_5)) / 2;
     int qx = lay->search_x + 2 + 10 + 13 + 8;
-    int max_qw = lay->search_end_x - qx - 8;
+    int right_edge = (lay->osk_btn_w > 0) ? lay->osk_btn_x : lay->search_end_x;
+    int max_qw = right_edge - qx - 8;
     if (has_q && search_matches >= 0) {
       char cnt[32];
       snprintf(cnt, sizeof cnt, "%d %s", search_matches, search_matches == 1 ? "result" : "results");
       int cw = dp_font_measure(DP_FONT_11_5, cnt);
       if (max_qw >= cw + 56) {
         int cy = lay->search_y + dp_font_line_top(DP_FONT_11_5, lay->search_h);
-        dp_font_draw(fb, lay->w, lay->h, lay->search_end_x - 8 - cw, cy, DP_FONT_11_5, pal->dim, cnt);
+        dp_font_draw(fb, lay->w, lay->h, right_edge - 8 - cw, cy, DP_FONT_11_5, pal->dim, cnt);
         max_qw -= cw + 14;
       }
     }
@@ -1791,6 +2235,24 @@ static void render_topbar(
       int ph_off = typing ? 4 : 0;
       dp_font_draw_clipped(fb, lay->w, lay->h, qx + ph_off, ty,
                            max_qw > ph_off ? max_qw - ph_off : 0, DP_FONT_13_5, pal->dim, qbuf);
+    }
+
+    if (lay->osk_btn_w > 0) {
+      int osk_hov = point_in_box(ui->hover_x, ui->hover_y, lay->osk_btn_x, lay->osk_btn_y,
+                                 lay->osk_btn_w, lay->osk_btn_h);
+      if (ui->osk.open) {
+        dp_ui_fill_rect(fb, lay->w, lay->h, lay->osk_btn_x, lay->osk_btn_y,
+                        lay->osk_btn_w, lay->osk_btn_h, pal->sky);
+      } else if (osk_hov) {
+        dp_ui_fill_rect(fb, lay->w, lay->h, lay->osk_btn_x, lay->osk_btn_y,
+                        lay->osk_btn_w, lay->osk_btn_h, pal->hover);
+      }
+      int kbd_ico = dp_ui_px_icon_find("keyboard");
+      uint32_t kbd_col = ui->osk.open ? DP_TOK_ON_SKY : (osk_hov ? pal->ink : pal->dim);
+      if (kbd_ico >= 0) {
+        dp_ui_draw_px_icon(fb, lay->w, lay->h, lay->osk_btn_x + (lay->osk_btn_w - 16) / 2,
+                           lay->osk_btn_y + (lay->osk_btn_h - 16) / 2, 16, kbd_ico, kbd_col);
+      }
     }
 
     int end_hov = point_in_box(ui->hover_x, ui->hover_y, lay->search_end_x, lay->search_end_y,
@@ -1900,6 +2362,8 @@ static void draw_row_head(uint32_t *fb, const catalog_layout *lay, const dp_them
   int hx = (W - total_w) / 2;
   int cur_top = lay->row_y - lay->rise - lay->card_h / 2 - lay->cg;
   int hy = cur_top - 8 - icon_sz;
+  /* Avoid overlapping the Shelf/View Strip on ultra-short windows (e.g. 640x400, 320x320) */
+  if (lay->shelf_show && hy < lay->shelf_y + lay->shelf_h + 2) return;
   /* Soft translucent backing scrim in pal->page so unboxed headers stay legible over drifting labels */
   {
     int outer_a = (72 * opacity) / 255;
@@ -1920,6 +2384,547 @@ static void draw_row_head(uint32_t *fb, const catalog_layout *lay, const dp_them
   }
   dp_font_draw(fb, W, H, hx, hy + (icon_sz - dp_font_line_height(DP_FONT_14_BOLD)) / 2, DP_FONT_14_BOLD,
                opacity >= 255 ? pal->ink : rgba_with_alpha(pal->ink, (uint8_t)opacity), name);
+}
+
+static void draw_row_view_icon(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+  /* 14x10 crisp 3-card carousel glyph */
+  dp_ui_fill_rect(fb, W, H, x + 0, y + 2, 3, 6, col);
+  dp_ui_fill_rect(fb, W, H, x + 4, y + 0, 6, 10, col);
+  dp_ui_fill_rect(fb, W, H, x + 11, y + 2, 3, 6, col);
+}
+
+static void draw_grid_view_icon(uint32_t *fb, int W, int H, int x, int y, uint32_t col) {
+  /* 12x10 crisp 2x2 grid glyph */
+  dp_ui_fill_rect(fb, W, H, x + 0, y + 0, 5, 4, col);
+  dp_ui_fill_rect(fb, W, H, x + 7, y + 0, 5, 4, col);
+  dp_ui_fill_rect(fb, W, H, x + 0, y + 6, 5, 4, col);
+  dp_ui_fill_rect(fb, W, H, x + 7, y + 6, 5, 4, col);
+}
+
+static void render_shelf_strip(
+  const dp_catalog_ui *ui,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *fb
+) {
+  if (!ui || !lay || !pal || !fb || !lay->shelf_show) return;
+  int W = lay->w, H = lay->h;
+  int sy = lay->shelf_y;
+  int sh = lay->shelf_h;
+  int hit_y0 = sy - 3;
+  int hit_h = sh + 6; /* 40px touch hit target */
+  int hx = ui->quit_confirm_open ? -10000 : ui->hover_x;
+  int hy = ui->quit_confirm_open ? -10000 : ui->hover_y;
+
+  /* 1. Left/Center Shelf Segmented Control */
+  const char *lbls[4];
+  int active_seg = 0;
+  int hover_seg = -1;
+  int focus_seg = -1;
+  int pressed_seg = -1;
+  int cur_x = lay->shelf_seg_x + DP_TOK_FRAME_PX;
+  for (int i = 0; i < lay->shelf_seg_count; i++) {
+    lbls[i] = lay->shelf_labels[i];
+    if (lay->shelf_ids[i] == ui->shelf) active_seg = i;
+    int sw = lay->shelf_seg_widths[i];
+    if (point_in_box(hx, hy, cur_x, hit_y0, sw, hit_h)) {
+      hover_seg = i;
+      if (ui->mouse_down) pressed_seg = i;
+    }
+    cur_x += sw;
+  }
+  if (ui->shelf_focused && ui->keyed && ui->shelf_focus_idx >= 0 && ui->shelf_focus_idx < lay->shelf_seg_count) {
+    focus_seg = ui->shelf_focus_idx;
+  }
+  dp_font_style sh_font = lay->shelf_compact_font ? DP_FONT_11 : DP_FONT_12_5;
+  dp_ui_draw_seg_ex(fb, W, H, lay->shelf_seg_x, sy, lay->shelf_seg_w, sh,
+                    lbls, lay->shelf_seg_widths, lay->shelf_seg_count,
+                    active_seg, hover_seg, focus_seg, pressed_seg, -1, sh_font, pal);
+
+  if (!lay->shelf_has_right) return;
+
+  /* 2. Right Sort Cycle Button */
+  int sort_hov = point_in_box(hx, hy, lay->btn_sort_x, hit_y0, lay->btn_sort_w, hit_h);
+  int sort_dy = (sort_hov && ui->mouse_down) ? 1 : 0;
+  dp_ui_draw_notched_outer(fb, W, H, lay->btn_sort_x, sy + sort_dy, lay->btn_sort_w, sh,
+                           sort_hov ? pal->hover : pal->paper,
+                           sort_hov ? pal->sky : pal->line);
+  dp_font_style sfont = (W < 480) ? DP_FONT_11 : DP_FONT_12_5;
+  int stw = dp_font_measure(sfont, lay->sort_label);
+  int stx = lay->btn_sort_x + (lay->btn_sort_w - stw) / 2;
+  int sty = sy + sort_dy + dp_font_line_top(sfont, sh);
+  if (stw <= lay->btn_sort_w - 8) {
+    dp_font_draw(fb, W, H, stx, sty, sfont, sort_hov ? pal->ink : pal->dim, lay->sort_label);
+  } else {
+    dp_font_draw_clipped(fb, W, H, lay->btn_sort_x + 4, sty, lay->btn_sort_w - 8,
+                         sfont, sort_hov ? pal->ink : pal->dim, lay->sort_label);
+  }
+  if (ui->shelf_focused && ui->keyed && ui->shelf_focus_idx == lay->shelf_seg_count) {
+    dp_ui_draw_outline(fb, W, H, lay->btn_sort_x, sy + sort_dy, lay->btn_sort_w, sh,
+                       DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
+  }
+
+  /* 3. Right Row | Grid 2-Segment Toggle */
+  int vx = lay->btn_view_x;
+  int vw = lay->btn_view_w;
+  int iw = vw - 4;
+  int ih = sh - 4;
+  int c0_w = (iw - 2) / 2;
+  int c1_w = (iw - 2) - c0_w;
+  int c0_x = vx + 2;
+  int c1_x = c0_x + c0_w + 2;
+  int view_hov0 = point_in_box(hx, hy, vx, hit_y0, c0_w + 2, hit_h);
+  int view_hov1 = point_in_box(hx, hy, c1_x, hit_y0, c1_w + 2, hit_h);
+  int act_grid = ui->grid_mode ? 1 : 0;
+
+  dp_ui_draw_notched_outer(fb, W, H, vx, sy, vw, sh, pal->paper, pal->line);
+  dp_ui_draw_line_v(fb, W, H, c0_x + c0_w, sy + 2, ih, 2, pal->line);
+
+  /* Segment 0: Row */
+  uint32_t bg0 = (!act_grid) ? pal->sky : (view_hov0 ? pal->hover : 0u);
+  uint32_t fg0 = (!act_grid) ? DP_TOK_ON_SKY : (view_hov0 ? pal->ink : pal->dim);
+  if (bg0) dp_ui_blend_rect(fb, W, H, c0_x, sy + 2, c0_w, ih, bg0);
+  if (lay->view_icon_only) {
+    draw_row_view_icon(fb, W, H, c0_x + (c0_w - 14) / 2, sy + 2 + (ih - 10) / 2, fg0);
+  } else {
+    int tw = dp_font_measure(DP_FONT_12_5, "Row");
+    int tot = 14 + 5 + tw;
+    int rx = c0_x + (c0_w - tot) / 2;
+    draw_row_view_icon(fb, W, H, rx, sy + 2 + (ih - 10) / 2, fg0);
+    dp_font_draw(fb, W, H, rx + 19, sy + 2 + dp_font_line_top(DP_FONT_12_5, ih), DP_FONT_12_5, fg0, "Row");
+  }
+
+  /* Segment 1: Grid */
+  uint32_t bg1 = (act_grid) ? pal->sky : (view_hov1 ? pal->hover : 0u);
+  uint32_t fg1 = (act_grid) ? DP_TOK_ON_SKY : (view_hov1 ? pal->ink : pal->dim);
+  if (bg1) dp_ui_blend_rect(fb, W, H, c1_x, sy + 2, c1_w, ih, bg1);
+  if (lay->view_icon_only) {
+    draw_grid_view_icon(fb, W, H, c1_x + (c1_w - 12) / 2, sy + 2 + (ih - 10) / 2, fg1);
+  } else {
+    int tw = dp_font_measure(DP_FONT_12_5, "Grid");
+    int tot = 12 + 5 + tw;
+    int gx = c1_x + (c1_w - tot) / 2;
+    draw_grid_view_icon(fb, W, H, gx, sy + 2 + (ih - 10) / 2, fg1);
+    dp_font_draw(fb, W, H, gx + 17, sy + 2 + dp_font_line_top(DP_FONT_12_5, ih), DP_FONT_12_5, fg1, "Grid");
+  }
+
+  if (ui->shelf_focused && ui->keyed && ui->shelf_focus_idx == lay->shelf_seg_count + 1) {
+    dp_ui_draw_outline(fb, W, H, vx, sy, vw, sh,
+                       DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
+  }
+}
+
+/* ---------- Responsive Multi-Column Grid View (2..5 columns, 8:5 art, max 2 badges, 36px footer) ---------- */
+
+typedef struct grid_layout {
+  int band_y0, band_y1, band_h;
+  int cols;
+  int gutter;
+  int pad_top, pad_bot;
+  int card_w, art_h, foot_h, card_h;
+  int x0;
+  int rows;
+  int content_h;
+  int max_scroll;
+  int scroll;
+  double scroll_vis;
+} grid_layout;
+
+static void compute_grid_layout(
+  const dp_catalog_ui *ui,
+  const catalog_layout *lay,
+  int vis_count,
+  grid_layout *gl
+) {
+  memset(gl, 0, sizeof *gl);
+  int W = lay->w, H = lay->h;
+  int osk_reserve = ui->osk.open ? (dp_osk_ui_height(W, H) + 6) : 0;
+  gl->band_y0 = ui->search_active ? (lay->top_h + 10) : (lay->top_h + (H < 500 ? 46 : 52));
+  gl->band_y1 = H - lay->bot_h - 8 - osk_reserve;
+  if (gl->band_y1 < gl->band_y0 + 80) gl->band_y1 = gl->band_y0 + 80;
+  gl->band_h = gl->band_y1 - gl->band_y0;
+
+  int pad_x = (W < 640) ? 16 : 24;
+  gl->gutter = 16;
+  gl->pad_top = 8;
+  gl->pad_bot = 8;
+  if (W < 640) gl->cols = 2;
+  else if (W < 960) gl->cols = 3;
+  else if (W < 1400) gl->cols = 4;
+  else gl->cols = 5;
+
+  int inner_w = W - pad_x * 2;
+  int cw = (inner_w - gl->gutter * (gl->cols - 1)) / gl->cols;
+  if (cw > 320) cw = 320;
+  if (cw < 140 && inner_w >= 140 * gl->cols + gl->gutter * (gl->cols - 1)) cw = 140;
+  if (cw < 96) cw = 96;
+  gl->card_w = cw;
+  gl->art_h = ((cw - 4) * 5) / 8;
+  if (gl->art_h < 56) gl->art_h = 56;
+  gl->foot_h = 36;
+  gl->card_h = 2 + gl->art_h + 1 + gl->foot_h + 2;
+
+  int tot_w = gl->cols * gl->card_w + (gl->cols - 1) * gl->gutter;
+  gl->x0 = (W - tot_w) / 2;
+  gl->rows = (vis_count > 0) ? ((vis_count + gl->cols - 1) / gl->cols) : 0;
+  gl->content_h = gl->pad_top + (gl->rows > 0 ? (gl->rows * gl->card_h + (gl->rows - 1) * gl->gutter) : 0) + gl->pad_bot;
+  gl->max_scroll = (gl->content_h > gl->band_h) ? (gl->content_h - gl->band_h) : 0;
+  gl->scroll = ui->grid_scroll < 0 ? 0 : (ui->grid_scroll > gl->max_scroll ? gl->max_scroll : ui->grid_scroll);
+  if (ui->motion == DP_MOTION_CALM) {
+    gl->scroll_vis = (double)gl->scroll;
+  } else {
+    double v = ui->grid_scroll_vis;
+    if (v < 0.0) v = 0.0;
+    if (v > (double)gl->max_scroll) v = (double)gl->max_scroll;
+    gl->scroll_vis = v;
+  }
+}
+
+static void grid_card_rect(const grid_layout *gl, int vi, int *ox, int *oy, int *ow, int *oh) {
+  int col = vi % gl->cols;
+  int row = vi / gl->cols;
+  *ox = gl->x0 + col * (gl->card_w + gl->gutter);
+  *oy = gl->pad_top + row * (gl->card_h + gl->gutter) - js_round(gl->scroll_vis);
+  *ow = gl->card_w;
+  *oh = gl->card_h;
+}
+
+static void grid_ensure_visible(dp_catalog_ui *ui, const catalog_layout *lay, int vis_count, int vpos) {
+  if (!ui || vis_count <= 0 || vpos < 0 || vpos >= vis_count) return;
+  grid_layout gl;
+  compute_grid_layout(ui, lay, vis_count, &gl);
+  int row = vpos / gl.cols;
+  int top = gl.pad_top + row * (gl.card_h + gl.gutter);
+  int bot = top + gl.card_h;
+  const int pad = DP_TOK_FOCUS_OFFSET + DP_TOK_FOCUS_THICK + 2;
+  int scroll = gl.scroll;
+  if (top - scroll < pad) scroll = top - pad;
+  else if (bot - scroll > gl.band_h - pad) scroll = bot - (gl.band_h - pad);
+  if (scroll < 0) scroll = 0;
+  if (scroll > gl.max_scroll) scroll = gl.max_scroll;
+  if (scroll != ui->grid_scroll) {
+    ui->grid_scroll = scroll;
+    ui->grid_scroll_thumb_ms = INS_SCROLL_THUMB_MS;
+    if (ui->motion == DP_MOTION_CALM) ui->grid_scroll_vis = (double)scroll;
+  }
+}
+
+static void render_grid_view(
+  dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *fb,
+  const int *vis,
+  int vis_count,
+  int vpos,
+  int dim_cursor
+) {
+  int W = lay->w, H = lay->h;
+  grid_layout gl;
+  compute_grid_layout(ui, lay, vis_count, &gl);
+  ui->grid_cols = gl.cols;
+  ui->grid_scroll = gl.scroll;
+  if (ui->grid_scroll_vis > (double)gl.max_scroll) ui->grid_scroll_vis = (double)gl.max_scroll;
+  if (ui->grid_scroll_vis < 0.0) ui->grid_scroll_vis = 0.0;
+
+  if (gl.band_y0 < 0 || gl.band_y1 > H || gl.band_h <= 0) return;
+
+  int ft = (gl.scroll_vis > 0.5) ? 14 : 0;
+  int fbm = (gl.max_scroll > 0 && gl.scroll_vis < (double)gl.max_scroll - 0.5) ? 18 : 0;
+  if (ft > 0 || fbm > 0) {
+    dp_ui_fade_capture(&ui->ins_fade_buf, fb, W, H, 0, gl.band_y0, W, gl.band_h, ft, fbm);
+  }
+
+  uint32_t *cb = fb + (size_t)gl.band_y0 * (size_t)W;
+  int CH = gl.band_h;
+  int in_band = (!ui->drag_moved && !ui->quit_confirm_open && !ui->osk.open &&
+                 ui->hover_x >= 0 && ui->hover_y >= gl.band_y0 && ui->hover_y < gl.band_y1);
+  int hx = in_band ? ui->hover_x : -10000;
+  int hy = in_band ? (ui->hover_y - gl.band_y0) : -10000;
+
+  int fx = 0, fy = 0, fw = 0, fh = 0, draw_focus = 0;
+
+  for (int vi = 0; vi < vis_count; vi++) {
+    int cx, cy, cw, ch;
+    grid_card_rect(&gl, vi, &cx, &cy, &cw, &ch);
+    if (cy + ch < -8 || cy > CH + 8) continue;
+
+    const dp_catalog_game *g = &cat->games[vis[vi]];
+    const dp_catalog_game_meta *meta = find_game_meta(ui, g);
+    int is_sel = (vi == vpos);
+    int is_foc = (!ui->shelf_focused && !dim_cursor && is_sel);
+    int is_hov = point_in_box(hx, hy, cx, cy, cw, ch);
+    int dy = (is_hov && ui->mouse_down) ? 2 : 0;
+
+    uint32_t bd = is_hov ? pal->sky : (is_foc ? pal->blue : pal->line);
+    dp_ui_draw_notched_outer(cb, W, CH, cx, cy + dy, cw, ch, pal->paper, bd);
+
+    int ax = cx + 2;
+    int ay = cy + dy + 2;
+    int aw = cw - 4;
+    int ah = gl.art_h;
+
+    if (g->preview.frame_count > 0u) {
+      uint32_t fi = 0u;
+      if (is_foc && ui->motion == DP_MOTION_FULL && g->preview.frame_count > 1u) {
+        uint32_t d = g->preview.frame_delay_ms ? g->preview.frame_delay_ms : 110u;
+        fi = (uint32_t)((ui->anim_ms / (uint64_t)d) % (uint64_t)g->preview.frame_count);
+      }
+      blit_thumb_opacity(ui, cb, W, CH, ax, ay, aw, ah, &g->preview.frames[fi], 255);
+    } else {
+      draw_emblem_screen(cb, W, CH, ax, ay, aw, ah, 255);
+    }
+    if (is_foc) {
+      draw_clips(ui, cb, W, CH, vis[vi], 0, ax, ay, aw, ah, 255, 0);
+    }
+
+    /* Max 2 quiet top-right corner badges (6px inset, 20x20 notched micro-pills) */
+    if (aw >= 72 && ah >= 40) {
+      int bx = ax + aw - 6 - 20;
+      int by = ay + 6;
+      uint32_t pbg = rgba_with_alpha(pal->paper, 232u);
+
+      /* Badge 2 (status, at most 1): Mastered gold trophy -> Ready ok dot -> Needs copy lock */
+      dp_ui_draw_notched_box(cb, W, CH, bx + 1, by + 1, 18, 18, pbg, pal->line, 1);
+      if (g->achievement_status == DP_GAME_STATUS_MASTERED ||
+          (g->achievement_count > 0u && g->achievements_earned >= g->achievement_count)) {
+        dp_ui_draw_trophy(cb, W, CH, bx + 4, by + 5, 1, 1);
+      } else if (g->copies_ready) {
+        dp_ui_fill_rect(cb, W, CH, bx + 7, by + 7, 6, 6, pal->ok);
+      } else {
+        dp_ui_draw_pixel_icon(cb, W, CH, bx + 6, by + 6, 1, DP_ICON_LOCK, pal->dim);
+      }
+      bx -= 24;
+
+      /* Badge 1 (favorite star, only if favorited) */
+      if (meta && meta->favorite && bx >= ax + 6) {
+        dp_ui_draw_notched_box(cb, W, CH, bx + 1, by + 1, 18, 18, pbg, pal->line, 1);
+        dp_ui_draw_star(cb, W, CH, bx + 4, by + 3, 12, 13, 255);
+      }
+    }
+
+    /* 1px hairline + 36px integrated caption footer */
+    int line_y = ay + ah;
+    dp_ui_fill_rect(cb, W, CH, ax, line_y, aw, 1, pal->line);
+    int foot_y = line_y + 1;
+    if (is_hov) dp_ui_fill_rect(cb, W, CH, ax, foot_y, aw, gl.foot_h, pal->hover);
+
+    int tx = ax + 8;
+    int tw = aw - 16;
+    if (tw > 8) {
+      dp_font_draw_clipped(cb, W, CH, tx, foot_y + 2 + dp_font_line_top(DP_FONT_12_5, 16),
+                           tw, DP_FONT_12_5, pal->ink, g->title);
+      char sub[96];
+      char dur[24];
+      dur[0] = '\0';
+      if (meta && meta->play_time_sec > 0u) format_play_duration(meta->play_time_sec, dur, sizeof dur);
+      const char *plat = g->platform[0] ? g->platform : canonical_console_name(g->console_id, "");
+      if (dur[0] && aw >= 188) {
+        snprintf(sub, sizeof sub, "%.48s \xC2\xB7 %s", plat, dur);
+      } else if (dur[0]) {
+        snprintf(sub, sizeof sub, "%s", dur);
+      } else {
+        snprintf(sub, sizeof sub, "%.64s", plat);
+      }
+      dp_font_draw_clipped(cb, W, CH, tx, foot_y + 19 + dp_font_line_top(DP_FONT_11, 14),
+                           tw, DP_FONT_11, pal->dim, sub);
+    }
+
+    if (is_sel) {
+      ui->card_rect_x = cx;
+      ui->card_rect_y = gl.band_y0 + cy;
+      ui->card_rect_w = cw;
+      ui->card_rect_h = ch;
+      if (is_foc && ui->keyed) {
+        fx = cx;
+        fy = cy + dy;
+        fw = cw;
+        fh = ch;
+        draw_focus = 1;
+      }
+    }
+  }
+
+  if (draw_focus) {
+    dp_ui_draw_outline(cb, W, CH, fx, fy, fw, fh, DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->blue);
+  }
+
+  if (ft > 0 || fbm > 0) {
+    dp_ui_fade_apply(&ui->ins_fade_buf, fb, W, H, 0, gl.band_y0, W, gl.band_h, ft, fbm);
+  }
+
+  if (gl.max_scroll > 0 && ui->grid_scroll_thumb_ms > 0u) {
+    double fade = (ui->motion == DP_MOTION_CALM || ui->grid_scroll_thumb_ms >= 250u)
+      ? 1.0 : ((double)ui->grid_scroll_thumb_ms / 250.0);
+    int alpha = js_round(135.0 * fade);
+    if (alpha > 0 && gl.band_h >= 28) {
+      int track_y0 = gl.band_y0 + 6;
+      int track_h = gl.band_h - 12;
+      int thumb_h = js_round((double)track_h * ((double)gl.band_h / (double)gl.content_h));
+      if (thumb_h < 24) thumb_h = 24;
+      if (thumb_h > track_h) thumb_h = track_h;
+      double ratio = (double)gl.scroll_vis / (double)gl.max_scroll;
+      if (ratio < 0.0) ratio = 0.0;
+      if (ratio > 1.0) ratio = 1.0;
+      int thumb_y = track_y0 + js_round((double)(track_h - thumb_h) * ratio);
+      dp_ui_blend_rect(fb, W, H, W - 6, thumb_y, 4, thumb_h, rgba_with_alpha(pal->dim, (uint8_t)alpha));
+    }
+  }
+}
+
+/* ---------- Centered Contextual Footer Action Bar (hidden <760px or on Touch) ---------- */
+
+typedef struct footer_hint_pair {
+  const char *key_label;
+  const char *pad_label;
+  int pad_icon;
+  int is_arrows;
+  const char *text;
+} footer_hint_pair;
+
+static int footer_chip_width(const footer_hint_pair *p, dp_ui_input_mode mode) {
+  if (mode == DP_UI_INPUT_PAD) {
+    if (p->pad_icon >= 0) return 24;
+    if (p->pad_label && p->pad_label[0]) return dp_ui_pad_chip_width(p->pad_label);
+    return 0;
+  }
+  if (p->is_arrows) return dp_ui_arrow_keycap_width();
+  if (p->key_label && p->key_label[0]) return dp_ui_key_width(p->key_label);
+  return 0;
+}
+
+static int corner_inside_shift(const dp_catalog_ui *ui, const catalog_layout *lay);
+
+static void render_contextual_footer(
+  const dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  const catalog_layout *lay,
+  const dp_theme_palette *pal,
+  uint32_t *fb,
+  int at_sys,
+  const int *vis,
+  int vis_count,
+  int note_in_bot_bar
+) {
+  if (!ui || !lay || !pal || !fb) return;
+  if (ui->pane != DP_CATALOG_VIEW_ROW || lay->w < 760 || ui->input_mode == DP_UI_INPUT_TOUCH || note_in_bot_bar) {
+    return;
+  }
+  int shift = corner_inside_shift(ui, lay);
+  int left_end = lay->btn_about_x + shift + lay->btn_about_w + 16;
+  int right_start = lay->btn_get_x - 16;
+  int span_w = right_start - left_end;
+  if (span_w < 240) return;
+
+  footer_hint_pair pairs[6];
+  int np = 0;
+
+  if (ui->osk.open) {
+    if (ui->input_mode == DP_UI_INPUT_PAD) {
+      pairs[np++] = (footer_hint_pair){ NULL, "A", -1, 0, "Type" };
+      pairs[np++] = (footer_hint_pair){ NULL, "X", -1, 0, "Bksp" };
+      pairs[np++] = (footer_hint_pair){ NULL, "Y", -1, 0, "Space" };
+      pairs[np++] = (footer_hint_pair){ NULL, NULL, DP_ICON_PAD_MENU, 0, "Done" };
+      pairs[np++] = (footer_hint_pair){ NULL, "B", -1, 0, "Close" };
+    } else {
+      pairs[np++] = (footer_hint_pair){ NULL, NULL, -1, 1, "Move" };
+      pairs[np++] = (footer_hint_pair){ "Enter", NULL, -1, 0, "Key" };
+      pairs[np++] = (footer_hint_pair){ "Esc", NULL, -1, 0, "Close" };
+    }
+  } else if (ui->shelf_focused) {
+    pairs[np++] = (footer_hint_pair){ NULL, "D-pad", -1, 1, "Switch" };
+    pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Pick" };
+    pairs[np++] = (footer_hint_pair){ "Down", "B", -1, 0, "Games" };
+  } else if (at_sys) {
+    pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Open" };
+    if (ui->input_mode == DP_UI_INPUT_PAD) {
+      pairs[np++] = (footer_hint_pair){ NULL, "LB", -1, 0, "Tabs" };
+    } else {
+      pairs[np++] = (footer_hint_pair){ "G", NULL, -1, 0, "Get" };
+    }
+  } else if (vis_count > 0 && cat) {
+    int vpos = find_visible_pos(vis, vis_count, ui->selected);
+    const dp_catalog_game *g = &cat->games[vis[vpos]];
+    const char *view_lbl = ui->grid_mode ? "Row" : "Grid";
+    if (ui->tab_idx == 1) {
+      pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Details" };
+      pairs[np++] = (footer_hint_pair){ "L/R", "LB", -1, 0, "Tabs" };
+    } else if (ui->shelf == DP_CATALOG_SHELF_CONTINUE && !ui->search_active && g->copies_ready) {
+      pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Play" };
+      pairs[np++] = (footer_hint_pair){ "I", "X", -1, 0, "Details" };
+      if (ui->input_mode != DP_UI_INPUT_PAD) {
+        pairs[np++] = (footer_hint_pair){ "F", NULL, -1, 0, "Favorite" };
+        pairs[np++] = (footer_hint_pair){ "Tab", NULL, -1, 0, view_lbl };
+      } else {
+        pairs[np++] = (footer_hint_pair){ NULL, "LB", -1, 0, "Tabs" };
+      }
+    } else if (g->copies_ready) {
+      pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Details" };
+      pairs[np++] = (footer_hint_pair){ "F5", NULL, DP_ICON_PAD_MENU, 0, "Play" };
+      if (ui->input_mode != DP_UI_INPUT_PAD) {
+        pairs[np++] = (footer_hint_pair){ "F", NULL, -1, 0, "Favorite" };
+        if (!ui->search_active) pairs[np++] = (footer_hint_pair){ "Tab", NULL, -1, 0, view_lbl };
+      }
+    } else {
+      pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Setup copy" };
+      if (ui->input_mode != DP_UI_INPUT_PAD) {
+        pairs[np++] = (footer_hint_pair){ "F", NULL, -1, 0, "Favorite" };
+        if (!ui->search_active) pairs[np++] = (footer_hint_pair){ "Tab", NULL, -1, 0, view_lbl };
+      }
+    }
+  } else if (!cat || cat->count == 0u) {
+    pairs[np++] = (footer_hint_pair){ "Enter", "A", -1, 0, "Get Dreamports" };
+  }
+
+  if (np == 0) return;
+
+  int pair_w[6];
+  int fit_count = 0;
+  int total_w = 0;
+  for (int i = 0; i < np; i++) {
+    int cw = footer_chip_width(&pairs[i], ui->input_mode);
+    int tw = dp_font_measure(DP_FONT_11_5, pairs[i].text);
+    int pw = (cw > 0 ? (cw + 6) : 0) + tw;
+    int add = (fit_count > 0 ? 16 : 0) + pw;
+    if (total_w + add > span_w) break;
+    pair_w[i] = pw;
+    total_w += add;
+    fit_count++;
+  }
+  if (fit_count == 0) return;
+
+  int x = (lay->w - total_w) / 2;
+  if (x < left_end) x = left_end;
+  if (x + total_w > right_start) x = right_start - total_w;
+  int cy = lay->corner_y;
+  int ch = lay->corner_h;
+  int text_y = cy + dp_font_line_top(DP_FONT_11_5, ch);
+
+  for (int i = 0; i < fit_count; i++) {
+    if (i > 0) x += 16;
+    const footer_hint_pair *p = &pairs[i];
+    int cw = footer_chip_width(p, ui->input_mode);
+    if (cw > 0) {
+      if (ui->input_mode == DP_UI_INPUT_PAD) {
+        if (p->pad_icon >= 0) {
+          int ky = cy + (ch - 22) / 2;
+          dp_ui_draw_notched_box(fb, lay->w, lay->h, x + 2, ky + 2, 20, 18, pal->chip, pal->chip, 2);
+          dp_ui_draw_pixel_icon(fb, lay->w, lay->h, x + 2 + (20 - 10) / 2, ky + 2 + (18 - 8) / 2,
+                                1, (dp_ui_icon_id)p->pad_icon, pal->on_chip);
+        } else {
+          dp_ui_draw_pad_chip_raw(fb, lay->w, lay->h, x, cy + (ch - 20) / 2, p->pad_label, 0u, pal);
+        }
+      } else if (p->is_arrows) {
+        dp_ui_draw_arrow_keycap(fb, lay->w, lay->h, x, cy + (ch - 22) / 2, pal);
+      } else {
+        (void)dp_ui_draw_keycap(fb, lay->w, lay->h, x, cy + (ch - 22) / 2, p->key_label, pal, 0);
+      }
+      x += cw + 6;
+    }
+    dp_font_draw(fb, lay->w, lay->h, x, text_y, DP_FONT_11_5, pal->dim, p->text);
+    x += pair_w[i] - (cw > 0 ? (cw + 6) : 0);
+  }
 }
 
 /* how strongly Back and the system's name show as a system is entered or left, 0 to 1 (showInside()'s fades) */
@@ -2021,6 +3026,22 @@ static void render_corners(
     }
 
     {
+      int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch);
+      int dy = (hov && ui->mouse_down) ? 2 : 0;
+      dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_get_x, cy + dy, lay->btn_get_w, ch,
+                            DP_HINT_GET, cmode, DP_ICON_GET, pal->ink, hov, pal->line, pal);
+      if (ui->updates_available > 0) {
+        /* 8x8 notched warning dot with 1px paper halo at top-right of Get button */
+        int dx = lay->btn_get_x + lay->btn_get_w - 8;
+        int dy_b = cy + dy - 1;
+        dp_ui_fill_rect(fb, lay->w, lay->h, dx, dy_b - 1, 8, 10, pal->paper);
+        dp_ui_fill_rect(fb, lay->w, lay->h, dx - 1, dy_b, 10, 8, pal->paper);
+        dp_ui_fill_rect(fb, lay->w, lay->h, dx + 1, dy_b, 6, 8, pal->warn);
+        dp_ui_fill_rect(fb, lay->w, lay->h, dx, dy_b + 1, 8, 6, pal->warn);
+      }
+    }
+
+    {
       int hov = point_in_box(ui->hover_x, ui->hover_y, lay->btn_prof_x, cy, lay->btn_prof_w, ch);
       int dy = (hov && ui->mouse_down) ? 2 : 0;
       dp_ui_draw_corner_for(fb, lay->w, lay->h, lay->btn_prof_x, cy + dy, lay->btn_prof_w, ch,
@@ -2056,6 +3077,14 @@ static void render_corner_tooltips(
                          ui->sound_on ? "Menu sounds: On" : "Menu sounds: Off", pal);
       return;
     }
+    if (!ins_open && ui->search_active && lay->osk_btn_w > 0 &&
+        point_in_box(ui->hover_x, ui->hover_y, lay->osk_btn_x, lay->osk_btn_y,
+                     lay->osk_btn_w, lay->osk_btn_h)) {
+      dp_ui_draw_tooltip(fb, lay->w, lay->h, lay->osk_btn_x + lay->osk_btn_w / 2,
+                         lay->osk_btn_y + lay->osk_btn_h, 0,
+                         ui->osk.open ? "Hide keyboard" : "On-screen keyboard", pal);
+      return;
+    }
   }
 
   int ch = lay->corner_h;
@@ -2068,6 +3097,22 @@ static void render_corner_tooltips(
 
   if (ins_open) return;
 
+  if (lay->shelf_show && lay->shelf_has_right) {
+    int sy = lay->shelf_y;
+    int sh = lay->shelf_h;
+    if (point_in_box(ui->hover_x, ui->hover_y, lay->btn_sort_x, sy - 3, lay->btn_sort_w, sh + 6)) {
+      dp_ui_draw_tooltip(fb, lay->w, lay->h, lay->btn_sort_x + lay->btn_sort_w / 2,
+                         sy + sh, 0, "Cycle sort order", pal);
+      return;
+    }
+    if (lay->view_icon_only && point_in_box(ui->hover_x, ui->hover_y, lay->btn_view_x, sy - 3, lay->btn_view_w, sh + 6)) {
+      int over_grid = (ui->hover_x >= lay->btn_view_x + lay->btn_view_w / 2);
+      dp_ui_draw_tooltip(fb, lay->w, lay->h, lay->btn_view_x + lay->btn_view_w / 2,
+                         sy + sh, 0, over_grid ? "Grid view" : "Row view", pal);
+      return;
+    }
+  }
+
   int cy = lay->corner_y;
   int shift = corner_inside_shift(ui, lay);
   int sx = lay->btn_set_x + shift;
@@ -2076,6 +3121,9 @@ static void render_corner_tooltips(
     dp_ui_draw_tooltip(fb, lay->w, lay->h, sx + lay->btn_set_w / 2, cy, 1, "Settings", pal);
   } else if (point_in_box(ui->hover_x, ui->hover_y, ax, cy, lay->btn_about_w, ch)) {
     dp_ui_draw_tooltip(fb, lay->w, lay->h, ax + lay->btn_about_w / 2, cy, 1, "About", pal);
+  } else if (point_in_box(ui->hover_x, ui->hover_y, lay->btn_get_x, cy, lay->btn_get_w, ch)) {
+    dp_ui_draw_tooltip(fb, lay->w, lay->h, lay->btn_get_x + lay->btn_get_w / 2, cy, 1,
+                       ui->updates_available > 0 ? "Get Dreamports (updates)" : "Get Dreamports", pal);
   } else if (point_in_box(ui->hover_x, ui->hover_y, lay->btn_prof_x, cy, lay->btn_prof_w, ch)) {
     dp_ui_draw_tooltip(fb, lay->w, lay->h, lay->btn_prof_x + lay->btn_prof_w / 2, cy, 1, "Profile", pal);
   } else if (!ui->search_active && lay->btn_find_w > 0 &&
@@ -2466,6 +3514,11 @@ typedef struct ins_layout {
   int faded;
   ins_title title;
   double title_y;
+  int has_fav_btn;
+  double fav_x, fav_y, fav_sz;
+  int has_play_meta;
+  double play_meta_y;
+  char play_meta_text[160];
   /* every box under the name is 2 in from the column's sides, with 16 inside */
   double box_x, box_w, in_x, in_w;
   /* Extras */
@@ -3306,14 +4359,48 @@ static void ins_compute(const dp_catalog_ui *ui, const dp_catalog_game *g, const
 
   /* the name: 30 on a line of 40, 6 under the top; 22 on 30 on a phone, and sideways lifted to the picture's top */
   double y = L->text_y + pad_top;
+  L->has_fav_btn = (!L->is_make && L->in_text_w >= 160.0) ? 1 : 0;
+  L->fav_sz = 34.0;
+  L->fav_x = L->text_x + L->in_text_w - L->fav_sz;
+  double title_max_w = L->has_fav_btn ? (L->in_text_w - L->fav_sz - 10.0) : L->in_text_w;
   if (L->mode == INS_WIDE) {
-    ins_title_make(&L->title, g->title, DP_FONT_30, 30.0, 40.0, L->in_text_w);
+    ins_title_make(&L->title, g->title, DP_FONT_30, 30.0, 40.0, title_max_w);
     L->title_y = y + 6.0;
+    L->fav_y = L->title_y + 3.0;
   } else {
-    ins_title_make(&L->title, g->title, DP_FONT_22, 22.0, 30.0, L->in_text_w);
+    ins_title_make(&L->title, g->title, DP_FONT_22, 22.0, 30.0, title_max_w);
     L->title_y = y + (sideways ? -7.0 : 6.0);
+    L->fav_y = L->title_y - 2.0;
   }
   y = L->title_y + L->title.line * L->title.lines;
+
+  if (!L->is_make) {
+    const dp_catalog_game_meta *meta = find_game_meta(ui, g);
+    if (meta && (meta->play_time_sec > 0u || meta->launches > 0u)) {
+      char dur[24], rel[32];
+      format_play_duration(meta->play_time_sec, dur, sizeof dur);
+      format_relative_played(ui->now_ms, meta->last_played_ms, rel, sizeof rel);
+      L->play_meta_text[0] = '\0';
+      size_t cur = 0u;
+      if (dur[0]) {
+        cur += (size_t)snprintf(L->play_meta_text + cur, sizeof L->play_meta_text - cur, "Played %s", dur);
+      }
+      if (rel[0] && cur + 4u < sizeof L->play_meta_text) {
+        cur += (size_t)snprintf(L->play_meta_text + cur, sizeof L->play_meta_text - cur,
+                                "%sLast played %s", cur ? " \xC2\xB7 " : "", rel);
+      }
+      if (meta->launches > 0u && cur + 4u < sizeof L->play_meta_text) {
+        (void)snprintf(L->play_meta_text + cur, sizeof L->play_meta_text - cur,
+                       "%s%u %s", cur ? " \xC2\xB7 " : "", (unsigned)meta->launches,
+                       meta->launches == 1u ? "launch" : "launches");
+      }
+      if (L->play_meta_text[0]) {
+        L->has_play_meta = 1;
+        L->play_meta_y = y + 4.0;
+        y = L->play_meta_y + 18.0;
+      }
+    }
+  }
 
   L->box_x = L->text_x + 2.0;
   L->box_w = L->in_text_w - 4.0;
@@ -3947,6 +5034,33 @@ static void ins_draw_words(dp_catalog_ui *ui, const dp_catalog_game *g, const in
   int x0, y0, w0, h0;
 
   ins_title_draw(cb, W, CH, &L->title, L->text_x, L->title_y + oy, pal);
+
+  if (L->has_fav_btn) {
+    const dp_catalog_game_meta *meta = find_game_meta(ui, g);
+    int is_fav = (meta && meta->favorite) ? 1 : 0;
+    int fx = js_round(L->fav_x);
+    int fy = js_round(L->fav_y + oy);
+    int fsz = js_round(L->fav_sz);
+    int fhov = point_in_box(hx, hy_ptr, fx, fy, fsz, fsz);
+    int fdy = (fhov && ui->mouse_down) ? 1 : 0;
+    dp_ui_draw_notched_outer(cb, W, CH, fx, fy + fdy, fsz, fsz,
+                             (is_fav || fhov) ? pal->hover : pal->paper,
+                             (is_fav || fhov) ? pal->sky : pal->line);
+    if (is_fav) {
+      dp_ui_draw_star(cb, W, CH, fx + (fsz - 16) / 2, fy + fdy + (fsz - 17) / 2, 16, 17, 255);
+    } else {
+      int star_ico = dp_ui_px_icon_find("star");
+      if (star_ico >= 0) {
+        dp_ui_draw_px_icon(cb, W, CH, fx + (fsz - 16) / 2, fy + fdy + (fsz - 16) / 2, 16, star_ico,
+                           fhov ? pal->ink : pal->dim);
+      }
+    }
+  }
+  if (L->has_play_meta && L->play_meta_text[0]) {
+    dp_font_draw_clipped(cb, W, CH, js_round(L->text_x),
+                         js_round(L->play_meta_y + oy) + ins_line_top(DP_FONT_12_5, 18.0),
+                         js_round(L->in_text_w), DP_FONT_12_5, pal->dim, L->play_meta_text);
+  }
 
   if (L->is_make) {
     /* Make page (MakeCard.astro): Help make it box, then Progress box */
@@ -4757,6 +5871,7 @@ void dp_catalog_ui_init(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->ins_last_left_stop = -1;
   ui->ins_last_right_stop = -1;
   ui->ins_labels_from = 1.0;
+  dp_osk_ui_init(&ui->osk);
   clamp_state(ui, cat);
 }
 
@@ -4795,6 +5910,77 @@ void dp_catalog_ui_free(dp_catalog_ui *ui) {
   dp_catalog_ui_clips_off(ui);
   dp_media_frame_free(&ui->clip_still);
   memset(&ui->clip_still, 0, sizeof ui->clip_still);
+  free(ui->game_meta);
+  ui->game_meta = NULL;
+  ui->game_meta_count = 0;
+  ui->game_meta_cap = 0;
+}
+
+void dp_catalog_ui_set_game_meta(dp_catalog_ui *ui, const dp_catalog_game_meta *items, int count) {
+  if (!ui) return;
+  if (!items || count <= 0) {
+    ui->game_meta_count = 0;
+  } else {
+    if (count > ui->game_meta_cap) {
+      dp_catalog_game_meta *nb = (dp_catalog_game_meta *)realloc(ui->game_meta, (size_t)count * sizeof(*nb));
+      if (!nb) return;
+      ui->game_meta = nb;
+      ui->game_meta_cap = count;
+    }
+    memcpy(ui->game_meta, items, (size_t)count * sizeof(*items));
+    ui->game_meta_count = count;
+  }
+  sync_shelf_defaults(ui, ui->cat);
+  if (ui->cat) clamp_state(ui, ui->cat);
+}
+
+void dp_catalog_ui_set_updates_badge(dp_catalog_ui *ui, int count) {
+  if (!ui) return;
+  ui->updates_available = (count > 0) ? count : 0;
+}
+
+void dp_catalog_ui_set_updates_available(dp_catalog_ui *ui, int count) {
+  dp_catalog_ui_set_updates_badge(ui, count);
+}
+
+void dp_catalog_ui_set_async_loading(dp_catalog_ui *ui, int loading, int loaded_count) {
+  if (!ui) return;
+  ui->async_loading = loading ? 1 : 0;
+  ui->async_loaded_count = loaded_count > 0 ? loaded_count : 0;
+}
+
+void dp_catalog_ui_set_async_video(dp_catalog_ui *ui, int enabled) {
+  if (!ui) return;
+  ui->async_video_enabled = enabled ? 1 : 0;
+}
+
+void dp_catalog_ui_set_wall_time_ms(dp_catalog_ui *ui, uint64_t now_ms) {
+  if (!ui) return;
+  ui->now_ms = now_ms;
+}
+
+void dp_catalog_ui_set_grid_mode(dp_catalog_ui *ui, int enabled) {
+  if (!ui) return;
+  int want = enabled ? 1 : 0;
+  if (ui->grid_mode == want) return;
+  ui->grid_mode = want;
+  ui->grid_scroll = 0;
+  ui->grid_scroll_vis = 0.0;
+  ui->grid_scroll_thumb_ms = 0u;
+}
+
+void dp_catalog_ui_set_shelf(dp_catalog_ui *ui, dp_catalog_shelf shelf) {
+  if (!ui) return;
+  if (shelf < DP_CATALOG_SHELF_SYSTEMS || shelf > DP_CATALOG_SHELF_FAVORITES) return;
+  ui->shelf = shelf;
+  ui->shelf_user_picked = 1;
+  ui->in_system_view = 0;
+  ui->filter_console[0] = '\0';
+  ui->filter_idx = 0;
+  ui->grid_scroll = 0;
+  ui->grid_scroll_vis = 0.0;
+  ui->grid_scroll_thumb_ms = 0u;
+  if (ui->cat) clamp_state(ui, ui->cat);
 }
 
 void dp_catalog_ui_set_size(dp_catalog_ui *ui, int width, int height) {
@@ -4832,6 +6018,7 @@ void dp_catalog_ui_set_status(dp_catalog_ui *ui, int sound_on, int pad_connected
 void dp_catalog_ui_set_input_mode(dp_catalog_ui *ui, dp_ui_input_mode mode) {
   if (!ui) return;
   ui->input_mode = mode;
+  sync_osk_state(ui);
 }
 
 void dp_catalog_ui_set_theme(dp_catalog_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -4960,7 +6147,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
   if (ui->clip_held.video && landed) ui->clip_held.frozen = 1;
 
   if (game < 0) {
-    if (ui->clip_now.video) {
+    if (clip_active(&ui->clip_now)) {
       clip_sleep(&ui->clip_now, ui->clip_now.page ? CLIP_LIFT_MS : CLIP_FADE_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
@@ -4972,7 +6159,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
     ui->clip_want_game = -1;
     /* defer clip_wake until frame 0 is actually decoded so scanline never sweeps over a static still */
     if (!ui->clip_now.awake && !ui->clip_now.asleep_ms && (!page || landed) &&
-        dp_video_current(ui->clip_now.video) >= 0) {
+        clip_has_frame(&ui->clip_now)) {
       clip_wake(&ui->clip_now, page ? 1 : ui->clip_want_scan);
       if (page) clip_sleep(&ui->clip_held, 0u);
     }
@@ -4982,20 +6169,20 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
   if (opened && page) {
     /* sleepRow(keep): the row's recording goes on playing on the picture flying to the page, and the page's own
        starts now, to wake once it has landed (startShow()) */
-    if (ui->clip_now.video && !ui->clip_now.page && ui->clip_now.game == game && ui->clip_now.awake) {
+    if (clip_active(&ui->clip_now) && !ui->clip_now.page && ui->clip_now.game == game && ui->clip_now.awake) {
       clip_move(&ui->clip_held, &ui->clip_now);
-    } else if (ui->clip_now.video) {
+    } else if (clip_active(&ui->clip_now)) {
       clip_sleep(&ui->clip_now, CLIP_FADE_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
-    if (!clip_open(cat, &ui->clip_now, game, page, name)) clip_free(&ui->clip_held);
+    if (!clip_open(ui, cat, &ui->clip_now, game, page, name)) clip_free(&ui->clip_held);
     ui->clip_want_game = -1;
     return;
   }
 
   if (ui->clip_want_game != game || ui->clip_want_page != page || strcmp(ui->clip_want_name, name) != 0) {
     /* what showed fades out (stop()), and the new one wakes after its wait */
-    if (ui->clip_now.video) {
+    if (clip_active(&ui->clip_now)) {
       clip_sleep(&ui->clip_now, ui->clip_now.page ? CLIP_LIFT_MS : CLIP_FADE_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
@@ -5012,9 +6199,9 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
     ui->clip_wait_ms -= dt_ms;
     return;
   }
-  if (clip_open(cat, &ui->clip_now, game, page, name)) {
+  if (clip_open(ui, cat, &ui->clip_now, game, page, name)) {
     ui->clip_want_game = -1;
-    if (dp_video_current(ui->clip_now.video) >= 0) {
+    if (clip_has_frame(&ui->clip_now)) {
       clip_wake(&ui->clip_now, ui->clip_want_scan);
       if (page) clip_sleep(&ui->clip_held, 0u);
     }
@@ -5072,7 +6259,12 @@ int dp_catalog_ui_is_animating(const dp_catalog_ui *ui) {
     return 1;
   }
   if (ui->pane == DP_CATALOG_VIEW_INSPECT && fabs(ui->ins_scroll_vis - (double)ui->ins_scroll) > 0.5) return 1;
-  if (ui->clip_now.video || ui->clip_old.video || ui->clip_held.video ||
+  if (ui->pane == DP_CATALOG_VIEW_ROW && ui->grid_mode &&
+      (fabs(ui->grid_scroll_vis - (double)ui->grid_scroll) > 0.5 || ui->grid_scroll_thumb_ms > 0u)) {
+    return 1;
+  }
+  if (dp_osk_ui_is_animating(&ui->osk)) return 1;
+  if (clip_active(&ui->clip_now) || clip_active(&ui->clip_old) || clip_active(&ui->clip_held) ||
       (ui->clip_want_game >= 0 && ui->clip_wait_ms != CLIP_NONE)) {
     return 1;
   }
@@ -5094,6 +6286,7 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
   if (!ui) return;
   if (cat) ui->cat = cat;
   ui->anim_ms += (uint64_t)dt_ms;
+  dp_osk_ui_tick(&ui->osk, dt_ms);
   if (ui->hover_anim_ms > 0u) {
     ui->hover_anim_ms = (dt_ms >= ui->hover_anim_ms) ? 0u : (ui->hover_anim_ms - dt_ms);
   }
@@ -5244,6 +6437,17 @@ void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms
   } else {
     ui->ins_scroll_thumb_ms = 0u;
     ui->ins_reveal_scroll = -1;
+    if (ui->grid_mode) {
+      int moving_grid = dp_ui_smooth_scroll_step(&ui->grid_scroll_vis, (double)ui->grid_scroll, dt_ms,
+                                                 ui->motion == DP_MOTION_CALM);
+      if (moving_grid) {
+        if (ui->grid_scroll_thumb_ms < 250u) ui->grid_scroll_thumb_ms = 250u;
+      } else if (ui->grid_scroll_thumb_ms > 0u) {
+        ui->grid_scroll_thumb_ms = (dt_ms >= ui->grid_scroll_thumb_ms) ? 0u : (ui->grid_scroll_thumb_ms - dt_ms);
+      }
+    } else {
+      ui->grid_scroll_thumb_ms = 0u;
+    }
   }
   {
     int tx[2] = { lay.tab0_x, lay.tab1_x }, tw[2] = { lay.tab0_w, lay.tab1_w };
@@ -5418,11 +6622,12 @@ int dp_catalog_ui_wants_text_input(const dp_catalog_ui *ui) {
           ui->pane == DP_CATALOG_VIEW_ROW && !ui->quit_confirm_open) ? 1 : 0;
 }
 
-void dp_catalog_ui_handle_text(
+static void catalog_handle_text_internal(
   dp_catalog_ui *ui,
   const dp_catalog *cat,
   const char *text_utf8,
-  int backspace
+  int backspace,
+  int from_osk
 ) {
   if (!dp_catalog_ui_wants_text_input(ui)) return;
   if (backspace) {
@@ -5484,7 +6689,24 @@ void dp_catalog_ui_handle_text(
     }
     ui->search_query[len] = '\0';
   }
+  if (from_osk) {
+    if (text_utf8 && text_utf8[0]) ui->osk_had_input = 1;
+    if (!ui->search_query[0]) ui->osk_had_input = 0;
+  } else {
+    ui->osk_had_input = 0;
+  }
+  ui->grid_scroll = 0;
+  ui->grid_scroll_vis = 0.0;
   clamp_state(ui, cat);
+}
+
+void dp_catalog_ui_handle_text(
+  dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  const char *text_utf8,
+  int backspace
+) {
+  catalog_handle_text_internal(ui, cat, text_utf8, backspace, 0);
 }
 
 /* Draws the nameplate's lines with ellipsis computed against final resting `max_tw`. */
@@ -5719,6 +6941,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
   int search_matches = (!ins_open && ui->search_active && ui->search_query[0])
     ? count_visible_games(ui, cat, -1, NULL) : -1;
   if (!ins_open || ins_wide) render_topbar(ui, &lay, pal, fb, search_matches);
+  if (!ins_open && lay.shelf_show) render_shelf_strip(ui, &lay, pal, fb);
 
   /* while the old row leaves, it and what stands with it, its nameplate and its system's name, are still the old
      ones: the new row's arrive with it (swapRow()'s build) */
@@ -5739,8 +6962,9 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
   vis_list vl;
   int vis_count = vis_list_collect(&vl, ui, cat);
   const int *vis = vl.data;
-  int dim_cursor = (ui->search_active && !ui->search_in_results);
+  int dim_cursor = (ui->search_active && !ui->search_in_results) || ui->shelf_focused;
   int row_pos = -1, row_total = 0;
+  int grid_now = is_grid_active(ui, at_sys) && vis_count > 0;
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT && vis_count > 0) {
     render_inspect_view(ui, cat, &lay, pal, fb, parts, NULL, 1.0);
@@ -5783,7 +7007,18 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     dp_ui_blend_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, pal->hollow);
     dp_ui_draw_dashed_rect(fb, W, H, cx, cy, lay.card_w, lay.card_h, 2, 6, pal->line);
     /* the place is hollow, and the label under it says why (emptyPlace); with no game at all it says so itself */
-    if (!cat || cat->count == 0u) {
+    if (ui->async_loading && (!cat || cat->count == 0u)) {
+      char lmsg[64];
+      if (ui->async_loaded_count > 0) {
+        snprintf(lmsg, sizeof lmsg, "Loading Dreamports (%d)...", ui->async_loaded_count);
+      } else {
+        snprintf(lmsg, sizeof lmsg, "Loading Dreamports...");
+      }
+      int mtw = dp_font_measure(DP_FONT_MD, lmsg);
+      dp_font_draw(fb, W, H, cx + (lay.card_w - mtw) / 2,
+                   cy + (lay.card_h - dp_font_line_height(DP_FONT_MD)) / 2,
+                   DP_FONT_MD, pal->dim, lmsg);
+    } else if (!cat || cat->count == 0u) {
       const char *msg = "No Dreamports yet";
       int mtw = dp_font_measure(DP_FONT_MD, msg);
       dp_font_draw(fb, W, H, cx + (lay.card_w - mtw) / 2,
@@ -5794,6 +7029,11 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     ui->card_rect_y = cy;
     ui->card_rect_w = lay.card_w;
     ui->card_rect_h = lay.card_h;
+  } else if (grid_now) {
+    int vpos = find_visible_pos(vis, vis_count, ui->selected);
+    row_pos = vpos;
+    row_total = vis_count;
+    render_grid_view(ui, cat, &lay, pal, fb, vis, vis_count, vpos, dim_cursor);
   } else {
     int vpos = find_visible_pos(vis, vis_count, ui->selected);
     row_pos = vpos;
@@ -5802,7 +7042,7 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
       ui->cam_x = (float)vpos * (float)lay.card_step;
     }
 
-    if (!ui->search_query[0]) {
+    if (!ui->search_query[0] && (ui->tab_idx != 0 || ui->shelf == DP_CATALOG_SHELF_SYSTEMS)) {
       const char *hdr_cid = ui->filter_console[0] ? ui->filter_console
         : (sys_count > 0 ? systems[0].id : cat->games[vis[vpos]].console_id);
       const char *hdr_name = canonical_console_name(hdr_cid, cat->games[vis[vpos]].platform);
@@ -5848,8 +7088,8 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     }
   }
 
-  /* Auto-width Nameplate under stage row */
-  if (ui->pane == DP_CATALOG_VIEW_ROW) {
+  /* Auto-width Nameplate under stage row (hidden in Grid View where each card has its own caption footer) */
+  if (ui->pane == DP_CATALOG_VIEW_ROW && !grid_now) {
     char l1[160], l2[160], l3[160];
     format_nameplate_text(ui, cat, systems, sys_count, at_sys, vis, vis_count,
                           l1, sizeof l1, l2, sizeof l2, l3, sizeof l3);
@@ -5983,10 +7223,13 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     } else {
       int cur_top = lay.row_y - lay.rise - lay.card_h / 2 - lay.cg;
       int head_top = cur_top - 8 - 22;
-      if (H <= 480 || py + ph + 4 > head_top) {
+      if (lay.shelf_show) {
+        py = lay.shelf_y + lay.shelf_h + 6;
+      }
+      if (H <= 480 || py + ph + 4 > head_top || grid_now) {
         int shift = corner_inside_shift(ui, &lay);
         int left_end = lay.btn_about_x + shift + lay.btn_about_w + 8;
-        int right_start = lay.btn_prof_x - 8;
+        int right_start = lay.btn_get_x - 8;
         if (px >= left_end && px + pw <= right_start) {
           py = H - lay.bot_h + (lay.bot_h - ph) / 2;
           note_in_bot_bar = 1;
@@ -6006,19 +7249,26 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
     }
   }
 
-  /* Quiet carousel position counter ("3 / 14") centered in the bottom bar when >1 slot and unobstructed */
-  if (!ins_open && !note_in_bot_bar && row_total > 1 && row_pos >= 0) {
-    char pos_txt[32];
-    snprintf(pos_txt, sizeof pos_txt, "%d / %d", row_pos + 1, row_total);
-    int ptw = dp_font_measure(DP_FONT_11_5, pos_txt);
-    int shift = corner_inside_shift(ui, &lay);
-    int left_end = lay.btn_about_x + shift + lay.btn_about_w + 12;
-    int right_start = lay.btn_prof_x - 12;
-    int cx_pos = (W - ptw) / 2;
-    if (cx_pos >= left_end && cx_pos + ptw <= right_start) {
-      int cy_pos = lay.corner_y + dp_font_line_top(DP_FONT_11_5, lay.corner_h);
-      uint32_t pcol = (row_opacity < 255) ? rgba_with_alpha(pal->dim, (uint8_t)row_opacity) : pal->dim;
-      dp_font_draw(fb, W, H, cx_pos, cy_pos, DP_FONT_11_5, pcol, pos_txt);
+  /* Centered Contextual Footer Action Bar (>=760px, non-Touch) or quiet position counter on narrow/Touch */
+  if (!ins_open && !note_in_bot_bar) {
+    if (lay.w >= 760 && ui->input_mode != DP_UI_INPUT_TOUCH) {
+      vis_list fvl;
+      int fvis_count = vis_list_collect(&fvl, ui, cat);
+      render_contextual_footer(ui, cat, &lay, pal, fb, at_sys, fvl.data, fvis_count, note_in_bot_bar);
+      vis_list_free(&fvl);
+    } else if (!grid_now && row_total > 1 && row_pos >= 0) {
+      char pos_txt[32];
+      snprintf(pos_txt, sizeof pos_txt, "%d / %d", row_pos + 1, row_total);
+      int ptw = dp_font_measure(DP_FONT_11_5, pos_txt);
+      int shift = corner_inside_shift(ui, &lay);
+      int left_end = lay.btn_about_x + shift + lay.btn_about_w + 12;
+      int right_start = lay.btn_get_x - 12;
+      int cx_pos = (W - ptw) / 2;
+      if (cx_pos >= left_end && cx_pos + ptw <= right_start) {
+        int cy_pos = lay.corner_y + dp_font_line_top(DP_FONT_11_5, lay.corner_h);
+        uint32_t pcol = (row_opacity < 255) ? rgba_with_alpha(pal->dim, (uint8_t)row_opacity) : pal->dim;
+        dp_font_draw(fb, W, H, cx_pos, cy_pos, DP_FONT_11_5, pcol, pos_txt);
+      }
     }
   }
 
@@ -6221,8 +7471,20 @@ static int page_card_box(dp_catalog_ui *ui, const dp_catalog *cat, slot_box *out
     /* Confirm ui->page_game itself is visible (count_visible_games falls back to 0 if absent) */
     vis_list vl;
     if (vis_list_collect(&vl, ui, cat) > 0 && vpos < vl.count && vl.data[vpos] == ui->page_game) {
-      slot_place(&lay, vpos, ui->cam_x, out);
-      out->x += bump_shift(ui, &lay);
+      if (is_grid_active(ui, at_sys)) {
+        grid_layout gl;
+        compute_grid_layout(ui, &lay, vl.count, &gl);
+        int gx, gy, gw, gh;
+        grid_card_rect(&gl, vpos, &gx, &gy, &gw, &gh);
+        out->x = gx;
+        out->y = gl.band_y0 + gy;
+        out->w = gw;
+        out->h = gl.art_h + 4;
+        out->bz = 2;
+      } else {
+        slot_place(&lay, vpos, ui->cam_x, out);
+        out->x += bump_shift(ui, &lay);
+      }
       found = 1;
     }
     vis_list_free(&vl);
@@ -6307,6 +7569,14 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
     }
   }
 
+  if (ui->pane == DP_CATALOG_VIEW_ROW && ui->osk.open) {
+    catalog_layout olay;
+    compute_layout(ui, cat, &olay);
+    dp_theme_palette tinted = *dp_theme_palette_for(ui->theme_mode);
+    dp_mark_tint_palette(&tinted, ui->logo_colour, ui->theme_mode);
+    dp_osk_ui_render(&ui->osk, fb, W, H, olay.h - olay.bot_h - 6, ui->input_mode, &tinted);
+  }
+
   if (ui->quit_confirm_open) {
     dp_theme_palette tinted = *dp_theme_palette_for(ui->theme_mode);
     dp_mark_tint_palette(&tinted, ui->logo_colour, ui->theme_mode);
@@ -6355,6 +7625,9 @@ static void switch_carousel_tab(dp_catalog_ui *ui, const dp_catalog *cat, int ne
   ui->tab_dir = ui->tab_anim_offset;
   ui->tab_ms = 0u;
   ui->pane = DP_CATALOG_VIEW_ROW;
+  ui->shelf_focused = 0;
+  ui->grid_scroll = 0;
+  ui->grid_scroll_vis = 0.0;
   if (ui->in_system_view) {
     /* keep the picked system if the other tab has games for it; otherwise return to systems */
     if (count_visible_games(ui, cat, -1, NULL) == 0 && !ui->search_query[0]) {
@@ -6810,6 +8083,88 @@ static int ins_press(dp_catalog_ui *ui, const catalog_layout *lay, const ins_lay
   }
 }
 
+static int is_continue_direct_launch(const dp_catalog_ui *ui, const dp_catalog_game *g) {
+  return (ui && g && ui->tab_idx == 0 && !ui->search_active &&
+          ui->shelf == DP_CATALOG_SHELF_CONTINUE && g->copies_ready) ? 1 : 0;
+}
+
+static void focus_shelf_strip(dp_catalog_ui *ui, const catalog_layout *lay) {
+  if (!ui || !lay || !lay->shelf_show) return;
+  ui->shelf_focused = 1;
+  ui->shelf_focus_idx = 0;
+  for (int i = 0; i < lay->shelf_seg_count; i++) {
+    if (lay->shelf_ids[i] == ui->shelf) {
+      ui->shelf_focus_idx = i;
+      break;
+    }
+  }
+  ui->last_sound = DP_UI_SND_MOVE;
+}
+
+static void activate_shelf_stop(dp_catalog_ui *ui, const dp_catalog *cat, const catalog_layout *lay, int stop_idx) {
+  if (!ui || !lay || !lay->shelf_show) return;
+  if (stop_idx >= 0 && stop_idx < lay->shelf_seg_count) {
+    dp_catalog_shelf target = lay->shelf_ids[stop_idx];
+    int changed = (ui->shelf != target) || ui->in_system_view || ui->filter_console[0];
+    ui->shelf = target;
+    ui->shelf_user_picked = 1;
+    ui->in_system_view = 0;
+    ui->filter_console[0] = '\0';
+    ui->filter_idx = 0;
+    ui->grid_scroll = 0;
+    ui->grid_scroll_vis = 0.0;
+    ui->cam_x = 0.0f;
+    clamp_state(ui, cat);
+    if (target == DP_CATALOG_SHELF_SYSTEMS) {
+      ui->cam_x = (float)ui->sys_sel * (float)lay->card_step;
+    }
+    ui->cam_from = ui->cam_to = ui->cam_last = ui->cam_x;
+    ui->last_sound = changed ? DP_UI_SND_SELECT : DP_UI_SND_TICK;
+  } else if (lay->shelf_has_right && stop_idx == lay->shelf_seg_count) {
+    dp_catalog_sort cur = effective_sort_mode(ui);
+    ui->sort_mode = (dp_catalog_sort)(((int)cur + 1) % 4);
+    ui->sort_user_picked = 1;
+    ui->grid_scroll = 0;
+    ui->grid_scroll_vis = 0.0;
+    clamp_state(ui, cat);
+    ui->last_sound = DP_UI_SND_TOGGLE;
+  } else if (lay->shelf_has_right && stop_idx == lay->shelf_seg_count + 1) {
+    ui->grid_mode = ui->grid_mode ? 0 : 1;
+    ui->grid_scroll = 0;
+    ui->grid_scroll_vis = 0.0;
+    if (ui->grid_mode) {
+      vis_list vl;
+      int vc = vis_list_collect(&vl, ui, cat);
+      int vp = find_visible_pos(vl.data, vc, ui->selected);
+      if (vp >= 0) grid_ensure_visible(ui, lay, vc, vp);
+      vis_list_free(&vl);
+    }
+    ui->last_sound = DP_UI_SND_TOGGLE;
+  }
+}
+
+static int toggle_favorite_game(
+  dp_catalog_ui *ui,
+  const dp_catalog *cat,
+  int game_idx,
+  int *out_game_index
+) {
+  if (!ui || !cat || game_idx < 0 || (uint32_t)game_idx >= cat->count) return DP_CATALOG_ACT_NONE;
+  const dp_catalog_game *g = &cat->games[game_idx];
+  dp_catalog_game_meta *m = ensure_game_meta_mut(ui, g);
+  int next_fav = 1;
+  if (m) {
+    m->favorite = m->favorite ? 0 : 1;
+    next_fav = m->favorite;
+  }
+  if (out_game_index) *out_game_index = game_idx;
+  ui->last_sound = next_fav ? DP_UI_SND_ON : DP_UI_SND_OFF;
+  if (ui->pane == DP_CATALOG_VIEW_ROW && ui->tab_idx == 0 && ui->shelf == DP_CATALOG_SHELF_FAVORITES) {
+    clamp_state(ui, cat);
+  }
+  return DP_CATALOG_ACT_TOGGLE_FAVORITE;
+}
+
 static void open_search_view(dp_catalog_ui *ui, const dp_catalog *cat) {
   if (!ui || ui->search_active) return;
   ui->pre_search_in_sys = ui->in_system_view;
@@ -6818,7 +8173,11 @@ static void open_search_view(dp_catalog_ui *ui, const dp_catalog *cat) {
   snprintf(ui->pre_search_filter, sizeof ui->pre_search_filter, "%.23s", ui->filter_console);
   ui->search_active = 1;
   ui->search_in_results = 0;
+  ui->shelf_focused = 0;
+  ui->osk_manual_toggle = 0;
+  ui->osk_had_input = 0;
   ui->pane = DP_CATALOG_VIEW_ROW;
+  sync_osk_state(ui);
   clamp_state(ui, cat);
 }
 
@@ -6832,16 +8191,32 @@ static void close_search_view(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->search_active = 0;
   ui->search_in_results = 0;
   ui->search_query[0] = '\0';
+  ui->shelf_focused = 0;
+  ui->osk_manual_toggle = 0;
+  ui->osk_had_input = 0;
+  sync_osk_state(ui);
   if (had_query && picked && picked->console_id[0]) {
-    if (!ui->in_system_view || !ci_eq_s(ui->filter_console, picked->console_id)) {
-      ui->in_system_view = 1;
-      snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", picked->console_id);
-      console_entry systems[MAX_FILTER_CONSOLES];
-      int sys_count = collect_systems(ui, cat, systems);
-      for (int si = 0; si < sys_count; si++) {
-        if (ci_eq_s(systems[si].id, picked->console_id)) {
-          ui->sys_sel = si;
-          break;
+    if (ui->tab_idx == 0 && ui->shelf != DP_CATALOG_SHELF_SYSTEMS) {
+      vis_list vl;
+      int vc = vis_list_collect(&vl, ui, cat);
+      int found = 0;
+      for (int i = 0; i < vc; i++) {
+        if (vl.data[i] == ui->selected) { found = 1; break; }
+      }
+      vis_list_free(&vl);
+      if (!found) ui->shelf = DP_CATALOG_SHELF_SYSTEMS;
+    }
+    if (ui->tab_idx != 0 || ui->shelf == DP_CATALOG_SHELF_SYSTEMS) {
+      if (!ui->in_system_view || !ci_eq_s(ui->filter_console, picked->console_id)) {
+        ui->in_system_view = 1;
+        snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", picked->console_id);
+        console_entry systems[MAX_FILTER_CONSOLES];
+        int sys_count = collect_systems(ui, cat, systems);
+        for (int si = 0; si < sys_count; si++) {
+          if (ci_eq_s(systems[si].id, picked->console_id)) {
+            ui->sys_sel = si;
+            break;
+          }
         }
       }
     }
@@ -6861,6 +8236,9 @@ static void open_inspect(dp_catalog_ui *ui, const dp_catalog *cat) {
     ? &cat->games[ui->selected]
     : NULL;
   ui->pane = DP_CATALOG_VIEW_INSPECT;
+  ui->shelf_focused = 0;
+  ui->osk_manual_toggle = 0;
+  dp_osk_ui_set_open(&ui->osk, 0, ui->motion);
   ui->ins_is_make = (ui->tab_idx == 1) ? 1 : 0;
   ui->detail_item = (!ui->ins_is_make && g && g->copies_ready) ? 1 : 0;
   ui->ins_last_left_stop = (!ui->ins_is_make || (g && (g->module_path[0] || g->ported > 0))) ? ui->detail_item : -1;
@@ -7066,13 +8444,15 @@ static int catalog_ui_step_input_body(
   catalog_layout lay = *layp;
 
   if (ui->pane == DP_CATALOG_VIEW_ROW) {
-    if (ui->search_active && (ui_keys & DP_UI_BACK)) {
-      close_search_view(ui, cat);
-      ui->last_sound = DP_UI_SND_BACK;
-      return DP_CATALOG_ACT_NONE;
-    }
-
     if (mouse_clicked && ui->search_active) {
+      if (lay.osk_btn_w > 0 &&
+          point_in_box(mouse_x, mouse_y, lay.osk_btn_x, lay.osk_btn_y, lay.osk_btn_w, lay.osk_btn_h)) {
+        ui->osk_manual_toggle = ui->osk_manual_toggle ? 0 : 1;
+        ui->search_in_results = 0;
+        sync_osk_state(ui);
+        ui->last_sound = DP_UI_SND_TICK;
+        return DP_CATALOG_ACT_NONE;
+      }
       if (point_in_box(mouse_x, mouse_y, lay.search_end_x, lay.search_end_y, lay.search_end_w, lay.search_end_h)) {
         close_search_view(ui, cat);
         ui->last_sound = DP_UI_SND_CLOSE;
@@ -7080,8 +8460,64 @@ static int catalog_ui_step_input_body(
       }
       if (point_in_box(mouse_x, mouse_y, lay.search_x, lay.search_y, lay.search_w, lay.search_h)) {
         ui->search_in_results = 0;
+        sync_osk_state(ui);
         return DP_CATALOG_ACT_NONE;
       }
+    }
+
+    /* Docked Controller OSK consumes all keyboard/pad input and OSK-box clicks while open */
+    if (ui->search_active && ui->osk.open) {
+      int osk_bot = lay.h - lay.bot_h - 6;
+      if (mouse_clicked && !dp_osk_ui_contains_point(&ui->osk, lay.w, lay.h, osk_bot, mouse_x, mouse_y)) {
+        ui->osk_manual_toggle = 0;
+        dp_osk_ui_set_open(&ui->osk, 0, ui->motion);
+        /* Let click outside OSK fall through to cards or corners */
+      } else {
+        char osk_ch[8] = {0};
+        dp_osk_result ores = dp_osk_ui_step_input(
+          &ui->osk, lay.w, lay.h, osk_bot, ui_keys, mouse_x, mouse_y, mouse_clicked, osk_ch
+        );
+        if (ores == DP_OSK_RES_CHAR) {
+          catalog_handle_text_internal(ui, cat, osk_ch, 0, 1);
+        } else if (ores == DP_OSK_RES_BACKSPACE) {
+          catalog_handle_text_internal(ui, cat, NULL, 1, ui->osk_had_input);
+        } else if (ores == DP_OSK_RES_CLEAR) {
+          ui->search_query[0] = '\0';
+          ui->osk_had_input = 0;
+          ui->grid_scroll = 0;
+          ui->grid_scroll_vis = 0.0;
+          clamp_state(ui, cat);
+        } else if (ores == DP_OSK_RES_DONE) {
+          int cur_vis = count_visible_games(ui, cat, -1, NULL);
+          if (ui->search_query[0] && cur_vis > 0) {
+            ui->search_in_results = 1;
+            ui->osk_manual_toggle = 0;
+            sync_osk_state(ui);
+          } else {
+            ui->last_sound = DP_UI_SND_EMPTY;
+            if (ui->motion != DP_MOTION_CALM) ui->shake_ms = 1u;
+          }
+        } else if (ores == DP_OSK_RES_CANCEL) {
+          if (ui->search_query[0] && ui->osk_had_input) {
+            ui->search_query[0] = '\0';
+            ui->osk_had_input = 0;
+            ui->grid_scroll = 0;
+            ui->grid_scroll_vis = 0.0;
+            clamp_state(ui, cat);
+          } else {
+            close_search_view(ui, cat);
+            ui->last_sound = DP_UI_SND_BACK;
+          }
+        }
+        if (ui->last_sound < 0 && ui->osk.last_sound >= 0) ui->last_sound = ui->osk.last_sound;
+        if (ui_keys != 0u || mouse_clicked) return DP_CATALOG_ACT_NONE;
+      }
+    }
+
+    if (ui->search_active && (ui_keys & DP_UI_BACK)) {
+      close_search_view(ui, cat);
+      ui->last_sound = DP_UI_SND_BACK;
+      return DP_CATALOG_ACT_NONE;
     }
 
     /* While search input is focused (keyboard, controller, or touch), Down/Activate enters results only when
@@ -7090,6 +8526,7 @@ static int catalog_ui_step_input_body(
       if (ui_keys & (DP_UI_ACTIVATE | DP_UI_DOWN)) {
         if (ui->search_query[0] && vis_count > 0) {
           ui->search_in_results = 1;
+          sync_osk_state(ui);
         } else if (ui->search_query[0] && vis_count == 0 && (ui_keys & DP_UI_ACTIVATE)) {
           ui->last_sound = DP_UI_SND_EMPTY;
           if (ui->motion != DP_MOTION_CALM) ui->shake_ms = 1u;
@@ -7100,8 +8537,18 @@ static int catalog_ui_step_input_body(
     }
 
     if (ui->search_active && ui->search_in_results && !mouse_clicked && (ui_keys & DP_UI_UP)) {
-      ui->search_in_results = 0;
-      return DP_CATALOG_ACT_NONE;
+      int return_to_box = 1;
+      if (is_grid_active(ui, at_sys) && vis_count > 0) {
+        grid_layout gl;
+        compute_grid_layout(ui, &lay, vis_count, &gl);
+        int vp = find_visible_pos(vis, vis_count, ui->selected);
+        if (vp >= gl.cols) return_to_box = 0;
+      }
+      if (return_to_box) {
+        ui->search_in_results = 0;
+        sync_osk_state(ui);
+        return DP_CATALOG_ACT_NONE;
+      }
     }
 
     if (ui_keys & DP_UI_SEARCH) {
@@ -7110,6 +8557,7 @@ static int catalog_ui_step_input_body(
         ui->last_sound = DP_UI_SND_OPEN;
       } else if (ui->search_in_results) {
         ui->search_in_results = 0;
+        sync_osk_state(ui);
         ui->last_sound = DP_UI_SND_TICK;
       }
       return DP_CATALOG_ACT_NONE;
@@ -7177,6 +8625,19 @@ static int catalog_ui_step_input_body(
       switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
       return DP_CATALOG_ACT_NONE;
     }
+    if (vis_count > 0 && ui->tab_idx == 0 && (ui_keys & DP_CATALOG_UI_FAVORITE_BIT)) {
+      return toggle_favorite_game(ui, cat, ui->selected, out_game_index);
+    }
+    if (vis_count > 0 && (ui_keys & DP_UI_PLAY)) {
+      const dp_catalog_game *sg = &cat->games[ui->selected];
+      if (out_game_index) *out_game_index = ui->selected;
+      if (ui->tab_idx == 1 && !(sg->module_path[0] || sg->ported > 0)) {
+        ui->last_sound = DP_UI_SND_EMPTY;
+        return DP_CATALOG_ACT_NONE;
+      }
+      ui->last_sound = DP_UI_SND_SELECT;
+      return sg->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
+    }
     if (ui_keys & DP_UI_ACTIVATE) {
       if (vis_count > 0) {
         open_inspect(ui, cat);
@@ -7186,24 +8647,48 @@ static int catalog_ui_step_input_body(
     }
     if (vis_count > 0) {
       int vpos = find_visible_pos(vis, vis_count, ui->selected);
-      if (ui_keys & DP_UI_HOME) {
-        if (vpos != 0) {
-          ui->selected = vis[0];
-          ui->last_sound = DP_UI_SND_MOVE;
+      if (is_grid_active(ui, at_sys)) {
+        grid_layout gl;
+        compute_grid_layout(ui, &lay, vis_count, &gl);
+        int cols = gl.cols > 0 ? gl.cols : 1;
+        int next = vpos;
+        if (ui_keys & DP_UI_HOME) next = 0;
+        else if (ui_keys & DP_UI_END) next = vis_count - 1;
+        else if (ui_keys & DP_UI_LEFT) next = (vpos > 0) ? (vpos - 1) : -1;
+        else if (ui_keys & DP_UI_RIGHT) next = (vpos + 1 < vis_count) ? (vpos + 1) : -1;
+        else if (ui_keys & DP_UI_UP) next = (vpos >= cols) ? (vpos - cols) : -1;
+        else if (ui_keys & DP_UI_DOWN) {
+          if (vpos + cols < vis_count) next = vpos + cols;
+          else if ((vpos / cols) < ((vis_count - 1) / cols)) next = vis_count - 1;
+          else next = -1;
         }
-      } else if (ui_keys & DP_UI_END) {
-        if (vpos != vis_count - 1) {
-          ui->selected = vis[vis_count - 1];
+        if (next < 0) {
+          ui->last_sound = DP_UI_SND_EDGE;
+        } else if (next != vpos) {
+          ui->selected = vis[next];
+          grid_ensure_visible(ui, &lay, vis_count, next);
           ui->last_sound = DP_UI_SND_MOVE;
         }
       } else {
-        int dir = (ui_keys & DP_UI_LEFT) ? -1 : ((ui_keys & DP_UI_RIGHT) ? 1 : 0);
-        if (dir && (vpos + dir < 0 || vpos + dir >= vis_count)) {
-          bump_row(ui, dir);
-        } else if (dir) {
-          vpos += dir;
-          ui->selected = vis[vpos];
-          ui->last_sound = DP_UI_SND_MOVE;
+        if (ui_keys & DP_UI_HOME) {
+          if (vpos != 0) {
+            ui->selected = vis[0];
+            ui->last_sound = DP_UI_SND_MOVE;
+          }
+        } else if (ui_keys & DP_UI_END) {
+          if (vpos != vis_count - 1) {
+            ui->selected = vis[vis_count - 1];
+            ui->last_sound = DP_UI_SND_MOVE;
+          }
+        } else {
+          int dir = (ui_keys & DP_UI_LEFT) ? -1 : ((ui_keys & DP_UI_RIGHT) ? 1 : 0);
+          if (dir && (vpos + dir < 0 || vpos + dir >= vis_count)) {
+            bump_row(ui, dir);
+          } else if (dir) {
+            vpos += dir;
+            ui->selected = vis[vpos];
+            ui->last_sound = DP_UI_SND_MOVE;
+          }
         }
       }
       if (out_game_index) *out_game_index = ui->selected;
@@ -7236,6 +8721,36 @@ static int catalog_ui_step_input_body(
         switch_carousel_tab(ui, cat, 1, 0);
         return DP_CATALOG_ACT_NONE;
       }
+      /* Dreamports Shelf/View Strip (40px touch hit band around 34px visual strip) */
+      if (lay.shelf_show && mouse_y >= lay.shelf_y - 3 && mouse_y < lay.shelf_y + lay.shelf_h + 3) {
+        int sx = lay.shelf_seg_x + DP_TOK_FRAME_PX;
+        for (int i = 0; i < lay.shelf_seg_count; i++) {
+          int sw = lay.shelf_seg_widths[i];
+          if (mouse_x >= sx && mouse_x < sx + sw) {
+            ui->shelf_focused = 0;
+            activate_shelf_stop(ui, cat, &lay, i);
+            return DP_CATALOG_ACT_NONE;
+          }
+          sx += sw;
+        }
+        if (lay.shelf_has_right) {
+          if (point_in_box(mouse_x, mouse_y, lay.btn_sort_x, lay.shelf_y - 3, lay.btn_sort_w, lay.shelf_h + 6)) {
+            ui->shelf_focused = 0;
+            activate_shelf_stop(ui, cat, &lay, lay.shelf_seg_count);
+            return DP_CATALOG_ACT_NONE;
+          }
+          if (point_in_box(mouse_x, mouse_y, lay.btn_view_x, lay.shelf_y - 3, lay.btn_view_w, lay.shelf_h + 6)) {
+            int want_grid = (mouse_x >= lay.btn_view_x + lay.btn_view_w / 2) ? 1 : 0;
+            ui->shelf_focused = 0;
+            if (want_grid != ui->grid_mode) {
+              activate_shelf_stop(ui, cat, &lay, lay.shelf_seg_count + 1);
+            } else {
+              ui->last_sound = DP_UI_SND_TICK;
+            }
+            return DP_CATALOG_ACT_NONE;
+          }
+        }
+      }
     }
 
     /* a phone held sideways keeps Back at the foot of a rail of its own */
@@ -7246,6 +8761,7 @@ static int catalog_ui_step_input_body(
       if (ui->pane == DP_CATALOG_VIEW_INSPECT) {
         ui->pane = DP_CATALOG_VIEW_ROW;
         dp_catalog_ui_set_note(ui, "", 0);
+        sync_osk_state(ui);
       } else {
         ui->in_system_view = 0;
         ui->filter_console[0] = '\0';
@@ -7267,6 +8783,11 @@ static int catalog_ui_step_input_body(
         ui->last_sound = DP_UI_SND_OPEN;
         return DP_CATALOG_ACT_ABOUT;
       }
+      if (lay.btn_get_w > 0 &&
+          point_in_box(mouse_x, mouse_y, lay.btn_get_x, lay.corner_y, lay.btn_get_w, lay.corner_h)) {
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_CATALOG_ACT_GET_GAMES;
+      }
       if (point_in_box(mouse_x, mouse_y, lay.btn_prof_x, lay.corner_y, lay.btn_prof_w, lay.corner_h)) {
         if (vis_count > 0 && out_game_index) *out_game_index = ui->selected;
         ui->last_sound = DP_UI_SND_OPEN;
@@ -7280,6 +8801,72 @@ static int catalog_ui_step_input_body(
       }
     }
   }
+
+  /* Keyboard / controller focus inside the Shelf/View Strip */
+  if (ui->pane == DP_CATALOG_VIEW_ROW && ui->shelf_focused && lay.shelf_show && !mouse_clicked) {
+    if (ui->shelf_focus_idx < 0) ui->shelf_focus_idx = 0;
+    if (ui->shelf_focus_idx >= lay.shelf_total_stops) ui->shelf_focus_idx = lay.shelf_total_stops - 1;
+    if (ui_keys & (DP_UI_PREV_PART | DP_UI_TAB_PREV)) {
+      ui->shelf_focused = 0;
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, -1);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_NEXT_PART | DP_UI_TAB_NEXT)) {
+      ui->shelf_focused = 0;
+      switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_NEXT_PANE) {
+      if (lay.shelf_has_right) {
+        activate_shelf_stop(ui, cat, &lay, lay.shelf_seg_count + 1);
+      }
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_LEFT) {
+      if (ui->shelf_focus_idx > 0) {
+        ui->shelf_focus_idx--;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_RIGHT) {
+      if (ui->shelf_focus_idx + 1 < lay.shelf_total_stops) {
+        ui->shelf_focus_idx++;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_HOME) {
+      ui->shelf_focus_idx = 0;
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_END) {
+      ui->shelf_focus_idx = lay.shelf_total_stops - 1;
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_ACTIVATE) {
+      activate_shelf_stop(ui, cat, &lay, ui->shelf_focus_idx);
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_DOWN) {
+      ui->shelf_focused = 0;
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_BACK) {
+      ui->shelf_focused = 0;
+      ui->last_sound = DP_UI_SND_BACK;
+      return DP_CATALOG_ACT_NONE;
+    }
+    return DP_CATALOG_ACT_NONE;
+  }
+  if (!lay.shelf_show) ui->shelf_focused = 0;
 
   /* Two-level Systems row interaction */
   if (at_sys) {
@@ -7312,6 +8899,10 @@ static int catalog_ui_step_input_body(
         if (systems[ui->sys_sel].first_game_idx >= 0) ui->selected = systems[ui->sys_sel].first_game_idx;
         ui->last_sound = DP_UI_SND_MOVE;
       }
+      return DP_CATALOG_ACT_NONE;
+    }
+    if (ui->tab_idx == 0 && lay.shelf_show && (ui_keys & DP_UI_UP)) {
+      focus_shelf_strip(ui, &lay);
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
@@ -7403,6 +8994,10 @@ static int catalog_ui_step_input_body(
       switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
       return DP_CATALOG_ACT_NONE;
     }
+    if (ui->tab_idx == 0 && lay.shelf_show && (ui_keys & DP_UI_UP)) {
+      focus_shelf_strip(ui, &lay);
+      return DP_CATALOG_ACT_NONE;
+    }
     if (ui_keys & DP_UI_ACTIVATE) {
       if (!cat || cat->count == 0u) {
         ui->last_sound = DP_UI_SND_OPEN;
@@ -7439,8 +9034,19 @@ static int catalog_ui_step_input_body(
       switch_carousel_tab(ui, cat, (ui->tab_idx + 1) % 2, 1);
       return DP_CATALOG_ACT_NONE;
     }
+    if (ui->tab_idx == 0 && (ui_keys & DP_CATALOG_UI_FAVORITE_BIT)) {
+      return toggle_favorite_game(ui, cat, ui->selected, out_game_index);
+    }
     if (ui_keys & DP_UI_NEXT_PANE) {
-      cycle_tab_or_console(ui, cat);
+      if (ui->tab_idx == 0 && !ui->search_active) {
+        ui->grid_mode = ui->grid_mode ? 0 : 1;
+        ui->grid_scroll = 0;
+        ui->grid_scroll_vis = 0.0;
+        if (ui->grid_mode) grid_ensure_visible(ui, &lay, vis_count, vpos);
+        ui->last_sound = DP_UI_SND_TOGGLE;
+      } else {
+        cycle_tab_or_console(ui, cat);
+      }
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_HOME) {
@@ -7450,6 +9056,7 @@ static int catalog_ui_step_input_body(
         ui->extra_sel = 0;
         ui->ins_scroll = 0;
         dp_catalog_ui_set_note(ui, "", 0);
+        if (is_grid_active(ui, at_sys)) grid_ensure_visible(ui, &lay, vis_count, 0);
         ui->last_sound = DP_UI_SND_MOVE;
       }
       return DP_CATALOG_ACT_NONE;
@@ -7461,73 +9068,191 @@ static int catalog_ui_step_input_body(
         ui->extra_sel = 0;
         ui->ins_scroll = 0;
         dp_catalog_ui_set_note(ui, "", 0);
+        if (is_grid_active(ui, at_sys)) grid_ensure_visible(ui, &lay, vis_count, vis_count - 1);
         ui->last_sound = DP_UI_SND_MOVE;
       }
       return DP_CATALOG_ACT_NONE;
     }
 
-    if (mouse_clicked) {
-      if (point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h)) {
-        open_inspect(ui, cat);
-        return DP_CATALOG_ACT_NONE;
-      }
-      for (int vi = 0; vi < vis_count; vi++) {
-        slot_box box;
-        slot_place(&lay, vi, ui->cam_x, &box);
-        if (point_in_box(mouse_x, mouse_y, box.x, box.y, box.w, box.h)) {
-          if (vi == vpos) {
-            if (ui->search_active && ui->search_query[0]) ui->search_in_results = 1;
-            open_inspect(ui, cat);
-          } else {
+    if (is_grid_active(ui, at_sys)) {
+      grid_layout gl;
+      compute_grid_layout(ui, &lay, vis_count, &gl);
+      int cols = gl.cols > 0 ? gl.cols : 1;
+      if (mouse_clicked && mouse_y >= gl.band_y0 && mouse_y < gl.band_y1) {
+        int my_rel = mouse_y - gl.band_y0;
+        for (int vi = 0; vi < vis_count; vi++) {
+          int cx, cy, cw, ch;
+          grid_card_rect(&gl, vi, &cx, &cy, &cw, &ch);
+          if (point_in_box(mouse_x, my_rel, cx, cy, cw, ch)) {
             if (ui->search_active && ui->search_query[0]) ui->search_in_results = 1;
             ui->selected = vis[vi];
+            g = &cat->games[ui->selected];
+            if (out_game_index) *out_game_index = ui->selected;
             ui->detail_item = 0;
             ui->extra_sel = 0;
             ui->ins_scroll = 0;
             dp_catalog_ui_set_note(ui, "", 0);
-            ui->last_sound = DP_UI_SND_MOVE;
+            if (is_continue_direct_launch(ui, g)) {
+              ui->last_sound = DP_UI_SND_SELECT;
+              return DP_CATALOG_ACT_PLAY;
+            }
+            open_inspect(ui, cat);
+            return DP_CATALOG_ACT_NONE;
+          }
+        }
+      }
+      if (ui_keys & DP_UI_BACK) {
+        if (ui->in_system_view && sys_count >= 1) {
+          ui->in_system_view = 0;
+          ui->filter_console[0] = '\0';
+          ui->filter_idx = 0;
+          ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
+          ui->last_sound = DP_UI_SND_BACK;
+          return DP_CATALOG_ACT_NONE;
+        }
+        return catalog_request_quit(ui);
+      }
+      if (ui_keys & (DP_UI_PAGE_PREV | DP_UI_PAGE_NEXT)) {
+        int page_rows = gl.band_h / (gl.card_h + gl.gutter);
+        if (page_rows < 1) page_rows = 1;
+        int next = vpos + ((ui_keys & DP_UI_PAGE_PREV) ? -(page_rows * cols) : (page_rows * cols));
+        if (next < 0) next = 0;
+        if (next >= vis_count) next = vis_count - 1;
+        if (next != vpos) {
+          ui->selected = vis[next];
+          ui->detail_item = 0;
+          ui->extra_sel = 0;
+          ui->ins_scroll = 0;
+          dp_catalog_ui_set_note(ui, "", 0);
+          grid_ensure_visible(ui, &lay, vis_count, next);
+          ui->last_sound = DP_UI_SND_MOVE;
+        } else {
+          ui->last_sound = DP_UI_SND_EDGE;
+        }
+        return DP_CATALOG_ACT_NONE;
+      }
+      if (ui_keys & (DP_UI_LEFT | DP_UI_RIGHT | DP_UI_UP | DP_UI_DOWN)) {
+        if ((ui_keys & DP_UI_UP) && vpos < cols) {
+          if (lay.shelf_show) {
+            focus_shelf_strip(ui, &lay);
+          } else {
+            ui->last_sound = DP_UI_SND_EDGE;
           }
           return DP_CATALOG_ACT_NONE;
         }
+        int next = -1;
+        if (ui_keys & DP_UI_LEFT) {
+          if (vpos > 0) next = vpos - 1;
+        } else if (ui_keys & DP_UI_RIGHT) {
+          if (vpos + 1 < vis_count) next = vpos + 1;
+        } else if (ui_keys & DP_UI_UP) {
+          next = vpos - cols;
+        } else if (ui_keys & DP_UI_DOWN) {
+          if (vpos + cols < vis_count) next = vpos + cols;
+          else if ((vpos / cols) < ((vis_count - 1) / cols)) next = vis_count - 1;
+        }
+        if (next < 0 || next >= vis_count || next == vpos) {
+          ui->last_sound = DP_UI_SND_EDGE;
+        } else {
+          ui->selected = vis[next];
+          ui->detail_item = 0;
+          ui->extra_sel = 0;
+          ui->ins_scroll = 0;
+          dp_catalog_ui_set_note(ui, "", 0);
+          grid_ensure_visible(ui, &lay, vis_count, next);
+          ui->last_sound = DP_UI_SND_MOVE;
+        }
+        return DP_CATALOG_ACT_NONE;
+      }
+    } else {
+      if (mouse_clicked) {
+        if (point_in_box(mouse_x, mouse_y, lay.np_x, lay.np_y, lay.np_w, lay.np_h)) {
+          if (is_continue_direct_launch(ui, g)) {
+            ui->last_sound = DP_UI_SND_SELECT;
+            return DP_CATALOG_ACT_PLAY;
+          }
+          open_inspect(ui, cat);
+          return DP_CATALOG_ACT_NONE;
+        }
+        for (int vi = 0; vi < vis_count; vi++) {
+          slot_box box;
+          slot_place(&lay, vi, ui->cam_x, &box);
+          if (point_in_box(mouse_x, mouse_y, box.x, box.y, box.w, box.h)) {
+            if (vi == vpos) {
+              if (ui->search_active && ui->search_query[0]) ui->search_in_results = 1;
+              if (is_continue_direct_launch(ui, g)) {
+                ui->last_sound = DP_UI_SND_SELECT;
+                return DP_CATALOG_ACT_PLAY;
+              }
+              open_inspect(ui, cat);
+            } else {
+              if (ui->search_active && ui->search_query[0]) ui->search_in_results = 1;
+              ui->selected = vis[vi];
+              ui->detail_item = 0;
+              ui->extra_sel = 0;
+              ui->ins_scroll = 0;
+              dp_catalog_ui_set_note(ui, "", 0);
+              ui->last_sound = DP_UI_SND_MOVE;
+            }
+            return DP_CATALOG_ACT_NONE;
+          }
+        }
+      }
+
+      if (ui_keys & DP_UI_BACK) {
+        if (ui->in_system_view && sys_count >= 1) {
+          ui->in_system_view = 0;
+          ui->filter_console[0] = '\0';
+          ui->filter_idx = 0;
+          ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
+          ui->last_sound = DP_UI_SND_BACK;
+          return DP_CATALOG_ACT_NONE;
+        }
+        return catalog_request_quit(ui);
+      }
+      if (ui->tab_idx == 0 && lay.shelf_show && (ui_keys & DP_UI_UP)) {
+        focus_shelf_strip(ui, &lay);
+        return DP_CATALOG_ACT_NONE;
+      }
+      if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
+        /* the row stops at its ends, and bumps there, as the site's does */
+        int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : 1;
+        if (vpos + dir < 0 || vpos + dir >= vis_count) {
+          bump_row(ui, dir);
+          return DP_CATALOG_ACT_NONE;
+        }
+        vpos += dir;
+        ui->selected = vis[vpos];
+        ui->detail_item = 0;
+        ui->extra_sel = 0;
+        ui->ins_scroll = 0;
+        dp_catalog_ui_set_note(ui, "", 0);
+        ui->last_sound = DP_UI_SND_MOVE;
+        return DP_CATALOG_ACT_NONE;
       }
     }
 
-    if (ui_keys & DP_UI_BACK) {
-      if (ui->in_system_view && sys_count >= 1) {
-        ui->in_system_view = 0;
-        ui->filter_console[0] = '\0';
-        ui->filter_idx = 0;
-        ui->cam_x = (float)ui->sys_sel * (float)lay.card_step;
-        ui->last_sound = DP_UI_SND_BACK;
-        return DP_CATALOG_ACT_NONE;
-      }
-      return catalog_request_quit(ui);
-    }
-    if (ui_keys & (DP_UI_LEFT | DP_UI_UP | DP_UI_RIGHT | DP_UI_DOWN)) {
-      /* the row stops at its ends, and bumps there, as the site's does */
-      int dir = (ui_keys & (DP_UI_LEFT | DP_UI_UP)) ? -1 : 1;
-      if (vpos + dir < 0 || vpos + dir >= vis_count) {
-        bump_row(ui, dir);
-        return DP_CATALOG_ACT_NONE;
-      }
-      vpos += dir;
-      ui->selected = vis[vpos];
-      ui->detail_item = 0;
-      ui->extra_sel = 0;
-      ui->ins_scroll = 0;
-      dp_catalog_ui_set_note(ui, "", 0);
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_CATALOG_ACT_NONE;
-    }
     if (ui_keys & DP_UI_ACTIVATE) {
+      if (is_continue_direct_launch(ui, g)) {
+        ui->last_sound = DP_UI_SND_SELECT;
+        return DP_CATALOG_ACT_PLAY;
+      }
       open_inspect(ui, cat);
       return DP_CATALOG_ACT_NONE;
     }
     if (ui_keys & DP_UI_SECONDARY) {
+      if (ui->tab_idx == 0 && !ui->search_active && ui->shelf == DP_CATALOG_SHELF_CONTINUE) {
+        open_inspect(ui, cat);
+        return DP_CATALOG_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_SELECT;
       return DP_CATALOG_ACT_COPIES;
     }
     if (ui_keys & DP_UI_PLAY) {
+      if (ui->tab_idx == 1 && !(g->module_path[0] || g->ported > 0)) {
+        ui->last_sound = DP_UI_SND_EMPTY;
+        return DP_CATALOG_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_SELECT;
       return g->copies_ready ? DP_CATALOG_ACT_PLAY : DP_CATALOG_ACT_SETUP_TO_PLAY;
     }
@@ -7542,6 +9267,16 @@ static int catalog_ui_step_input_body(
   if (ui->detail_item >= nstops) ui->detail_item = nstops - 1;
 
   if (mouse_clicked) {
+    if (L.has_fav_btn) {
+      double top, bottom;
+      ins_room(&L, STOP_EXTRA, &top, &bottom);
+      double fy = L.fav_y - L.scroll_vis;
+      if ((double)mouse_y >= top && (double)mouse_y < bottom &&
+          (double)mouse_x >= L.fav_x - 3.0 && (double)mouse_x < L.fav_x + L.fav_sz + 3.0 &&
+          (double)mouse_y >= fy - 3.0 && (double)mouse_y < fy + L.fav_sz + 3.0) {
+        return toggle_favorite_game(ui, cat, ui->selected, out_game_index);
+      }
+    }
     if (ins_hit_switch(&L, ui, g, mouse_x, mouse_y)) {
       toggle_extra_action(ui, g, ui->extra_sel, profile);
       return DP_CATALOG_ACT_NONE;
@@ -7564,10 +9299,14 @@ static int catalog_ui_step_input_body(
     }
   }
 
+  if (!ui->ins_is_make && (ui_keys & DP_CATALOG_UI_FAVORITE_BIT)) {
+    return toggle_favorite_game(ui, cat, ui->selected, out_game_index);
+  }
   if (ui_keys & DP_UI_BACK) {
     ui->pane = DP_CATALOG_VIEW_ROW;
     ui->ins_reveal_scroll = -1;
     dp_catalog_ui_set_note(ui, "", 0);
+    sync_osk_state(ui);
     ui->last_sound = DP_UI_SND_CLOSE;
     return DP_CATALOG_ACT_NONE;
   }
@@ -7868,8 +9607,31 @@ static int ins_scroll_by(dp_catalog_ui *ui, const dp_catalog *cat, int dy, int i
   return 1;
 }
 
+static int grid_scroll_by(dp_catalog_ui *ui, const dp_catalog *cat, int dy, int immediate) {
+  if (!ui || dy == 0 || !cat || ui->pane != DP_CATALOG_VIEW_ROW || ui->quit_confirm_open) return 0;
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = 0;
+  int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+  if (!is_grid_active(ui, at_sys)) return 0;
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  int vis_count = count_visible_games(ui, cat, -1, NULL);
+  grid_layout gl;
+  compute_grid_layout(ui, &lay, vis_count, &gl);
+  int next = gl.scroll + dy;
+  if (next < 0) next = 0;
+  if (next > gl.max_scroll) next = gl.max_scroll;
+  if (next == gl.scroll) return 0;
+  ui->grid_scroll = next;
+  ui->grid_scroll_thumb_ms = INS_SCROLL_THUMB_MS;
+  if (immediate || ui->motion == DP_MOTION_CALM) ui->grid_scroll_vis = (double)next;
+  return 1;
+}
+
 int dp_catalog_ui_scroll_pixels(dp_catalog_ui *ui, const dp_catalog *cat, int dy) {
-  return ins_scroll_by(ui, cat, dy, 1);
+  if (!ui || dy == 0 || !cat || ui->quit_confirm_open) return 0;
+  if (ui->pane == DP_CATALOG_VIEW_INSPECT) return ins_scroll_by(ui, cat, dy, 1);
+  return grid_scroll_by(ui, cat, dy, 1);
 }
 
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y) {
@@ -7881,13 +9643,18 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
     /* the page's words move, and on a phone the whole page */
     return ins_scroll_by(ui, cat, wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP, 0);
   }
-
-  /* Row wheel pacing matching src/scripts/launcher.ts: at most one move per 130 ms. */
-  if (ui->wheel_has_last && ui->anim_ms < ui->wheel_last_ms + 130u) return 0;
+  if (ui->osk.open) return 0;
 
   console_entry systems[MAX_FILTER_CONSOLES];
   int sys_count = 0;
   int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
+
+  if (is_grid_active(ui, at_sys)) {
+    return grid_scroll_by(ui, cat, wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP, 0);
+  }
+
+  /* Row wheel pacing matching src/scripts/launcher.ts: at most one move per 130 ms. */
+  if (ui->wheel_has_last && ui->anim_ms < ui->wheel_last_ms + 130u) return 0;
 
   if (at_sys) {
     if (sys_count <= 1) return 0;
@@ -7984,6 +9751,7 @@ int dp_catalog_ui_drag(
     ui->hover_y = -1;
   }
   ui->mouse_down = next_down;
+  ui->osk.mouse_down = next_down;
   if (!cat || ui->pane != DP_CATALOG_VIEW_ROW || ui->quit_confirm_open) {
     ui->drag_active = 0;
     ui->drag_moved = 0;
@@ -7992,11 +9760,65 @@ int dp_catalog_ui_drag(
 
   catalog_layout lay;
   compute_layout(ui, cat, &lay);
+  if (ui->osk.open && dp_osk_ui_contains_point(&ui->osk, lay.w, lay.h, lay.h - lay.bot_h - 6, mouse_x, mouse_y)) {
+    if (!mouse_down) {
+      ui->drag_active = 0;
+      ui->drag_moved = 0;
+    }
+    return 0;
+  }
   console_entry systems[MAX_FILTER_CONSOLES];
   int sys_count = 0;
   int at_sys = is_at_systems_level(ui, cat, systems, &sys_count);
   vis_list vl;
   int vis_count = vis_list_collect(&vl, ui, cat);
+
+  /* Vertical touch/pointer drag scrolling in Grid View */
+  if (is_grid_active(ui, at_sys)) {
+    grid_layout gl;
+    compute_grid_layout(ui, &lay, vis_count, &gl);
+    vis_list_free(&vl);
+    if (gl.max_scroll <= 0) {
+      ui->drag_active = 0;
+      ui->drag_moved = 0;
+      return 0;
+    }
+    if (mouse_down) {
+      if (!ui->drag_active) {
+        if (mouse_y >= gl.band_y0 && mouse_y < gl.band_y1 && mouse_x >= 0 && mouse_x < lay.w) {
+          ui->drag_active = 1;
+          ui->drag_moved = 0;
+          ui->drag_start_x = mouse_x;
+          ui->drag_start_y = mouse_y;
+          ui->drag_start_cam_x = (float)gl.scroll;
+        }
+        return 0;
+      }
+      int dx = mouse_x - ui->drag_start_x;
+      int dy = mouse_y - ui->drag_start_y;
+      int adx = dx < 0 ? -dx : dx;
+      int ady = dy < 0 ? -dy : dy;
+      if (!ui->drag_moved) {
+        if (ady < 8 || ady < adx) return 0;
+        ui->drag_moved = 1;
+      }
+      int next_s = js_round((double)ui->drag_start_cam_x - (double)dy);
+      if (next_s < 0) next_s = 0;
+      if (next_s > gl.max_scroll) next_s = gl.max_scroll;
+      ui->grid_scroll = next_s;
+      ui->grid_scroll_vis = (double)next_s;
+      ui->grid_scroll_thumb_ms = INS_SCROLL_THUMB_MS;
+      return 1;
+    }
+    if (ui->drag_active) {
+      int was_moved = ui->drag_moved;
+      ui->drag_active = 0;
+      ui->drag_moved = 0;
+      if (was_moved && out_suppress_click) *out_suppress_click = 1;
+    }
+    return 0;
+  }
+
   int count = at_sys ? sys_count : vis_count;
   if (count <= 1) {
     vis_list_free(&vl);
@@ -8012,7 +9834,8 @@ int dp_catalog_ui_drag(
 
   if (mouse_down) {
     if (!ui->drag_active) {
-      if (mouse_y >= lay.top_h && mouse_y < lay.h - lay.bot_h && mouse_x >= 0 && mouse_x < lay.w) {
+      int min_y = lay.shelf_show ? (lay.shelf_y + lay.shelf_h + 3) : lay.top_h;
+      if (mouse_y >= min_y && mouse_y < lay.h - lay.bot_h && mouse_x >= 0 && mouse_x < lay.w) {
         ui->drag_active = 1;
         ui->drag_moved = 0;
         ui->drag_start_x = mouse_x;
@@ -8180,6 +10003,7 @@ void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat) {
     ui->clip_still_game = -1;
   }
 
+  sync_shelf_defaults(ui, cat);
   clamp_state(ui, cat);
 
   if (ui->pane == DP_CATALOG_VIEW_INSPECT) {

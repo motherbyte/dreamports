@@ -29,11 +29,24 @@
 #define DP_MAX_GAMEPADS 8
 #define DP_UI_SFX_VOICES 8
 #define DP_PAD_COMBO_WINDOW_MS 45u
-#define DP_STICK_ENGAGE 0.28
-#define DP_STICK_RELEASE 0.20
+#define DP_DEFAULT_STICK_DEADZONE_PCT 22
+#define DP_HOTPLUG_QUEUE_CAP 16
 #define DP_TRIGGER_ENGAGE 8192
 #define DP_TRIGGER_RELEASE 5120
 #define MAX_PICKED_FILES 64
+
+typedef struct dp_hud_slot_state {
+  SDL_Texture *texture;
+  int width;
+  int height;
+  int anchor;
+  int margin_x;
+  int margin_y;
+  int offset_x;
+  int offset_y;
+  uint8_t alpha;
+  int active;
+} dp_hud_slot_state;
 
 typedef struct dp_ui_sfx_voice {
   _Atomic int state; /* 0 = free, 1 = active */
@@ -87,6 +100,16 @@ struct dp_host {
   SDL_Gamepad *gamepads[DP_MAX_GAMEPADS];
   SDL_JoystickID gamepad_ids[DP_MAX_GAMEPADS];
   int gamepad_count;
+  SDL_JoystickID port_ids[DP_MAX_GAMEPAD_PORTS];
+  uint8_t port_lstick_dir[DP_MAX_GAMEPAD_PORTS];
+  uint8_t port_rstick_dir[DP_MAX_GAMEPAD_PORTS];
+  uint8_t port_lt_active[DP_MAX_GAMEPAD_PORTS];
+  uint8_t port_rt_active[DP_MAX_GAMEPAD_PORTS];
+  int stick_deadzone_pct;
+  int rumble_level;
+  dp_host_hotplug hotplug_queue[DP_HOTPLUG_QUEUE_CAP];
+  int hotplug_head;
+  int hotplug_count;
   int pad_style;
 
   int tex_width;
@@ -109,6 +132,36 @@ struct dp_host {
   int headless;
   dp_gpu_mode gpu_mode;
   dp_gpu_backend *gpu;
+  SDL_Texture *gpu_direct_tex;
+  void *gpu_direct_handle;
+  int gpu_direct_w;
+  int gpu_direct_h;
+  int gpu_direct_active;
+  int gpu_direct_flip_v;
+  int gpu_direct_scale_mode;
+  uint32_t *gpu_readback_buf;
+  size_t gpu_readback_cap;
+  int gpu_last_w;
+  int gpu_last_h;
+  int gpu_last_has_cpu;
+  dp_display_filter display_filter;
+  SDL_Texture *filter_row_tex;
+  SDL_Texture *filter_col_tex;
+  dp_display_filter filter_cache_mode;
+  int filter_cache_src_w;
+  int filter_cache_src_h;
+  int filter_cache_dst_w;
+  int filter_cache_dst_h;
+  SDL_Texture *yuv_tex;
+  int yuv_src_w;
+  int yuv_src_h;
+  uint32_t yuv_colorspace;
+  int yuv_dst_x;
+  int yuv_dst_y;
+  int yuv_dst_w;
+  int yuv_dst_h;
+  uint8_t yuv_alpha;
+  int yuv_active;
   double sound_rate;
   double output_rate;
   dp_ui_sfx_voice *ui_voices;
@@ -166,14 +219,7 @@ struct dp_host {
   int dialog_count;
   char dialog_error[256];
 
-  SDL_Texture *overlay_texture;
-  int overlay_width;
-  int overlay_height;
-  int overlay_margin_x;
-  int overlay_margin_y;
-  int overlay_offset_y;
-  uint8_t overlay_alpha;
-  int overlay_active;
+  dp_hud_slot_state hud[DP_HUD_SLOT_COUNT];
   SDL_Texture *cover_texture;
   int cover_width;
   int cover_height;
@@ -196,6 +242,9 @@ struct dp_host {
   int touch_controls_visible;
   dp_touch_ui touch_ui;
   dp_touch_layout touch_layout;
+  char touch_console_id[32];
+  int has_custom_touch;
+  dp_touch_custom_layout custom_touch;
   int view_w; /* how much of the game its frames were last asked to show; 0 by 0 for a game never asked */
   int view_h;
   const dp_console_controls *controls_ref;
@@ -358,8 +407,38 @@ static dp_key_code dp_key_from_sdl(SDL_Scancode sc) {
   return DP_KEY_NONE;
 }
 
-/* Circular radial deadzone (~0.28 engage / ~0.20 release) with 8-way sector hysteresis. */
-static uint8_t sample_radial_stick_dirs(int16_t x, int16_t y, uint8_t prev_mask) {
+/* Circular radial deadzone with configurable percentage (5..40) and smooth outer rescaling. */
+static void apply_radial_deadzone_i16(int16_t ix, int16_t iy, int deadzone_pct, int16_t *ox, int16_t *oy) {
+  int pct = deadzone_pct < 5 ? 5 : (deadzone_pct > 40 ? 40 : deadzone_pct);
+  double nx = (double)ix / 32767.0;
+  double ny = (double)iy / 32767.0;
+  if (nx < -1.0) nx = -1.0;
+  else if (nx > 1.0) nx = 1.0;
+  if (ny < -1.0) ny = -1.0;
+  else if (ny > 1.0) ny = 1.0;
+  double dz = (double)pct / 100.0;
+  double mag = SDL_sqrt(nx * nx + ny * ny);
+  if (mag <= dz || dz >= 0.99) {
+    if (ox) *ox = 0;
+    if (oy) *oy = 0;
+    return;
+  }
+  double scaled = (mag - dz) / (1.0 - dz);
+  if (scaled > 1.0) scaled = 1.0;
+  double k = (scaled / mag) * 32767.0;
+  long rx = (long)llround(nx * k);
+  long ry = (long)llround(ny * k);
+  if (rx < -32767) rx = -32767;
+  else if (rx > 32767) rx = 32767;
+  if (ry < -32767) ry = -32767;
+  else if (ry > 32767) ry = 32767;
+  if (ox) *ox = (int16_t)rx;
+  if (oy) *oy = (int16_t)ry;
+}
+
+/* Circular radial deadzone with configurable threshold and 8-way sector hysteresis. */
+static uint8_t sample_radial_stick_dirs(int16_t x, int16_t y, uint8_t prev_mask, int deadzone_pct) {
+  int pct = deadzone_pct < 5 ? 5 : (deadzone_pct > 40 ? 40 : deadzone_pct);
   double nx = (double)x / 32767.0;
   double ny = (double)y / 32767.0;
   if (nx < -1.0) nx = -1.0;
@@ -367,7 +446,10 @@ static uint8_t sample_radial_stick_dirs(int16_t x, int16_t y, uint8_t prev_mask)
   if (ny < -1.0) ny = -1.0;
   if (ny > 1.0) ny = 1.0;
   double mag = SDL_sqrt(nx * nx + ny * ny);
-  double mag_thresh = prev_mask ? DP_STICK_RELEASE : DP_STICK_ENGAGE;
+  double engage = (double)pct / 100.0;
+  double release = engage * 0.72;
+  if (release < 0.03) release = 0.03;
+  double mag_thresh = prev_mask ? release : engage;
   if (mag < mag_thresh) return 0u;
   double ax = SDL_fabs(nx) / mag;
   double ay = SDL_fabs(ny) / mag;
@@ -387,8 +469,13 @@ static uint8_t step_trigger_hyst(int16_t val, uint8_t prev) {
   return prev ? (val >= DP_TRIGGER_RELEASE ? 1u : 0u) : (val > DP_TRIGGER_ENGAGE ? 1u : 0u);
 }
 
-static uint32_t sample_sdl_pad_mask(dp_host *host, SDL_Gamepad *pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, int16_t lt, int16_t rt) {
-  if (!pad || !host) return 0u;
+static uint32_t sample_sdl_pad_mask_state(
+  SDL_Gamepad *pad,
+  int16_t lx, int16_t ly, int16_t rx, int16_t ry, int16_t lt, int16_t rt,
+  int deadzone_pct,
+  uint8_t *lstick_dir, uint8_t *rstick_dir, uint8_t *lt_act, uint8_t *rt_act
+) {
+  if (!pad) return 0u;
   uint32_t m = 0u;
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH)) m |= (1u << DP_PAD_A);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)) m |= (1u << DP_PAD_B);
@@ -396,10 +483,10 @@ static uint32_t sample_sdl_pad_mask(dp_host *host, SDL_Gamepad *pad, int16_t lx,
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH)) m |= (1u << DP_PAD_Y);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER)) m |= (1u << DP_PAD_LB);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER)) m |= (1u << DP_PAD_RB);
-  host->lt_active = step_trigger_hyst(lt, host->lt_active);
-  host->rt_active = step_trigger_hyst(rt, host->rt_active);
-  if (host->lt_active) m |= (1u << DP_PAD_LT);
-  if (host->rt_active) m |= (1u << DP_PAD_RT);
+  *lt_act = step_trigger_hyst(lt, *lt_act);
+  *rt_act = step_trigger_hyst(rt, *rt_act);
+  if (*lt_act) m |= (1u << DP_PAD_LT);
+  if (*rt_act) m |= (1u << DP_PAD_RT);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_BACK)) m |= (1u << DP_PAD_BACK);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START)) m |= (1u << DP_PAD_START);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK)) m |= (1u << DP_PAD_LS);
@@ -408,17 +495,25 @@ static uint32_t sample_sdl_pad_mask(dp_host *host, SDL_Gamepad *pad, int16_t lx,
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) m |= (1u << DP_PAD_DPAD_DOWN);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) m |= (1u << DP_PAD_DPAD_LEFT);
   if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) m |= (1u << DP_PAD_DPAD_RIGHT);
-  host->lstick_dir_mask = sample_radial_stick_dirs(lx, ly, host->lstick_dir_mask);
-  host->rstick_dir_mask = sample_radial_stick_dirs(rx, ry, host->rstick_dir_mask);
-  if (host->lstick_dir_mask & 0x04u) m |= (1u << DP_PAD_LSTICK_UP);
-  if (host->lstick_dir_mask & 0x08u) m |= (1u << DP_PAD_LSTICK_DOWN);
-  if (host->lstick_dir_mask & 0x01u) m |= (1u << DP_PAD_LSTICK_LEFT);
-  if (host->lstick_dir_mask & 0x02u) m |= (1u << DP_PAD_LSTICK_RIGHT);
-  if (host->rstick_dir_mask & 0x04u) m |= (1u << DP_PAD_RSTICK_UP);
-  if (host->rstick_dir_mask & 0x08u) m |= (1u << DP_PAD_RSTICK_DOWN);
-  if (host->rstick_dir_mask & 0x01u) m |= (1u << DP_PAD_RSTICK_LEFT);
-  if (host->rstick_dir_mask & 0x02u) m |= (1u << DP_PAD_RSTICK_RIGHT);
+  *lstick_dir = sample_radial_stick_dirs(lx, ly, *lstick_dir, deadzone_pct);
+  *rstick_dir = sample_radial_stick_dirs(rx, ry, *rstick_dir, deadzone_pct);
+  if (*lstick_dir & 0x04u) m |= (1u << DP_PAD_LSTICK_UP);
+  if (*lstick_dir & 0x08u) m |= (1u << DP_PAD_LSTICK_DOWN);
+  if (*lstick_dir & 0x01u) m |= (1u << DP_PAD_LSTICK_LEFT);
+  if (*lstick_dir & 0x02u) m |= (1u << DP_PAD_LSTICK_RIGHT);
+  if (*rstick_dir & 0x04u) m |= (1u << DP_PAD_RSTICK_UP);
+  if (*rstick_dir & 0x08u) m |= (1u << DP_PAD_RSTICK_DOWN);
+  if (*rstick_dir & 0x01u) m |= (1u << DP_PAD_RSTICK_LEFT);
+  if (*rstick_dir & 0x02u) m |= (1u << DP_PAD_RSTICK_RIGHT);
   return m;
+}
+
+static uint32_t sample_sdl_pad_mask(dp_host *host, SDL_Gamepad *pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, int16_t lt, int16_t rt) {
+  if (!pad || !host) return 0u;
+  return sample_sdl_pad_mask_state(
+    pad, lx, ly, rx, ry, lt, rt, host->stick_deadzone_pct,
+    &host->lstick_dir_mask, &host->rstick_dir_mask, &host->lt_active, &host->rt_active
+  );
 }
 
 static void set_err(char *buf, size_t size, const char *prefix, const char *detail) {
@@ -517,6 +612,38 @@ static int find_gamepad_slot(const dp_host *host, SDL_JoystickID id) {
   return -1;
 }
 
+static int find_gamepad_port(const dp_host *host, SDL_JoystickID id) {
+  if (!host || id == 0) return -1;
+  for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
+    if (host->port_ids[p] == id) return p;
+  }
+  return -1;
+}
+
+static SDL_Gamepad *gamepad_for_port(const dp_host *host, int port) {
+  if (!host || port < 0 || port >= DP_MAX_GAMEPAD_PORTS) return NULL;
+  SDL_JoystickID id = host->port_ids[port];
+  if (id == 0) return NULL;
+  int idx = find_gamepad_slot(host, id);
+  return idx >= 0 ? host->gamepads[idx] : NULL;
+}
+
+static void push_hotplug_event(dp_host *host, int connected, int port, int style, const char *name) {
+  if (!host) return;
+  int tail = (host->hotplug_head + host->hotplug_count) % DP_HOTPLUG_QUEUE_CAP;
+  if (host->hotplug_count == DP_HOTPLUG_QUEUE_CAP) {
+    host->hotplug_head = (host->hotplug_head + 1) % DP_HOTPLUG_QUEUE_CAP;
+  } else {
+    host->hotplug_count++;
+  }
+  dp_host_hotplug *e = &host->hotplug_queue[tail];
+  memset(e, 0, sizeof *e);
+  e->connected = connected ? 1 : 0;
+  e->port = port;
+  e->pad_style = style;
+  snprintf(e->name, sizeof e->name, "%s", (name && name[0]) ? name : "Controller");
+}
+
 static void focus_gamepad_slot(dp_host *host, int idx) {
   if (!host || idx < 0 || idx >= host->gamepad_count) return;
   if (host->gamepad == host->gamepads[idx] && host->gamepad_id == host->gamepad_ids[idx]) return;
@@ -526,7 +653,7 @@ static void focus_gamepad_slot(dp_host *host, int idx) {
   reset_pad_transient_state(host);
 }
 
-static void add_gamepad_id(dp_host *host, SDL_JoystickID id) {
+static void add_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) {
   if (!host || host->gamepad_count >= DP_MAX_GAMEPADS) return;
   if (find_gamepad_slot(host, id) >= 0) return;
   SDL_Gamepad *pad = SDL_OpenGamepad(id);
@@ -534,13 +661,36 @@ static void add_gamepad_id(dp_host *host, SDL_JoystickID id) {
   int slot = host->gamepad_count++;
   host->gamepads[slot] = pad;
   host->gamepad_ids[slot] = id;
+
+  int assigned_port = -1;
+  for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
+    if (host->port_ids[p] == 0) {
+      host->port_ids[p] = id;
+      host->port_lstick_dir[p] = 0u;
+      host->port_rstick_dir[p] = 0u;
+      host->port_lt_active[p] = 0u;
+      host->port_rt_active[p] = 0u;
+      assigned_port = p;
+      (void)SDL_SetGamepadPlayerIndex(pad, p);
+      break;
+    }
+  }
+  if (emit_event) {
+    push_hotplug_event(host, 1, assigned_port, pad_style_from_sdl(pad), SDL_GetGamepadName(pad));
+  }
   if (!host->gamepad) focus_gamepad_slot(host, slot);
 }
 
-static void remove_gamepad_id(dp_host *host, SDL_JoystickID id) {
+static void remove_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) {
   if (!host) return;
   int idx = find_gamepad_slot(host, id);
   if (idx < 0) return;
+  int port = find_gamepad_port(host, id);
+  int style = pad_style_from_sdl(host->gamepads[idx]);
+  char name_buf[128];
+  const char *raw_name = SDL_GetGamepadName(host->gamepads[idx]);
+  snprintf(name_buf, sizeof name_buf, "%s", (raw_name && raw_name[0]) ? raw_name : "Controller");
+
   int was_active = (host->gamepad_id == id);
   SDL_CloseGamepad(host->gamepads[idx]);
   for (int i = idx; i + 1 < host->gamepad_count; i++) {
@@ -550,12 +700,31 @@ static void remove_gamepad_id(dp_host *host, SDL_JoystickID id) {
   host->gamepad_count--;
   host->gamepads[host->gamepad_count] = NULL;
   host->gamepad_ids[host->gamepad_count] = 0;
+
+  if (port >= 0 && port < DP_MAX_GAMEPAD_PORTS) {
+    host->port_ids[port] = 0;
+    host->port_lstick_dir[port] = 0u;
+    host->port_rstick_dir[port] = 0u;
+    host->port_lt_active[port] = 0u;
+    host->port_rt_active[port] = 0u;
+  }
+  if (emit_event) {
+    push_hotplug_event(host, 0, port, style, name_buf);
+  }
   if (was_active) {
     host->gamepad = NULL;
     host->gamepad_id = 0;
     host->pad_style = 0;
     reset_pad_transient_state(host);
-    if (host->gamepad_count > 0) focus_gamepad_slot(host, 0);
+    int fallback = -1;
+    for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
+      if (host->port_ids[p] != 0) {
+        fallback = find_gamepad_slot(host, host->port_ids[p]);
+        if (fallback >= 0) break;
+      }
+    }
+    if (fallback < 0 && host->gamepad_count > 0) fallback = 0;
+    if (fallback >= 0) focus_gamepad_slot(host, fallback);
   }
 }
 
@@ -565,7 +734,7 @@ static void open_all_gamepads(dp_host *host) {
   SDL_JoystickID *ids = SDL_GetGamepads(&count);
   if (!ids) return;
   for (int i = 0; i < count && host->gamepad_count < DP_MAX_GAMEPADS; i++) {
-    add_gamepad_id(host, ids[i]);
+    add_gamepad_id(host, ids[i], 0);
   }
   SDL_free(ids);
 }
@@ -893,7 +1062,16 @@ static void lay_touch_out(dp_host *host, int game_w, int game_h, int shown, dp_t
     sa.bottom = real_inset(units_h - (srect.y + srect.h), win_h, units_h);
   }
 
-  dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, game_w, game_h, shown, out);
+  if (host->has_custom_touch) {
+    dp_touch_ui_compute_layout_custom(
+      win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa,
+      game_w, game_h, shown,
+      host->touch_console_id[0] ? host->touch_console_id : NULL,
+      &host->custom_touch, out
+    );
+  } else {
+    dp_touch_ui_compute_layout(win_w, win_h, dp_screen_scale_step(get_system_scale(host)), &sa, game_w, game_h, shown, out);
+  }
 }
 
 /* Lays the touch buttons and the game's picture out. The room is measured for the game's original screen, and a frame
@@ -1508,7 +1686,27 @@ static int open_window(dp_host *host, const dp_host_config *config) {
   host->window = SDL_CreateWindowWithProperties(props);
   SDL_DestroyProperties(props);
   if (!host->window) return 0;
-  host->renderer = SDL_CreateRenderer(host->window, NULL);
+  host->renderer = NULL;
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+  if (!getenv("SDL_RENDER_DRIVER") && config->gpu_mode != DP_GPU_MODE_GLES2) {
+    const char *vdrv = SDL_GetCurrentVideoDriver();
+    int allow_gpu_ren = (!host->headless && (!vdrv || strcmp(vdrv, "dummy") != 0)) ||
+                        (vdrv && strcmp(vdrv, "offscreen") == 0 &&
+                         (config->gpu_mode == DP_GPU_MODE_AUTO || config->gpu_mode == DP_GPU_MODE_SDL3));
+    if (allow_gpu_ren) {
+      SDL_PropertiesID rprops = SDL_CreateProperties();
+      if (rprops) {
+        SDL_SetStringProperty(rprops, SDL_PROP_RENDERER_CREATE_NAME_STRING, "gpu");
+        SDL_SetPointerProperty(rprops, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, host->window);
+        SDL_SetBooleanProperty(rprops, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
+        SDL_SetBooleanProperty(rprops, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
+        host->renderer = SDL_CreateRendererWithProperties(rprops);
+        SDL_DestroyProperties(rprops);
+      }
+    }
+  }
+#endif
+  if (!host->renderer) host->renderer = SDL_CreateRenderer(host->window, NULL);
   if (!host->renderer) return 0;
   if (!host->headless) SDL_ShowWindow(host->window);
 
@@ -1592,6 +1790,36 @@ void dp_host_set_fullscreen(dp_host *host, int on) {
   host->fullscreen_asked_ms = SDL_GetTicks();
 }
 
+static void clear_gpu_direct_tex(dp_host *host) {
+  if (!host) return;
+  if (host->gpu_direct_tex) {
+    SDL_DestroyTexture(host->gpu_direct_tex);
+    host->gpu_direct_tex = NULL;
+  }
+  host->gpu_direct_handle = NULL;
+  host->gpu_direct_w = 0;
+  host->gpu_direct_h = 0;
+  host->gpu_direct_active = 0;
+  host->gpu_direct_flip_v = 0;
+  host->gpu_direct_scale_mode = -1;
+}
+
+static void clear_filter_textures(dp_host *host) {
+  if (!host) return;
+  if (host->filter_row_tex) {
+    SDL_DestroyTexture(host->filter_row_tex);
+    host->filter_row_tex = NULL;
+  }
+  if (host->filter_col_tex) {
+    SDL_DestroyTexture(host->filter_col_tex);
+    host->filter_col_tex = NULL;
+  }
+  host->filter_cache_src_w = 0;
+  host->filter_cache_src_h = 0;
+  host->filter_cache_dst_w = 0;
+  host->filter_cache_dst_h = 0;
+}
+
 dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t error_size) {
   if (!config || config->screen_width <= 0 || config->screen_height <= 0) {
     set_err(error_buf, error_size, "invalid screen dimensions", NULL);
@@ -1613,8 +1841,12 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   }
 
   host->tex_scale_mode = -1;
+  host->gpu_direct_scale_mode = -1;
   host->display_index = -1;
   host->screensaver_allowed = 1;
+  host->stick_deadzone_pct = DP_DEFAULT_STICK_DEADZONE_PCT;
+  host->rumble_level = 2;
+  host->display_filter = DP_FILTER_SHARP;
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->display_scale = config->display_scale;
   host->native_ui = config->native_ui ? 1 : 0;
@@ -1634,7 +1866,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
                        host->has_touch, host->touch_x, host->touch_y, host->touch_w, host->touch_h);
   host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
   host->clear_rgba = config->clear_rgba ? config->clear_rgba : 0xFF000000u;
-  host->overlay_alpha = 255u;
+  for (int i = 0; i < DP_HUD_SLOT_COUNT; i++) host->hud[i].alpha = 255u;
   init_button_map(host, config);
 
   host->ui_scale = config->ui_scale;
@@ -1709,8 +1941,13 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->integer_scale = config->integer_scale ? 1 : 0;
   host->display_scale = config->display_scale;
   host->native_ui = next_native_ui;
-  if (was_native_ui != next_native_ui) host->cover_active = 0;
+  if (was_native_ui != next_native_ui) {
+    host->cover_active = 0;
+    if (!next_native_ui) host->yuv_active = 0;
+  }
+  host->gpu_direct_active = 0;
   if (host->gpu_mode != config->gpu_mode) {
+    clear_gpu_direct_tex(host);
     dp_gpu_backend_destroy(host->gpu);
     host->gpu = NULL;
     host->gpu_mode = config->gpu_mode;
@@ -1884,6 +2121,7 @@ static uint32_t ui_key_from_scancode(SDL_Scancode sc) {
     case SDL_SCANCODE_RIGHTBRACKET: return DP_UI_PAGE_NEXT | DP_UI_TAB_NEXT;
     case SDL_SCANCODE_SLASH: return DP_UI_SEARCH;
     case SDL_SCANCODE_G: return DP_UI_GET_GAMES;
+    case SDL_SCANCODE_F5: return DP_UI_PLAY;
     default: return 0u;
   }
 }
@@ -2033,9 +2271,56 @@ void dp_host_set_rebind_mode(dp_host *host, int enabled) {
   host->pad_combo_before = 0;
 }
 
+static int rumble_pad_gated(const dp_host *host, SDL_Gamepad *pad, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms) {
+  if (!host || host->headless || !pad) return 0;
+  if (host->rumble_level <= 0) {
+    if (low_frequency == 0u && high_frequency == 0u) (void)SDL_RumbleGamepad(pad, 0u, 0u, 0u);
+    return 0;
+  }
+  uint16_t lo = low_frequency;
+  uint16_t hi = high_frequency;
+  if (host->rumble_level == 1) {
+    lo = (uint16_t)(((uint32_t)lo * 40u + 50u) / 100u);
+    hi = (uint16_t)(((uint32_t)hi * 40u + 50u) / 100u);
+  }
+  return SDL_RumbleGamepad(pad, lo, hi, duration_ms) ? 1 : 0;
+}
+
 int dp_host_rumble(dp_host *host, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms) {
-  if (!host || host->headless || !host->gamepad) return 0;
-  return SDL_RumbleGamepad(host->gamepad, low_frequency, high_frequency, duration_ms) ? 1 : 0;
+  if (!host) return 0;
+  return rumble_pad_gated(host, host->gamepad, low_frequency, high_frequency, duration_ms);
+}
+
+int dp_host_rumble_port(dp_host *host, int port, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms) {
+  if (!host) return 0;
+  return rumble_pad_gated(host, gamepad_for_port(host, port), low_frequency, high_frequency, duration_ms);
+}
+
+void dp_host_set_stick_deadzone(dp_host *host, int percent) {
+  if (!host) return;
+  if (percent < 5) percent = 5;
+  else if (percent > 40) percent = 40;
+  host->stick_deadzone_pct = percent;
+}
+
+int dp_host_get_stick_deadzone(const dp_host *host) {
+  return host ? host->stick_deadzone_pct : DP_DEFAULT_STICK_DEADZONE_PCT;
+}
+
+void dp_host_set_rumble_level(dp_host *host, int level) {
+  if (!host) return;
+  if (level < 0) level = 0;
+  else if (level > 2) level = 2;
+  host->rumble_level = level;
+  if (level == 0 && !host->headless) {
+    for (int i = 0; i < host->gamepad_count; i++) {
+      if (host->gamepads[i]) (void)SDL_RumbleGamepad(host->gamepads[i], 0u, 0u, 0u);
+    }
+  }
+}
+
+int dp_host_get_rumble_level(const dp_host *host) {
+  return host ? host->rumble_level : 2;
 }
 
 /* Hides the OS cursor immediately during gamepad use (windowed or fullscreen) and after 3 s idle in fullscreen. */
@@ -2154,6 +2439,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
           event_edges |= (ev.key.mod & SDL_KMOD_SHIFT) ? DP_UI_THEME : DP_UI_SOUND;
         } else if (host->text_input_active && ev.key.scancode == SDL_SCANCODE_SPACE) {
           /* Suppress Space->Activate while typing into search/text fields so multi-word typing works. */
+        } else if ((ev.key.scancode == SDL_SCANCODE_RETURN || ev.key.scancode == SDL_SCANCODE_KP_ENTER) &&
+                   (ev.key.mod & SDL_KMOD_SHIFT) && !host->text_input_active) {
+          event_edges |= DP_UI_PLAY;
         } else {
           uint32_t kb = ui_key_from_scancode(ev.key.scancode);
           event_edges |= kb;
@@ -2284,7 +2572,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       host->system_theme = dp_sys_theme_from_sdl(SDL_GetSystemTheme());
       out->system_theme_changed = 1;
     } else if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
-      add_gamepad_id(host, ev.gdevice.which);
+      add_gamepad_id(host, ev.gdevice.which, 1);
     } else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
       int idx = find_gamepad_slot(host, ev.gbutton.which);
       if (idx >= 0 && ev.gbutton.which != host->gamepad_id) {
@@ -2311,7 +2599,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     } else if (ev.type == SDL_EVENT_FINGER_CANCELED) {
       handle_touch_pointer(host, (uint64_t)ev.tfinger.fingerID, DP_TOUCH_CANCEL, ev.tfinger.x, ev.tfinger.y, touch_event_ms(host, &ev));
     } else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED) {
-      remove_gamepad_id(host, ev.gdevice.which);
+      remove_gamepad_id(host, ev.gdevice.which, 1);
     }
   }
 
@@ -2354,10 +2642,8 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
     ry = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_RIGHTY);
     lt = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
     rt = (int16_t)SDL_GetGamepadAxis(host->gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-    out->input.left_x = lx;
-    out->input.left_y = ly;
-    out->input.right_x = rx;
-    out->input.right_y = ry;
+    apply_radial_deadzone_i16(lx, ly, host->stick_deadzone_pct, &out->input.left_x, &out->input.left_y);
+    apply_radial_deadzone_i16(rx, ry, host->stick_deadzone_pct, &out->input.right_x, &out->input.right_y);
     out->input.trigger_l = lt > 0 ? (uint8_t)(lt >> 7) : 0u;
     out->input.trigger_r = rt > 0 ? (uint8_t)(rt >> 7) : 0u;
 
@@ -2728,50 +3014,190 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   }
 }
 
-int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y) {
-  if (!host) return 0;
-  if (!overlay || !overlay->pixels || overlay->width <= 0 || overlay->height <= 0) {
-    host->overlay_active = 0;
-    host->overlay_offset_y = 0;
-    host->overlay_alpha = 255u;
+static int set_hud_slot_internal(
+  dp_host *host,
+  int slot,
+  const dp_frame *frame,
+  int anchor,
+  int margin_x,
+  int margin_y,
+  uint8_t alpha
+) {
+  if (!host || slot < 0 || slot >= DP_HUD_SLOT_COUNT) return 0;
+  dp_hud_slot_state *hs = &host->hud[slot];
+  if (!frame || !frame->pixels || frame->width <= 0 || frame->height <= 0) {
+    hs->active = 0;
+    hs->offset_x = 0;
+    hs->offset_y = 0;
+    hs->alpha = 255u;
     return 1;
   }
-  host->overlay_margin_x = margin_x >= 0 ? margin_x : 8;
-  host->overlay_margin_y = margin_y >= 0 ? margin_y : 8;
-  host->overlay_offset_y = 0;
-  host->overlay_alpha = 255u;
-  host->overlay_active = 1;
-  if (host->headless || !host->renderer) {
-    host->overlay_width = overlay->width;
-    host->overlay_height = overlay->height;
+  if (anchor < DP_HUD_TOP_RIGHT || anchor > DP_HUD_TOP_CENTER) anchor = DP_HUD_TOP_RIGHT;
+  hs->anchor = anchor;
+  hs->margin_x = margin_x >= 0 ? margin_x : 8;
+  hs->margin_y = margin_y >= 0 ? margin_y : 8;
+  hs->offset_x = 0;
+  hs->offset_y = 0;
+  hs->alpha = alpha;
+  hs->active = 1;
+  if (!host->renderer) {
+    hs->width = frame->width;
+    hs->height = frame->height;
     return 1;
   }
-  if (!host->overlay_texture || host->overlay_width != overlay->width || host->overlay_height != overlay->height) {
-    if (host->overlay_texture) {
-      SDL_DestroyTexture(host->overlay_texture);
-      host->overlay_texture = NULL;
+  if (!hs->texture || hs->width != frame->width || hs->height != frame->height) {
+    if (hs->texture) {
+      SDL_DestroyTexture(hs->texture);
+      hs->texture = NULL;
     }
-    host->overlay_texture = SDL_CreateTexture(
+    hs->texture = SDL_CreateTexture(
       host->renderer,
-      SDL_PIXELFORMAT_ABGR8888,
+      SDL_PIXELFORMAT_RGBA32,
       SDL_TEXTUREACCESS_STREAMING,
-      overlay->width,
-      overlay->height
+      frame->width,
+      frame->height
     );
-    if (!host->overlay_texture) return 0;
-    SDL_SetTextureScaleMode(host->overlay_texture, SDL_SCALEMODE_NEAREST);
-    SDL_SetTextureBlendMode(host->overlay_texture, SDL_BLENDMODE_BLEND);
-    host->overlay_width = overlay->width;
-    host->overlay_height = overlay->height;
+    if (!hs->texture) {
+      hs->active = 0;
+      return 0;
+    }
+    SDL_SetTextureScaleMode(hs->texture, SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureBlendMode(hs->texture, SDL_BLENDMODE_BLEND);
+    hs->width = frame->width;
+    hs->height = frame->height;
   }
-  int stride = overlay->stride_pixels > 0 ? overlay->stride_pixels : overlay->width;
-  return SDL_UpdateTexture(host->overlay_texture, NULL, overlay->pixels, stride * (int)sizeof(uint32_t)) ? 1 : 0;
+  int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
+  if (!SDL_UpdateTexture(hs->texture, NULL, frame->pixels, stride * (int)sizeof(uint32_t))) {
+    hs->active = 0;
+    return 0;
+  }
+  return 1;
+}
+
+void dp_host_set_hud_slot(
+  dp_host *host,
+  int slot,
+  const dp_frame *frame,
+  int anchor,
+  int margin_x,
+  int margin_y,
+  uint8_t alpha
+) {
+  (void)set_hud_slot_internal(host, slot, frame, anchor, margin_x, margin_y, alpha);
+}
+
+void dp_host_set_hud_slot_anim(dp_host *host, int slot, int offset_x_px, int offset_y_px, uint8_t alpha) {
+  if (!host || slot < 0 || slot >= DP_HUD_SLOT_COUNT) return;
+  host->hud[slot].offset_x = offset_x_px;
+  host->hud[slot].offset_y = offset_y_px;
+  host->hud[slot].alpha = alpha;
+}
+
+void dp_host_clear_hud_slot(dp_host *host, int slot) {
+  if (!host || slot < 0 || slot >= DP_HUD_SLOT_COUNT) return;
+  host->hud[slot].active = 0;
+  host->hud[slot].offset_x = 0;
+  host->hud[slot].offset_y = 0;
+  host->hud[slot].alpha = 255u;
+}
+
+int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y) {
+  return set_hud_slot_internal(host, DP_HUD_SLOT_TOAST, overlay, DP_HUD_TOP_RIGHT, margin_x, margin_y, 255u);
 }
 
 void dp_host_set_overlay_anim(dp_host *host, int offset_y_px, uint8_t alpha) {
   if (!host) return;
-  host->overlay_offset_y = offset_y_px;
-  host->overlay_alpha = alpha;
+  host->hud[DP_HUD_SLOT_TOAST].offset_y = offset_y_px;
+  host->hud[DP_HUD_SLOT_TOAST].alpha = alpha;
+}
+
+void dp_host_set_display_filter(dp_host *host, dp_display_filter filter) {
+  if (!host) return;
+  if (filter != DP_FILTER_LCD && filter != DP_FILTER_CRT) filter = DP_FILTER_SHARP;
+  if (host->display_filter == filter) return;
+  host->display_filter = filter;
+  if (filter == DP_FILTER_SHARP) {
+    clear_filter_textures(host);
+  }
+}
+
+dp_display_filter dp_host_get_display_filter(const dp_host *host) {
+  return host ? host->display_filter : DP_FILTER_SHARP;
+}
+
+int dp_host_set_yuv_video(
+  dp_host *host,
+  const uint8_t *y,
+  int stride_y,
+  const uint8_t *u,
+  int stride_u,
+  const uint8_t *v,
+  int stride_v,
+  int src_w,
+  int src_h,
+  int full_range,
+  int bt601,
+  int dst_x,
+  int dst_y,
+  int dst_w,
+  int dst_h,
+  uint8_t alpha
+) {
+  if (!host) return 0;
+  if (!y || !u || !v || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) {
+    host->yuv_active = 0;
+    return 1;
+  }
+  host->yuv_dst_x = dst_x;
+  host->yuv_dst_y = dst_y;
+  host->yuv_dst_w = dst_w;
+  host->yuv_dst_h = dst_h;
+  host->yuv_alpha = alpha;
+  if (!host->renderer) {
+    host->yuv_active = 1;
+    return 1;
+  }
+  uint32_t cs = (uint32_t)(bt601
+    ? (full_range ? SDL_COLORSPACE_BT601_FULL : SDL_COLORSPACE_BT601_LIMITED)
+    : (full_range ? SDL_COLORSPACE_BT709_FULL : SDL_COLORSPACE_BT709_LIMITED));
+  if (!host->yuv_tex || host->yuv_src_w != src_w || host->yuv_src_h != src_h || host->yuv_colorspace != cs) {
+    if (host->yuv_tex) {
+      SDL_DestroyTexture(host->yuv_tex);
+      host->yuv_tex = NULL;
+    }
+    SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props) return 0;
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, (Sint64)SDL_PIXELFORMAT_IYUV);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, (Sint64)SDL_TEXTUREACCESS_STREAMING);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, (Sint64)src_w);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, (Sint64)src_h);
+    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, (Sint64)cs);
+    host->yuv_tex = SDL_CreateTextureWithProperties(host->renderer, props);
+    SDL_DestroyProperties(props);
+    if (!host->yuv_tex) {
+      host->yuv_active = 0;
+      return 0;
+    }
+    SDL_SetTextureBlendMode(host->yuv_tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(host->yuv_tex, SDL_SCALEMODE_LINEAR);
+    host->yuv_src_w = src_w;
+    host->yuv_src_h = src_h;
+    host->yuv_colorspace = cs;
+  }
+  int sy = stride_y > 0 ? stride_y : src_w;
+  int su = stride_u > 0 ? stride_u : (src_w + 1) / 2;
+  int sv = stride_v > 0 ? stride_v : (src_w + 1) / 2;
+  if (!SDL_UpdateYUVTexture(host->yuv_tex, NULL, y, sy, u, su, v, sv)) {
+    host->yuv_active = 0;
+    return 0;
+  }
+  host->yuv_active = 1;
+  return 1;
+}
+
+void dp_host_clear_yuv_video(dp_host *host) {
+  if (!host) return;
+  host->yuv_active = 0;
 }
 
 static uint64_t touch_sig_mix(uint64_t h, uint64_t v) {
@@ -2809,7 +3235,19 @@ static SDL_ScaleMode game_scale_mode(int src_w, int src_h, float dst_w, float ds
 }
 
 int dp_host_present(dp_host *host, const dp_frame *frame) {
-  if (!host || !frame || !frame->pixels || frame->width <= 0 || frame->height <= 0) return 0;
+  if (!host || !frame || frame->width <= 0 || frame->height <= 0) return 0;
+  if (!frame->pixels) {
+    if (!host->gpu_direct_active || !host->gpu_direct_tex ||
+        frame->width != host->gpu_direct_w || frame->height != host->gpu_direct_h) {
+      return 0;
+    }
+    host->tex_width = frame->width;
+    host->tex_height = frame->height;
+    (void)update_logical_presentation(host);
+    host->has_presented = 1;
+    return present_texture(host, 1);
+  }
+  host->gpu_direct_active = 0;
   if (frame->width != host->tex_width || frame->height != host->tex_height) {
     if (!apply_presentation(host, frame->width, frame->height)) return 0;
   }
@@ -2847,7 +3285,10 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
 }
 
 int dp_host_present_again(dp_host *host) {
-  if (!host || !host->texture || host->tex_width <= 0 || host->tex_height <= 0) return 0;
+  if (!host || (!host->texture && !(host->gpu_direct_active && host->gpu_direct_tex)) ||
+      host->tex_width <= 0 || host->tex_height <= 0) {
+    return 0;
+  }
   return present_texture(host, 1);
 }
 
@@ -2887,65 +3328,271 @@ static void draw_cover(dp_host *host, int area_w, int area_h) {
   SDL_RenderTexture(host->renderer, host->cover_texture, NULL, &dst);
 }
 
-/* The notice in the top right corner of what a game under the touch buttons shows. */
-static void draw_touch_notice(dp_host *host) {
-  const dp_touch_rect *gr = &host->touch_layout.game_rect;
-  if (!host->overlay_active || !host->overlay_texture || host->overlay_width <= 0 ||
-      host->overlay_height <= 0 || host->overlay_alpha == 0u || gr->w <= 0) {
+/* Draws one active HUD slot anchored inside `(area_x, area_y, area_w, area_h)` in real window pixels. */
+static void draw_hud_slot_in_area(
+  dp_host *host,
+  const dp_hud_slot_state *hs,
+  float area_x,
+  float area_y,
+  float area_w,
+  float area_h,
+  float min_edge_px
+) {
+  if (!hs || !hs->active || !hs->texture || hs->width <= 0 || hs->height <= 0 || hs->alpha == 0u ||
+      area_w <= 0.0f || area_h <= 0.0f) {
     return;
   }
   float k = dp_host_menu_scale(host);
-  float max_w = (float)gr->w > 24.0f * k ? (float)gr->w - 16.0f * k : (float)gr->w;
-  float draw_w = (float)host->overlay_width * k;
-  float draw_h = (float)host->overlay_height * k;
+  float max_w = area_w > 24.0f * k ? area_w - 16.0f * k : area_w;
+  float draw_w = (float)hs->width * k;
+  float draw_h = (float)hs->height * k;
   if (draw_w > max_w && max_w > 0.0f) {
     draw_h *= max_w / draw_w;
     draw_w = max_w;
   }
-  float ox = (float)(gr->x + gr->w) - draw_w - (float)host->overlay_margin_x * k;
-  if (ox < (float)gr->x + 4.0f * k) ox = (float)gr->x + 4.0f * k;
-  float oy = (float)gr->y + (float)(host->overlay_margin_y + host->overlay_offset_y) * k;
-  SDL_FRect od = { ox, oy, draw_w, draw_h };
-  SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
-  SDL_SetTextureAlphaMod(host->overlay_texture, host->overlay_alpha);
-  SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &od);
+  float mx = (float)hs->margin_x * k;
+  float my = (float)hs->margin_y * k;
+  float ox = 0.0f;
+  float oy = 0.0f;
+  switch (hs->anchor) {
+    case DP_HUD_TOP_LEFT:
+      ox = area_x + mx + (float)hs->offset_x * k;
+      oy = area_y + my + (float)hs->offset_y * k;
+      break;
+    case DP_HUD_TOP_CENTER:
+      ox = area_x + (area_w - draw_w) * 0.5f + (float)hs->offset_x * k;
+      oy = area_y + my + (float)hs->offset_y * k;
+      break;
+    case DP_HUD_BOTTOM_CENTER:
+      ox = area_x + (area_w - draw_w) * 0.5f + (float)hs->offset_x * k;
+      oy = area_y + area_h - draw_h - my + (float)hs->offset_y * k;
+      break;
+    case DP_HUD_TOP_RIGHT:
+    default: {
+      float edge = min_edge_px >= 0.0f ? min_edge_px : mx;
+      ox = area_x + area_w - draw_w - mx + (float)hs->offset_x * k;
+      if (ox < area_x + edge) ox = area_x + edge;
+      oy = area_y + my + (float)hs->offset_y * k;
+      break;
+    }
+  }
+  SDL_FRect dst = { ox, oy, draw_w, draw_h };
+  SDL_SetTextureScaleMode(hs->texture, menu_scale_mode(k));
+  SDL_SetTextureAlphaMod(hs->texture, hs->alpha);
+  SDL_RenderTexture(host->renderer, hs->texture, NULL, &dst);
 }
 
-/* Draws the active top-right overlay in crisp window/menu pixel coordinates with vertical slide + alpha mod. */
-static void draw_window_overlay(dp_host *host, int restore_logical) {
-  if (!host || !host->renderer || !host->overlay_active || !host->overlay_texture ||
-      host->overlay_width <= 0 || host->overlay_height <= 0 || host->overlay_alpha == 0u) {
-    return;
+static int has_any_active_hud_slot(const dp_host *host) {
+  if (!host) return 0;
+  for (int i = 0; i < DP_HUD_SLOT_COUNT; i++) {
+    const dp_hud_slot_state *hs = &host->hud[i];
+    if (hs->active && hs->texture && hs->width > 0 && hs->height > 0 && hs->alpha > 0u) return 1;
   }
+  return 0;
+}
+
+/* Draws all active HUD slots in z-order (Perf, Status, Extra, then Toast on top) inside touch game area. */
+static void draw_touch_notice(dp_host *host) {
+  static const int ORDER[DP_HUD_SLOT_COUNT] = {
+    DP_HUD_SLOT_PERF, DP_HUD_SLOT_STATUS, DP_HUD_SLOT_EXTRA, DP_HUD_SLOT_TOAST
+  };
+  const dp_touch_rect *gr = &host->touch_layout.game_rect;
+  if (!host || !host->renderer || gr->w <= 0 || gr->h <= 0 || !has_any_active_hud_slot(host)) return;
+  float k = dp_host_menu_scale(host);
+  for (int i = 0; i < DP_HUD_SLOT_COUNT; i++) {
+    draw_hud_slot_in_area(host, &host->hud[ORDER[i]], (float)gr->x, (float)gr->y, (float)gr->w, (float)gr->h, 4.0f * k);
+  }
+}
+
+/* Draws all active HUD slots in crisp window/menu pixel coordinates with per-slot anchor, offset, and alpha. */
+static void draw_window_overlay(dp_host *host, int restore_logical) {
+  static const int ORDER[DP_HUD_SLOT_COUNT] = {
+    DP_HUD_SLOT_PERF, DP_HUD_SLOT_STATUS, DP_HUD_SLOT_EXTRA, DP_HUD_SLOT_TOAST
+  };
+  if (!host || !host->renderer || !has_any_active_hud_slot(host)) return;
   int win_w = 0, win_h = 0;
   get_real_size(host, &win_w, &win_h);
-  (void)win_h;
   if (restore_logical) {
     (void)set_logical_presentation_cached(host, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
   }
-  float k = dp_host_menu_scale(host);
-  float max_w = (float)win_w > 24.0f * k ? (float)win_w - 16.0f * k : (float)win_w;
-  float margin_x = (float)host->overlay_margin_x * k;
-  float draw_w = (float)host->overlay_width * k;
-  float draw_h = (float)host->overlay_height * k;
-  if (draw_w > max_w && max_w > 0.0f) {
-    draw_h *= max_w / draw_w;
-    draw_w = max_w;
+  for (int i = 0; i < DP_HUD_SLOT_COUNT; i++) {
+    draw_hud_slot_in_area(host, &host->hud[ORDER[i]], 0.0f, 0.0f, (float)win_w, (float)win_h, -1.0f);
   }
-  float ox = (float)win_w - draw_w - margin_x;
-  if (ox < margin_x) ox = margin_x;
-  float oy = (float)(host->overlay_margin_y + host->overlay_offset_y) * k;
-  SDL_FRect dst = { ox, oy, draw_w, draw_h };
-  SDL_SetTextureScaleMode(host->overlay_texture, menu_scale_mode(k));
-  SDL_SetTextureAlphaMod(host->overlay_texture, host->overlay_alpha);
-  SDL_RenderTexture(host->renderer, host->overlay_texture, NULL, &dst);
   if (restore_logical) {
     (void)update_logical_presentation(host);
   }
 }
 
+static void render_source_texture(dp_host *host, SDL_Texture *src_tex, const SDL_FRect *src_rect,
+                                  const SDL_FRect *dst_rect, SDL_ScaleMode mode) {
+  if (!host || !host->renderer || !src_tex) return;
+  if (src_tex == host->texture) {
+    set_tex_scale_mode_cached(host, mode);
+  } else if (host->gpu_direct_scale_mode != (int)mode) {
+    SDL_SetTextureScaleMode(src_tex, mode);
+    host->gpu_direct_scale_mode = (int)mode;
+  }
+  if (host->gpu_direct_active && src_tex == host->gpu_direct_tex && host->gpu_direct_flip_v) {
+    SDL_RenderTextureRotated(host->renderer, src_tex, src_rect, dst_rect, 0.0, NULL, SDL_FLIP_VERTICAL);
+  } else {
+    SDL_RenderTexture(host->renderer, src_tex, src_rect, dst_rect);
+  }
+}
+
+static int ensure_filter_textures(dp_host *host, dp_display_filter mode, int src_w, int src_h, int dst_w, int dst_h) {
+  if (host->filter_row_tex && host->filter_cache_mode == mode &&
+      host->filter_cache_src_w == src_w && host->filter_cache_src_h == src_h &&
+      host->filter_cache_dst_w == dst_w && host->filter_cache_dst_h == dst_h) {
+    return 1;
+  }
+  clear_filter_textures(host);
+  if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return 0;
+
+  uint32_t *row_px = (uint32_t *)calloc((size_t)dst_h, sizeof(uint32_t));
+  if (!row_px) return 0;
+  float sx = (float)dst_w / (float)src_w;
+  float sy = (float)dst_h / (float)src_h;
+  int want_col = 0;
+
+  if (mode == DP_FILTER_LCD) {
+    uint32_t row_alpha = sy >= 3.0f ? 56u : 44u;
+    for (int y = 0; y < dst_h; y++) {
+      int cur = (int)(((int64_t)y * (int64_t)src_h) / (int64_t)dst_h);
+      int nxt = (int)(((int64_t)(y + 1) * (int64_t)src_h) / (int64_t)dst_h);
+      if (nxt != cur) row_px[y] = row_alpha << 24;
+    }
+    want_col = 1;
+  } else if (mode == DP_FILTER_CRT) {
+    for (int y = 0; y < dst_h; y++) {
+      float pos = ((float)y + 0.5f) * (float)src_h / (float)dst_h;
+      float frac = pos - SDL_floorf(pos);
+      uint32_t a = 0u;
+      if (sy < 2.5f) {
+        if (frac >= 0.5f) a = 68u;
+      } else {
+        if (frac >= 0.72f) {
+          float t = (frac - 0.72f) / 0.28f;
+          if (t > 1.0f) t = 1.0f;
+          a = (uint32_t)(52.0f + t * 32.0f + 0.5f);
+        } else if (frac >= 0.60f) {
+          a = 24u;
+        }
+      }
+      row_px[y] = a << 24;
+    }
+    want_col = (sx >= 3.0f);
+  }
+
+  host->filter_row_tex = SDL_CreateTexture(host->renderer, SDL_PIXELFORMAT_RGBA32,
+                                           SDL_TEXTUREACCESS_STATIC, 1, dst_h);
+  if (!host->filter_row_tex ||
+      !SDL_UpdateTexture(host->filter_row_tex, NULL, row_px, (int)sizeof(uint32_t))) {
+    free(row_px);
+    clear_filter_textures(host);
+    return 0;
+  }
+  free(row_px);
+  SDL_SetTextureBlendMode(host->filter_row_tex, SDL_BLENDMODE_BLEND);
+  SDL_SetTextureScaleMode(host->filter_row_tex, SDL_SCALEMODE_NEAREST);
+
+  if (want_col) {
+    uint32_t *col_px = (uint32_t *)calloc((size_t)dst_w, sizeof(uint32_t));
+    if (!col_px) {
+      clear_filter_textures(host);
+      return 0;
+    }
+    if (mode == DP_FILTER_LCD) {
+      uint32_t col_alpha = sx >= 3.0f ? 52u : 40u;
+      for (int x = 0; x < dst_w; x++) {
+        int cur = (int)(((int64_t)x * (int64_t)src_w) / (int64_t)dst_w);
+        int nxt = (int)(((int64_t)(x + 1) * (int64_t)src_w) / (int64_t)dst_w);
+        if (nxt != cur) {
+          col_px[x] = col_alpha << 24;
+        } else if (sx >= 3.0f) {
+          int start_x = (int)(((int64_t)cur * (int64_t)dst_w + (int64_t)src_w - 1) / (int64_t)src_w);
+          int sub = (x - start_x) % 3;
+          if (sub < 0) sub += 3;
+          col_px[x] = (sub == 0) ? 0x0C0000FFu : (sub == 1) ? 0x0C00FF00u : 0x0CFF0000u;
+        }
+      }
+    } else {
+      for (int x = 0; x < dst_w; x++) {
+        if ((x % 3) == 2) col_px[x] = 0x0E000000u;
+      }
+    }
+    host->filter_col_tex = SDL_CreateTexture(host->renderer, SDL_PIXELFORMAT_RGBA32,
+                                             SDL_TEXTUREACCESS_STATIC, dst_w, 1);
+    if (!host->filter_col_tex ||
+        !SDL_UpdateTexture(host->filter_col_tex, NULL, col_px, dst_w * (int)sizeof(uint32_t))) {
+      free(col_px);
+      clear_filter_textures(host);
+      return 0;
+    }
+    free(col_px);
+    SDL_SetTextureBlendMode(host->filter_col_tex, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(host->filter_col_tex, SDL_SCALEMODE_NEAREST);
+  }
+
+  host->filter_cache_mode = mode;
+  host->filter_cache_src_w = src_w;
+  host->filter_cache_src_h = src_h;
+  host->filter_cache_dst_w = dst_w;
+  host->filter_cache_dst_h = dst_h;
+  return 1;
+}
+
+/* Display-space LCD subpixel grid and CRT scanline + phosphor boost pass (>= 2x scale only). */
+static void draw_display_filter(dp_host *host, SDL_Texture *src_tex, const SDL_FRect *tex_src, const SDL_FRect *game_dst) {
+  if (!host || !host->renderer || host->native_ui || host->display_filter == DP_FILTER_SHARP || !game_dst) return;
+  int dst_w = (int)SDL_floorf(game_dst->w + 0.5f);
+  int dst_h = (int)SDL_floorf(game_dst->h + 0.5f);
+  int src_w = host->tex_width;
+  int src_h = host->tex_height;
+  if (src_w <= 0 || src_h <= 0 || dst_w < src_w * 2 || dst_h < src_h * 2) return;
+
+  if (host->display_filter == DP_FILTER_CRT && src_tex) {
+    /* Gentle multiplicative phosphor contrast boost keeping pure blacks at 0. */
+    SDL_BlendMode old_bm = SDL_BLENDMODE_NONE;
+    uint8_t old_a = 255u;
+    (void)SDL_GetTextureBlendMode(src_tex, &old_bm);
+    (void)SDL_GetTextureAlphaMod(src_tex, &old_a);
+    SDL_SetTextureBlendMode(src_tex, SDL_BLENDMODE_ADD);
+    SDL_SetTextureAlphaMod(src_tex, 24u);
+    if (host->gpu_direct_active && src_tex == host->gpu_direct_tex && host->gpu_direct_flip_v) {
+      SDL_RenderTextureRotated(host->renderer, src_tex, tex_src, game_dst, 0.0, NULL, SDL_FLIP_VERTICAL);
+    } else {
+      SDL_RenderTexture(host->renderer, src_tex, tex_src, game_dst);
+    }
+    SDL_SetTextureAlphaMod(src_tex, old_a);
+    SDL_SetTextureBlendMode(src_tex, old_bm);
+  }
+
+  if (!ensure_filter_textures(host, host->display_filter, src_w, src_h, dst_w, dst_h)) return;
+  if (host->filter_row_tex) SDL_RenderTexture(host->renderer, host->filter_row_tex, NULL, game_dst);
+  if (host->filter_col_tex) SDL_RenderTexture(host->renderer, host->filter_col_tex, NULL, game_dst);
+}
+
+static void draw_yuv_video(dp_host *host) {
+  if (!host || !host->renderer || !host->yuv_active || !host->yuv_tex ||
+      host->yuv_alpha == 0u || host->yuv_dst_w <= 0 || host->yuv_dst_h <= 0) {
+    return;
+  }
+  float k = dp_host_menu_scale(host);
+  SDL_FRect ydst = {
+    (float)host->yuv_dst_x * k,
+    (float)host->yuv_dst_y * k,
+    (float)host->yuv_dst_w * k,
+    (float)host->yuv_dst_h * k
+  };
+  SDL_SetTextureScaleMode(host->yuv_tex, SDL_SCALEMODE_LINEAR);
+  SDL_SetTextureAlphaMod(host->yuv_tex, host->yuv_alpha);
+  SDL_RenderTexture(host->renderer, host->yuv_tex, NULL, &ydst);
+}
+
 static int present_texture(dp_host *host, int show) {
   if (host->in_present) return 1;
+  SDL_Texture *src_tex = (host->gpu_direct_active && host->gpu_direct_tex) ? host->gpu_direct_tex : host->texture;
+  if (!src_tex) return 0;
   host->in_present = 1;
   int covered = host->cover_active && host->cover_texture;
   SDL_FRect tex_src = { 0.0f, 0.0f, (float)host->tex_width, (float)host->tex_height };
@@ -2963,8 +3610,9 @@ static int present_texture(dp_host *host, int show) {
 
     const dp_touch_rect *gr = &host->touch_layout.game_rect, *sr = &host->touch_layout.screen_rect;
     SDL_FRect game_dst = { (float)gr->x, (float)gr->y, (float)gr->w, (float)gr->h };
-    set_tex_scale_mode_cached(host, game_scale_mode(host->tex_width, host->tex_height, game_dst.w, game_dst.h));
-    SDL_RenderTexture(host->renderer, host->texture, &tex_src, &game_dst);
+    render_source_texture(host, src_tex, &tex_src, &game_dst,
+                          game_scale_mode(host->tex_width, host->tex_height, game_dst.w, game_dst.h));
+    draw_display_filter(host, src_tex, &tex_src, &game_dst);
     /* a wider view reaches under the buttons, and a notice in its corner lies over them, as on the site */
     const int wider = gr->w > sr->w || gr->h > sr->h;
     if (!wider) draw_touch_notice(host);
@@ -3029,8 +3677,9 @@ static int present_texture(dp_host *host, int show) {
     SDL_RenderClear(host->renderer);
     SDL_FRect game_dst;
     game_rect_in_window(host, win_w, win_h, &game_dst);
-    set_tex_scale_mode_cached(host, game_scale_mode(host->tex_width, host->tex_height, game_dst.w, game_dst.h));
-    SDL_RenderTexture(host->renderer, host->texture, &tex_src, &game_dst);
+    render_source_texture(host, src_tex, &tex_src, &game_dst,
+                          game_scale_mode(host->tex_width, host->tex_height, game_dst.w, game_dst.h));
+    draw_display_filter(host, src_tex, &tex_src, &game_dst);
     draw_cover(host, win_w, win_h);
     if (show) SDL_RenderPresent(host->renderer);
     host->in_present = 0;
@@ -3050,8 +3699,9 @@ static int present_texture(dp_host *host, int show) {
 
     SDL_FRect game_dst;
     game_rect_in_window(host, win_w, win_h, &game_dst);
-    set_tex_scale_mode_cached(host, game_scale_mode(host->tex_width, host->tex_height, game_dst.w, game_dst.h));
-    SDL_RenderTexture(host->renderer, host->texture, &tex_src, &game_dst);
+    render_source_texture(host, src_tex, &tex_src, &game_dst,
+                          game_scale_mode(host->tex_width, host->tex_height, game_dst.w, game_dst.h));
+    draw_display_filter(host, src_tex, &tex_src, &game_dst);
 
     draw_window_overlay(host, 0);
     draw_desktop_settings_button(host);
@@ -3074,24 +3724,33 @@ static int present_texture(dp_host *host, int show) {
     get_real_size(host, &win_w, &win_h);
     SDL_FRect menu_dst;
     menu_picture_rect(host, host->tex_width, host->tex_height, win_w, win_h, &menu_dst);
-    set_tex_scale_mode_cached(host, menu_scale_mode(dp_host_menu_scale(host)));
-    SDL_RenderTexture(host->renderer, host->texture, &tex_src, &menu_dst);
+    render_source_texture(host, src_tex, &tex_src, &menu_dst, menu_scale_mode(dp_host_menu_scale(host)));
+    draw_yuv_video(host);
     draw_window_overlay(host, 0);
     if (covered) draw_cover(host, win_w, win_h);
     if (show) SDL_RenderPresent(host->renderer);
     host->in_present = 0;
     return 1;
   }
-  if (host->integer_scale) {
-    set_tex_scale_mode_cached(host, SDL_SCALEMODE_NEAREST);
-  } else {
+  {
     int win_w = 0, win_h = 0;
     get_real_size(host, &win_w, &win_h);
     SDL_FRect gd;
     game_rect_in_window(host, win_w, win_h, &gd);
-    set_tex_scale_mode_cached(host, game_scale_mode(host->tex_width, host->tex_height, gd.w, gd.h));
+    SDL_ScaleMode sm = host->integer_scale
+      ? SDL_SCALEMODE_NEAREST
+      : game_scale_mode(host->tex_width, host->tex_height, gd.w, gd.h);
+    render_source_texture(host, src_tex, &tex_src, NULL, sm);
+    if (host->display_filter != DP_FILTER_SHARP) {
+      SDL_FRect lrect;
+      if (SDL_GetRenderLogicalPresentationRect(host->renderer, &lrect) && lrect.w > 0.0f && lrect.h > 0.0f) {
+        gd = lrect;
+      }
+      (void)set_logical_presentation_cached(host, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+      draw_display_filter(host, src_tex, &tex_src, &gd);
+      (void)update_logical_presentation(host);
+    }
   }
-  SDL_RenderTexture(host->renderer, host->texture, &tex_src, NULL);
   draw_window_overlay(host, 1);
   draw_desktop_settings_button(host);
   if (show) SDL_RenderPresent(host->renderer);
@@ -3100,7 +3759,10 @@ static int present_texture(dp_host *host, int show) {
 }
 
 int dp_host_snapshot(dp_host *host, uint32_t **out_pixels, int *out_w, int *out_h) {
-  if (!host || !out_pixels || !out_w || !out_h || !host->renderer || !host->texture) return 0;
+  if (!host || !out_pixels || !out_w || !out_h || !host->renderer ||
+      (!host->texture && !(host->gpu_direct_active && host->gpu_direct_tex))) {
+    return 0;
+  }
   *out_pixels = NULL;
   if (!present_texture(host, 0)) return 0;
   SDL_Surface *read = SDL_RenderReadPixels(host->renderer, NULL);
@@ -3132,6 +3794,63 @@ static void *sdl_gl_get_proc(const char *name) {
   return out;
 }
 
+static int ensure_gpu_readback_buf(dp_host *host, int w, int h, char *err, size_t err_size) {
+  size_t need = (size_t)w * (size_t)h;
+  if (need <= host->gpu_readback_cap && host->gpu_readback_buf) return 1;
+  uint32_t *nb = (uint32_t *)realloc(host->gpu_readback_buf, need * sizeof(uint32_t));
+  if (!nb) {
+    set_err(err, err_size, "out of memory for 3D readback buffer", NULL);
+    return 0;
+  }
+  host->gpu_readback_buf = nb;
+  host->gpu_readback_cap = need;
+  return 1;
+}
+
+static int ensure_gpu_backend(dp_host *host, char *err, size_t err_size) {
+  if (host->gpu) return 1;
+  if (host->gpu_mode == DP_GPU_MODE_SOFTWARE) {
+    host->gpu = dp_gpu_software_create(err, err_size);
+  } else if (host->gpu_mode == DP_GPU_MODE_SDL3) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_GPUDevice *shared_dev = host->renderer ? SDL_GetGPURendererDevice(host->renderer) : NULL;
+    if (shared_dev) {
+      host->gpu = dp_gpu_sdl3_create_with_device(shared_dev, err, err_size);
+    }
+#endif
+    if (!host->gpu) {
+      host->gpu = dp_gpu_sdl3_create(host->window, err, err_size);
+    }
+  } else if (host->gpu_mode == DP_GPU_MODE_GLES2) {
+    if (!SDL_GL_GetCurrentContext()) {
+      set_err(err, err_size, "no OpenGL ES 2 context is active", NULL);
+      return 0;
+    }
+    dp_gles2_procs procs;
+    if (!dp_gles2_load_procs(&procs, sdl_gl_get_proc)) {
+      set_err(err, err_size, "incomplete OpenGL ES 2 entrypoints", NULL);
+      return 0;
+    }
+    host->gpu = dp_gpu_gles2_create(&procs, err, err_size);
+  } else {
+    char gpu_err[256];
+    gpu_err[0] = '\0';
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_GPUDevice *shared_dev = host->renderer ? SDL_GetGPURendererDevice(host->renderer) : NULL;
+    if (shared_dev) {
+      host->gpu = dp_gpu_sdl3_create_with_device(shared_dev, gpu_err, sizeof gpu_err);
+    }
+#endif
+    if (!host->gpu) {
+      host->gpu = dp_gpu_sdl3_create(host->window, gpu_err, sizeof gpu_err);
+    }
+    if (!host->gpu) {
+      host->gpu = dp_gpu_software_create(err, err_size);
+    }
+  }
+  return host->gpu != NULL;
+}
+
 int dp_host_render_3d(
   dp_host *host,
   const dp_gpu_frame *frame,
@@ -3145,33 +3864,225 @@ int dp_host_render_3d(
     set_err(err, err_size, "invalid 3D render arguments", NULL);
     return 0;
   }
-  if (!host->gpu) {
-    if (host->gpu_mode == DP_GPU_MODE_SOFTWARE) {
-      host->gpu = dp_gpu_software_create(err, err_size);
-    } else if (host->gpu_mode == DP_GPU_MODE_SDL3) {
-      host->gpu = dp_gpu_sdl3_create(host->window, err, err_size);
-    } else if (host->gpu_mode == DP_GPU_MODE_GLES2) {
-      if (!SDL_GL_GetCurrentContext()) {
-        set_err(err, err_size, "no OpenGL ES 2 context is active", NULL);
-        return 0;
-      }
-      dp_gles2_procs procs;
-      if (!dp_gles2_load_procs(&procs, sdl_gl_get_proc)) {
-        set_err(err, err_size, "incomplete OpenGL ES 2 entrypoints", NULL);
-        return 0;
-      }
-      host->gpu = dp_gpu_gles2_create(&procs, err, err_size);
-    } else {
-      char gpu_err[256];
-      gpu_err[0] = '\0';
-      host->gpu = dp_gpu_sdl3_create(host->window, gpu_err, sizeof gpu_err);
-      if (!host->gpu) {
-        host->gpu = dp_gpu_software_create(err, err_size);
-      }
-    }
-    if (!host->gpu) return 0;
+  if (!ensure_gpu_backend(host, err, err_size)) return 0;
+  if (host->gpu_direct_tex && (width != host->gpu_direct_w || height != host->gpu_direct_h)) {
+    clear_gpu_direct_tex(host);
   }
-  return host->gpu->render(host->gpu, frame, out_rgba, width, height, err, err_size);
+  host->gpu_direct_active = 0;
+  int ok = host->gpu->render(host->gpu, frame, out_rgba, width, height, err, err_size);
+  if (ok) {
+    host->gpu_last_w = width;
+    host->gpu_last_h = height;
+    host->gpu_last_has_cpu = 0;
+  }
+  return ok;
+}
+
+int dp_host_render_3d_ex(
+  dp_host *host,
+  const dp_gpu_frame *frame,
+  int need_readback,
+  dp_frame *out_frame,
+  char *err,
+  size_t err_size
+) {
+  if (!host || !frame || !out_frame || frame->width <= 0 || frame->height <= 0) {
+    set_err(err, err_size, "invalid 3D render arguments", NULL);
+    return 0;
+  }
+  memset(out_frame, 0, sizeof *out_frame);
+  if (!ensure_gpu_backend(host, err, err_size)) return 0;
+  int w = frame->width;
+  int h = frame->height;
+  if (host->gpu_direct_tex && (w != host->gpu_direct_w || h != host->gpu_direct_h)) {
+    clear_gpu_direct_tex(host);
+  }
+
+  if (host->gpu->kind == DP_GPU_MODE_SDL3) {
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_GPUDevice *shared_dev = host->renderer ? SDL_GetGPURendererDevice(host->renderer) : NULL;
+    if (!need_readback && shared_dev) {
+      if (!dp_gpu_sdl3_render_ex(host->gpu, frame, 0, NULL, w, h, err, err_size)) return 0;
+      int cw = 0, ch = 0;
+      void *gt = dp_gpu_sdl3_color_texture(host->gpu, &cw, &ch);
+      if (gt && cw == w && ch == h) {
+        if (!host->gpu_direct_tex || host->gpu_direct_handle != gt ||
+            host->gpu_direct_w != cw || host->gpu_direct_h != ch) {
+          clear_gpu_direct_tex(host);
+          SDL_PropertiesID tp = SDL_CreateProperties();
+          if (tp) {
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, (Sint64)SDL_PIXELFORMAT_RGBA32);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, (Sint64)SDL_TEXTUREACCESS_STATIC);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, (Sint64)cw);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, (Sint64)ch);
+            SDL_SetPointerProperty(tp, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, gt);
+            host->gpu_direct_tex = SDL_CreateTextureWithProperties(host->renderer, tp);
+            SDL_DestroyProperties(tp);
+          }
+          if (host->gpu_direct_tex) {
+            host->gpu_direct_handle = gt;
+            host->gpu_direct_w = cw;
+            host->gpu_direct_h = ch;
+            host->gpu_direct_flip_v = 0;
+            host->gpu_direct_scale_mode = -1;
+          }
+        }
+        if (host->gpu_direct_tex) {
+          host->gpu_direct_active = 1;
+          host->gpu_last_w = cw;
+          host->gpu_last_h = ch;
+          host->gpu_last_has_cpu = 0;
+          out_frame->pixels = NULL;
+          out_frame->width = cw;
+          out_frame->height = ch;
+          out_frame->stride_pixels = cw;
+          return 1;
+        }
+      }
+      /* If texture wrap failed unexpectedly, read back once cleanly rather than dropping the frame. */
+      if (!ensure_gpu_readback_buf(host, w, h, err, err_size)) return 0;
+      if (!dp_gpu_sdl3_readback(host->gpu, host->gpu_readback_buf, w, h, err, err_size)) return 0;
+      host->gpu_direct_active = 0;
+      host->gpu_last_w = w;
+      host->gpu_last_h = h;
+      host->gpu_last_has_cpu = 1;
+      out_frame->pixels = host->gpu_readback_buf;
+      out_frame->width = w;
+      out_frame->height = h;
+      out_frame->stride_pixels = w;
+      return 1;
+    }
+#endif
+    if (!ensure_gpu_readback_buf(host, w, h, err, err_size)) return 0;
+    if (!dp_gpu_sdl3_render_ex(host->gpu, frame, need_readback ? 1 : 0, host->gpu_readback_buf, w, h, err, err_size)) {
+      return 0;
+    }
+    host->gpu_direct_active = 0;
+    host->gpu_last_w = w;
+    host->gpu_last_h = h;
+    host->gpu_last_has_cpu = 1;
+    out_frame->pixels = host->gpu_readback_buf;
+    out_frame->width = w;
+    out_frame->height = h;
+    out_frame->stride_pixels = w;
+    return 1;
+  }
+
+  if (host->gpu->kind == DP_GPU_MODE_GLES2) {
+    const char *rname = host->renderer ? SDL_GetRendererName(host->renderer) : NULL;
+    if (!need_readback && rname && strcmp(rname, "opengles2") == 0) {
+      if (!dp_gpu_gles2_render_ex(host->gpu, frame, 0, NULL, w, h, err, err_size)) return 0;
+      int cw = 0, ch = 0;
+      dp_gl_uint tex_id = dp_gpu_gles2_color_texture(host->gpu, &cw, &ch);
+      if (tex_id != 0u && cw == w && ch == h) {
+        void *handle = (void *)(uintptr_t)tex_id;
+        if (!host->gpu_direct_tex || host->gpu_direct_handle != handle ||
+            host->gpu_direct_w != cw || host->gpu_direct_h != ch) {
+          clear_gpu_direct_tex(host);
+          SDL_PropertiesID tp = SDL_CreateProperties();
+          if (tp) {
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, (Sint64)SDL_PIXELFORMAT_RGBA32);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, (Sint64)SDL_TEXTUREACCESS_STATIC);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, (Sint64)cw);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, (Sint64)ch);
+            SDL_SetNumberProperty(tp, SDL_PROP_TEXTURE_CREATE_OPENGLES2_TEXTURE_NUMBER, (Sint64)tex_id);
+            host->gpu_direct_tex = SDL_CreateTextureWithProperties(host->renderer, tp);
+            SDL_DestroyProperties(tp);
+          }
+          if (host->gpu_direct_tex) {
+            host->gpu_direct_handle = handle;
+            host->gpu_direct_w = cw;
+            host->gpu_direct_h = ch;
+            host->gpu_direct_flip_v = 1;
+            host->gpu_direct_scale_mode = -1;
+          }
+        }
+        if (host->gpu_direct_tex) {
+          host->gpu_direct_active = 1;
+          host->gpu_last_w = cw;
+          host->gpu_last_h = ch;
+          host->gpu_last_has_cpu = 0;
+          out_frame->pixels = NULL;
+          out_frame->width = cw;
+          out_frame->height = ch;
+          out_frame->stride_pixels = cw;
+          return 1;
+        }
+      }
+      if (!ensure_gpu_readback_buf(host, w, h, err, err_size)) return 0;
+      if (!dp_gpu_gles2_readback(host->gpu, host->gpu_readback_buf, w, h, err, err_size)) return 0;
+      host->gpu_direct_active = 0;
+      host->gpu_last_w = w;
+      host->gpu_last_h = h;
+      host->gpu_last_has_cpu = 1;
+      out_frame->pixels = host->gpu_readback_buf;
+      out_frame->width = w;
+      out_frame->height = h;
+      out_frame->stride_pixels = w;
+      return 1;
+    }
+    if (!ensure_gpu_readback_buf(host, w, h, err, err_size)) return 0;
+    if (!dp_gpu_gles2_render_ex(host->gpu, frame, 1, host->gpu_readback_buf, w, h, err, err_size)) return 0;
+    host->gpu_direct_active = 0;
+    host->gpu_last_w = w;
+    host->gpu_last_h = h;
+    host->gpu_last_has_cpu = 1;
+    out_frame->pixels = host->gpu_readback_buf;
+    out_frame->width = w;
+    out_frame->height = h;
+    out_frame->stride_pixels = w;
+    return 1;
+  }
+
+  if (!ensure_gpu_readback_buf(host, w, h, err, err_size)) return 0;
+  if (!host->gpu->render(host->gpu, frame, host->gpu_readback_buf, w, h, err, err_size)) return 0;
+  host->gpu_direct_active = 0;
+  host->gpu_last_w = w;
+  host->gpu_last_h = h;
+  host->gpu_last_has_cpu = 1;
+  out_frame->pixels = host->gpu_readback_buf;
+  out_frame->width = w;
+  out_frame->height = h;
+  out_frame->stride_pixels = w;
+  return 1;
+}
+
+int dp_host_readback_3d(dp_host *host, dp_frame *out_frame, char *err, size_t err_size) {
+  if (!host || !out_frame || !host->gpu || host->gpu_last_w <= 0 || host->gpu_last_h <= 0) {
+    set_err(err, err_size, "no 3D frame available for readback", NULL);
+    return 0;
+  }
+  memset(out_frame, 0, sizeof *out_frame);
+  int w = host->gpu_last_w;
+  int h = host->gpu_last_h;
+  if (host->gpu_last_has_cpu && host->gpu_readback_buf) {
+    out_frame->pixels = host->gpu_readback_buf;
+    out_frame->width = w;
+    out_frame->height = h;
+    out_frame->stride_pixels = w;
+    return 1;
+  }
+  if (!ensure_gpu_readback_buf(host, w, h, err, err_size)) return 0;
+  int ok = 0;
+  if (host->gpu->kind == DP_GPU_MODE_SDL3) {
+    ok = dp_gpu_sdl3_readback(host->gpu, host->gpu_readback_buf, w, h, err, err_size);
+  } else if (host->gpu->kind == DP_GPU_MODE_GLES2) {
+    ok = dp_gpu_gles2_readback(host->gpu, host->gpu_readback_buf, w, h, err, err_size);
+  } else {
+    set_err(err, err_size, "software 3D frame not cached in host buffer", NULL);
+    return 0;
+  }
+  if (!ok) return 0;
+  host->gpu_last_has_cpu = 1;
+  out_frame->pixels = host->gpu_readback_buf;
+  out_frame->width = w;
+  out_frame->height = h;
+  out_frame->stride_pixels = w;
+  return 1;
+}
+
+int dp_host_gpu_direct_active(const dp_host *host) {
+  return (host && host->gpu_direct_active && host->gpu_direct_tex) ? 1 : 0;
 }
 
 const char *dp_host_gpu_backend_name(const dp_host *host) {
@@ -3185,6 +4096,104 @@ dp_system_theme dp_host_system_theme(const dp_host *host) {
 
 int dp_host_gamepad_connected(const dp_host *host) {
   return (host && (host->gamepad != NULL || host->inj_pad_connected)) ? 1 : 0;
+}
+
+int dp_host_gamepad_count(const dp_host *host) {
+  if (!host) return 0;
+  if (host->gamepad_count > 0) return host->gamepad_count;
+  return host->inj_pad_connected ? 1 : 0;
+}
+
+int dp_host_gamepad_port_connected(const dp_host *host, int port) {
+  if (!host || port < 0 || port >= DP_MAX_GAMEPAD_PORTS) return 0;
+  if (gamepad_for_port(host, port) != NULL) return 1;
+  return (port == 0 && host->gamepad_count == 0 && host->inj_pad_connected) ? 1 : 0;
+}
+
+int dp_host_gamepad_port_style(const dp_host *host, int port) {
+  SDL_Gamepad *pad = gamepad_for_port(host, port);
+  return pad ? pad_style_from_sdl(pad) : 0;
+}
+
+int dp_host_gamepad_name(const dp_host *host, int port, char *out, size_t out_sz) {
+  if (out && out_sz > 0u) out[0] = '\0';
+  if (!host || port < 0 || port >= DP_MAX_GAMEPAD_PORTS) return 0;
+  SDL_Gamepad *pad = gamepad_for_port(host, port);
+  if (pad) {
+    const char *name = SDL_GetGamepadName(pad);
+    if (out && out_sz > 0u) snprintf(out, out_sz, "%s", (name && name[0]) ? name : "Controller");
+    return 1;
+  }
+  if (port == 0 && host->gamepad_count == 0 && host->inj_pad_connected) {
+    if (out && out_sz > 0u) snprintf(out, out_sz, "Controller");
+    return 1;
+  }
+  return 0;
+}
+
+int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *controls, dp_input *out_input) {
+  if (out_input) memset(out_input, 0, sizeof *out_input);
+  if (!host || !out_input || port < 0 || port >= DP_MAX_GAMEPAD_PORTS) return 0;
+  SDL_Gamepad *pad = gamepad_for_port(host, port);
+  uint32_t pad_mask = 0u;
+  uint8_t lstick_dir = 0u;
+  if (pad) {
+    int16_t lx = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX);
+    int16_t ly = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+    int16_t rx = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX);
+    int16_t ry = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY);
+    int16_t lt = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+    int16_t rt = (int16_t)SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+    apply_radial_deadzone_i16(lx, ly, host->stick_deadzone_pct, &out_input->left_x, &out_input->left_y);
+    apply_radial_deadzone_i16(rx, ry, host->stick_deadzone_pct, &out_input->right_x, &out_input->right_y);
+    out_input->trigger_l = lt > 0 ? (uint8_t)(lt >> 7) : 0u;
+    out_input->trigger_r = rt > 0 ? (uint8_t)(rt >> 7) : 0u;
+    pad_mask = sample_sdl_pad_mask_state(
+      pad, lx, ly, rx, ry, lt, rt, host->stick_deadzone_pct,
+      &host->port_lstick_dir[port], &host->port_rstick_dir[port],
+      &host->port_lt_active[port], &host->port_rt_active[port]
+    );
+    lstick_dir = host->port_lstick_dir[port];
+  } else if (port == 0 && host->gamepad_count == 0 && host->inj_pad_connected) {
+    pad_mask = host->inj_pad_mask;
+  } else {
+    return 0;
+  }
+
+  const dp_console_controls *cc = controls ? controls : host->controls_ref;
+  if (!cc) return 1;
+  int has_stick_btns = 0;
+  uint32_t n = cc->button_count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : cc->button_count;
+  for (uint32_t i = 0u; i < n; i++) {
+    if (strncmp(cc->buttons[i].name, "STICK_", 6) == 0) {
+      has_stick_btns = 1;
+      break;
+    }
+  }
+  uint32_t mask = 0u;
+  for (uint32_t i = 0u; i < n; i++) {
+    const dp_button_binding *b = &cc->buttons[i];
+    uint32_t bit = dp_controls_button_bit(cc->console_id, b->name, i);
+    int down = 0;
+    if (b->pad > DP_PAD_NONE && b->pad < DP_PAD_COUNT && (pad_mask & (1u << (uint32_t)b->pad))) down = 1;
+    if (!down && pad && !has_stick_btns) {
+      if (strcmp(b->name, "LEFT") == 0 && (lstick_dir & 0x01u)) down = 1;
+      else if (strcmp(b->name, "RIGHT") == 0 && (lstick_dir & 0x02u)) down = 1;
+      else if (strcmp(b->name, "UP") == 0 && (lstick_dir & 0x04u)) down = 1;
+      else if (strcmp(b->name, "DOWN") == 0 && (lstick_dir & 0x08u)) down = 1;
+    }
+    if (down && bit < 32u) mask |= (1u << bit);
+  }
+  out_input->buttons = mask;
+  return 1;
+}
+
+int dp_host_hotplug_event(dp_host *host, dp_host_hotplug *out) {
+  if (!host || !out || host->hotplug_count <= 0) return 0;
+  *out = host->hotplug_queue[host->hotplug_head];
+  host->hotplug_head = (host->hotplug_head + 1) % DP_HOTPLUG_QUEUE_CAP;
+  host->hotplug_count--;
+  return 1;
 }
 
 int dp_host_pad_style(const dp_host *host) {
@@ -3594,6 +4603,30 @@ void dp_host_set_touch_opacity(dp_host *host, int opacity_pct) {
   host->touch_tex_sig = 0u;
 }
 
+void dp_host_set_touch_layout_custom(
+  dp_host *host,
+  const char *console_id,
+  const dp_touch_custom_layout *custom
+) {
+  if (!host) return;
+  if (console_id && console_id[0]) {
+    snprintf(host->touch_console_id, sizeof host->touch_console_id, "%.31s", console_id);
+  } else {
+    host->touch_console_id[0] = '\0';
+  }
+  if (custom) {
+    host->custom_touch = *custom;
+    host->has_custom_touch = 1;
+    dp_touch_ui_set_console(&host->touch_ui, host->touch_console_id[0] ? host->touch_console_id : NULL);
+  } else {
+    dp_touch_custom_layout_reset(&host->custom_touch);
+    host->has_custom_touch = 0;
+    dp_touch_ui_set_console(&host->touch_ui, NULL);
+  }
+  host->touch_tex_sig = 0u;
+  refresh_touch_layout(host);
+}
+
 int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out) {
   if (!host || !out) return 0;
   *out = host->touch_layout;
@@ -3656,15 +4689,23 @@ void dp_host_close(dp_host *host) {
     }
     host->gamepad = NULL;
     host->gamepad_count = 0;
+    /* Destroy wrapped GPU texture BEFORE releasing the GPU backend and its color target. */
+    clear_gpu_direct_tex(host);
     dp_gpu_backend_destroy(host->gpu);
     host->gpu = NULL;
+    free(host->gpu_readback_buf);
+    host->gpu_readback_buf = NULL;
     if (host->audio) SDL_DestroyAudioStream(host->audio);
     free_ui_voices(host);
     if (host->audio_ready) dp_audio_free(&host->audio_ring);
     if (host->touch_texture) SDL_DestroyTexture(host->touch_texture);
     free(host->touch_rgba_buf);
     free(host->edge_col_buf);
-    if (host->overlay_texture) SDL_DestroyTexture(host->overlay_texture);
+    clear_filter_textures(host);
+    if (host->yuv_tex) SDL_DestroyTexture(host->yuv_tex);
+    for (int i = 0; i < DP_HUD_SLOT_COUNT; i++) {
+      if (host->hud[i].texture) SDL_DestroyTexture(host->hud[i].texture);
+    }
     if (host->cover_texture) SDL_DestroyTexture(host->cover_texture);
     if (host->settings_btn_tex) SDL_DestroyTexture(host->settings_btn_tex);
     if (host->texture) SDL_DestroyTexture(host->texture);

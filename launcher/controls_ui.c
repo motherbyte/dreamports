@@ -37,6 +37,11 @@ typedef struct controls_layout {
   int sw_y, sw_h;
   int sw_prev_x, sw_prev_w;
   int sw_next_x, sw_next_w;
+  int strip_y, strip_h;
+  int scope_x, scope_y, scope_w, scope_h;
+  int scope_w0, scope_w1;
+  int ports_x, ports_y, ports_w, ports_h;
+  int port_x[4], port_w[4];
   int col_lbl_y;
   int list_y;
   int row_pad;
@@ -148,8 +153,22 @@ static void controls_sub(const dp_controls_ui *ui, const dp_console_controls *cc
     snprintf(out, out_size, "%s", ui->note);
     return;
   }
+  if (ui && ui->scope_enabled && ui->using_game_scope && ui->scope_game_title[0]) {
+    snprintf(out, out_size, "%s \xC2\xB7 Select Keyboard or Controller to rebind", ui->scope_game_title);
+    return;
+  }
   const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "Console";
   snprintf(out, out_size, "%s \xC2\xB7 Select Keyboard or Controller to rebind", cname);
+}
+
+static int strip_seg_count(const dp_controls_ui *ui) {
+  if (!ui) return 0;
+  return (ui->scope_enabled ? 2 : 0) + (ui->ports_enabled ? 4 : 0);
+}
+
+static const char *scope_game_label(const dp_controls_ui *ui, int allow_badge) {
+  if (ui && ui->has_game_overrides && allow_badge) return "This game (custom)";
+  return "This game";
 }
 
 static int sub_gap(void) {
@@ -167,7 +186,11 @@ static int sub_lines(const dp_controls_ui *ui, const dp_console_controls *cc, in
   return n > 0 ? n : 1;
 }
 
-static void controls_confirm_text(const dp_console_controls *cc, char *out, size_t out_size) {
+static void controls_confirm_text(const dp_controls_ui *ui, const dp_console_controls *cc, char *out, size_t out_size) {
+  if (ui && ui->scope_enabled && ui->using_game_scope) {
+    snprintf(out, out_size, "Reset this game's controls?");
+    return;
+  }
   const char *cname = (cc && cc->console_name[0]) ? cc->console_name : "console";
   snprintf(out, out_size, "Reset all %s controls?", cname);
 }
@@ -205,10 +228,79 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
     lay->sw_next_w = 38;
     lay->sw_prev_x = lay->list_x;
     lay->sw_next_x = lay->list_x + lay->list_w - lay->sw_next_w;
-    lay->col_lbl_y = lay->sw_y + lay->sw_h + (compact ? 8 : 12);
   } else {
     lay->sw_y = 0;
     lay->sw_h = 0;
+  }
+
+  int after_sw = (lay->sw_h > 0) ? (lay->sw_y + lay->sw_h) : after_sub;
+  int has_scope = (ui && ui->scope_enabled) ? 1 : 0;
+  int has_ports = (ui && ui->ports_enabled) ? 1 : 0;
+  if (has_scope || has_ports) {
+    int seg_h = compact ? 32 : 36;
+    lay->strip_y = after_sw + (compact ? 8 : 10);
+    int scope_w = 0, scope_w0 = 0, scope_w1 = 0;
+    if (has_scope) {
+      int allow_badge = (lay->list_w >= 460);
+      scope_w0 = dp_font_measure(DP_FONT_13_5, "Console default") + 22;
+      scope_w1 = dp_font_measure(DP_FONT_13_5, scope_game_label(ui, allow_badge)) + 22;
+      scope_w = scope_w0 + scope_w1 + 2;
+      if (scope_w > lay->list_w) {
+        scope_w0 = dp_font_measure(DP_FONT_13_5, "Console default") + 14;
+        scope_w1 = dp_font_measure(DP_FONT_13_5, "This game") + 14;
+        scope_w = scope_w0 + scope_w1 + 2;
+        if (scope_w > lay->list_w) {
+          scope_w = lay->list_w;
+          scope_w0 = (scope_w - 2) / 2;
+          scope_w1 = (scope_w - 2) - scope_w0;
+        }
+      }
+    }
+    int ports_w = 0;
+    int cell_w = (lay->list_w >= 440) ? 54 : 46;
+    if (has_ports) {
+      ports_w = cell_w * 4 + 6;
+      if (ports_w > lay->list_w) {
+        ports_w = lay->list_w;
+        cell_w = (ports_w - 6) / 4;
+      }
+    }
+
+    int wrap_strip = (has_scope && has_ports && (w < 500 || scope_w + 12 + ports_w > lay->list_w));
+    if (has_scope) {
+      lay->scope_x = lay->list_x;
+      lay->scope_y = lay->strip_y;
+      lay->scope_w = scope_w;
+      lay->scope_h = seg_h;
+      lay->scope_w0 = scope_w0;
+      lay->scope_w1 = scope_w1;
+    }
+    if (has_ports) {
+      lay->ports_w = ports_w;
+      lay->ports_h = seg_h;
+      if (wrap_strip) {
+        lay->ports_x = lay->list_x;
+        lay->ports_y = lay->strip_y + seg_h + 8;
+        lay->strip_h = seg_h * 2 + 8;
+      } else {
+        lay->ports_x = lay->list_x + lay->list_w - ports_w;
+        lay->ports_y = lay->strip_y;
+        lay->strip_h = seg_h;
+      }
+      int px = lay->ports_x;
+      for (int p = 0; p < 4; p++) {
+        int pw = (p == 3) ? (lay->ports_x + lay->ports_w - px) : cell_w;
+        lay->port_x[p] = px;
+        lay->port_w[p] = pw;
+        px += pw + 2;
+      }
+    } else {
+      lay->strip_h = seg_h;
+    }
+    lay->col_lbl_y = lay->strip_y + lay->strip_h + (compact ? 8 : 12);
+  } else if (lay->sw_h > 0) {
+    lay->col_lbl_y = lay->sw_y + lay->sw_h + (compact ? 8 : 12);
+  } else {
     lay->col_lbl_y = after_sub + (compact ? 10 : DP_TOK_SECTION_GAP);
   }
   lay->list_y = lay->col_lbl_y + SUB_LINE + 6;
@@ -249,7 +341,7 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
   lay->cancel_h = btn_h;
   lay->ok_h = btn_h;
   char cprompt[160];
-  controls_confirm_text(cc, cprompt, sizeof cprompt);
+  controls_confirm_text(ui, cc, cprompt, sizeof cprompt);
   int pw = dp_font_measure(DP_FONT_15, cprompt);
   int btns_w = lay->cancel_w + 10 + lay->ok_w;
   int inner_w = lay->list_w - 32;
@@ -342,17 +434,27 @@ static int pinned_banner_height(const dp_controls_ui *ui, const controls_layout 
 static void clamp_state(dp_controls_ui *ui, const dp_console_controls *cc, const controls_layout *lay) {
   int count = cc ? (int)cc->button_count : 0;
   int max_row = count + 1; /* 0..count-1 buttons, count = Reset defaults, count+1 = Back */
-  if (ui->focus_row < 0) ui->focus_row = 0;
+  int sc = strip_seg_count(ui);
+  int min_row = (sc > 0) ? -1 : 0;
+  if (ui->focus_row < min_row) ui->focus_row = min_row;
   if (ui->focus_row > max_row) ui->focus_row = max_row;
   if (ui->focus_col < 0) ui->focus_col = 0;
   if (ui->focus_col > 1) ui->focus_col = 1;
+  if (sc > 0) {
+    if (ui->strip_focus_idx < 0) ui->strip_focus_idx = 0;
+    if (ui->strip_focus_idx >= sc) ui->strip_focus_idx = sc - 1;
+  } else {
+    ui->strip_focus_idx = 0;
+  }
+  if (ui->active_port < 0) ui->active_port = 0;
+  if (ui->active_port > 3) ui->active_port = 3;
   ui->max_scroll = lay->max_scroll;
   sync_scroll_vis(ui, lay);
 }
 
 static void show_focus(dp_controls_ui *ui, const dp_console_controls *cc, const controls_layout *lay) {
   int count = cc ? (int)cc->button_count : 0;
-  if (ui->focus_row == 0) {
+  if (ui->focus_row <= 0) {
     set_scroll_target(ui, lay, 0);
     return;
   }
@@ -601,6 +703,49 @@ void dp_controls_ui_set_console_list(
   }
 }
 
+void dp_controls_ui_set_scope(
+  dp_controls_ui *ui,
+  const char *game_id,
+  const char *game_title,
+  int using_game_scope
+) {
+  if (!ui) return;
+  if (!game_id || !game_id[0]) {
+    ui->scope_enabled = 0;
+    ui->using_game_scope = 0;
+    ui->has_game_overrides = 0;
+    ui->scope_game_id[0] = '\0';
+    ui->scope_game_title[0] = '\0';
+    if (!ui->ports_enabled && ui->focus_row < 0) ui->focus_row = 0;
+    return;
+  }
+  ui->scope_enabled = 1;
+  ui->using_game_scope = using_game_scope ? 1 : 0;
+  snprintf(ui->scope_game_id, sizeof ui->scope_game_id, "%s", game_id);
+  snprintf(ui->scope_game_title, sizeof ui->scope_game_title, "%s",
+           (game_title && game_title[0]) ? game_title : game_id);
+}
+
+void dp_controls_ui_set_game_overrides(dp_controls_ui *ui, int has_overrides) {
+  if (!ui) return;
+  ui->has_game_overrides = has_overrides ? 1 : 0;
+}
+
+void dp_controls_ui_set_ports(dp_controls_ui *ui, int active_port, uint32_t connected_mask) {
+  if (!ui) return;
+  if (active_port < 0) {
+    ui->ports_enabled = 0;
+    ui->active_port = 0;
+    ui->connected_ports_mask = 0u;
+    if (!ui->scope_enabled && ui->focus_row < 0) ui->focus_row = 0;
+    return;
+  }
+  if (active_port > 3) active_port = 3;
+  ui->ports_enabled = 1;
+  ui->active_port = active_port;
+  ui->connected_ports_mask = connected_mask;
+}
+
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame) {
   if (!ui) return;
   int W = 0, H = 0;
@@ -703,6 +848,91 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       }
     }
 
+    /* Compact Scope + P1-P4 Port strip directly below Console Switcher */
+    if (lay.strip_h > 0) {
+      if (ui->scope_enabled && lay.scope_w > 0) {
+        int scy = lay.scope_y + oy;
+        int sx0 = lay.scope_x;
+        int sx1 = lay.scope_x + lay.scope_w0 + 2;
+        int allow_badge = (lay.list_w >= 460 && lay.scope_w1 >= dp_font_measure(DP_FONT_13_5, "This game (custom)") + 12);
+        const char *slbls[2] = { "Console default", scope_game_label(ui, allow_badge) };
+        int sxs[2] = { sx0, sx1 };
+        int sws[2] = { lay.scope_w0, lay.scope_w1 };
+        dp_ui_draw_notched_box(band, W, BH, lay.scope_x, scy, lay.scope_w, lay.scope_h, pal->paper, pal->line, 2);
+        for (int i = 0; i < 2; i++) {
+          int act = (ui->using_game_scope == i);
+          int hov = !ui->listening && point_in_box(hx, hy, sxs[i], lay.scope_y, sws[i], lay.scope_h);
+          int fx = sxs[i] + (i == 0 ? 2 : 0);
+          int fw = sws[i] - (i == 0 ? 2 : 2);
+          if (fw < 0) fw = 0;
+          if (act) {
+            dp_ui_fill_rect(band, W, BH, fx, scy + 2, fw, lay.scope_h - 4, pal->sky);
+          } else if (hov) {
+            dp_ui_fill_rect(band, W, BH, fx, scy + 2, fw, lay.scope_h - 4, pal->hover);
+          }
+          if (i == 0) {
+            dp_ui_fill_rect(band, W, BH, sx1 - 2, scy + 2, 2, lay.scope_h - 4, pal->line);
+          }
+          if (show_focus && ui->focus_row == -1 && ui->strip_focus_idx == i) {
+            dp_ui_draw_outline(band, W, BH, sxs[i] + 1, scy + 1, sws[i] - 2, lay.scope_h - 2,
+                               DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
+          }
+          int tw = dp_font_measure(DP_FONT_13_5, slbls[i]);
+          int tx = sxs[i] + (sws[i] - tw) / 2;
+          if (tx < sxs[i] + 6) tx = sxs[i] + 6;
+          dp_font_draw_clipped(band, W, BH, tx, text_y(scy, lay.scope_h, DP_FONT_13_5),
+                               sws[i] - 10, DP_FONT_13_5, act ? DP_TOK_ON_SKY : pal->ink, slbls[i]);
+        }
+      } else if (ui->ports_enabled && lay.ports_x > lay.list_x + 120) {
+        dp_font_draw(band, W, BH, lay.list_x, text_y(lay.ports_y + oy, lay.ports_h, DP_FONT_13_5),
+                     DP_FONT_13_5, pal->dim, "Controller port");
+      }
+
+      if (ui->ports_enabled && lay.ports_w > 0) {
+        int py0 = lay.ports_y + oy;
+        int pbase = ui->scope_enabled ? 2 : 0;
+        dp_ui_draw_notched_box(band, W, BH, lay.ports_x, py0, lay.ports_w, lay.ports_h, pal->paper, pal->line, 2);
+        for (int p = 0; p < 4; p++) {
+          int px = lay.port_x[p];
+          int pw = lay.port_w[p];
+          int act = (ui->active_port == p);
+          int conn = ((ui->connected_ports_mask & (1u << (uint32_t)p)) != 0u);
+          int hov = !ui->listening && point_in_box(hx, hy, px, lay.ports_y, pw, lay.ports_h);
+          int fx = px + (p == 0 ? 2 : 0);
+          int fw = pw - (p == 0 ? 2 : 0) - (p == 3 ? 2 : 0);
+          if (fw < 0) fw = 0;
+          if (act) {
+            dp_ui_fill_rect(band, W, BH, fx, py0 + 2, fw, lay.ports_h - 4, pal->sky);
+          } else if (hov) {
+            dp_ui_fill_rect(band, W, BH, fx, py0 + 2, fw, lay.ports_h - 4, pal->hover);
+          }
+          if (p > 0) {
+            dp_ui_fill_rect(band, W, BH, px - 2, py0 + 2, 2, lay.ports_h - 4, pal->line);
+          }
+          if (show_focus && ui->focus_row == -1 && ui->strip_focus_idx == pbase + p) {
+            dp_ui_draw_outline(band, W, BH, px + 1, py0 + 1, pw - 2, lay.ports_h - 2,
+                               DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
+          }
+          char plbl[8];
+          snprintf(plbl, sizeof plbl, "P%d", p + 1);
+          int tw = dp_font_measure(DP_FONT_13_5, plbl);
+          int content_w = tw + (conn ? 11 : 0);
+          int cx0 = px + (pw - content_w) / 2;
+          if (cx0 < px + 4) cx0 = px + 4;
+          if (conn) {
+            int dot_y = py0 + (lay.ports_h - 6) / 2;
+            if (act) {
+              dp_ui_fill_rect(band, W, BH, cx0 - 1, dot_y - 1, 8, 8, DP_TOK_ON_SKY);
+            }
+            dp_ui_fill_rect(band, W, BH, cx0, dot_y, 6, 6, pal->ok);
+            cx0 += 11;
+          }
+          dp_font_draw(band, W, BH, cx0, text_y(py0, lay.ports_h, DP_FONT_13_5),
+                       DP_FONT_13_5, act ? DP_TOK_ON_SKY : pal->ink, plbl);
+        }
+      }
+    }
+
     dp_font_draw(band, W, BH, lay.list_x + 16, text_y(lay.col_lbl_y + oy, SUB_LINE, DP_FONT_13_5),
                  DP_FONT_13_5, pal->dim, "Button");
     int khw = dp_font_measure(DP_FONT_13_5, "Keyboard");
@@ -781,7 +1011,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.reset_y + oy, lay.list_w, lay.confirm_h,
                              pal->paper, pal->err, 2);
       char cprompt[160];
-      controls_confirm_text(cc, cprompt, sizeof cprompt);
+      controls_confirm_text(ui, cc, cprompt, sizeof cprompt);
       int pty = (lay.cancel_y > lay.reset_y + lay.row_pad + LABEL_LINE)
         ? (lay.reset_y + lay.row_pad)
         : (lay.reset_y + (lay.confirm_h - LABEL_LINE) / 2);
@@ -807,7 +1037,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       int ohov = point_in_box(hx, hy, lay.ok_x, lay.ok_y, lay.ok_w, lay.ok_h);
       int ody = (ohov && ui->mouse_down) ? 2 : 0;
       uint32_t obg = ohov ? blend_err_hover(pal->err, ui->theme_mode) : pal->err;
-      uint32_t ofg = (ui->theme_mode == DP_THEME_MODE_DARK) ? DP_TOK_ON_SKY : 0xFFFFFFFFu;
+      uint32_t ofg = pal->on_act;
       dp_ui_draw_notched_box(band, W, BH, lay.ok_x, lay.ok_y + oy + ody, lay.ok_w, lay.ok_h, obg, obg, 2);
       if (show_focus && ui->confirm_choice == 1) {
         dp_ui_draw_outline(band, W, BH, lay.ok_x, lay.ok_y + oy + ody, lay.ok_w, lay.ok_h,
@@ -946,11 +1176,18 @@ int dp_controls_ui_step_input(
     if (ui->focus_row >= 0 && ui->focus_row < bar_row && (ui_keys & DP_UI_SECONDARY) &&
         ((ui->focus_col == 0 && captured_key == DP_KEY_NONE) ||
          (ui->focus_col == 1 && captured_pad == DP_PAD_NONE))) {
+      const char *gid = (ui->scope_enabled && ui->using_game_scope && ui->scope_game_id[0]) ? ui->scope_game_id : "";
+      int port = ui->ports_enabled ? ui->active_port : 0;
       char msg[256];
       if (ui->focus_col == 0) {
-        (void)dp_controls_unbind_key(store, cc, (uint32_t)ui->focus_row, msg, sizeof msg);
+        if (gid[0] || port > 0) (void)dp_controls_unbind_key_for_game(store, cc, gid, port, (uint32_t)ui->focus_row, msg, sizeof msg);
+        else (void)dp_controls_unbind_key(store, cc, (uint32_t)ui->focus_row, msg, sizeof msg);
       } else {
-        (void)dp_controls_unbind_pad(store, cc, (uint32_t)ui->focus_row, msg, sizeof msg);
+        if (gid[0] || port > 0) (void)dp_controls_unbind_pad_for_game(store, cc, gid, port, (uint32_t)ui->focus_row, msg, sizeof msg);
+        else (void)dp_controls_unbind_pad(store, cc, (uint32_t)ui->focus_row, msg, sizeof msg);
+      }
+      if (ui->scope_enabled && ui->scope_game_id[0]) {
+        ui->has_game_overrides = dp_controls_has_game_overrides(store, cc->console_id, ui->scope_game_id, port);
       }
       ui->listening = 0;
       ui->listen_ms = 0u;
@@ -981,9 +1218,17 @@ int dp_controls_ui_step_input(
       return DP_CONTROLS_ACT_NONE;
     }
     if (ui->focus_row >= 0 && ui->focus_row < bar_row) {
+      const char *gid = (ui->scope_enabled && ui->using_game_scope && ui->scope_game_id[0]) ? ui->scope_game_id : "";
+      int port = ui->ports_enabled ? ui->active_port : 0;
       char msg[256];
       if (ui->focus_col == 0 && captured_key != DP_KEY_NONE) {
-        if (dp_controls_rebind_key(store, cc, (uint32_t)ui->focus_row, captured_key, msg, sizeof msg)) {
+        int ok = (gid[0] || port > 0)
+          ? dp_controls_rebind_key_for_game(store, cc, gid, port, (uint32_t)ui->focus_row, captured_key, msg, sizeof msg)
+          : dp_controls_rebind_key(store, cc, (uint32_t)ui->focus_row, captured_key, msg, sizeof msg);
+        if (ok) {
+          if (ui->scope_enabled && ui->scope_game_id[0]) {
+            ui->has_game_overrides = dp_controls_has_game_overrides(store, cc->console_id, ui->scope_game_id, port);
+          }
           ui->listening = 0;
           ui->listen_ms = 0u;
           ui->dirty = 1;
@@ -997,8 +1242,15 @@ int dp_controls_ui_step_input(
         return DP_CONTROLS_ACT_NONE;
       }
       if (ui->focus_col == 1 && captured_pad != DP_PAD_NONE) {
-        if (dp_controls_rebind_pad_styled(store, cc, (uint32_t)ui->focus_row, captured_pad,
-                                          dp_ui_get_pad_style(), msg, sizeof msg)) {
+        int ok = (gid[0] || port > 0)
+          ? dp_controls_rebind_pad_styled_for_game(store, cc, gid, port, (uint32_t)ui->focus_row, captured_pad,
+                                                   dp_ui_get_pad_style(), msg, sizeof msg)
+          : dp_controls_rebind_pad_styled(store, cc, (uint32_t)ui->focus_row, captured_pad,
+                                          dp_ui_get_pad_style(), msg, sizeof msg);
+        if (ok) {
+          if (ui->scope_enabled && ui->scope_game_id[0]) {
+            ui->has_game_overrides = dp_controls_has_game_overrides(store, cc->console_id, ui->scope_game_id, port);
+          }
           ui->listening = 0;
           ui->listen_ms = 0u;
           ui->dirty = 1;
@@ -1042,11 +1294,20 @@ int dp_controls_ui_step_input(
       if (mouse_y >= scroll_y && mouse_y < scroll_y + scroll_h) {
         int py = mouse_y - scroll_y + vis_scroll;
         if (point_in_box(mouse_x, py, lay.ok_x, lay.ok_y, lay.ok_w, lay.ok_h)) {
-          dp_controls_reset_console(store, cc);
+          const char *gid = (ui->scope_enabled && ui->using_game_scope && ui->scope_game_id[0]) ? ui->scope_game_id : "";
+          int port = ui->ports_enabled ? ui->active_port : 0;
+          if (gid[0] || port > 0) {
+            dp_controls_reset_game(store, cc->console_id, gid, port, cc);
+            if (ui->scope_enabled && ui->scope_game_id[0]) {
+              ui->has_game_overrides = dp_controls_has_game_overrides(store, cc->console_id, ui->scope_game_id, port);
+            }
+          } else {
+            dp_controls_reset_console(store, cc);
+          }
           ui->dirty = 1;
           ui->confirm_reset = 0;
           ui->last_sound = DP_UI_SND_ON;
-          dp_controls_ui_set_note(ui, "Restored console defaults.", 0);
+          dp_controls_ui_set_note(ui, gid[0] ? "Restored game overrides to console defaults." : "Restored console defaults.", 0);
           persist_controls(ui, store, controls_path);
           return DP_CONTROLS_ACT_NONE;
         }
@@ -1085,11 +1346,20 @@ int dp_controls_ui_step_input(
     }
     if (ui_keys & DP_UI_ACTIVATE) {
       if (ui->confirm_choice == 1) {
-        dp_controls_reset_console(store, cc);
+        const char *gid = (ui->scope_enabled && ui->using_game_scope && ui->scope_game_id[0]) ? ui->scope_game_id : "";
+        int port = ui->ports_enabled ? ui->active_port : 0;
+        if (gid[0] || port > 0) {
+          dp_controls_reset_game(store, cc->console_id, gid, port, cc);
+          if (ui->scope_enabled && ui->scope_game_id[0]) {
+            ui->has_game_overrides = dp_controls_has_game_overrides(store, cc->console_id, ui->scope_game_id, port);
+          }
+        } else {
+          dp_controls_reset_console(store, cc);
+        }
         ui->dirty = 1;
         ui->confirm_reset = 0;
         ui->last_sound = DP_UI_SND_ON;
-        dp_controls_ui_set_note(ui, "Restored console defaults.", 0);
+        dp_controls_ui_set_note(ui, gid[0] ? "Restored game overrides to console defaults." : "Restored console defaults.", 0);
         persist_controls(ui, store, controls_path);
       } else {
         ui->confirm_reset = 0;
@@ -1124,6 +1394,36 @@ int dp_controls_ui_step_input(
         if (point_in_box(mouse_x, py, lay.sw_next_x, lay.sw_y, lay.sw_next_w, lay.sw_h)) {
           ui->last_sound = DP_UI_SND_FILTER_NEXT;
           return DP_CONTROLS_ACT_NEXT_CONSOLE;
+        }
+      }
+      if (lay.strip_h > 0) {
+        if (ui->scope_enabled && lay.scope_w > 0 &&
+            point_in_box(mouse_x, py, lay.scope_x, lay.scope_y, lay.scope_w, lay.scope_h)) {
+          int want = (mouse_x >= lay.scope_x + lay.scope_w0 + 1) ? 1 : 0;
+          ui->strip_focus_idx = want;
+          if (ui->using_game_scope != want) {
+            ui->using_game_scope = want;
+            ui->last_sound = DP_UI_SND_TICK;
+            return DP_CONTROLS_ACT_SCOPE_TOGGLE;
+          }
+          ui->last_sound = DP_UI_SND_TICK;
+          return DP_CONTROLS_ACT_NONE;
+        }
+        if (ui->ports_enabled && lay.ports_w > 0 &&
+            point_in_box(mouse_x, py, lay.ports_x, lay.ports_y, lay.ports_w, lay.ports_h)) {
+          int pbase = ui->scope_enabled ? 2 : 0;
+          for (int p = 0; p < 4; p++) {
+            if (point_in_box(mouse_x, py, lay.port_x[p], lay.ports_y, lay.port_w[p], lay.ports_h)) {
+              ui->strip_focus_idx = pbase + p;
+              if (ui->active_port != p) {
+                ui->active_port = p;
+                ui->last_sound = DP_UI_SND_TICK;
+                return DP_CONTROLS_ACT_PORT_SELECT;
+              }
+              ui->last_sound = DP_UI_SND_TICK;
+              return DP_CONTROLS_ACT_NONE;
+            }
+          }
         }
       }
       if (point_in_box(mouse_x, py, lay.reset_x, lay.reset_y, lay.reset_w, lay.reset_h)) {
@@ -1174,6 +1474,7 @@ int dp_controls_ui_step_input(
   }
 
   int max_row = bar_row + 1;
+  int sc = strip_seg_count(ui);
   if (ui_keys & DP_UI_HOME) {
     if (ui->focus_row != 0) {
       ui->focus_row = 0;
@@ -1200,6 +1501,13 @@ int dp_controls_ui_step_input(
       ui->focus_row--;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
+    } else if (ui->focus_row == 0 && sc > 0) {
+      ui->focus_row = -1;
+      ui->strip_focus_idx = ui->scope_enabled ? (ui->using_game_scope ? 1 : 0) : ui->active_port;
+      if (ui->strip_focus_idx < 0) ui->strip_focus_idx = 0;
+      if (ui->strip_focus_idx >= sc) ui->strip_focus_idx = sc - 1;
+      show_focus(ui, cc, &lay);
+      ui->last_sound = DP_UI_SND_MOVE;
     } else {
       ui->last_sound = DP_UI_SND_EDGE;
     }
@@ -1216,7 +1524,14 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->focus_row < bar_row && ui->focus_col > 0) {
+    if (ui->focus_row == -1 && sc > 0) {
+      if (ui->strip_focus_idx > 0) {
+        ui->strip_focus_idx--;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+    } else if (ui->focus_row >= 0 && ui->focus_row < bar_row && ui->focus_col > 0) {
       ui->focus_col = 0;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -1226,7 +1541,14 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->focus_row < bar_row && ui->focus_col < 1) {
+    if (ui->focus_row == -1 && sc > 0) {
+      if (ui->strip_focus_idx + 1 < sc) {
+        ui->strip_focus_idx++;
+        ui->last_sound = DP_UI_SND_MOVE;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+    } else if (ui->focus_row >= 0 && ui->focus_row < bar_row && ui->focus_col < 1) {
       ui->focus_col = 1;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -1236,7 +1558,10 @@ int dp_controls_ui_step_input(
     return DP_CONTROLS_ACT_NONE;
   }
   if (ui_keys & DP_UI_NEXT_PANE) {
-    if (ui->focus_row < bar_row) {
+    if (ui->focus_row == -1 && sc > 0) {
+      ui->strip_focus_idx = (ui->strip_focus_idx + 1) % sc;
+      ui->last_sound = DP_UI_SND_MOVE;
+    } else if (ui->focus_row >= 0 && ui->focus_row < bar_row) {
       ui->focus_col = !ui->focus_col;
       show_focus(ui, cc, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -1247,15 +1572,22 @@ int dp_controls_ui_step_input(
   }
 
   if ((ui_keys & DP_UI_SECONDARY) && ui->focus_row >= 0 && ui->focus_row < bar_row) {
+    const char *gid = (ui->scope_enabled && ui->using_game_scope && ui->scope_game_id[0]) ? ui->scope_game_id : "";
+    int port = ui->ports_enabled ? ui->active_port : 0;
     char blabel[64];
     char msg[128];
     dp_button_label(cc->buttons[ui->focus_row].name, blabel, sizeof blabel);
     if (ui->focus_col == 0) {
-      dp_controls_reset_key(store, cc, (uint32_t)ui->focus_row);
+      if (gid[0] || port > 0) dp_controls_reset_key_for_game(store, cc, gid, port, (uint32_t)ui->focus_row);
+      else dp_controls_reset_key(store, cc, (uint32_t)ui->focus_row);
       snprintf(msg, sizeof msg, "%s key restored to default.", blabel);
     } else {
-      dp_controls_reset_pad(store, cc, (uint32_t)ui->focus_row);
+      if (gid[0] || port > 0) dp_controls_reset_pad_for_game(store, cc, gid, port, (uint32_t)ui->focus_row);
+      else dp_controls_reset_pad(store, cc, (uint32_t)ui->focus_row);
       snprintf(msg, sizeof msg, "%s controller restored to default.", blabel);
+    }
+    if (ui->scope_enabled && ui->scope_game_id[0]) {
+      ui->has_game_overrides = dp_controls_has_game_overrides(store, cc->console_id, ui->scope_game_id, port);
     }
     ui->dirty = 1;
     ui->last_sound = DP_UI_SND_TICK;
@@ -1265,7 +1597,29 @@ int dp_controls_ui_step_input(
   }
 
   if (ui_keys & DP_UI_ACTIVATE) {
-    if (ui->focus_row < bar_row) {
+    if (ui->focus_row == -1 && sc > 0) {
+      if (ui->scope_enabled && ui->strip_focus_idx < 2) {
+        int want = ui->strip_focus_idx;
+        if (ui->using_game_scope != want) {
+          ui->using_game_scope = want;
+          ui->last_sound = DP_UI_SND_TICK;
+          return DP_CONTROLS_ACT_SCOPE_TOGGLE;
+        }
+        ui->last_sound = DP_UI_SND_TICK;
+        return DP_CONTROLS_ACT_NONE;
+      }
+      if (ui->ports_enabled) {
+        int p = ui->strip_focus_idx - (ui->scope_enabled ? 2 : 0);
+        if (p >= 0 && p < 4 && ui->active_port != p) {
+          ui->active_port = p;
+          ui->last_sound = DP_UI_SND_TICK;
+          return DP_CONTROLS_ACT_PORT_SELECT;
+        }
+        ui->last_sound = DP_UI_SND_TICK;
+        return DP_CONTROLS_ACT_NONE;
+      }
+    }
+    if (ui->focus_row >= 0 && ui->focus_row < bar_row) {
       start_listen(ui);
       show_focus(ui, cc, &lay);
       return DP_CONTROLS_ACT_NONE;

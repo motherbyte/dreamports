@@ -17,10 +17,12 @@
 #include <string.h>
 
 enum {
+  FOCUS_SAVE_TOGGLE = -1,
   FOCUS_REASON_BASE = 0,
   FOCUS_SAVE_FILE = DP_REPORT_REASON_COUNT,
   FOCUS_SEND = DP_REPORT_REASON_COUNT + 1,
   FOCUS_BACK = DP_REPORT_REASON_COUNT + 2,
+  FOCUS_OPEN_FOLDER = DP_REPORT_REASON_COUNT + 3,
   REPORT_FOCUS_COUNT = DP_REPORT_REASON_COUNT + 3
 };
 
@@ -36,6 +38,9 @@ typedef struct report_layout {
   int x0, cw;
   int list_x, list_w;
   int title_y;
+  int compact_card;
+  int card_y, card_h;
+  int save_row_y, save_row_h;
   int sum_y;
   int prompt_y;
   int list_y;
@@ -44,6 +49,8 @@ typedef struct report_layout {
   int btn_y, btn_h;
   int save_x, save_w;
   int send_x, send_w;
+  int has_open_folder;
+  int folder_x, folder_y, folder_w, folder_h;
   int promise_y;
   int note_y;
   int content_h;
@@ -72,21 +79,39 @@ static double abs_d(double v) {
   return v < 0.0 ? -v : v;
 }
 
+static void recompute_payload_estimate(dp_report_ui *ui) {
+  if (!ui) return;
+  uint32_t est = 320u + ui->last_input_count * 7u;
+  if (ui->can_toggle_save && ui->include_save && ui->last_save_bytes > 0u) {
+    uint32_t packed = ui->last_save_bytes / 3u;
+    if (packed < 64u) packed = 64u;
+    if (packed > ui->last_save_bytes) packed = ui->last_save_bytes;
+    est += packed;
+  }
+  ui->est_payload_bytes = est;
+}
+
+static void format_payload_badge(uint32_t bytes, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  if (bytes < 1024u) {
+    snprintf(out, out_sz, "~%u B", (unsigned)bytes);
+  } else {
+    uint32_t kib = (bytes + 512u) / 1024u;
+    if (kib < 1u) kib = 1u;
+    snprintf(out, out_sz, "~%u KiB", (unsigned)kib);
+  }
+}
+
 static void format_summary(dp_report_ui *ui) {
   if (!ui) return;
+  recompute_payload_estimate(ui);
   uint64_t frames = ui->last_frames;
   unsigned secs = (unsigned)((frames + 30u) / 60u);
   const char *title = ui->last_title[0] ? ui->last_title : "Last session";
-  const char *save_txt;
-  if (ui->last_has_save) {
-    save_txt = "Start save kept";
-  } else if (ui->save_omitted_bytes > 0u || ui->last_kept_save) {
-    save_txt = "Save too large to attach (> 128 KiB)";
-  } else {
-    save_txt = "No save";
-  }
-  snprintf(ui->summary_shown, sizeof ui->summary_shown, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
-           title, secs, (unsigned long long)frames, save_txt);
+  char pbadge[24];
+  format_payload_badge(ui->est_payload_bytes, pbadge, sizeof pbadge);
+  snprintf(ui->summary_shown, sizeof ui->summary_shown, "%s  \xC2\xB7  %us  \xC2\xB7  %u input%s  \xC2\xB7  %s",
+           title, secs, (unsigned)ui->last_input_count, ui->last_input_count == 1u ? "" : "s", pbadge);
 }
 
 static int point_in_box(int x, int y, int bx, int by, int bw, int bh) {
@@ -123,6 +148,7 @@ static uint32_t *report_fb(dp_report_ui *ui, int *out_w, int *out_h) {
 }
 
 #define REPORT_PROMPT "What went wrong? Your button presses and starting save can be saved or sent."
+#define REPORT_PROMPT_COMPACT "What went wrong?"
 
 /* how many lines `words` takes at `max_w`, each `step` apart with `gap` of them between the letters' own lines */
 static int report_lines(const char *words, int max_w, int gap) {
@@ -228,6 +254,7 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   int narrow = w < DP_TOK_BP_NARROW_W;
   int phone = w <= DP_TOK_BP_PHONE_W;
   int compact = h < DP_TOK_BP_LANDSCAPE_H;
+  int compact_card = (h <= 420) ? 1 : 0;
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
 
   lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
@@ -242,22 +269,46 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->cw = col_w - 2 * pad;
   lay->list_x = lay->x0 + 2;
   lay->list_w = lay->cw - 4;
+  lay->compact_card = compact_card;
 
-  lay->title_y = compact ? 12 : (phone ? 22 : 30);
-  lay->sum_y = lay->title_y + TITLE_LINE + (compact ? 2 : 6);
-  /* the summary and the question wrap on a narrow window rather than being cut */
-  int sum_n = report_lines(ui ? ui->summary_shown : "", lay->cw, sub_gap());
-  int prompt_n = report_lines(REPORT_PROMPT, lay->cw, sub_gap());
-  lay->prompt_y = lay->sum_y + sum_n * SUB_LINE + (compact ? 2 : DP_TOK_ITEM_GAP);
-  lay->list_y = lay->prompt_y + prompt_n * SUB_LINE + (compact ? 6 : DP_TOK_SECTION_GAP);
+  if (compact_card) {
+    /* Compact <=420px card keeps Save/Send spanning screen y=308..342 at 640x400 */
+    lay->title_y = 10;
+    lay->card_y = 44;
+    lay->card_h = 54;
+    lay->sum_y = lay->card_y + 4;
+    lay->save_row_y = lay->card_y + 28;
+    lay->save_row_h = 24;
+    lay->prompt_y = lay->card_y + lay->card_h + 4;
+    lay->list_y = 122;
+    lay->row_h = 28;
+    lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h + ((int)DP_REPORT_REASON_COUNT - 1) * 2;
+    lay->btn_y = lay->list_y + lay->list_h + 12; /* band 252 -> screen 308..342 at 640x400 */
+    lay->btn_h = 34;
+  } else {
+    lay->title_y = compact ? 12 : (phone ? 22 : 30);
+    lay->card_y = lay->title_y + TITLE_LINE + (compact ? 8 : 14);
+    int meta_lines = report_lines(ui ? ui->summary_shown : "", lay->list_w - 32, sub_gap());
+    if (meta_lines > 2) meta_lines = 2;
+    lay->sum_y = lay->card_y + 34;
+    int top_part_h = 10 + 20 + 4 + meta_lines * SUB_LINE + 10;
+    lay->save_row_y = lay->card_y + top_part_h + 1;
+    lay->save_row_h = 40;
+    lay->card_h = top_part_h + 1 + lay->save_row_h;
 
-  lay->row_h = compact ? 30 : DP_TOK_BTN_H;
-  if (phone && !compact && lay->row_h < DP_TOK_TOUCH_BTN_MIN_H) lay->row_h = DP_TOK_TOUCH_BTN_MIN_H;
-  lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h + ((int)DP_REPORT_REASON_COUNT - 1) * 2;
+    int prompt_n = report_lines(REPORT_PROMPT, lay->cw, sub_gap());
+    lay->prompt_y = lay->card_y + lay->card_h + (compact ? 8 : DP_TOK_SECTION_GAP);
+    lay->list_y = lay->prompt_y + prompt_n * SUB_LINE + (compact ? 6 : DP_TOK_SECTION_GAP);
 
-  lay->btn_y = lay->list_y + lay->list_h + (compact ? DP_TOK_ITEM_GAP : 20);
-  lay->btn_h = compact ? 34 : 42;
-  if (phone && !compact && lay->btn_h < DP_TOK_TOUCH_BTN_MIN_H) lay->btn_h = DP_TOK_TOUCH_BTN_MIN_H;
+    lay->row_h = compact ? 30 : DP_TOK_BTN_H;
+    if (phone && !compact && lay->row_h < DP_TOK_TOUCH_BTN_MIN_H) lay->row_h = DP_TOK_TOUCH_BTN_MIN_H;
+    lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h + ((int)DP_REPORT_REASON_COUNT - 1) * 2;
+
+    lay->btn_y = lay->list_y + lay->list_h + (compact ? DP_TOK_ITEM_GAP : 20);
+    lay->btn_h = compact ? 34 : 42;
+    if (phone && !compact && lay->btn_h < DP_TOK_TOUCH_BTN_MIN_H) lay->btn_h = DP_TOK_TOUCH_BTN_MIN_H;
+  }
+
   int bw = (lay->list_w - 14) / 2;
   if (bw > 240) bw = 240;
   lay->save_x = lay->list_x;
@@ -265,7 +316,19 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->send_x = lay->list_x + bw + 14;
   lay->send_w = bw;
 
-  lay->promise_y = lay->btn_y + lay->btn_h + (compact ? DP_TOK_ITEM_GAP : 18);
+  lay->has_open_folder = (ui && ui->saved_folder[0] != '\0') ? 1 : 0;
+  int after_btns_y = lay->btn_y + lay->btn_h;
+  if (lay->has_open_folder) {
+    lay->folder_y = after_btns_y + 12;
+    lay->folder_h = 42;
+    lay->folder_x = lay->list_x;
+    int fw = dp_font_measure(DP_FONT_15, "Open reports folder") + 40;
+    if (fw > lay->list_w) fw = lay->list_w;
+    lay->folder_w = fw;
+    after_btns_y = lay->folder_y + lay->folder_h;
+  }
+
+  lay->promise_y = after_btns_y + (compact ? DP_TOK_ITEM_GAP : 18);
   /* what a report sends is read whole: two lines on a wide window, more on a phone */
   int line_step = dp_font_line_height(DP_FONT_13_5) + 4;
   int promise_n = report_lines(DP_REPORT_PROMISE, lay->list_w, 4);
@@ -295,9 +358,9 @@ static void clamp_scroll(dp_report_ui *ui, const report_layout *lay);
 static void show_focus(dp_report_ui *ui, const report_layout *lay) {
   sync_scroll_external(ui);
   int next = ui->scroll_top;
-  if (ui->focus == 0) {
+  if (ui->focus <= FOCUS_REASON_BASE) {
     next = 0;
-  } else if (ui->focus >= FOCUS_SAVE_FILE && ui->focus <= FOCUS_BACK) {
+  } else if (ui->focus >= FOCUS_SAVE_FILE) {
     next = lay->max_scroll;
   } else if (ui->focus > 0 && ui->focus < (int)DP_REPORT_REASON_COUNT) {
     int top = lay->list_y + ui->focus * (lay->row_h + 2) - 12;
@@ -447,8 +510,22 @@ void dp_report_ui_set_send_state(dp_report_ui *ui, int can_send, int sending, in
 void dp_report_ui_sync_session(dp_report_ui *ui, const dp_report_session *session) {
   if (!ui) return;
   ui->last_frames = session ? session->frames : 0u;
-  ui->last_has_save = (session && session->initial_save != NULL && session->initial_save_size > 0u) ? 1 : 0;
+  ui->last_input_count = session ? session->change_count : 0u;
+  int attached = (session && session->save_attached != 0 && session->initial_save != NULL && session->initial_save_size > 0u) ? 1 : 0;
+  ui->last_has_save = attached;
+  ui->last_save_bytes = attached ? session->initial_save_size : 0u;
   ui->last_kept_save = (session && session->kept_save) ? 1 : 0;
+  if (session && session->omitted_save_bytes > 0u) {
+    ui->save_omitted_bytes = session->omitted_save_bytes;
+  }
+  int prev_can = ui->can_toggle_save;
+  ui->can_toggle_save = attached;
+  if (!attached) {
+    ui->include_save = 0;
+    if (ui->focus == FOCUS_SAVE_TOGGLE) ui->focus = FOCUS_REASON_BASE;
+  } else if (!ui->session_synced || !prev_can) {
+    ui->include_save = 1;
+  }
   snprintf(ui->last_title, sizeof ui->last_title, "%s",
            (session && session->game_title[0]) ? session->game_title : "Last session");
   ui->can_send = (ui->last_frames >= DP_REPORT_FEWEST_FRAMES) ? 1 : 0;
@@ -459,7 +536,24 @@ void dp_report_ui_sync_session(dp_report_ui *ui, const dp_report_session *sessio
 void dp_report_ui_set_save_omitted_bytes(dp_report_ui *ui, uint64_t omitted_bytes) {
   if (!ui) return;
   ui->save_omitted_bytes = omitted_bytes;
+  if (omitted_bytes > 0u) {
+    ui->can_toggle_save = 0;
+    ui->include_save = 0;
+    if (ui->focus == FOCUS_SAVE_TOGGLE) ui->focus = FOCUS_REASON_BASE;
+  }
   format_summary(ui);
+}
+
+int dp_report_ui_include_save(const dp_report_ui *ui) {
+  return (ui && ui->can_toggle_save && ui->include_save) ? 1 : 0;
+}
+
+void dp_report_ui_set_saved_folder(dp_report_ui *ui, const char *folder_path) {
+  if (!ui) return;
+  snprintf(ui->saved_folder, sizeof ui->saved_folder, "%s", folder_path ? folder_path : "");
+  if (!ui->saved_folder[0] && ui->focus == FOCUS_OPEN_FOLDER) {
+    ui->focus = FOCUS_SAVE_FILE;
+  }
 }
 
 int dp_report_ui_is_animating(const dp_report_ui *ui) {
@@ -552,10 +646,75 @@ void dp_report_ui_render(
     dp_font_draw(band, W, BH, lay.x0, text_y(lay.title_y + oy, TITLE_LINE, DP_FONT_24),
                  DP_FONT_24, pal->ink, "Report a problem");
 
-    dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.sum_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
-                         DP_FONT_13_5, pal->dim, ui->summary_shown);
-    dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.prompt_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
-                         DP_FONT_13_5, pal->ink, REPORT_PROMPT);
+    /* Unified "Included in this report" notched card + integrated "Include starting save" toggle */
+    dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.card_y + oy, lay.list_w, lay.card_h,
+                           pal->hover, pal->line, 2);
+    char pbadge[24];
+    format_payload_badge(ui->est_payload_bytes, pbadge, sizeof pbadge);
+    if (lay.compact_card) {
+      dp_font_draw_clipped(band, W, BH, lay.list_x + 12, text_y(lay.sum_y + oy, 20, DP_FONT_12_5),
+                           lay.list_w - 24, DP_FONT_12_5, pal->dim, ui->summary_shown);
+      dp_ui_fill_rect(band, W, BH, lay.list_x, lay.save_row_y - 1 + oy, lay.list_w, 1, pal->line);
+    } else {
+      int hdr_y = lay.card_y + 10 + oy;
+      int pill_w = dp_font_measure(DP_FONT_11_5, pbadge) + 14;
+      int pill_x = lay.list_x + lay.list_w - 14 - pill_w;
+      dp_font_draw_clipped(band, W, BH, lay.list_x + 14, text_y(hdr_y, 20, DP_FONT_13_5_BOLD),
+                           pill_x - (lay.list_x + 14) - 8, DP_FONT_13_5_BOLD, pal->ink, "Included in this report");
+      dp_ui_draw_notched_box(band, W, BH, pill_x + 1, hdr_y + 2, pill_w - 2, 16, pal->chip, pal->chip, 1);
+      dp_font_draw(band, W, BH, pill_x + 7, text_y(hdr_y + 1, 18, DP_FONT_11_5), DP_FONT_11_5, pal->on_chip, pbadge);
+
+      unsigned secs = (unsigned)((ui->last_frames + 30u) / 60u);
+      char meta_line[320];
+      snprintf(meta_line, sizeof meta_line, "%s  \xC2\xB7  %us  \xC2\xB7  %u input%s",
+               ui->last_title[0] ? ui->last_title : "Last session",
+               secs, (unsigned)ui->last_input_count, ui->last_input_count == 1u ? "" : "s");
+      dp_font_draw_wrapped(band, W, BH, lay.list_x + 14, text_y(lay.sum_y + oy, SUB_LINE, DP_FONT_13_5),
+                           lay.list_w - 28, 2, sub_gap(), DP_FONT_13_5, pal->dim, meta_line);
+      dp_ui_fill_rect(band, W, BH, lay.list_x, lay.save_row_y - 1 + oy, lay.list_w, 1, pal->line);
+    }
+
+    {
+      int sr_hov = ui->can_toggle_save &&
+                   point_in_box(hx, hy, lay.list_x, lay.save_row_y, lay.list_w, lay.save_row_h);
+      if (sr_hov) {
+        dp_ui_fill_rect(band, W, BH, lay.list_x, lay.save_row_y + oy, lay.list_w, lay.save_row_h, pal->paper);
+      }
+      if (ui->keyed && ui->focus == FOCUS_SAVE_TOGGLE && ui->can_toggle_save) {
+        dp_ui_draw_outline(band, W, BH, lay.list_x + 2, lay.save_row_y + oy + 2,
+                           lay.list_w - 4, lay.save_row_h - 4, 0, DP_TOK_FOCUS_THICK, pal->focus);
+      }
+      int sw_x = lay.list_x + lay.list_w - 14 - (DP_TOK_SWITCH_W + 4);
+      int sw_y = lay.save_row_y + oy + (lay.save_row_h - (DP_TOK_SWITCH_H + 4)) / 2;
+      int pad_l = lay.compact_card ? 12 : 14;
+      dp_font_style lbl_f = lay.compact_card ? DP_FONT_13_5 : DP_FONT_14;
+      int right_lim = sw_x - 10;
+      if (!ui->can_toggle_save) {
+        const char *why = (ui->save_omitted_bytes > 0u || ui->last_kept_save) ? "Too large (> 128 KiB)" : "No save";
+        int ww = dp_font_measure(DP_FONT_12_5, why);
+        int wx = sw_x - 10 - ww;
+        if (wx > lay.list_x + pad_l + 110) {
+          dp_font_draw(band, W, BH, wx, text_y(lay.save_row_y + oy, lay.save_row_h, DP_FONT_12_5),
+                       DP_FONT_12_5, pal->dim, why);
+          right_lim = wx - 8;
+        }
+      }
+      int lbl_w = right_lim - (lay.list_x + pad_l);
+      if (lbl_w < 60) lbl_w = 60;
+      dp_font_draw_clipped(band, W, BH, lay.list_x + pad_l, text_y(lay.save_row_y + oy, lay.save_row_h, lbl_f),
+                           lbl_w, lbl_f, ui->can_toggle_save ? pal->ink : pal->dim, "Include starting save");
+      dp_ui_draw_switch_ex(band, W, BH, sw_x, sw_y,
+                           ui->can_toggle_save && ui->include_save,
+                           sr_hov, !ui->can_toggle_save, 0x52505356u, pal);
+    }
+
+    if (lay.compact_card) {
+      dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.prompt_y + oy, 18, DP_FONT_13_5),
+                           lay.cw, DP_FONT_13_5, pal->ink, REPORT_PROMPT_COMPACT);
+    } else {
+      dp_font_draw_wrapped(band, W, BH, lay.x0, text_y(lay.prompt_y + oy, SUB_LINE, DP_FONT_13_5), lay.cw, 0, sub_gap(),
+                           DP_FONT_13_5, pal->ink, REPORT_PROMPT);
+    }
 
     dp_ui_draw_notched_box(band, W, BH, lay.list_x, lay.list_y + oy, lay.list_w, lay.list_h,
                            pal->paper, pal->line, 2);
@@ -616,6 +775,22 @@ void dp_report_ui_render(
     int rw = dp_font_measure(DP_FONT_15, send_lbl);
     dp_font_draw(band, W, BH, lay.send_x + (lay.send_w - rw) / 2,
                  text_y(lay.btn_y + oy + send_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, send_fg, send_lbl);
+
+    if (lay.has_open_folder) {
+      int fhov = point_in_box(hx, hy, lay.folder_x, lay.folder_y, lay.folder_w, lay.folder_h);
+      int fdy = (fhov && ui->mouse_down) ? 2 : 0;
+      draw_outer_notched(band, W, BH, lay.folder_x, lay.folder_y + oy + fdy, lay.folder_w, lay.folder_h,
+                         fhov ? pal->hover : pal->paper, fhov ? pal->blue : pal->line);
+      if (ui->keyed && ui->focus == FOCUS_OPEN_FOLDER) {
+        dp_ui_draw_outline(band, W, BH, lay.folder_x, lay.folder_y + oy + fdy, lay.folder_w, lay.folder_h,
+                           DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+      }
+      const char *flbl = "Open reports folder";
+      int flw = dp_font_measure(DP_FONT_15, flbl);
+      dp_font_draw_clipped(band, W, BH, lay.folder_x + (lay.folder_w > flw ? (lay.folder_w - flw) / 2 : 12),
+                           text_y(lay.folder_y + oy + fdy, lay.folder_h, DP_FONT_15),
+                           lay.folder_w - 16, DP_FONT_15, pal->ink, flbl);
+    }
 
     dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.promise_y + oy, lay.list_w, 0, 4,
                          DP_FONT_13_5, pal->dim, DP_REPORT_PROMISE);
@@ -714,6 +889,17 @@ int dp_report_ui_step_input(
       return DP_REPORT_ACT_BACK;
     } else if (mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
       int py = mouse_y - lay.band_y + draw_scroll;
+      if (point_in_box(mouse_x, py, lay.list_x, lay.save_row_y, lay.list_w, lay.save_row_h)) {
+        if (ui->can_toggle_save) {
+          ui->focus = FOCUS_SAVE_TOGGLE;
+          ui->include_save = !ui->include_save;
+          format_summary(ui);
+          emit_sound(ui, DP_UI_SND_TICK);
+          return DP_REPORT_ACT_TOGGLE_SAVE;
+        }
+        emit_sound(ui, DP_UI_SND_EMPTY);
+        return DP_REPORT_ACT_NONE;
+      }
       for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
         int ry = lay.list_y + i * (lay.row_h + 2);
         if (point_in_box(mouse_x, py, lay.list_x, ry, lay.list_w, lay.row_h)) {
@@ -736,6 +922,11 @@ int dp_report_ui_step_input(
           return DP_REPORT_ACT_NONE;
         }
         return DP_REPORT_ACT_SEND;
+      } else if (lay.has_open_folder &&
+                 point_in_box(mouse_x, py, lay.folder_x, lay.folder_y, lay.folder_w, lay.folder_h)) {
+        ui->focus = FOCUS_OPEN_FOLDER;
+        emit_sound(ui, DP_UI_SND_OPEN);
+        return DP_REPORT_ACT_OPEN_FOLDER;
       }
     }
   }
@@ -755,25 +946,33 @@ int dp_report_ui_step_input(
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_UP) {
-    if (ui->focus == FOCUS_REASON_BASE) {
+    if (ui->focus == FOCUS_SAVE_TOGGLE) {
       ui->focus = FOCUS_BACK;
+    } else if (ui->focus == FOCUS_REASON_BASE) {
+      ui->focus = ui->can_toggle_save ? FOCUS_SAVE_TOGGLE : FOCUS_BACK;
     } else if (ui->focus > FOCUS_REASON_BASE && ui->focus < (int)DP_REPORT_REASON_COUNT) {
       ui->focus--;
     } else if (ui->focus == FOCUS_SAVE_FILE || ui->focus == FOCUS_SEND) {
       ui->focus = (int)DP_REPORT_REASON_COUNT - 1;
-    } else { /* FOCUS_BACK */
+    } else if (ui->focus == FOCUS_OPEN_FOLDER) {
       ui->focus = ui->action_col ? FOCUS_SEND : FOCUS_SAVE_FILE;
+    } else { /* FOCUS_BACK */
+      ui->focus = lay.has_open_folder ? FOCUS_OPEN_FOLDER : (ui->action_col ? FOCUS_SEND : FOCUS_SAVE_FILE);
     }
     emit_sound(ui, DP_UI_SND_MOVE);
     show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
-    if (ui->focus >= FOCUS_REASON_BASE && ui->focus < (int)DP_REPORT_REASON_COUNT - 1) {
+    if (ui->focus == FOCUS_SAVE_TOGGLE) {
+      ui->focus = FOCUS_REASON_BASE;
+    } else if (ui->focus >= FOCUS_REASON_BASE && ui->focus < (int)DP_REPORT_REASON_COUNT - 1) {
       ui->focus++;
     } else if (ui->focus == (int)DP_REPORT_REASON_COUNT - 1) {
       ui->focus = ui->action_col ? FOCUS_SEND : FOCUS_SAVE_FILE;
     } else if (ui->focus == FOCUS_SAVE_FILE || ui->focus == FOCUS_SEND) {
+      ui->focus = lay.has_open_folder ? FOCUS_OPEN_FOLDER : FOCUS_BACK;
+    } else if (ui->focus == FOCUS_OPEN_FOLDER) {
       ui->focus = FOCUS_BACK;
     } else { /* FOCUS_BACK */
       ui->focus = FOCUS_REASON_BASE;
@@ -783,9 +982,22 @@ int dp_report_ui_step_input(
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->focus == FOCUS_SEND) {
+    if (ui->focus == FOCUS_SAVE_TOGGLE && ui->can_toggle_save) {
+      if (ui->include_save) {
+        ui->include_save = 0;
+        format_summary(ui);
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_REPORT_ACT_TOGGLE_SAVE;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
+    } else if (ui->focus == FOCUS_SEND) {
       ui->focus = FOCUS_SAVE_FILE;
       ui->action_col = 0;
+      emit_sound(ui, DP_UI_SND_MOVE);
+      show_focus(ui, &lay);
+    } else if (ui->focus == FOCUS_OPEN_FOLDER) {
+      ui->focus = FOCUS_SEND;
+      ui->action_col = 1;
       emit_sound(ui, DP_UI_SND_MOVE);
       show_focus(ui, &lay);
     } else {
@@ -794,9 +1006,21 @@ int dp_report_ui_step_input(
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->focus == FOCUS_SAVE_FILE) {
+    if (ui->focus == FOCUS_SAVE_TOGGLE && ui->can_toggle_save) {
+      if (!ui->include_save) {
+        ui->include_save = 1;
+        format_summary(ui);
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_REPORT_ACT_TOGGLE_SAVE;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
+    } else if (ui->focus == FOCUS_SAVE_FILE) {
       ui->focus = FOCUS_SEND;
       ui->action_col = 1;
+      emit_sound(ui, DP_UI_SND_MOVE);
+      show_focus(ui, &lay);
+    } else if (ui->focus == FOCUS_SEND && lay.has_open_folder) {
+      ui->focus = FOCUS_OPEN_FOLDER;
       emit_sound(ui, DP_UI_SND_MOVE);
       show_focus(ui, &lay);
     } else {
@@ -820,6 +1044,16 @@ int dp_report_ui_step_input(
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_ACTIVATE) {
+    if (ui->focus == FOCUS_SAVE_TOGGLE) {
+      if (ui->can_toggle_save) {
+        ui->include_save = !ui->include_save;
+        format_summary(ui);
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_REPORT_ACT_TOGGLE_SAVE;
+      }
+      emit_sound(ui, DP_UI_SND_EMPTY);
+      return DP_REPORT_ACT_NONE;
+    }
     if (ui->focus >= 0 && ui->focus < (int)DP_REPORT_REASON_COUNT) {
       ui->reason = (dp_report_reason)ui->focus;
       dp_report_ui_set_note(ui, "", 0);
@@ -833,6 +1067,10 @@ int dp_report_ui_step_input(
         return DP_REPORT_ACT_NONE;
       }
       return DP_REPORT_ACT_SEND;
+    }
+    if (ui->focus == FOCUS_OPEN_FOLDER && lay.has_open_folder) {
+      emit_sound(ui, DP_UI_SND_OPEN);
+      return DP_REPORT_ACT_OPEN_FOLDER;
     }
     if (ui->focus == FOCUS_BACK) return DP_REPORT_ACT_BACK;
   }

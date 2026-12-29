@@ -20,7 +20,40 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* What focus moves through, in order: each setting, Forget my choices, Your privacy, then Back. */
+/* Semantic row identifiers shared cleanly across all 4 Settings tabs. */
+typedef enum set_item_id {
+  SID_NONE = 0,
+  SID_MENU_SOUNDS,
+  SID_THEME,
+  SID_MOTION,
+  SID_EARLY,
+  SID_TRANSITION,
+  SID_LOGO_POSE,
+  SID_LOGO_COLOUR,
+  SID_VOLUME,
+  SID_MENU_VOLUME,
+  SID_MUTE,
+  SID_FULLSCREEN,
+  SID_SCALE,
+  SID_FILTER,
+  SID_PERF_HUD,
+  SID_CONTROLS,
+  SID_PAD_STYLE,
+  SID_DEADZONE,
+  SID_RUMBLE,
+  SID_TOUCH_MODE,
+  SID_TOUCH_HAPTICS,
+  SID_TOUCH_OPACITY,
+  SID_EDIT_TOUCH_LAYOUT,
+  SID_AUTO_UPDATES,
+  SID_CHECK_UPDATES,
+  SID_RELEASE_SOURCES,
+  SID_FORGET,
+  SID_PRIVACY,
+  SID_BACK
+} set_item_id;
+
+/* Tab 0 (General) keeps exact legacy focus indices 0..15 and box indices 0..11. */
 enum {
   ROW_MENU_SOUNDS = 0,
   ROW_THEME = 1,
@@ -41,14 +74,18 @@ enum {
   SETTINGS_FOCUS_COUNT = 16
 };
 
-/* The rows of the box: the logo's pose and colour share one. */
 enum {
-  BOX_LOGO = 5,
-  BOX_COUNT = 12
+  TAB_GENERAL = 0,
+  TAB_AUDIO_DISPLAY = 1,
+  TAB_CONTROLS_TOUCH = 2,
+  TAB_UPDATES = 3,
+  SETTINGS_TAB_COUNT = 4
 };
 
+#define MAX_TAB_BOXES 12
+
 /* what a row holds on its right */
-enum { KIND_SWITCH, KIND_SEG, KIND_STEP, KIND_BTN, KIND_BTN_ALT, KIND_LOGO };
+enum { KIND_SWITCH, KIND_SEG, KIND_SLIDER, KIND_BTN, KIND_BTN_ALT, KIND_LOGO };
 
 /* the site's sizes, by their rules */
 #define TITLE_LINE 32   /* .card-title: 24px/32px */
@@ -65,31 +102,119 @@ enum { KIND_SWITCH, KIND_SEG, KIND_STEP, KIND_BTN, KIND_BTN_ALT, KIND_LOGO };
 #define PICK_W 228      /* .set-picks .seg: min(228px, 100%) */
 #define NOTE_LINE 20    /* .card-note and .card-links: 13.5px/20px */
 #define LINK_HIT_H 40   /* touch-friendly footer link hitbox height */
-#define SEC_HEAD_H 26   /* inline visual section header height inside list box */
 #define WHEEL_STEP 48
 
-enum {
-  SETTINGS_SEC_APPEARANCE = 0,
-  SETTINGS_SEC_AUDIO_DISPLAY = 1,
-  SETTINGS_SEC_CONTROLS_TOUCH = 2,
-  SETTINGS_SEC_COUNT = 3
-};
-
-static const char *const SECTION_NAMES[SETTINGS_SEC_COUNT] = {
-  "Appearance",
+static const char *const TAB_NAMES[SETTINGS_TAB_COUNT] = {
+  "General",
   "Audio & Display",
-  "Controls & Touch"
+  "Controls & Touch",
+  "Updates"
 };
 
-static const int SECTION_START_ROW[SETTINGS_SEC_COUNT] = {
-  ROW_MENU_SOUNDS,
-  ROW_VOLUME,
-  ROW_TOUCH_OPACITY
+static const char *const TAB_SHORT_NAMES[SETTINGS_TAB_COUNT] = {
+  "General",
+  "Audio",
+  "Controls",
+  "Updates"
 };
+
+static const set_item_id TAB0_ROWS[] = {
+  SID_MENU_SOUNDS, SID_THEME, SID_MOTION, SID_EARLY, SID_TRANSITION,
+  SID_LOGO_POSE, SID_LOGO_COLOUR, SID_VOLUME, SID_MUTE, SID_FULLSCREEN,
+  SID_SCALE, SID_TOUCH_OPACITY, SID_CONTROLS, SID_FORGET, SID_PRIVACY, SID_BACK
+};
+static const set_item_id TAB0_BOXES[] = {
+  SID_MENU_SOUNDS, SID_THEME, SID_MOTION, SID_EARLY, SID_TRANSITION,
+  SID_LOGO_POSE, SID_VOLUME, SID_MUTE, SID_FULLSCREEN,
+  SID_SCALE, SID_TOUCH_OPACITY, SID_CONTROLS
+};
+
+static const set_item_id TAB1_ROWS[] = {
+  SID_VOLUME, SID_MENU_VOLUME, SID_MUTE, SID_FULLSCREEN,
+  SID_SCALE, SID_FILTER, SID_PERF_HUD, SID_BACK
+};
+static const set_item_id TAB1_BOXES[] = {
+  SID_VOLUME, SID_MENU_VOLUME, SID_MUTE, SID_FULLSCREEN,
+  SID_SCALE, SID_FILTER, SID_PERF_HUD
+};
+
+static const set_item_id TAB2_ROWS[] = {
+  SID_CONTROLS, SID_PAD_STYLE, SID_DEADZONE, SID_RUMBLE,
+  SID_TOUCH_MODE, SID_TOUCH_HAPTICS, SID_TOUCH_OPACITY, SID_EDIT_TOUCH_LAYOUT, SID_BACK
+};
+static const set_item_id TAB2_BOXES[] = {
+  SID_CONTROLS, SID_PAD_STYLE, SID_DEADZONE, SID_RUMBLE,
+  SID_TOUCH_MODE, SID_TOUCH_HAPTICS, SID_TOUCH_OPACITY, SID_EDIT_TOUCH_LAYOUT
+};
+
+static const set_item_id TAB3_ROWS[] = {
+  SID_AUTO_UPDATES, SID_CHECK_UPDATES, SID_RELEASE_SOURCES, SID_FORGET, SID_PRIVACY, SID_BACK
+};
+static const set_item_id TAB3_BOXES[] = {
+  SID_AUTO_UPDATES, SID_CHECK_UPDATES, SID_RELEASE_SOURCES
+};
+
+static int active_tab_of(const dp_settings_ui *ui) {
+  int t = ui ? ui->active_tab : 0;
+  if (t < 0 || t >= SETTINGS_TAB_COUNT) t = 0;
+  return t;
+}
+
+static int tab_focus_count(int tab) {
+  switch (tab) {
+    case TAB_AUDIO_DISPLAY: return (int)(sizeof TAB1_ROWS / sizeof TAB1_ROWS[0]);
+    case TAB_CONTROLS_TOUCH: return (int)(sizeof TAB2_ROWS / sizeof TAB2_ROWS[0]);
+    case TAB_UPDATES: return (int)(sizeof TAB3_ROWS / sizeof TAB3_ROWS[0]);
+    default: return (int)(sizeof TAB0_ROWS / sizeof TAB0_ROWS[0]);
+  }
+}
+
+static set_item_id tab_row_sid(int tab, int focus) {
+  int cnt = tab_focus_count(tab);
+  if (focus < 0 || focus >= cnt) return SID_NONE;
+  switch (tab) {
+    case TAB_AUDIO_DISPLAY: return TAB1_ROWS[focus];
+    case TAB_CONTROLS_TOUCH: return TAB2_ROWS[focus];
+    case TAB_UPDATES: return TAB3_ROWS[focus];
+    default: return TAB0_ROWS[focus];
+  }
+}
+
+static int tab_box_count(int tab) {
+  switch (tab) {
+    case TAB_AUDIO_DISPLAY: return (int)(sizeof TAB1_BOXES / sizeof TAB1_BOXES[0]);
+    case TAB_CONTROLS_TOUCH: return (int)(sizeof TAB2_BOXES / sizeof TAB2_BOXES[0]);
+    case TAB_UPDATES: return (int)(sizeof TAB3_BOXES / sizeof TAB3_BOXES[0]);
+    default: return (int)(sizeof TAB0_BOXES / sizeof TAB0_BOXES[0]);
+  }
+}
+
+static set_item_id tab_box_sid(int tab, int box) {
+  int cnt = tab_box_count(tab);
+  if (box < 0 || box >= cnt) return SID_NONE;
+  switch (tab) {
+    case TAB_AUDIO_DISPLAY: return TAB1_BOXES[box];
+    case TAB_CONTROLS_TOUCH: return TAB2_BOXES[box];
+    case TAB_UPDATES: return TAB3_BOXES[box];
+    default: return TAB0_BOXES[box];
+  }
+}
+
+static int tab_focus_of_sid(int tab, set_item_id sid) {
+  int cnt = tab_focus_count(tab);
+  for (int i = 0; i < cnt; i++) {
+    if (tab_row_sid(tab, i) == sid) return i;
+  }
+  return -1;
+}
+
+static int tab_has_footer_links(int tab) {
+  return tab == TAB_GENERAL || tab == TAB_UPDATES;
+}
 
 typedef struct set_box {
   int y, h;     /* in the page, before it moves */
-  int sec_h;    /* optional inline section header height at the top of this box */
+  int sec_h;    /* reserved 0 for clean spacing */
   int content_h; /* the tallest of its name and what it holds */
 } set_box;
 
@@ -99,16 +224,18 @@ typedef struct settings_layout {
   int band_y, band_h; /* the page's room, between the two bars */
   int x0, cw;         /* the column's insides */
   int title_y;
-  int tab_shown;
-  int tab_y, tab_h;
-  int tab_x[SETTINGS_SEC_COUNT];
-  int tab_w[SETTINGS_SEC_COUNT];
+  int tab_mode;       /* 1 = wide 4-tab seg bar, 2 = compact < Tab > cycler */
+  int tab_x, tab_y, tab_w, tab_h;
+  int tab_widths[SETTINGS_TAB_COUNT];
+  int tab_show_lr;
+  int tab_lb_x, tab_rb_x;
   int list_x, list_y, list_w, list_h;
   int row_pad;
   int content_x, content_r; /* a row's insides, left and right */
   int mark_margin;
   int picks_stacked;
-  set_box box[BOX_COUNT];
+  int box_count;
+  set_box box[MAX_TAB_BOXES];
   int note_y, links_y;
   int cf_h;
   int cf_cancel_x, cf_cancel_y, cf_cancel_w, cf_cancel_h;
@@ -165,55 +292,57 @@ static uint32_t *settings_fb(dp_settings_ui *ui, int *out_w, int *out_h) {
   return ui->dyn_pixels;
 }
 
-/* which row of the box a focus stop is in, or -1 for Forget my choices, Your privacy, and Back */
-static int box_of(int focus) {
-  if (focus < 0) return -1;
-  if (focus <= ROW_TRANSITION) return focus;
-  if (focus <= ROW_LOGO_COLOUR) return BOX_LOGO;
-  if (focus <= ROW_CONTROLS) return focus - 1;
+/* which row of the box a focus stop is in, or -1 for header tabs / footer links / Back */
+static int box_of(int tab, int focus) {
+  set_item_id sid = tab_row_sid(tab, focus);
+  if (sid == SID_NONE) return -1;
+  if (sid == SID_LOGO_COLOUR) sid = SID_LOGO_POSE;
+  int cnt = tab_box_count(tab);
+  for (int b = 0; b < cnt; b++) {
+    if (tab_box_sid(tab, b) == sid) return b;
+  }
   return -1;
 }
 
 /* the first focus stop in a row of the box */
-static int focus_of_box(int box) {
-  if (box <= ROW_TRANSITION) return box;
-  if (box == BOX_LOGO) return ROW_LOGO_POSE;
-  return box + 1;
+static int focus_of_box(int tab, int box) {
+  set_item_id sid = tab_box_sid(tab, box);
+  return tab_focus_of_sid(tab, sid);
 }
 
-static int section_of_row(int row) {
-  if (row >= ROW_TOUCH_OPACITY) return SETTINGS_SEC_CONTROLS_TOUCH;
-  if (row >= ROW_VOLUME) return SETTINGS_SEC_AUDIO_DISPLAY;
-  return SETTINGS_SEC_APPEARANCE;
-}
-
-static const char *box_section_header(int box) {
-  int row = focus_of_box(box);
-  if (row == ROW_VOLUME) return SECTION_NAMES[SETTINGS_SEC_AUDIO_DISPLAY];
-  if (row == ROW_TOUCH_OPACITY) return SECTION_NAMES[SETTINGS_SEC_CONTROLS_TOUCH];
-  return NULL;
-}
-
-static int box_kind(int box) {
-  switch (focus_of_box(box)) {
-    case ROW_MENU_SOUNDS:
-    case ROW_EARLY:
-    case ROW_MUTE:
-    case ROW_FULLSCREEN:
-    case ROW_SCALE:
+static int kind_of_sid(set_item_id sid) {
+  switch (sid) {
+    case SID_MENU_SOUNDS:
+    case SID_EARLY:
+    case SID_MUTE:
+    case SID_FULLSCREEN:
+    case SID_SCALE:
+    case SID_AUTO_UPDATES:
       return KIND_SWITCH;
-    case ROW_THEME:
-    case ROW_MOTION:
-    case ROW_TRANSITION:
+    case SID_THEME:
+    case SID_MOTION:
+    case SID_TRANSITION:
+    case SID_FILTER:
+    case SID_PERF_HUD:
+    case SID_PAD_STYLE:
+    case SID_RUMBLE:
+    case SID_TOUCH_MODE:
+    case SID_TOUCH_HAPTICS:
       return KIND_SEG;
-    case ROW_LOGO_POSE:
+    case SID_LOGO_POSE:
       return KIND_LOGO;
-    case ROW_VOLUME:
-    case ROW_TOUCH_OPACITY:
-      return KIND_STEP;
+    case SID_VOLUME:
+    case SID_MENU_VOLUME:
+    case SID_TOUCH_OPACITY:
+    case SID_DEADZONE:
+      return KIND_SLIDER;
     default:
       return KIND_BTN_ALT;
   }
+}
+
+static int box_kind(int tab, int box) {
+  return kind_of_sid(tab_box_sid(tab, box));
 }
 
 /* Settings rows have no description lines (#1328); Profile and Sync rows live in Profile. */
@@ -226,7 +355,7 @@ static int control_h(int kind) {
   switch (kind) {
     case KIND_SWITCH: return SWITCH_H;
     case KIND_SEG:
-    case KIND_STEP: return SEG_H + 4;
+    case KIND_SLIDER: return SEG_H + 4;
     default: return BTN_H + 4;
   }
 }
@@ -274,24 +403,65 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   lay->title_y = phone ? 22 : 30;
   int pad_bottom = DP_TOK_FADE_TROPHIES_BOT_PX;
 
-  /* Quick-jump section pills aligned on the right of the Settings title row when space allows */
+  /* 4 Title-Row Category Tabs right-aligned on the exact Settings title row (never shifts list_y!) */
   {
+    int tab = active_tab_of(ui);
     int title_w = dp_font_measure(DP_FONT_24, "Settings");
-    int pills_tot = 0;
-    for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
-      lay->tab_w[s] = dp_font_measure(DP_FONT_12_5, SECTION_NAMES[s]) + 16;
-      pills_tot += lay->tab_w[s];
-      if (s > 0) pills_tot += 6;
+    int avail = lay->cw - title_w - 16;
+    lay->tab_h = 28;
+    lay->tab_y = lay->title_y + (TITLE_LINE - lay->tab_h) / 2;
+    int seg_tot = 0;
+    for (int t = 0; t < SETTINGS_TAB_COUNT; t++) {
+      lay->tab_widths[t] = dp_font_measure(DP_FONT_12_5, TAB_NAMES[t]) + 20 + (t > 0 ? 2 : 0);
+      seg_tot += lay->tab_widths[t];
     }
-    if (title_w + 16 + pills_tot <= lay->cw) {
-      lay->tab_shown = 1;
-      lay->tab_h = 26;
-      lay->tab_y = lay->title_y + (TITLE_LINE - lay->tab_h) / 2;
-      int tx = lay->x0 + lay->cw - pills_tot;
-      for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
-        lay->tab_x[s] = tx;
-        tx += lay->tab_w[s] + 6;
+    int full_w = seg_tot + 4;
+    if (w >= 680 && full_w > avail) {
+      int over = full_w - avail;
+      int each = (over + SETTINGS_TAB_COUNT - 1) / SETTINGS_TAB_COUNT;
+      if (each <= 10) {
+        seg_tot = 0;
+        for (int t = 0; t < SETTINGS_TAB_COUNT; t++) {
+          lay->tab_widths[t] -= each;
+          seg_tot += lay->tab_widths[t];
+        }
+        full_w = seg_tot + 4;
       }
+    }
+    if (w >= 680 && full_w <= avail) {
+      lay->tab_mode = 1;
+      lay->tab_w = full_w;
+      dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
+      int lb_w = 0, rb_w = 0;
+      if (imode == DP_UI_INPUT_PAD) {
+        lb_w = dp_ui_pad_chip_width("LB");
+        rb_w = dp_ui_pad_chip_width("RB");
+      } else if (imode == DP_UI_INPUT_KEYS) {
+        lb_w = dp_ui_key_width("L");
+        rb_w = dp_ui_key_width("R");
+      }
+      int lr_need = (lb_w > 0 && rb_w > 0) ? (lb_w + 6 + rb_w + 6) : 0;
+      if (lr_need > 0 && full_w + lr_need <= avail) {
+        lay->tab_show_lr = 1;
+        lay->tab_rb_x = lay->x0 + lay->cw - rb_w;
+        lay->tab_x = lay->tab_rb_x - 6 - full_w;
+        lay->tab_lb_x = lay->tab_x - 6 - lb_w;
+      } else {
+        lay->tab_x = lay->x0 + lay->cw - full_w;
+      }
+    } else if (avail >= 80) {
+      /* Narrow (<680px): compact right-aligned "< Tab >" cycler pill on the SAME title row */
+      lay->tab_mode = 2;
+      char cyc[48];
+      snprintf(cyc, sizeof cyc, "< %s >", TAB_NAMES[tab]);
+      int cw_p = dp_font_measure(DP_FONT_12_5, cyc) + 18;
+      if (cw_p > avail) {
+        snprintf(cyc, sizeof cyc, "< %s >", TAB_SHORT_NAMES[tab]);
+        cw_p = dp_font_measure(DP_FONT_12_5, cyc) + 16;
+      }
+      if (cw_p > avail) cw_p = avail;
+      lay->tab_w = cw_p;
+      lay->tab_x = lay->x0 + lay->cw - cw_p;
     }
   }
 
@@ -307,24 +477,26 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   int inner = lay->content_r - lay->content_x;
   lay->picks_stacked = (2 * (PICK_W + 4) + 12) > inner;
 
+  int tab = active_tab_of(ui);
+  lay->box_count = tab_box_count(tab);
   int y = lay->list_y;
-  for (int b = 0; b < BOX_COUNT; b++) {
-    int kind = box_kind(b);
-    if (ui && ui->no_fullscreen && focus_of_box(b) == ROW_FULLSCREEN) {
+  for (int b = 0; b < lay->box_count; b++) {
+    set_item_id sid = tab_box_sid(tab, b);
+    int kind = kind_of_sid(sid);
+    if (ui && ui->no_fullscreen && sid == SID_FULLSCREEN) {
       lay->box[b] = (set_box){ y, 0, 0, 0 };
       continue;
     }
-    int sec_h = box_section_header(b) ? SEC_HEAD_H : 0;
-    lay->box[b].sec_h = sec_h;
+    lay->box[b].sec_h = 0;
     if (kind == KIND_LOGO) {
       int picks_h = lay->picks_stacked ? (SEG_H + 4) * 2 + 8 : SEG_H + 4;
       lay->box[b].content_h = 0;
-      lay->box[b].h = sec_h + lay->row_pad + LABEL_LINE + 14 + MARK_SZ + 2 * lay->mark_margin + 14 + picks_h + 16;
+      lay->box[b].h = lay->row_pad + LABEL_LINE + 14 + MARK_SZ + 2 * lay->mark_margin + 14 + picks_h + 16;
     } else {
       int text_h = LABEL_LINE + (box_has_desc(b) ? DESC_GAP + DESC_LINE : 0);
       int ch = control_h(kind);
       lay->box[b].content_h = ch > text_h ? ch : text_h;
-      lay->box[b].h = sec_h + lay->row_pad * 2 + lay->box[b].content_h;
+      lay->box[b].h = lay->row_pad * 2 + lay->box[b].content_h;
     }
     lay->box[b].y = y;
     y += lay->box[b].h + 2;
@@ -333,9 +505,11 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
 
   /* .card-settings .card-note: 14px under the box; .card-links 6px under that with >=40px hitbox height */
   lay->note_y = lay->list_y + lay->list_h + 14;
-  lay->links_y = lay->note_y + note_lines(ui, lay->cw - 4) * NOTE_LINE + 6;
-  int footer_h = LINK_HIT_H;
-  if (ui && ui->confirm_forget) {
+  int has_links = tab_has_footer_links(tab);
+  int note_h = (has_links || (ui && ui->note[0])) ? (note_lines(ui, lay->cw - 4) * NOTE_LINE) : 0;
+  lay->links_y = lay->note_y + note_h + (has_links ? 6 : 0);
+  int footer_h = has_links ? LINK_HIT_H : 0;
+  if (has_links && ui && ui->confirm_forget) {
     int cbtn_h = (h < 500) ? DP_TOK_TOUCH_BTN_MIN_H : BTN_H;
     lay->cf_cancel_w = dp_font_measure(DP_FONT_15, "Cancel") + 36;
     lay->cf_ok_w = dp_font_measure(DP_FONT_15, "Forget") + 36;
@@ -578,7 +752,10 @@ void dp_settings_ui_init(dp_settings_ui *ui) {
   ui->last_pose = DP_LOGO_POSE_LEAP;
   ui->last_colour = DP_LOGO_COLOUR_DEEP;
   ui->last_vol_pct = 100;
+  ui->last_menu_vol_pct = 100;
   ui->last_touch_opacity = 60;
+  ui->last_stick_deadzone = 22;
+  ui->drag_slider_row = -1;
 }
 
 void dp_settings_ui_free(dp_settings_ui *ui) {
@@ -759,6 +936,7 @@ void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h) {
 void dp_settings_ui_set_mouse_down(dp_settings_ui *ui, int mouse_down) {
   if (!ui) return;
   ui->mouse_down = mouse_down ? 1 : 0;
+  if (!ui->mouse_down) ui->drag_slider_row = -1;
 }
 
 void dp_settings_ui_set_opened_by_key(dp_settings_ui *ui, int keyed) {
@@ -829,17 +1007,23 @@ static void clamp_scroll(dp_settings_ui *ui, const settings_layout *lay) {
 
 /* moves the page so the focused setting shows whole, a little in from the bars */
 static void show_focus(dp_settings_ui *ui, const settings_layout *lay) {
-  if (ui->focus == ROW_BACK) return;
-  if (ui->focus == ROW_MENU_SOUNDS) {
+  int tab = active_tab_of(ui);
+  if (ui->focus < 0) {
     set_scroll_target(ui, lay, 0);
     return;
   }
-  if (ui->focus == ROW_FORGET || ui->focus == ROW_PRIVACY) {
+  set_item_id sid = tab_row_sid(tab, ui->focus);
+  if (sid == SID_BACK) return;
+  if (ui->focus == 0) {
+    set_scroll_target(ui, lay, 0);
+    return;
+  }
+  if (sid == SID_FORGET || sid == SID_PRIVACY) {
     set_scroll_target(ui, lay, lay->max_scroll);
     return;
   }
-  int b = box_of(ui->focus);
-  if (b < 0) return;
+  int b = box_of(tab, ui->focus);
+  if (b < 0 || b >= lay->box_count) return;
   int top = lay->box[b].y - 2, bottom = lay->box[b].y + lay->box[b].h + 2;
   int target = ui->scroll_px;
   if (top - 8 < target) target = top - 8;
@@ -935,69 +1119,174 @@ static const char *const MOTION_LABS[2] = { "Full", "Calm" };
 static const char *const TRANS_LABS[3] = { "Pixels", "Power", "Dive" };
 static const char *const POSE_LABS[3] = { "Leap", "Jump", "Sleep" };
 static const char *const COL_LABS[3] = { "Deep", "Soft", "Lagoon" };
+static const char *const FILTER_LABS[3] = { "Sharp", "LCD", "CRT" };
+static const char *const HUD_LABS[3] = { "Off", "FPS", "Detailed" };
+static const char *const PAD_STYLE_FULL[4] = { "Auto", "Xbox", "PlayStation", "Nintendo" };
+static const char *const PAD_STYLE_MED[4] = { "Auto", "Xbox", "PS", "Nintendo" };
+static const char *const PAD_STYLE_SHORT[4] = { "Auto", "Xbox", "PS", "Nint." };
+static const char *const RUMBLE_LABS[3] = { "Off", "Low", "High" };
+static const char *const TMODE_LABS[3] = { "Auto", "On", "Off" };
+static const char *const HAPTICS_LABS[3] = { "Off", "Light", "Strong" };
+
+static int effective_menu_vol(const dp_settings_view *v) {
+  if (!v) return 100;
+  if (!v->menu_vol_explicit && v->menu_sound_volume == 0) return 100;
+  return clamp_int(v->menu_sound_volume, 0, 100);
+}
+
+static int effective_deadzone(const dp_settings_view *v) {
+  if (!v || v->stick_deadzone <= 0) return 22;
+  return clamp_int(v->stick_deadzone, 5, 40);
+}
 
 typedef struct row_text {
   const char *label;
   char desc[192];
-  const char *labels[3]; /* a seg's or a step's labels, or a button's word in [0] */
+  const char *labels[4]; /* a seg's labels, or a button's word in [0] */
   char value[16];
   int count;
   int active;
   int on;
+  int slider_val;
+  int slider_min;
+  int slider_max;
 } row_text;
 
-static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, int box, row_text *t) {
+static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, const settings_layout *lay, int box, row_text *t) {
   memset(t, 0, sizeof *t);
   t->active = -1;
-  switch (focus_of_box(box)) {
-    case ROW_MENU_SOUNDS: t->label = "Menu sounds"; t->on = v->menu_sounds; break;
-    case ROW_THEME:
+  int tab = active_tab_of(ui);
+  set_item_id sid = tab_box_sid(tab, box);
+  switch (sid) {
+    case SID_MENU_SOUNDS: t->label = "Menu sounds"; t->on = v->menu_sounds; break;
+    case SID_THEME:
       t->label = "Appearance";
       memcpy(t->labels, THEME_LABS, sizeof THEME_LABS);
       t->count = 3;
       t->active = (ui->theme_pref == DP_THEME_LIGHT) ? 1 : ((ui->theme_pref == DP_THEME_DARK) ? 2 : 0);
       break;
-    case ROW_MOTION:
+    case SID_MOTION:
       t->label = "Motion";
       memcpy(t->labels, MOTION_LABS, sizeof MOTION_LABS);
       t->count = 2;
       t->active = (v->motion == DP_MOTION_CALM) ? 1 : 0;
       break;
-    case ROW_EARLY: t->label = "Early Dreamports"; t->on = v->early_dreamports; break;
-    case ROW_TRANSITION:
+    case SID_EARLY: t->label = "Early Dreamports"; t->on = v->early_dreamports; break;
+    case SID_TRANSITION:
       t->label = "Transition";
       memcpy(t->labels, TRANS_LABS, sizeof TRANS_LABS);
       t->count = 3;
       t->active = (v->transition == DP_TRANSITION_POWER) ? 1 : ((v->transition == DP_TRANSITION_DIVE) ? 2 : 0);
       break;
-    case ROW_LOGO_POSE: t->label = "Logo"; break;
-    case ROW_VOLUME: {
+    case SID_LOGO_POSE: t->label = "Logo"; break;
+    case SID_VOLUME: {
       float vol = isfinite(v->volume) ? v->volume : 1.0f;
       if (vol < 0.0f) vol = 0.0f;
       if (vol > 2.0f) vol = 2.0f;
-      t->label = "Sound volume";
-      snprintf(t->value, sizeof t->value, "%d%%", (int)(vol * 100.0f + 0.5f));
+      int vp = (int)(vol * 100.0f + 0.5f);
+      t->label = (tab == TAB_AUDIO_DISPLAY) ? "Game volume" : "Sound volume";
+      snprintf(t->value, sizeof t->value, "%d%%", vp);
+      t->slider_val = clamp_int(vp, 0, 100);
+      t->slider_min = 0;
+      t->slider_max = 100;
       break;
     }
-    case ROW_MUTE: t->label = "Mute sound"; t->on = v->muted; break;
-    case ROW_FULLSCREEN: t->label = "Full screen"; t->on = v->fullscreen; break;
-    case ROW_SCALE: t->label = "Integer pixel scaling"; t->on = v->integer_scale; break;
-    case ROW_TOUCH_OPACITY: {
+    case SID_MENU_VOLUME: {
+      int mv = effective_menu_vol(v);
+      t->label = "Menu sound volume";
+      snprintf(t->value, sizeof t->value, "%d%%", mv);
+      t->slider_val = mv;
+      t->slider_min = 0;
+      t->slider_max = 100;
+      break;
+    }
+    case SID_MUTE: t->label = "Mute sound"; t->on = v->muted; break;
+    case SID_FULLSCREEN: t->label = "Full screen"; t->on = v->fullscreen; break;
+    case SID_SCALE:
+      t->label = (tab == TAB_AUDIO_DISPLAY) ? "Integer scaling" : "Integer pixel scaling";
+      t->on = v->integer_scale;
+      break;
+    case SID_FILTER:
+      t->label = "Display filter";
+      memcpy(t->labels, FILTER_LABS, sizeof FILTER_LABS);
+      t->count = 3;
+      t->active = clamp_int(v->display_filter, 0, 2);
+      break;
+    case SID_PERF_HUD:
+      t->label = "Performance HUD";
+      memcpy(t->labels, HUD_LABS, sizeof HUD_LABS);
+      t->count = 3;
+      t->active = clamp_int(v->perf_hud, 0, 2);
+      break;
+    case SID_CONTROLS:
+      t->label = (tab == TAB_CONTROLS_TOUCH) ? "Configure controls..." : "Controls";
+      t->labels[0] = "Customize";
+      break;
+    case SID_PAD_STYLE: {
+      t->label = "Button prompts";
+      const char *const *plabs = PAD_STYLE_FULL;
+      if (lay && lay->list_w < 500) plabs = PAD_STYLE_SHORT;
+      else if (lay && lay->list_w < 640) plabs = PAD_STYLE_MED;
+      memcpy(t->labels, plabs, sizeof PAD_STYLE_FULL);
+      t->count = 4;
+      t->active = clamp_int(v->pad_style_override, 0, 3);
+      break;
+    }
+    case SID_DEADZONE: {
+      int dz = effective_deadzone(v);
+      t->label = "Analog deadzone";
+      snprintf(t->value, sizeof t->value, "%d%%", dz);
+      t->slider_val = dz;
+      t->slider_min = 5;
+      t->slider_max = 40;
+      break;
+    }
+    case SID_RUMBLE:
+      t->label = "Rumble";
+      memcpy(t->labels, RUMBLE_LABS, sizeof RUMBLE_LABS);
+      t->count = 3;
+      t->active = clamp_int(v->rumble_level, 0, 2);
+      break;
+    case SID_TOUCH_MODE:
+      t->label = "Touch controls";
+      memcpy(t->labels, TMODE_LABS, sizeof TMODE_LABS);
+      t->count = 3;
+      t->active = clamp_int(v->touch_mode, 0, 2);
+      break;
+    case SID_TOUCH_HAPTICS:
+      t->label = "Touch haptics";
+      memcpy(t->labels, HAPTICS_LABS, sizeof HAPTICS_LABS);
+      t->count = 3;
+      t->active = clamp_int(v->touch_haptics, 0, 2);
+      break;
+    case SID_TOUCH_OPACITY: {
       int pct = v->touch_opacity;
       if (pct < 20) pct = 60;
       if (pct > 100) pct = 100;
       t->label = "Touch button opacity";
       snprintf(t->value, sizeof t->value, "%d%%", pct);
+      t->slider_val = pct;
+      t->slider_min = 20;
+      t->slider_max = 100;
       break;
     }
-    case ROW_CONTROLS: t->label = "Controls"; t->labels[0] = "Customize"; break;
+    case SID_EDIT_TOUCH_LAYOUT:
+      t->label = "Edit touch layout...";
+      t->labels[0] = "Edit";
+      break;
+    case SID_AUTO_UPDATES:
+      t->label = "Auto-check updates";
+      t->on = v->auto_check_updates ? 1 : 0;
+      break;
+    case SID_CHECK_UPDATES:
+      t->label = "Check for updates now";
+      t->labels[0] = "Check now";
+      break;
+    case SID_RELEASE_SOURCES:
+      t->label = "Release sources...";
+      t->labels[0] = "Sources";
+      break;
     default: t->label = ""; break;
-  }
-  if (box_kind(box) == KIND_STEP) {
-    t->labels[0] = "-";
-    t->labels[1] = t->value;
-    t->labels[2] = "+";
-    t->count = 3;
   }
 }
 
@@ -1042,17 +1331,21 @@ static void pick_columns(int w, const char *const *labels, int *widths) {
 /* Where a row's control is, in the page before it moves: its box, without its frame or margin. */
 typedef struct row_control {
   int x, y, w, h;
-  int widths[3];
+  int widths[4];
+  /* unified tactile pixel slider */
+  int track_x, track_y, track_w, track_h;
+  int pct_x, pct_w;
   /* the logo's row: its mark and its two choices */
   int mark_x, mark_y;
   int pose_x, pose_y, col_x, col_y;
   int pose_widths[3], col_widths[3];
 } row_control;
 
-static void row_control_of(const settings_layout *lay, int box, const row_text *t, row_control *c) {
+static void row_control_of(const dp_settings_ui *ui, const settings_layout *lay, int box, const row_text *t, row_control *c) {
   memset(c, 0, sizeof *c);
   const set_box *sb = &lay->box[box];
-  int kind = box_kind(box);
+  int tab = active_tab_of(ui);
+  int kind = box_kind(tab, box);
   int row_top = sb->y + sb->sec_h;
   int mid = row_top + lay->row_pad + sb->content_h / 2;
   switch (kind) {
@@ -1064,18 +1357,18 @@ static void row_control_of(const settings_layout *lay, int box, const row_text *
       c->y = mid - SWITCH_H / 2;
       break;
     case KIND_SEG:
-    case KIND_STEP:
-      c->w = seg_width(t->labels, t->count, c->widths, kind == KIND_STEP ? 1 : -1);
-      /* on a narrow screen the choices give up some of their 12px each side, down to 6, before the name would be
+      c->w = seg_width(t->labels, t->count, c->widths, -1);
+      /* on a narrow screen the choices give up some of their 12px each side, down to 5, before the name would be
          cut: the name stays whole and 18px from them */
       if (t->label && t->count > 0) {
         int over = dp_font_measure(DP_FONT_15, t->label) + 18 + c->w + 2 - (lay->content_r - lay->content_x);
         if (over > 0) {
           int each = (over + t->count - 1) / t->count;
-          if (each > 2 * (SEG_PAD - 6)) each = 2 * (SEG_PAD - 6);
+          if (each > 2 * (SEG_PAD - 5)) each = 2 * (SEG_PAD - 5);
           c->w = 0;
           for (int i = 0; i < t->count; i++) {
             c->widths[i] -= each;
+            if (c->widths[i] < 20) c->widths[i] = 20;
             c->w += c->widths[i];
           }
         }
@@ -1084,6 +1377,25 @@ static void row_control_of(const settings_layout *lay, int box, const row_text *
       c->x = lay->content_r - 2 - c->w;
       c->y = mid - SEG_H / 2;
       break;
+    case KIND_SLIDER: {
+      int inner_w = lay->content_r - lay->content_x;
+      int lbl_w = t->label ? dp_font_measure(DP_FONT_15, t->label) : 0;
+      c->pct_w = dp_font_measure(DP_FONT_13_5, "100%");
+      c->pct_x = lay->content_r - c->pct_w;
+      int tw = 140;
+      int avail = inner_w - lbl_w - 16 - c->pct_w - 10;
+      if (tw > avail) tw = avail;
+      if (tw < 72) tw = 72;
+      c->track_w = tw;
+      c->track_h = 8;
+      c->track_x = c->pct_x - 10 - c->track_w;
+      c->track_y = mid - c->track_h / 2;
+      c->x = c->track_x;
+      c->y = mid - SEG_H / 2;
+      c->w = lay->content_r - c->track_x;
+      c->h = SEG_H;
+      break;
+    }
     case KIND_BTN:
     case KIND_BTN_ALT:
       c->w = btn_width(t->labels[0] ? t->labels[0] : "");
@@ -1116,6 +1428,57 @@ static void row_control_of(const settings_layout *lay, int box, const row_text *
       c->h = SEG_H;
       break;
     }
+  }
+}
+
+static void draw_tactile_slider(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  const row_control *c,
+  int oy,
+  int val,
+  int lo,
+  int hi,
+  const char *val_str,
+  int hover,
+  int dragging,
+  int focused,
+  const dp_theme_palette *pal
+) {
+  int tx = c->track_x;
+  int ty = c->track_y + oy;
+  int tw = c->track_w;
+  int th = c->track_h;
+  int span = hi > lo ? (hi - lo) : 1;
+  int clamped = clamp_int(val, lo, hi);
+  int thumb_w = 14;
+  int thumb_h = 18;
+  int travel = tw - thumb_w;
+  if (travel < 1) travel = 1;
+  int kx = tx + ((clamped - lo) * travel + span / 2) / span;
+  int ky = ty + (th - thumb_h) / 2;
+
+  /* 8px track with 2px notched frame + pal->blue fill to knob */
+  dp_ui_draw_notched_outer(fb, fw, fh, tx, ty, tw, th, pal->paper, pal->line);
+  int fill_w = (kx + thumb_w / 2) - (tx + 2);
+  if (fill_w > tw - 4) fill_w = tw - 4;
+  if (fill_w > 0) {
+    dp_ui_fill_rect(fb, fw, fh, tx + 2, ty + 2, fill_w, th - 4, pal->blue);
+  }
+  /* 14x18 tactile notched thumb (pal->sky on hover/drag, pal->blue at rest) */
+  uint32_t tfill = (hover || dragging) ? pal->sky : pal->blue;
+  uint32_t tborder = pal->blue;
+  dp_ui_draw_notched_outer(fb, fw, fh, kx, ky, thumb_w, thumb_h, tfill, tborder);
+
+  /* Right-aligned percentage value */
+  int vw = dp_font_measure(DP_FONT_13_5, val_str);
+  int vx = c->pct_x + (c->pct_w - vw);
+  dp_font_draw(fb, fw, fh, vx, text_y(c->y + oy, c->h, DP_FONT_13_5), DP_FONT_13_5, pal->dim, val_str);
+
+  if (focused) {
+    dp_ui_draw_outline(fb, fw, fh, tx - 2, ky - 2, (c->pct_x + c->pct_w) - (tx - 2) + 2, thumb_h + 4,
+                       DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
   }
 }
 
@@ -1207,23 +1570,54 @@ static void draw_part_title(
 ) {
   dp_font_draw(band, W, BH, lay->x0, text_y(lay->title_y + oy, TITLE_LINE, DP_FONT_24), DP_FONT_24, pal->ink,
                "Settings");
-  if (lay->tab_shown && ui && !ui->flow_active) {
-    int cur_sec = section_of_row(ui->focus);
-    for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
-      int tx = lay->tab_x[s];
-      int ty = lay->tab_y + oy;
-      int tw = lay->tab_w[s];
-      int th = lay->tab_h;
-      int active = (s == cur_sec);
-      int hov = point_in_box(hx, hy, tx, lay->tab_y, tw, th);
-      int pdy = (hov && ui->mouse_down) ? 1 : 0;
-      uint32_t bg = active ? pal->sky : (hov ? pal->hover : pal->paper);
-      uint32_t bd = active ? pal->sky : (hov ? pal->blue : pal->line);
-      uint32_t fg = active ? DP_TOK_ON_SKY : (hov ? pal->ink : pal->dim);
-      dp_ui_draw_notched_box(band, W, BH, tx, ty + pdy, tw, th, bg, bd, 2);
-      int lw = dp_font_measure(DP_FONT_12_5, SECTION_NAMES[s]);
-      dp_font_draw(band, W, BH, tx + (tw - lw) / 2, text_y(ty + pdy, th, DP_FONT_12_5),
-                   DP_FONT_12_5, fg, SECTION_NAMES[s]);
+  if (!ui || ui->flow_active || lay->tab_mode == 0) return;
+
+  int tab = active_tab_of(ui);
+  int tab_focused = (ui->keyed && ui->focus == -1);
+  int ty = lay->tab_y + oy;
+
+  if (lay->tab_mode == 1) {
+    if (lay->tab_show_lr) {
+      int mid = ty + lay->tab_h / 2;
+      if (ui->input_mode == DP_UI_INPUT_PAD) {
+        dp_ui_draw_pad_chip_raw(band, W, BH, lay->tab_lb_x, mid - 10, "LB", 0u, pal);
+        dp_ui_draw_pad_chip_raw(band, W, BH, lay->tab_rb_x, mid - 10, "RB", 0u, pal);
+      } else if (ui->input_mode == DP_UI_INPUT_KEYS) {
+        (void)dp_ui_draw_keycap(band, W, BH, lay->tab_lb_x, mid - 11, "L", pal, 0);
+        (void)dp_ui_draw_keycap(band, W, BH, lay->tab_rb_x, mid - 11, "R", pal, 0);
+      }
+    }
+    int hit = -1;
+    if (hy >= lay->tab_y - 3 && hy < lay->tab_y + lay->tab_h + 3) {
+      int lx = lay->tab_x + 2;
+      for (int t = 0; t < SETTINGS_TAB_COUNT; t++) {
+        if (hx >= lx && hx < lx + lay->tab_widths[t]) { hit = t; break; }
+        lx += lay->tab_widths[t];
+      }
+    }
+    int prs = (hit >= 0 && ui->mouse_down) ? hit : -1;
+    dp_ui_draw_seg_ex(band, W, BH, lay->tab_x, ty, lay->tab_w, lay->tab_h,
+                      TAB_NAMES, lay->tab_widths, SETTINGS_TAB_COUNT,
+                      tab, hit, tab_focused ? tab : -1, prs, -1, DP_FONT_12_5, pal);
+  } else if (lay->tab_mode == 2) {
+    int hov = point_in_box(hx, hy, lay->tab_x, lay->tab_y - 3, lay->tab_w, lay->tab_h + 6);
+    int pdy = (hov && ui->mouse_down) ? 1 : 0;
+    dp_ui_draw_notched_outer(band, W, BH, lay->tab_x, ty + pdy, lay->tab_w, lay->tab_h,
+                             hov ? pal->hover : pal->paper,
+                             tab_focused ? pal->blue : (hov ? pal->sky : pal->line));
+    char cyc[48];
+    snprintf(cyc, sizeof cyc, "< %s >", TAB_NAMES[tab]);
+    if (dp_font_measure(DP_FONT_12_5, cyc) + 12 > lay->tab_w) {
+      snprintf(cyc, sizeof cyc, "< %s >", TAB_SHORT_NAMES[tab]);
+    }
+    int cw = dp_font_measure(DP_FONT_12_5, cyc);
+    int cx = lay->tab_x + (lay->tab_w - cw) / 2;
+    if (cx < lay->tab_x + 6) cx = lay->tab_x + 6;
+    dp_font_draw_clipped(band, W, BH, cx, text_y(ty + pdy, lay->tab_h, DP_FONT_12_5),
+                         lay->tab_w - 12, DP_FONT_12_5, pal->ink, cyc);
+    if (tab_focused) {
+      dp_ui_draw_outline(band, W, BH, lay->tab_x, ty + pdy, lay->tab_w, lay->tab_h,
+                         DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);
     }
   }
 }
@@ -1248,29 +1642,23 @@ static void draw_part_box(
     return;
   }
 
+  int tab = active_tab_of(ui);
   /* .set-list: one box, a line between its rows */
   dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->list_y + oy, lay->list_w, lay->list_h, pal->paper, pal->line, 2);
-  for (int b = 0; b < BOX_COUNT; b++) {
+  for (int b = 0; b < lay->box_count; b++) {
     const set_box *sb = &lay->box[b];
     if (!sb->h || sb->y + sb->h + oy < 0 || sb->y + oy > BH) continue;
     if (b > 0) dp_ui_fill_rect(band, W, BH, lay->list_x, sb->y - 2 + oy, lay->list_w, 2, pal->line);
-    int kind = box_kind(b);
+    set_item_id sid = tab_box_sid(tab, b);
+    int kind = kind_of_sid(sid);
     row_text t;
-    row_text_of(ui, v, b, &t);
+    row_text_of(ui, v, lay, b, &t);
     row_control c;
-    row_control_of(lay, b, &t, &c);
-    int focus_here = box_of(ui->focus) == b;
+    row_control_of(ui, lay, b, &t, &c);
+    int focus_here = (box_of(tab, ui->focus) == b);
+    int row_idx = focus_of_box(tab, b);
     int row_top = sb->y + sb->sec_h;
     int row_h_body = sb->h - sb->sec_h;
-
-    /* Inline visual section header at the top of Audio & Display and Controls & Touch */
-    if (sb->sec_h > 0) {
-      const char *shdr = box_section_header(b);
-      if (shdr) {
-        dp_font_draw(band, W, BH, lay->content_x, text_y(sb->y + 4 + oy, sb->sec_h - 4, DP_FONT_12_5),
-                     DP_FONT_12_5, pal->blue, shdr);
-      }
-    }
 
     if (kind == KIND_LOGO) {
       dp_font_draw(band, W, BH, lay->content_x, text_y(row_top + lay->row_pad + oy, LABEL_LINE, DP_FONT_15), DP_FONT_15,
@@ -1282,26 +1670,28 @@ static void draw_part_box(
       int chit = seg_hit(hx, hy, c.col_x, c.col_y, c.col_widths, 3);
       int pw_sum = c.pose_widths[0] + c.pose_widths[1] + c.pose_widths[2];
       int cw_sum = c.col_widths[0] + c.col_widths[1] + c.col_widths[2];
+      set_item_id cur_sid = tab_row_sid(tab, ui->focus);
       dp_ui_draw_seg_ex(band, W, BH, c.pose_x - 2, c.pose_y + oy - 2, pw_sum + 4, SEG_H + 4,
                         POSE_LABS, c.pose_widths, 3, pi, phit,
-                        (show_focus_ring && ui->focus == ROW_LOGO_POSE) ? pi : -1,
+                        (show_focus_ring && cur_sid == SID_LOGO_POSE) ? pi : -1,
                         (phit >= 0 && ui->mouse_down) ? phit : -1, -1, DP_FONT_13_5, pal);
       dp_ui_draw_seg_ex(band, W, BH, c.col_x - 2, c.col_y + oy - 2, cw_sum + 4, SEG_H + 4,
                         COL_LABS, c.col_widths, 3, ci, chit,
-                        (show_focus_ring && ui->focus == ROW_LOGO_COLOUR) ? ci : -1,
+                        (show_focus_ring && cur_sid == SID_LOGO_COLOUR) ? ci : -1,
                         (chit >= 0 && ui->mouse_down) ? chit : -1, -1, DP_FONT_13_5, pal);
       continue;
     }
 
     int row_over = point_in_box(hx, hy, lay->list_x, row_top, lay->list_w, row_h_body);
-    if (kind == KIND_SWITCH && row_over) {
+    if ((kind == KIND_SWITCH || kind == KIND_SLIDER) && row_over) {
       dp_ui_fill_rect(band, W, BH, lay->list_x, row_top + oy, lay->list_w, row_h_body, pal->hover);
     }
 
     /* the name, and under it what changes, in the middle of the row's height */
     int text_h = LABEL_LINE + (t.desc[0] ? DESC_GAP + DESC_LINE : 0);
     int ty = row_top + lay->row_pad + (sb->content_h - text_h) / 2 + oy;
-    int name_w = c.x - 18 - lay->content_x;
+    int name_w = c.x - 16 - lay->content_x;
+    if (name_w < 40) name_w = 40;
     dp_font_draw_clipped(band, W, BH, lay->content_x, text_y(ty, LABEL_LINE, DP_FONT_15), name_w, DP_FONT_15, pal->ink,
                          t.label);
     if (t.desc[0]) {
@@ -1314,7 +1704,7 @@ static void draw_part_box(
       : point_in_box(hx, hy, c.x, c.y, c.w, c.h);
     if (kind == KIND_SWITCH) {
       int pdy = (over && ui->mouse_down) ? 2 : 0;
-      uint32_t wid = 0x53455400u | (uint32_t)focus_of_box(b);
+      uint32_t wid = 0x53455400u | ((uint32_t)tab << 5) | (uint32_t)sid;
       /* .switch-track sits in the button's 2px and 6px of padding; stable wid prevents scroll ghosting */
       dp_ui_draw_switch_ex(band, W, BH, c.x + 2, c.y + oy + 6 + pdy, t.on, over, 0, wid, pal);
       if (show_focus_ring && focus_here) {
@@ -1327,43 +1717,11 @@ static void draw_part_box(
                         t.labels, c.widths, t.count, t.active, hit,
                         (show_focus_ring && focus_here) ? t.active : -1,
                         (hit >= 0 && ui->mouse_down) ? hit : -1, -1, DP_FONT_13_5, pal);
-    } else if (kind == KIND_STEP) {
-      int row = focus_of_box(b);
-      int at_min = 0, at_max = 0;
-      if (row == ROW_VOLUME) {
-        float vol = isfinite(v->volume) ? v->volume : 1.0f;
-        int vp = (int)(vol * 100.0f + 0.5f);
-        at_min = (vp <= 0);
-        at_max = (vp >= 200);
-      } else if (row == ROW_TOUCH_OPACITY) {
-        int op = v->touch_opacity;
-        if (op < 20) op = 60;
-        if (op > 100) op = 100;
-        at_min = (op <= 20);
-        at_max = (op >= 100);
-      }
-      int hit = seg_hit(hx, hy, c.x, c.y, c.widths, 3);
-      int eff_hov = (hit == 0 && !at_min) ? 0 : ((hit == 2 && !at_max) ? 2 : -1);
-      int eff_prs = (eff_hov >= 0 && ui->mouse_down) ? eff_hov : -1;
-      const char *step_labs[3] = { at_min ? "" : "-", t.value, at_max ? "" : "+" };
-      dp_ui_draw_seg_ex(band, W, BH, c.x - 2, c.y + oy - 2, c.w + 4, SEG_H + 4,
-                        step_labs, c.widths, 3, -1, eff_hov, -1, eff_prs, 1, DP_FONT_13_5, pal);
-      if (at_min) {
-        int mw = dp_font_measure(DP_FONT_13_5, "-");
-        dp_font_draw(band, W, BH, c.x + (c.widths[0] - mw + 1) / 2,
-                     c.y + oy + dp_font_line_top(DP_FONT_13_5, SEG_H), DP_FONT_13_5, pal->faint, "-");
-      }
-      if (at_max) {
-        int sx2 = c.x + c.widths[0] + c.widths[1] + 2;
-        int sw2 = c.widths[2] - 2;
-        int pw = dp_font_measure(DP_FONT_13_5, "+");
-        dp_font_draw(band, W, BH, sx2 + (sw2 - pw + 1) / 2,
-                     c.y + oy + dp_font_line_top(DP_FONT_13_5, SEG_H), DP_FONT_13_5, pal->faint, "+");
-      }
-      if (show_focus_ring && focus_here) {
-        dp_ui_draw_outline(band, W, BH, c.x, c.y + oy, c.w, SEG_H,
-                           DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, focus_col);
-      }
+    } else if (kind == KIND_SLIDER) {
+      int sl_hov = point_in_box(hx, hy, c.track_x - 8, row_top, c.track_w + 16, row_h_body);
+      int sl_drag = (ui->mouse_down && ui->drag_slider_row == row_idx);
+      draw_tactile_slider(band, W, BH, &c, oy, t.slider_val, t.slider_min, t.slider_max, t.value,
+                          sl_hov, sl_drag, (show_focus_ring && focus_here), pal);
     } else {
       int pdy = (over && ui->mouse_down) ? 2 : 0;
       draw_btn(band, W, BH, c.x, c.y + oy, c.w, t.labels[0] ? t.labels[0] : "", kind == KIND_BTN_ALT, over,
@@ -1394,8 +1752,12 @@ static int settings_forget_visible(const dp_settings_ui *ui);
 /* whether focus stops at a row: Forget my choices only shows with something to forget, and Full screen only where
    there's a window to put in it */
 static int row_shown(const dp_settings_ui *ui, int row) {
-  if (row == ROW_FORGET) return settings_forget_visible(ui);
-  return row != ROW_FULLSCREEN || !ui->no_fullscreen;
+  int tab = active_tab_of(ui);
+  set_item_id sid = tab_row_sid(tab, row);
+  if (sid == SID_NONE) return 0;
+  if (sid == SID_FORGET) return settings_forget_visible(ui);
+  if (sid == SID_FULLSCREEN) return !ui->no_fullscreen;
+  return 1;
 }
 
 static int settings_undo_active(const dp_settings_ui *ui) {
@@ -1420,9 +1782,13 @@ static void draw_part_note(
 ) {
   if (ui->flow_active) return;
   (void)v;
+  int tab = active_tab_of(ui);
+  int has_links = tab_has_footer_links(tab);
+  if (!has_links && !ui->note[0]) return;
   dp_font_draw_wrapped(band, W, BH, lay->x0 + 2, text_y(lay->note_y + oy, NOTE_LINE, DP_FONT_13_5), lay->cw - 4, 0,
                        note_gap(), DP_FONT_13_5,
                        ui->note[0] ? (ui->note_is_error ? pal->err : pal->ok) : pal->dim, note_words(ui));
+  if (!has_links) return;
 
   if (ui->confirm_forget) {
     dp_ui_draw_notched_box(band, W, BH, lay->list_x, lay->links_y + oy, lay->list_w, lay->cf_h,
@@ -1450,7 +1816,7 @@ static void draw_part_note(
     int ohov = point_in_box(hx, hy, lay->cf_ok_x, lay->cf_ok_y, lay->cf_ok_w, lay->cf_ok_h);
     int ody = (ohov && ui->mouse_down) ? 2 : 0;
     uint32_t obg = ohov ? settings_err_hover(pal->err, ui->theme_mode) : pal->err;
-    uint32_t ofg = (ui->theme_mode == DP_THEME_MODE_DARK) ? DP_TOK_ON_SKY : 0xFFFFFFFFu;
+    uint32_t ofg = pal->on_act;
     dp_ui_draw_notched_box(band, W, BH, lay->cf_ok_x, lay->cf_ok_y + oy + ody, lay->cf_ok_w, lay->cf_ok_h, obg, obg, 2);
     if (ui->keyed && ui->confirm_forget_choice == 1) {
       dp_ui_draw_outline(band, W, BH, lay->cf_ok_x, lay->cf_ok_y + oy + ody, lay->cf_ok_w, lay->cf_ok_h,
@@ -1494,10 +1860,11 @@ static void draw_part_note(
     dp_font_draw(band, W, BH, px, fy + pdy, DP_FONT_13_5, phov ? pal->ink : pal->blue, priv);
     dp_ui_fill_rect(band, W, BH, px, fy + pdy + dp_font_line_height(DP_FONT_13_5) + 1, pw_, phov ? 2 : 1, pal->blue);
   }
-  if (ui->keyed && show_forget && ui->focus == ROW_FORGET) {
+  set_item_id cur_sid = tab_row_sid(tab, ui->focus);
+  if (ui->keyed && show_forget && cur_sid == SID_FORGET) {
     dp_ui_draw_outline(band, W, BH, fx - 4, lay->links_y + oy + 4, fw_ + 8, LINK_HIT_H - 8,
                        DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
-  } else if (ui->keyed && ui->focus == ROW_PRIVACY) {
+  } else if (ui->keyed && cur_sid == SID_PRIVACY) {
     dp_ui_draw_outline(band, W, BH, px - 4, lay->links_y + oy + 4, pw_ + 8, LINK_HIT_H - 8,
                        DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
   }
@@ -1512,12 +1879,27 @@ static void draw_part_back(
   const dp_theme_palette *pal
 ) {
   if (ui->flow_active) return;
+  int tab = active_tab_of(ui);
   int back_hov = point_in_box(ui->hover_x, ui->hover_y, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h);
   int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
   dp_ui_draw_corner_for(fb, W, H, lay->back_x, lay->corner_y + bdy, lay->back_w, lay->corner_h,
                         DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
-  if (ui->keyed && ui->focus == ROW_BACK) {
+  if (ui->keyed && tab_row_sid(tab, ui->focus) == SID_BACK) {
     dp_ui_draw_outline(fb, W, H, lay->back_x + 2, lay->corner_y + bdy + 2, lay->back_w - 4, lay->corner_h - 4, 4, 2, pal->blue);
+  }
+  /* Quiet bottom-bar center hint on desktop non-touch viewports (never shifts list_y or touches corners) */
+  if (W >= 720 && ui->input_mode != DP_UI_INPUT_TOUCH) {
+    const char *hint = "LB/RB: Display, Input & Updates";
+    int hw = dp_font_measure(DP_FONT_11_5, hint);
+    int left_lim = lay->back_x + lay->back_w + 16;
+    int right_lim = W - 24;
+    if (right_lim - left_lim >= hw) {
+      int hx_c = (W - hw) / 2;
+      if (hx_c < left_lim) hx_c = left_lim;
+      if (hx_c + hw > right_lim) hx_c = right_lim - hw;
+      int hy_c = lay->corner_y + dp_font_line_top(DP_FONT_11_5, lay->corner_h);
+      dp_font_draw(fb, W, H, hx_c, hy_c, DP_FONT_11_5, pal->dim, hint);
+    }
   }
 }
 
@@ -1566,7 +1948,8 @@ void dp_settings_ui_render(
                      ((v->early_dreamports ? 1 : 0) != ui->last_early) ||
                      ((v->muted ? 1 : 0) != ui->last_muted) ||
                      ((v->fullscreen ? 1 : 0) != ui->last_fullscreen) ||
-                     ((v->integer_scale ? 1 : 0) != ui->last_scale);
+                     ((v->integer_scale ? 1 : 0) != ui->last_scale) ||
+                     ((v->auto_check_updates ? 1 : 0) != ui->last_auto_updates);
     if (sw_changed) ui->switch_anim_ms = (uint32_t)DP_TOK_MS_SWITCH_KNOB + 20u;
   }
   ui->last_motion = v->motion;
@@ -1578,6 +1961,15 @@ void dp_settings_ui_render(
   ui->last_muted = v->muted ? 1 : 0;
   ui->last_fullscreen = v->fullscreen ? 1 : 0;
   ui->last_scale = v->integer_scale ? 1 : 0;
+  ui->last_auto_updates = v->auto_check_updates ? 1 : 0;
+  ui->last_menu_vol_pct = effective_menu_vol(v);
+  ui->last_display_filter = clamp_int(v->display_filter, 0, 2);
+  ui->last_perf_hud = clamp_int(v->perf_hud, 0, 2);
+  ui->last_pad_style = clamp_int(v->pad_style_override, 0, 3);
+  ui->last_stick_deadzone = effective_deadzone(v);
+  ui->last_rumble_level = clamp_int(v->rumble_level, 0, 2);
+  ui->last_touch_mode = clamp_int(v->touch_mode, 0, 2);
+  ui->last_touch_haptics = clamp_int(v->touch_haptics, 0, 2);
   {
     float vol = isfinite(v->volume) ? v->volume : 1.0f;
     if (vol < 0.0f) vol = 0.0f;
@@ -1594,7 +1986,13 @@ void dp_settings_ui_render(
   if (ui->has_choices) ui->undo_available = 0;
   ui->view_synced = 1;
   format_memory_note(ui, v, ui->note_shown, sizeof ui->note_shown);
-  if (!settings_forget_visible(ui) && ui->focus == ROW_FORGET) ui->focus = ROW_PRIVACY;
+  {
+    int tab = active_tab_of(ui);
+    if (!settings_forget_visible(ui) && tab_row_sid(tab, ui->focus) == SID_FORGET) {
+      int p = tab_focus_of_sid(tab, SID_PRIVACY);
+      if (p >= 0) ui->focus = p;
+    }
+  }
 
   settings_layout lay;
   compute_layout(ui, &lay);
@@ -1725,7 +2123,7 @@ void dp_settings_ui_render(
 
       part_anim_pose(ui, W, H, 3, &dy, &alpha);
       if (alpha > 0.004) {
-        int rx = lay.back_x - 10, ry = lay.corner_y - 10, rw = lay.back_w + 20, rh = lay.corner_h + 20;
+        int rx = 0, ry = lay.corner_y - 10, rw = W, rh = lay.corner_h + 20;
         clear_layer_rect(layer, W, H, rx, ry, rw, rh);
         draw_part_back(ui, layer, W, H, &lay, pal);
         composite_layer_rect(fb, W, H, layer, W, H, rx, ry, rw, rh, dy, alpha);
@@ -1749,64 +2147,170 @@ void dp_settings_ui_render(
   }
 }
 
-static int action_for_row(int row, int delta) {
-  switch (row) {
-    case ROW_MENU_SOUNDS: return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
-    case ROW_THEME: return delta < 0 ? DP_SETTINGS_ACT_THEME_PREV : DP_SETTINGS_ACT_THEME;
-    case ROW_MOTION: return DP_SETTINGS_ACT_MOTION_TOGGLE;
-    case ROW_EARLY: return DP_SETTINGS_ACT_EARLY_TOGGLE;
-    case ROW_TRANSITION: return delta < 0 ? DP_SETTINGS_ACT_TRANSITION_PREV : DP_SETTINGS_ACT_TRANSITION_NEXT;
-    case ROW_LOGO_POSE: return delta < 0 ? DP_SETTINGS_ACT_POSE_PREV : DP_SETTINGS_ACT_POSE_NEXT;
-    case ROW_LOGO_COLOUR: return delta < 0 ? DP_SETTINGS_ACT_COLOUR_PREV : DP_SETTINGS_ACT_COLOUR_NEXT;
-    case ROW_FORGET: return DP_SETTINGS_ACT_FORGET_CHOICES;
-    case ROW_PRIVACY: return DP_SETTINGS_ACT_PRIVACY;
-    case ROW_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_VOLUME_DOWN : DP_SETTINGS_ACT_VOLUME_UP;
-    case ROW_MUTE: return DP_SETTINGS_ACT_MUTE_TOGGLE;
-    case ROW_FULLSCREEN: return DP_SETTINGS_ACT_FULLSCREEN_TOGGLE;
-    case ROW_SCALE: return DP_SETTINGS_ACT_SCALE_TOGGLE;
-    case ROW_CONTROLS: return DP_SETTINGS_ACT_CONTROLS;
-    case ROW_TOUCH_OPACITY: return delta < 0 ? DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN : DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
-    case ROW_BACK: return DP_SETTINGS_ACT_BACK;
+static int action_for_sid(dp_settings_ui *ui, set_item_id sid, int delta) {
+  switch (sid) {
+    case SID_MENU_SOUNDS: return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
+    case SID_THEME: return delta < 0 ? DP_SETTINGS_ACT_THEME_PREV : DP_SETTINGS_ACT_THEME;
+    case SID_MOTION: return DP_SETTINGS_ACT_MOTION_TOGGLE;
+    case SID_EARLY: return DP_SETTINGS_ACT_EARLY_TOGGLE;
+    case SID_TRANSITION: return delta < 0 ? DP_SETTINGS_ACT_TRANSITION_PREV : DP_SETTINGS_ACT_TRANSITION_NEXT;
+    case SID_LOGO_POSE: return delta < 0 ? DP_SETTINGS_ACT_POSE_PREV : DP_SETTINGS_ACT_POSE_NEXT;
+    case SID_LOGO_COLOUR: return delta < 0 ? DP_SETTINGS_ACT_COLOUR_PREV : DP_SETTINGS_ACT_COLOUR_NEXT;
+    case SID_FORGET: return DP_SETTINGS_ACT_FORGET_CHOICES;
+    case SID_PRIVACY: return DP_SETTINGS_ACT_PRIVACY;
+    case SID_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_VOLUME_DOWN : DP_SETTINGS_ACT_VOLUME_UP;
+    case SID_MENU_VOLUME: return delta < 0 ? DP_SETTINGS_ACT_MENU_VOL_DOWN : DP_SETTINGS_ACT_MENU_VOL_UP;
+    case SID_MUTE: return DP_SETTINGS_ACT_MUTE_TOGGLE;
+    case SID_FULLSCREEN: return DP_SETTINGS_ACT_FULLSCREEN_TOGGLE;
+    case SID_SCALE: return DP_SETTINGS_ACT_SCALE_TOGGLE;
+    case SID_CONTROLS: return DP_SETTINGS_ACT_CONTROLS;
+    case SID_TOUCH_OPACITY: return delta < 0 ? DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN : DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
+    case SID_DEADZONE: return delta < 0 ? DP_SETTINGS_ACT_DEADZONE_DOWN : DP_SETTINGS_ACT_DEADZONE_UP;
+    case SID_EDIT_TOUCH_LAYOUT: return DP_SETTINGS_ACT_EDIT_TOUCH_LAYOUT;
+    case SID_AUTO_UPDATES: return DP_SETTINGS_ACT_AUTO_UPDATE_TOGGLE;
+    case SID_CHECK_UPDATES: return DP_SETTINGS_ACT_CHECK_UPDATES;
+    case SID_RELEASE_SOURCES: return DP_SETTINGS_ACT_RELEASE_SOURCES;
+    case SID_FILTER: {
+      int next = (ui->last_display_filter + (delta < 0 ? 2 : 1)) % 3;
+      ui->last_display_filter = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_FILTER_SET;
+    }
+    case SID_PERF_HUD: {
+      int next = (ui->last_perf_hud + (delta < 0 ? 2 : 1)) % 3;
+      ui->last_perf_hud = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_PERF_HUD_SET;
+    }
+    case SID_PAD_STYLE: {
+      int next = (ui->last_pad_style + (delta < 0 ? 3 : 1)) % 4;
+      ui->last_pad_style = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_PAD_STYLE_SET;
+    }
+    case SID_RUMBLE: {
+      int next = (ui->last_rumble_level + (delta < 0 ? 2 : 1)) % 3;
+      ui->last_rumble_level = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_RUMBLE_SET;
+    }
+    case SID_TOUCH_MODE: {
+      int next = (ui->last_touch_mode + (delta < 0 ? 2 : 1)) % 3;
+      ui->last_touch_mode = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_TOUCH_MODE_SET;
+    }
+    case SID_TOUCH_HAPTICS: {
+      int next = (ui->last_touch_haptics + (delta < 0 ? 2 : 1)) % 3;
+      ui->last_touch_haptics = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_TOUCH_HAPTICS_SET;
+    }
+    case SID_BACK: return DP_SETTINGS_ACT_BACK;
     default: return DP_SETTINGS_ACT_NONE;
   }
 }
 
-static int row_accepts_lr(int row) {
-  return row == ROW_MENU_SOUNDS || row == ROW_THEME || row == ROW_MOTION || row == ROW_EARLY ||
-         row == ROW_TRANSITION || row == ROW_LOGO_POSE || row == ROW_LOGO_COLOUR ||
-         row == ROW_VOLUME || row == ROW_MUTE || row == ROW_FULLSCREEN || row == ROW_SCALE ||
-         row == ROW_TOUCH_OPACITY;
+static int sid_accepts_lr(set_item_id sid) {
+  int k = kind_of_sid(sid);
+  return k == KIND_SWITCH || k == KIND_SEG || k == KIND_SLIDER || sid == SID_LOGO_POSE || sid == SID_LOGO_COLOUR;
 }
 
-static int switch_val_for_row(const dp_settings_ui *ui, int row) {
+static int switch_val_for_sid(const dp_settings_ui *ui, set_item_id sid) {
   if (!ui || !ui->view_synced) return -1;
-  switch (row) {
-    case ROW_MENU_SOUNDS: return ui->last_menu_sounds;
-    case ROW_EARLY: return ui->last_early;
-    case ROW_MUTE: return ui->last_muted;
-    case ROW_FULLSCREEN: return ui->last_fullscreen;
-    case ROW_SCALE: return ui->last_scale;
+  switch (sid) {
+    case SID_MENU_SOUNDS: return ui->last_menu_sounds;
+    case SID_EARLY: return ui->last_early;
+    case SID_MUTE: return ui->last_muted;
+    case SID_FULLSCREEN: return ui->last_fullscreen;
+    case SID_SCALE: return ui->last_scale;
+    case SID_AUTO_UPDATES: return ui->last_auto_updates;
     default: return -1;
   }
 }
 
-static int is_switch_row(int row) {
-  return row == ROW_MENU_SOUNDS || row == ROW_EARLY || row == ROW_MUTE ||
-         row == ROW_FULLSCREEN || row == ROW_SCALE;
+static int is_switch_sid(set_item_id sid) {
+  return kind_of_sid(sid) == KIND_SWITCH;
+}
+
+static int slider_apply_mouse_x(dp_settings_ui *ui, const settings_layout *lay, int box, int mx) {
+  int tab = active_tab_of(ui);
+  set_item_id sid = tab_box_sid(tab, box);
+  dp_settings_view cur;
+  memset(&cur, 0, sizeof cur);
+  cur.volume = (float)ui->last_vol_pct / 100.0f;
+  cur.menu_sound_volume = ui->last_menu_vol_pct;
+  cur.menu_vol_explicit = 1;
+  cur.touch_opacity = ui->last_touch_opacity;
+  cur.stick_deadzone = ui->last_stick_deadzone;
+  row_text t;
+  row_text_of(ui, &cur, lay, box, &t);
+  row_control c;
+  row_control_of(ui, lay, box, &t, &c);
+  int travel = c.track_w - 14;
+  if (travel < 1) travel = 1;
+  int rx = clamp_int(mx - (c.track_x + 7), 0, travel);
+  int span = t.slider_max - t.slider_min;
+  int raw = t.slider_min + (rx * span + travel / 2) / travel;
+  if (sid == SID_VOLUME) {
+    int val = clamp_int(((raw + 2) / 5) * 5, 0, 100);
+    if (val == ui->last_vol_pct && ui->view_synced) return DP_SETTINGS_ACT_NONE;
+    ui->last_vol_pct = val;
+    ui->out_value = val;
+    return DP_SETTINGS_ACT_VOLUME_SET;
+  }
+  if (sid == SID_MENU_VOLUME) {
+    int val = clamp_int(((raw + 2) / 5) * 5, 0, 100);
+    if (val == ui->last_menu_vol_pct && ui->view_synced) return DP_SETTINGS_ACT_NONE;
+    ui->last_menu_vol_pct = val;
+    ui->out_value = val;
+    return DP_SETTINGS_ACT_MENU_VOL_SET;
+  }
+  if (sid == SID_TOUCH_OPACITY) {
+    int val = 20 + (((clamp_int(raw, 20, 100) - 20 + 2) / 5) * 5);
+    val = clamp_int(val, 20, 100);
+    if (val == ui->last_touch_opacity && ui->view_synced) return DP_SETTINGS_ACT_NONE;
+    ui->last_touch_opacity = val;
+    ui->out_value = val;
+    return DP_SETTINGS_ACT_TOUCH_OPACITY_SET;
+  }
+  if (sid == SID_DEADZONE) {
+    int val = clamp_int(raw, 5, 40);
+    if (val == ui->last_stick_deadzone && ui->view_synced) return DP_SETTINGS_ACT_NONE;
+    ui->last_stick_deadzone = val;
+    ui->out_value = val;
+    return DP_SETTINGS_ACT_DEADZONE_SET;
+  }
+  return DP_SETTINGS_ACT_NONE;
+}
+
+static void switch_active_tab(dp_settings_ui *ui, const settings_layout *lay, int next_tab, int snd) {
+  ui->active_tab = clamp_int(next_tab, 0, SETTINGS_TAB_COUNT - 1);
+  ui->focus = 0;
+  ui->confirm_forget = 0;
+  ui->drag_slider_row = -1;
+  ui->scroll_px = 0;
+  ui->scroll_vis = 0.0;
+  ui->last_scroll_target = 0;
+  (void)lay;
+  ui->last_sound = snd;
 }
 
 /*
  * What the pointer is over: only the actual interactive control (switch, exact radio label,
- * stepper -/+, button, Forget my choices / Undo / Your privacy links, Back corner, or top-right sound button).
- * Clicking an already-picked radio label or bounded stepper end is a no-op.
+ * tactile slider, button, Forget my choices / Undo / Your privacy links, Back corner, or top-right sound button).
+ * Clicking an already-picked radio label is a no-op.
  */
-static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, int mx, int my,
-                          int *out_click, int *out_edge) {
+static int pointer_target(dp_settings_ui *ui, const settings_layout *lay, int mx, int my,
+                          int *out_click, int *out_edge, int *out_slider_row) {
   *out_click = DP_SETTINGS_ACT_NONE;
   *out_edge = 0;
+  if (out_slider_row) *out_slider_row = -1;
+  int tab = active_tab_of(ui);
+  int back_idx = tab_focus_of_sid(tab, SID_BACK);
   if (point_in_box(mx, my, lay->back_x, lay->corner_y, lay->back_w, lay->corner_h)) {
     *out_click = DP_SETTINGS_ACT_BACK;
-    return ROW_BACK;
+    return back_idx;
   }
   if (point_in_box(mx, my, lay->status.x, lay->status.y, lay->status.w, lay->status.h)) {
     *out_click = DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
@@ -1815,41 +2319,55 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
   if (my < lay->band_y || my >= lay->band_y + lay->band_h) return -1;
   int vis_scroll = current_vis_scroll(ui, lay);
   int py = my - lay->band_y + vis_scroll;
-  int show_forget = settings_forget_visible(ui);
-  int undo_mode = settings_undo_active(ui);
-  const char *forget_lbl = undo_mode ? "Undo" : "Forget my choices";
-  int fw = dp_font_measure(DP_FONT_13_5, forget_lbl);
-  int sw = dp_font_measure(DP_FONT_13_5, " \xC2\xB7 ");
-  int pw = dp_font_measure(DP_FONT_13_5, "Your privacy");
-  int px = show_forget ? (lay->x0 + 2 + fw + sw) : (lay->x0 + 2);
-  if (show_forget && point_in_box(mx, py, lay->x0 - 4, lay->links_y, fw + 12, LINK_HIT_H)) {
-    *out_click = undo_mode ? DP_SETTINGS_ACT_UNDO_FORGET : DP_SETTINGS_ACT_FORGET_CHOICES;
-    return ROW_FORGET;
+
+  if (tab_has_footer_links(tab)) {
+    int show_forget = settings_forget_visible(ui);
+    int undo_mode = settings_undo_active(ui);
+    const char *forget_lbl = undo_mode ? "Undo" : "Forget my choices";
+    int fw = dp_font_measure(DP_FONT_13_5, forget_lbl);
+    int sw = dp_font_measure(DP_FONT_13_5, " \xC2\xB7 ");
+    int pw = dp_font_measure(DP_FONT_13_5, "Your privacy");
+    int px = show_forget ? (lay->x0 + 2 + fw + sw) : (lay->x0 + 2);
+    if (show_forget && point_in_box(mx, py, lay->x0 - 4, lay->links_y, fw + 12, LINK_HIT_H)) {
+      *out_click = undo_mode ? DP_SETTINGS_ACT_UNDO_FORGET : DP_SETTINGS_ACT_FORGET_CHOICES;
+      return tab_focus_of_sid(tab, SID_FORGET);
+    }
+    if (point_in_box(mx, py, px - 6, lay->links_y, pw + 12, LINK_HIT_H)) {
+      *out_click = DP_SETTINGS_ACT_PRIVACY;
+      return tab_focus_of_sid(tab, SID_PRIVACY);
+    }
   }
-  if (point_in_box(mx, py, px - 6, lay->links_y, pw + 12, LINK_HIT_H)) {
-    *out_click = DP_SETTINGS_ACT_PRIVACY;
-    return ROW_PRIVACY;
-  }
+
   dp_settings_view cur;
   memset(&cur, 0, sizeof cur);
-  cur.volume = 1.0f;
-  cur.touch_opacity = 100;
+  cur.volume = (float)ui->last_vol_pct / 100.0f;
+  cur.menu_sound_volume = ui->last_menu_vol_pct;
+  cur.menu_vol_explicit = 1;
+  cur.touch_opacity = ui->last_touch_opacity;
+  cur.stick_deadzone = ui->last_stick_deadzone;
   cur.motion = ui->last_motion;
   cur.transition = ui->last_transition;
   cur.logo_pose = ui->last_pose;
   cur.logo_colour = ui->last_colour;
+  cur.display_filter = ui->last_display_filter;
+  cur.perf_hud = ui->last_perf_hud;
+  cur.pad_style_override = ui->last_pad_style;
+  cur.rumble_level = ui->last_rumble_level;
+  cur.touch_mode = ui->last_touch_mode;
+  cur.touch_haptics = ui->last_touch_haptics;
 
-  for (int b = 0; b < BOX_COUNT; b++) {
+  for (int b = 0; b < lay->box_count; b++) {
     const set_box *sb = &lay->box[b];
     int row_top = sb->y + sb->sec_h;
     int row_h_body = sb->h - sb->sec_h;
     if (row_h_body <= 0 || !point_in_box(mx, py, lay->list_x, row_top, lay->list_w, row_h_body)) continue;
-    int row = focus_of_box(b);
-    int kind = box_kind(b);
+    int row = focus_of_box(tab, b);
+    set_item_id sid = tab_box_sid(tab, b);
+    int kind = kind_of_sid(sid);
     row_text t;
-    row_text_of(ui, &cur, b, &t);
+    row_text_of(ui, &cur, lay, b, &t);
     row_control c;
-    row_control_of(lay, b, &t, &c);
+    row_control_of(ui, lay, b, &t, &c);
 
     if (kind == KIND_LOGO) {
       int phit = seg_hit(mx, py, c.pose_x, c.pose_y, c.pose_widths, 3);
@@ -1861,7 +2379,7 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
           };
           *out_click = POSE_ACTS[phit];
         }
-        return ROW_LOGO_POSE;
+        return tab_focus_of_sid(tab, SID_LOGO_POSE);
       }
       int chit = seg_hit(mx, py, c.col_x, c.col_y, c.col_widths, 3);
       if (chit >= 0) {
@@ -1872,7 +2390,7 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
           };
           *out_click = COL_ACTS[chit];
         }
-        return ROW_LOGO_COLOUR;
+        return tab_focus_of_sid(tab, SID_LOGO_COLOUR);
       }
       return -1;
     }
@@ -1880,7 +2398,7 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
     if (kind == KIND_SEG) {
       int hit = seg_hit(mx, py, c.x, c.y, c.widths, t.count);
       if (hit < 0) return -1;
-      if (row == ROW_THEME) {
+      if (sid == SID_THEME) {
         int cur_t = (ui->theme_pref == DP_THEME_LIGHT) ? 1 : ((ui->theme_pref == DP_THEME_DARK) ? 2 : 0);
         if (hit != cur_t) {
           static const int THEME_ACTS[3] = {
@@ -1888,16 +2406,16 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
           };
           *out_click = THEME_ACTS[hit];
         }
-        return ROW_THEME;
+        return row;
       }
-      if (row == ROW_MOTION) {
+      if (sid == SID_MOTION) {
         int cur_m = (ui->last_motion == DP_MOTION_CALM) ? 1 : 0;
         if (!ui->view_synced || hit != cur_m) {
           *out_click = (hit == 1) ? DP_SETTINGS_ACT_MOTION_CALM : DP_SETTINGS_ACT_MOTION_FULL;
         }
-        return ROW_MOTION;
+        return row;
       }
-      if (row == ROW_TRANSITION) {
+      if (sid == SID_TRANSITION) {
         int cur_tr = (ui->last_transition == DP_TRANSITION_POWER) ? 1 : ((ui->last_transition == DP_TRANSITION_DIVE) ? 2 : 0);
         if (!ui->view_synced || hit != cur_tr) {
           static const int TR_ACTS[3] = {
@@ -1905,43 +2423,75 @@ static int pointer_target(const dp_settings_ui *ui, const settings_layout *lay, 
           };
           *out_click = TR_ACTS[hit];
         }
-        return ROW_TRANSITION;
+        return row;
+      }
+      if (sid == SID_FILTER) {
+        if (!ui->view_synced || hit != ui->last_display_filter) {
+          ui->last_display_filter = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_FILTER_SET;
+        }
+        return row;
+      }
+      if (sid == SID_PERF_HUD) {
+        if (!ui->view_synced || hit != ui->last_perf_hud) {
+          ui->last_perf_hud = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_PERF_HUD_SET;
+        }
+        return row;
+      }
+      if (sid == SID_PAD_STYLE) {
+        if (!ui->view_synced || hit != ui->last_pad_style) {
+          ui->last_pad_style = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_PAD_STYLE_SET;
+        }
+        return row;
+      }
+      if (sid == SID_RUMBLE) {
+        if (!ui->view_synced || hit != ui->last_rumble_level) {
+          ui->last_rumble_level = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_RUMBLE_SET;
+        }
+        return row;
+      }
+      if (sid == SID_TOUCH_MODE) {
+        if (!ui->view_synced || hit != ui->last_touch_mode) {
+          ui->last_touch_mode = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_TOUCH_MODE_SET;
+        }
+        return row;
+      }
+      if (sid == SID_TOUCH_HAPTICS) {
+        if (!ui->view_synced || hit != ui->last_touch_haptics) {
+          ui->last_touch_haptics = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_TOUCH_HAPTICS_SET;
+        }
+        return row;
       }
       return -1;
     }
 
-    if (kind == KIND_STEP) {
-      int hit = seg_hit(mx, py, c.x, c.y, c.widths, 3);
-      if (hit == 0) {
-        if (ui->view_synced &&
-            ((row == ROW_VOLUME && ui->last_vol_pct <= 0) ||
-             (row == ROW_TOUCH_OPACITY && ui->last_touch_opacity <= 20))) {
-          *out_edge = 1;
-          return row;
-        }
-        *out_click = action_for_row(row, -1);
+    if (kind == KIND_SLIDER) {
+      if (mx >= c.track_x - 8 && mx <= c.track_x + c.track_w + 8) {
+        if (out_slider_row) *out_slider_row = row;
+        *out_click = slider_apply_mouse_x(ui, lay, b, mx);
         return row;
       }
-      if (hit == 2) {
-        if (ui->view_synced &&
-            ((row == ROW_VOLUME && ui->last_vol_pct >= 200) ||
-             (row == ROW_TOUCH_OPACITY && ui->last_touch_opacity >= 100))) {
-          *out_edge = 1;
-          return row;
-        }
-        *out_click = action_for_row(row, 1);
-        return row;
-      }
-      return -1;
+      return row;
     }
 
     /* Switches and buttons are clickable across their entire row body */
     if (kind == KIND_SWITCH || kind == KIND_BTN || kind == KIND_BTN_ALT) {
-      *out_click = action_for_row(row, 1);
+      *out_click = action_for_sid(ui, sid, 1);
       return row;
     }
     if (point_in_box(mx, py, c.x, c.y, c.w, c.h)) {
-      *out_click = action_for_row(row, 1);
+      *out_click = action_for_sid(ui, sid, 1);
       return row;
     }
     return -1;
@@ -2075,14 +2625,13 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE;
   }
 
-  /* LB/RB section quick-jump across Appearance, Audio & Display, and Controls & Touch */
+  /* LB/RB switch across the 4 real Settings category tabs */
   if (ui_keys & (DP_UI_TAB_PREV | DP_UI_TAB_NEXT)) {
-    int cur_sec = section_of_row(ui->focus);
-    int next_sec = (ui_keys & DP_UI_TAB_NEXT) ? (cur_sec + 1) : (cur_sec - 1);
-    if (next_sec >= 0 && next_sec < SETTINGS_SEC_COUNT) {
-      ui->focus = SECTION_START_ROW[next_sec];
-      show_focus(ui, &lay);
-      ui->last_sound = (ui_keys & DP_UI_TAB_NEXT) ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV;
+    int cur_t = active_tab_of(ui);
+    int next_t = (ui_keys & DP_UI_TAB_NEXT) ? (cur_t + 1) : (cur_t - 1);
+    if (next_t >= 0 && next_t < SETTINGS_TAB_COUNT) {
+      switch_active_tab(ui, &lay, next_t,
+                        (ui_keys & DP_UI_TAB_NEXT) ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV);
     } else {
       ui->last_sound = DP_UI_SND_EDGE;
     }
@@ -2092,23 +2641,42 @@ int dp_settings_ui_step_input(
   ui->prev_mouse_x = mouse_x;
   ui->prev_mouse_y = mouse_y;
 
+  int tab = active_tab_of(ui);
+  int fcount = tab_focus_count(tab);
+  if (ui->focus >= fcount) ui->focus = fcount - 1;
+  if (ui->focus < -1) ui->focus = 0;
+
+  if (!ui->mouse_down) ui->drag_slider_row = -1;
+
   if (mouse_clicked && mouse_x >= 0 && mouse_y >= 0) {
-    /* Click on title-row section quick-jump pills */
-    if (lay.tab_shown && mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
+    ui->drag_slider_row = -1;
+    /* Click on title-row 4-tab bar or narrow < Tab > cycler */
+    if (lay.tab_mode != 0 && mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
       int py = mouse_y - lay.band_y + current_vis_scroll(ui, &lay);
-      for (int s = 0; s < SETTINGS_SEC_COUNT; s++) {
-        if (point_in_box(mouse_x, py, lay.tab_x[s], lay.tab_y, lay.tab_w[s], lay.tab_h)) {
-          ui->focus = SECTION_START_ROW[s];
-          show_focus(ui, &lay);
-          ui->last_sound = DP_UI_SND_MOVE;
-          return DP_SETTINGS_ACT_NONE;
+      if (lay.tab_mode == 1 && py >= lay.tab_y - 3 && py < lay.tab_y + lay.tab_h + 3) {
+        int lx = lay.tab_x + 2;
+        for (int t = 0; t < SETTINGS_TAB_COUNT; t++) {
+          if (mouse_x >= lx && mouse_x < lx + lay.tab_widths[t]) {
+            if (t != tab) {
+              switch_active_tab(ui, &lay, t, t > tab ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV);
+            }
+            return DP_SETTINGS_ACT_NONE;
+          }
+          lx += lay.tab_widths[t];
         }
+      } else if (lay.tab_mode == 2 && point_in_box(mouse_x, py, lay.tab_x, lay.tab_y - 3, lay.tab_w, lay.tab_h + 6)) {
+        int dir = (mouse_x < lay.tab_x + lay.tab_w / 2) ? -1 : 1;
+        int next_t = (tab + dir + SETTINGS_TAB_COUNT) % SETTINGS_TAB_COUNT;
+        switch_active_tab(ui, &lay, next_t, dir > 0 ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV);
+        return DP_SETTINGS_ACT_NONE;
       }
     }
     int click = DP_SETTINGS_ACT_NONE;
     int edge = 0;
-    int target = pointer_target(ui, &lay, mouse_x, mouse_y, &click, &edge);
+    int sl_row = -1;
+    int target = pointer_target(ui, &lay, mouse_x, mouse_y, &click, &edge, &sl_row);
     if (target >= 0) ui->focus = target;
+    if (sl_row >= 0 && ui->mouse_down) ui->drag_slider_row = sl_row;
     if (edge) {
       ui->last_sound = DP_UI_SND_EDGE;
       return DP_SETTINGS_ACT_NONE;
@@ -2130,12 +2698,67 @@ int dp_settings_ui_step_input(
       ui->last_sound = (click == DP_SETTINGS_ACT_BACK) ? DP_UI_SND_CLOSE : DP_UI_SND_TICK;
       return click;
     }
+    return DP_SETTINGS_ACT_NONE;
+  }
+
+  /* Continuous mouse drag along active tactile slider */
+  if (ui->mouse_down && ui->drag_slider_row >= 0 && mouse_x >= 0) {
+    int b = box_of(tab, ui->drag_slider_row);
+    if (b >= 0 && b < lay.box_count && box_kind(tab, b) == KIND_SLIDER) {
+      ui->keyed = 0;
+      ui->focus = ui->drag_slider_row;
+      return slider_apply_mouse_x(ui, &lay, b, mouse_x);
+    }
+    ui->drag_slider_row = -1;
+  }
+
+  /* Focus on title-row tab bar (focus == -1): Left/Right switches tabs, Down/Activate returns to row 0 */
+  if (ui->focus == -1) {
+    if (ui_keys & DP_UI_LEFT) {
+      if (tab > 0) {
+        switch_active_tab(ui, &lay, tab - 1, DP_UI_SND_FILTER_PREV);
+        ui->focus = -1;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_RIGHT) {
+      if (tab + 1 < SETTINGS_TAB_COUNT) {
+        switch_active_tab(ui, &lay, tab + 1, DP_UI_SND_FILTER_NEXT);
+        ui->focus = -1;
+      } else {
+        ui->last_sound = DP_UI_SND_EDGE;
+      }
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_DOWN | DP_UI_ACTIVATE | DP_UI_HOME | DP_UI_NEXT_PANE)) {
+      int first = 0;
+      while (first < fcount && !row_shown(ui, first)) first++;
+      ui->focus = first < fcount ? first : 0;
+      show_focus(ui, &lay);
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_END) {
+      int last = fcount - 1;
+      while (last >= 0 && !row_shown(ui, last)) last--;
+      ui->focus = last >= 0 ? last : 0;
+      set_scroll_target(ui, &lay, lay.max_scroll);
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_UP) {
+      ui->last_sound = DP_UI_SND_EDGE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    return DP_SETTINGS_ACT_NONE;
   }
 
   if (ui_keys & DP_UI_HOME) {
     int first = 0;
-    while (first < SETTINGS_FOCUS_COUNT && !row_shown(ui, first)) first++;
-    if (first < SETTINGS_FOCUS_COUNT && ui->focus != first) {
+    while (first < fcount && !row_shown(ui, first)) first++;
+    if (first < fcount && ui->focus != first) {
       ui->focus = first;
       show_focus(ui, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -2145,7 +2768,7 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_END) {
-    int last = SETTINGS_FOCUS_COUNT - 1;
+    int last = fcount - 1;
     while (last >= 0 && !row_shown(ui, last)) last--;
     if (last >= 0 && ui->focus != last) {
       ui->focus = last;
@@ -2163,6 +2786,10 @@ int dp_settings_ui_step_input(
       ui->focus = prev;
       show_focus(ui, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
+    } else if (lay.tab_mode != 0) {
+      ui->focus = -1;
+      set_scroll_target(ui, &lay, 0);
+      ui->last_sound = DP_UI_SND_MOVE;
     } else {
       ui->last_sound = DP_UI_SND_EDGE;
     }
@@ -2170,8 +2797,8 @@ int dp_settings_ui_step_input(
   }
   if (ui_keys & DP_UI_DOWN) {
     int next = ui->focus + 1;
-    while (next < SETTINGS_FOCUS_COUNT && !row_shown(ui, next)) next++;
-    if (next < SETTINGS_FOCUS_COUNT) {
+    while (next < fcount && !row_shown(ui, next)) next++;
+    if (next < fcount) {
       ui->focus = next;
       show_focus(ui, &lay);
       ui->last_sound = DP_UI_SND_MOVE;
@@ -2181,14 +2808,17 @@ int dp_settings_ui_step_input(
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_NEXT_PANE) {
-    do ui->focus = (ui->focus + 1) % SETTINGS_FOCUS_COUNT;
+    do ui->focus = (ui->focus + 1) % fcount;
     while (!row_shown(ui, ui->focus));
     show_focus(ui, &lay);
     ui->last_sound = DP_UI_SND_MOVE;
     return DP_SETTINGS_ACT_NONE;
   }
+
+  set_item_id cur_sid = tab_row_sid(tab, ui->focus);
+
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->focus == ROW_MOTION) {
+    if (cur_sid == SID_MOTION) {
       if (!ui->view_synced || ui->last_motion != DP_MOTION_FULL) {
         ui->last_sound = DP_UI_SND_TICK;
         return DP_SETTINGS_ACT_MOTION_FULL;
@@ -2196,16 +2826,16 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_EDGE;
       return DP_SETTINGS_ACT_NONE;
     }
-    if (is_switch_row(ui->focus)) {
-      int cur = switch_val_for_row(ui, ui->focus);
+    if (is_switch_sid(cur_sid)) {
+      int cur = switch_val_for_sid(ui, cur_sid);
       if (cur == 0) {
         ui->last_sound = DP_UI_SND_EDGE;
         return DP_SETTINGS_ACT_NONE;
       }
       ui->last_sound = DP_UI_SND_OFF;
-      return action_for_row(ui->focus, -1);
+      return action_for_sid(ui, cur_sid, -1);
     }
-    if (ui->focus == ROW_VOLUME) {
+    if (cur_sid == SID_VOLUME) {
       if (ui->view_synced && ui->last_vol_pct <= 0) {
         ui->last_sound = DP_UI_SND_EDGE;
         return DP_SETTINGS_ACT_NONE;
@@ -2213,7 +2843,15 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_TICK;
       return DP_SETTINGS_ACT_VOLUME_DOWN;
     }
-    if (ui->focus == ROW_TOUCH_OPACITY) {
+    if (cur_sid == SID_MENU_VOLUME) {
+      if (ui->view_synced && ui->last_menu_vol_pct <= 0) {
+        ui->last_sound = DP_UI_SND_EDGE;
+        return DP_SETTINGS_ACT_NONE;
+      }
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_SETTINGS_ACT_MENU_VOL_DOWN;
+    }
+    if (cur_sid == SID_TOUCH_OPACITY) {
       if (ui->view_synced && ui->last_touch_opacity <= 20) {
         ui->last_sound = DP_UI_SND_EDGE;
         return DP_SETTINGS_ACT_NONE;
@@ -2221,14 +2859,40 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_TICK;
       return DP_SETTINGS_ACT_TOUCH_OPACITY_DOWN;
     }
-    if (row_accepts_lr(ui->focus)) {
+    if (cur_sid == SID_DEADZONE) {
+      if (ui->view_synced && ui->last_stick_deadzone <= 5) {
+        ui->last_sound = DP_UI_SND_EDGE;
+        return DP_SETTINGS_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_TICK;
-      return action_for_row(ui->focus, -1);
+      return DP_SETTINGS_ACT_DEADZONE_DOWN;
+    }
+    if (cur_sid == SID_FILTER || cur_sid == SID_PERF_HUD || cur_sid == SID_PAD_STYLE ||
+        cur_sid == SID_RUMBLE || cur_sid == SID_TOUCH_MODE || cur_sid == SID_TOUCH_HAPTICS) {
+      int *fld = &ui->last_display_filter;
+      int act = DP_SETTINGS_ACT_FILTER_SET;
+      if (cur_sid == SID_PERF_HUD) { fld = &ui->last_perf_hud; act = DP_SETTINGS_ACT_PERF_HUD_SET; }
+      else if (cur_sid == SID_PAD_STYLE) { fld = &ui->last_pad_style; act = DP_SETTINGS_ACT_PAD_STYLE_SET; }
+      else if (cur_sid == SID_RUMBLE) { fld = &ui->last_rumble_level; act = DP_SETTINGS_ACT_RUMBLE_SET; }
+      else if (cur_sid == SID_TOUCH_MODE) { fld = &ui->last_touch_mode; act = DP_SETTINGS_ACT_TOUCH_MODE_SET; }
+      else if (cur_sid == SID_TOUCH_HAPTICS) { fld = &ui->last_touch_haptics; act = DP_SETTINGS_ACT_TOUCH_HAPTICS_SET; }
+      if (*fld > 0) {
+        (*fld)--;
+        ui->out_value = *fld;
+        ui->last_sound = DP_UI_SND_TICK;
+        return act;
+      }
+      ui->last_sound = DP_UI_SND_EDGE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (sid_accepts_lr(cur_sid)) {
+      ui->last_sound = DP_UI_SND_TICK;
+      return action_for_sid(ui, cur_sid, -1);
     }
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_RIGHT) {
-    if (ui->focus == ROW_MOTION) {
+    if (cur_sid == SID_MOTION) {
       if (!ui->view_synced || ui->last_motion != DP_MOTION_CALM) {
         ui->last_sound = DP_UI_SND_TICK;
         return DP_SETTINGS_ACT_MOTION_CALM;
@@ -2236,16 +2900,16 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_EDGE;
       return DP_SETTINGS_ACT_NONE;
     }
-    if (is_switch_row(ui->focus)) {
-      int cur = switch_val_for_row(ui, ui->focus);
+    if (is_switch_sid(cur_sid)) {
+      int cur = switch_val_for_sid(ui, cur_sid);
       if (cur == 1) {
         ui->last_sound = DP_UI_SND_EDGE;
         return DP_SETTINGS_ACT_NONE;
       }
       ui->last_sound = DP_UI_SND_ON;
-      return action_for_row(ui->focus, 1);
+      return action_for_sid(ui, cur_sid, 1);
     }
-    if (ui->focus == ROW_VOLUME) {
+    if (cur_sid == SID_VOLUME) {
       if (ui->view_synced && ui->last_vol_pct >= 200) {
         ui->last_sound = DP_UI_SND_EDGE;
         return DP_SETTINGS_ACT_NONE;
@@ -2253,7 +2917,15 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_TICK;
       return DP_SETTINGS_ACT_VOLUME_UP;
     }
-    if (ui->focus == ROW_TOUCH_OPACITY) {
+    if (cur_sid == SID_MENU_VOLUME) {
+      if (ui->view_synced && ui->last_menu_vol_pct >= 100) {
+        ui->last_sound = DP_UI_SND_EDGE;
+        return DP_SETTINGS_ACT_NONE;
+      }
+      ui->last_sound = DP_UI_SND_TICK;
+      return DP_SETTINGS_ACT_MENU_VOL_UP;
+    }
+    if (cur_sid == SID_TOUCH_OPACITY) {
       if (ui->view_synced && ui->last_touch_opacity >= 100) {
         ui->last_sound = DP_UI_SND_EDGE;
         return DP_SETTINGS_ACT_NONE;
@@ -2261,19 +2933,46 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_TICK;
       return DP_SETTINGS_ACT_TOUCH_OPACITY_UP;
     }
-    if (row_accepts_lr(ui->focus)) {
+    if (cur_sid == SID_DEADZONE) {
+      if (ui->view_synced && ui->last_stick_deadzone >= 40) {
+        ui->last_sound = DP_UI_SND_EDGE;
+        return DP_SETTINGS_ACT_NONE;
+      }
       ui->last_sound = DP_UI_SND_TICK;
-      return action_for_row(ui->focus, 1);
+      return DP_SETTINGS_ACT_DEADZONE_UP;
+    }
+    if (cur_sid == SID_FILTER || cur_sid == SID_PERF_HUD || cur_sid == SID_PAD_STYLE ||
+        cur_sid == SID_RUMBLE || cur_sid == SID_TOUCH_MODE || cur_sid == SID_TOUCH_HAPTICS) {
+      int *fld = &ui->last_display_filter;
+      int max_v = 2;
+      int act = DP_SETTINGS_ACT_FILTER_SET;
+      if (cur_sid == SID_PERF_HUD) { fld = &ui->last_perf_hud; act = DP_SETTINGS_ACT_PERF_HUD_SET; }
+      else if (cur_sid == SID_PAD_STYLE) { fld = &ui->last_pad_style; max_v = 3; act = DP_SETTINGS_ACT_PAD_STYLE_SET; }
+      else if (cur_sid == SID_RUMBLE) { fld = &ui->last_rumble_level; act = DP_SETTINGS_ACT_RUMBLE_SET; }
+      else if (cur_sid == SID_TOUCH_MODE) { fld = &ui->last_touch_mode; act = DP_SETTINGS_ACT_TOUCH_MODE_SET; }
+      else if (cur_sid == SID_TOUCH_HAPTICS) { fld = &ui->last_touch_haptics; act = DP_SETTINGS_ACT_TOUCH_HAPTICS_SET; }
+      if (*fld < max_v) {
+        (*fld)++;
+        ui->out_value = *fld;
+        ui->last_sound = DP_UI_SND_TICK;
+        return act;
+      }
+      ui->last_sound = DP_UI_SND_EDGE;
+      return DP_SETTINGS_ACT_NONE;
+    }
+    if (sid_accepts_lr(cur_sid)) {
+      ui->last_sound = DP_UI_SND_TICK;
+      return action_for_sid(ui, cur_sid, 1);
     }
     return DP_SETTINGS_ACT_NONE;
   }
   if (ui_keys & DP_UI_ACTIVATE) {
-    if (ui->focus == ROW_FORGET && settings_undo_active(ui)) {
+    if (cur_sid == SID_FORGET && settings_undo_active(ui)) {
       ui->undo_available = 0;
       ui->last_sound = DP_UI_SND_ON;
       return DP_SETTINGS_ACT_UNDO_FORGET;
     }
-    if (ui->focus == ROW_FORGET && ui->confirm_forget_on_key) {
+    if (cur_sid == SID_FORGET && ui->confirm_forget_on_key) {
       ui->confirm_forget = 1;
       ui->confirm_forget_choice = 0;
       ui->last_sound = DP_UI_SND_TICK;
@@ -2281,7 +2980,7 @@ int dp_settings_ui_step_input(
       set_scroll_target(ui, &lay, lay.max_scroll);
       return DP_SETTINGS_ACT_NONE;
     }
-    int act = action_for_row(ui->focus, 1);
+    int act = action_for_sid(ui, cur_sid, 1);
     ui->last_sound = (act == DP_SETTINGS_ACT_BACK) ? DP_UI_SND_CLOSE : DP_UI_SND_TICK;
     return act;
   }

@@ -614,6 +614,63 @@ static void test_viewer_ux_polish(const dp_viewer_doc *from) {
   dp_viewer_free(cf_doc);
   free(cf_doc);
 
+  /* Sounds Preview Volume slider (click, drag, speaker mute toggle, keyboard step) */
+  dp_viewer_ui_init(ui, doc);
+  CHECK(dp_viewer_ui_volume(ui) == 100 && ui->preview_volume_pct == 100, "preview volume defaults to 100");
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  ui->part_idx = 3; /* Sounds */
+  dp_viewer_ui_render(ui, doc, &f);
+  /* Sounds header right: det_x=290, det_w=644, pad_x=16 -> vol_x=808, vol_w=110, vol_y=167..199, track_x=828..882 */
+  int vol_act = dp_viewer_ui_step_input(ui, doc, 0u, 855, 180, 1, 0);
+  CHECK(vol_act == DP_VIEWER_ACT_VOLUME, "clicking volume slider emits DP_VIEWER_ACT_VOLUME");
+  CHECK(dp_viewer_ui_volume(ui) >= 40 && dp_viewer_ui_volume(ui) <= 60, "mid-track click sets ~50% volume");
+  /* Clicking speaker icon mutes to 0% and restores previous non-zero volume */
+  int prev_vol = dp_viewer_ui_volume(ui);
+  CHECK(dp_viewer_ui_step_input(ui, doc, 0u, 814, 180, 1, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == 0,
+        "speaker click mutes preview volume to 0");
+  CHECK(dp_viewer_ui_step_input(ui, doc, 0u, 814, 180, 1, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == prev_vol,
+        "speaker click restores previous preview volume");
+  /* Page prev/next steps preview volume by 5% */
+  dp_viewer_ui_set_volume(ui, 75);
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_PAGE_PREV, -1, -1, 0, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == 70,
+        "PAGE_PREV decreases sounds preview volume by 5%");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_PAGE_NEXT, -1, -1, 0, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == 75,
+        "PAGE_NEXT increases sounds preview volume by 5%");
+
+  /* Built-in tile-sheet 24px telemetry strip: 16-color palette swatches + hex ROM offset */
+  ui->part_idx = 2; /* Built-in sheet */
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_telem0 = checksum_pixels(f.pixels, f.width, f.height);
+  uint32_t custom_pal[16];
+  for (int i = 0; i < 16; i++) custom_pal[i] = 0xFF000000u | ((uint32_t)(i * 15) << 16) | ((uint32_t)(255 - i * 15) << 8) | 0x40u;
+  dp_viewer_ui_set_sheet_meta(ui, custom_pal, 16, 0x00004000u);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_telem1 = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_telem0 != h_telem1, "set_sheet_meta updates 16-color palette swatches and hex offset strip");
+
+  /* Hidden-until-'/' live Search filter: stays hidden until DP_UI_SEARCH, filters live, Esc clears then closes */
+  dp_viewer_ui_init(ui, doc);
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  CHECK(dp_viewer_ui_wants_text_input(ui) == 0 && ui->search_active == 0, "search starts hidden");
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_nosearch = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_SEARCH, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "DP_UI_SEARCH opens search");
+  CHECK(dp_viewer_ui_wants_text_input(ui) == 1 && ui->search_active == 1, "search bar active and wants text input");
+  dp_viewer_ui_text_input(ui, "Chime", 0);
+  CHECK(strcmp(ui->search_query, "Chime") == 0, "search query updated");
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_search = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_search != h_nosearch, "search bar renders visibly and filters parts");
+  CHECK(ui->part_idx == 3, "searching 'Chime' snaps part_idx to matching Sounds part");
+  /* First Back clears non-empty query without closing search or exiting viewer */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "first Back clears query");
+  CHECK(ui->search_active == 1 && ui->search_query[0] == '\0', "query cleared while search remains open");
+  /* Second Back closes search without exiting viewer */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "second Back closes search");
+  CHECK(ui->search_active == 0 && dp_viewer_ui_wants_text_input(ui) == 0, "search closed cleanly");
+  /* Third Back exits viewer normally */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_BACK, "third Back exits viewer");
+
   dp_viewer_ui_free(ui);
   free(ui);
   free(doc);

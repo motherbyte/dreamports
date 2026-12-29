@@ -301,6 +301,7 @@ typedef struct sdl3_expanded_draw {
 
 typedef struct sdl3_gpu_impl {
   SDL_GPUDevice *device;
+  int owns_device;
   SDL_GPUShader *vs;
   SDL_GPUShader *fs;
   SDL_GPUSampler *samplers[2][2][2]; /* [filter][wrap_u][wrap_v] */
@@ -309,9 +310,14 @@ typedef struct sdl3_gpu_impl {
 
   SDL_GPUTexture *color_target;
   SDL_GPUTexture *depth_target;
-  SDL_GPUTransferBuffer *download_xfer;
+  SDL_GPUTransferBuffer *download_xfer[2];
+  SDL_GPUFence *download_fence[2];
+  int download_pending[2];
+  int download_slot;
   int target_w;
   int target_h;
+  int has_rendered;
+  uint64_t readback_count;
 
   SDL_GPUBuffer *vertex_buf;
   SDL_GPUTransferBuffer *vertex_xfer;
@@ -514,7 +520,20 @@ static SDL_GPUGraphicsPipeline *get_pipeline(sdl3_gpu_impl *g, const sdl3_pipe_k
   return pipe;
 }
 
+static void drain_async_fences(sdl3_gpu_impl *g) {
+  if (!g || !g->device) return;
+  for (int i = 0; i < 2; i++) {
+    if (g->download_fence[i]) {
+      SDL_WaitForGPUFences(g->device, true, &g->download_fence[i], 1u);
+      SDL_ReleaseGPUFence(g->device, g->download_fence[i]);
+      g->download_fence[i] = NULL;
+    }
+    g->download_pending[i] = 0;
+  }
+}
+
 static void release_targets(sdl3_gpu_impl *g) {
+  drain_async_fences(g);
   if (g->color_target) {
     SDL_ReleaseGPUTexture(g->device, g->color_target);
     g->color_target = NULL;
@@ -523,16 +542,39 @@ static void release_targets(sdl3_gpu_impl *g) {
     SDL_ReleaseGPUTexture(g->device, g->depth_target);
     g->depth_target = NULL;
   }
-  if (g->download_xfer) {
-    SDL_ReleaseGPUTransferBuffer(g->device, g->download_xfer);
-    g->download_xfer = NULL;
+  for (int i = 0; i < 2; i++) {
+    if (g->download_xfer[i]) {
+      SDL_ReleaseGPUTransferBuffer(g->device, g->download_xfer[i]);
+      g->download_xfer[i] = NULL;
+    }
   }
+  g->download_slot = 0;
   g->target_w = 0;
   g->target_h = 0;
+  g->has_rendered = 0;
+}
+
+static int ensure_download_xfers(sdl3_gpu_impl *g, int w, int h, int count, char *err, size_t err_size) {
+  if (count < 1) count = 1;
+  if (count > 2) count = 2;
+  Uint32 need_bytes = (Uint32)((size_t)w * (size_t)h * 4u);
+  for (int i = 0; i < count; i++) {
+    if (g->download_xfer[i]) continue;
+    SDL_GPUTransferBufferCreateInfo xi;
+    memset(&xi, 0, sizeof xi);
+    xi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+    xi.size = need_bytes;
+    g->download_xfer[i] = SDL_CreateGPUTransferBuffer(g->device, &xi);
+    if (!g->download_xfer[i]) {
+      set_sdl3_err(err, err_size, "SDL_CreateGPUTransferBuffer download failed");
+      return 0;
+    }
+  }
+  return 1;
 }
 
 static int ensure_targets(sdl3_gpu_impl *g, int w, int h, char *err, size_t err_size) {
-  if (g->color_target && g->depth_target && g->download_xfer && g->target_w == w && g->target_h == h) {
+  if (g->color_target && g->depth_target && g->target_w == w && g->target_h == h) {
     return 1;
   }
   release_targets(g);
@@ -567,17 +609,6 @@ static int ensure_targets(sdl3_gpu_impl *g, int w, int h, char *err, size_t err_
   g->depth_target = SDL_CreateGPUTexture(g->device, &di);
   if (!g->depth_target) {
     set_sdl3_err(err, err_size, "SDL_CreateGPUTexture depth target failed");
-    release_targets(g);
-    return 0;
-  }
-
-  SDL_GPUTransferBufferCreateInfo xi;
-  memset(&xi, 0, sizeof xi);
-  xi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
-  xi.size = (Uint32)((size_t)w * (size_t)h * 4u);
-  g->download_xfer = SDL_CreateGPUTransferBuffer(g->device, &xi);
-  if (!g->download_xfer) {
-    set_sdl3_err(err, err_size, "SDL_CreateGPUTransferBuffer download failed");
     release_targets(g);
     return 0;
   }
@@ -748,16 +779,18 @@ static SDL_GPUTexture *sdl3_create_sampled_tex(SDL_GPUDevice *dev, int w, int h)
   return SDL_CreateGPUTexture(dev, &tci);
 }
 
-static int sdl3_gpu_render(
+int dp_gpu_sdl3_render_ex(
   dp_gpu_backend *self,
   const dp_gpu_frame *frame,
+  int need_readback,
   uint32_t *out_rgba,
   int out_width,
   int out_height,
   char *err,
   size_t err_size
 ) {
-  if (!self || !self->impl || !frame || !out_rgba || out_width <= 0 || out_height <= 0) {
+  if (!self || self->kind != DP_GPU_MODE_SDL3 || !self->impl || !frame || out_width <= 0 || out_height <= 0 ||
+      (need_readback && !out_rgba)) {
     set_msg(err, err_size, "invalid arguments to SDL3 GPU 3D backend");
     return 0;
   }
@@ -1105,6 +1138,86 @@ static int sdl3_gpu_render(
   }
   SDL_EndGPURenderPass(rp);
 
+  if (!need_readback && !out_rgba) {
+    /* Pure zero-readback GPU presentation path: skip download copy pass and blocking fence wait. */
+    if (!SDL_SubmitGPUCommandBuffer(cmd)) {
+      set_sdl3_err(err, err_size, "SDL_SubmitGPUCommandBuffer failed");
+      return 0;
+    }
+    g->has_rendered = 1;
+    return 1;
+  }
+
+  if (!need_readback && out_rgba) {
+    /* Pipelined double-buffered async download for non-GPU-renderer fallbacks: avoids blocking
+       on the current frame's fence while presenting the previously completed GPU frame. */
+    if (!ensure_download_xfers(g, w, h, 2, err, err_size)) {
+      SDL_CancelGPUCommandBuffer(cmd);
+      return 0;
+    }
+    int cur = g->download_slot;
+    int prev = cur ^ 1;
+    if (g->download_pending[cur] && g->download_fence[cur]) {
+      SDL_WaitForGPUFences(g->device, true, &g->download_fence[cur], 1u);
+      SDL_ReleaseGPUFence(g->device, g->download_fence[cur]);
+      g->download_fence[cur] = NULL;
+      g->download_pending[cur] = 0;
+    }
+
+    SDL_GPUCopyPass *dl_pass = SDL_BeginGPUCopyPass(cmd);
+    if (!dl_pass) {
+      set_sdl3_err(err, err_size, "SDL_BeginGPUCopyPass async download failed");
+      SDL_CancelGPUCommandBuffer(cmd);
+      return 0;
+    }
+    SDL_GPUTextureRegion dl_src;
+    memset(&dl_src, 0, sizeof dl_src);
+    dl_src.texture = g->color_target;
+    dl_src.w = (Uint32)w;
+    dl_src.h = (Uint32)h;
+    dl_src.d = 1u;
+    SDL_GPUTextureTransferInfo dl_dst;
+    memset(&dl_dst, 0, sizeof dl_dst);
+    dl_dst.transfer_buffer = g->download_xfer[cur];
+    dl_dst.pixels_per_row = (Uint32)w;
+    dl_dst.rows_per_layer = (Uint32)h;
+    SDL_DownloadFromGPUTexture(dl_pass, &dl_src, &dl_dst);
+    SDL_EndGPUCopyPass(dl_pass);
+
+    SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence) {
+      set_sdl3_err(err, err_size, "SDL_SubmitGPUCommandBufferAndAcquireFence failed");
+      return 0;
+    }
+    g->download_fence[cur] = fence;
+    g->download_pending[cur] = 1;
+    g->has_rendered = 1;
+
+    int read_slot = g->download_pending[prev] ? prev : cur;
+    if (g->download_fence[read_slot]) {
+      SDL_WaitForGPUFences(g->device, true, &g->download_fence[read_slot], 1u);
+      SDL_ReleaseGPUFence(g->device, g->download_fence[read_slot]);
+      g->download_fence[read_slot] = NULL;
+    }
+    g->download_pending[read_slot] = 0;
+    void *dl_mapped = SDL_MapGPUTransferBuffer(g->device, g->download_xfer[read_slot], false);
+    if (!dl_mapped) {
+      set_sdl3_err(err, err_size, "SDL_MapGPUTransferBuffer async download failed");
+      return 0;
+    }
+    memcpy(out_rgba, dl_mapped, (size_t)w * (size_t)h * 4u);
+    SDL_UnmapGPUTransferBuffer(g->device, g->download_xfer[read_slot]);
+    g->download_slot = prev;
+    g->readback_count++;
+    return 1;
+  }
+
+  /* Synchronous exact readback into out_rgba (--dump, pause capture, screenshot, headless tests). */
+  drain_async_fences(g);
+  if (!ensure_download_xfers(g, w, h, 1, err, err_size)) {
+    SDL_CancelGPUCommandBuffer(cmd);
+    return 0;
+  }
   SDL_GPUCopyPass *dl_pass = SDL_BeginGPUCopyPass(cmd);
   if (!dl_pass) {
     set_sdl3_err(err, err_size, "SDL_BeginGPUCopyPass download failed");
@@ -1119,7 +1232,7 @@ static int sdl3_gpu_render(
   dl_src.d = 1u;
   SDL_GPUTextureTransferInfo dl_dst;
   memset(&dl_dst, 0, sizeof dl_dst);
-  dl_dst.transfer_buffer = g->download_xfer;
+  dl_dst.transfer_buffer = g->download_xfer[0];
   dl_dst.pixels_per_row = (Uint32)w;
   dl_dst.rows_per_layer = (Uint32)h;
   SDL_DownloadFromGPUTexture(dl_pass, &dl_src, &dl_dst);
@@ -1132,15 +1245,108 @@ static int sdl3_gpu_render(
   }
   SDL_WaitForGPUFences(g->device, true, &fence, 1u);
   SDL_ReleaseGPUFence(g->device, fence);
+  g->has_rendered = 1;
 
-  void *dl_mapped = SDL_MapGPUTransferBuffer(g->device, g->download_xfer, false);
+  void *dl_mapped = SDL_MapGPUTransferBuffer(g->device, g->download_xfer[0], false);
   if (!dl_mapped) {
     set_sdl3_err(err, err_size, "SDL_MapGPUTransferBuffer download failed");
     return 0;
   }
   memcpy(out_rgba, dl_mapped, (size_t)w * (size_t)h * 4u);
-  SDL_UnmapGPUTransferBuffer(g->device, g->download_xfer);
+  SDL_UnmapGPUTransferBuffer(g->device, g->download_xfer[0]);
+  g->readback_count++;
   return 1;
+}
+
+static int sdl3_gpu_render(
+  dp_gpu_backend *self,
+  const dp_gpu_frame *frame,
+  uint32_t *out_rgba,
+  int out_width,
+  int out_height,
+  char *err,
+  size_t err_size
+) {
+  return dp_gpu_sdl3_render_ex(self, frame, 1, out_rgba, out_width, out_height, err, err_size);
+}
+
+void *dp_gpu_sdl3_color_texture(const dp_gpu_backend *backend, int *out_w, int *out_h) {
+  if (!backend || backend->kind != DP_GPU_MODE_SDL3 || !backend->impl) return NULL;
+  const sdl3_gpu_impl *g = (const sdl3_gpu_impl *)backend->impl;
+  if (!g->has_rendered || !g->color_target) return NULL;
+  if (out_w) *out_w = g->target_w;
+  if (out_h) *out_h = g->target_h;
+  return g->color_target;
+}
+
+int dp_gpu_sdl3_readback(
+  dp_gpu_backend *backend,
+  uint32_t *out_rgba,
+  int out_width,
+  int out_height,
+  char *err,
+  size_t err_size
+) {
+  if (!backend || backend->kind != DP_GPU_MODE_SDL3 || !backend->impl || !out_rgba) {
+    set_msg(err, err_size, "invalid arguments to SDL3 GPU readback");
+    return 0;
+  }
+  sdl3_gpu_impl *g = (sdl3_gpu_impl *)backend->impl;
+  if (!g->has_rendered || !g->color_target || out_width != g->target_w || out_height != g->target_h) {
+    set_msg(err, err_size, "SDL3 GPU color target unavailable or size mismatch");
+    return 0;
+  }
+  drain_async_fences(g);
+  if (!ensure_download_xfers(g, g->target_w, g->target_h, 1, err, err_size)) return 0;
+
+  SDL_GPUCommandBuffer *cmd = SDL_AcquireGPUCommandBuffer(g->device);
+  if (!cmd) {
+    set_sdl3_err(err, err_size, "SDL_AcquireGPUCommandBuffer readback failed");
+    return 0;
+  }
+  SDL_GPUCopyPass *dl_pass = SDL_BeginGPUCopyPass(cmd);
+  if (!dl_pass) {
+    set_sdl3_err(err, err_size, "SDL_BeginGPUCopyPass readback failed");
+    SDL_CancelGPUCommandBuffer(cmd);
+    return 0;
+  }
+  SDL_GPUTextureRegion dl_src;
+  memset(&dl_src, 0, sizeof dl_src);
+  dl_src.texture = g->color_target;
+  dl_src.w = (Uint32)g->target_w;
+  dl_src.h = (Uint32)g->target_h;
+  dl_src.d = 1u;
+  SDL_GPUTextureTransferInfo dl_dst;
+  memset(&dl_dst, 0, sizeof dl_dst);
+  dl_dst.transfer_buffer = g->download_xfer[0];
+  dl_dst.pixels_per_row = (Uint32)g->target_w;
+  dl_dst.rows_per_layer = (Uint32)g->target_h;
+  SDL_DownloadFromGPUTexture(dl_pass, &dl_src, &dl_dst);
+  SDL_EndGPUCopyPass(dl_pass);
+
+  SDL_GPUFence *fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+  if (!fence) {
+    set_sdl3_err(err, err_size, "SDL_SubmitGPUCommandBufferAndAcquireFence readback failed");
+    return 0;
+  }
+  SDL_WaitForGPUFences(g->device, true, &fence, 1u);
+  SDL_ReleaseGPUFence(g->device, fence);
+
+  void *dl_mapped = SDL_MapGPUTransferBuffer(g->device, g->download_xfer[0], false);
+  if (!dl_mapped) {
+    set_sdl3_err(err, err_size, "SDL_MapGPUTransferBuffer readback failed");
+    return 0;
+  }
+  memcpy(out_rgba, dl_mapped, (size_t)g->target_w * (size_t)g->target_h * 4u);
+  SDL_UnmapGPUTransferBuffer(g->device, g->download_xfer[0]);
+  g->readback_count++;
+  return 1;
+}
+
+uint64_t dp_gpu_sdl3_readback_count(const dp_gpu_backend *backend) {
+  if (!backend || backend->kind != DP_GPU_MODE_SDL3 || !backend->impl) return 0u;
+  const sdl3_gpu_impl *g = (const sdl3_gpu_impl *)backend->impl;
+  return g->readback_count;
 }
 
 static void sdl3_gpu_destroy(dp_gpu_backend *self) {
@@ -1173,7 +1379,7 @@ static void sdl3_gpu_destroy(dp_gpu_backend *self) {
       }
       if (g->vs) SDL_ReleaseGPUShader(g->device, g->vs);
       if (g->fs) SDL_ReleaseGPUShader(g->device, g->fs);
-      SDL_DestroyGPUDevice(g->device);
+      if (g->owns_device) SDL_DestroyGPUDevice(g->device);
     }
     free(g->tex_table);
     free(g->tex_uploads);
@@ -1184,20 +1390,7 @@ static void sdl3_gpu_destroy(dp_gpu_backend *self) {
   free(self);
 }
 
-dp_gpu_backend *dp_gpu_sdl3_create(void *sdl_window_opt, char *err, size_t err_size) {
-  (void)sdl_window_opt;
-  if (!dp_gpu_sdl3_validate_shaders(err, err_size)) return NULL;
-
-  SDL_GPUDevice *dev = SDL_CreateGPUDevice(
-    SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL,
-    false,
-    NULL
-  );
-  if (!dev) {
-    set_sdl3_err(err, err_size, "SDL_CreateGPUDevice unavailable");
-    return NULL;
-  }
-
+static dp_gpu_backend *sdl3_gpu_create_internal(SDL_GPUDevice *dev, int owns_device, char *err, size_t err_size) {
   SDL_GPUShaderFormat fmts = SDL_GetGPUShaderFormats(dev);
   SDL_GPUShaderCreateInfo vsi;
   SDL_GPUShaderCreateInfo fsi;
@@ -1230,7 +1423,7 @@ dp_gpu_backend *dp_gpu_sdl3_create(void *sdl_window_opt, char *err, size_t err_s
     fsi.code_size = sizeof(sdl3_fs_msl) - 1u;
     fsi.entrypoint = "fs_main";
   } else {
-    SDL_DestroyGPUDevice(dev);
+    if (owns_device) SDL_DestroyGPUDevice(dev);
     set_msg(err, err_size, "SDL3 GPU device does not support SPIR-V or MSL shaders");
     return NULL;
   }
@@ -1240,11 +1433,12 @@ dp_gpu_backend *dp_gpu_sdl3_create(void *sdl_window_opt, char *err, size_t err_s
   if (!b || !g) {
     free(b);
     free(g);
-    SDL_DestroyGPUDevice(dev);
+    if (owns_device) SDL_DestroyGPUDevice(dev);
     set_msg(err, err_size, "out of memory creating SDL3 GPU backend");
     return NULL;
   }
   g->device = dev;
+  g->owns_device = owns_device ? 1 : 0;
   g->depth_fmt = pick_depth_format(dev);
 
   g->vs = SDL_CreateGPUShader(dev, &vsi);
@@ -1341,4 +1535,29 @@ fail:
   b->impl = g;
   sdl3_gpu_destroy(b);
   return NULL;
+}
+
+dp_gpu_backend *dp_gpu_sdl3_create_with_device(void *sdl_gpu_device, char *err, size_t err_size) {
+  if (!sdl_gpu_device) {
+    set_msg(err, err_size, "null SDL3 GPU device");
+    return NULL;
+  }
+  if (!dp_gpu_sdl3_validate_shaders(err, err_size)) return NULL;
+  return sdl3_gpu_create_internal((SDL_GPUDevice *)sdl_gpu_device, 0, err, err_size);
+}
+
+dp_gpu_backend *dp_gpu_sdl3_create(void *sdl_window_opt, char *err, size_t err_size) {
+  (void)sdl_window_opt;
+  if (!dp_gpu_sdl3_validate_shaders(err, err_size)) return NULL;
+
+  SDL_GPUDevice *dev = SDL_CreateGPUDevice(
+    SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_MSL,
+    false,
+    NULL
+  );
+  if (!dev) {
+    set_sdl3_err(err, err_size, "SDL_CreateGPUDevice unavailable");
+    return NULL;
+  }
+  return sdl3_gpu_create_internal(dev, 1, err, err_size);
 }
