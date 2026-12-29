@@ -12,6 +12,11 @@ controls: [keyboard, controller, touch]
 issue: 1817
 lead: SofiaGenchi
 kit: c
+sources:
+  - name: GCC’s own library, by the Free Software Foundation
+    href: https://github.com/gcc-mirror/gcc/blob/releases/gcc-2.95.3/gcc/libgcc2.c
+    license: GPL-2.0-or-later, with its library exception
+    use: guide
 ownCopy:
   confirm: "I own The Sims"
   links:
