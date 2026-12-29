@@ -185,6 +185,11 @@ test('a twin of one routine the code map holds as several functions names the ru
   assert.equal(throughIn('/** sub_8001AA4 to sub_80025A0 */', [{ from: 0x08000000, to: 0x08010000, by: 0x12 }]), 0x0800258E);
   const twins = twinsIn('/** Loop, 0x08000100 to 0x08000120: all of it. */\nvoid Loop(void) {}\n/** One, 0x08000200: one. */\nvoid One(void) {}\n');
   assert.deepEqual(twins.map(t => [t.name, t.address, t.through ?? null]), [['Loop', 0x08000100, 0x08000120], ['One', 0x08000200, null]]);
+  // only a run from the twin's own function is one: any other two addresses are words (#2910)
+  const ranges = ['0x08000100: what 0x03000510 to 0x03000544 hold', '0x08000100: 0x08000300 to 0x08000320 call it', '0x08000100 to 0x08000120: what 0x03000510 to 0x03000544 hold'];
+  assert.deepEqual(ranges.map(words => twinsIn(`/** Loop, ${words}. */\nvoid Loop(void) {}\n`)[0]).map(t => [t.address, t.through ?? null]), [[0x08000100, null], [0x08000100, null], [0x08000100, 0x08000120]]);
+  // as in the comment of 0x002DA680 of The Sims, on its console
+  assert.equal(twinsIn('/** 0x002DA680: copied, and 0x003D0510 to 0x003D0544 too */\nvoid keep(void) {}\n', [], null, 'ps2')[0].through, undefined);
   const functions = [{ address: 0x08000100, size: 16, key: '08000100' }, { address: 0x08000110, size: 16, key: '08000110' }, { address: 0x08000120, size: 8, key: '08000120' }, { address: 0x08000140, size: 8, key: '08000140' }];
   assert.deepEqual(runIn(functions, 0x08000100, 0x08000120).map(f => f.key), ['08000100', '08000110', '08000120']);
   // a gap between two of them, or no function at either end, is no run
