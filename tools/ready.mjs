@@ -26,7 +26,6 @@ import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
 import { readProof } from './readme.mjs';
 import { notePassed, treeOf } from './lib/both-passed.mjs';
 import { buildGame } from './lib/c.mjs';
-import { DP_CHECKS } from './check.mjs';
 
 const KEPT_LINES = 30;
 // what the files are now, or null when git can't say, and then nothing is noted as passed
@@ -110,8 +109,7 @@ export function isOnlyThisGame(repo, game, main) {
 async function joinedChecks(game, recordStep, failed) {
   console.log('check and build: both sides passed them, so only what the two share is checked here. The pull request\'s own Check runs all of it on the two.');
   // side by side, the numbers' table by itself, as it takes as long as all the others
-  const others = DP_CHECKS.map(([name]) => name).filter(name => name !== 'readme' && name !== 'notes');
-  const [shared, numbers] = await Promise.all([['readme', 'notes'], [...others, 'notes']].map(skip => runAsync(process.execPath, [join(REPO, 'tools', 'check.mjs'), '--joined', `--skip=${skip.join(',')}`])));
+  const [shared, numbers] = await Promise.all(['--skip=readme,notes', '--only=readme'].map(which => runAsync(process.execPath, [join(REPO, 'tools', 'check.mjs'), '--joined', which])));
   recordStep('what they share', shared);
   recordStep('the table of numbers', numbers);
   const version = join(REPO, 'games', game);
