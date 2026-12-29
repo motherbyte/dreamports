@@ -3,8 +3,9 @@ name: After merge
 # The slowest parts of Check, which a pull request doesn't wait for (#2447): .github/checks/checks.mjs marks them
 # afterMerge, and on #2444 they took 10 to 31 minutes, while every other part took 8 or less. They run here on main, for
 # what each push reaches, every week in full, and by hand, as the consoles' own workflows run on Mac and Windows since
-# #2207. What breaks in one shows on main right after the merge, and GitHub tells whoever merged. The steps of its tests
-# are Check's own, which .github/checks/test.mjs holds the same.
+# #2207. It also runs the launcher part on every push to main that changes anything but docs, and in the week's full
+# run (#2846). What breaks in one shows on main right after the merge, and GitHub tells whoever merged. The steps of its
+# tests are Check's own, which .github/checks/test.mjs holds the same.
 on:
   push:
     branches: [main]
@@ -98,6 +99,11 @@ jobs:
           path: .dreamports/c/objects/
           key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
           restore-keys: c-objects-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.part == 'launcher'
+        with:
+          path: .dreamports/sdl3/
+          key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/sdl3.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.part == 'consoles' || matrix.part == 'functions' || matrix.part == 'tasks' || matrix.part == 'part tasks'
         with:
