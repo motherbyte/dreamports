@@ -5,11 +5,28 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _FILE_OFFSET_BITS 64
+#endif
+
 #include "media.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <io.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #define DP_MEDIA_MAX_RAW_BYTES (64u * 1024u * 1024u)
 
@@ -731,6 +748,234 @@ int dp_media_load_png_file(
   int ok = dp_media_decode_png(buf, sz, out, err, err_size);
   free(buf);
   return ok;
+}
+
+static void wr32be(uint8_t *p, uint32_t v) {
+  p[0] = (uint8_t)((v >> 24) & 0xFFu);
+  p[1] = (uint8_t)((v >> 16) & 0xFFu);
+  p[2] = (uint8_t)((v >> 8) & 0xFFu);
+  p[3] = (uint8_t)(v & 0xFFu);
+}
+
+static int png_write_all(FILE *f, const uint8_t *data, size_t len) {
+  return len == 0u || fwrite(data, 1u, len, f) == len;
+}
+
+static int png_flush_stored_block(
+  FILE *f,
+  const uint8_t *blk,
+  size_t len,
+  int is_final,
+  uint32_t *io_crc
+) {
+  uint8_t hdr[5];
+  uint16_t l16 = (uint16_t)len;
+  uint16_t nl16 = (uint16_t)(~l16);
+  hdr[0] = is_final ? 0x01u : 0x00u;
+  hdr[1] = (uint8_t)(l16 & 0xFFu);
+  hdr[2] = (uint8_t)((l16 >> 8) & 0xFFu);
+  hdr[3] = (uint8_t)(nl16 & 0xFFu);
+  hdr[4] = (uint8_t)((nl16 >> 8) & 0xFFu);
+  if (!png_write_all(f, hdr, sizeof hdr) || !png_write_all(f, blk, len)) return 0;
+  *io_crc = crc32_update(*io_crc, hdr, sizeof hdr);
+  if (len > 0u) *io_crc = crc32_update(*io_crc, blk, len);
+  return 1;
+}
+
+static int media_flush_and_replace(FILE *f, const char *tmp_path, const char *dst_path) {
+  int ok = (fflush(f) == 0);
+#ifdef _WIN32
+  if (ok && _commit(_fileno(f)) != 0) ok = 0;
+#else
+  if (ok && fsync(fileno(f)) != 0) ok = 0;
+#endif
+  if (fclose(f) != 0) ok = 0;
+  if (!ok) {
+    remove(tmp_path);
+    return 0;
+  }
+#ifdef _WIN32
+  if (!MoveFileExA(tmp_path, dst_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    remove(tmp_path);
+    return 0;
+  }
+#else
+  if (rename(tmp_path, dst_path) != 0) {
+    remove(tmp_path);
+    return 0;
+  }
+  const char *slash = strrchr(dst_path, '/');
+  size_t dlen = slash ? (slash == dst_path ? 1u : (size_t)(slash - dst_path)) : 1u;
+  char *dir = (char *)malloc(dlen + 1u);
+  if (dir) {
+    if (!slash) {
+      dir[0] = '.';
+      dir[1] = '\0';
+    } else {
+      memcpy(dir, dst_path, dlen);
+      dir[dlen] = '\0';
+    }
+    int dfd = open(dir, O_RDONLY);
+    if (dfd >= 0) {
+      (void)fsync(dfd);
+      close(dfd);
+    }
+    free(dir);
+  }
+#endif
+  return 1;
+}
+
+int dp_media_write_png(
+  const char *path,
+  const uint32_t *rgba,
+  int width,
+  int height,
+  int stride_px,
+  char *err,
+  size_t err_size
+) {
+  if (err && err_size > 0u) err[0] = '\0';
+  if (!path || !path[0] || !rgba) {
+    set_err(err, err_size, "Missing PNG destination path or pixel buffer.");
+    return 0;
+  }
+  if (width <= 0 || height <= 0 ||
+      (uint32_t)width > DP_MEDIA_MAX_DIM || (uint32_t)height > DP_MEDIA_MAX_DIM) {
+    set_err(err, err_size, "Invalid PNG dimensions.");
+    return 0;
+  }
+  if (stride_px <= 0) stride_px = width;
+  if (stride_px < width) {
+    set_err(err, err_size, "Invalid PNG row stride.");
+    return 0;
+  }
+
+  uint64_t row_bytes = 1ULL + (uint64_t)width * 4ULL;
+  uint64_t raw_len = row_bytes * (uint64_t)height;
+  uint64_t num_blocks = (raw_len + 65534ULL) / 65535ULL;
+  uint64_t idat_len = 2ULL + num_blocks * 5ULL + raw_len + 4ULL;
+  if (raw_len == 0ULL || idat_len > 0x7FFFFFFFULL) {
+    set_err(err, err_size, "PNG image is too large to encode.");
+    return 0;
+  }
+
+  size_t plen = strlen(path);
+  char *tmp_path = (char *)malloc(plen + 32u);
+  uint8_t *blk = (uint8_t *)malloc(65535u);
+  if (!tmp_path || !blk) {
+    free(blk);
+    free(tmp_path);
+    set_err(err, err_size, "Out of memory encoding PNG.");
+    return 0;
+  }
+#ifdef _WIN32
+  unsigned long pid = (unsigned long)GetCurrentProcessId();
+#else
+  unsigned long pid = (unsigned long)getpid();
+#endif
+  snprintf(tmp_path, plen + 32u, "%s.tmp.%lu", path, pid);
+
+  FILE *f = fopen(tmp_path, "wb");
+  if (!f) {
+    free(blk);
+    free(tmp_path);
+    set_err(err, err_size, "Can't create temporary PNG file.");
+    return 0;
+  }
+
+  static const uint8_t SIG[8] = { 0x89u, 0x50u, 0x4Eu, 0x47u, 0x0Du, 0x0Au, 0x1Au, 0x0Au };
+  uint8_t ihdr_chunk[25];
+  wr32be(ihdr_chunk, 13u);
+  memcpy(ihdr_chunk + 4, "IHDR", 4u);
+  wr32be(ihdr_chunk + 8, (uint32_t)width);
+  wr32be(ihdr_chunk + 12, (uint32_t)height);
+  ihdr_chunk[16] = 8u; /* 8-bit depth */
+  ihdr_chunk[17] = 6u; /* RGBA */
+  ihdr_chunk[18] = 0u; /* deflate */
+  ihdr_chunk[19] = 0u; /* standard filtering */
+  ihdr_chunk[20] = 0u; /* non-interlaced */
+  wr32be(ihdr_chunk + 21, crc32_update(0u, ihdr_chunk + 4, 17u));
+
+  uint8_t idat_hdr[10];
+  wr32be(idat_hdr, (uint32_t)idat_len);
+  memcpy(idat_hdr + 4, "IDAT", 4u);
+  idat_hdr[8] = 0x78u; /* zlib CMF: deflate 32K window */
+  idat_hdr[9] = 0x01u; /* zlib FLG: no dict, check bits valid (0x7801 % 31 == 0) */
+
+  int ok = png_write_all(f, SIG, sizeof SIG) &&
+           png_write_all(f, ihdr_chunk, sizeof ihdr_chunk) &&
+           png_write_all(f, idat_hdr, sizeof idat_hdr);
+  uint32_t idat_crc = crc32_update(0u, idat_hdr + 4, 6u);
+  uint32_t s1 = 1u;
+  uint32_t s2 = 0u;
+  uint64_t remaining = raw_len;
+  size_t blk_fill = 0u;
+
+  for (int y = 0; ok && y < height; y++) {
+    const uint32_t *row = rgba + (size_t)y * (size_t)stride_px;
+    /* Filter byte 0 (None) */
+    blk[blk_fill++] = 0u;
+    s2 += s1;
+    if (s2 >= 65521u) s2 -= 65521u;
+    remaining--;
+    if (blk_fill == 65535u || remaining == 0ULL) {
+      if (!png_flush_stored_block(f, blk, blk_fill, remaining == 0ULL, &idat_crc)) { ok = 0; break; }
+      blk_fill = 0u;
+    }
+
+    for (int x = 0; x < width; x++) {
+      uint32_t px = row[x];
+      uint8_t ch[4];
+      ch[0] = (uint8_t)(px & 0xFFu);
+      ch[1] = (uint8_t)((px >> 8) & 0xFFu);
+      ch[2] = (uint8_t)((px >> 16) & 0xFFu);
+      ch[3] = (uint8_t)((px >> 24) & 0xFFu);
+      for (int c = 0; c < 4; c++) {
+        uint8_t b = ch[c];
+        blk[blk_fill++] = b;
+        s1 += b;
+        if (s1 >= 65521u) s1 -= 65521u;
+        s2 += s1;
+        if (s2 >= 65521u) s2 -= 65521u;
+        remaining--;
+        if (blk_fill == 65535u || remaining == 0ULL) {
+          if (!png_flush_stored_block(f, blk, blk_fill, remaining == 0ULL, &idat_crc)) { ok = 0; break; }
+          blk_fill = 0u;
+        }
+      }
+      if (!ok) break;
+    }
+  }
+
+  if (ok) {
+    uint8_t trailer[20];
+    uint32_t adler = (s2 << 16) | s1;
+    wr32be(trailer, adler);
+    idat_crc = crc32_update(idat_crc, trailer, 4u);
+    wr32be(trailer + 4, idat_crc);
+    static const uint8_t IEND[12] = {
+      0x00u, 0x00u, 0x00u, 0x00u, 0x49u, 0x45u, 0x4Eu, 0x44u, 0xAEu, 0x42u, 0x60u, 0x82u
+    };
+    memcpy(trailer + 8, IEND, sizeof IEND);
+    ok = png_write_all(f, trailer, sizeof trailer);
+  }
+
+  free(blk);
+  if (!ok) {
+    fclose(f);
+    remove(tmp_path);
+    free(tmp_path);
+    set_err(err, err_size, "Failed writing PNG data.");
+    return 0;
+  }
+  if (!media_flush_and_replace(f, tmp_path, path)) {
+    free(tmp_path);
+    set_err(err, err_size, "Failed committing PNG file to disk.");
+    return 0;
+  }
+  free(tmp_path);
+  return 1;
 }
 
 /* --- Pure-C11 Lossless WebP (RIFF WEBPVP8L, RFC 9649) Decoder ---------------------------- */

@@ -16,6 +16,7 @@
 #include "loader.h"
 
 #include <ctype.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1620,13 +1621,19 @@ void dp_catalog_sync_game_from_copies(
   }
 
   uint32_t lim = game->extra_count < copies->extra_count ? game->extra_count : copies->extra_count;
+  dp_game_config gcfg;
+  int have_gcfg = 0;
+  if (profile && profile->dir[0]) {
+    dp_game_config_init(&gcfg, game->game_id);
+    have_gcfg = dp_profile_load_game_config(profile, game->game_id, &gcfg, NULL, 0u);
+  }
   for (uint32_t i = 0u; i < lim; i++) {
     dp_catalog_extra *ce = &game->extras[i];
     ce->available = dp_copies_extra_available(copies, i);
     int enabled = copies->extra_enabled[i] ? 1 : 0;
     if (profile) {
       int stored = 0;
-      if (dp_profile_get_extra(&profile->settings, game->game_id, ce->id, &stored)) {
+      if (dp_profile_resolve_game_extra(profile, have_gcfg ? &gcfg : NULL, game->game_id, ce->id, &stored)) {
         enabled = stored ? 1 : 0;
       }
     }
@@ -1640,6 +1647,7 @@ void dp_catalog_sync_game_from_copies(
       );
     }
   }
+  if (have_gcfg) dp_game_config_free(&gcfg);
 }
 
 int dp_catalog_toggle_extra(
@@ -1668,9 +1676,24 @@ int dp_catalog_toggle_extra(
 
   ce->enabled = !ce->enabled;
   if (profile) {
-    if (!dp_profile_set_extra(&profile->settings, game->game_id, ce->id, ce->enabled) ||
-        !dp_profile_save_settings(profile, err, err_size)) {
-      return 0;
+    int global_ok = dp_profile_set_extra(&profile->settings, game->game_id, ce->id, ce->enabled);
+    if (global_ok) {
+      if (!dp_profile_save_settings(profile, err, err_size)) return 0;
+    }
+    /* Update unlimited per-game config when global cap is reached or a per-game config already exists. */
+    char *gcfg_path = (char *)malloc(DP_PROFILE_PATH_MAX);
+    int gcfg_exists = gcfg_path &&
+                      dp_profile_game_config_path(profile, game->game_id, gcfg_path, DP_PROFILE_PATH_MAX) &&
+                      is_regular_file(gcfg_path);
+    free(gcfg_path);
+    if (!global_ok || gcfg_exists) {
+      dp_game_config gcfg;
+      dp_game_config_init(&gcfg, game->game_id);
+      int ok = dp_profile_load_game_config(profile, game->game_id, &gcfg, err, err_size) &&
+               dp_game_config_set_extra(&gcfg, ce->id, ce->enabled) &&
+               dp_profile_save_game_config(profile, &gcfg, err, err_size);
+      dp_game_config_free(&gcfg);
+      if (!ok) return 0;
     }
   }
   return 1;
@@ -1823,18 +1846,73 @@ static void apply_proof(dp_catalog_game *g, const dp_entry_meta *entry, const ch
   }
 }
 
-static void inspect_module_file(
+static void apply_game_history_and_save(
+  dp_catalog_game *g,
+  const dp_profile *profile,
+  const dp_history_store *history
+) {
+  if (!g) return;
+  g->last_played_ms = 0u;
+  g->play_time_sec = 0u;
+  g->launches = 0u;
+  g->favorite = 0;
+  g->has_save = 0;
+  if (history) {
+    const dp_history_entry *he = dp_profile_get_history(history, g->game_id);
+    if (he) {
+      g->last_played_ms = he->last_played_ms;
+      g->play_time_sec = he->play_time_sec;
+      g->launches = he->launches;
+      g->favorite = he->favorite ? 1 : 0;
+    }
+  }
+  if (profile && profile->saves_dir[0]) {
+    char *spath = (char *)malloc(DP_PROFILE_PATH_MAX);
+    if (spath) {
+      if (dp_profile_save_path(profile, g->game_id, spath, DP_PROFILE_PATH_MAX) &&
+          is_regular_file(spath)) {
+        g->has_save = 1;
+      }
+      free(spath);
+    }
+  }
+}
+
+void dp_catalog_sync_history(
+  dp_catalog *cat,
+  const dp_profile *profile,
+  const dp_history_store *history
+) {
+  if (!cat) return;
+  dp_history_store loaded;
+  const dp_history_store *use_hist = history;
+  int own_hist = 0;
+  if (!use_hist && profile) {
+    dp_history_store_init(&loaded);
+    if (dp_profile_load_history(profile, &loaded, NULL, 0u)) {
+      use_hist = &loaded;
+    }
+    own_hist = 1;
+  }
+  for (uint32_t i = 0u; i < cat->count; i++) {
+    apply_game_history_and_save(&cat->games[i], profile, use_hist);
+  }
+  if (own_hist) dp_history_store_free(&loaded);
+}
+
+static dp_catalog_game *inspect_module_file(
   dp_catalog *cat,
   const char *mod_path,
   const char *entries_dir,
   const dp_profile *profile,
-  const char *copies_store_path
+  const char *copies_store_path,
+  const dp_history_store *history
 ) {
   dp_loaded_module mod;
   char err[512];
   if (!dp_loader_open(mod_path, &mod, err, sizeof err)) {
     add_warning(cat, err);
-    return;
+    return NULL;
   }
 
   const dp_module_info *info = mod.api->info ? mod.api->info() : NULL;
@@ -1846,12 +1924,12 @@ static void inspect_module_file(
       free(w);
     }
     dp_loader_close(&mod);
-    return;
+    return NULL;
   }
 
   if (has_game_id(cat, info->game_id)) {
     dp_loader_close(&mod);
-    return;
+    return NULL;
   }
 
   dp_entry_meta *entry = (dp_entry_meta *)calloc(1u, sizeof *entry);
@@ -1862,7 +1940,7 @@ static void inspect_module_file(
     free(epath);
     free(entry);
     dp_loader_close(&mod);
-    return;
+    return NULL;
   }
   int found_entry = dp_catalog_find_entry(info->game_id, mod_path, entries_dir, epath, DP_CATALOG_PATH_MAX);
   if (found_entry) {
@@ -1882,7 +1960,7 @@ static void inspect_module_file(
     free(epath);
     free(entry);
     dp_loader_close(&mod);
-    return;
+    return NULL;
   }
 
   copy_str(g->game_id, sizeof g->game_id, info->game_id);
@@ -2004,8 +2082,10 @@ static void inspect_module_file(
   }
 
   dp_catalog_sync_game_from_copies(g, copies, profile);
+  apply_game_history_and_save(g, profile, history);
   free(copies);
   dp_loader_close(&mod);
+  return g;
 }
 
 void dp_catalog_sync_achievements(dp_catalog *cat, const dp_achievements_store *store) {
@@ -2090,14 +2170,45 @@ static int compare_games_ci(const void *a, const void *b) {
   return strcmp(ga->game_id, gb->game_id);
 }
 
-static void scan_one_dir(
-  dp_catalog *cat,
-  const char *dir,
-  const char *entries_dir,
-  const dp_profile *profile,
-  const char *copies_store_path
-) {
-  if (!dir || !dir[0]) return;
+static int scan_canceled(volatile int *cancel_flag) {
+  if (!cancel_flag) return 0;
+  atomic_thread_fence(memory_order_acquire);
+  return *cancel_flag != 0 ? 1 : 0;
+}
+
+typedef struct mod_path_list {
+  char **paths;
+  uint32_t count;
+  uint32_t cap;
+} mod_path_list;
+
+static void mod_path_list_free(mod_path_list *list) {
+  if (!list) return;
+  for (uint32_t i = 0u; i < list->count; i++) free(list->paths[i]);
+  free(list->paths);
+  list->paths = NULL;
+  list->count = 0u;
+  list->cap = 0u;
+}
+
+static int mod_path_list_push(mod_path_list *list, const char *path) {
+  if (list->count == list->cap) {
+    uint32_t ncap = list->cap ? list->cap * 2u : 16u;
+    char **grown = (char **)realloc(list->paths, (size_t)ncap * sizeof(char *));
+    if (!grown) return 0;
+    list->paths = grown;
+    list->cap = ncap;
+  }
+  size_t len = strlen(path);
+  char *cp = (char *)malloc(len + 1u);
+  if (!cp) return 0;
+  memcpy(cp, path, len + 1u);
+  list->paths[list->count++] = cp;
+  return 1;
+}
+
+static void collect_dir_modules(const char *dir, mod_path_list *out_paths, volatile int *cancel_flag) {
+  if (!dir || !dir[0] || scan_canceled(cancel_flag)) return;
 
   size_t cap = 16u;
   size_t cnt = 0u;
@@ -2105,18 +2216,21 @@ static void scan_one_dir(
   if (!names) return;
 
 #ifdef _WIN32
-  char pattern[DP_CATALOG_PATH_MAX];
-  if (snprintf(pattern, sizeof pattern, "%s/*", dir) >= (int)sizeof pattern) {
+  char *pattern = (char *)malloc(DP_CATALOG_PATH_MAX);
+  if (!pattern || snprintf(pattern, DP_CATALOG_PATH_MAX, "%s/*", dir) >= (int)DP_CATALOG_PATH_MAX) {
+    free(pattern);
     free(names);
     return;
   }
   WIN32_FIND_DATAA fd;
   HANDLE h = FindFirstFileA(pattern, &fd);
+  free(pattern);
   if (h == INVALID_HANDLE_VALUE) {
     free(names);
     return;
   }
   do {
+    if (scan_canceled(cancel_flag)) break;
     if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) continue;
     if (!has_native_lib_ext(fd.cFileName)) continue;
     if (strncmp(fd.cFileName, "libSDL", 6) == 0 || strcmp(fd.cFileName, "libmain.so") == 0) continue;
@@ -2141,12 +2255,13 @@ static void scan_one_dir(
     free(names);
     return;
   }
+  char *full = (char *)malloc(DP_CATALOG_PATH_MAX);
   struct dirent *ent = NULL;
-  while ((ent = readdir(d)) != NULL) {
+  while (full && (ent = readdir(d)) != NULL) {
+    if (scan_canceled(cancel_flag)) break;
     if (!has_native_lib_ext(ent->d_name)) continue;
     if (strncmp(ent->d_name, "libSDL", 6) == 0 || strcmp(ent->d_name, "libmain.so") == 0) continue;
-    char full[DP_CATALOG_PATH_MAX];
-    if (snprintf(full, sizeof full, "%s/%s", dir, ent->d_name) >= (int)sizeof full) continue;
+    if (snprintf(full, DP_CATALOG_PATH_MAX, "%s/%s", dir, ent->d_name) >= (int)DP_CATALOG_PATH_MAX) continue;
     if (!is_regular_file(full)) continue;
     if (cnt == cap) {
       size_t ncap = cap * 2u;
@@ -2162,18 +2277,87 @@ static void scan_one_dir(
       names[cnt++] = cp;
     }
   }
+  free(full);
   closedir(d);
 #endif
 
   if (cnt > 1u) qsort(names, cnt, sizeof(char *), compare_names_ci);
+  char *joined = (char *)malloc(DP_CATALOG_PATH_MAX);
   for (size_t i = 0u; i < cnt; i++) {
-    char full[DP_CATALOG_PATH_MAX];
-    if (snprintf(full, sizeof full, "%s/%s", dir, names[i]) < (int)sizeof full) {
-      inspect_module_file(cat, full, entries_dir, profile, copies_store_path);
+    if (joined && !scan_canceled(cancel_flag) &&
+        snprintf(joined, DP_CATALOG_PATH_MAX, "%s/%s", dir, names[i]) < (int)DP_CATALOG_PATH_MAX) {
+      (void)mod_path_list_push(out_paths, joined);
     }
     free(names[i]);
   }
+  free(joined);
   free(names);
+}
+
+int dp_catalog_scan_dirs_ex(
+  dp_catalog *cat,
+  const char *const *module_dirs,
+  int dir_count,
+  const char *entries_dir,
+  const dp_profile *profile,
+  const char *copies_store_path,
+  volatile int *cancel_flag,
+  dp_catalog_scan_progress_fn on_progress,
+  void *progress_userdata
+) {
+  if (!cat) return 0;
+  char *saved_media = (char *)malloc(DP_CATALOG_PATH_MAX);
+  if (!saved_media) return 0;
+  copy_str(saved_media, DP_CATALOG_PATH_MAX, cat->media_dir);
+  dp_catalog_free(cat);
+  dp_catalog_init(cat);
+  copy_str(cat->media_dir, sizeof cat->media_dir, saved_media);
+  free(saved_media);
+
+  if (scan_canceled(cancel_flag)) return 0;
+
+  mod_path_list found;
+  memset(&found, 0, sizeof found);
+  if (module_dirs && dir_count > 0) {
+    for (int i = 0; i < dir_count; i++) {
+      if (scan_canceled(cancel_flag)) {
+        mod_path_list_free(&found);
+        return 0;
+      }
+      collect_dir_modules(module_dirs[i], &found, cancel_flag);
+    }
+  }
+
+  dp_history_store history;
+  dp_history_store_init(&history);
+  const dp_history_store *hist_ptr = NULL;
+  if (profile && dp_profile_load_history(profile, &history, NULL, 0u)) {
+    hist_ptr = &history;
+  }
+
+  if (on_progress && !scan_canceled(cancel_flag)) {
+    on_progress(0u, found.count, NULL, progress_userdata);
+  }
+
+  int canceled = 0;
+  for (uint32_t i = 0u; i < found.count; i++) {
+    if (scan_canceled(cancel_flag)) {
+      canceled = 1;
+      break;
+    }
+    dp_catalog_game *added = inspect_module_file(cat, found.paths[i], entries_dir, profile, copies_store_path, hist_ptr);
+    if (on_progress) {
+      on_progress(i + 1u, found.count, added, progress_userdata);
+    }
+  }
+
+  dp_history_store_free(&history);
+  mod_path_list_free(&found);
+
+  if (cat->count > 1u) {
+    qsort(cat->games, cat->count, sizeof(dp_catalog_game), compare_games_ci);
+  }
+  return canceled ? 0 : 1;
 }
 
 int dp_catalog_scan_dirs(
@@ -2184,22 +2368,7 @@ int dp_catalog_scan_dirs(
   const dp_profile *profile,
   const char *copies_store_path
 ) {
-  if (!cat) return 0;
-  char saved_media[DP_CATALOG_PATH_MAX];
-  copy_str(saved_media, sizeof saved_media, cat->media_dir);
-  dp_catalog_free(cat);
-  dp_catalog_init(cat);
-  copy_str(cat->media_dir, sizeof cat->media_dir, saved_media);
-
-  if (module_dirs && dir_count > 0) {
-    for (int i = 0; i < dir_count; i++) {
-      scan_one_dir(cat, module_dirs[i], entries_dir, profile, copies_store_path);
-    }
-  }
-  if (cat->count > 1u) {
-    qsort(cat->games, cat->count, sizeof(dp_catalog_game), compare_games_ci);
-  }
-  return 1;
+  return dp_catalog_scan_dirs_ex(cat, module_dirs, dir_count, entries_dir, profile, copies_store_path, NULL, NULL, NULL);
 }
 
 int dp_catalog_scan(

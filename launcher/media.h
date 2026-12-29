@@ -71,6 +71,22 @@ int dp_media_load_png_file(
   size_t err_size
 );
 
+/**
+ * Encodes a top-down 8-bit RGBA (`R | G<<8 | B<<16 | A<<24`) pixel buffer into
+ * an uncompressed zlib stored-deflate PNG (with CRC-32 and Adler-32) and writes
+ * it atomically (with fsync) to `path`. If `stride_px <= 0`, `width` is used.
+ * Returns 1 on success, or 0 with `err` populated.
+ */
+int dp_media_write_png(
+  const char *path,
+  const uint32_t *rgba,
+  int width,
+  int height,
+  int stride_px,
+  char *err,
+  size_t err_size
+);
+
 /** Loads and decodes either a PNG or Lossless WebP (VP8L) image file into `out`. */
 int dp_media_load_image_file(
   const char *path,

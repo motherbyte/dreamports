@@ -189,6 +189,11 @@ typedef struct dp_catalog_game {
   uint32_t achievement_count;
   uint32_t achievements_earned;
   dp_game_status achievement_status;
+  uint64_t last_played_ms;
+  uint64_t play_time_sec;
+  uint32_t launches;
+  int favorite;
+  int has_save;
 } dp_catalog_game;
 
 typedef struct dp_catalog {
@@ -265,10 +270,23 @@ void dp_catalog_set_media_dir(dp_catalog *cat, const char *media_dir);
 int dp_catalog_media_path(const dp_catalog *cat, const char *name, const char *suffix, char *out, size_t n);
 
 /**
+ * Progressive callback invoked during `dp_catalog_scan_dirs_ex()`.
+ * `scanned` is the number of module files inspected so far (0 at start, then 1..total).
+ * `game_opt` points to the newly added game (valid during the callback) or NULL if skipped/start.
+ */
+typedef void (*dp_catalog_scan_progress_fn)(
+  uint32_t scanned,
+  uint32_t total,
+  const dp_catalog_game *game_opt,
+  void *userdata
+);
+
+/**
  * Scans `module_dirs[0..dir_count-1]` for game modules, checks DP_MODULE_ABI_VERSION,
  * skips broken/incompatible modules cleanly with warnings, merges optional `entry.md`
  * metadata, filters extras strictly to module-declared C extras, applies remembered
- * copies and profile extra toggles, reads each game's proof where its folder has one, and sorts by title as the site's row does.
+ * copies and profile extra toggles, populates play history/favorites/has_save when `profile`
+ * is provided, reads each game's proof where its folder has one, and sorts by title as the site's row does.
  */
 int dp_catalog_scan_dirs(
   dp_catalog *cat,
@@ -279,6 +297,24 @@ int dp_catalog_scan_dirs(
   const char *copies_store_path
 );
 
+/**
+ * Progressive, cancellable variant of `dp_catalog_scan_dirs()`.
+ * Checks `cancel_flag` (non-zero cancels cleanly, returning 0 with partial sorted catalog)
+ * and invokes `on_progress` after each candidate module so the UI can open immediately
+ * and populate games asynchronously. Returns 1 when the full scan completed.
+ */
+int dp_catalog_scan_dirs_ex(
+  dp_catalog *cat,
+  const char *const *module_dirs,
+  int dir_count,
+  const char *entries_dir,
+  const dp_profile *profile,
+  const char *copies_store_path,
+  volatile int *cancel_flag,
+  dp_catalog_scan_progress_fn on_progress,
+  void *progress_userdata
+);
+
 /** Convenience wrapper scanning a single module directory into `cat`. */
 int dp_catalog_scan(
   dp_catalog *cat,
@@ -286,6 +322,13 @@ int dp_catalog_scan(
   const char *entries_dir,
   const dp_profile *profile,
   const char *copies_store_path
+);
+
+/** Refreshes `last_played_ms`, `play_time_sec`, `launches`, `favorite`, and `has_save` across `cat`. */
+void dp_catalog_sync_history(
+  dp_catalog *cat,
+  const dp_profile *profile,
+  const dp_history_store *history
 );
 
 /** Updates `game`'s copy readiness, locked extras, and extra states from `copies`. */

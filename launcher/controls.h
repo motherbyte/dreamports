@@ -17,6 +17,7 @@ extern "C" {
 
 #define DP_CONTROLS_MAX_BUTTONS 32u
 #define DP_CONTROLS_MAX_OVERRIDES 512u
+#define DP_CONTROLS_MAX_PORTS 4
 
 /** Portable symbolic keyboard codes (mapped to host scancodes only inside launcher/host/). */
 typedef enum dp_key_code {
@@ -63,6 +64,8 @@ typedef struct dp_control_override {
   char button_name[64];
   int kind;
   char value_id[64];
+  char game_id[80]; /* empty for console-wide default */
+  int port;         /* 0..3 (0 = P1 default) */
 } dp_control_override;
 
 typedef struct dp_controls_store {
@@ -229,6 +232,128 @@ void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc
 
 /** Clears all stored control overrides across every console. */
 void dp_controls_reset_all(dp_controls_store *store);
+
+/**
+ * Resolves bindings for `(console_id, game_id, port)` (`port` 0..3), checking per-game
+ * overrides first and falling back cleanly to console defaults for that port and then
+ * built-in defaults. Uses built-in console buttons for `console_id`.
+ */
+void dp_controls_resolve_for_game(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  dp_console_controls *out
+);
+
+/**
+ * Full variant of `dp_controls_resolve_for_game` accepting explicit `console_name` and
+ * module button list (`buttons[0..button_count-1]`).
+ */
+void dp_controls_resolve_ex(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *console_name,
+  const char *const *buttons,
+  uint32_t button_count,
+  const char *game_id,
+  int port,
+  dp_console_controls *out
+);
+
+/** Per-game / per-port variant of `dp_controls_rebind_key`. */
+int dp_controls_rebind_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_key_code new_key,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_rebind_pad`. */
+int dp_controls_rebind_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_rebind_pad_styled`. */
+int dp_controls_rebind_pad_styled_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  int pad_style,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_unbind_key`. */
+int dp_controls_unbind_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_unbind_pad`. */
+int dp_controls_unbind_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Restores `button_index`'s keyboard binding for `(game_id, port)` back to inherited default. */
+void dp_controls_reset_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index
+);
+
+/** Restores `button_index`'s controller binding for `(game_id, port)` back to inherited default. */
+void dp_controls_reset_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index
+);
+
+/** Clears all stored overrides for `(console_id, game_id, port)` and re-resolves `cc` if non-NULL. */
+void dp_controls_reset_game(
+  dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  dp_console_controls *cc
+);
+
+/** Returns 1 if `store` holds any explicit overrides for `(console_id, game_id, port)`. */
+int dp_controls_has_game_overrides(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port
+);
 
 /**
  * Controller held-direction repeat timing: 380 ms initial delay, 110 ms initial repeat step,

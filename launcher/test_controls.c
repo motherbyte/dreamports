@@ -427,11 +427,101 @@ static void test_pad_repeat_timing(void) {
   CHECK(dp_pad_repeat_step(0u, t + 10u, &held, &next) == 0u && held == 0u, "release clears held direction");
 }
 
+static void test_per_game_and_ports(const char *tmp_dir) {
+  dp_profile *prof = (dp_profile *)calloc(1u, sizeof *prof);
+  dp_controls_store *store = (dp_controls_store *)calloc(1u, sizeof *store);
+  dp_controls_store *reloaded = (dp_controls_store *)calloc(1u, sizeof *reloaded);
+  CHECK(prof && store && reloaded, "alloc per-game controls test state");
+  char err[256], note[256];
+  char *pdir = (char *)malloc(4096u);
+  CHECK(pdir != NULL, "alloc pdir");
+  snprintf(pdir, 4096u, "%s/profile_per_game", tmp_dir);
+  CHECK(dp_profile_init(prof, pdir, 1, err, sizeof err), "init per-game profile");
+  free(pdir);
+
+  dp_controls_store_init(store);
+
+  /* Set console-wide GBA override: A -> K, pad -> Y */
+  dp_console_controls gba_def;
+  dp_controls_resolve(store, "gba", NULL, NULL, 0u, &gba_def);
+  CHECK(dp_controls_rebind_key(store, &gba_def, 0u, DP_KEY_K, note, sizeof note), "console GBA A -> K");
+  CHECK(dp_controls_rebind_pad(store, &gba_def, 0u, DP_PAD_Y, note, sizeof note), "console GBA A pad -> Y");
+
+  /* Game without per-game overrides inherits console defaults cleanly */
+  dp_console_controls gba_g1;
+  dp_controls_resolve_for_game(store, "gba", "sonic-advance", 0, &gba_g1);
+  CHECK(gba_g1.buttons[0].key == DP_KEY_K && gba_g1.buttons[0].pad == DP_PAD_Y,
+        "per-game resolve falls back to console remap");
+  CHECK(dp_controls_has_game_overrides(store, "gba", "sonic-advance", 0) == 0, "no per-game overrides yet");
+
+  /* Rebind sonic-advance A back to built-in Z: must store explicit per-game override rather than inheriting K! */
+  CHECK(dp_controls_rebind_key_for_game(store, &gba_g1, "sonic-advance", 0, 0u, DP_KEY_Z, note, sizeof note),
+        "per-game A -> Z overriding console K");
+  CHECK(dp_controls_rebind_pad_for_game(store, &gba_g1, "sonic-advance", 0, 1u, DP_PAD_RB, note, sizeof note),
+        "per-game B pad -> RB");
+  CHECK(dp_controls_has_game_overrides(store, "gba", "sonic-advance", 0) == 1, "per-game override tracked");
+
+  /* Other game on same console still gets console default K/Y and unaffected B */
+  dp_console_controls gba_other;
+  dp_controls_resolve_for_game(store, "gba", "advance-wars", 0, &gba_other);
+  CHECK(gba_other.buttons[0].key == DP_KEY_K && gba_other.buttons[1].pad == DP_PAD_B,
+        "other game unaffected by sonic-advance override");
+
+  /* Port 1..3 (P2..P4) bindings: default keys unbound, pad defaults active, overrides isolated per port */
+  dp_console_controls snes_p2, snes_p3;
+  dp_controls_resolve_for_game(store, "snes", NULL, 1, &snes_p2);
+  CHECK(snes_p2.buttons[0].key == DP_KEY_NONE && snes_p2.buttons[0].pad == DP_PAD_A,
+        "P2 defaults to unbound keyboard and standard pad");
+  CHECK(dp_controls_rebind_pad_for_game(store, &snes_p2, NULL, 1, 0u, DP_PAD_X, note, sizeof note),
+        "P2 console A pad -> X");
+  CHECK(dp_controls_rebind_pad_for_game(store, &snes_p2, "bomberman", 2, 0u, DP_PAD_LB, note, sizeof note),
+        "P3 game-specific A pad -> LB");
+
+  /* Save to controls.tsv and reload cleanly */
+  CHECK(dp_controls_save(store, prof->controls_path, err, sizeof err), "save controls.tsv with game/ports");
+  CHECK(dp_controls_load(reloaded, prof->controls_path, err, sizeof err), "reload controls.tsv");
+
+  dp_console_controls g1_re, p2_re, p3_re;
+  dp_controls_resolve_for_game(reloaded, "gba", "sonic-advance", 0, &g1_re);
+  CHECK(g1_re.buttons[0].key == DP_KEY_Z && g1_re.buttons[0].pad == DP_PAD_Y && g1_re.buttons[1].pad == DP_PAD_RB,
+        "per-game overrides survive TSV reload");
+  dp_controls_resolve_for_game(reloaded, "snes", NULL, 1, &p2_re);
+  CHECK(p2_re.buttons[0].pad == DP_PAD_X, "P2 console override survives TSV reload");
+  dp_controls_resolve_for_game(reloaded, "snes", "bomberman", 2, &p3_re);
+  CHECK(p3_re.buttons[0].pad == DP_PAD_LB, "P3 per-game override survives TSV reload");
+  dp_controls_resolve_for_game(reloaded, "snes", "other", 2, &snes_p3);
+  CHECK(snes_p3.buttons[0].pad == DP_PAD_A, "P3 other game unaffected by bomberman P3");
+
+  /* Reset single per-game key returns to console override (K), reset_game clears all sonic-advance overrides */
+  dp_controls_reset_key_for_game(reloaded, &g1_re, "sonic-advance", 0, 0u);
+  CHECK(g1_re.buttons[0].key == DP_KEY_K, "reset_key_for_game restores console override K");
+  dp_controls_reset_game(reloaded, "gba", "sonic-advance", 0, &g1_re);
+  CHECK(dp_controls_has_game_overrides(reloaded, "gba", "sonic-advance", 0) == 0, "reset_game cleared overrides");
+  CHECK(g1_re.buttons[0].key == DP_KEY_K && g1_re.buttons[1].pad == DP_PAD_B,
+        "reset_game re-resolved against console defaults");
+
+  /* Strict parser rejects invalid port numbers (>=4) */
+  dp_controls_store *bad = (dp_controls_store *)calloc(1u, sizeof *bad);
+  CHECK(bad != NULL, "alloc bad store");
+  const char *bad_port = "gba\tA\tpad\tX\tsonic\t4\n";
+  CHECK(!dp_controls_parse_text(bad, bad_port, strlen(bad_port)), "reject out-of-range port 4");
+  const char *ok_4col = "gba\tA\tkey\tJ\n";
+  CHECK(dp_controls_parse_text(bad, ok_4col, strlen(ok_4col)) && bad->count == 1u &&
+        bad->entries[0].game_id[0] == '\0' && bad->entries[0].port == 0,
+        "4-column legacy format still parses cleanly");
+  free(bad);
+
+  free(reloaded);
+  free(store);
+  free(prof);
+}
+
 int main(int argc, char **argv) {
   const char *tmp_dir = (argc >= 3 && strcmp(argv[1], "--self-test") == 0) ? argv[2] : ".dreamports/tmp/test-controls";
   test_labels_and_consoles();
   test_pad_repeat_timing();
   test_rebind_swap_reset_and_persistence(tmp_dir);
+  test_per_game_and_ports(tmp_dir);
   printf("controls tests passed\n");
   return 0;
 }
