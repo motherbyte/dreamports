@@ -35,6 +35,10 @@ typedef union {
 // the double that is no number, as what has no answer gives
 extern const parts nothing_003D3900;
 
+// twins in the version's other files that these call: a double put together from its parts, and taken apart
+u64 pack_001EFDC0(const parts *from);
+void unpack_001EFEF0(const u64 *from, parts *into);
+
 // whether a number taken apart, a double or a float, is of a kind, compared as the original compares it
 #define IS_NOTHING(number) ((number)->kind <= NOTHING_QUIET)
 #define IS_ZERO(number) (((number)->kind ^ ZERO) == 0)
@@ -200,6 +204,135 @@ void apart_001F0BC8(const float_bits *from, float_parts *to) {
     to->kind = NUMBER;
     to->fraction = fraction << 7 | 0x40000000;
   }
+}
+
+/** 0x001F0228: a double less another */
+u64 less_001F0228(u64 a, u64 b) {
+  parts first, second, sum;
+  unpack_001EFEF0(&a, &first);
+  unpack_001EFEF0(&b, &second);
+  second.negative ^= 1;
+  return pack_001EFDC0(add_001EFF90(&first, &second, &sum));
+}
+
+/** a double's fraction, whole or by its halves, as the original's makers kept it */
+typedef union { u64 whole; u32 half[2]; } halves;
+
+// the sign of a product, given to the one of the two that is the answer by itself
+#define SIGNED(answer) ((answer)->negative = first.negative != second.negative, (const parts *)(answer))
+
+/** 0x001F0290: the product of two doubles, rounded to the nearest a double can hold, and to the even one halfway */
+u64 product_001F0290(u64 a, u64 b) {
+  parts first, second, made;
+  parts *product;
+  const parts *answer;
+  unpack_001EFEF0(&a, &first);
+  unpack_001EFEF0(&b, &second);
+  product = &made;
+  if (IS_NOTHING(&first)) {
+    answer = SIGNED(&first);
+  } else if (IS_NOTHING(&second)) {
+    answer = SIGNED(&second);
+  } else if (IS_ENDLESS(&first)) {
+    if (IS_ZERO(&second)) {
+      answer = &nothing_003D3900;
+      goto end;
+    }
+    answer = SIGNED(&first);
+  } else if (IS_ENDLESS(&second)) {
+    if (IS_ZERO(&first)) {
+      answer = &nothing_003D3900;
+      goto end;
+    }
+    answer = SIGNED(&second);
+  } else if (IS_ZERO(&first)) {
+    answer = SIGNED(&first);
+  } else if (IS_ZERO(&second)) {
+    answer = SIGNED(&second);
+  } else {
+    // the 128 bits of the two fractions' product, by the halves of each, in two numbers of 64
+    u64 high, low;
+    {
+      u64 first_low = first.fraction & 0xFFFFFFFF, first_high = first.fraction >> 32;
+      u64 second_low = second.fraction & 0xFFFFFFFF, second_high = second.fraction >> 32;
+      u64 lows = second_low * first_low;
+      u64 across = second_high * first_low;
+      u64 across_other = second_low * first_high;
+      u64 highs = second_high * first_high;
+      u64 middle = across + across_other;
+      u64 upper = 0, lower;
+      if (middle < across) upper += (u64)1 << 32;
+      lower = lows + (middle << 32);
+      if (lower < lows) upper++;
+      upper += (middle >> 32 & 0xFFFFFFFF) + highs;
+      high = upper;
+      low = lower;
+    }
+    made.power = first.power + second.power;
+    made.negative = first.negative != second.negative;
+    made.power += 4;
+    while (high >= (u64)1 << 61) {
+      made.power++;
+      if (high & 1) {
+        low >>= 1;
+        low |= (u64)1 << 63;
+      }
+      high >>= 1;
+    }
+    while (high < (u64)1 << 60) {
+      made.power--;
+      high <<= 1;
+      if (low & (u64)1 << 63) high |= 1;
+      low <<= 1;
+    }
+    if ((high & 255) == 128) {
+      if (high & 256) high += 128;
+      else if (low) high += 128;
+    }
+    ((halves *)&made.fraction)->whole = high;
+    product->kind = NUMBER;
+    answer = product;
+  }
+end:
+  return pack_001EFDC0(answer);
+}
+
+/** 0x001F0808: a whole number as a double */
+u64 whole_001F0808(int value) {
+  parts made;
+  made.kind = NUMBER;
+  made.negative = value < 0;
+  if (value == 0) {
+    made.kind = ZERO;
+  } else {
+    made.power = 60;
+    if (made.negative) {
+      // the lowest number has none of its own size above zero, so it's given as it is
+      if (value == (int)0x80000000) return 0xC1E0000000000000;
+      made.fraction = -value;
+    } else {
+      made.fraction = value;
+    }
+    while (made.fraction < (u64)1 << 60) {
+      made.fraction <<= 1;
+      made.power--;
+    }
+  }
+  return pack_001EFDC0(&made);
+}
+
+/** 0x001F0958: a double made a whole number with no sign, its fraction dropped: 0 for one below zero or that's no number, and the greatest there is for one too great */
+u32 to_whole_001F0958(u64 value) {
+  parts number;
+  unpack_001EFEF0(&value, &number);
+  if (IS_ZERO(&number)) return 0;
+  if (IS_NOTHING(&number)) return 0;
+  if (number.negative) return 0;
+  if (IS_ENDLESS(&number)) return 0xFFFFFFFF;
+  if (number.power < 0) return 0;
+  if (number.power > 31) return 0xFFFFFFFF;
+  if (number.power > 60) return number.fraction << (number.power - 60);
+  return number.fraction >> (60 - number.power);
 }
 
 /** 0x001F1628: a float put together from its parts, each given by itself */
