@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
-import { BUILT, IDS, LAUNCHER, OWN_TESTS, PARTS, COMPUTER_ONLY, computerOnly, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, launcherReaches, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
+import { BUILT, IDS, LAUNCHER, OWN_TESTS, PARTS, COMPUTER_ONLY, compilersAlone, computerOnly, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, launcherReaches, named, onlyCompiler, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
 import { matchesUnit, selectUnitTests, unitTests } from '../../tools/test/unit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -582,6 +582,29 @@ test('the launcher part starts only on files the launcher tests read, build or s
   assert.ok(got.has('tools/lib/c.mjs') && got.has('tools/reports.mjs') && got.has('tools/lib/direct-helper.mjs') && got.has('tools/lib/second-hop.mjs'));
   assert.ok(!got.has('tools/lib/deep-only.mjs') && !got.has('tools/lib/report-deep.mjs'));
   assert.ok(LAUNCHER.length > 0);
+});
+
+test("a game's compiler, named in its proof/original.json, starts no launcher part, and anything else there does (#2849)", async () => {
+  const file = 'games/the-sims/proof/original.json', now = repo.text(file), says = JSON.parse(now);
+  const but = change => JSON.stringify({ ...says, ...change });
+  assert.equal(onlyCompiler(but({ compiler: { name: 'another' } }), now), true);
+  assert.equal(onlyCompiler(but({ compiler: undefined }), now), true, 'the first time a game names one');
+  assert.equal(onlyCompiler(but({ sha1: 'another' }), now), false);
+  assert.equal(onlyCompiler(but({ compiler: undefined, name: 'another' }), now), false);
+  assert.equal(onlyCompiler(but({ new: 1 }), now), false);
+  for (const lost of [[null, now], [now, null], ['not JSON', now], ['null', now]]) assert.equal(onlyCompiler(...lost), false, String(lost[0]));
+
+  const partsWith = async (changed, before) => {
+    const compilers = await compilersAlone(changed, repo, async () => before);
+    return partsFor(changed, repo, all, { compilers }).parts.map(({ part }) => part);
+  };
+  assert.deepEqual(await partsWith([file, 'games/the-sims/c/src/x.c'], but({ compiler: undefined })), ['light', 'site']);
+  assert.deepEqual(await partsWith([file], but({ sha1: 'another' })), ['light', 'launcher', 'site']);
+  assert.deepEqual(await partsWith([file], null), ['light', 'launcher', 'site'], "a file GitHub doesn't give");
+  // another file that starts the launcher part still does, beside it
+  assert.deepEqual(await partsWith([file, 'games/the-sims/entry.md'], but({ compiler: undefined })), ['light', 'launcher', 'site']);
+  // and on main it runs all the same, as for every push but docs
+  assert.ok(partsFor([file], repo, all, { afterMerge: true, compilers: new Set([file]) }).parts.some(({ part }) => part === 'launcher'));
 });
 
 test('every tools/test/*.test.mjs is in either the light part or the launcher part, and light tests stay off launcher/ (#2846)', () => {
