@@ -136,6 +136,46 @@ const char *dp_pad_label(dp_pad_code pad) {
   return PAD_TABLE[pad].label;
 }
 
+const char *dp_pad_label_for(dp_pad_code pad, int pad_style) {
+  if (pad < 0 || pad >= DP_PAD_COUNT) return "None";
+  if (pad_style == 1) {
+    switch (pad) {
+      case DP_PAD_A: return "Cross";
+      case DP_PAD_B: return "Circle";
+      case DP_PAD_X: return "Square";
+      case DP_PAD_Y: return "Triangle";
+      case DP_PAD_LB: return "L1";
+      case DP_PAD_RB: return "R1";
+      case DP_PAD_LT: return "L2";
+      case DP_PAD_RT: return "R2";
+      case DP_PAD_BACK: return "Create";
+      case DP_PAD_START: return "Options";
+      case DP_PAD_LS: return "L3";
+      case DP_PAD_RS: return "R3";
+      default: break;
+    }
+  } else if (pad_style == 2) {
+    switch (pad) {
+      case DP_PAD_A: return "B";
+      case DP_PAD_B: return "A";
+      case DP_PAD_X: return "Y";
+      case DP_PAD_Y: return "X";
+      case DP_PAD_LB: return "L";
+      case DP_PAD_RB: return "R";
+      case DP_PAD_LT: return "ZL";
+      case DP_PAD_RT: return "ZR";
+      case DP_PAD_BACK: return "-";
+      case DP_PAD_START: return "+";
+      default: break;
+    }
+  }
+  return PAD_TABLE[pad].label;
+}
+
+const char *dp_controls_pad_label_for(dp_pad_code pad, int pad_style) {
+  return dp_pad_label_for(pad, pad_style);
+}
+
 dp_pad_code dp_pad_from_id(const char *id) {
   if (!id || !id[0]) return DP_PAD_NONE;
   for (int i = 0; i < DP_PAD_COUNT; i++) {
@@ -740,16 +780,26 @@ void dp_controls_reset_all(dp_controls_store *store) {
   store->count = 0u;
 }
 
+#define DP_PAD_REP_TIME_MASK 0x00FFFFFFFFFFFFFFULL
+
 uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_dir, uint64_t *next_ms) {
   if (!held_dir || !next_ms) return 0u;
   if (cur_dir != *held_dir) {
     *held_dir = cur_dir;
-    *next_ms = now_ms + (uint64_t)DP_PAD_REPEAT_DELAY_MS;
+    *next_ms = (now_ms + (uint64_t)DP_PAD_REPEAT_DELAY_MS) & DP_PAD_REP_TIME_MASK;
     return cur_dir;
   }
-  if (cur_dir != 0u && now_ms >= *next_ms) {
-    *next_ms = now_ms + (uint64_t)DP_PAD_REPEAT_STEP_MS;
-    return cur_dir;
+  if (cur_dir != 0u) {
+    uint64_t target_ms = *next_ms & DP_PAD_REP_TIME_MASK;
+    uint32_t count = (uint32_t)(*next_ms >> 56);
+    if (now_ms >= target_ms) {
+      if (count < 255u) count++;
+      uint64_t step = (count >= DP_PAD_REPEAT_ACCEL_COUNT)
+        ? (uint64_t)DP_PAD_REPEAT_FAST_MS
+        : (uint64_t)DP_PAD_REPEAT_STEP_MS;
+      *next_ms = (((uint64_t)count) << 56) | ((now_ms + step) & DP_PAD_REP_TIME_MASK);
+      return cur_dir;
+    }
   }
   return 0u;
 }

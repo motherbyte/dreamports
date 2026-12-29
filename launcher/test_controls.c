@@ -30,6 +30,30 @@ static void test_labels_and_consoles(void) {
   CHECK(strcmp(dp_pad_label(DP_PAD_A), "A") == 0, "Pad A label");
   CHECK(strcmp(dp_pad_label(DP_PAD_LB), "LB") == 0, "Pad LB label");
   CHECK(strcmp(dp_pad_label(DP_PAD_LT), "LT") == 0, "Pad LT label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_A, 0), "A") == 0, "Xbox A label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_START, 0), "Menu") == 0, "Xbox Start label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_A, 1), "Cross") == 0, "PS Cross label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_B, 1), "Circle") == 0, "PS Circle label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_X, 1), "Square") == 0, "PS Square label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_Y, 1), "Triangle") == 0, "PS Triangle label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_LB, 1), "L1") == 0, "PS L1 label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_RB, 1), "R1") == 0, "PS R1 label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_LT, 1), "L2") == 0, "PS L2 label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_RT, 1), "R2") == 0, "PS R2 label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_BACK, 1), "Create") == 0, "PS Create label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_START, 1), "Options") == 0, "PS Options label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_DPAD_UP, 1), "D-Pad Up") == 0, "PS D-Pad fallback");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_A, 2), "B") == 0, "Nintendo B label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_B, 2), "A") == 0, "Nintendo A label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_X, 2), "Y") == 0, "Nintendo Y label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_Y, 2), "X") == 0, "Nintendo X label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_LB, 2), "L") == 0, "Nintendo L label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_RB, 2), "R") == 0, "Nintendo R label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_LT, 2), "ZL") == 0, "Nintendo ZL label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_RT, 2), "ZR") == 0, "Nintendo ZR label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_BACK, 2), "-") == 0, "Nintendo minus label");
+  CHECK(strcmp(dp_controls_pad_label_for(DP_PAD_START, 2), "+") == 0, "Nintendo plus label");
+  CHECK(strcmp(dp_pad_label_for(DP_PAD_Y, 1), "Triangle") == 0, "dp_pad_label_for alias");
   CHECK(dp_key_from_id("ENTER") == DP_KEY_ENTER, "parse ENTER");
   CHECK(dp_key_from_id("ArrowUp") == DP_KEY_UP, "parse ArrowUp alias");
   CHECK(dp_pad_from_id("LT") == DP_PAD_LT, "parse LT");
@@ -182,10 +206,72 @@ static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
   dp_controls_ui_render(ui, &nes_reloaded, &frame);
   CHECK(frame.width == DP_CONTROLS_WIDTH && frame.height == DP_CONTROLS_HEIGHT && frame.pixels != NULL, "render 640x400");
 
+  /* Gamepad Back on Keyboard column (col 0) cancels listening cleanly */
+  ui->focus_row = 0;
+  ui->focus_col = 0;
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_ACTIVATE, DP_KEY_NONE, DP_PAD_A, -1, -1, 0);
+  CHECK(ui->listening == 1, "entered listen on col 0");
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_BACK, DP_KEY_NONE, DP_PAD_B, -1, -1, 0);
+  CHECK(ui->listening == 0 && dp_controls_ui_last_sound(ui) == DP_UI_SND_CLOSE,
+        "pad Back cancels keyboard-col listening");
+
+  /* Auto-cancel listening after 5000 ms timeout */
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->listening == 1, "re-entered listen for timeout test");
+  dp_controls_ui_tick(ui, 2500u);
+  CHECK(ui->listening == 1, "still listening at 2500 ms");
+  dp_controls_ui_tick(ui, 2500u);
+  CHECK(ui->listening == 0 && dp_controls_ui_last_sound(ui) == DP_UI_SND_CLOSE,
+        "listening auto-cancels after 5000 ms");
+
+  /* Clicking outside active listening cell cancels cleanly */
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->listening == 1, "re-entered listen for outside click test");
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            0u, DP_KEY_NONE, DP_PAD_NONE, 10, 10, 1);
+  CHECK(ui->listening == 0, "click outside listening cell cancels listening");
+
+  /* Inline Reset defaults confirmation: Cancel keeps binding, Reset restores defaults */
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_END, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->focus_row == (int)nes_reloaded.button_count && ui->focus_col == 0, "End focuses Reset defaults");
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->confirm_reset == 1 && nes_reloaded.buttons[0].key == DP_KEY_K, "first Activate asks confirmation");
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->confirm_reset == 0 && nes_reloaded.buttons[0].key == DP_KEY_K, "Back cancels reset confirm");
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_RIGHT, DP_KEY_RIGHT, DP_PAD_NONE, -1, -1, 0);
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_ACTIVATE, DP_KEY_ENTER, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->confirm_reset == 0 && nes_reloaded.buttons[0].key == DP_KEY_Z, "confirmed Reset restores defaults");
+
+  /* Mouse hover does not steal keyboard focus; Home jumps back to row 0 */
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            DP_UI_HOME, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0);
+  CHECK(ui->focus_row == 0, "Home returns to row 0");
+  dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                            0u, DP_KEY_NONE, DP_PAD_NONE, 42, 376, 0);
+  CHECK(ui->focus_row == 0, "mouse hover over Back does not steal keyboard focus");
+
   int back_act = dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
                                            DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0);
   CHECK(back_act == DP_CONTROLS_ACT_BACK, "Back closes UI cleanly");
 
+  /* Input is ignored while closing transition is active */
+  dp_controls_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_controls_ui_step_input(ui, &reloaded, &nes_reloaded, prof.controls_path,
+                                  DP_UI_BACK, DP_KEY_ESCAPE, DP_PAD_NONE, -1, -1, 0) == DP_CONTROLS_ACT_NONE,
+        "closing phase ignores input");
+
+  dp_controls_ui_free(ui);
   free(ui);
   remove(tmp_stale);
 }
@@ -196,12 +282,31 @@ static void test_pad_repeat_timing(void) {
   CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1000u, &held, &next) == DP_UI_RIGHT, "initial direction fires at once");
   CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1379u, &held, &next) == 0u, "no repeat before 380 ms");
   CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1380u, &held, &next) == DP_UI_RIGHT, "first repeat at 380 ms");
-  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1499u, &held, &next) == 0u, "no second repeat before 120 ms");
-  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1500u, &held, &next) == DP_UI_RIGHT, "second repeat at 120 ms");
-  CHECK(dp_pad_repeat_step(DP_UI_LEFT, 1510u, &held, &next) == DP_UI_LEFT, "direction change fires immediately");
-  CHECK(dp_pad_repeat_step(DP_UI_LEFT, 1889u, &held, &next) == 0u, "new direction waits 380 ms");
-  CHECK(dp_pad_repeat_step(DP_UI_LEFT, 1890u, &held, &next) == DP_UI_LEFT, "new direction repeats at 380 ms");
-  CHECK(dp_pad_repeat_step(0u, 1900u, &held, &next) == 0u && held == 0u, "release clears held direction");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1489u, &held, &next) == 0u, "no second repeat before 110 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, 1490u, &held, &next) == DP_UI_RIGHT, "second repeat at 110 ms");
+  /* Repeats 3..6 stay at 110 ms, then stage 2 accelerates to 60 ms */
+  uint64_t t = 1490u;
+  for (int rep = 3; rep <= 6; rep++) {
+    CHECK(dp_pad_repeat_step(DP_UI_RIGHT, t + 109u, &held, &next) == 0u, "stage 1 waits 110 ms");
+    t += 110u;
+    CHECK(dp_pad_repeat_step(DP_UI_RIGHT, t, &held, &next) == DP_UI_RIGHT, "stage 1 fires at 110 ms");
+  }
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, t + 59u, &held, &next) == 0u, "stage 2 waits 60 ms after 6 repeats");
+  t += 60u;
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, t, &held, &next) == DP_UI_RIGHT, "stage 2 fires at 60 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, t + 59u, &held, &next) == 0u, "stage 2 stays at 60 ms");
+  t += 60u;
+  CHECK(dp_pad_repeat_step(DP_UI_RIGHT, t, &held, &next) == DP_UI_RIGHT, "stage 2 repeats at 60 ms");
+
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, t + 10u, &held, &next) == DP_UI_LEFT, "direction change fires immediately");
+  t += 10u;
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, t + 379u, &held, &next) == 0u, "new direction waits 380 ms");
+  t += 380u;
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, t, &held, &next) == DP_UI_LEFT, "new direction repeats at 380 ms");
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, t + 109u, &held, &next) == 0u, "direction change resets to 110 ms step");
+  t += 110u;
+  CHECK(dp_pad_repeat_step(DP_UI_LEFT, t, &held, &next) == DP_UI_LEFT, "new direction second repeat at 110 ms");
+  CHECK(dp_pad_repeat_step(0u, t + 10u, &held, &next) == 0u && held == 0u, "release clears held direction");
 }
 
 int main(int argc, char **argv) {

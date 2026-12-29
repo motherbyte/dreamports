@@ -364,13 +364,66 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(f_dark.pixels[0] != bg_light, "dark theme changes background pixels");
 
   CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "move focus down");
+  CHECK(dp_report_ui_take_sound(ui) == DP_UI_SND_MOVE, "focus down emits MOVE");
   CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE, "select reason 1");
+  CHECK(dp_report_ui_take_sound(ui) == DP_UI_SND_TICK, "selecting reason emits TICK");
   CHECK(ui->reason == DP_REPORT_REASON_SOUNDED, "reason updated to sounded");
-  /* at 640 wide the question over the reasons takes two lines, so the buttons are at 306 to 340 */
+  /* at 640 wide the question over the reasons takes two lines, so the buttons are at 308 to 342 */
   CHECK(dp_report_ui_step_input(ui, 0u, 120, 322, 1) == DP_REPORT_ACT_SAVE_FILE, "click Save as file");
   CHECK(dp_report_ui_step_input(ui, 0u, 380, 322, 1) == DP_REPORT_ACT_SEND, "click Send report");
   CHECK(dp_report_ui_step_input(ui, 0u, 595, 28, 1) == DP_REPORT_ACT_SOUND, "click top-right sound button");
   CHECK(dp_report_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_REPORT_ACT_BACK, "back returns act_back");
+
+  /* 2D navigation: Reasons(0..3) <-> Action row (Save|Send via Left/Right) <-> Back without skipping */
+  dp_report_ui_init(ui, 1);
+  dp_report_ui_set_keyed(ui, 1);
+  CHECK(ui->keyed == 1, "set_keyed enables focus rings");
+  for (int i = 0; i < 4; i++) {
+    CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "down through reasons");
+  }
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT, "down past reason 3 lands on Save");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE, "right moves Save -> Send");
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT + 1, "focus on Send report");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE && dp_report_ui_take_sound(ui) == DP_UI_SND_EDGE,
+        "right past Send clamps with EDGE");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "down from Send reaches Back");
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT + 2, "focus on Back");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_REPORT_ACT_NONE, "up from Back returns to Send (preserved column)");
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT + 1, "preserved Send column");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == (int)DP_REPORT_REASON_COUNT,
+        "left switches Send -> Save");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_HOME, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == 0, "Home jumps to reason 0");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_END, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == (int)DP_REPORT_REASON_COUNT + 2,
+        "End jumps to Back");
+
+  /* Disabled / in-flight / duplicate Send rejection */
+  ui->focus = (int)DP_REPORT_REASON_COUNT + 1; /* Send */
+  dp_report_ui_set_send_state(ui, 0, 0, 0);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EMPTY, "disabled send rejected with EMPTY");
+  dp_report_ui_set_send_state(ui, 1, 1, 0);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EMPTY, "in-flight sending rejected with EMPTY");
+  dp_report_ui_set_send_state(ui, 1, 0, 1);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EMPTY, "already-sent duplicate send rejected with EMPTY");
+  dp_report_ui_set_send_state(ui, 1, 0, 0);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_SEND, "valid send allowed");
+
+  /* Note kind differentiation and long path render */
+  dp_report_ui_set_note(ui, "Menu sounds: On", 0);
+  CHECK(ui->note_kind == 0, "info note uses dim kind 0");
+  dp_report_ui_set_note(ui, "Saved to /very/long/profile/directory/reports/sonic-advance-2026-12-29-report.json", 0);
+  CHECK(ui->note_kind == 1, "saved note uses ok kind 1");
+  dp_report_ui_render(ui, rec, &f_dark);
+  dp_report_ui_set_note(ui, "Could not save report.", 1);
+  CHECK(ui->note_kind == 2, "error note uses err kind 2");
+
+  /* Closing guard blocks input */
+  dp_report_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_BACK | DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE,
+        "input ignored while closing");
+  dp_report_ui_free(ui);
   free(ui);
 
   /* 7. The page that hands a report to the player's browser, which nobody else can find */

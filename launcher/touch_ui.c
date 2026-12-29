@@ -367,6 +367,20 @@ static dp_pad_code pad_code_for_target(dp_touch_target t) {
   }
 }
 
+static int is_face_target(dp_touch_target t) {
+  return t == DP_TOUCH_TGT_A || t == DP_TOUCH_TGT_B ||
+         t == DP_TOUCH_TGT_X || t == DP_TOUCH_TGT_Y;
+}
+
+static uint32_t eval_face_buttons(const dp_touch_layout *layout, float bx, float by) {
+  uint32_t mask = 0u;
+  if (point_in_rect(bx, by, &layout->y_btn)) mask |= pad_bit(DP_PAD_Y);
+  if (point_in_rect(bx, by, &layout->x_btn)) mask |= pad_bit(DP_PAD_X);
+  if (point_in_rect(bx, by, &layout->b_btn)) mask |= pad_bit(DP_PAD_B);
+  if (point_in_rect(bx, by, &layout->a_btn)) mask |= pad_bit(DP_PAD_A);
+  return mask;
+}
+
 static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout) {
   uint32_t mask = 0u;
   int menu_held = 0;
@@ -389,6 +403,8 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
         sy = (int32_t)clamp_int(gy - ui->game_touch_y, 0, ui->game_touch_h - 1);
         screen_down = 1;
       }
+    } else if (is_face_target(f->target)) {
+      mask |= f->face_mask ? f->face_mask : pad_bit(pad_code_for_target(f->target));
     } else {
       mask |= pad_bit(pad_code_for_target(f->target));
     }
@@ -510,6 +526,8 @@ void dp_touch_ui_handle_pointer(
       float cx = (float)layout->dpad.x + (float)layout->dpad.w * 0.5f;
       float cy = (float)layout->dpad.y + (float)layout->dpad.h * 0.5f;
       f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
+    } else if (is_face_target(tgt)) {
+      f->face_mask = pad_bit(pad_code_for_target(tgt));
     }
     recompute_held_state(ui, layout);
     return;
@@ -524,6 +542,15 @@ void dp_touch_ui_handle_pointer(
     float cx = (float)layout->dpad.x + (float)layout->dpad.w * 0.5f;
     float cy = (float)layout->dpad.y + (float)layout->dpad.h * 0.5f;
     f->dpad_mask = dp_touch_eval_dpad(bx - cx, by - cy, (float)layout->dpad.w);
+  } else if (is_face_target(f->target) && layout->controls_visible && point_in_rect(bx, by, &layout->face)) {
+    uint32_t hit = eval_face_buttons(layout, bx, by);
+    if (hit != 0u) {
+      f->face_mask = hit;
+      if (hit == pad_bit(DP_PAD_A)) f->target = DP_TOUCH_TGT_A;
+      else if (hit == pad_bit(DP_PAD_B)) f->target = DP_TOUCH_TGT_B;
+      else if (hit == pad_bit(DP_PAD_X)) f->target = DP_TOUCH_TGT_X;
+      else if (hit == pad_bit(DP_PAD_Y)) f->target = DP_TOUCH_TGT_Y;
+    }
   }
   recompute_held_state(ui, layout);
 }

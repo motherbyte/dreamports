@@ -49,6 +49,13 @@ int dp_font_measure(dp_font_style style, const char *utf8);
 int dp_font_baseline(dp_font_style style);
 int dp_font_measure_n(dp_font_style style, const char *utf8, size_t max_bytes);
 
+/**
+ * Measures tight visible ink bounds `[out_x0, out_x1) x [out_y0, out_y1)` relative to the
+ * `(x, y)` draw origin of `dp_font_draw(style, utf8)`. Outputs zeroes when `utf8` has no ink.
+ */
+void dp_font_ink_bounds(dp_font_style style, const char *utf8,
+                        int *out_x0, int *out_x1, int *out_y0, int *out_y1);
+
 /* The width of one letter of `style` in pixels, which the site's rules call 1ch. */
 double dp_font_ch(dp_font_style style);
 

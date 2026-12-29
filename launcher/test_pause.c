@@ -290,12 +290,13 @@ static int check_sheet_at(dp_pause_ui *ui, int w, int h, int foot, uint32_t *roo
       }
       if (words < 40 || close) return fail("a notice should be there to read, clear of what is above it");
       /* a line parts it from rows that are cut there, as over the foot */
-      if (line != (cut ? (now.w - 4) * 2 : 0)) return fail("a line should part a notice from rows that are cut");
+      if (line != (cut ? now.w * 2 : 0)) return fail("a line should part a notice from rows that are cut");
       dp_pause_ui_tick(ui, 4800u); /* and Paused blinks as it did */
       dp_pause_ui_render(ui, &f);
       if (memcmp(plain, f.pixels, all * sizeof *plain) != 0) return fail("once a notice has gone all should be as it was");
     }
     if (!dp_pause_ui_scroll_wheel(ui, -1)) break;
+    dp_pause_ui_tick(ui, 2400u); /* settle smooth scroll while keeping Paused blink phase */
   }
   if (has_notice) {
     dp_pause_ui_set_note(ui, "Sound on", 0);
@@ -359,6 +360,7 @@ static int check_pressed_row(dp_pause_ui *ui) {
   dp_pause_ui_set_note(ui, "Sound on", 0);
   if (by_key <= 0 || ui->scroll_top != by_key) return fail("a row picked by key should be clear of a notice before it comes");
   for (int row = 8; row < 11; row++) {
+    dp_pause_ui_tick(ui, 600u);
     dp_pause_ui_render(ui, &f);
     int lines = 0;
     for (int y = 0; y < f.height; y++) {
@@ -498,7 +500,7 @@ static int check_slider(dp_pause_ui *ui) {
       if (y > foot) foot = y;
     }
     if (down == 0 && seen) return fail("the slider starts under the sheet's edge");
-    whole += seen == 20;
+    whole += seen == 52;
   }
   if (!whole || foot >= ui->vp_h - 2) return fail("a finger past the sheet's edge should be on none of its rows");
   for (int y = 0; y < ui->vp_h; y++) {
@@ -511,8 +513,8 @@ static int check_slider(dp_pause_ui *ui) {
       if (y > y1) y1 = y;
     }
   }
-  /* its track is a third of the row by 16, with its frame around it */
-  if (on != 104 * 20 || x1 - x0 != 103 || y1 - y0 != 19) return fail("only the slider's own box should take a finger");
+  /* full row height (52) across x >= slider_x - 16 up to the row's right edge (100 + 32 = 132) */
+  if (on != 132 * 52 || x1 - x0 != 131 || y1 - y0 != 51) return fail("slider touch box should span full row height from slider_x - 16");
   const int y = (y0 + y1) / 2;
   int last = -1, steps = 0;
   if (!dp_pause_ui_slide(ui, 1, x0 + 2, y, x0 + 2, &act) || ui->touch_opacity != DP_TOUCH_OPACITY_MIN) return fail("its left end is the least");
@@ -556,7 +558,7 @@ static int find_slider(dp_pause_ui *ui, dp_touch_rect *at) {
   while (dp_pause_ui_slide(ui, 1, x0, y0 - 1, x0, &act)) y0--;
   while (dp_pause_ui_slide(ui, 1, x0, y1 + 1, x0, &act)) y1++;
   *at = (dp_touch_rect){ x0, y0, x1 + 1 - x0, y1 + 1 - y0 };
-  return at->h == 20;
+  return at->h >= 52;
 }
 
 /* A press beside the Button opacity slider, on the row's words or its number, only picks the row, while one on the slider
@@ -569,10 +571,11 @@ static int check_slider_words(dp_pause_ui *ui) {
     dp_touch_rect at;
     dp_pause_ui_set_viewport(ui, on[i].w, on[i].h);
     for (int turn = 0; turn < 100; turn++) (void)dp_pause_ui_scroll_wheel(ui, -1);
+    dp_pause_ui_tick(ui, 2400u);
     if (!find_slider(ui, &at)) return fail("the slider should be whole in sight at the rows' end");
     const int row = ui->focus;
-    /* the row is 52 high, with the slider in its middle */
-    for (int y = at.y - 18; y < at.y + at.h + 18; y++) {
+    /* the row is 52 high, matching the slider's vertical touch span */
+    for (int y = at.y; y < at.y + at.h; y++) {
       for (int x = 0; x < at.x - 6; x++) {
         ui->touch_opacity = 60;
         ui->focus = 0;
@@ -1019,6 +1022,117 @@ int main(void) {
     if (strcmp(words, "1 minute") != 0) return fail("1 minute in words");
     dp_pause_ui_span_words(300, words, sizeof words);
     if (strcmp(words, "5 minutes") != 0) return fail("5 minutes in words");
+  }
+
+  /* Verify [M] Sound shortcut, Resolution < / > click hitboxes, focusable header Back, mouse drag, Home/End, smooth scroll, & sound cues */
+  {
+    ui->view = DP_PAUSE_VIEW_SETTINGS;
+    ui->morph_anim = 0;
+    ui->close_anim = 0;
+    ui->focus = 0;
+    dp_pause_ui_set_viewport(ui, 1280, 760);
+    dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_KEYS, 0);
+    (void)dp_pause_ui_take_sound(ui);
+
+    /* DP_UI_SOUND toggles sound in Settings, Quit, Extras, and is ignored in Stopped */
+    if (dp_pause_ui_step_input(ui, DP_UI_SOUND, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND) {
+      return fail("DP_UI_SOUND in Settings should toggle sound");
+    }
+
+    /* Home / End + sound cues */
+    dp_pause_ui_step_input(ui, DP_UI_END, 0, 0, 0, 0, &extra_idx);
+    if (ui->focus != 10 || dp_pause_ui_take_sound(ui) != DP_UI_SND_MOVE) {
+      return fail("DP_UI_END should jump to last stop and emit MOVE");
+    }
+    dp_pause_ui_step_input(ui, DP_UI_END, 0, 0, 0, 0, &extra_idx);
+    if (dp_pause_ui_take_sound(ui) != DP_UI_SND_EDGE) {
+      return fail("DP_UI_END at end should emit EDGE");
+    }
+    dp_pause_ui_step_input(ui, DP_UI_HOME, 0, 0, 0, 0, &extra_idx);
+    if (ui->focus != 0 || dp_pause_ui_take_sound(ui) != DP_UI_SND_MOVE) {
+      return fail("DP_UI_HOME should jump to stop 0 and emit MOVE");
+    }
+
+    /* Header Back button focusable via Up from stop 0 in Quit and Extras views */
+    ui->focus = 1;
+    dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
+    if (ui->view != DP_PAUSE_VIEW_QUIT || dp_pause_ui_take_sound(ui) != DP_UI_SND_OPEN) {
+      return fail("opening Quit should emit OPEN");
+    }
+    dp_pause_ui_tick(ui, 600u);
+    if (dp_pause_ui_step_input(ui, DP_UI_SOUND, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND) {
+      return fail("DP_UI_SOUND in Quit should toggle sound");
+    }
+    dp_pause_ui_step_input(ui, DP_UI_UP, 0, 0, 0, 0, &extra_idx);
+    if (ui->focus != 2) return fail("Up from stop 0 in Quit should focus header Back");
+    dp_pause_ui_render(ui, &frame);
+    dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
+    if (ui->view != DP_PAUSE_VIEW_SETTINGS || ui->focus != 1 || dp_pause_ui_take_sound(ui) != DP_UI_SND_CLOSE) {
+      return fail("activating focused header Back in Quit should return to Settings and emit CLOSE");
+    }
+    dp_pause_ui_tick(ui, 600u);
+
+    /* Resolution < / > click hitboxes using exact pill bounds */
+    ui->display_scale = DP_DISPLAY_SCALE_2X;
+    {
+      int prev_hits = 0, next_hits = 0;
+      const char *pill = "< 2x >";
+      int pw = dp_font_measure(DP_FONT_13_5, pill);
+      /* In 1280x760: sheet_x=260, right_x=392, right_w=344 -> row right edge = 260+392+344 = 996; pill ends at 996-16=980 */
+      int pill_x = 980 - pw;
+      int res_y = -1;
+      for (int y = 0; y < 760; y++) {
+        ui->view = DP_PAUSE_VIEW_SETTINGS;
+        ui->morph_anim = 0;
+        int a = dp_pause_ui_step_input(ui, 0u, 0, pill_x + 2, y, 1, &extra_idx);
+        if (a == DP_PAUSE_ACT_SCALE_PREV) { prev_hits++; res_y = y; }
+        ui->view = DP_PAUSE_VIEW_SETTINGS;
+        ui->morph_anim = 0;
+        int b = dp_pause_ui_step_input(ui, 0u, 0, pill_x + pw - 2, y, 1, &extra_idx);
+        if (b == DP_PAUSE_ACT_SCALE_NEXT) next_hits++;
+      }
+      ui->view = DP_PAUSE_VIEW_SETTINGS;
+      ui->morph_anim = 0;
+      if (prev_hits != 52 || next_hits != 52 || res_y < 0) {
+        return fail("Resolution < / > click hitboxes should match exact pill halves");
+      }
+    }
+
+    /* Mouse drag on Opacity slider while mouse_down is active */
+    dp_touch_rect sbox;
+    if (!find_slider(ui, &sbox)) return fail("opacity slider should be findable for mouse drag test");
+    ui->touch_opacity = DP_TOUCH_OPACITY_MIN;
+    dp_pause_ui_set_mouse(ui, sbox.x + 2, sbox.y + sbox.h / 2, 1);
+    (void)dp_pause_ui_step_input(ui, 0u, 0, sbox.x + 2, sbox.y + sbox.h / 2, 1, &extra_idx);
+    dp_pause_ui_set_mouse(ui, sbox.x + sbox.w - 2, sbox.y + sbox.h / 2, 1);
+    if (dp_pause_ui_step_input(ui, 0u, 0, sbox.x + sbox.w - 2, sbox.y + sbox.h / 2, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY ||
+        ui->touch_opacity != DP_TOUCH_OPACITY_MAX) {
+      return fail("mouse drag across opacity slider should update opacity to max");
+    }
+    dp_pause_ui_set_mouse(ui, sbox.x + sbox.w - 2, sbox.y + sbox.h / 2, 0);
+
+    /* Pad footer renders cleanly in PAD mode across Xbox/PS/Nintendo without crashing */
+    dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_PAD, 1);
+    dp_ui_set_pad_style(DP_UI_PAD_STYLE_PS);
+    ui->view = DP_PAUSE_VIEW_QUIT;
+    dp_pause_ui_render(ui, &frame);
+    dp_ui_set_pad_style(DP_UI_PAD_STYLE_NINTENDO);
+    dp_pause_ui_render(ui, &frame);
+    dp_ui_set_pad_style(DP_UI_PAD_STYLE_XBOX);
+
+    /* Empty Extras view renders cleanly with focusable Back */
+    ui->extra_count = 0u;
+    ui->view = DP_PAUSE_VIEW_EXTRAS;
+    ui->focus = 0;
+    dp_pause_ui_render(ui, &frame);
+    dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
+    if (ui->view != DP_PAUSE_VIEW_SETTINGS) return fail("empty Extras view stop 0 should be header Back");
+
+    /* Stopped view ignores DP_UI_SOUND */
+    dp_pause_ui_set_stopped(ui, "Something went wrong.", "Promise.", NULL, 0);
+    if (dp_pause_ui_step_input(ui, DP_UI_SOUND, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
+      return fail("DP_UI_SOUND should be ignored in Stopped view");
+    }
   }
 
   free(bg_pixels);

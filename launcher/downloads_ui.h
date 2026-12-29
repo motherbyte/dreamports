@@ -56,14 +56,28 @@ typedef struct dp_downloads_ui {
   dp_downloads_view view_mode;
   int selected;
   int scroll;
+  double scroll_vis;
+  int scroll_last_top;
+  int animate_scroll;
+  int saved_selected;
+  int saved_scroll;
   int max_scroll;
+  int focus_zone; /* 0 = list row, 1 = Sources, 2 = Refresh, 3 = Back */
   int focus_back;
   int focus_refresh;
   int focus_sources;
   int loading;
+  int busy;
+  char busy_label[64];
+  int drag_hover;
+  uint32_t anim_ms;
   int keyed;
   int hover_x;
   int hover_y;
+  int prev_mouse_x;
+  int prev_mouse_y;
+  int mouse_seen;
+  int last_sound; /* pending dp_ui_sound_kind or -1 */
   char note[256];
   int note_is_error;
   char sources[DP_DOWNLOADS_MAX_SOURCES][512];
@@ -120,6 +134,18 @@ void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_erro
 
 /** Sets whether the release manifest is currently being fetched in the background. */
 void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading);
+
+/** Sets async install/update busy state and status label shown on screen. */
+void dp_downloads_ui_set_busy(dp_downloads_ui *ui, int busy, const char *label);
+
+/** Sets whether a drag-and-drop file/folder is currently hovering over the window. */
+void dp_downloads_ui_set_drag_hover(dp_downloads_ui *ui, int hover);
+
+/** Sets whether keyboard/controller focus rings are initially shown (init defaults to 0). */
+void dp_downloads_ui_set_keyed(dp_downloads_ui *ui, int keyed);
+
+/** Returns and clears the most recent pending UI sound cue (`dp_ui_sound_kind`), or -1 if none. */
+int dp_downloads_ui_take_sound(dp_downloads_ui *ui);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down);

@@ -534,7 +534,76 @@ static int test_downloads_ui_render(void) {
   CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_CLOSE_SOURCES,
         "Back in Sources returns to Games view");
   CHECK(ui->view_mode == DP_DOWNLOADS_VIEW_GAMES, "view_mode restored to games");
+  CHECK(ui->selected == 1, "returning from Sources preserves game list selection");
+  CHECK(dp_downloads_ui_take_sound(ui) == DP_UI_SND_CLOSE, "closing Sources emits CLOSE sound");
 
+  /* Verify TAB_NEXT no longer misfires Refresh */
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_TAB_NEXT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "DP_UI_TAB_NEXT must not trigger Refresh");
+
+  /* Verify unified focus model works when list is empty (cnt == 0) */
+  list->count = 0u;
+  list->launcher.present = 0;
+  ui->focus_zone = 0;
+  dp_downloads_ui_set_keyed(ui, 1);
+  CHECK(ui->keyed == 1, "set_keyed sets keyed flag");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_REFRESH,
+        "empty list default focus activates Refresh");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_LEFT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE && ui->focus_sources == 1,
+        "Left on empty list moves from Refresh to Sources");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_DOWN, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE && ui->focus_back == 1,
+        "Down from header on empty list focuses Back");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_BACK,
+        "Activate on Back returns BACK");
+
+  /* Loading disables Refresh and animates dots over ticks */
+  dp_downloads_ui_set_loading(ui, 1);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_REPORT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "Refresh shortcut blocked while loading");
+  CHECK(dp_downloads_ui_take_sound(ui) == DP_UI_SND_EMPTY, "blocked refresh emits EMPTY");
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t dot0 = 0u;
+  for (int i = 0; i < 640 * 400; i++) dot0 ^= ui->pixels[i] * (uint32_t)(i + 1);
+  dp_downloads_ui_tick(ui, 350u);
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t dot1 = 0u;
+  for (int i = 0; i < 640 * 400; i++) dot1 ^= ui->pixels[i] * (uint32_t)(i + 1);
+  CHECK(dot0 != dot1, "loading dots animate across tick");
+  dp_downloads_ui_set_loading(ui, 0);
+
+  /* Busy state blocks installs/refresh and renders banner */
+  list->count = 1u;
+  list->items[0].state = DP_DL_STATE_INSTALLED;
+  ui->focus_zone = 0;
+  ui->selected = 0;
+  dp_downloads_ui_set_busy(ui, 1, "Installing Sonic Advance");
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "Activate blocked while busy");
+  CHECK(dp_downloads_ui_take_sound(ui) == DP_UI_SND_EMPTY, "busy activate emits EMPTY");
+  dp_downloads_ui_set_busy(ui, 0, NULL);
+
+  /* UTF-8 input and full-codepoint backspace in Sources + narrow stacked layout + drag hover + PAD/TOUCH */
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_SETTINGS, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_OPEN_SOURCES,
+        "re-open Sources for UTF-8 test");
+  ui->source_editing = 1;
+  dp_downloads_ui_text_input(ui, "/juegos/caf\xC3\xA9", 0);
+  CHECK(strcmp(ui->source_input, "/juegos/caf\xC3\xA9") == 0, "UTF-8 multi-byte sequence accepted");
+  dp_downloads_ui_text_input(ui, NULL, 1);
+  CHECK(strcmp(ui->source_input, "/juegos/caf") == 0, "backspace removes full UTF-8 codepoint");
+  dp_downloads_ui_set_viewport(ui, 360, 640);
+  dp_downloads_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_downloads_ui_set_drag_hover(ui, 1);
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  CHECK(frame_dark.width == 360 && frame_dark.height == 640, "narrow Sources + drag hover render");
+  dp_downloads_ui_set_drag_hover(ui, 0);
+
+  /* Closing animation blocks input */
+  dp_downloads_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "input ignored while closing");
+
+  dp_downloads_ui_free(ui);
   free(ui);
   free(list);
   return 0;

@@ -97,8 +97,18 @@ dp_key_code dp_key_from_id(const char *id);
 /** Canonical identifier stored in `<profile>/controls.tsv` for `pad`. */
 const char *dp_pad_id(dp_pad_code pad);
 
-/** Normal-capitalized display label for `pad` (e.g. `A`, `B`, `LB`, `LT`, `D-Pad Up`). */
+/** Normal-capitalized display label for `pad` in Xbox style (e.g. `A`, `B`, `LB`, `LT`, `D-Pad Up`). */
 const char *dp_pad_label(dp_pad_code pad);
+
+/**
+ * Controller-style-aware display label for `pad`.
+ * `pad_style`: 0 = Xbox, 1 = PlayStation (Cross/Circle/Square/Triangle/L1/R1/L2/R2/Create/Options),
+ * 2 = Nintendo (B/A/Y/X/L/R/ZL/ZR/-/+).
+ */
+const char *dp_pad_label_for(dp_pad_code pad, int pad_style);
+
+/** Alias of dp_pad_label_for() for style-aware controller button labels. */
+const char *dp_controls_pad_label_for(dp_pad_code pad, int pad_style);
 
 /** Parses `id` into `dp_pad_code`, returning DP_PAD_NONE if unknown. */
 dp_pad_code dp_pad_from_id(const char *id);
@@ -176,13 +186,20 @@ void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc
 /** Clears all stored control overrides across every console. */
 void dp_controls_reset_all(dp_controls_store *store);
 
-/** Controller held-direction repeat timing matching src/scripts/launcher.ts (380 ms delay, 120 ms repeat). */
+/**
+ * Controller held-direction repeat timing: 380 ms initial delay, 110 ms initial repeat step,
+ * accelerating to 60 ms (~16.6 steps/s) after 6 consecutive repeats.
+ */
 #define DP_PAD_REPEAT_DELAY_MS 380u
-#define DP_PAD_REPEAT_STEP_MS 120u
+#define DP_PAD_REPEAT_STEP_MS 110u
+#define DP_PAD_REPEAT_FAST_MS 60u
+#define DP_PAD_REPEAT_ACCEL_COUNT 6u
 
 /**
  * Advances held controller direction repeat: fires immediately when `cur_dir` changes, then after
- * DP_PAD_REPEAT_DELAY_MS and every DP_PAD_REPEAT_STEP_MS while held. Returns the direction bit to emit or 0.
+ * DP_PAD_REPEAT_DELAY_MS, repeating every DP_PAD_REPEAT_STEP_MS and accelerating to DP_PAD_REPEAT_FAST_MS
+ * after DP_PAD_REPEAT_ACCEL_COUNT consecutive repeats. Returns the direction bit to emit or 0.
+ * Note: the upper 8 bits of `*next_ms` store internal repeat state; initialize `*next_ms` to 0 or a timestamp.
  */
 uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_dir, uint64_t *next_ms);
 

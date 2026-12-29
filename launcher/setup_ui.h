@@ -50,10 +50,17 @@ typedef struct dp_setup_ui {
   dp_ui_bg_cache bg_cache;
   int focus;
   int scroll_top;
+  double scroll_vis;
+  int scroll_last_top;
+  int animate_scroll;
   int max_scroll;
   int keyed;
   int hover_x;
   int hover_y;
+  int prev_mouse_x;
+  int prev_mouse_y;
+  int mouse_seen;
+  int last_sound; /* pending dp_ui_sound_kind or -1 */
   int item_count;
   dp_setup_rect items[96];
   char note[256];
@@ -127,6 +134,12 @@ void dp_setup_ui_tick(dp_setup_ui *ui, uint32_t dt_ms);
 
 /** Returns 1 once a closing animation started by `dp_setup_ui_begin_close` has completed. */
 int dp_setup_ui_close_done(const dp_setup_ui *ui);
+
+/** Sets whether keyboard/controller focus rings are initially shown (init defaults to 0). */
+void dp_setup_ui_set_keyed(dp_setup_ui *ui, int keyed);
+
+/** Returns and clears the most recent pending UI sound cue (`dp_ui_sound_kind`), or -1 if none. */
+int dp_setup_ui_take_sound(dp_setup_ui *ui);
 
 /** Renders the copy setup UI into `ui->pixels` (or viewport buffer) and fills `out_frame`. */
 void dp_setup_ui_render(dp_setup_ui *ui, const dp_copies_state *copies, int drag_hover, dp_frame *out_frame);
