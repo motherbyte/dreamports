@@ -46,7 +46,8 @@ typedef enum dp_profile_action {
   DP_PROFILE_ACT_GAME_TROPHIES = 13,
   DP_PROFILE_ACT_PRIVACY = 14,
   DP_PROFILE_ACT_VIEW_PLAYER = 15,
-  DP_PROFILE_ACT_OPEN_URL = 16
+  DP_PROFILE_ACT_OPEN_URL = 16,
+  DP_PROFILE_ACT_THEME = 17
 } dp_profile_action;
 
 typedef struct dp_player_ach_item {
@@ -101,8 +102,18 @@ typedef struct dp_profile_ui {
   dp_ui_bg_cache bg_cache;
   int is_player; /* 0 = own Profile, 1 = public PlayerCard view */
   int focus;
+  int focus_back;
   int scroll_px;
   int max_scroll;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
+  int last_content_h;
+  int return_focus;
+  int return_scroll;
+  int return_focus_back;
+  int confirm_sign_out;
+  int confirm_choice;
   int keyed;
   int hover_x;
   int hover_y;
@@ -116,6 +127,8 @@ typedef struct dp_profile_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_motion_pref motion;
+  dp_ui_fade_buf fade_buf;
   /* site-matching view open/close transition (0 settled, 1 opening, 2 closing, 3 closed) */
   int view_phase;
   uint32_t view_ms;
@@ -163,6 +176,15 @@ void dp_profile_ui_set_viewport(dp_profile_ui *ui, int w, int h);
 
 /** Updates the active theme preference and resolved mode. */
 void dp_profile_ui_set_theme(dp_profile_ui *ui, dp_theme_pref pref, dp_theme_mode mode);
+
+/** Sets whether keyboard/gamepad focus outlines should be shown on entry. */
+void dp_profile_ui_set_keyed(dp_profile_ui *ui, int keyed);
+
+/** Updates the active motion preference (Full vs Calm) for smooth scrolling. */
+void dp_profile_ui_set_motion(dp_profile_ui *ui, dp_motion_pref motion);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_profile_ui_last_sound(const dp_profile_ui *ui);
 
 /** Sets the footer/banner status or error note shown on the Profile screen. */
 void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error);

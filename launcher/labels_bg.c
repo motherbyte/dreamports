@@ -441,7 +441,9 @@ static int rebuild_mask(dp_labels_bg *bg, int w, int h, int card_w, int row_y, d
   if (!new_mask) return 0;
   bg->alpha_mask = new_mask;
 
-  float base_o = (mode == DP_THEME_MODE_DARK) ? 0.30f : 0.32f;
+  float base_o = (mode == DP_THEME_MODE_DARK)
+    ? ((float)DP_TOK_LABEL_OPACITY_DARK_PM / 1000.0f)
+    : ((float)DP_TOK_LABEL_OPACITY_LIGHT_PM / 1000.0f);
   float rx = (float)(card_w > 0 ? card_w : 280) * 1.6f;
   float ry = (float)h * 0.53f;
   if (rx < 1.0f) rx = 1.0f;

@@ -204,6 +204,14 @@ ${darkExplicit}
     --line: ${hexOf(t, 'HC_LIGHT_LINE')};
   }
 
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --dim: ${hexOf(t, 'HC_DARK_DIM')};
+      --faint: ${hexOf(t, 'HC_DARK_FAINT')};
+      --line: ${hexOf(t, 'HC_DARK_LINE')};
+    }
+  }
+
   :root[data-theme='dark'] {
     --dim: ${hexOf(t, 'HC_DARK_DIM')};
     --faint: ${hexOf(t, 'HC_DARK_FAINT')};

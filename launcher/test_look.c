@@ -759,6 +759,335 @@ static void test_community_labels_and_opening_cover(const char *work_dir) {
   free(fb1);
 }
 
+static void test_catalog_ux_polish(void) {
+  dp_catalog *cat = (dp_catalog *)calloc(1u, sizeof *cat);
+  dp_catalog_ui *ui = (dp_catalog_ui *)calloc(1u, sizeof *ui);
+  CHECK(cat != NULL && ui != NULL, "alloc polish catalog + ui");
+  dp_catalog_init(cat);
+  cat->games = (dp_catalog_game *)calloc(3u, sizeof *cat->games);
+  CHECK(cat->games != NULL, "alloc polish games");
+  cat->capacity = 3u;
+  cat->count = 3u;
+
+  /* Game 0: ready GBA game with proof parts, sources, versions, lead, achievements, and long body */
+  dp_catalog_game *g0 = &cat->games[0];
+  snprintf(g0->game_id, sizeof g0->game_id, "alpha-gba");
+  snprintf(g0->title, sizeof g0->title, "Alpha Advance Dreamport");
+  snprintf(g0->console_id, sizeof g0->console_id, "gba");
+  snprintf(g0->platform, sizeof g0->platform, "Game Boy Advance");
+  snprintf(g0->year, sizeof g0->year, "2001");
+  snprintf(g0->needs, sizeof g0->needs, "Alpha ROM (.gba)");
+  snprintf(g0->lead, sizeof g0->lead, "NahuelGenchi");
+  snprintf(g0->kit, sizeof g0->kit, "gba");
+  snprintf(g0->kit_name, sizeof g0->kit_name, "Game Boy Advance kit");
+  snprintf(g0->module_path, sizeof g0->module_path, "/opt/alpha.so");
+  g0->copies_ready = 1;
+  g0->is_making = 1;
+  g0->has_proof = 1;
+  g0->issue = 42;
+  g0->ported = 5000;
+  g0->gameplay = 2500;
+  g0->proven_parts = 1u;
+  g0->total_parts = 2u;
+  g0->source_count = 1u;
+  snprintf(g0->sources[0].name, sizeof g0->sources[0].name, "GBA Video Ref");
+  snprintf(g0->sources[0].href, sizeof g0->sources[0].href, "https://example.org/ref");
+  snprintf(g0->sources[0].license, sizeof g0->sources[0].license, "MIT");
+  snprintf(g0->sources[0].use, sizeof g0->sources[0].use, "code");
+  g0->version_count = 2u;
+  snprintf(g0->versions[0].language, sizeof g0->versions[0].language, "c");
+  snprintf(g0->versions[0].label, sizeof g0->versions[0].label, "C");
+  g0->versions[0].ported = 5000;
+  g0->versions[0].gameplay = 2500;
+  g0->versions[0].has_port_map = 1;
+  g0->versions[0].has_recordings = 1;
+  g0->versions[0].proven_parts = 1u;
+  g0->versions[0].total_parts = 2u;
+  g0->versions[0].part_count = 2u;
+  g0->versions[0].parts = (dp_proof_part *)calloc(2u, sizeof(dp_proof_part));
+  CHECK(g0->versions[0].parts != NULL, "alloc proof parts");
+  snprintf(g0->versions[0].parts[0].name, sizeof g0->versions[0].parts[0].name, "Intro");
+  snprintf(g0->versions[0].parts[0].recording, sizeof g0->versions[0].parts[0].recording, "intro");
+  g0->versions[0].parts[0].proven = 1;
+  snprintf(g0->versions[0].parts[1].name, sizeof g0->versions[0].parts[1].name, "Stage 1");
+  snprintf(g0->versions[0].parts[1].recording, sizeof g0->versions[0].parts[1].recording, "stage1");
+  snprintf(g0->versions[1].language, sizeof g0->versions[1].language, "js");
+  snprintf(g0->versions[1].label, sizeof g0->versions[1].label, "JavaScript");
+  g0->versions[1].ported = 9000;
+  g0->versions[1].gameplay = 6000;
+  g0->versions[1].has_port_map = 1;
+  g0->versions[1].has_recordings = 1;
+  g0->achievement_count = 8u;
+  g0->achievements_earned = 3u;
+  g0->achievements = (dp_catalog_achievement *)calloc(8u, sizeof(dp_catalog_achievement));
+  CHECK(g0->achievements != NULL, "alloc achievements");
+  for (uint32_t i = 0u; i < 8u; i++) {
+    snprintf(g0->achievements[i].id, sizeof g0->achievements[i].id, "ach-%u", i);
+    snprintf(g0->achievements[i].title, sizeof g0->achievements[i].title, "Trophy %u", i);
+    g0->achievements[i].earned = (i < 3u) ? 1 : 0;
+  }
+  const char *long_body =
+    "## Long Notes\n"
+    "Paragraph one with plenty of copy so the inspect pane definitely has scrollable overflow below the fold.\n\n"
+    "Paragraph two adds more detail for keyboard scroll and page down checks.\n\n"
+    "Paragraph three ensures smooth scrolling reaches well past the viewport height.\n\n"
+    "Paragraph four confirms the scroll thumb and bottom fade work cleanly.\n";
+  g0->body = (char *)malloc(strlen(long_body) + 1u);
+  CHECK(g0->body != NULL, "alloc long body");
+  memcpy(g0->body, long_body, strlen(long_body) + 1u);
+
+  /* Game 1: not-ready GBA game */
+  dp_catalog_game *g1 = &cat->games[1];
+  snprintf(g1->game_id, sizeof g1->game_id, "beta-gba");
+  snprintf(g1->title, sizeof g1->title, "Beta Advance Dreamport");
+  snprintf(g1->console_id, sizeof g1->console_id, "gba");
+  snprintf(g1->platform, sizeof g1->platform, "Game Boy Advance");
+  g1->copies_ready = 0;
+  g1->is_making = 1;
+
+  /* Game 2: SNES Make-only game with no module or ported code yet (not playable yet) */
+  dp_catalog_game *g2 = &cat->games[2];
+  snprintf(g2->game_id, sizeof g2->game_id, "gamma-snes");
+  snprintf(g2->title, sizeof g2->title, "Gamma World Dreamport");
+  snprintf(g2->console_id, sizeof g2->console_id, "snes");
+  snprintf(g2->platform, sizeof g2->platform, "Super Nintendo");
+  g2->copies_ready = 0;
+  g2->is_making = 1;
+  g2->has_proof = 1;
+  g2->ported = 0;
+  g2->gameplay = 0;
+
+  dp_catalog_ui_init(ui, cat);
+  dp_catalog_ui_ensure_labels_bg(ui);
+  CHECK(ui->labels_bg != NULL, "ensure_labels_bg creates labels_bg before render");
+  dp_catalog_ui_set_size(ui, 1280, 760);
+  dp_catalog_ui_set_look(ui, DP_MOTION_FULL, 1, DP_LOGO_POSE_LEAP, DP_LOGO_COLOUR_DEEP);
+
+  dp_frame f;
+  int gidx = -1;
+
+  /* 1. Search focus gating, wants_text_input, empty ArrowDown, and swipe drag in search results */
+  CHECK(dp_catalog_ui_wants_text_input(ui) == 0, "wants_text_input off when search closed");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  CHECK(dp_catalog_ui_wants_text_input(ui) == 1, "wants_text_input on while typing in search");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  CHECK(ui->search_active == 1 && ui->search_in_results == 0 && ui->in_system_view == 0,
+        "ArrowDown with empty search stays in search without leaking into Systems");
+
+  dp_catalog_ui_handle_text(ui, cat, "Advance", 0);
+  CHECK(strcmp(ui->search_query, "Advance") == 0, "search_query accepts text while typing");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  CHECK(ui->search_in_results == 1 && dp_catalog_ui_wants_text_input(ui) == 0,
+        "ArrowDown moves focus into search results and disables text input");
+  dp_catalog_ui_handle_text(ui, cat, "s", 0);
+  dp_catalog_ui_handle_text(ui, cat, NULL, 1);
+  CHECK(strcmp(ui->search_query, "Advance") == 0,
+        "typing/backspace while browsing search results never mutates search_query");
+
+  /* Drag swipe works across search results while search_active == 1 */
+  int suppress = 0;
+  ui->selected = 0;
+  dp_catalog_ui_drag(ui, cat, 640, 360, 1, &suppress);
+  dp_catalog_ui_tick(ui, cat, 16u);
+  dp_catalog_ui_drag(ui, cat, 360, 360, 1, &suppress);
+  dp_catalog_ui_drag(ui, cat, 360, 360, 0, &suppress);
+  CHECK(ui->selected == 1 && suppress == 1, "drag swipe switches search results while search is active");
+
+  /* Pressing / while in search results refocuses the search box */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SEARCH, -1, -1, 0, &gidx);
+  CHECK(ui->search_in_results == 0 && dp_catalog_ui_wants_text_input(ui) == 1,
+        "DP_UI_SEARCH in results restores search box focus");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  CHECK(!ui->search_active, "Back closes search");
+
+  /* 2. Ready game focuses Play (detail_item == 1); unready game focuses Own (detail_item == 0) */
+  ui->in_system_view = 1;
+  snprintf(ui->filter_console, sizeof ui->filter_console, "gba");
+  ui->selected = 0;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT && ui->detail_item == 1,
+        "ready game opens Inspect focused on Play (detail_item == 1)");
+
+  /* Walk expanded folds, verify STOP_GP_PART / STOP_GP_EVID / STOP_BUILT_KIT / STOP_BUILT_SOURCE / STOP_LANG / STOP_LEAD */
+  int saw_part = 0, saw_evid = 0, saw_kit = 0, saw_src = 0, saw_lead = 0, saw_lang = 0;
+  for (int step = 0; step < 30; step++) {
+    dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+    int prev_lang = ui->ins_lang_idx;
+    int act = dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+    if (act == DP_CATALOG_ACT_OPEN_URL) {
+      if (strstr(ui->open_url, "/proof/recordings/intro") != NULL) saw_part = 1;
+      if (strstr(ui->open_url, "/proof/recordings") != NULL && strstr(ui->open_url, "/intro") == NULL &&
+          strstr(ui->open_url, "/stage1") == NULL) saw_evid = 1;
+      if (strstr(ui->open_url, "/kit/gba") != NULL) saw_kit = 1;
+      if (strcmp(ui->open_url, "https://example.org/ref") == 0) saw_src = 1;
+      if (strcmp(ui->open_url, "https://github.com/NahuelGenchi") == 0) saw_lead = 1;
+    }
+    if (ui->ins_lang_idx != prev_lang) saw_lang = 1;
+  }
+  CHECK(saw_part && saw_evid, "expanded Gameplay proven part and evidence links reachable by keyboard");
+  CHECK(saw_kit && saw_src, "expanded Built with kit and source links reachable by keyboard");
+  CHECK(saw_lang && saw_lead, "switching Play it in keeps focus anchored so Made by link is not skipped");
+
+  /* Continuing DP_UI_DOWN past last stop scrolls down to max_scroll and emits DP_UI_SND_EDGE */
+  int saw_edge_bot = 0;
+  for (int i = 0; i < 40; i++) {
+    dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+    if (ui->last_sound == DP_UI_SND_EDGE) { saw_edge_bot = 1; break; }
+  }
+  CHECK(saw_edge_bot && ui->ins_scroll > 0 && ui->ins_scroll_thumb_ms > 0u,
+        "DP_UI_DOWN past last stop scrolls to max_scroll and emits edge sound");
+
+  /* Smooth scroll interpolates ins_scroll_vis toward ins_scroll and PageUp/Home scroll back up */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_HOME, -1, -1, 0, &gidx);
+  CHECK(ui->ins_scroll == 0, "DP_UI_HOME scrolls Inspect back to top");
+  double vis_before = ui->ins_scroll_vis;
+  dp_catalog_ui_tick(ui, cat, 32u);
+  CHECK(ui->ins_scroll_vis < vis_before || vis_before == 0.0, "smooth scroll steps ins_scroll_vis toward target");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PAGE_NEXT, -1, -1, 0, &gidx);
+  CHECK(ui->ins_scroll > 0, "DP_UI_PAGE_NEXT scrolls Inspect down");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PAGE_PREV, -1, -1, 0, &gidx);
+  CHECK(ui->ins_scroll == 0, "DP_UI_PAGE_PREV scrolls Inspect back to top");
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(f.pixels != NULL, "Inspect with 8 achievements and scroll thumb renders cleanly");
+
+  /* Back out, inspect unready game 1 -> detail_item == 0 */
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  ui->selected = 1;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT && ui->detail_item == 0,
+        "unready game opens Inspect focused on Own checkbox (detail_item == 0)");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+
+  /* 3. Make page visual stop order (Play, Guide, Copy, Talk) and non-playable Play/Secondary guard */
+  ui->in_system_view = 0;
+  ui->filter_console[0] = '\0';
+  ui->tab_idx = 1;
+  ui->sys_sel = 0;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  ui->selected = 0;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT && ui->ins_is_make == 1, "opened Make page");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_OPEN_URL &&
+        strstr(ui->open_url, "#make-a-dreamport") != NULL,
+        "Make stop 1 is inline guide link in visual top-to-bottom order");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_COPY_TEXT,
+        "Make stop 2 is Copy prompt");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_DOWN, -1, -1, 0, &gidx);
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_OPEN_URL &&
+        strstr(ui->open_url, "/issues/42") != NULL,
+        "Make stop 3 is Talk about it on GitHub");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+
+  /* Unplayable Make game guards DP_UI_PLAY and DP_UI_SECONDARY */
+  ui->in_system_view = 1;
+  snprintf(ui->filter_console, sizeof ui->filter_console, "snes");
+  ui->selected = 2;
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+  CHECK(ui->pane == DP_CATALOG_VIEW_INSPECT && ui->ins_is_make == 1, "opened unplayable SNES Make page");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_PLAY, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE &&
+        ui->last_sound == DP_UI_SND_EMPTY, "DP_UI_PLAY guarded when Make game is not playable");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_SECONDARY, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE &&
+        ui->last_sound == DP_UI_SND_EMPTY, "DP_UI_SECONDARY guarded when Make game is not playable");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+
+  /* 4. Tab (DP_UI_NEXT_PANE) on Make tab skips "_start" and syncs sys_sel */
+  ui->in_system_view = 0;
+  ui->filter_console[0] = '\0';
+  ui->tab_idx = 1;
+  for (int i = 0; i < 6; i++) {
+    dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_NEXT_PANE, -1, -1, 0, &gidx);
+    CHECK(strcmp(ui->filter_console, "_start") != 0, "Tab on Make tab never enters _start");
+  }
+
+  /* 5. Interactive top-level quit guard */
+  ui->tab_idx = 0;
+  ui->in_system_view = 0;
+  ui->filter_console[0] = '\0';
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_QUIT,
+        "default interactive_quit_confirm=0 keeps direct DP_CATALOG_ACT_QUIT");
+  dp_catalog_ui_set_quit_confirm(ui, 1);
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE &&
+        ui->quit_confirm_open == 1 && ui->quit_confirm_focus == 0,
+        "interactive quit confirm opens card focused on Keep browsing");
+  dp_catalog_ui_render(ui, cat, &f);
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx) == DP_CATALOG_ACT_NONE &&
+        ui->quit_confirm_open == 0, "Back cancels quit confirmation card");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_BACK, -1, -1, 0, &gidx);
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+  CHECK(ui->quit_confirm_focus == 1, "Right selects Exit in quit confirmation card");
+  CHECK(dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_QUIT &&
+        ui->quit_confirm_open == 0, "Activating Exit returns DP_CATALOG_ACT_QUIT");
+  dp_catalog_ui_set_quit_confirm(ui, 0);
+
+  /* 6. Hover hygiene: keyboard navigation clears hover and stationary cursor stays cleared */
+  dp_catalog_ui_drag(ui, cat, 500, 400, 0, &suppress);
+  CHECK(ui->hover_x == 500 && ui->hover_y == 400, "mouse move sets hover");
+  dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, 500, 400, 0, &gidx);
+  CHECK(ui->hover_x == -1 && ui->hover_y == -1, "ui_keys clears hover");
+  dp_catalog_ui_drag(ui, cat, 500, 400, 0, &suppress);
+  CHECK(ui->hover_x == -1 && ui->hover_y == -1, "stationary pointer keeps hover cleared");
+  dp_catalog_ui_drag(ui, cat, 506, 400, 0, &suppress);
+  CHECK(ui->hover_x == 506 && ui->hover_y == 400, "real mouse motion restores hover");
+
+  /* 7. Horizontal wheel navigation */
+  ui->sys_sel = 0;
+  ui->wheel_has_last = 0;
+  dp_catalog_ui_tick(ui, cat, 200u);
+  dp_catalog_ui_scroll_wheel_x(ui, 40.0f);
+  CHECK(ui->sys_sel == 1 && ui->last_sound == DP_UI_SND_MOVE, "horizontal wheel advances carousel");
+
+  /* 8. Leak-free reclamp preserves allocations, anim_ms, theme, tab, and matching game_id */
+  ui->in_system_view = 1;
+  snprintf(ui->filter_console, sizeof ui->filter_console, "gba");
+  ui->selected = 1; /* beta-gba */
+  dp_catalog_ui_render(ui, cat, &f);
+  uint32_t *saved_dyn = ui->dyn_pixels;
+  dp_labels_bg *saved_bg = ui->labels_bg;
+  uint32_t saved_anim = ui->anim_ms;
+  ui->theme_mode = DP_THEME_MODE_DARK;
+
+  dp_catalog *cat2 = (dp_catalog *)calloc(1u, sizeof *cat2);
+  CHECK(cat2 != NULL, "alloc reordered catalog");
+  dp_catalog_init(cat2);
+  cat2->games = (dp_catalog_game *)calloc(2u, sizeof *cat2->games);
+  CHECK(cat2->games != NULL, "alloc reordered games");
+  cat2->capacity = 2u;
+  cat2->count = 2u;
+  /* Reorder so beta-gba is now at index 0 */
+  snprintf(cat2->games[0].game_id, sizeof cat2->games[0].game_id, "beta-gba");
+  snprintf(cat2->games[0].title, sizeof cat2->games[0].title, "Beta Advance Dreamport");
+  snprintf(cat2->games[0].console_id, sizeof cat2->games[0].console_id, "gba");
+  snprintf(cat2->games[0].platform, sizeof cat2->games[0].platform, "Game Boy Advance");
+  snprintf(cat2->games[1].game_id, sizeof cat2->games[1].game_id, "alpha-gba");
+  snprintf(cat2->games[1].title, sizeof cat2->games[1].title, "Alpha Advance Dreamport");
+  snprintf(cat2->games[1].console_id, sizeof cat2->games[1].console_id, "gba");
+  snprintf(cat2->games[1].platform, sizeof cat2->games[1].platform, "Game Boy Advance");
+
+  dp_catalog_ui_reclamp(ui, cat2);
+  CHECK(ui->selected == 0 && strcmp(ui->selected_game_id, "beta-gba") == 0,
+        "reclamp follows selected game_id across catalog reorder");
+  CHECK(ui->dyn_pixels == saved_dyn && ui->labels_bg == saved_bg &&
+        ui->anim_ms == saved_anim && ui->theme_mode == DP_THEME_MODE_DARK,
+        "reclamp preserves allocations, anim_ms, and theme without leak or reset");
+
+  /* 9. Empty catalog Activate opens Get Games instead of error buzz */
+  dp_catalog empty_cat;
+  dp_catalog_init(&empty_cat);
+  dp_catalog_ui_reclamp(ui, &empty_cat);
+  CHECK(dp_catalog_ui_step_input(ui, &empty_cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx) == DP_CATALOG_ACT_GET_GAMES,
+        "empty catalog Activate returns DP_CATALOG_ACT_GET_GAMES");
+  dp_catalog_ui_render(ui, &empty_cat, &f);
+
+  dp_catalog_ui_free(ui);
+  free(ui);
+  dp_catalog_free(cat2);
+  free(cat2);
+  dp_catalog_free(cat);
+  free(cat);
+}
+
 int main(int argc, char **argv) {
   const char *share_png = (argc >= 2) ? argv[1] : "";
   const char *clip_dir = (argc >= 3) ? argv[2] : "";
@@ -767,6 +1096,7 @@ int main(int argc, char **argv) {
   test_forget_choices_and_settings_ui();
   test_real_media_and_catalog_ui(share_png, clip_dir);
   test_community_labels_and_opening_cover(clip_dir);
+  test_catalog_ux_polish();
   printf("look tests passed\n");
   return 0;
 }

@@ -31,6 +31,11 @@ typedef enum dp_theme_mode {
   DP_THEME_MODE_DARK = 1
 } dp_theme_mode;
 
+typedef enum dp_contrast_mode {
+  DP_CONTRAST_NORMAL = 0,
+  DP_CONTRAST_MORE = 1
+} dp_contrast_mode;
+
 /** Dreamports RGBA8888 (R in lowest byte) UI palette matching dreamports.net. */
 typedef struct dp_theme_palette {
   uint32_t page;
@@ -81,7 +86,16 @@ dp_system_theme dp_system_theme_parse(const char *s, int *out_ok);
 /** Resolves effective Light or Dark mode from player preference and OS theme (unknown OS defaults cleanly to Light). */
 dp_theme_mode dp_theme_resolve(dp_theme_pref pref, dp_system_theme sys_theme);
 
-/** Returns the Dreamports RGBA palette for `mode`. */
+/** Sets the active contrast preference honored by dp_theme_palette_for(). */
+void dp_theme_set_contrast(dp_contrast_mode contrast);
+
+/** Returns the active contrast preference. */
+dp_contrast_mode dp_theme_get_contrast(void);
+
+/** Returns the Dreamports RGBA palette for `mode` and explicit `contrast`. */
+const dp_theme_palette *dp_theme_palette_ex(dp_theme_mode mode, dp_contrast_mode contrast);
+
+/** Returns the Dreamports RGBA palette for `mode`, honoring dp_theme_get_contrast(). */
 const dp_theme_palette *dp_theme_palette_for(dp_theme_mode mode);
 
 /** Extracts 8-bit RGB channels from an RGBA8888 little-endian color word. */
