@@ -173,21 +173,174 @@ int dp_host_render_3d(
   size_t err_size
 );
 
+/**
+ * Renders one 3D `dp_gpu_frame` with optional CPU readback control.
+ * When `need_readback == 0` and the active backend supports direct GPU presentation,
+ * avoids blocking GPU-to-CPU downloads and leaves the color target on the GPU
+ * (`out_frame->pixels == NULL`; pass `out_frame` directly to `dp_host_present()`).
+ * When `need_readback != 0` (headless tests, `--dump`, pause capture, screenshots),
+ * populates exact RGBA8 pixels in a host-managed buffer exposed via `out_frame->pixels`.
+ */
+int dp_host_render_3d_ex(
+  dp_host *host,
+  const dp_gpu_frame *frame,
+  int need_readback,
+  dp_frame *out_frame,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Reads back the most recently rendered 3D frame into a host-managed RGBA8 buffer
+ * exposed via `out_frame` (used on demand for pause capture or F12 screenshots after
+ * a zero-readback `dp_host_render_3d_ex()` frame). Returns 1 on success.
+ */
+int dp_host_readback_3d(
+  dp_host *host,
+  dp_frame *out_frame,
+  char *err,
+  size_t err_size
+);
+
+/** Returns 1 if the latest 3D frame is using direct zero-readback GPU presentation. */
+int dp_host_gpu_direct_active(const dp_host *host);
+
 /** Returns the active 3D GPU backend name (or `"none"` before first 3D frame). */
 const char *dp_host_gpu_backend_name(const dp_host *host);
 
+/** Display post-processing filter applied strictly in display space during gameplay. */
+typedef enum dp_display_filter {
+  DP_FILTER_SHARP = 0,
+  DP_FILTER_LCD = 1,
+  DP_FILTER_CRT = 2
+} dp_display_filter;
+
+/** Sets the display post-processing filter (`DP_FILTER_SHARP`, `DP_FILTER_LCD`, `DP_FILTER_CRT`). */
+void dp_host_set_display_filter(dp_host *host, dp_display_filter filter);
+
+/** Returns the active display post-processing filter. */
+dp_display_filter dp_host_get_display_filter(const dp_host *host);
+
+/**
+ * Uploads a planar YUV420p video frame directly to a GPU `IYUV` texture with hardware
+ * BT.601/BT.709 colorspace conversion, composited in menu pixels at `(dst_x, dst_y, dst_w, dst_h)`
+ * with `alpha` (`0..255`). Passing `y == NULL` clears the active video surface. Returns 1 on success.
+ */
+int dp_host_set_yuv_video(
+  dp_host *host,
+  const uint8_t *y,
+  int stride_y,
+  const uint8_t *u,
+  int stride_u,
+  const uint8_t *v,
+  int stride_v,
+  int src_w,
+  int src_h,
+  int full_range,
+  int bt601,
+  int dst_x,
+  int dst_y,
+  int dst_w,
+  int dst_h,
+  uint8_t alpha
+);
+
+/** Clears the active GPU YUV video surface. */
+void dp_host_clear_yuv_video(dp_host *host);
+
+/** Independent in-game HUD overlay slots composited in display space without mutating game frames. */
+typedef enum dp_hud_slot {
+  DP_HUD_SLOT_TOAST = 0,
+  DP_HUD_SLOT_STATUS = 1,
+  DP_HUD_SLOT_PERF = 2,
+  DP_HUD_SLOT_EXTRA = 3,
+  DP_HUD_SLOT_COUNT = 4
+} dp_hud_slot;
+
+/** Anchor position for an in-game HUD overlay slot. */
+typedef enum dp_hud_anchor {
+  DP_HUD_TOP_RIGHT = 0,
+  DP_HUD_BOTTOM_CENTER = 1,
+  DP_HUD_TOP_LEFT = 2,
+  DP_HUD_TOP_CENTER = 3
+} dp_hud_anchor;
+
+/**
+ * Sets or clears one of the 4 independent HUD overlay slots (`DP_HUD_SLOT_*`) with anchor
+ * (`DP_HUD_*`), margins in menu pixels, and alpha (`0..255`). Passing `frame == NULL` clears it.
+ */
+void dp_host_set_hud_slot(
+  dp_host *host,
+  int slot,
+  const dp_frame *frame,
+  int anchor,
+  int margin_x,
+  int margin_y,
+  uint8_t alpha
+);
+
+/** Updates animated menu-pixel offsets and alpha (`0..255`) for a HUD overlay slot. */
+void dp_host_set_hud_slot_anim(dp_host *host, int slot, int offset_x_px, int offset_y_px, uint8_t alpha);
+
+/** Clears a HUD overlay slot cleanly. */
+void dp_host_clear_hud_slot(dp_host *host, int slot);
+
 /** Sets or clears a transient top-right RGBA overlay drawn on the window only (never mutating `frame->pixels`), its
-    size and margins in a menu's pixels. */
+    size and margins in a menu's pixels. Mapped to `DP_HUD_SLOT_TOAST`. */
 int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y);
 
-/** Sets vertical slide offset (in menu pixels) and alpha modulation (0..255) for the active overlay. */
+/** Sets vertical slide offset (in menu pixels) and alpha modulation (0..255) for `DP_HUD_SLOT_TOAST`. */
 void dp_host_set_overlay_anim(dp_host *host, int offset_y_px, uint8_t alpha);
 
 /** Returns the latest OS system theme reported by the host backend. */
 dp_system_theme dp_host_system_theme(const dp_host *host);
 
+/** Maximum multiplayer controller ports (P1..P4). */
+#define DP_MAX_GAMEPAD_PORTS 4
+
+/** Controller hotplug event popped by dp_host_hotplug_event(). */
+typedef struct dp_host_hotplug {
+  int connected;  /* 1 = connected, 0 = disconnected */
+  int port;       /* 0..3 for P1..P4, or -1 if beyond 4 ports */
+  int pad_style;  /* 0 = Xbox, 1 = PlayStation, 2 = Nintendo */
+  char name[128]; /* human-readable controller name */
+} dp_host_hotplug;
+
 /** Returns 1 if a controller is currently connected to the host, 0 otherwise. */
 int dp_host_gamepad_connected(const dp_host *host);
+
+/** Returns the number of currently connected gamepads. */
+int dp_host_gamepad_count(const dp_host *host);
+
+/** Copies the friendly controller name on port `0..3` (P1..P4) into `out`. Returns 1 if connected. */
+int dp_host_gamepad_name(const dp_host *host, int port, char *out, size_t out_sz);
+
+/** Returns 1 if a controller is assigned to port `0..3` (P1..P4), 0 otherwise. */
+int dp_host_gamepad_port_connected(const dp_host *host, int port);
+
+/** Returns the glyph style (`0=Xbox`, `1=PlayStation`, `2=Nintendo`) for port `0..3`. */
+int dp_host_gamepad_port_style(const dp_host *host, int port);
+
+/**
+ * Samples gameplay input from controller port `0..3` (P1..P4) using `controls`
+ * (or the host's configured controls when `controls == NULL`). Returns 1 if port is connected.
+ */
+int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *controls, dp_input *out_input);
+
+/** Pops the oldest queued controller connect/disconnect event into `out`. Returns 1 if an event was popped. */
+int dp_host_hotplug_event(dp_host *host, dp_host_hotplug *out);
+
+/** Sets circular radial analog stick deadzone percentage (clamped 5..40, default 22). */
+void dp_host_set_stick_deadzone(dp_host *host, int percent);
+
+/** Returns the active circular radial analog stick deadzone percentage (5..40). */
+int dp_host_get_stick_deadzone(const dp_host *host);
+
+/** Sets controller rumble intensity level (0=off, 1=low 40%, 2=high 100%, default 2). */
+void dp_host_set_rumble_level(dp_host *host, int level);
+
+/** Returns the active controller rumble intensity level (0..2). */
+int dp_host_get_rumble_level(const dp_host *host);
 
 /** Returns the active controller glyph style: 0 = Xbox, 1 = PlayStation, 2 = Nintendo. */
 int dp_host_pad_style(const dp_host *host);
@@ -240,8 +393,11 @@ void dp_host_set_key_pick(dp_host *host, int on);
  */
 void dp_host_set_rebind_mode(dp_host *host, int enabled);
 
-/** Triggers controller rumble on the active gamepad (returns 1 if supported and started, 0 otherwise). */
+/** Triggers controller rumble on the active gamepad respecting rumble level (returns 1 if started, 0 otherwise). */
 int dp_host_rumble(dp_host *host, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms);
+
+/** Triggers controller rumble on port `0..3` (P1..P4) respecting rumble level (returns 1 if started, 0 otherwise). */
+int dp_host_rumble_port(dp_host *host, int port, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms);
 
 typedef void (*dp_host_window_fn)(const dp_window_place *place, void *userdata);
 

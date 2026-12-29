@@ -5,11 +5,22 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "video.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 #define MAX_SAMPLES (1u << 20)
 #define MAX_PARAM_SETS 64
@@ -463,4 +474,567 @@ void dp_video_to_rgba(const dp_video *v, uint32_t *dst, int stride) {
       out[x] = 0xFF000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | (uint32_t)r;
     }
   }
+}
+
+/* ---------------- Asynchronous Background H.264 Clip Decoder ---------------- */
+
+#define DP_VIDEO_ASYNC_SLOTS 4
+#define DP_VIDEO_ASYNC_LOOKAHEAD 3u
+
+enum {
+  DP_VSLOT_FREE = 0,
+  DP_VSLOT_WRITING = 1,
+  DP_VSLOT_QUEUED = 2,
+  DP_VSLOT_FRONT = 3
+};
+
+typedef struct dp_video_slot {
+  int state;
+  int frame_index;
+  int width;
+  int height;
+  int stride_y;
+  int stride_c;
+  int full_range;
+  int matrix;
+  uint32_t *rgba;
+  uint8_t *y;
+  uint8_t *u;
+  uint8_t *v;
+} dp_video_slot;
+
+struct dp_video_async {
+  char *path;
+  dp_video *video;
+
+  int width;
+  int height;
+  uint32_t frame_count;
+  uint32_t duration_ms;
+  uint32_t *start_ms;
+
+  int opened;
+  int failed;
+  int stop;
+  int loop0_ready;
+  int front_slot; /* -1 when showing loop0 or before first poll */
+  uint64_t target_time_ms;
+  char err[192];
+
+  dp_video_slot loop0;
+  dp_video_slot slots[DP_VIDEO_ASYNC_SLOTS];
+
+#if defined(_WIN32)
+  CRITICAL_SECTION mu;
+  CONDITION_VARIABLE cv;
+  HANDLE thread;
+#else
+  pthread_mutex_t mu;
+  pthread_cond_t cv;
+  pthread_t thread;
+#endif
+  int thread_started;
+};
+
+static void async_lock(dp_video_async *a) {
+#if defined(_WIN32)
+  EnterCriticalSection(&a->mu);
+#else
+  pthread_mutex_lock(&a->mu);
+#endif
+}
+
+static void async_unlock(dp_video_async *a) {
+#if defined(_WIN32)
+  LeaveCriticalSection(&a->mu);
+#else
+  pthread_mutex_unlock(&a->mu);
+#endif
+}
+
+static void async_signal(dp_video_async *a) {
+#if defined(_WIN32)
+  WakeConditionVariable(&a->cv);
+#else
+  pthread_cond_signal(&a->cv);
+#endif
+}
+
+static void async_wait(dp_video_async *a) {
+#if defined(_WIN32)
+  SleepConditionVariableCS(&a->cv, &a->mu, INFINITE);
+#else
+  pthread_cond_wait(&a->cv, &a->mu);
+#endif
+}
+
+static void slot_free(dp_video_slot *s) {
+  if (!s) return;
+  free(s->rgba);
+  free(s->y);
+  free(s->u);
+  free(s->v);
+  memset(s, 0, sizeof *s);
+  s->frame_index = -1;
+}
+
+static int slot_alloc(dp_video_slot *s, int w, int h) {
+  memset(s, 0, sizeof *s);
+  s->frame_index = -1;
+  if (w <= 0 || h <= 0) return 0;
+  int cw = (w + 1) / 2;
+  int ch = (h + 1) / 2;
+  s->rgba = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+  s->y = (uint8_t *)malloc((size_t)w * (size_t)h);
+  s->u = (uint8_t *)malloc((size_t)cw * (size_t)ch);
+  s->v = (uint8_t *)malloc((size_t)cw * (size_t)ch);
+  if (!s->rgba || !s->y || !s->u || !s->v) {
+    slot_free(s);
+    return 0;
+  }
+  s->width = w;
+  s->height = h;
+  s->stride_y = w;
+  s->stride_c = cw;
+  return 1;
+}
+
+static void slot_copy_video(dp_video_slot *s, const dp_video *v) {
+  const dp_h264_frame *f = dp_video_yuv(v);
+  if (!s || !f) return;
+  int w = f->width;
+  int h = f->height;
+  int cw = (w + 1) / 2;
+  int ch = (h + 1) / 2;
+  for (int y = 0; y < h; y++) {
+    memcpy(s->y + (size_t)y * (size_t)s->stride_y, f->y + (size_t)y * (size_t)f->stride_y, (size_t)w);
+  }
+  for (int y = 0; y < ch; y++) {
+    memcpy(s->u + (size_t)y * (size_t)s->stride_c, f->u + (size_t)y * (size_t)f->stride_c, (size_t)cw);
+    memcpy(s->v + (size_t)y * (size_t)s->stride_c, f->v + (size_t)y * (size_t)f->stride_c, (size_t)cw);
+  }
+  dp_video_to_rgba(v, s->rgba, s->width);
+  s->frame_index = dp_video_current(v);
+  s->full_range = f->full_range;
+  s->matrix = f->matrix;
+}
+
+static void slot_to_view(const dp_video_slot *s, dp_video_async_frame *out) {
+  out->frame_index = s->frame_index;
+  out->width = s->width;
+  out->height = s->height;
+  out->rgba = s->rgba;
+  out->y = s->y;
+  out->u = s->u;
+  out->v = s->v;
+  out->stride_y = s->stride_y;
+  out->stride_c = s->stride_c;
+  out->full_range = s->full_range;
+  out->matrix = s->matrix;
+}
+
+static uint32_t frame_at_table(const uint32_t *start_ms, uint32_t count, uint32_t duration_ms, uint64_t ms) {
+  if (!start_ms || count == 0u || duration_ms == 0u) return 0u;
+  uint32_t t = (uint32_t)(ms % (uint64_t)duration_ms);
+  uint32_t lo = 0u, hi = count - 1u;
+  while (lo < hi) {
+    uint32_t mid = (lo + hi + 1u) / 2u;
+    if (start_ms[mid] <= t) lo = mid;
+    else hi = mid - 1u;
+  }
+  return lo;
+}
+
+static uint32_t mod_dist_fwd(uint32_t from, uint32_t to, uint32_t count) {
+  if (count == 0u) return 0u;
+  return to >= from ? (to - from) : (count - from + to);
+}
+
+static int async_has_frame_locked(const dp_video_async *a, int idx) {
+  if (idx == 0 && a->loop0_ready) return 1;
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) {
+    int st = a->slots[i].state;
+    if ((st == DP_VSLOT_QUEUED || st == DP_VSLOT_FRONT) && a->slots[i].frame_index == idx) return 1;
+  }
+  return 0;
+}
+
+static int async_pick_write_slot_locked(dp_video_async *a, uint32_t want) {
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) {
+    if (a->slots[i].state == DP_VSLOT_FREE) return i;
+  }
+  /* If all non-front slots are queued with frames outside our current lookahead window, recycle the stale one. */
+  int best = -1;
+  uint32_t best_dist = 0u;
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) {
+    if (a->slots[i].state != DP_VSLOT_QUEUED) continue;
+    uint32_t d = mod_dist_fwd(want, (uint32_t)a->slots[i].frame_index, a->frame_count);
+    if (d >= DP_VIDEO_ASYNC_LOOKAHEAD && d >= best_dist) {
+      best_dist = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+static void async_worker_run(dp_video_async *a) {
+  char open_err[192];
+  open_err[0] = '\0';
+  dp_video *v = dp_video_open(a->path, open_err, sizeof open_err);
+
+  async_lock(a);
+  int early_stop = a->stop;
+  async_unlock(a);
+  if (early_stop) {
+    dp_video_close(v);
+    return;
+  }
+  if (!v) {
+    async_lock(a);
+    set_err(a->err, sizeof a->err, open_err[0] ? open_err : "Could not open recording.");
+    a->failed = 1;
+    async_unlock(a);
+    return;
+  }
+
+  int w = dp_video_width(v);
+  int h = dp_video_height(v);
+  uint32_t count = dp_video_frame_count(v);
+  uint32_t dur = dp_video_duration_ms(v);
+  uint32_t *starts = (uint32_t *)malloc((size_t)count * sizeof(uint32_t));
+  int alloc_ok = (starts != NULL) && slot_alloc(&a->loop0, w, h);
+  for (int i = 0; alloc_ok && i < DP_VIDEO_ASYNC_SLOTS; i++) {
+    alloc_ok = slot_alloc(&a->slots[i], w, h);
+  }
+  if (!alloc_ok) {
+    free(starts);
+    dp_video_close(v);
+    async_lock(a);
+    set_err(a->err, sizeof a->err, "Out of memory.");
+    a->failed = 1;
+    async_unlock(a);
+    return;
+  }
+
+  for (uint32_t i = 0u; i < count; i++) starts[i] = dp_video_frame_start_ms(v, i);
+  slot_copy_video(&a->loop0, v);
+
+  async_lock(a);
+  a->video = v;
+  a->width = w;
+  a->height = h;
+  a->frame_count = count;
+  a->duration_ms = dur;
+  a->start_ms = starts;
+  a->loop0_ready = 1;
+  a->opened = 1;
+
+  for (;;) {
+    if (a->stop) break;
+
+    uint32_t want = frame_at_table(a->start_ms, a->frame_count, a->duration_ms, a->target_time_ms);
+    int desired = -1;
+    if (a->frame_count > 1u) {
+      uint32_t look = a->frame_count - 1u;
+      if (look > DP_VIDEO_ASYNC_LOOKAHEAD) look = DP_VIDEO_ASYNC_LOOKAHEAD;
+      for (uint32_t d = 0u; d < look; d++) {
+        uint32_t cand = (want + d) % a->frame_count;
+        if (cand == 0u) continue; /* frame 0 is permanently cached in immutable loop0 */
+        if (!async_has_frame_locked(a, (int)cand)) {
+          desired = (int)cand;
+          break;
+        }
+      }
+    }
+
+    int slot_idx = desired >= 0 ? async_pick_write_slot_locked(a, want) : -1;
+    if (desired < 0 || slot_idx < 0) {
+      async_wait(a);
+      continue;
+    }
+
+    a->slots[slot_idx].state = DP_VSLOT_WRITING;
+    async_unlock(a);
+
+    /* Decode forward to `desired` in small cancellable steps off the UI thread. */
+    int decode_ok = 1;
+    while (dp_video_current(v) != desired) {
+      int r = dp_video_seek(v, (uint32_t)desired, 4);
+      if (r < 0 || (r == 0 && dp_video_current(v) != desired)) {
+        decode_ok = 0;
+        break;
+      }
+      if (dp_video_current(v) == desired) break;
+      async_lock(a);
+      int stopping = a->stop;
+      async_unlock(a);
+      if (stopping) {
+        decode_ok = 0;
+        break;
+      }
+    }
+
+    if (decode_ok) {
+      slot_copy_video(&a->slots[slot_idx], v);
+    }
+
+    async_lock(a);
+    if (a->stop) {
+      a->slots[slot_idx].state = DP_VSLOT_FREE;
+      break;
+    }
+    if (!decode_ok) {
+      a->slots[slot_idx].state = DP_VSLOT_FREE;
+      set_err(a->err, sizeof a->err, "Recording decode failed.");
+      a->failed = 1;
+      break;
+    }
+    a->slots[slot_idx].state = DP_VSLOT_QUEUED;
+  }
+
+  async_unlock(a);
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI async_thread_entry(LPVOID arg) {
+  async_worker_run((dp_video_async *)arg);
+  return 0;
+}
+#else
+static void *async_thread_entry(void *arg) {
+  async_worker_run((dp_video_async *)arg);
+  return NULL;
+}
+#endif
+
+dp_video_async *dp_video_async_open(const char *path, char *err, size_t err_size) {
+  set_err(err, err_size, "");
+  if (!path || !path[0]) {
+    set_err(err, err_size, "No recording path provided.");
+    return NULL;
+  }
+  dp_video_async *a = (dp_video_async *)calloc(1u, sizeof *a);
+  if (!a) {
+    set_err(err, err_size, "Out of memory.");
+    return NULL;
+  }
+  size_t plen = strlen(path);
+  a->path = (char *)malloc(plen + 1u);
+  if (!a->path) {
+    free(a);
+    set_err(err, err_size, "Out of memory.");
+    return NULL;
+  }
+  memcpy(a->path, path, plen + 1u);
+  a->front_slot = -1;
+  a->loop0.frame_index = -1;
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) a->slots[i].frame_index = -1;
+
+#if defined(_WIN32)
+  InitializeCriticalSection(&a->mu);
+  InitializeConditionVariable(&a->cv);
+  a->thread = CreateThread(NULL, 0, async_thread_entry, a, 0, NULL);
+  if (!a->thread) {
+    DeleteCriticalSection(&a->mu);
+    free(a->path);
+    free(a);
+    set_err(err, err_size, "Could not start video decoder thread.");
+    return NULL;
+  }
+  a->thread_started = 1;
+#else
+  if (pthread_mutex_init(&a->mu, NULL) != 0) {
+    free(a->path);
+    free(a);
+    set_err(err, err_size, "Could not initialize video decoder mutex.");
+    return NULL;
+  }
+  if (pthread_cond_init(&a->cv, NULL) != 0) {
+    pthread_mutex_destroy(&a->mu);
+    free(a->path);
+    free(a);
+    set_err(err, err_size, "Could not initialize video decoder condition variable.");
+    return NULL;
+  }
+  if (pthread_create(&a->thread, NULL, async_thread_entry, a) != 0) {
+    pthread_cond_destroy(&a->cv);
+    pthread_mutex_destroy(&a->mu);
+    free(a->path);
+    free(a);
+    set_err(err, err_size, "Could not start video decoder thread.");
+    return NULL;
+  }
+  a->thread_started = 1;
+#endif
+  return a;
+}
+
+void dp_video_async_advance(dp_video_async *a, uint64_t time_ms) {
+  if (!a) return;
+  async_lock(a);
+  a->target_time_ms = time_ms;
+  async_signal(a);
+  async_unlock(a);
+}
+
+int dp_video_async_poll_frame(dp_video_async *a, dp_video_async_frame *out) {
+  if (!a || !out) return -1;
+  memset(out, 0, sizeof *out);
+  out->frame_index = -1;
+
+  async_lock(a);
+  if (!a->opened) {
+    int failed = a->failed;
+    async_unlock(a);
+    return failed ? -1 : 0;
+  }
+
+  uint32_t want = frame_at_table(a->start_ms, a->frame_count, a->duration_ms, a->target_time_ms);
+  int wake = 0;
+
+  if (want == 0u && a->loop0_ready) {
+    if (a->front_slot >= 0) {
+      a->slots[a->front_slot].state = DP_VSLOT_FREE;
+      a->front_slot = -1;
+      wake = 1;
+    }
+    /* Release any stale queued slots outside lookahead [1..LOOKAHEAD) so worker refills immediately. */
+    for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) {
+      if (a->slots[i].state == DP_VSLOT_QUEUED &&
+          mod_dist_fwd(0u, (uint32_t)a->slots[i].frame_index, a->frame_count) >= DP_VIDEO_ASYNC_LOOKAHEAD) {
+        a->slots[i].state = DP_VSLOT_FREE;
+        wake = 1;
+      }
+    }
+    slot_to_view(&a->loop0, out);
+    if (wake) async_signal(a);
+    async_unlock(a);
+    return 1;
+  }
+
+  /* Check if the already-pinned front slot already matches `want`. */
+  if (a->front_slot >= 0 && a->slots[a->front_slot].frame_index == (int)want) {
+    slot_to_view(&a->slots[a->front_slot], out);
+    async_unlock(a);
+    return 1;
+  }
+
+  /* Search queued slots for an exact match on `want`, or the closest queued frame behind `want`. */
+  int exact = -1;
+  int fallback = -1;
+  uint32_t fallback_lag = UINT32_MAX;
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) {
+    if (a->slots[i].state != DP_VSLOT_QUEUED) continue;
+    int fi = a->slots[i].frame_index;
+    if (fi == (int)want) {
+      exact = i;
+      break;
+    }
+    uint32_t lag = mod_dist_fwd((uint32_t)fi, want, a->frame_count);
+    if (lag > 0u && lag <= 8u && lag < fallback_lag) {
+      fallback_lag = lag;
+      fallback = i;
+    }
+  }
+
+  int pick = exact >= 0 ? exact : fallback;
+  if (pick >= 0) {
+    if (a->front_slot >= 0 && a->front_slot != pick) {
+      a->slots[a->front_slot].state = DP_VSLOT_FREE;
+    }
+    a->slots[pick].state = DP_VSLOT_FRONT;
+    a->front_slot = pick;
+    wake = 1;
+  }
+
+  /* Recycle queued slots that have fallen behind the target window. */
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) {
+    if (a->slots[i].state != DP_VSLOT_QUEUED) continue;
+    uint32_t ahead = mod_dist_fwd(want, (uint32_t)a->slots[i].frame_index, a->frame_count);
+    if (ahead >= DP_VIDEO_ASYNC_LOOKAHEAD) {
+      a->slots[i].state = DP_VSLOT_FREE;
+      wake = 1;
+    }
+  }
+
+  if (a->front_slot >= 0) {
+    slot_to_view(&a->slots[a->front_slot], out);
+  } else if (a->loop0_ready) {
+    slot_to_view(&a->loop0, out);
+  }
+
+  if (wake || exact < 0) async_signal(a);
+  int ret = (out->frame_index >= 0) ? 1 : (a->failed ? -1 : 0);
+  async_unlock(a);
+  return ret;
+}
+
+void dp_video_async_close(dp_video_async *a) {
+  if (!a) return;
+  if (a->thread_started) {
+    async_lock(a);
+    a->stop = 1;
+    async_signal(a);
+    async_unlock(a);
+#if defined(_WIN32)
+    WaitForSingleObject(a->thread, INFINITE);
+    CloseHandle(a->thread);
+    DeleteCriticalSection(&a->mu);
+#else
+    pthread_join(a->thread, NULL);
+    pthread_cond_destroy(&a->cv);
+    pthread_mutex_destroy(&a->mu);
+#endif
+  }
+  dp_video_close(a->video);
+  free(a->start_ms);
+  slot_free(&a->loop0);
+  for (int i = 0; i < DP_VIDEO_ASYNC_SLOTS; i++) slot_free(&a->slots[i]);
+  free(a->path);
+  free(a);
+}
+
+int dp_video_async_width(const dp_video_async *a) {
+  if (!a) return 0;
+  dp_video_async *m = (dp_video_async *)a;
+  async_lock(m);
+  int w = m->opened ? m->width : 0;
+  async_unlock(m);
+  return w;
+}
+
+int dp_video_async_height(const dp_video_async *a) {
+  if (!a) return 0;
+  dp_video_async *m = (dp_video_async *)a;
+  async_lock(m);
+  int h = m->opened ? m->height : 0;
+  async_unlock(m);
+  return h;
+}
+
+uint32_t dp_video_async_frame_count(const dp_video_async *a) {
+  if (!a) return 0u;
+  dp_video_async *m = (dp_video_async *)a;
+  async_lock(m);
+  uint32_t c = m->opened ? m->frame_count : 0u;
+  async_unlock(m);
+  return c;
+}
+
+uint32_t dp_video_async_duration_ms(const dp_video_async *a) {
+  if (!a) return 0u;
+  dp_video_async *m = (dp_video_async *)a;
+  async_lock(m);
+  uint32_t d = m->opened ? m->duration_ms : 0u;
+  async_unlock(m);
+  return d;
+}
+
+const char *dp_video_async_error(const dp_video_async *a) {
+  if (!a) return "";
+  dp_video_async *m = (dp_video_async *)a;
+  async_lock(m);
+  const char *e = m->failed ? m->err : "";
+  async_unlock(m);
+  return e;
 }

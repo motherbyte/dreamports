@@ -52,6 +52,50 @@ const dp_h264_frame *dp_video_yuv(const dp_video *v);
 /** The frame on show as `R | G<<8 | B<<16 | A<<24` pixels, its own size, `stride` pixels a row. */
 void dp_video_to_rgba(const dp_video *v, uint32_t *dst, int stride);
 
+typedef struct dp_video_async dp_video_async;
+
+/** Decoded frame handed off from the background H.264 worker thread (double/ring-buffered). */
+typedef struct dp_video_async_frame {
+  int frame_index;       /* display-order frame index (>= 0) */
+  int width;
+  int height;
+  const uint32_t *rgba;  /* R | G<<8 | B<<16 | A<<24, stride == width */
+  const uint8_t *y;      /* luma plane, stride == stride_y */
+  const uint8_t *u;      /* chroma U plane, stride == stride_c */
+  const uint8_t *v;      /* chroma V plane, stride == stride_c */
+  int stride_y;
+  int stride_c;
+  int full_range;        /* 1 = full range [0..255], 0 = limited [16..235] */
+  int matrix;            /* H.264 matrix_coefficients (5 or 6 = BT.601, else BT.709) */
+} dp_video_async_frame;
+
+/**
+ * Opens an MP4 H.264 recording asynchronously on a dedicated background worker thread
+ * (zero SDL3 dependency). Decodes frame 0, caches loop-wrap frame 0, and pre-decodes
+ * ahead-of-time frames off the UI thread. Returns NULL on immediate setup error.
+ */
+dp_video_async *dp_video_async_open(const char *path, char *err, size_t err_size);
+
+/**
+ * Non-blocking poll for the decoded frame matching the current playback clock.
+ * Returns 1 and fills `out` when a frame is ready (pointers remain valid until the next
+ * `dp_video_async_poll_frame()` or `dp_video_async_close()`), 0 while still opening/decoding
+ * frame 0, or -1 if opening/decoding failed permanently.
+ */
+int dp_video_async_poll_frame(dp_video_async *a, dp_video_async_frame *out);
+
+/** Updates the target playback clock (ms from start, looping seamlessly) and wakes the worker. */
+void dp_video_async_advance(dp_video_async *a, uint64_t time_ms);
+
+/** Requests shutdown, joins the worker thread cleanly, and frees all resources. */
+void dp_video_async_close(dp_video_async *a);
+
+int dp_video_async_width(const dp_video_async *a);
+int dp_video_async_height(const dp_video_async *a);
+uint32_t dp_video_async_frame_count(const dp_video_async *a);
+uint32_t dp_video_async_duration_ms(const dp_video_async *a);
+const char *dp_video_async_error(const dp_video_async *a);
+
 #ifdef __cplusplus
 }
 #endif
