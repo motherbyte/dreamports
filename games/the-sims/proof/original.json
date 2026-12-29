@@ -10,6 +10,7 @@
     "version": "2.95.2-273a",
     "flags": ["-O2", "-G0"],
     "stretches": [
+      { "from": "001EFF90", "to": "001F0C57", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G0"] },
       { "from": "00296578", "to": "00299417", "name": "sn-gcc", "flags": ["-O0", "-G0"] },
       { "from": "002E1E08", "to": "002EEB77", "name": "sn-gcc", "flags": ["-O0", "-G0"] },
       { "from": "0030F048", "to": "00315957", "name": "sn-gcc", "flags": ["-O0", "-G0"] }
