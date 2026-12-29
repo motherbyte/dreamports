@@ -285,6 +285,22 @@ typedef struct dp_catalog_ui {
   int interactive_quit_confirm;       /* when non-zero, top-level Back opens Exit Dreamports? card */
   int quit_confirm_open;              /* 1 while the top-level exit confirmation card is shown */
   int quit_confirm_focus;             /* 0 = Keep browsing (default), 1 = Exit */
+  /* Persistent scratch fade buffers (eliminates per-frame malloc/free in Inspect & nameplate glide) */
+  dp_ui_fade_buf ins_fade_buf;
+  dp_ui_fade_buf np_fade_buf;
+  /* 2D spatial Inspect/Make column memory */
+  int ins_last_left_stop;
+  int ins_last_right_stop;
+  /* Pre-search catalog row state restored when closing an empty/unmatched search */
+  int pre_search_in_sys;
+  int pre_search_sys_sel;
+  int pre_search_selected;
+  char pre_search_filter[24];
+  int swap_was_search;
+  /* Smooth labels fade-out level tracked when opening Inspect/Make */
+  double ins_labels_from;
+  /* Short countdown after hover/pointer-press changes so corner/switch fades finish before idle sleep */
+  uint32_t hover_anim_ms;
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -329,6 +345,9 @@ int dp_catalog_ui_render_bare(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t
  * began to go, from `from` of their strength (dp_ui_labels_close_level()).
  */
 void dp_catalog_ui_labels_back(dp_catalog_ui *ui, dp_motion_pref motion, double from, uint32_t ms);
+
+/** Returns 1 when any animation, glide, clip, fade, or timer is active (0 allows idle-sleep). */
+int dp_catalog_ui_is_animating(const dp_catalog_ui *ui);
 
 /** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);
