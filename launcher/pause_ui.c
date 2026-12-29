@@ -453,16 +453,15 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     }
 
     L->pref_grp_y = ry;
-    int snd_h = 52;
-    int pref_two_h = 64;
-    add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, snd_h, 3, 1, 0);
-    ry += snd_h + 2;
+    int pref_h = 52;
+    add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, pref_h, 3, 1, 0);
+    ry += pref_h + 2;
     if (!ui->size_settled) {
-      add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, pref_two_h, 3, 0, 0);
-      ry += pref_two_h + 2;
+      add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, pref_h, 3, 0, 0);
+      ry += pref_h + 2;
     }
 
-    int op_h = pref_two_h;
+    int op_h = pref_h;
     add_stop(L, STOP_OPACITY, -1, COL_RIGHT, L->right_x, ry, L->right_w, op_h, 3, 0, 1);
     L->slider_w = 104;
     if (L->slider_w > L->right_w / 3) L->slider_w = L->right_w / 3;
@@ -1132,59 +1131,85 @@ static uint32_t pad_face_color(const dp_theme_palette *pal, dp_theme_mode mode, 
   return pal->ink;
 }
 
-#define ARROW_KEYCAP_INNER_W 43
+#define ARROW_KEYCAP_INNER_W 45
 #define ARROW_KEYCAP_OUTER_W (ARROW_KEYCAP_INNER_W + DP_TOK_FRAME_PX * 2)
 
-/* Draws a notched keycap containing crisp pixel arrows (up, down, left, right) matching kit/gba/ui/sheet.js. */
-static int draw_arrow_keycap(
+static int sheet_keycap_width(const char *label) {
+  if (!label) return ARROW_KEYCAP_OUTER_W;
+  int tw = dp_font_measure(DP_FONT_11, label);
+  int w = tw + 8;
+  if (w < DP_TOK_KEYCAP_MIN_W) w = DP_TOK_KEYCAP_MIN_W;
+  /* Keep (w - tw) even so odd-width glyphs like Z, H, M center with equal pixels left and right. */
+  if (((w - tw) & 1) != 0) w += 1;
+  return w + DP_TOK_FRAME_PX * 2;
+}
+
+/* Draws a notched keycap for the pause sheet with pixel-exact horizontal and vertical centering.
+   When `label` is NULL, draws four crisp pixel arrows (up, down, left, right) matching kit/gba/ui/sheet.js. */
+static int draw_sheet_keycap(
   uint32_t *fb,
   int fw,
   int fh,
   int x,
   int y,
-  const dp_theme_palette *pal
+  const char *label,
+  const dp_theme_palette *pal,
+  uint32_t fg_override
 ) {
-  int w = ARROW_KEYCAP_INNER_W;
   int h = DP_TOK_KEYCAP_H;
   uint32_t bg = pal->chip;
-  uint32_t fg = pal->on_chip;
+  uint32_t fg = fg_override ? fg_override : pal->on_chip;
   int ix = x + DP_TOK_FRAME_PX;
   int iy = y + DP_TOK_FRAME_PX;
+
+  if (!label) {
+    int w = ARROW_KEYCAP_INNER_W;
+    dp_ui_draw_notched_box(fb, fw, fh, ix, iy, w, h, bg, bg, DP_TOK_FRAME_PX);
+
+    /* Up arrow (5x8) at ix + 6, iy + 5 -> [y + 7 .. y + 14], 7px above and 7px below */
+    int ux = ix + 6, uy = iy + 5;
+    dp_ui_fill_rect(fb, fw, fh, ux + 2, uy, 1, 8, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux + 1, uy + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux + 3, uy + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux, uy + 2, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux + 4, uy + 2, 1, 1, fg);
+
+    /* Down arrow (5x8) at ix + 14, iy + 5 -> [y + 7 .. y + 14], 7px above and 7px below */
+    int dx = ix + 14, dy = iy + 5;
+    dp_ui_fill_rect(fb, fw, fh, dx + 2, dy, 1, 8, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx + 1, dy + 6, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx + 3, dy + 6, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx, dy + 5, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx + 4, dy + 5, 1, 1, fg);
+
+    /* Left arrow (7x5) at ix + 22, iy + 6 -> [y + 8 .. y + 12], centered with up/down shafts */
+    int lx = ix + 22, ly = iy + 6;
+    dp_ui_fill_rect(fb, fw, fh, lx, ly + 2, 7, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 3, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 2, ly, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 2, ly + 4, 1, 1, fg);
+
+    /* Right arrow (7x5) at ix + 32, iy + 6 -> [y + 8 .. y + 12] */
+    int rx = ix + 32, ry = iy + 6;
+    dp_ui_fill_rect(fb, fw, fh, rx, ry + 2, 7, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 3, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 4, ry, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 4, ry + 4, 1, 1, fg);
+
+    return ARROW_KEYCAP_OUTER_W;
+  }
+
+  int tw = dp_font_measure(DP_FONT_11, label);
+  int ow = sheet_keycap_width(label);
+  int w = ow - DP_TOK_FRAME_PX * 2;
   dp_ui_draw_notched_box(fb, fw, fh, ix, iy, w, h, bg, bg, DP_TOK_FRAME_PX);
-
-  /* Up arrow (5x7) at ix + 5, iy + 6 */
-  int ux = ix + 5, uy = iy + 6;
-  dp_ui_fill_rect(fb, fw, fh, ux + 2, uy, 1, 7, fg);
-  dp_ui_fill_rect(fb, fw, fh, ux + 1, uy + 1, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, ux + 3, uy + 1, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, ux, uy + 2, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, ux + 4, uy + 2, 1, 1, fg);
-
-  /* Down arrow (5x7) at ix + 13, iy + 6 */
-  int dx = ix + 13, dy = iy + 6;
-  dp_ui_fill_rect(fb, fw, fh, dx + 2, dy, 1, 7, fg);
-  dp_ui_fill_rect(fb, fw, fh, dx + 1, dy + 5, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, dx + 3, dy + 5, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, dx, dy + 4, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, dx + 4, dy + 4, 1, 1, fg);
-
-  /* Left arrow (7x5) at ix + 21, iy + 7 */
-  int lx = ix + 21, ly = iy + 7;
-  dp_ui_fill_rect(fb, fw, fh, lx, ly + 2, 7, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 1, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 3, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, lx + 2, ly, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, lx + 2, ly + 4, 1, 1, fg);
-
-  /* Right arrow (7x5) at ix + 31, iy + 7 */
-  int rx = ix + 31, ry = iy + 7;
-  dp_ui_fill_rect(fb, fw, fh, rx, ry + 2, 7, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 1, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 3, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, rx + 4, ry, 1, 1, fg);
-  dp_ui_fill_rect(fb, fw, fh, rx + 4, ry + 4, 1, 1, fg);
-
-  return ARROW_KEYCAP_OUTER_W;
+  /* DP_FONT_11 capitals are 8px tall (y_off=0): iy + 5 puts ink at [y + 7 .. y + 14], exact 7px top and bottom. */
+  int tx = ix + (w - tw) / 2;
+  int ty = iy + (h - 8) / 2;
+  dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fg, label);
+  return ow;
 }
 
 static void draw_footer(
@@ -1214,32 +1239,21 @@ static void draw_footer(
   const fhint *hints = use_pad ? PAD_HINTS : KEY_HINTS;
   int x = sx0 + L->body_x;
   int row_mid = fy + 2 + (L->foot_h - 2) / 2;
-  int lh = dp_font_line_height(DP_FONT_SM);
   int deeper = (ui->view != DP_PAUSE_VIEW_SETTINGS);
 
   for (int i = 0; i < 4; i++) {
     if (hints[i].deeper_only && !deeper) continue;
     /* nothing goes back from a game that stopped */
     if (ui->view == DP_PAUSE_VIEW_STOPPED && i >= 2) continue;
-    int is_arrows = (hints[i].k == NULL);
-    int kw = is_arrows ? ARROW_KEYCAP_OUTER_W : dp_ui_key_width(hints[i].k);
+    int kw = sheet_keycap_width(hints[i].k);
     int lw = dp_font_measure(DP_FONT_SM, hints[i].label);
     if (x + kw + 8 + lw > sx0 + sw - L->body_x) break;
     int ky = row_mid - 11;
-    if (is_arrows) {
-      (void)draw_arrow_keycap(fb, fw, fh, x, ky, pal);
-    } else {
-      (void)dp_ui_draw_keycap(fb, fw, fh, x, ky, hints[i].k, pal, 0);
-      if (hints[i].color_face) {
-        uint32_t fc = pad_face_color(pal, ui->theme_mode, hints[i].k);
-        int tx = x + (kw - dp_font_measure(DP_FONT_11, hints[i].k)) / 2;
-        int ty = ky + dp_font_line_top(DP_FONT_11, 20);
-        dp_ui_fill_rect(fb, fw, fh, x + 2, ky + 2, kw - 4, 16, pal->line);
-        dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fc, hints[i].k);
-      }
-    }
+    uint32_t fg_col = hints[i].color_face ? pad_face_color(pal, ui->theme_mode, hints[i].k) : 0u;
+    (void)draw_sheet_keycap(fb, fw, fh, x, ky, hints[i].k, pal, fg_col);
     x += kw + 8;
-    dp_font_draw(fb, fw, fh, x, row_mid - lh / 2, DP_FONT_SM, pal->dim, hints[i].label);
+    /* DP_FONT_SM capitals are 10px tall (y_off=0): ky + 6 puts ink at [ky + 6 .. ky + 15], sharing center ky + 10.5 with the 22px keycap. */
+    dp_font_draw(fb, fw, fh, x, ky + 6, DP_FONT_SM, pal->dim, hints[i].label);
     x += lw + 20;
   }
 }
@@ -1631,8 +1645,8 @@ static void render_sheet_contents(
       dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
       int sw_x = sx + s->w - SHEET_ROW_PX - SHEET_SWITCH_W;
       int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
-      int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? dp_ui_key_width("M") : 0;
-      if (kw > 0) (void)dp_ui_draw_keycap(fb, fw, fh, sw_x - 10 - kw, sy + (s->h - 22) / 2, "M", pal, 0);
+      int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? sheet_keycap_width("M") : 0;
+      if (kw > 0) (void)draw_sheet_keycap(fb, fw, fh, sw_x - 10 - kw, sy + (s->h - 22) / 2, "M", pal, 0u);
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, ui->sound_on, pal);
       dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
                            sw_x - (kw > 0 ? (kw + 10) : 0) - (sx + SHEET_ROW_PX) - DP_TOK_ITEM_GAP,
@@ -1647,23 +1661,34 @@ static void render_sheet_contents(
       int px = sx + s->w - SHEET_ROW_PX - pw;
       dp_font_draw(fb, fw, fh, px, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->blue, pill);
 
-      char rsub[64];
+      char rval[32];
       int bw = ui->base_game_w > 0 ? ui->base_game_w : (ui->game_w > 0 ? ui->game_w : 240);
       int bh = ui->base_game_h > 0 ? ui->base_game_h : (ui->game_h > 0 ? ui->game_h : 160);
-      if (ui->display_scale == DP_DISPLAY_SCALE_AUTO) {
-        snprintf(rsub, sizeof rsub, "Largest square %dx%d", bw, bh);
-      } else if (ui->display_scale == DP_DISPLAY_SCALE_FIT) {
-        snprintf(rsub, sizeof rsub, "Fill window");
+      if (ui->display_scale == DP_DISPLAY_SCALE_AUTO || ui->display_scale == DP_DISPLAY_SCALE_FIT) {
+        float drx = 0.0f, dry = 0.0f, drw = 0.0f, drh = 0.0f;
+        int win_w = ui->win.w > 0 ? ui->win.w : L->w;
+        int win_h = ui->win.h > 0 ? ui->win.h : L->h;
+        dp_display_scale_rect(win_w, win_h, bw, bh, ui->display_scale, ui->integer_scale,
+                              ui->win.screen_step, &drx, &dry, &drw, &drh);
+        int rw_i = drw > 0.5f ? (int)(drw + 0.5f) : bw;
+        int rh_i = drh > 0.5f ? (int)(drh + 0.5f) : bh;
+        snprintf(rval, sizeof rval, "%dx%d", rw_i, rh_i);
       } else {
         int mult = (ui->display_scale >= DP_DISPLAY_SCALE_1X && ui->display_scale <= DP_DISPLAY_SCALE_4X)
           ? ui->display_scale : 1;
-        snprintf(rsub, sizeof rsub, "%dx%d pixels", bw * mult, bh * mult);
+        snprintf(rval, sizeof rval, "%dx%d", bw * mult, bh * mult);
       }
-      int tw_max = px - (sx + SHEET_ROW_PX) - DP_TOK_ITEM_GAP;
-      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY_TWO + dp_font_line_top(DP_FONT_15, 20),
+      int lx = sx + SHEET_ROW_PX;
+      int tw_max = px - lx - DP_TOK_ITEM_GAP;
+      dp_font_draw_clipped(fb, fw, fh, lx, sy + dp_font_line_top(DP_FONT_15, s->h),
                            tw_max, DP_FONT_15, pal->ink, "Resolution");
-      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY_TWO + 24 + dp_font_line_top(DP_FONT_13_5, 16),
-                           tw_max, DP_FONT_13_5, pal->dim, rsub);
+      int lbl_w = dp_font_measure(DP_FONT_15, "Resolution");
+      int vx = lx + lbl_w + 10;
+      int vw_max = px - vx - DP_TOK_ITEM_GAP;
+      if (vw_max >= 36) {
+        dp_font_draw_clipped(fb, fw, fh, vx, sy + dp_font_line_top(DP_FONT_13_5, s->h),
+                             vw_max, DP_FONT_13_5, pal->dim, rval);
+      }
     } else if (s->kind == STOP_OPACITY) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy, s->w - 4, s->h - 2, pal->hover);
       int tx = ox + L->slider_x;
@@ -1673,10 +1698,8 @@ static void render_sheet_contents(
       int pw = dp_font_measure(DP_FONT_13_5, pct_buf);
       dp_font_draw(fb, fw, fh, tx - pw - 10, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->dim, pct_buf);
       int tw_max = tx - pw - 10 - DP_TOK_ITEM_GAP - (sx + SHEET_ROW_PX);
-      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY_TWO + dp_font_line_top(DP_FONT_15, 20),
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
                            tw_max, DP_FONT_15, pal->ink, "Button opacity");
-      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY_TWO + 24 + dp_font_line_top(DP_FONT_13_5, 16),
-                           tw_max, DP_FONT_13_5, pal->dim, "Touch overlay");
       dp_ui_draw_notched_box(fb, fw, fh, tx, ty, L->slider_w, L->slider_h, pal->line, pal->line, 2);
       int fill_w = ((ui->touch_opacity - DP_TOUCH_OPACITY_MIN) * (L->slider_w - 4)) /
                    (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN);

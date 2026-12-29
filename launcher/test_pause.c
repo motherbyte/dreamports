@@ -367,7 +367,7 @@ static int check_pressed_row(dp_pause_ui *ui) {
       lines += across > 250;
     }
     if (lines != 4) return fail("the ring around the row should be seen whole above a notice");
-    if (row == 9 && ui->scroll_top != by_key + 66) return fail("a key should move the rows as far with a notice as without");
+    if (row == 9 && ui->scroll_top != by_key + 54) return fail("a key should move the rows as far with a notice as without");
     if (row == 10 && ui->scroll_top != end) return fail("the last row should bring the rows to their end");
     (void)dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra);
   }
@@ -571,8 +571,8 @@ static int check_slider_words(dp_pause_ui *ui) {
     for (int turn = 0; turn < 100; turn++) (void)dp_pause_ui_scroll_wheel(ui, -1);
     if (!find_slider(ui, &at)) return fail("the slider should be whole in sight at the rows' end");
     const int row = ui->focus;
-    /* the row is 64 high, with the slider in its middle */
-    for (int y = at.y - 22; y < at.y + at.h + 22; y++) {
+    /* the row is 52 high, with the slider in its middle */
+    for (int y = at.y - 18; y < at.y + at.h + 18; y++) {
       for (int x = 0; x < at.x - 6; x++) {
         ui->touch_opacity = 60;
         ui->focus = 0;
@@ -586,7 +586,7 @@ static int check_slider_words(dp_pause_ui *ui) {
         }
       }
     }
-    if (words < 64 * 100) return fail("though it should pick the row");
+    if (words < 52 * 100) return fail("though it should pick the row");
     for (int end = 0; end < 2; end++) {
       ui->touch_opacity = 60;
       act = dp_pause_ui_step_input(ui, 0u, 0, end ? at.x + at.w - 1 : at.x, at.y + at.h / 2, 1, &extra);
@@ -891,12 +891,12 @@ int main(void) {
   {
     int sizes = 0, opacities = 0;
     press_down_the_rows(ui, &sizes, &opacities);
-    if (sizes != 64 || opacities != 64) return fail("expected a row to pick a size in and one for the buttons' opacity");
+    if (sizes != 52 || opacities != 52) return fail("expected a row to pick a size in and one for the buttons' opacity");
     const int scroll = scroll_to_the_end(ui);
     ui->size_settled = 1;
-    if (scroll <= 66 || scroll_to_the_end(ui) != scroll - 66) return fail("without Resolution the rows should close up");
+    if (scroll <= 54 || scroll_to_the_end(ui) != scroll - 54) return fail("without Resolution the rows should close up");
     press_down_the_rows(ui, &sizes, &opacities);
-    if (sizes != 0 || opacities != 64) return fail("no press should pick a size that says nothing");
+    if (sizes != 0 || opacities != 52) return fail("no press should pick a size that says nothing");
     ui->focus = 8;
     if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOGGLE_SOUND ||
         dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
