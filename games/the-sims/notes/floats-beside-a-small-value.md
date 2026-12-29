@@ -1,4 +1,4 @@
-# One function with floats and a small value has no flags that give its bytes
+# One function with floats and a small value doesn't come out the same at -G0 or at -G8
 
 About: Switching on and the logos; 00154ED8; 002075F0; 00207F70; 001F1658
 
