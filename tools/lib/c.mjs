@@ -26,6 +26,7 @@ import { loadClang } from './clang.mjs';
 import { HERE } from './files.mjs';
 import { LOCAL, REPO } from './paths.mjs';
 import { ADDRESSES, pathsOf, PROOFS } from './proof-pieces.mjs';
+import { stretchFiles } from './stretches.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { BINARYEN_VERSION, binaryen } from './binaryen.mjs';
 import { TABLE, twinTable, WRITES_TABLE } from './twin-table.mjs';
@@ -1612,6 +1613,7 @@ function keptStacked(game, { sources, flags, all, twins }, as = 'game') {
   const made = [...['original.json', 'libraries.json'].flatMap(name => proofs.map(folder => join(REPO, folder, name))),
     ...[PROOFS, ADDRESSES].flatMap(name => proofs.flatMap(folder => pathsOf(HERE, folder, name))).map(path => join(REPO, path)),
     join(gameFolderOf(game.split('/')[0]), 'proof', 'names.json'),
+    ...stretchFiles(join(gameFolderOf(game.split('/')[0]), 'proof')),
     ...['gba/stack.mjs', 'gba/stack-worker.mjs', 'gba/stack-map.mjs', 'gba/thumb.mjs', 'gba/agbcc.mjs', 'gba/match.mjs', 'lib/c.mjs', 'lib/clang.mjs', 'lib/twins.mjs', 'lib/wasm-addresses.mjs', 'lib/binaryen.mjs'].map(name => join(REPO, 'tools', name))];
   for (const file of made) hash.update(`\0${relative(REPO, file)}\0`).update(existsSync(file) ? readFileSync(file) : '');
   for (const text of otherKind(as)) hash.update(`\0${text}`);

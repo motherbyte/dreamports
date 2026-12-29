@@ -25,6 +25,7 @@ import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText, wroteItself } from '../lib/proofs.mjs';
+import { inOrder } from '../lib/stretches.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { addressIn, runIn, twinsIn } from '../gba/match.mjs';
 import { GCC } from './gcc.mjs';
@@ -78,9 +79,8 @@ export function readCompiler(original, where) {
       throw new Error(`${where} needs each of the compiler's "stretches" with its first and last address, "from" and "to", as eight capital hexadecimal digits.`);
     }
     return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
-  }).sort((a, b) => a.from - b.from);
-  for (let i = 1; i < stretches.length; i++) if (stretches[i].from <= stretches[i - 1].to) throw new Error(`${where} has two of the compiler's "stretches" that overlap.`);
-  return { ...compilerOf(compiler, where, ''), stretches };
+  });
+  return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
 
 /** The way the original's code at `address` was built: a stretch's, or the game's own. */
