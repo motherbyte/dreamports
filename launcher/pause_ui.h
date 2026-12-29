@@ -27,6 +27,7 @@ extern "C" {
 #define DP_PAUSE_WIDTH DP_SETUP_WIDTH
 #define DP_PAUSE_HEIGHT DP_SETUP_HEIGHT
 #define DP_PAUSE_MOST_REWINDS 8
+#define DP_PAUSE_STATE_SLOTS 4
 
 typedef enum dp_pause_view {
   DP_PAUSE_VIEW_SETTINGS = 0,
@@ -34,7 +35,11 @@ typedef enum dp_pause_view {
   /* the game stopped by itself: what happened, Rewind where there is a moment to go back to, Send report, Quit */
   DP_PAUSE_VIEW_STOPPED = 2,
   /* dedicated game extras sub-view opened from the Extras button in Settings */
-  DP_PAUSE_VIEW_EXTRAS = 3
+  DP_PAUSE_VIEW_EXTRAS = 3,
+  /* Quick Save States + Game Speed + Screenshot tab */
+  DP_PAUSE_VIEW_STATES = 4,
+  /* Per-game/global Display, Filter, Aspect, Performance HUD, and Touch Controls tab */
+  DP_PAUSE_VIEW_DISPLAY = 5
 } dp_pause_view;
 
 typedef enum dp_pause_ui_action {
@@ -54,8 +59,45 @@ typedef enum dp_pause_ui_action {
   DP_PAUSE_ACT_REWIND = 13,
   DP_PAUSE_ACT_REWIND_PICK = 14,
   DP_PAUSE_ACT_SEND_REPORT = 15,
-  DP_PAUSE_ACT_VOLUME = 16
+  DP_PAUSE_ACT_VOLUME = 16,
+  DP_PAUSE_ACT_SCREENSHOT = 17,
+  DP_PAUSE_ACT_SPEED = 18,
+  DP_PAUSE_ACT_STATE_SAVE = 19,
+  DP_PAUSE_ACT_STATE_LOAD = 20,
+  DP_PAUSE_ACT_STATE_DELETE = 21,
+  DP_PAUSE_ACT_DISPLAY_SCOPE = 22,
+  DP_PAUSE_ACT_DISPLAY_RESET = 23,
+  DP_PAUSE_ACT_FILTER = 24,
+  DP_PAUSE_ACT_ASPECT = 25,
+  DP_PAUSE_ACT_FULLSCREEN = 26,
+  DP_PAUSE_ACT_PERF_HUD = 27,
+  DP_PAUSE_ACT_TOUCH_MODE = 28,
+  DP_PAUSE_ACT_TOUCH_HAPTICS = 29,
+  DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT = 30
 } dp_pause_ui_action;
+
+typedef struct dp_pause_state_slot {
+  int exists;
+  uint64_t timestamp_ms;
+  uint64_t bytes;
+  const uint32_t *thumb_pixels; /* optional RGBA8888 thumbnail, caller-owned */
+  int thumb_w;
+  int thumb_h;
+  int thumb_stride;
+} dp_pause_state_slot;
+
+typedef struct dp_pause_display_opts {
+  int is_game_scope;      /* 0 = Global, 1 = This game */
+  int has_game_override;  /* 1 shows Reset to global */
+  int aspect_mode;        /* 0 = Original, 1 = Integer, 2 = Fill */
+  int display_filter;     /* 0 = Sharp, 1 = LCD, 2 = CRT */
+  int fullscreen;
+  int can_fullscreen;
+  int perf_hud;           /* 0 = Off, 1 = FPS, 2 = Detailed */
+  int touch_mode;         /* 0 = Auto, 1 = On, 2 = Off */
+  int touch_haptics;      /* 0 = Off, 1 = Light, 2 = Strong */
+  int game_speed;         /* 50, 100, 200, 300 */
+} dp_pause_display_opts;
 
 typedef struct dp_pause_extra_item {
   char id[64];
@@ -192,6 +234,14 @@ typedef struct dp_pause_ui {
   uint32_t *blur_b;
   int blur_b_cap;
   uint32_t switch_anim_ms;
+
+  int states_supported;
+  dp_pause_state_slot state_slots[DP_PAUSE_STATE_SLOTS];
+  uint64_t states_now_ms;
+  int confirm_delete_slot;   /* -1 or 0..3 */
+  int confirm_delete_choice; /* 0 = Cancel, 1 = Delete */
+  dp_pause_display_opts display;
+  int game_speed;            /* synced with display.game_speed: 50, 100, 200, 300 */
 } dp_pause_ui;
 
 /** Initializes in-game Settings sheet state cleanly. */
@@ -275,6 +325,20 @@ int dp_pause_ui_volume(const dp_pause_ui *ui);
  * history is available (`count > 0`, shortest span first in `seconds`). Pass `count == 0` to hide.
  */
 void dp_pause_ui_set_rewind_available(dp_pause_ui *ui, const int *seconds, int count);
+
+/** Populates Save State slot metadata/thumbnails and whether quick states are supported for this game. */
+void dp_pause_ui_set_states(
+  dp_pause_ui *ui,
+  int supported,
+  const dp_pause_state_slot slots[DP_PAUSE_STATE_SLOTS],
+  uint64_t now_ms
+);
+
+/** Populates Display tab options (per-game/global scope, aspect, filter, fullscreen, HUD, touch, speed). */
+void dp_pause_ui_set_display(dp_pause_ui *ui, const dp_pause_display_opts *opts);
+
+/** Updates the active game speed percentage (`50`, `100`, `200`, or `300`). */
+void dp_pause_ui_set_speed(dp_pause_ui *ui, int speed_pct);
 
 /** Returns 1 while open/close/morph/row-rise/quit-cover/scroll/note/switch animations are running. */
 int dp_pause_ui_is_animating(const dp_pause_ui *ui);

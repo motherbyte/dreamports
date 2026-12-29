@@ -38,13 +38,107 @@ enum {
   STOP_REWIND_PICK = 14,
   STOP_REWIND_GO = 15,
   STOP_SEND = 16,
-  STOP_HEADER_BACK = 17
+  STOP_HEADER_BACK = 17,
+  STOP_SPEED = 18,
+  STOP_SCREENSHOT = 19,
+  STOP_STATE_LOAD = 20,
+  STOP_STATE_SAVE = 21,
+  STOP_STATE_DELETE = 22,
+  STOP_STATE_DEL_CANCEL = 23,
+  STOP_STATE_DEL_CONFIRM = 24,
+  STOP_DISPLAY_SCOPE = 25,
+  STOP_DISPLAY_RESET = 26,
+  STOP_DISP_ASPECT = 27,
+  STOP_DISP_FILTER = 28,
+  STOP_DISP_FULLSCREEN = 29,
+  STOP_DISP_PERF_HUD = 30,
+  STOP_DISP_TOUCH_MODE = 31,
+  STOP_DISP_TOUCH_HAPTICS = 32,
+  STOP_DISP_EDIT_TOUCH = 33
 };
 
-#define MAX_PAUSE_STOPS (18 + (int)DP_CATALOG_MAX_EXTRAS)
+#define MAX_PAUSE_STOPS (32 + (int)DP_CATALOG_MAX_EXTRAS)
 /* a switch as it shows, the 32 by 16 track in its 2 px frame (dp_ui_draw_switch) */
 #define SHEET_SWITCH_W (DP_TOK_SWITCH_W + 2 * DP_TOK_FRAME_PX)
 #define SHEET_SWITCH_H (DP_TOK_SWITCH_H + 2 * DP_TOK_FRAME_PX)
+#define PAUSE_SEG_H 30
+
+static const char *const PAUSE_TAB_LABS[3] = { "Play", "States", "Display" };
+static const char *const SPEED_LABS[4] = { "0.5x", "1x", "2x", "3x" };
+static const int SPEED_VALS[4] = { 50, 100, 200, 300 };
+static const char *const SCOPE_LABS[2] = { "Global", "This game" };
+static const char *const ASPECT_LABS[3] = { "Original", "Integer", "Fill" };
+static const char *const FILTER_LABS[3] = { "Sharp", "LCD", "CRT" };
+static const char *const HUD_LABS[3] = { "Off", "FPS", "Detailed" };
+static const char *const TMODE_LABS[3] = { "Auto", "On", "Off" };
+static const char *const HAPTICS_LABS[3] = { "Off", "Light", "Strong" };
+
+static int is_top_tab_view(dp_pause_view v) {
+  return v == DP_PAUSE_VIEW_SETTINGS || v == DP_PAUSE_VIEW_STATES || v == DP_PAUSE_VIEW_DISPLAY;
+}
+
+static int top_tab_index(dp_pause_view v) {
+  if (v == DP_PAUSE_VIEW_STATES) return 1;
+  if (v == DP_PAUSE_VIEW_DISPLAY) return 2;
+  return 0;
+}
+
+static dp_pause_view view_for_top_tab(int idx) {
+  if (idx == 1) return DP_PAUSE_VIEW_STATES;
+  if (idx == 2) return DP_PAUSE_VIEW_DISPLAY;
+  return DP_PAUSE_VIEW_SETTINGS;
+}
+
+static int speed_to_index(int speed_pct) {
+  if (speed_pct <= 75) return 0;
+  if (speed_pct <= 150) return 1;
+  if (speed_pct <= 250) return 2;
+  return 3;
+}
+
+static int clamp_speed_pct(int speed_pct) {
+  return SPEED_VALS[speed_to_index(speed_pct)];
+}
+
+static int compute_seg_widths(
+  const char *const *labels,
+  int count,
+  dp_font_style font,
+  int pad_x,
+  int max_w,
+  int *out_widths
+) {
+  int total = 0;
+  for (int i = 0; i < count; i++) {
+    int tw = dp_font_measure(font, labels[i]);
+    int lw = tw + pad_x * 2 + (i > 0 ? 2 : 0);
+    out_widths[i] = lw;
+    total += lw;
+  }
+  if (max_w > 0 && total + 4 > max_w && count > 0) {
+    int over = (total + 4) - max_w;
+    int each = (over + count - 1) / count;
+    int max_trim = pad_x > 4 ? (pad_x - 4) * 2 : 0;
+    if (each > max_trim) each = max_trim;
+    total = 0;
+    for (int i = 0; i < count; i++) {
+      out_widths[i] -= each;
+      if (out_widths[i] < 16) out_widths[i] = 16;
+      total += out_widths[i];
+    }
+  }
+  return total + 4;
+}
+
+static int hit_seg_widths(int px, int py, int seg_x, int seg_y, int seg_h, const int *widths, int count) {
+  if (py < seg_y || py >= seg_y + seg_h) return -1;
+  int lx = seg_x + 2;
+  for (int i = 0; i < count; i++) {
+    if (px >= lx && px < lx + widths[i]) return i;
+    lx += widths[i];
+  }
+  return -1;
+}
 
 typedef struct pause_stop {
   int kind;
@@ -91,6 +185,29 @@ typedef struct pause_layout {
   int left_grp_y, left_grp_h;
   int extra_grp_y, extra_grp_h;
   int pref_grp_y, pref_grp_h;
+  int show_tabs;
+  int tab_compact;
+  int tab_seg_x, tab_seg_y, tab_seg_w, tab_seg_h;
+  int tab_widths[3];
+  dp_font_style tab_font;
+  int tab_show_lr;
+  int tab_lb_x, tab_rb_x;
+  int show_paused_dot;
+  int paused_dot_x;
+  int show_cam;
+  int cam_x, cam_y, cam_w, cam_h;
+  int states_grid_cols;
+  int states_sub_y, states_sub_h;
+  int states_empty_y, states_empty_h;
+  int slot_card_x[DP_PAUSE_STATE_SLOTS];
+  int slot_card_y[DP_PAUSE_STATE_SLOTS];
+  int slot_card_w[DP_PAUSE_STATE_SLOTS];
+  int slot_card_h[DP_PAUSE_STATE_SLOTS];
+  int speed_seg_x, speed_seg_y, speed_seg_w, speed_seg_h;
+  int speed_widths[4];
+  dp_font_style speed_font;
+  int scope_seg_x, scope_seg_y, scope_seg_w, scope_seg_h;
+  int scope_widths[2];
   pause_stop stops[MAX_PAUSE_STOPS];
   int stop_count;
 } pause_layout;
@@ -375,7 +492,9 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
   int gap = compact ? 10 : (narrow ? 12 : 20);
   L->two_col = (ui->view == DP_PAUSE_VIEW_SETTINGS && !narrow) ? 1 : 0;
   int target_w = DP_TOK_COL_MAX_W;
-  if (ui->view == DP_PAUSE_VIEW_EXTRAS) target_w = 560;
+  if (ui->view == DP_PAUSE_VIEW_STATES) target_w = 620;
+  else if (ui->view == DP_PAUSE_VIEW_DISPLAY) target_w = 560;
+  else if (ui->view == DP_PAUSE_VIEW_EXTRAS) target_w = 560;
   else if (ui->view != DP_PAUSE_VIEW_SETTINGS) target_w = 500;
   else if (!L->two_col) target_w = 460;
 
@@ -387,12 +506,75 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
   L->head_h = compact ? DP_TOK_SHEET_HEAD_COMPACT_H : DP_TOK_SHEET_HEAD_H;
   int show_foot = (!compact && ui->input_mode != DP_UI_INPUT_TOUCH) ? 1 : 0;
   L->foot_h = show_foot ? DP_TOK_SHEET_FOOT_H : 0;
-  L->show_paused_badge = (ui->view == DP_PAUSE_VIEW_SETTINGS && !narrow && !compact) ? 1 : 0;
+  L->show_paused_badge = 0;
 
   int body_pad = (narrow || compact) ? DP_TOK_SHEET_PAD_NARROW_X : DP_TOK_SHEET_PAD_X;
   L->body_x = body_pad;
   L->body_w = L->sheet_w - body_pad * 2;
   if (L->body_w < 160) L->body_w = L->sheet_w - 8;
+
+  /* Top-level Pause 3-Tab Header (Play | States | Display) + pointer-only Camera icon inside head_h */
+  if (is_top_tab_view(ui->view)) {
+    L->show_tabs = 1;
+    L->tab_compact = (L->sheet_w < 540) ? 1 : 0;
+    int th = 34;
+    int ty = (L->head_h - 2 - th) / 2;
+    L->tab_seg_h = th;
+    L->tab_seg_y = ty;
+    L->show_paused_dot = 1;
+    L->paused_dot_x = body_pad;
+
+    if (L->sheet_w >= 300) {
+      L->show_cam = 1;
+      L->cam_w = 34;
+      L->cam_h = 34;
+      L->cam_x = L->sheet_w - body_pad - 34;
+      L->cam_y = ty;
+    }
+
+    int right_edge = L->show_cam ? (L->cam_x - 10) : (L->sheet_w - body_pad);
+    if (!L->tab_compact) {
+      int title_w = dp_font_measure(L->sheet_w >= 680 ? DP_FONT_22 : DP_FONT_16, "Settings");
+      int left_end = body_pad + 15 + title_w + 12;
+      int avail = right_edge - left_end;
+      L->tab_font = DP_FONT_13_5;
+      L->tab_seg_w = compute_seg_widths(PAUSE_TAB_LABS, 3, L->tab_font, 10, avail, L->tab_widths);
+      if (L->tab_seg_w > avail) {
+        L->tab_font = DP_FONT_12_5;
+        L->tab_seg_w = compute_seg_widths(PAUSE_TAB_LABS, 3, L->tab_font, 8, avail, L->tab_widths);
+      }
+      int lb_w = 0, rb_w = 0;
+      if (ui->input_mode == DP_UI_INPUT_PAD) {
+        lb_w = dp_ui_pad_chip_width("LB");
+        rb_w = dp_ui_pad_chip_width("RB");
+      } else if (ui->input_mode == DP_UI_INPUT_KEYS) {
+        lb_w = dp_ui_key_width("L");
+        rb_w = dp_ui_key_width("R");
+      }
+      int lr_tot = (lb_w > 0 && rb_w > 0) ? (lb_w + 6 + rb_w + 6) : 0;
+      if (lr_tot > 0 && L->tab_seg_w + lr_tot <= avail) {
+        L->tab_show_lr = 1;
+        L->tab_rb_x = right_edge - rb_w;
+        L->tab_seg_x = L->tab_rb_x - 6 - L->tab_seg_w;
+        L->tab_lb_x = L->tab_seg_x - 6 - lb_w;
+      } else {
+        L->tab_seg_x = right_edge - L->tab_seg_w;
+      }
+    } else {
+      int left_end = body_pad + 14;
+      int avail = right_edge - left_end;
+      L->tab_font = DP_FONT_12_5;
+      L->tab_seg_w = compute_seg_widths(PAUSE_TAB_LABS, 3, L->tab_font, 8, avail, L->tab_widths);
+      if (L->tab_seg_w > avail && L->show_cam) {
+        L->show_cam = 0;
+        right_edge = L->sheet_w - body_pad;
+        avail = right_edge - left_end;
+        L->tab_seg_w = compute_seg_widths(PAUSE_TAB_LABS, 3, L->tab_font, 6, avail, L->tab_widths);
+      }
+      L->tab_seg_x = left_end + (avail - L->tab_seg_w) / 2;
+      if (L->tab_seg_x < left_end) L->tab_seg_x = left_end;
+    }
+  }
 
   /* Place header Back at index 0 in sub-views so focus flows naturally top-to-bottom */
   int b_sz = 34;
@@ -476,6 +658,160 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
       L->extras_lbl_y = y;
       y += dp_font_line_height(DP_FONT_14) + DP_TOK_ITEM_GAP;
     }
+    y += body_pad;
+    L->content_h = y;
+  } else if (ui->view == DP_PAUSE_VIEW_STATES) {
+    int y = body_pad;
+    int side_by_side = (L->body_w >= 460) ? 1 : 0;
+    if (side_by_side) {
+      int sp_w = (L->body_w * 58) / 100;
+      if (sp_w < 248) sp_w = 248;
+      if (sp_w > L->body_w - 160) sp_w = L->body_w - 160;
+      int sh_x = L->body_x + sp_w + DP_TOK_ITEM_GAP;
+      int sh_w = (L->body_x + L->body_w) - sh_x;
+      add_stop(L, STOP_SPEED, -1, COL_LEFT, L->body_x, y, sp_w, 44, 0, 1, 1);
+      add_stop(L, STOP_SCREENSHOT, -1, COL_RIGHT, sh_x, y, sh_w, 44, 0, 1, 1);
+      L->speed_font = DP_FONT_12_5;
+      int lbl_w = dp_font_measure(DP_FONT_13_5, "Speed");
+      int seg_avail = sp_w - 24 - lbl_w - 8;
+      L->speed_seg_w = compute_seg_widths(SPEED_LABS, 4, L->speed_font, 8, seg_avail, L->speed_widths);
+      L->speed_seg_h = PAUSE_SEG_H;
+      L->speed_seg_x = L->body_x + sp_w - 10 - L->speed_seg_w;
+      L->speed_seg_y = y + (44 - L->speed_seg_h) / 2;
+      y += 44 + 10;
+    } else {
+      add_stop(L, STOP_SPEED, -1, COL_LEFT, L->body_x, y, L->body_w, 44, 0, 1, 1);
+      L->speed_font = DP_FONT_12_5;
+      int lbl_w = dp_font_measure(DP_FONT_13_5, "Speed");
+      int seg_avail = L->body_w - 24 - lbl_w - 8;
+      L->speed_seg_w = compute_seg_widths(SPEED_LABS, 4, L->speed_font, 7, seg_avail, L->speed_widths);
+      L->speed_seg_h = PAUSE_SEG_H;
+      L->speed_seg_x = L->body_x + L->body_w - 10 - L->speed_seg_w;
+      L->speed_seg_y = y + (44 - L->speed_seg_h) / 2;
+      y += 44 + 8;
+      add_stop(L, STOP_SCREENSHOT, -1, COL_LEFT, L->body_x, y, L->body_w, 42, 0, 1, 1);
+      y += 42 + 10;
+    }
+
+    L->states_sub_y = y;
+    int sub_lines = wrap_lines(DP_FONT_12_5, L->body_w, "Quick states stay separate from in-game saves.");
+    L->states_sub_h = sub_lines * (dp_font_line_height(DP_FONT_12_5) + 4);
+    y += L->states_sub_h + 10;
+
+    if (!ui->states_supported) {
+      L->states_empty_y = y;
+      L->states_empty_h = 84;
+      y += L->states_empty_h + body_pad;
+    } else {
+      int cols = (L->sheet_w >= 560) ? 2 : 1;
+      int gutter = DP_TOK_ITEM_GAP;
+      int card_w = (cols == 2) ? (L->body_w - gutter) / 2 : L->body_w;
+      int card_h = 12 + 65 + 10 + 38 + 12;
+      L->states_grid_cols = cols;
+      for (int slot = 0; slot < DP_PAUSE_STATE_SLOTS; slot++) {
+        int r = slot / cols;
+        int c = slot % cols;
+        int cx = L->body_x + c * (card_w + gutter);
+        int cy = y + r * (card_h + gutter);
+        L->slot_card_x[slot] = cx;
+        L->slot_card_y[slot] = cy;
+        L->slot_card_w[slot] = card_w;
+        L->slot_card_h[slot] = card_h;
+        int bx = cx + 12;
+        int by = cy + 12 + 65 + 10;
+        int bw = card_w - 24;
+        int bh = 38;
+        if (ui->confirm_delete_slot == slot) {
+          int bgap = 6;
+          int del_w = dp_font_measure(DP_FONT_13_5, "Delete") + 20;
+          int can_w = dp_font_measure(DP_FONT_13_5, "Cancel") + 20;
+          int lbl_min = dp_font_measure(DP_FONT_12_5, "Delete?") + 8;
+          if (lbl_min + can_w + bgap + del_w > bw) {
+            can_w = (bw - bgap) / 2;
+            del_w = bw - bgap - can_w;
+            add_stop(L, STOP_STATE_DEL_CANCEL, slot, c, bx, by, can_w, bh, 4 + slot, 1, 0);
+            add_stop(L, STOP_STATE_DEL_CONFIRM, slot, c, bx + can_w + bgap, by, del_w, bh, 4 + slot, 0, 1);
+          } else {
+            int dx = bx + bw - del_w;
+            int kx = dx - bgap - can_w;
+            add_stop(L, STOP_STATE_DEL_CANCEL, slot, c, kx, by, can_w, bh, 4 + slot, 1, 0);
+            add_stop(L, STOP_STATE_DEL_CONFIRM, slot, c, dx, by, del_w, bh, 4 + slot, 0, 1);
+          }
+        } else if (!ui->state_slots[slot].exists) {
+          add_stop(L, STOP_STATE_SAVE, slot, c, bx, by, bw, bh, 4 + slot, 1, 1);
+        } else {
+          int bgap = 6;
+          int w0 = (bw - bgap * 2) * 38 / 100;
+          int w1 = (bw - bgap * 2) * 31 / 100;
+          int w2 = bw - bgap * 2 - w0 - w1;
+          add_stop(L, STOP_STATE_LOAD, slot, c, bx, by, w0, bh, 4 + slot, 1, 0);
+          add_stop(L, STOP_STATE_SAVE, slot, c, bx + w0 + bgap, by, w1, bh, 4 + slot, 0, 0);
+          add_stop(L, STOP_STATE_DELETE, slot, c, bx + w0 + bgap + w1 + bgap, by, w2, bh, 4 + slot, 0, 1);
+        }
+      }
+      int rows = (DP_PAUSE_STATE_SLOTS + cols - 1) / cols;
+      y += rows * card_h + (rows - 1) * gutter + body_pad;
+    }
+    L->content_h = y;
+  } else if (ui->view == DP_PAUSE_VIEW_DISPLAY) {
+    int y = body_pad;
+    int reset_w = ui->display.has_game_override ? (dp_font_measure(DP_FONT_12_5, "Reset to global") + 22) : 0;
+    int scope_seg_avail = L->body_w - 24 - dp_font_measure(DP_FONT_13_5, "Applies to") - 10;
+    if (reset_w > 0 && L->body_w >= 440) scope_seg_avail -= (reset_w + 10);
+    L->scope_seg_w = compute_seg_widths(SCOPE_LABS, 2, DP_FONT_13_5, 10, scope_seg_avail, L->scope_widths);
+    L->scope_seg_h = PAUSE_SEG_H;
+    if (reset_w > 0 && L->body_w >= 440) {
+      int sc_w = L->body_w - reset_w - 10;
+      add_stop(L, STOP_DISPLAY_SCOPE, -1, COL_LEFT, L->body_x, y, sc_w, 42, 0, 1, 1);
+      add_stop(L, STOP_DISPLAY_RESET, -1, COL_RIGHT, L->body_x + sc_w + 10, y, reset_w, 42, 0, 1, 1);
+      L->scope_seg_x = L->body_x + sc_w - 10 - L->scope_seg_w;
+      L->scope_seg_y = y + (42 - L->scope_seg_h) / 2;
+      y += 42 + 12;
+    } else {
+      add_stop(L, STOP_DISPLAY_SCOPE, -1, COL_LEFT, L->body_x, y, L->body_w, 42, 0, 1, 1);
+      L->scope_seg_x = L->body_x + L->body_w - 10 - L->scope_seg_w;
+      L->scope_seg_y = y + (42 - L->scope_seg_h) / 2;
+      y += 42 + 8;
+      if (reset_w > 0) {
+        add_stop(L, STOP_DISPLAY_RESET, -1, COL_LEFT, L->body_x, y, L->body_w, 38, 0, 1, 1);
+        y += 38 + 10;
+      } else {
+        y += 4;
+      }
+    }
+
+    int d_rows[10];
+    int d_cnt = 0;
+    if (!ui->size_settled) d_rows[d_cnt++] = STOP_RES_SCALE;
+    d_rows[d_cnt++] = STOP_DISP_ASPECT;
+    d_rows[d_cnt++] = STOP_DISP_FILTER;
+    if (ui->display.can_fullscreen) d_rows[d_cnt++] = STOP_DISP_FULLSCREEN;
+    d_rows[d_cnt++] = STOP_DISP_PERF_HUD;
+    d_rows[d_cnt++] = STOP_DISP_TOUCH_MODE;
+    if (ui->display.touch_mode != 2) {
+      d_rows[d_cnt++] = STOP_DISP_TOUCH_HAPTICS;
+      d_rows[d_cnt++] = STOP_OPACITY;
+    }
+    d_rows[d_cnt++] = STOP_DISP_EDIT_TOUCH;
+
+    L->pref_grp_y = y;
+    L->right_x = L->body_x;
+    L->right_w = L->body_w;
+    int pref_h = 52;
+    for (int i = 0; i < d_cnt; i++) {
+      if (i > 0) y += 2;
+      add_stop(L, d_rows[i], -1, COL_LEFT, L->body_x, y, L->body_w, pref_h, 3, i == 0, i + 1 == d_cnt);
+      if (d_rows[i] == STOP_OPACITY) {
+        L->slider_w = 112;
+        if (L->slider_w > L->body_w / 3) L->slider_w = L->body_w / 3;
+        if (L->slider_w < 56) L->slider_w = 56;
+        L->slider_h = 16;
+        L->slider_x = L->body_x + L->body_w - SHEET_ROW_PX - L->slider_w;
+        L->slider_y = y + (pref_h - L->slider_h) / 2;
+      }
+      y += pref_h;
+    }
+    L->pref_grp_h = y - L->pref_grp_y;
     y += body_pad;
     L->content_h = y;
   } else {
@@ -596,7 +932,8 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
      finger may be on one. The sheet grows down for it where the window has the room; where it hasn't, the rows end with
      that room at any time, so the last of them, with the ring around it, can be seen above the notice. */
   int grow = 0;
-  if (ui->view == DP_PAUSE_VIEW_SETTINGS || ui->view == DP_PAUSE_VIEW_EXTRAS) {
+  if (ui->view == DP_PAUSE_VIEW_SETTINGS || ui->view == DP_PAUSE_VIEW_EXTRAS ||
+      ui->view == DP_PAUSE_VIEW_STATES || ui->view == DP_PAUSE_VIEW_DISPLAY) {
     L->note_cuts = L->head_h + L->content_h + L->foot_h + 2 * NOTE_ROOM > max_sh;
     if (ui->note[0]) L->note_h = L->note_cuts ? NOTE_CUT_ROOM : NOTE_ROOM;
     if (L->note_cuts) L->content_h += NOTE_CUT_ROOM + 4 - body_pad;
@@ -1023,6 +1360,9 @@ void dp_pause_ui_init(dp_pause_ui *ui) {
   ui->view = DP_PAUSE_VIEW_SETTINGS;
   ui->motion = DP_MOTION_FULL;
   ui->last_sound = -1;
+  ui->confirm_delete_slot = -1;
+  ui->game_speed = 100;
+  ui->display.game_speed = 100;
 }
 
 void dp_pause_ui_free(dp_pause_ui *ui) {
@@ -1250,6 +1590,55 @@ void dp_pause_ui_set_rewind_available(dp_pause_ui *ui, const int *seconds, int c
   if (ui->settings_rewind_pick < 0) ui->settings_rewind_pick = 0;
 }
 
+void dp_pause_ui_set_states(
+  dp_pause_ui *ui,
+  int supported,
+  const dp_pause_state_slot slots[DP_PAUSE_STATE_SLOTS],
+  uint64_t now_ms
+) {
+  if (!ui) return;
+  ui->states_supported = supported ? 1 : 0;
+  ui->states_now_ms = now_ms;
+  if (slots) {
+    memcpy(ui->state_slots, slots, sizeof ui->state_slots);
+  } else {
+    memset(ui->state_slots, 0, sizeof ui->state_slots);
+  }
+  if (ui->confirm_delete_slot >= 0 && ui->confirm_delete_slot < DP_PAUSE_STATE_SLOTS &&
+      (!ui->states_supported || !ui->state_slots[ui->confirm_delete_slot].exists)) {
+    ui->confirm_delete_slot = -1;
+  }
+}
+
+void dp_pause_ui_set_display(dp_pause_ui *ui, const dp_pause_display_opts *opts) {
+  if (!ui) return;
+  if (!opts) {
+    memset(&ui->display, 0, sizeof ui->display);
+    ui->display.game_speed = 100;
+    ui->game_speed = 100;
+    return;
+  }
+  ui->display = *opts;
+  ui->display.is_game_scope = opts->is_game_scope ? 1 : 0;
+  ui->display.has_game_override = opts->has_game_override ? 1 : 0;
+  ui->display.aspect_mode = clamp_int(opts->aspect_mode, 0, 2);
+  ui->display.display_filter = clamp_int(opts->display_filter, 0, 2);
+  ui->display.fullscreen = opts->fullscreen ? 1 : 0;
+  ui->display.can_fullscreen = opts->can_fullscreen ? 1 : 0;
+  ui->display.perf_hud = clamp_int(opts->perf_hud, 0, 2);
+  ui->display.touch_mode = clamp_int(opts->touch_mode, 0, 2);
+  ui->display.touch_haptics = clamp_int(opts->touch_haptics, 0, 2);
+  ui->display.game_speed = opts->game_speed > 0 ? clamp_speed_pct(opts->game_speed) : clamp_speed_pct(ui->game_speed);
+  ui->game_speed = ui->display.game_speed;
+}
+
+void dp_pause_ui_set_speed(dp_pause_ui *ui, int speed_pct) {
+  if (!ui) return;
+  int clamped = clamp_speed_pct(speed_pct);
+  ui->game_speed = clamped;
+  ui->display.game_speed = clamped;
+}
+
 int dp_pause_ui_is_animating(const dp_pause_ui *ui) {
   if (!ui) return 0;
   if (ui->open_anim || (ui->close_anim && !ui->close_finished) || ui->morph_anim ||
@@ -1444,28 +1833,167 @@ static void draw_chevron(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba
   dp_ui_fill_rect(fb, w, h, x, y + 8, 2, 2, rgba);
 }
 
-static void draw_paused_badge(
+static void draw_camera_icon(uint32_t *fb, int w, int h, int x, int y, uint32_t rgba, uint32_t cut_bg) {
+  /* 16x12 pixel camera icon: viewfinder bump, solid body, hollow lens ring + center dot */
+  dp_ui_fill_rect(fb, w, h, x + 5, y, 6, 2, rgba);
+  dp_ui_fill_rect(fb, w, h, x, y + 2, 16, 10, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 5, y + 4, 6, 6, cut_bg);
+  dp_ui_fill_rect(fb, w, h, x + 7, y + 6, 2, 2, rgba);
+  dp_ui_fill_rect(fb, w, h, x + 12, y + 4, 2, 2, cut_bg);
+}
+
+static void draw_paused_bars(uint32_t *fb, int w, int h, int x, int y, const dp_theme_palette *pal, int bright) {
+  uint32_t bar_col = bright ? pal->blue : blend_px(pal->paper, pal->blue, 64u);
+  dp_ui_fill_rect(fb, w, h, x, y, 2, 9, bar_col);
+  dp_ui_fill_rect(fb, w, h, x + 5, y, 2, 9, bar_col);
+}
+
+static void format_state_time(uint64_t ts_ms, uint64_t now_ms, char *out, size_t cap) {
+  if (!out || cap == 0u) return;
+  if (ts_ms == 0u) {
+    snprintf(out, cap, "Saved");
+    return;
+  }
+  unsigned hh = (unsigned)((ts_ms / 3600000ULL) % 24ULL);
+  unsigned mm = (unsigned)((ts_ms / 60000ULL) % 60ULL);
+  if (now_ms > 0u) {
+    int64_t day_now = (int64_t)(now_ms / 86400000ULL);
+    int64_t day_ts = (int64_t)(ts_ms / 86400000ULL);
+    int64_t diff = day_now - day_ts;
+    if (diff == 0) {
+      snprintf(out, cap, "Today %02u:%02u", hh, mm);
+      return;
+    }
+    if (diff == 1) {
+      snprintf(out, cap, "Yesterday %02u:%02u", hh, mm);
+      return;
+    }
+  }
+  dp_ui_format_date_ms((int64_t)ts_ms, out, cap);
+  if (!out[0]) snprintf(out, cap, "Saved");
+}
+
+static void format_state_bytes(uint64_t bytes, char *out, size_t cap) {
+  if (!out || cap == 0u) return;
+  if (bytes == 0u) {
+    out[0] = '\0';
+    return;
+  }
+  if (bytes < 1024u) {
+    snprintf(out, cap, "%u B", (unsigned)bytes);
+  } else if (bytes < 1048576u) {
+    snprintf(out, cap, "%u KiB", (unsigned)((bytes + 512u) / 1024u));
+  } else {
+    snprintf(out, cap, "%.1f MiB", (double)bytes / 1048576.0);
+  }
+}
+
+static void blit_thumb_rgba(
   uint32_t *fb,
-  int w,
-  int h,
-  int right_x,
-  int head_mid_y,
-  const dp_theme_palette *pal,
-  int bars_bright
+  int fw,
+  int fh,
+  int dx,
+  int dy,
+  int dw,
+  int dh,
+  const uint32_t *src,
+  int sw,
+  int sh,
+  int stride
 ) {
-  const char *lbl = "Paused";
-  int tw = dp_font_measure(DP_FONT_13_5, lbl);
-  int bw = 8 + 7 + 8 + tw + 8;
-  int bh = 26;
-  int bx = right_x - bw;
-  int by = head_mid_y - bh / 2;
-  dp_ui_draw_notched_box(fb, w, h, bx, by, bw, bh, pal->paper, pal->line, 2);
-  /* Web sheet-paused: blue 7x9 bars blinking 1.2s alternate (100% -> 25%) */
-  uint32_t bar_col = bars_bright ? pal->blue : blend_px(pal->paper, pal->blue, 64u);
-  dp_ui_fill_rect(fb, w, h, bx + 8, by + 8, 2, 9, bar_col);
-  dp_ui_fill_rect(fb, w, h, bx + 13, by + 8, 2, 9, bar_col);
-  int ty = by + dp_font_line_top(DP_FONT_13_5, bh);
-  dp_font_draw(fb, w, h, bx + 23, ty, DP_FONT_13_5, pal->dim, lbl);
+  if (!fb || !src || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+  int st = stride > 0 ? stride : sw;
+  int x0 = clamp_int(dx, 0, fw);
+  int y0 = clamp_int(dy, 0, fh);
+  int x1 = clamp_int(dx + dw, 0, fw);
+  int y1 = clamp_int(dy + dh, 0, fh);
+  for (int y = y0; y < y1; y++) {
+    int sy = ((y - dy) * sh) / dh;
+    if (sy >= sh) sy = sh - 1;
+    const uint32_t *srow = src + (size_t)sy * (size_t)st;
+    uint32_t *drow = fb + (size_t)y * (size_t)fw;
+    for (int x = x0; x < x1; x++) {
+      int sx = ((x - dx) * sw) / dw;
+      if (sx >= sw) sx = sw - 1;
+      drow[x] = srow[sx] | 0xFF000000u;
+    }
+  }
+}
+
+static void disp_seg_info(
+  const dp_pause_ui *ui,
+  int kind,
+  const char **out_label,
+  const char *const **out_opts,
+  int *out_count,
+  int *out_active
+) {
+  *out_label = "";
+  *out_opts = NULL;
+  *out_count = 0;
+  *out_active = 0;
+  switch (kind) {
+    case STOP_DISP_ASPECT:
+      *out_label = "Aspect";
+      *out_opts = ASPECT_LABS;
+      *out_count = 3;
+      *out_active = clamp_int(ui->display.aspect_mode, 0, 2);
+      break;
+    case STOP_DISP_FILTER:
+      *out_label = "Filter";
+      *out_opts = FILTER_LABS;
+      *out_count = 3;
+      *out_active = clamp_int(ui->display.display_filter, 0, 2);
+      break;
+    case STOP_DISP_PERF_HUD:
+      *out_label = "Performance HUD";
+      *out_opts = HUD_LABS;
+      *out_count = 3;
+      *out_active = clamp_int(ui->display.perf_hud, 0, 2);
+      break;
+    case STOP_DISP_TOUCH_MODE:
+      *out_label = "Touch controls";
+      *out_opts = TMODE_LABS;
+      *out_count = 3;
+      *out_active = clamp_int(ui->display.touch_mode, 0, 2);
+      break;
+    case STOP_DISP_TOUCH_HAPTICS:
+      *out_label = "Touch haptics";
+      *out_opts = HAPTICS_LABS;
+      *out_count = 3;
+      *out_active = clamp_int(ui->display.touch_haptics, 0, 2);
+      break;
+    default:
+      break;
+  }
+}
+
+static void disp_seg_geom(
+  const pause_stop *s,
+  const char *label,
+  const char *const *opts,
+  int count,
+  int *out_seg_x,
+  int *out_seg_y,
+  int *out_seg_w,
+  int *out_seg_h,
+  int out_widths[4],
+  dp_font_style *out_font
+) {
+  int lbl_w = dp_font_measure(DP_FONT_15, label);
+  int avail = s->w - SHEET_ROW_PX * 2 - lbl_w - 12;
+  if (avail < 120) avail = s->w - SHEET_ROW_PX * 2 - 76;
+  dp_font_style font = DP_FONT_13_5;
+  int sw = compute_seg_widths(opts, count, font, 10, avail, out_widths);
+  if (sw > avail) {
+    font = DP_FONT_12_5;
+    sw = compute_seg_widths(opts, count, font, 7, avail, out_widths);
+  }
+  *out_font = font;
+  *out_seg_w = sw;
+  *out_seg_h = PAUSE_SEG_H;
+  *out_seg_x = s->x + s->w - SHEET_ROW_PX - sw;
+  *out_seg_y = s->y + (s->h - PAUSE_SEG_H) / 2;
 }
 
 static uint32_t pad_face_color(const dp_theme_palette *pal, dp_theme_mode mode, const char *k) {
@@ -1527,20 +2055,31 @@ static void draw_footer(
   dp_ui_fill_rect(fb, fw, fh, sx0, fy, sw, 2, pal->line);
 
   int use_pad = (ui->input_mode == DP_UI_INPUT_PAD);
-  typedef struct { const char *k; const char *label; int color_face; int deeper_only; int is_close_combo; } fhint;
+  typedef struct { const char *k; const char *label; int color_face; int show_kind; int is_close_combo; } fhint;
+  /* show_kind: 0=always, 1=deeper only (QUIT/EXTRAS), 2=top tabs only (SETTINGS/STATES/DISPLAY) */
   static const fhint KEY_HINTS[] = {
-    { NULL, "Move", 0, 0, 0 }, { "Z", "Pick", 0, 0, 0 }, { "Esc", "Back", 0, 0, 0 }, { "H", "Close", 0, 1, 0 }
+    { NULL, "Move", 0, 0, 0 },
+    { "Z", "Pick", 0, 0, 0 },
+    { "Esc", "Back", 0, 0, 0 },
+    { "L/R", "Tabs", 0, 2, 0 },
+    { "H", "Close", 0, 1, 0 }
   };
   static const fhint PAD_HINTS[] = {
-    { "D-pad", "Move", 0, 0, 0 }, { "A", "Pick", 1, 0, 0 }, { "B", "Back", 1, 0, 0 }, { NULL, "Close", 0, 1, 1 }
+    { "D-pad", "Move", 0, 0, 0 },
+    { "A", "Pick", 1, 0, 0 },
+    { "B", "Back", 1, 0, 0 },
+    { "LB/RB", "Tabs", 0, 2, 0 },
+    { NULL, "Close", 0, 1, 1 }
   };
   const fhint *hints = use_pad ? PAD_HINTS : KEY_HINTS;
-  int deeper = (ui->view != DP_PAUSE_VIEW_SETTINGS);
+  int top_tabs = is_top_tab_view(ui->view);
+  int deeper = (ui->view == DP_PAUSE_VIEW_QUIT || ui->view == DP_PAUSE_VIEW_EXTRAS);
   int avail_w = sw - L->body_x * 2;
   int total_w = 0;
   int shown = 0;
-  for (int i = 0; i < 4; i++) {
-    if (hints[i].deeper_only && !deeper) continue;
+  for (int i = 0; i < 5; i++) {
+    if (hints[i].show_kind == 1 && !deeper) continue;
+    if (hints[i].show_kind == 2 && !top_tabs) continue;
     if (ui->view == DP_PAUSE_VIEW_STOPPED && i >= 2) continue;
     int kw = use_pad
       ? (hints[i].is_close_combo ? pad_close_combo_width() : dp_ui_pad_chip_width(hints[i].k))
@@ -1558,8 +2097,9 @@ static void draw_footer(
   int x = sx0 + L->body_x;
   int row_mid = fy + 2 + (L->foot_h - 2) / 2;
 
-  for (int i = 0; i < 4; i++) {
-    if (hints[i].deeper_only && !deeper) continue;
+  for (int i = 0; i < 5; i++) {
+    if (hints[i].show_kind == 1 && !deeper) continue;
+    if (hints[i].show_kind == 2 && !top_tabs) continue;
     /* nothing goes back from a game that stopped */
     if (ui->view == DP_PAUSE_VIEW_STOPPED && i >= 2) continue;
     int kw = use_pad
@@ -1659,44 +2199,79 @@ static void render_sheet_contents(
   dp_ui_fill_rect(fb, fw, fh, ox, oy + L->head_h - 2, sw, 2, pal->line);
   int head_mid = oy + (L->head_h - 2) / 2;
   int title_x = ox + L->body_x;
-  if (L->back_w > 0) {
-    int bhov = pt_in(hx, hy, ox + L->back_x, oy + L->back_y, L->back_w, L->back_h);
-    int bpress = (bhov && ui->mouse_down) ? 2 : 0;
-    int bfocus = (ui->keyed && ui->focus >= 0 && ui->focus < L->stop_count &&
-                  L->stops[ui->focus].kind == STOP_HEADER_BACK);
-    dp_ui_draw_notched_box(fb, fw, fh, ox + L->back_x, oy + L->back_y + bpress, L->back_w, L->back_h,
-                           bhov ? pal->hover : pal->paper, pal->line, 2);
-    dp_ui_draw_pixel_icon_fit(fb, fw, fh, ox + L->back_x + 10, oy + L->back_y + bpress + 10, 14, 14, DP_ICON_BACK, pal->ink);
-    if (bfocus) {
-      dp_ui_draw_outline(fb, fw, fh, ox + L->back_x, oy + L->back_y + bpress, L->back_w, L->back_h,
-                         DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
-    }
-    title_x = ox + L->back_x + L->back_w + DP_TOK_ITEM_GAP;
-  }
-
-  const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?"
-    : (ui->view == DP_PAUSE_VIEW_STOPPED) ? "The game stopped"
-    : (ui->view == DP_PAUSE_VIEW_EXTRAS) ? "Extras" : "Settings";
-  char ex_head_note[48] = "";
-  int ex_head_w = 0;
-  if (ui->view == DP_PAUSE_VIEW_EXTRAS && L->w > 500 && L->h > 500) {
-    format_extras_summary(ui, ex_head_note, sizeof ex_head_note);
-    if (ex_head_note[0]) ex_head_w = dp_font_measure(DP_FONT_13_5, ex_head_note);
-  }
-  int right_reserve = L->show_paused_badge ? (116 + L->body_x)
-    : (ex_head_w > 0 ? (ex_head_w + DP_TOK_SECTION_GAP + L->body_x) : L->body_x);
-  int right_limit = ox + sw - right_reserve;
-  dp_font_style tstyle = (L->h > 500 && dp_font_measure(DP_FONT_22, title) <= right_limit - title_x)
-    ? DP_FONT_22 : DP_FONT_16;
-  dp_font_draw_clipped(fb, fw, fh, title_x, oy + dp_font_line_top(tstyle, L->head_h - 2),
-                       right_limit - title_x, tstyle, pal->ink, title);
-
-  if (L->show_paused_badge) {
+  if (L->show_tabs) {
     int bright = (ui->motion == DP_MOTION_CALM) ? 1 : (ui->blink_ms < 1200u);
-    draw_paused_badge(fb, fw, fh, ox + sw - L->body_x, head_mid, pal, bright);
-  } else if (ex_head_w > 0 && right_limit > title_x + 48) {
-    dp_font_draw(fb, fw, fh, ox + sw - L->body_x - ex_head_w,
-                 oy + dp_font_line_top(DP_FONT_13_5, L->head_h - 2), DP_FONT_13_5, pal->dim, ex_head_note);
+    if (L->show_paused_dot) {
+      draw_paused_bars(fb, fw, fh, ox + L->paused_dot_x, head_mid - 4, pal, bright);
+    }
+    if (!L->tab_compact) {
+      int tx = ox + L->paused_dot_x + 15;
+      dp_font_style tstyle = (L->sheet_w >= 680) ? DP_FONT_22 : DP_FONT_16;
+      int max_tw = (L->tab_show_lr ? (ox + L->tab_lb_x) : (ox + L->tab_seg_x)) - tx - 8;
+      if (max_tw > 24) {
+        dp_font_draw_clipped(fb, fw, fh, tx, oy + dp_font_line_top(tstyle, L->head_h - 2),
+                             max_tw, tstyle, pal->ink, "Settings");
+      }
+    }
+    if (L->tab_show_lr) {
+      if (ui->input_mode == DP_UI_INPUT_PAD) {
+        dp_ui_draw_pad_chip_raw(fb, fw, fh, ox + L->tab_lb_x, head_mid - 10, "LB", 0u, pal);
+        dp_ui_draw_pad_chip_raw(fb, fw, fh, ox + L->tab_rb_x, head_mid - 10, "RB", 0u, pal);
+      } else if (ui->input_mode == DP_UI_INPUT_KEYS) {
+        (void)dp_ui_draw_keycap(fb, fw, fh, ox + L->tab_lb_x, head_mid - 11, "L", pal, 0);
+        (void)dp_ui_draw_keycap(fb, fw, fh, ox + L->tab_rb_x, head_mid - 11, "R", pal, 0);
+      }
+    }
+    int tab_hov = hit_seg_widths(hx, hy, ox + L->tab_seg_x, oy + L->tab_seg_y, L->tab_seg_h, L->tab_widths, 3);
+    int tab_prs = (tab_hov >= 0 && ui->mouse_down) ? tab_hov : -1;
+    dp_ui_draw_seg_ex(fb, fw, fh, ox + L->tab_seg_x, oy + L->tab_seg_y, L->tab_seg_w, L->tab_seg_h,
+                      PAUSE_TAB_LABS, L->tab_widths, 3, top_tab_index(ui->view), tab_hov, -1, tab_prs, -1,
+                      L->tab_font, pal);
+    if (L->show_cam) {
+      int chov = pt_in(hx, hy, ox + L->cam_x, oy + L->cam_y, L->cam_w, L->cam_h);
+      int cpress = (chov && ui->mouse_down) ? 2 : 0;
+      uint32_t cbg = chov ? pal->hover : pal->paper;
+      dp_ui_draw_notched_outer(fb, fw, fh, ox + L->cam_x, oy + L->cam_y + cpress, L->cam_w, L->cam_h,
+                               cbg, chov ? pal->sky : pal->line);
+      draw_camera_icon(fb, fw, fh, ox + L->cam_x + (L->cam_w - 16) / 2,
+                       oy + L->cam_y + cpress + (L->cam_h - 12) / 2, pal->ink, cbg);
+    }
+  } else {
+    if (L->back_w > 0) {
+      int bhov = pt_in(hx, hy, ox + L->back_x, oy + L->back_y, L->back_w, L->back_h);
+      int bpress = (bhov && ui->mouse_down) ? 2 : 0;
+      int bfocus = (ui->keyed && ui->focus >= 0 && ui->focus < L->stop_count &&
+                    L->stops[ui->focus].kind == STOP_HEADER_BACK);
+      dp_ui_draw_notched_box(fb, fw, fh, ox + L->back_x, oy + L->back_y + bpress, L->back_w, L->back_h,
+                             bhov ? pal->hover : pal->paper, pal->line, 2);
+      dp_ui_draw_pixel_icon_fit(fb, fw, fh, ox + L->back_x + 10, oy + L->back_y + bpress + 10, 14, 14, DP_ICON_BACK, pal->ink);
+      if (bfocus) {
+        dp_ui_draw_outline(fb, fw, fh, ox + L->back_x, oy + L->back_y + bpress, L->back_w, L->back_h,
+                           DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
+      }
+      title_x = ox + L->back_x + L->back_w + DP_TOK_ITEM_GAP;
+    }
+
+    const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?"
+      : (ui->view == DP_PAUSE_VIEW_STOPPED) ? "The game stopped"
+      : (ui->view == DP_PAUSE_VIEW_EXTRAS) ? "Extras" : "Settings";
+    char ex_head_note[48] = "";
+    int ex_head_w = 0;
+    if (ui->view == DP_PAUSE_VIEW_EXTRAS && L->w > 500 && L->h > 500) {
+      format_extras_summary(ui, ex_head_note, sizeof ex_head_note);
+      if (ex_head_note[0]) ex_head_w = dp_font_measure(DP_FONT_13_5, ex_head_note);
+    }
+    int right_reserve = (ex_head_w > 0) ? (ex_head_w + DP_TOK_SECTION_GAP + L->body_x) : L->body_x;
+    int right_limit = ox + sw - right_reserve;
+    dp_font_style tstyle = (L->h > 500 && dp_font_measure(DP_FONT_22, title) <= right_limit - title_x)
+      ? DP_FONT_22 : DP_FONT_16;
+    dp_font_draw_clipped(fb, fw, fh, title_x, oy + dp_font_line_top(tstyle, L->head_h - 2),
+                         right_limit - title_x, tstyle, pal->ink, title);
+
+    if (ex_head_w > 0 && right_limit > title_x + 48) {
+      dp_font_draw(fb, fw, fh, ox + sw - L->body_x - ex_head_w,
+                   oy + dp_font_line_top(DP_FONT_13_5, L->head_h - 2), DP_FONT_13_5, pal->dim, ex_head_note);
+    }
   }
 
   /* Body */
@@ -1775,6 +2350,107 @@ static void render_sheet_contents(
                              "No extras available for this game.");
       }
     }
+  } else if (ui->view == DP_PAUSE_VIEW_STATES) {
+    int sub_y = body_top + L->states_sub_y - draw_scroll;
+    if (box_shows(sub_y, L->states_sub_h, clip_top, clip_bot)) {
+      dp_font_draw_wrapped(fb, fw, fh, ox + L->body_x, sub_y, L->body_w, 0, 4, DP_FONT_12_5, pal->dim,
+                           "Quick states stay separate from in-game saves.");
+    }
+    if (!ui->states_supported) {
+      int ey = body_top + L->states_empty_y - draw_scroll;
+      if (box_shows(ey, L->states_empty_h, clip_top, clip_bot)) {
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->body_x, ey, L->body_w, L->states_empty_h,
+                               pal->paper, pal->line, 2);
+        const char *msg = "Quick states aren't available for this game yet";
+        int mw = dp_font_measure(DP_FONT_14, msg);
+        if (mw <= L->body_w - 32) {
+          dp_font_draw(fb, fw, fh, ox + L->body_x + (L->body_w - mw) / 2,
+                       ey + dp_font_line_top(DP_FONT_14, L->states_empty_h), DP_FONT_14, pal->dim, msg);
+        } else {
+          dp_font_draw_wrapped(fb, fw, fh, ox + L->body_x + 16, ey + 20, L->body_w - 32, 0, 4,
+                               DP_FONT_14, pal->dim, msg);
+        }
+      }
+    } else {
+      for (int slot = 0; slot < DP_PAUSE_STATE_SLOTS; slot++) {
+        int cx = ox + L->slot_card_x[slot];
+        int cy = body_top + L->slot_card_y[slot] - draw_scroll;
+        int cw = L->slot_card_w[slot];
+        int ch = L->slot_card_h[slot];
+        if (!box_shows(cy, ch, clip_top, clip_bot)) continue;
+        uint32_t cborder = (ui->confirm_delete_slot == slot) ? pal->err : pal->line;
+        dp_ui_draw_notched_box(fb, fw, fh, cx, cy, cw, ch, pal->paper, cborder, 2);
+
+        const dp_pause_state_slot *st = &ui->state_slots[slot];
+        int tx = cx + 12;
+        int ty = cy + 12;
+        int tw = 104, th = 65;
+        if (st->exists && st->thumb_pixels && st->thumb_w > 0 && st->thumb_h > 0) {
+          blit_thumb_rgba(fb, fw, fh, tx + 1, ty + 1, tw - 2, th - 2,
+                          st->thumb_pixels, st->thumb_w, st->thumb_h, st->thumb_stride);
+          dp_ui_draw_line_h(fb, fw, fh, tx, ty, tw, 1, pal->line);
+          dp_ui_draw_line_h(fb, fw, fh, tx, ty + th - 1, tw, 1, pal->line);
+          dp_ui_draw_line_v(fb, fw, fh, tx, ty, th, 1, pal->line);
+          dp_ui_draw_line_v(fb, fw, fh, tx + tw - 1, ty, th, 1, pal->line);
+        } else if (st->exists) {
+          dp_ui_fill_rect(fb, fw, fh, tx, ty, tw, th, pal->hover);
+          dp_ui_draw_line_h(fb, fw, fh, tx, ty, tw, 1, pal->line);
+          dp_ui_draw_line_h(fb, fw, fh, tx, ty + th - 1, tw, 1, pal->line);
+          dp_ui_draw_line_v(fb, fw, fh, tx, ty, th, 1, pal->line);
+          dp_ui_draw_line_v(fb, fw, fh, tx + tw - 1, ty, th, 1, pal->line);
+          int sw_s = dp_font_measure(DP_FONT_12_5, "Saved");
+          dp_font_draw(fb, fw, fh, tx + (tw - sw_s) / 2, ty + dp_font_line_top(DP_FONT_12_5, th),
+                       DP_FONT_12_5, pal->dim, "Saved");
+        } else {
+          dp_ui_draw_dashed_rect(fb, fw, fh, tx, ty, tw, th, 1, 4, pal->line);
+          int ew = dp_font_measure(DP_FONT_12_5, "Empty");
+          dp_font_draw(fb, fw, fh, tx + (tw - ew) / 2, ty + dp_font_line_top(DP_FONT_12_5, th),
+                       DP_FONT_12_5, pal->dim, "Empty");
+        }
+
+        int mx = tx + tw + 12;
+        int mw = (cx + cw - 12) - mx;
+        if (mw > 24) {
+          char sname[24];
+          snprintf(sname, sizeof sname, "Slot %d", slot + 1);
+          dp_font_draw_clipped(fb, fw, fh, mx, ty + 2, mw, DP_FONT_15, pal->ink, sname);
+          if (st->exists) {
+            char tbuf[48], bbuf[32];
+            format_state_time(st->timestamp_ms, ui->states_now_ms, tbuf, sizeof tbuf);
+            format_state_bytes(st->bytes, bbuf, sizeof bbuf);
+            dp_font_draw_clipped(fb, fw, fh, mx, ty + 24, mw, DP_FONT_12_5, pal->dim, tbuf);
+            if (bbuf[0]) {
+              dp_font_draw_clipped(fb, fw, fh, mx, ty + 44, mw, DP_FONT_11_5, pal->faint, bbuf);
+            }
+          } else {
+            dp_font_draw_clipped(fb, fw, fh, mx, ty + 24, mw, DP_FONT_12_5, pal->dim, "No state saved");
+          }
+        }
+
+        if (ui->confirm_delete_slot == slot) {
+          int by = cy + 12 + 65 + 10;
+          int del_lbl_w = dp_font_measure(DP_FONT_12_5, "Delete?");
+          int cancel_left = cx + cw - 12;
+          for (int k = 0; k < L->stop_count; k++) {
+            if (L->stops[k].kind == STOP_STATE_DEL_CANCEL && L->stops[k].extra_idx == slot) {
+              cancel_left = ox + L->stops[k].x;
+              break;
+            }
+          }
+          if (cancel_left - (cx + 12) >= del_lbl_w + 6) {
+            dp_font_draw_clipped(fb, fw, fh, cx + 12, by + dp_font_line_top(DP_FONT_12_5, 38),
+                                 cancel_left - (cx + 12) - 6, DP_FONT_12_5, pal->err, "Delete?");
+          }
+        }
+      }
+    }
+  } else if (ui->view == DP_PAUSE_VIEW_DISPLAY) {
+    if (L->pref_grp_h > 0) {
+      int pgy = body_top + L->pref_grp_y - draw_scroll;
+      if (box_shows(pgy, L->pref_grp_h, clip_top, clip_bot)) {
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->right_x, pgy, L->right_w, L->pref_grp_h, pal->paper, pal->line, 2);
+      }
+    }
   } else {
     if (L->left_grp_h > 0) {
       int lgy = body_top + L->left_grp_y - draw_scroll;
@@ -1826,7 +2502,7 @@ static void render_sheet_contents(
       int cx = sx + (s->w - (18 + 12 + tw)) / 2;
       if (ui->view == DP_PAUSE_VIEW_QUIT) {
         uint32_t bg = hov ? pause_err_hover(pal, ui->theme_mode) : pal->err;
-        uint32_t ink = ui->theme_mode == DP_THEME_MODE_DARK ? DP_TOK_ON_SKY : 0xFFFFFFFFu;
+        uint32_t ink = pal->on_act;
         dp_ui_draw_notched_box(fb, fw, fh, sx, py, s->w, s->h, bg, bg, 2);
         draw_leave_arrow(fb, fw, fh, cx, py + (s->h - 18) / 2, ink);
         dp_font_draw(fb, fw, fh, cx + 30, py + dp_font_line_top(DP_FONT_15, s->h), DP_FONT_15, ink, lbl);
@@ -2154,13 +2830,151 @@ static void render_sheet_contents(
       }
       int active_op = ((ui->sliding || ui->mouse_sliding) && ui->active_slider_kind == STOP_OPACITY);
       dp_ui_fill_rect(fb, fw, fh, kx, ty + 2, 12, 12, (hov || active_op) ? pal->act : pal->blue);
+      if (!s->is_last_in_group) dp_ui_fill_rect(fb, fw, fh, sx, sy + s->h, s->w, 2, pal->line);
+    } else if (s->kind == STOP_SPEED) {
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
+                             hov ? pal->sky : pal->line, 2);
+      int spx = ox + L->speed_seg_x;
+      int spy = body_top + L->speed_seg_y - draw_scroll;
+      int tw_max = spx - (sx + 12) - 8;
+      dp_font_draw_clipped(fb, fw, fh, sx + 12, sy + dp_font_line_top(DP_FONT_13_5, s->h),
+                           tw_max > 24 ? tw_max : 24, DP_FONT_13_5, pal->ink, "Speed");
+      int sh = hit_seg_widths(hx, hy, spx, spy, L->speed_seg_h, L->speed_widths, 4);
+      int sp = (sh >= 0 && ui->mouse_down) ? sh : -1;
+      int act_i = speed_to_index(ui->game_speed);
+      dp_ui_draw_seg_ex(fb, fw, fh, spx, spy, L->speed_seg_w, L->speed_seg_h,
+                        SPEED_LABS, L->speed_widths, 4, act_i, sh, focused ? act_i : -1, sp, -1,
+                        L->speed_font, pal);
+    } else if (s->kind == STOP_SCREENSHOT) {
+      int py = sy + press_dy;
+      uint32_t bg = hov ? pal->hover : pal->paper;
+      dp_ui_draw_notched_box(fb, fw, fh, sx, py, s->w, s->h, bg, hov ? pal->sky : pal->line, 2);
+      const char *lbl = (s->w >= 210) ? "Take screenshot" : "Screenshot";
+      int lw = dp_font_measure(DP_FONT_13_5, lbl);
+      int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? dp_ui_key_width("F12") : 0;
+      int show_key = (kw > 0 && 16 + 8 + lw + 8 + kw + 16 <= s->w) ? 1 : 0;
+      int tot_w = 16 + 8 + lw + (show_key ? (8 + kw) : 0);
+      int cx = sx + (s->w - tot_w) / 2;
+      if (cx < sx + 10) cx = sx + 10;
+      draw_camera_icon(fb, fw, fh, cx, py + (s->h - 12) / 2, pal->blue, bg);
+      dp_font_draw_clipped(fb, fw, fh, cx + 24, py + dp_font_line_top(DP_FONT_13_5, s->h),
+                           s->w - (cx + 24 - sx) - 8, DP_FONT_13_5, pal->ink, lbl);
+      if (show_key) {
+        (void)dp_ui_draw_keycap(fb, fw, fh, cx + 24 + lw + 8, py + (s->h - 22) / 2, "F12", pal, 0);
+      }
+    } else if (s->kind == STOP_STATE_LOAD || s->kind == STOP_STATE_SAVE ||
+               s->kind == STOP_STATE_DELETE || s->kind == STOP_STATE_DEL_CANCEL ||
+               s->kind == STOP_STATE_DEL_CONFIRM) {
+      int py = sy + press_dy;
+      int primary = (s->kind == STOP_STATE_LOAD) ||
+                    (s->kind == STOP_STATE_SAVE && s->extra_idx >= 0 &&
+                     s->extra_idx < DP_PAUSE_STATE_SLOTS && !ui->state_slots[s->extra_idx].exists);
+      uint32_t bg = pal->paper, bd = pal->line, fg = pal->ink;
+      const char *lbl = "Save";
+      if (s->kind == STOP_STATE_LOAD) {
+        lbl = "Load";
+      } else if (s->kind == STOP_STATE_DELETE) {
+        lbl = "Delete";
+      } else if (s->kind == STOP_STATE_DEL_CANCEL) {
+        lbl = "Cancel";
+      } else if (s->kind == STOP_STATE_DEL_CONFIRM) {
+        lbl = "Delete";
+      }
+      if (s->kind == STOP_STATE_DEL_CONFIRM) {
+        bg = hov ? pause_err_hover(pal, ui->theme_mode) : pal->err;
+        bd = bg;
+        fg = pal->on_act;
+      } else if (s->kind == STOP_STATE_DELETE) {
+        bg = hov ? blend_px(pal->paper, pal->err, 36u) : pal->paper;
+        bd = pal->err;
+        fg = pal->err;
+      } else if (primary) {
+        bg = hov ? pal->sky : pal->act;
+        bd = bg;
+        fg = hov ? navy_ink : pal->on_act;
+      } else {
+        bg = hov ? pal->hover : pal->paper;
+        bd = hov ? pal->sky : pal->line;
+        fg = pal->ink;
+      }
+      dp_ui_draw_notched_outer(fb, fw, fh, sx, py, s->w, s->h, bg, bd);
+      int lw = dp_font_measure(DP_FONT_13_5, lbl);
+      int lx = sx + (s->w - lw) / 2;
+      if (lx < sx + 4) lx = sx + 4;
+      dp_font_draw_clipped(fb, fw, fh, lx, py + dp_font_line_top(DP_FONT_13_5, s->h),
+                           s->w - 8, DP_FONT_13_5, fg, lbl);
+    } else if (s->kind == STOP_DISPLAY_SCOPE) {
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
+                             hov ? pal->sky : pal->line, 2);
+      int scx = ox + L->scope_seg_x;
+      int scy = body_top + L->scope_seg_y - draw_scroll;
+      int tw_max = scx - (sx + 12) - 8;
+      dp_font_draw_clipped(fb, fw, fh, sx + 12, sy + dp_font_line_top(DP_FONT_13_5, s->h),
+                           tw_max > 24 ? tw_max : 24, DP_FONT_13_5, pal->ink, "Applies to");
+      int sh = hit_seg_widths(hx, hy, scx, scy, L->scope_seg_h, L->scope_widths, 2);
+      int sp = (sh >= 0 && ui->mouse_down) ? sh : -1;
+      int act_i = ui->display.is_game_scope ? 1 : 0;
+      dp_ui_draw_seg_ex(fb, fw, fh, scx, scy, L->scope_seg_w, L->scope_seg_h,
+                        SCOPE_LABS, L->scope_widths, 2, act_i, sh, focused ? act_i : -1, sp, -1,
+                        DP_FONT_13_5, pal);
+    } else if (s->kind == STOP_DISPLAY_RESET) {
+      int py = sy + press_dy;
+      dp_ui_draw_notched_box(fb, fw, fh, sx, py, s->w, s->h, hov ? pal->hover : pal->paper,
+                             hov ? pal->sky : pal->line, 2);
+      const char *rlbl = "Reset to global";
+      int rw = dp_font_measure(DP_FONT_12_5, rlbl);
+      int rx = sx + (s->w - rw) / 2;
+      if (rx < sx + 6) rx = sx + 6;
+      dp_font_draw_clipped(fb, fw, fh, rx, py + dp_font_line_top(DP_FONT_12_5, s->h),
+                           s->w - 12, DP_FONT_12_5, hov ? pal->ink : pal->blue, rlbl);
+    } else if (s->kind == STOP_DISP_ASPECT || s->kind == STOP_DISP_FILTER ||
+               s->kind == STOP_DISP_PERF_HUD || s->kind == STOP_DISP_TOUCH_MODE ||
+               s->kind == STOP_DISP_TOUCH_HAPTICS) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx, sy, s->w, s->h, pal->hover);
+      if (!s->is_last_in_group) dp_ui_fill_rect(fb, fw, fh, sx, sy + s->h, s->w, 2, pal->line);
+      const char *dlbl = "";
+      const char *const *dopts = NULL;
+      int dcnt = 0, dact = 0;
+      disp_seg_info(ui, s->kind, &dlbl, &dopts, &dcnt, &dact);
+      int dseg_x = 0, dseg_y = 0, dseg_w = 0, dseg_h = 0, dwids[4] = {0};
+      dp_font_style dfont = DP_FONT_13_5;
+      disp_seg_geom(s, dlbl, dopts, dcnt, &dseg_x, &dseg_y, &dseg_w, &dseg_h, dwids, &dfont);
+      int draw_x = ox + dseg_x;
+      int draw_y = body_top + dseg_y - draw_scroll;
+      int tw_max = draw_x - (sx + SHEET_ROW_PX) - 10;
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max > 24 ? tw_max : 24, DP_FONT_15, pal->ink, dlbl);
+      int sh = hit_seg_widths(hx, hy, draw_x, draw_y, dseg_h, dwids, dcnt);
+      int sp = (sh >= 0 && ui->mouse_down) ? sh : -1;
+      dp_ui_draw_seg_ex(fb, fw, fh, draw_x, draw_y, dseg_w, dseg_h,
+                        dopts, dwids, dcnt, dact, sh, focused ? dact : -1, sp, -1, dfont, pal);
+    } else if (s->kind == STOP_DISP_FULLSCREEN) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx, sy, s->w, s->h, pal->hover);
+      if (!s->is_last_in_group) dp_ui_fill_rect(fb, fw, fh, sx, sy + s->h, s->w, 2, pal->line);
+      int sw_x = sx + s->w - SHEET_ROW_PX - SHEET_SWITCH_W;
+      int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
+      dp_ui_draw_switch_ex(fb, fw, fh, sw_x, sw_y, ui->display.fullscreen, hov, 0, 0x300u, pal);
+      int tw_max = sw_x - (sx + SHEET_ROW_PX) - DP_TOK_ITEM_GAP;
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max > 24 ? tw_max : 24, DP_FONT_15, pal->ink, "Full screen");
+    } else if (s->kind == STOP_DISP_EDIT_TOUCH) {
+      if (hov) dp_ui_fill_rect(fb, fw, fh, sx, sy, s->w, s->h, pal->hover);
+      if (!s->is_last_in_group) dp_ui_fill_rect(fb, fw, fh, sx, sy + s->h, s->w, 2, pal->line);
+      int chev_x = sx + s->w - SHEET_ROW_PX - 6;
+      int tw_max = chev_x - (sx + SHEET_ROW_PX) - DP_TOK_ITEM_GAP;
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max > 24 ? tw_max : 24, DP_FONT_15, pal->ink, "Edit touch layout...");
+      draw_chevron(fb, fw, fh, chev_x, sy + (s->h - 10) / 2, pal->faint);
     }
 
     if (focused) {
       int fy_off = (s->kind == STOP_RESUME || s->kind == STOP_QUIT_BACK ||
                     s->kind == STOP_OPEN_QUIT || s->kind == STOP_QUIT_CONFIRM ||
                     s->kind == STOP_REWIND_GO || s->kind == STOP_ACHIEVEMENTS ||
-                    s->kind == STOP_OPEN_EXTRAS ||
+                    s->kind == STOP_OPEN_EXTRAS || s->kind == STOP_SCREENSHOT ||
+                    s->kind == STOP_STATE_LOAD || s->kind == STOP_STATE_SAVE ||
+                    s->kind == STOP_STATE_DELETE || s->kind == STOP_STATE_DEL_CANCEL ||
+                    s->kind == STOP_STATE_DEL_CONFIRM || s->kind == STOP_DISPLAY_RESET ||
                     (s->kind == STOP_REWIND_PICK && ui->view == DP_PAUSE_VIEW_SETTINGS) ||
                     (s->kind == STOP_SEND && !ui->report_sent)) ? press_dy : 0;
       dp_ui_draw_outline(fb, fw, fh, sx, sy + fy_off, s->w, s->h,
@@ -2327,6 +3141,26 @@ static int rise_parts(const dp_pause_ui *ui, const pause_layout *L, int *px, int
   if (ui->view == DP_PAUSE_VIEW_STOPPED) RISE_PART(L->body_x, L->extras_lbl_y, L->body_w, L->extra_grp_h);
   if (ui->view == DP_PAUSE_VIEW_EXTRAS) {
     RISE_PART(L->body_x, L->extra_grp_y, L->body_w, L->extra_grp_h);
+  } else if (ui->view == DP_PAUSE_VIEW_STATES) {
+    for (int i = 0; i < L->stop_count; i++) {
+      if (L->stops[i].kind == STOP_SPEED || L->stops[i].kind == STOP_SCREENSHOT) {
+        RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
+      }
+    }
+    if (!ui->states_supported) {
+      RISE_PART(L->body_x, L->states_empty_y, L->body_w, L->states_empty_h);
+    } else {
+      for (int s = 0; s < DP_PAUSE_STATE_SLOTS; s++) {
+        RISE_PART(L->slot_card_x[s], L->slot_card_y[s], L->slot_card_w[s], L->slot_card_h[s]);
+      }
+    }
+  } else if (ui->view == DP_PAUSE_VIEW_DISPLAY) {
+    for (int i = 0; i < L->stop_count; i++) {
+      if (L->stops[i].kind == STOP_DISPLAY_SCOPE || L->stops[i].kind == STOP_DISPLAY_RESET) {
+        RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
+      }
+    }
+    RISE_PART(L->right_x, L->pref_grp_y, L->right_w, L->pref_grp_h);
   } else if (ui->view != DP_PAUSE_VIEW_SETTINGS) {
     RISE_PART(L->body_x, L->warn_y, L->body_w, L->warn_h);
     for (int i = 0; i < L->stop_count; i++) {
@@ -2436,6 +3270,7 @@ static void start_view_morph(dp_pause_ui *ui, dp_pause_view next_view, int next_
   }
   ui->view = next_view;
   ui->focus = next_focus;
+  ui->confirm_delete_slot = -1;
   set_scroll_target(ui, 0, 1);
   ui->mouse_sliding = 0;
   ui->sliding = 0;
@@ -2475,6 +3310,91 @@ static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_id
       return ui->view == DP_PAUSE_VIEW_SETTINGS ? DP_PAUSE_ACT_REWIND : DP_PAUSE_ACT_NONE;
     case STOP_REWIND_GO: return DP_PAUSE_ACT_REWIND;
     case STOP_SEND: return ui->report_sent ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_SEND_REPORT;
+    case STOP_SPEED: {
+      int idx = (speed_to_index(ui->game_speed) + 1) % 4;
+      dp_pause_ui_set_speed(ui, SPEED_VALS[idx]);
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_SPEED;
+    }
+    case STOP_SCREENSHOT:
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_SCREENSHOT;
+    case STOP_STATE_LOAD:
+      if (out_extra_idx) *out_extra_idx = s->extra_idx;
+      emit_sound(ui, DP_UI_SND_OPEN);
+      return DP_PAUSE_ACT_STATE_LOAD;
+    case STOP_STATE_SAVE:
+      if (out_extra_idx) *out_extra_idx = s->extra_idx;
+      emit_sound(ui, DP_UI_SND_ON);
+      return DP_PAUSE_ACT_STATE_SAVE;
+    case STOP_STATE_DELETE: {
+      ui->confirm_delete_slot = s->extra_idx;
+      ui->confirm_delete_choice = 0;
+      pause_layout nL;
+      compute_layout(ui, &nL);
+      for (int k = 0; k < nL.stop_count; k++) {
+        if (nL.stops[k].kind == STOP_STATE_DEL_CANCEL && nL.stops[k].extra_idx == s->extra_idx) {
+          ui->focus = k;
+          break;
+        }
+      }
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_NONE;
+    }
+    case STOP_STATE_DEL_CANCEL: {
+      int slot = s->extra_idx;
+      ui->confirm_delete_slot = -1;
+      pause_layout nL;
+      compute_layout(ui, &nL);
+      for (int k = 0; k < nL.stop_count; k++) {
+        if (nL.stops[k].kind == STOP_STATE_DELETE && nL.stops[k].extra_idx == slot) {
+          ui->focus = k;
+          break;
+        }
+      }
+      emit_sound(ui, DP_UI_SND_CLOSE);
+      return DP_PAUSE_ACT_NONE;
+    }
+    case STOP_STATE_DEL_CONFIRM:
+      ui->confirm_delete_slot = -1;
+      if (out_extra_idx) *out_extra_idx = s->extra_idx;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_STATE_DELETE;
+    case STOP_DISPLAY_SCOPE:
+      ui->display.is_game_scope = !ui->display.is_game_scope;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_DISPLAY_SCOPE;
+    case STOP_DISPLAY_RESET:
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_DISPLAY_RESET;
+    case STOP_DISP_ASPECT:
+      ui->display.aspect_mode = (ui->display.aspect_mode + 1) % 3;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_ASPECT;
+    case STOP_DISP_FILTER:
+      ui->display.display_filter = (ui->display.display_filter + 1) % 3;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_FILTER;
+    case STOP_DISP_FULLSCREEN:
+      ui->display.fullscreen = !ui->display.fullscreen;
+      if (ui->motion != DP_MOTION_CALM) ui->switch_anim_ms = 220u;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_FULLSCREEN;
+    case STOP_DISP_PERF_HUD:
+      ui->display.perf_hud = (ui->display.perf_hud + 1) % 3;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_PERF_HUD;
+    case STOP_DISP_TOUCH_MODE:
+      ui->display.touch_mode = (ui->display.touch_mode + 1) % 3;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_TOUCH_MODE;
+    case STOP_DISP_TOUCH_HAPTICS:
+      ui->display.touch_haptics = (ui->display.touch_haptics + 1) % 3;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_TOUCH_HAPTICS;
+    case STOP_DISP_EDIT_TOUCH:
+      emit_sound(ui, DP_UI_SND_OPEN);
+      return DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT;
     default: return DP_PAUSE_ACT_NONE;
   }
 }
@@ -2642,6 +3562,24 @@ int dp_pause_ui_step_input(
     if (!pt_in(mouse_x, mouse_y, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h)) {
       return stopped ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_RESUME;
     }
+    if (L.show_tabs) {
+      int hrx = mouse_x - L.sheet_x;
+      int hry = mouse_y - L.sheet_y;
+      if (L.show_cam && pt_in(hrx, hry, L.cam_x, L.cam_y, L.cam_w, L.cam_h)) {
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_PAUSE_ACT_SCREENSHOT;
+      }
+      int thit = hit_seg_widths(hrx, hry, L.tab_seg_x, L.tab_seg_y, L.tab_seg_h, L.tab_widths, 3);
+      if (thit >= 0) {
+        dp_pause_view want = view_for_top_tab(thit);
+        if (want != ui->view) {
+          int cur_t = top_tab_index(ui->view);
+          start_view_morph(ui, want, 0);
+          emit_sound(ui, thit > cur_t ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV);
+        }
+        return DP_PAUSE_ACT_NONE;
+      }
+    }
     if ((ui->view == DP_PAUSE_VIEW_QUIT || ui->view == DP_PAUSE_VIEW_EXTRAS) && L.back_w > 0 &&
         pt_in(mouse_x, mouse_y, L.sheet_x + L.back_x, L.sheet_y + L.back_y, L.back_w, L.back_h)) {
       start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
@@ -2697,6 +3635,45 @@ int dp_pause_ui_step_input(
             }
             return DP_PAUSE_ACT_SCALE_NEXT;
           }
+          if (s->kind == STOP_SPEED) {
+            int sh = hit_seg_widths(rel_x, rel_y, L.speed_seg_x, L.speed_seg_y, L.speed_seg_h, L.speed_widths, 4);
+            if (sh >= 0 && SPEED_VALS[sh] != ui->game_speed) {
+              dp_pause_ui_set_speed(ui, SPEED_VALS[sh]);
+              emit_sound(ui, DP_UI_SND_TICK);
+              return DP_PAUSE_ACT_SPEED;
+            }
+            return DP_PAUSE_ACT_NONE;
+          }
+          if (s->kind == STOP_DISPLAY_SCOPE) {
+            int sh = hit_seg_widths(rel_x, rel_y, L.scope_seg_x, L.scope_seg_y, L.scope_seg_h, L.scope_widths, 2);
+            if (sh >= 0 && sh != (ui->display.is_game_scope ? 1 : 0)) {
+              ui->display.is_game_scope = sh;
+              emit_sound(ui, DP_UI_SND_TICK);
+              return DP_PAUSE_ACT_DISPLAY_SCOPE;
+            }
+            return DP_PAUSE_ACT_NONE;
+          }
+          if (s->kind == STOP_DISP_ASPECT || s->kind == STOP_DISP_FILTER ||
+              s->kind == STOP_DISP_PERF_HUD || s->kind == STOP_DISP_TOUCH_MODE ||
+              s->kind == STOP_DISP_TOUCH_HAPTICS) {
+            const char *dlbl = "";
+            const char *const *dopts = NULL;
+            int dcnt = 0, dact = 0;
+            disp_seg_info(ui, s->kind, &dlbl, &dopts, &dcnt, &dact);
+            int dseg_x = 0, dseg_y = 0, dseg_w = 0, dseg_h = 0, dwids[4] = {0};
+            dp_font_style dfont = DP_FONT_13_5;
+            disp_seg_geom(s, dlbl, dopts, dcnt, &dseg_x, &dseg_y, &dseg_w, &dseg_h, dwids, &dfont);
+            int sh = hit_seg_widths(rel_x, rel_y, dseg_x, dseg_y, dseg_h, dwids, dcnt);
+            if (sh >= 0 && sh != dact) {
+              emit_sound(ui, DP_UI_SND_TICK);
+              if (s->kind == STOP_DISP_ASPECT) { ui->display.aspect_mode = sh; return DP_PAUSE_ACT_ASPECT; }
+              if (s->kind == STOP_DISP_FILTER) { ui->display.display_filter = sh; return DP_PAUSE_ACT_FILTER; }
+              if (s->kind == STOP_DISP_PERF_HUD) { ui->display.perf_hud = sh; return DP_PAUSE_ACT_PERF_HUD; }
+              if (s->kind == STOP_DISP_TOUCH_MODE) { ui->display.touch_mode = sh; return DP_PAUSE_ACT_TOUCH_MODE; }
+              if (s->kind == STOP_DISP_TOUCH_HAPTICS) { ui->display.touch_haptics = sh; return DP_PAUSE_ACT_TOUCH_HAPTICS; }
+            }
+            return DP_PAUSE_ACT_NONE;
+          }
           return activate_stop(ui, s, out_extra_idx);
         }
       }
@@ -2719,11 +3696,35 @@ int dp_pause_ui_step_input(
   if (ui_keys != 0u) ui->keyed = 1;
 
   if (ui_keys & DP_UI_BACK) {
+    if (ui->view == DP_PAUSE_VIEW_STATES && ui->confirm_delete_slot >= 0) {
+      int slot = ui->confirm_delete_slot;
+      ui->confirm_delete_slot = -1;
+      pause_layout nL;
+      compute_layout(ui, &nL);
+      for (int k = 0; k < nL.stop_count; k++) {
+        if (nL.stops[k].kind == STOP_STATE_DELETE && nL.stops[k].extra_idx == slot) {
+          ui->focus = k;
+          break;
+        }
+      }
+      emit_sound(ui, DP_UI_SND_CLOSE);
+      return DP_PAUSE_ACT_NONE;
+    }
     if (ui->view == DP_PAUSE_VIEW_QUIT || ui->view == DP_PAUSE_VIEW_EXTRAS) {
       start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
       return DP_PAUSE_ACT_NONE;
     }
     return stopped ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_RESUME;
+  }
+
+  /* LB/RB and [/] switch top-level Pause tabs (Play | States | Display) with smooth morph */
+  if (is_top_tab_view(ui->view) &&
+      (ui_keys & (DP_UI_TAB_PREV | DP_UI_TAB_NEXT | DP_UI_PAGE_PREV | DP_UI_PAGE_NEXT))) {
+    int dir = (ui_keys & (DP_UI_TAB_NEXT | DP_UI_PAGE_NEXT)) ? 1 : -1;
+    int next_tab = (top_tab_index(ui->view) + dir + 3) % 3;
+    start_view_morph(ui, view_for_top_tab(next_tab), 0);
+    emit_sound(ui, dir > 0 ? DP_UI_SND_FILTER_NEXT : DP_UI_SND_FILTER_PREV);
+    return DP_PAUSE_ACT_NONE;
   }
 
   if ((ui_keys & DP_UI_SOUND) && !stopped) {
@@ -2843,6 +3844,70 @@ int dp_pause_ui_step_input(
     }
     if (cur->kind == STOP_RES_SCALE) {
       return (delta < 0) ? DP_PAUSE_ACT_SCALE_PREV : DP_PAUSE_ACT_SCALE_NEXT;
+    }
+    if (cur->kind == STOP_SPEED) {
+      int idx = speed_to_index(ui->game_speed);
+      int next = clamp_int(idx + delta, 0, 3);
+      if (next != idx) {
+        dp_pause_ui_set_speed(ui, SPEED_VALS[next]);
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_PAUSE_ACT_SPEED;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
+      return DP_PAUSE_ACT_NONE;
+    }
+    if (cur->kind == STOP_DISPLAY_SCOPE) {
+      int next = clamp_int((ui->display.is_game_scope ? 1 : 0) + delta, 0, 1);
+      if (next != (ui->display.is_game_scope ? 1 : 0)) {
+        ui->display.is_game_scope = next;
+        emit_sound(ui, DP_UI_SND_TICK);
+        return DP_PAUSE_ACT_DISPLAY_SCOPE;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
+      return DP_PAUSE_ACT_NONE;
+    }
+    if (cur->kind == STOP_DISP_ASPECT || cur->kind == STOP_DISP_FILTER ||
+        cur->kind == STOP_DISP_PERF_HUD || cur->kind == STOP_DISP_TOUCH_MODE ||
+        cur->kind == STOP_DISP_TOUCH_HAPTICS) {
+      int *field = &ui->display.aspect_mode;
+      int act_id = DP_PAUSE_ACT_ASPECT;
+      if (cur->kind == STOP_DISP_FILTER) { field = &ui->display.display_filter; act_id = DP_PAUSE_ACT_FILTER; }
+      else if (cur->kind == STOP_DISP_PERF_HUD) { field = &ui->display.perf_hud; act_id = DP_PAUSE_ACT_PERF_HUD; }
+      else if (cur->kind == STOP_DISP_TOUCH_MODE) { field = &ui->display.touch_mode; act_id = DP_PAUSE_ACT_TOUCH_MODE; }
+      else if (cur->kind == STOP_DISP_TOUCH_HAPTICS) { field = &ui->display.touch_haptics; act_id = DP_PAUSE_ACT_TOUCH_HAPTICS; }
+      int cur_v = clamp_int(*field, 0, 2);
+      int next = clamp_int(cur_v + delta, 0, 2);
+      if (next != cur_v) {
+        *field = next;
+        emit_sound(ui, DP_UI_SND_TICK);
+        return act_id;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
+      return DP_PAUSE_ACT_NONE;
+    }
+    if (cur->kind == STOP_DISP_FULLSCREEN) {
+      int want = delta > 0 ? 1 : 0;
+      if (want != (ui->display.fullscreen ? 1 : 0)) {
+        ui->display.fullscreen = want;
+        if (ui->motion != DP_MOTION_CALM) ui->switch_anim_ms = 220u;
+        emit_sound(ui, want ? DP_UI_SND_ON : DP_UI_SND_OFF);
+        return DP_PAUSE_ACT_FULLSCREEN;
+      }
+      emit_sound(ui, DP_UI_SND_EDGE);
+      return DP_PAUSE_ACT_NONE;
+    }
+    if (cur->kind == STOP_STATE_LOAD || cur->kind == STOP_STATE_SAVE ||
+        cur->kind == STOP_STATE_DELETE || cur->kind == STOP_STATE_DEL_CANCEL ||
+        cur->kind == STOP_STATE_DEL_CONFIRM) {
+      int next = ui->focus + delta;
+      if (next >= 0 && next < L.stop_count && L.stops[next].row_group == cur->row_group) {
+        ui->focus = next;
+        emit_sound(ui, DP_UI_SND_MOVE);
+        ensure_focus_visible(ui, &L);
+      } else {
+        emit_sound(ui, DP_UI_SND_EDGE);
+      }
+      return DP_PAUSE_ACT_NONE;
     }
     if (L.two_col && cur->kind != STOP_HEADER_BACK) {
       int want_col = (delta > 0) ? COL_RIGHT : COL_LEFT;

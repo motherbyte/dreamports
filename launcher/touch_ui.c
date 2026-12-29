@@ -7,6 +7,8 @@
  */
 
 #include "touch_ui.h"
+#include "setup_ui.h"
+#include "tokens.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1050,30 +1052,106 @@ static uint32_t scale_alpha(int opacity_pct, double factor) {
   return (uint32_t)clamp_int((int)v, 0, 255);
 }
 
-/* 5x7 uppercase/lowercase bitmap glyphs for touch labels: A B L R S T X Y a c e l r t */
-static void glyph_bits_5x7(char ch, uint8_t cols[5]) {
+/* 5x7 bitmap glyphs for touch labels and editor HUD (ASCII + middle dot '\xB7'). */
+static void glyph_bits_5x7(unsigned char ch, uint8_t cols[5]) {
   static const uint8_t A[5] = {0x7E, 0x11, 0x11, 0x11, 0x7E};
   static const uint8_t B[5] = {0x7F, 0x49, 0x49, 0x49, 0x36};
+  static const uint8_t C[5] = {0x3E, 0x41, 0x41, 0x41, 0x22};
+  static const uint8_t D[5] = {0x7F, 0x41, 0x41, 0x22, 0x1C};
+  static const uint8_t E[5] = {0x7F, 0x49, 0x49, 0x49, 0x41};
+  static const uint8_t F[5] = {0x7F, 0x09, 0x09, 0x09, 0x01};
+  static const uint8_t G[5] = {0x3E, 0x41, 0x49, 0x49, 0x7A};
+  static const uint8_t H[5] = {0x7F, 0x08, 0x08, 0x08, 0x7F};
+  static const uint8_t I[5] = {0x00, 0x41, 0x7F, 0x41, 0x00};
+  static const uint8_t J[5] = {0x20, 0x40, 0x41, 0x3F, 0x01};
+  static const uint8_t K[5] = {0x7F, 0x08, 0x14, 0x22, 0x41};
   static const uint8_t L[5] = {0x7F, 0x40, 0x40, 0x40, 0x40};
+  static const uint8_t M[5] = {0x7F, 0x02, 0x0C, 0x02, 0x7F};
+  static const uint8_t N[5] = {0x7F, 0x04, 0x08, 0x10, 0x7F};
+  static const uint8_t O[5] = {0x3E, 0x41, 0x41, 0x41, 0x3E};
+  static const uint8_t P[5] = {0x7F, 0x09, 0x09, 0x09, 0x06};
+  static const uint8_t Q[5] = {0x3E, 0x41, 0x51, 0x21, 0x5E};
   static const uint8_t R[5] = {0x7F, 0x09, 0x19, 0x29, 0x46};
   static const uint8_t S[5] = {0x46, 0x49, 0x49, 0x49, 0x31};
   static const uint8_t T[5] = {0x01, 0x01, 0x7F, 0x01, 0x01};
+  static const uint8_t U[5] = {0x3F, 0x40, 0x40, 0x40, 0x3F};
+  static const uint8_t V[5] = {0x1F, 0x20, 0x40, 0x20, 0x1F};
+  static const uint8_t W[5] = {0x3F, 0x40, 0x38, 0x40, 0x3F};
   static const uint8_t X[5] = {0x63, 0x14, 0x08, 0x14, 0x63};
   static const uint8_t Y[5] = {0x03, 0x04, 0x78, 0x04, 0x03};
+  static const uint8_t Z[5] = {0x61, 0x51, 0x49, 0x45, 0x43};
   static const uint8_t a[5] = {0x20, 0x54, 0x54, 0x54, 0x78};
+  static const uint8_t b[5] = {0x7F, 0x48, 0x44, 0x44, 0x38};
   static const uint8_t c[5] = {0x38, 0x44, 0x44, 0x44, 0x20};
+  static const uint8_t d[5] = {0x38, 0x44, 0x44, 0x48, 0x7F};
   static const uint8_t e[5] = {0x38, 0x54, 0x54, 0x54, 0x18};
+  static const uint8_t f[5] = {0x08, 0x7E, 0x09, 0x01, 0x02};
+  static const uint8_t g[5] = {0x0C, 0x52, 0x52, 0x52, 0x3E};
+  static const uint8_t h[5] = {0x7F, 0x08, 0x04, 0x04, 0x78};
+  static const uint8_t gi[5] = {0x00, 0x44, 0x7D, 0x40, 0x00};
+  static const uint8_t j[5] = {0x20, 0x40, 0x44, 0x3D, 0x00};
+  static const uint8_t k[5] = {0x7F, 0x10, 0x28, 0x44, 0x00};
   static const uint8_t l[5] = {0x00, 0x41, 0x7F, 0x40, 0x00};
+  static const uint8_t m[5] = {0x7C, 0x04, 0x18, 0x04, 0x78};
+  static const uint8_t n[5] = {0x7C, 0x08, 0x04, 0x04, 0x78};
+  static const uint8_t o[5] = {0x38, 0x44, 0x44, 0x44, 0x38};
+  static const uint8_t p[5] = {0x7C, 0x14, 0x14, 0x14, 0x08};
+  static const uint8_t q[5] = {0x08, 0x14, 0x14, 0x18, 0x7C};
   static const uint8_t r[5] = {0x7C, 0x08, 0x04, 0x04, 0x08};
+  static const uint8_t s[5] = {0x48, 0x54, 0x54, 0x54, 0x20};
   static const uint8_t t[5] = {0x04, 0x3F, 0x44, 0x40, 0x20};
+  static const uint8_t u[5] = {0x3C, 0x40, 0x40, 0x20, 0x7C};
+  static const uint8_t v[5] = {0x1C, 0x20, 0x40, 0x20, 0x1C};
+  static const uint8_t w[5] = {0x3C, 0x40, 0x30, 0x40, 0x3C};
+  static const uint8_t x[5] = {0x44, 0x28, 0x10, 0x28, 0x44};
+  static const uint8_t y[5] = {0x0C, 0x50, 0x50, 0x50, 0x3C};
+  static const uint8_t z[5] = {0x44, 0x64, 0x54, 0x4C, 0x44};
+  static const uint8_t d0[5] = {0x3E, 0x51, 0x49, 0x45, 0x3E};
+  static const uint8_t d1[5] = {0x00, 0x42, 0x7F, 0x40, 0x00};
+  static const uint8_t d2[5] = {0x42, 0x61, 0x51, 0x49, 0x46};
+  static const uint8_t d3[5] = {0x21, 0x41, 0x45, 0x4B, 0x31};
+  static const uint8_t d4[5] = {0x18, 0x14, 0x12, 0x7F, 0x10};
+  static const uint8_t d5[5] = {0x27, 0x45, 0x45, 0x45, 0x39};
+  static const uint8_t d6[5] = {0x3C, 0x4A, 0x49, 0x49, 0x30};
+  static const uint8_t d7[5] = {0x01, 0x71, 0x09, 0x05, 0x03};
+  static const uint8_t d8[5] = {0x36, 0x49, 0x49, 0x49, 0x36};
+  static const uint8_t d9[5] = {0x06, 0x49, 0x49, 0x29, 0x1E};
+  static const uint8_t plus[5]  = {0x08, 0x08, 0x3E, 0x08, 0x08};
+  static const uint8_t minus[5] = {0x08, 0x08, 0x08, 0x08, 0x08};
+  static const uint8_t pct[5]   = {0x23, 0x13, 0x08, 0x64, 0x62};
+  static const uint8_t comma[5] = {0x00, 0x50, 0x30, 0x00, 0x00};
+  static const uint8_t dot[5]   = {0x00, 0x60, 0x60, 0x00, 0x00};
+  static const uint8_t slash[5] = {0x20, 0x10, 0x08, 0x04, 0x02};
+  static const uint8_t colon[5] = {0x00, 0x36, 0x36, 0x00, 0x00};
+  static const uint8_t mdot[5]  = {0x00, 0x18, 0x18, 0x00, 0x00};
   static const uint8_t sp[5] = {0, 0, 0, 0, 0};
   const uint8_t *src = sp;
   switch (ch) {
-    case 'A': src = A; break; case 'B': src = B; break; case 'L': src = L; break;
-    case 'R': src = R; break; case 'S': src = S; break; case 'T': src = T; break;
-    case 'X': src = X; break; case 'Y': src = Y; break; case 'a': src = a; break;
-    case 'c': src = c; break; case 'e': src = e; break; case 'l': src = l; break;
-    case 'r': src = r; break; case 't': src = t; break;
+    case 'A': src = A; break; case 'B': src = B; break; case 'C': src = C; break;
+    case 'D': src = D; break; case 'E': src = E; break; case 'F': src = F; break;
+    case 'G': src = G; break; case 'H': src = H; break; case 'I': src = I; break;
+    case 'J': src = J; break; case 'K': src = K; break; case 'L': src = L; break;
+    case 'M': src = M; break; case 'N': src = N; break; case 'O': src = O; break;
+    case 'P': src = P; break; case 'Q': src = Q; break; case 'R': src = R; break;
+    case 'S': src = S; break; case 'T': src = T; break; case 'U': src = U; break;
+    case 'V': src = V; break; case 'W': src = W; break; case 'X': src = X; break;
+    case 'Y': src = Y; break; case 'Z': src = Z; break;
+    case 'a': src = a; break; case 'b': src = b; break; case 'c': src = c; break;
+    case 'd': src = d; break; case 'e': src = e; break; case 'f': src = f; break;
+    case 'g': src = g; break; case 'h': src = h; break; case 'i': src = gi; break;
+    case 'j': src = j; break; case 'k': src = k; break; case 'l': src = l; break;
+    case 'm': src = m; break; case 'n': src = n; break; case 'o': src = o; break;
+    case 'p': src = p; break; case 'q': src = q; break; case 'r': src = r; break;
+    case 's': src = s; break; case 't': src = t; break; case 'u': src = u; break;
+    case 'v': src = v; break; case 'w': src = w; break; case 'x': src = x; break;
+    case 'y': src = y; break; case 'z': src = z; break;
+    case '0': src = d0; break; case '1': src = d1; break; case '2': src = d2; break;
+    case '3': src = d3; break; case '4': src = d4; break; case '5': src = d5; break;
+    case '6': src = d6; break; case '7': src = d7; break; case '8': src = d8; break;
+    case '9': src = d9; break;
+    case '+': src = plus; break; case '-': src = minus; break; case '%': src = pct; break;
+    case ',': src = comma; break; case '.': src = dot; break; case '/': src = slash; break;
+    case ':': src = colon; break; case 0xB7u: src = mdot; break;
     default: break;
   }
   memcpy(cols, src, 5u);
@@ -1093,7 +1171,7 @@ static int glyph_hit_centered(int lx, int ly, int bw, int bh, const char *label,
   int fx = rx % (6 * scale);
   if (ci < 0 || ci >= len || fx >= 5 * scale) return 0;
   uint8_t cols[5];
-  glyph_bits_5x7(label[ci], cols);
+  glyph_bits_5x7((unsigned char)label[ci], cols);
   int col = fx / scale;
   int row = ry / scale;
   return (cols[col] >> row) & 1u;
@@ -1428,4 +1506,848 @@ void dp_touch_ui_render_rgba(
     render_face_button(rgba, width, height, &layout->a_btn, "A", DP_TOUCH_COL_A,
                        (ui->held_pad_mask & pad_bit(DP_PAD_A)) ? 1 : 0, face_alpha);
   }
+}
+
+/* ---------------- Custom Touch Layout & Interactive Layout Editor ---------------- */
+
+static int clamp_scale_pct(int scale_pct) {
+  if (scale_pct <= 0) return DP_TOUCH_SCALE_DEFAULT;
+  return clamp_int(scale_pct, DP_TOUCH_SCALE_MIN, DP_TOUCH_SCALE_MAX);
+}
+
+static int adj_is_identity(const dp_touch_group_adj *a) {
+  if (!a) return 1;
+  return a->dx == 0 && a->dy == 0 && (a->scale_pct == 0 || a->scale_pct == DP_TOUCH_SCALE_DEFAULT);
+}
+
+void dp_touch_custom_layout_reset(dp_touch_custom_layout *custom) {
+  if (!custom) return;
+  for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+    custom->portrait[i].dx = 0;
+    custom->portrait[i].dy = 0;
+    custom->portrait[i].scale_pct = DP_TOUCH_SCALE_DEFAULT;
+    custom->landscape[i].dx = 0;
+    custom->landscape[i].dy = 0;
+    custom->landscape[i].scale_pct = DP_TOUCH_SCALE_DEFAULT;
+  }
+}
+
+static void transform_rect_group(
+  dp_touch_rect **rects,
+  int count,
+  int dx,
+  int dy,
+  int scale_pct,
+  int min_x,
+  int min_y,
+  int max_x,
+  int max_y
+) {
+  int has = 0, ux0 = 0, uy0 = 0, ux1 = 0, uy1 = 0;
+  for (int i = 0; i < count; i++) {
+    dp_touch_rect *r = rects[i];
+    if (!r || r->w <= 0 || r->h <= 0) continue;
+    if (!has) {
+      ux0 = r->x; uy0 = r->y; ux1 = r->x + r->w; uy1 = r->y + r->h;
+      has = 1;
+    } else {
+      if (r->x < ux0) ux0 = r->x;
+      if (r->y < uy0) uy0 = r->y;
+      if (r->x + r->w > ux1) ux1 = r->x + r->w;
+      if (r->y + r->h > uy1) uy1 = r->y + r->h;
+    }
+  }
+  if (!has) return;
+
+  float s = (float)clamp_scale_pct(scale_pct) / 100.0f;
+  int avail_w = max_x - min_x;
+  int avail_h = max_y - min_y;
+  int uw = ux1 - ux0;
+  int uh = uy1 - uy0;
+  if (uw > 0 && avail_w > 0 && (float)uw * s > (float)avail_w) s = (float)avail_w / (float)uw;
+  if (uh > 0 && avail_h > 0 && (float)uh * s > (float)avail_h) s = (float)avail_h / (float)uh;
+  if (s < 0.25f) s = 0.25f;
+
+  float cx = 0.5f * (float)(ux0 + ux1);
+  float cy = 0.5f * (float)(uy0 + uy1);
+
+  int nx0 = 0, ny0 = 0, nx1 = 0, ny1 = 0, nhas = 0;
+  for (int i = 0; i < count; i++) {
+    dp_touch_rect *r = rects[i];
+    if (!r || r->w <= 0 || r->h <= 0) continue;
+    float rx0 = cx + ((float)r->x - cx) * s + (float)dx;
+    float ry0 = cy + ((float)r->y - cy) * s + (float)dy;
+    r->x = (int)lrintf(rx0);
+    r->y = (int)lrintf(ry0);
+    r->w = (int)lrintf((float)r->w * s);
+    r->h = (int)lrintf((float)r->h * s);
+    if (r->w < 16) r->w = 16;
+    if (r->h < 16) r->h = 16;
+    if (!nhas) {
+      nx0 = r->x; ny0 = r->y; nx1 = r->x + r->w; ny1 = r->y + r->h;
+      nhas = 1;
+    } else {
+      if (r->x < nx0) nx0 = r->x;
+      if (r->y < ny0) ny0 = r->y;
+      if (r->x + r->w > nx1) nx1 = r->x + r->w;
+      if (r->y + r->h > ny1) ny1 = r->y + r->h;
+    }
+  }
+
+  int fix_x = 0, fix_y = 0;
+  if (nx0 < min_x) fix_x = min_x - nx0;
+  else if (nx1 > max_x) fix_x = max_x - nx1;
+  if (ny0 < min_y) fix_y = min_y - ny0;
+  else if (ny1 > max_y) fix_y = max_y - ny1;
+  if (fix_x != 0 || fix_y != 0) {
+    for (int i = 0; i < count; i++) {
+      dp_touch_rect *r = rects[i];
+      if (!r || r->w <= 0 || r->h <= 0) continue;
+      r->x += fix_x;
+      r->y += fix_y;
+    }
+  }
+}
+
+void dp_touch_ui_compute_layout_custom(
+  int win_w,
+  int win_h,
+  float screen_step,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  const char *console_id,
+  const dp_touch_custom_layout *custom,
+  dp_touch_layout *out
+) {
+  dp_touch_ui_compute_layout_for(win_w, win_h, screen_step, safe, game_w, game_h,
+                                 controls_visible, console_id, out);
+  if (!out || !custom) return;
+  const dp_touch_group_adj *adjs = out->portrait ? custom->portrait : custom->landscape;
+
+  int any = 0;
+  for (int g = 0; g < DP_TOUCH_GRP_COUNT; g++) {
+    if (!adj_is_identity(&adjs[g])) {
+      any = 1;
+      break;
+    }
+  }
+  if (!any) return;
+
+  const float k = out->scale > 0.0f ? out->scale : 1.0f;
+  int min_x = 2 + (safe ? inset_in_area(safe->left, k) : 0);
+  int min_y = 2 + (safe ? inset_in_area(safe->top, k) : 0);
+  int max_x = out->area_w - 2 - (safe ? inset_in_area(safe->right, k) : 0);
+  int max_y = out->area_h - 2 - (safe ? inset_in_area(safe->bottom, k) : 0);
+  if (max_x < min_x + 24) { min_x = 2; max_x = out->area_w - 2; }
+  if (max_y < min_y + 24) { min_y = 2; max_y = out->area_h - 2; }
+
+  if (!adj_is_identity(&adjs[DP_TOUCH_GRP_DPAD])) {
+    dp_touch_rect *r[2] = { &out->dpad, &out->stick };
+    transform_rect_group(r, 2, adjs[DP_TOUCH_GRP_DPAD].dx, adjs[DP_TOUCH_GRP_DPAD].dy,
+                         adjs[DP_TOUCH_GRP_DPAD].scale_pct, min_x, min_y, max_x, max_y);
+  }
+  if (!adj_is_identity(&adjs[DP_TOUCH_GRP_FACE])) {
+    dp_touch_rect *r[5] = { &out->face, &out->y_btn, &out->x_btn, &out->b_btn, &out->a_btn };
+    transform_rect_group(r, 5, adjs[DP_TOUCH_GRP_FACE].dx, adjs[DP_TOUCH_GRP_FACE].dy,
+                         adjs[DP_TOUCH_GRP_FACE].scale_pct, min_x, min_y, max_x, max_y);
+  }
+  if (!adj_is_identity(&adjs[DP_TOUCH_GRP_SHOULDERS])) {
+    dp_touch_rect *rl[3] = { &out->shoulders_left, &out->lt_btn, &out->lb_btn };
+    dp_touch_rect *rr[3] = { &out->shoulders_right, &out->rb_btn, &out->rt_btn };
+    transform_rect_group(rl, 3, adjs[DP_TOUCH_GRP_SHOULDERS].dx, adjs[DP_TOUCH_GRP_SHOULDERS].dy,
+                         adjs[DP_TOUCH_GRP_SHOULDERS].scale_pct, min_x, min_y, max_x, max_y);
+    transform_rect_group(rr, 3, adjs[DP_TOUCH_GRP_SHOULDERS].dx, adjs[DP_TOUCH_GRP_SHOULDERS].dy,
+                         adjs[DP_TOUCH_GRP_SHOULDERS].scale_pct, min_x, min_y, max_x, max_y);
+  }
+  if (!adj_is_identity(&adjs[DP_TOUCH_GRP_SYS])) {
+    if (out->portrait) {
+      dp_touch_rect *rs[2] = { &out->select_btn, &out->start_btn };
+      transform_rect_group(rs, 2, adjs[DP_TOUCH_GRP_SYS].dx, adjs[DP_TOUCH_GRP_SYS].dy,
+                           adjs[DP_TOUCH_GRP_SYS].scale_pct, min_x, min_y, max_x, max_y);
+    } else {
+      dp_touch_rect *r0[1] = { &out->select_btn };
+      dp_touch_rect *r1[1] = { &out->start_btn };
+      transform_rect_group(r0, 1, adjs[DP_TOUCH_GRP_SYS].dx, adjs[DP_TOUCH_GRP_SYS].dy,
+                           adjs[DP_TOUCH_GRP_SYS].scale_pct, min_x, min_y, max_x, max_y);
+      transform_rect_group(r1, 1, adjs[DP_TOUCH_GRP_SYS].dx, adjs[DP_TOUCH_GRP_SYS].dy,
+                           adjs[DP_TOUCH_GRP_SYS].scale_pct, min_x, min_y, max_x, max_y);
+    }
+  }
+  if (!adj_is_identity(&adjs[DP_TOUCH_GRP_MENU])) {
+    dp_touch_rect *rm[1] = { &out->menu_btn };
+    transform_rect_group(rm, 1, adjs[DP_TOUCH_GRP_MENU].dx, adjs[DP_TOUCH_GRP_MENU].dy,
+                         adjs[DP_TOUCH_GRP_MENU].scale_pct, min_x, min_y, max_x, max_y);
+  }
+  tell_covers(out);
+}
+
+static dp_touch_rect rect_union2(const dp_touch_rect *a, const dp_touch_rect *b) {
+  int ha = (a && a->w > 0 && a->h > 0);
+  int hb = (b && b->w > 0 && b->h > 0);
+  if (!ha && !hb) return (dp_touch_rect){ 0, 0, 0, 0 };
+  if (ha && !hb) return *a;
+  if (!ha && hb) return *b;
+  int x0 = a->x < b->x ? a->x : b->x;
+  int y0 = a->y < b->y ? a->y : b->y;
+  int x1 = (a->x + a->w) > (b->x + b->w) ? (a->x + a->w) : (b->x + b->w);
+  int y1 = (a->y + a->h) > (b->y + b->h) ? (a->y + a->h) : (b->y + b->h);
+  return (dp_touch_rect){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+static int editor_group_boxes(const dp_touch_layout *layout, int g, dp_touch_rect boxes[2]) {
+  if (!layout) return 0;
+  int n = 0;
+  switch (g) {
+    case DP_TOUCH_GRP_DPAD: {
+      dp_touch_rect u = rect_union2(&layout->dpad, &layout->stick);
+      if (u.w > 0 && u.h > 0) boxes[n++] = u;
+      break;
+    }
+    case DP_TOUCH_GRP_FACE:
+      if (layout->face.w > 0 && layout->face.h > 0) boxes[n++] = layout->face;
+      break;
+    case DP_TOUCH_GRP_SHOULDERS:
+      if (layout->shoulders_left.w > 0 && layout->shoulders_left.h > 0) boxes[n++] = layout->shoulders_left;
+      if (layout->shoulders_right.w > 0 && layout->shoulders_right.h > 0) boxes[n++] = layout->shoulders_right;
+      break;
+    case DP_TOUCH_GRP_SYS:
+      if (layout->portrait) {
+        dp_touch_rect u = rect_union2(&layout->select_btn, &layout->start_btn);
+        if (u.w > 0 && u.h > 0) boxes[n++] = u;
+      } else {
+        if (layout->select_btn.w > 0 && layout->select_btn.h > 0) boxes[n++] = layout->select_btn;
+        if (layout->start_btn.w > 0 && layout->start_btn.h > 0) boxes[n++] = layout->start_btn;
+      }
+      break;
+    case DP_TOUCH_GRP_MENU:
+      if (layout->menu_btn.w > 0 && layout->menu_btn.h > 0) boxes[n++] = layout->menu_btn;
+      break;
+    default:
+      break;
+  }
+  return n;
+}
+
+static const char *editor_group_name(int g) {
+  switch (g) {
+    case DP_TOUCH_GRP_DPAD: return "D-pad";
+    case DP_TOUCH_GRP_FACE: return "Face";
+    case DP_TOUCH_GRP_SHOULDERS: return "Shoulders";
+    case DP_TOUCH_GRP_SYS: return "Select/Start";
+    case DP_TOUCH_GRP_MENU: return "Menu";
+    default: return "Group";
+  }
+}
+
+typedef struct editor_toolbar {
+  dp_touch_rect bar;
+  dp_touch_rect badge;
+  dp_touch_rect btn_minus;
+  dp_touch_rect scale_lbl;
+  dp_touch_rect btn_plus;
+  dp_touch_rect btn_reset;
+  dp_touch_rect btn_done;
+  int show_badge;
+  int short_badge;
+} editor_toolbar;
+
+static void editor_toolbar_layout(
+  const dp_touch_editor *ed,
+  const dp_touch_layout *layout,
+  const dp_touch_safe_area *safe,
+  editor_toolbar *tb
+) {
+  memset(tb, 0, sizeof *tb);
+  if (!ed || !layout) return;
+  const float k = layout->scale > 0.0f ? layout->scale : 1.0f;
+  int sa_top = safe ? inset_in_area(safe->top, k) : 0;
+  int sa_bot = safe ? inset_in_area(safe->bottom, k) : 0;
+  int sa_left = safe ? inset_in_area(safe->left, k) : 0;
+  int sa_right = safe ? inset_in_area(safe->right, k) : 0;
+
+  int left_bound = sa_left + 8;
+  int right_bound = layout->area_w - sa_right - 8;
+  if (right_bound - left_bound < 220) {
+    left_bound = 4;
+    right_bound = layout->area_w - 4;
+  }
+
+  /* Keep top toolbar clear of top-left Menu button when room exists to its right */
+  int tb_h = 44;
+  int tb_y = ed->toolbar_at_bottom ? (layout->area_h - sa_bot - 56) : (sa_top + 12);
+  if (tb_y < 4) tb_y = 4;
+  if (tb_y + tb_h > layout->area_h - 4) tb_y = layout->area_h - 4 - tb_h;
+
+  int min_x = left_bound;
+  if (!ed->toolbar_at_bottom && layout->menu_btn.w > 0 && layout->menu_btn.h > 0) {
+    int menu_bot = layout->menu_btn.y + layout->menu_btn.h + 4;
+    int menu_right = layout->menu_btn.x + layout->menu_btn.w + 6;
+    if (tb_y < menu_bot && right_bound - menu_right >= 232) {
+      if (min_x < menu_right) min_x = menu_right;
+    }
+  }
+
+  int max_w = right_bound - min_x;
+  if (max_w > 460) max_w = 460;
+  int compact = max_w < 380;
+  int done_w = compact ? 54 : 64;
+  int reset_w = compact ? 56 : 66;
+  int step_w = compact ? 26 : 30;
+  int pct_w = compact ? 44 : 50;
+  int gap = compact ? 6 : 8;
+  int controls_w = step_w + pct_w + step_w + gap + reset_w + gap + done_w + 16;
+
+  int badge_w = 0;
+  if (max_w >= controls_w + 114) {
+    tb->show_badge = 1;
+    tb->short_badge = 0;
+    badge_w = 108;
+  } else if (max_w >= controls_w + 54) {
+    tb->show_badge = 1;
+    tb->short_badge = 1;
+    badge_w = 48;
+  }
+
+  int tb_w = controls_w + (tb->show_badge ? (badge_w + gap) : 0);
+  if (tb_w > max_w) tb_w = max_w;
+  if (tb_w < 220 && layout->area_w > 8) {
+    tb_w = layout->area_w - 8;
+    min_x = 4;
+    right_bound = layout->area_w - 4;
+  }
+
+  int tb_x = min_x + ((right_bound - min_x) - tb_w) / 2;
+  if (tb_x < min_x) tb_x = min_x;
+  if (tb_x + tb_w > right_bound) tb_x = right_bound - tb_w;
+  tb->bar = (dp_touch_rect){ tb_x, tb_y, tb_w, tb_h };
+
+  int bh = 30;
+  int by = tb_y + (tb_h - bh) / 2;
+  tb->btn_done = (dp_touch_rect){ tb_x + tb_w - 8 - done_w, by, done_w, bh };
+  tb->btn_reset = (dp_touch_rect){ tb->btn_done.x - gap - reset_w, by, reset_w, bh };
+  tb->btn_plus = (dp_touch_rect){ tb->btn_reset.x - gap - step_w, by, step_w, bh };
+  tb->scale_lbl = (dp_touch_rect){ tb->btn_plus.x - pct_w, by, pct_w, bh };
+  tb->btn_minus = (dp_touch_rect){ tb->scale_lbl.x - step_w, by, step_w, bh };
+  if (tb->show_badge) {
+    tb->badge = (dp_touch_rect){ tb_x + 8, by, badge_w, bh };
+  }
+}
+
+static dp_touch_group_adj *editor_active_adjs(dp_touch_editor *ed, const dp_touch_layout *layout) {
+  return (layout && layout->portrait) ? ed->draft.portrait : ed->draft.landscape;
+}
+
+static const dp_touch_group_adj *editor_active_adjs_c(const dp_touch_editor *ed, const dp_touch_layout *layout) {
+  return (layout && layout->portrait) ? ed->draft.portrait : ed->draft.landscape;
+}
+
+static void editor_update_toolbar_flip(
+  dp_touch_editor *ed,
+  const dp_touch_layout *layout,
+  const dp_touch_safe_area *safe,
+  int has_pointer,
+  float ptr_by
+) {
+  if (!ed || !layout) return;
+  const float k = layout->scale > 0.0f ? layout->scale : 1.0f;
+  int sa_top = safe ? inset_in_area(safe->top, k) : 0;
+  int threshold = sa_top + 80;
+  dp_touch_rect boxes[2];
+  int n = editor_group_boxes(layout, ed->selected_group, boxes);
+  int in_top = 0;
+  for (int i = 0; i < n; i++) {
+    if (boxes[i].y < threshold) {
+      in_top = 1;
+      break;
+    }
+  }
+  if (!in_top && ed->dragging && has_pointer && ptr_by < (float)threshold) {
+    in_top = 1;
+  }
+  ed->toolbar_at_bottom = in_top ? 1 : 0;
+}
+
+static void editor_reset_orientation(dp_touch_editor *ed, const dp_touch_layout *layout) {
+  if (!ed) return;
+  dp_touch_group_adj *adjs = editor_active_adjs(ed, layout);
+  for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+    adjs[i].dx = 0;
+    adjs[i].dy = 0;
+    adjs[i].scale_pct = DP_TOUCH_SCALE_DEFAULT;
+  }
+}
+
+void dp_touch_editor_init(dp_touch_editor *ed, const dp_touch_custom_layout *initial) {
+  if (!ed) return;
+  memset(ed, 0, sizeof *ed);
+  if (initial) {
+    ed->draft = *initial;
+    ed->backup = *initial;
+  } else {
+    dp_touch_custom_layout_reset(&ed->draft);
+    dp_touch_custom_layout_reset(&ed->backup);
+  }
+  ed->selected_group = DP_TOUCH_GRP_DPAD;
+  ed->last_sound = -1;
+}
+
+void dp_touch_editor_set_safe(dp_touch_editor *ed, const dp_touch_safe_area *safe) {
+  if (!ed) return;
+  if (safe) ed->last_safe = *safe;
+  else memset(&ed->last_safe, 0, sizeof ed->last_safe);
+}
+
+dp_touch_ed_action dp_touch_editor_pointer(
+  dp_touch_editor *ed,
+  const dp_touch_layout *layout,
+  const dp_touch_safe_area *safe,
+  uint64_t finger_id,
+  float x,
+  float y,
+  dp_touch_event_kind kind
+) {
+  if (!ed || !layout) return DP_TOUCH_ED_ACT_NONE;
+  ed->last_sound = -1;
+  if (safe) ed->last_safe = *safe;
+  const dp_touch_safe_area *eff_safe = safe ? safe : &ed->last_safe;
+  if (ed->selected_group < 0 || ed->selected_group >= DP_TOUCH_GRP_COUNT) {
+    ed->selected_group = DP_TOUCH_GRP_DPAD;
+  }
+  const float k = layout->scale > 0.0f ? layout->scale : 1.0f;
+  const float bx = x / k;
+  const float by = y / k;
+
+  editor_toolbar tb;
+  editor_toolbar_layout(ed, layout, eff_safe, &tb);
+
+  ed->hover_btn = 0;
+  if (point_in_rect(bx, by, &tb.btn_minus)) ed->hover_btn = 1;
+  else if (point_in_rect(bx, by, &tb.btn_plus)) ed->hover_btn = 2;
+  else if (point_in_rect(bx, by, &tb.btn_reset)) ed->hover_btn = 3;
+  else if (point_in_rect(bx, by, &tb.btn_done)) ed->hover_btn = 4;
+
+  dp_touch_group_adj *adjs = editor_active_adjs(ed, layout);
+
+  if (kind == DP_TOUCH_UP || kind == DP_TOUCH_CANCEL) {
+    if (ed->dragging && ed->drag_finger == finger_id) {
+      ed->dragging = 0;
+      ed->last_sound = DP_UI_SND_TICK;
+      editor_update_toolbar_flip(ed, layout, safe, 0, 0.0f);
+    }
+    return DP_TOUCH_ED_ACT_NONE;
+  }
+
+  if (kind == DP_TOUCH_DOWN) {
+    if (point_in_rect(bx, by, &tb.bar)) {
+      dp_touch_group_adj *sel = &adjs[ed->selected_group];
+      int cur_s = clamp_scale_pct(sel->scale_pct);
+      if (point_in_rect(bx, by, &tb.btn_minus)) {
+        int ns = clamp_int(cur_s - DP_TOUCH_SCALE_STEP, DP_TOUCH_SCALE_MIN, DP_TOUCH_SCALE_MAX);
+        sel->scale_pct = ns;
+        ed->last_sound = (ns != cur_s) ? DP_UI_SND_TICK : DP_UI_SND_EDGE;
+        return DP_TOUCH_ED_ACT_NONE;
+      }
+      if (point_in_rect(bx, by, &tb.btn_plus)) {
+        int ns = clamp_int(cur_s + DP_TOUCH_SCALE_STEP, DP_TOUCH_SCALE_MIN, DP_TOUCH_SCALE_MAX);
+        sel->scale_pct = ns;
+        ed->last_sound = (ns != cur_s) ? DP_UI_SND_TICK : DP_UI_SND_EDGE;
+        return DP_TOUCH_ED_ACT_NONE;
+      }
+      if (point_in_rect(bx, by, &tb.btn_reset)) {
+        ed->dragging = 0;
+        editor_reset_orientation(ed, layout);
+        ed->last_sound = DP_UI_SND_TICK;
+        editor_update_toolbar_flip(ed, layout, safe, 0, 0.0f);
+        return DP_TOUCH_ED_ACT_RESET;
+      }
+      if (point_in_rect(bx, by, &tb.btn_done)) {
+        ed->dragging = 0;
+        ed->last_sound = DP_UI_SND_ON;
+        return DP_TOUCH_ED_ACT_DONE;
+      }
+      return DP_TOUCH_ED_ACT_NONE;
+    }
+
+    /* Hit-test smaller controls first so overlapping Menu/Select/Shoulders are easy to select */
+    static const int HIT_ORDER[DP_TOUCH_GRP_COUNT] = {
+      DP_TOUCH_GRP_MENU, DP_TOUCH_GRP_SYS, DP_TOUCH_GRP_SHOULDERS, DP_TOUCH_GRP_DPAD, DP_TOUCH_GRP_FACE
+    };
+    for (int i = 0; i < DP_TOUCH_GRP_COUNT; i++) {
+      int g = HIT_ORDER[i];
+      dp_touch_rect boxes[2];
+      int n = editor_group_boxes(layout, g, boxes);
+      for (int b = 0; b < n; b++) {
+        if (point_in_expanded(bx, by, &boxes[b], 4.0f)) {
+          ed->selected_group = g;
+          ed->dragging = 1;
+          ed->drag_finger = finger_id;
+          ed->drag_start_x = bx;
+          ed->drag_start_y = by;
+          ed->drag_orig_dx = adjs[g].dx;
+          ed->drag_orig_dy = adjs[g].dy;
+          ed->last_sound = DP_UI_SND_MOVE;
+          editor_update_toolbar_flip(ed, layout, safe, 1, by);
+          return DP_TOUCH_ED_ACT_NONE;
+        }
+      }
+    }
+    return DP_TOUCH_ED_ACT_NONE;
+  }
+
+  /* DP_TOUCH_MOVE */
+  if (ed->dragging && ed->drag_finger == finger_id) {
+    dp_touch_group_adj *sel = &adjs[ed->selected_group];
+    int step_x = (int)lrintf((bx - ed->drag_start_x) / 4.0f) * 4;
+    int step_y = (int)lrintf((by - ed->drag_start_y) / 4.0f) * 4;
+    sel->dx = clamp_int(ed->drag_orig_dx + step_x, -layout->area_w, layout->area_w);
+    sel->dy = clamp_int(ed->drag_orig_dy + step_y, -layout->area_h, layout->area_h);
+    editor_update_toolbar_flip(ed, layout, safe, 1, by);
+  }
+  return DP_TOUCH_ED_ACT_NONE;
+}
+
+dp_touch_ed_action dp_touch_editor_step_keys(
+  dp_touch_editor *ed,
+  const dp_touch_layout *layout,
+  uint32_t ui_keys
+) {
+  if (!ed || !layout) return DP_TOUCH_ED_ACT_NONE;
+  ed->last_sound = -1;
+  if (ed->selected_group < 0 || ed->selected_group >= DP_TOUCH_GRP_COUNT) {
+    ed->selected_group = DP_TOUCH_GRP_DPAD;
+  }
+  if (ui_keys == 0u) return DP_TOUCH_ED_ACT_NONE;
+
+  if (ui_keys & DP_UI_BACK) {
+    ed->draft = ed->backup;
+    ed->dragging = 0;
+    ed->last_sound = DP_UI_SND_CLOSE;
+    return DP_TOUCH_ED_ACT_CANCEL;
+  }
+  if (ui_keys & (DP_UI_ACTIVATE | DP_UI_PLAY)) {
+    ed->dragging = 0;
+    ed->last_sound = DP_UI_SND_ON;
+    return DP_TOUCH_ED_ACT_DONE;
+  }
+  if (ui_keys & DP_UI_SECONDARY) {
+    ed->dragging = 0;
+    editor_reset_orientation(ed, layout);
+    ed->last_sound = DP_UI_SND_TICK;
+    editor_update_toolbar_flip(ed, layout, NULL, 0, 0.0f);
+    return DP_TOUCH_ED_ACT_RESET;
+  }
+
+  dp_touch_group_adj *adjs = editor_active_adjs(ed, layout);
+  if (ui_keys & (DP_UI_NEXT_PANE | DP_UI_TAB_NEXT | DP_UI_TAB_PREV)) {
+    int dir = (ui_keys & DP_UI_TAB_PREV) ? -1 : 1;
+    for (int step = 1; step <= DP_TOUCH_GRP_COUNT; step++) {
+      int cand = (ed->selected_group + dir * step + DP_TOUCH_GRP_COUNT * 2) % DP_TOUCH_GRP_COUNT;
+      dp_touch_rect boxes[2];
+      if (editor_group_boxes(layout, cand, boxes) > 0) {
+        ed->selected_group = cand;
+        ed->last_sound = DP_UI_SND_MOVE;
+        editor_update_toolbar_flip(ed, layout, NULL, 0, 0.0f);
+        break;
+      }
+    }
+    return DP_TOUCH_ED_ACT_NONE;
+  }
+
+  dp_touch_group_adj *sel = &adjs[ed->selected_group];
+  int moved = 0;
+  if (ui_keys & DP_UI_LEFT)  { sel->dx = clamp_int(sel->dx - 4, -layout->area_w, layout->area_w); moved = 1; }
+  if (ui_keys & DP_UI_RIGHT) { sel->dx = clamp_int(sel->dx + 4, -layout->area_w, layout->area_w); moved = 1; }
+  if (ui_keys & DP_UI_UP)    { sel->dy = clamp_int(sel->dy - 4, -layout->area_h, layout->area_h); moved = 1; }
+  if (ui_keys & DP_UI_DOWN)  { sel->dy = clamp_int(sel->dy + 4, -layout->area_h, layout->area_h); moved = 1; }
+  if (moved) {
+    ed->last_sound = DP_UI_SND_MOVE;
+    editor_update_toolbar_flip(ed, layout, NULL, 0, 0.0f);
+    return DP_TOUCH_ED_ACT_NONE;
+  }
+
+  if (ui_keys & DP_UI_PREV_PART) {
+    int cur = clamp_scale_pct(sel->scale_pct);
+    int ns = clamp_int(cur - DP_TOUCH_SCALE_STEP, DP_TOUCH_SCALE_MIN, DP_TOUCH_SCALE_MAX);
+    sel->scale_pct = ns;
+    ed->last_sound = (ns != cur) ? DP_UI_SND_TICK : DP_UI_SND_EDGE;
+    return DP_TOUCH_ED_ACT_NONE;
+  }
+  if (ui_keys & (DP_UI_NEXT_PART | DP_UI_ZOOM)) {
+    int cur = clamp_scale_pct(sel->scale_pct);
+    int ns = clamp_int(cur + DP_TOUCH_SCALE_STEP, DP_TOUCH_SCALE_MIN, DP_TOUCH_SCALE_MAX);
+    sel->scale_pct = ns;
+    ed->last_sound = (ns != cur) ? DP_UI_SND_TICK : DP_UI_SND_EDGE;
+    return DP_TOUCH_ED_ACT_NONE;
+  }
+  return DP_TOUCH_ED_ACT_NONE;
+}
+
+/* ---------------- Self-Contained Editor Primitives (zero font.c / ui_draw.c deps) ---------------- */
+
+static void ed_fill_rect(uint32_t *rgba, int w, int h, int x, int y, int rw, int rh, uint32_t col, uint32_t alpha255) {
+  int x0 = clamp_int(x, 0, w);
+  int y0 = clamp_int(y, 0, h);
+  int x1 = clamp_int(x + rw, 0, w);
+  int y1 = clamp_int(y + rh, 0, h);
+  for (int py = y0; py < y1; py++) {
+    uint32_t *row = rgba + (size_t)py * (size_t)w;
+    for (int px = x0; px < x1; px++) {
+      row[px] = blend_pixel(row[px], col, alpha255);
+    }
+  }
+}
+
+static void ed_notched_box(
+  uint32_t *rgba,
+  int w,
+  int h,
+  int x,
+  int y,
+  int bw,
+  int bh,
+  uint32_t fill,
+  uint32_t border
+) {
+  if (bw < 6 || bh < 6) return;
+  int x0 = clamp_int(x, 0, w);
+  int y0 = clamp_int(y, 0, h);
+  int x1 = clamp_int(x + bw, 0, w);
+  int y1 = clamp_int(y + bh, 0, h);
+  for (int py = y0; py < y1; py++) {
+    int ly = py - y;
+    int in_y = (ly >= 2 && ly < bh - 2);
+    uint32_t *row = rgba + (size_t)py * (size_t)w;
+    for (int px = x0; px < x1; px++) {
+      int lx = px - x;
+      int in_x = (lx >= 2 && lx < bw - 2);
+      if (!in_x && !in_y) continue;
+      row[px] = (in_x && in_y) ? fill : border;
+    }
+  }
+}
+
+static void ed_outline_rect(
+  uint32_t *rgba,
+  int w,
+  int h,
+  int x,
+  int y,
+  int bw,
+  int bh,
+  int thick,
+  int dashed,
+  uint32_t col
+) {
+  if (bw <= 0 || bh <= 0 || thick <= 0) return;
+  int x0 = clamp_int(x, 0, w);
+  int y0 = clamp_int(y, 0, h);
+  int x1 = clamp_int(x + bw, 0, w);
+  int y1 = clamp_int(y + bh, 0, h);
+  for (int py = y0; py < y1; py++) {
+    int ly = py - y;
+    int on_top = (ly < thick);
+    int on_bot = (ly >= bh - thick);
+    uint32_t *row = rgba + (size_t)py * (size_t)w;
+    for (int px = x0; px < x1; px++) {
+      int lx = px - x;
+      int on_left = (lx < thick);
+      int on_right = (lx >= bw - thick);
+      if (!on_top && !on_bot && !on_left && !on_right) continue;
+      if (dashed) {
+        int pos = (on_top || on_bot) ? lx : ly;
+        if (((pos / 4) & 1) != 0) continue;
+      }
+      row[px] = col;
+    }
+  }
+}
+
+static int ed_text_width(const char *s, int scale) {
+  if (!s || !s[0] || scale < 1) return 0;
+  int n = 0;
+  for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+    if (*p == 0xC2u && p[1] == 0xB7u) {
+      p++;
+    }
+    n++;
+  }
+  return n > 0 ? (n * 6 - 1) * scale : 0;
+}
+
+static void ed_draw_text(
+  uint32_t *rgba,
+  int w,
+  int h,
+  int x,
+  int y,
+  int scale,
+  uint32_t col,
+  const char *s
+) {
+  if (!s || !s[0] || scale < 1) return;
+  int cx = x;
+  for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+    unsigned char ch = *p;
+    if (ch == 0xC2u && p[1] == 0xB7u) {
+      ch = 0xB7u;
+      p++;
+    }
+    uint8_t cols[5];
+    glyph_bits_5x7(ch, cols);
+    for (int c = 0; c < 5; c++) {
+      for (int r = 0; r < 7; r++) {
+        if ((cols[c] >> r) & 1u) {
+          ed_fill_rect(rgba, w, h, cx + c * scale, y + r * scale, scale, scale, col, 255u);
+        }
+      }
+    }
+    cx += 6 * scale;
+  }
+}
+
+static void ed_draw_text_centered(
+  uint32_t *rgba,
+  int w,
+  int h,
+  const dp_touch_rect *r,
+  int scale,
+  uint32_t col,
+  const char *s
+) {
+  int tw = ed_text_width(s, scale);
+  int th = 7 * scale;
+  int tx = r->x + (r->w - tw) / 2;
+  int ty = r->y + (r->h - th) / 2;
+  ed_draw_text(rgba, w, h, tx, ty, scale, col, s);
+}
+
+void dp_touch_editor_render_rgba(
+  const dp_touch_editor *ed,
+  const dp_touch_ui *ui,
+  const dp_touch_layout *layout,
+  const dp_theme_palette *pal,
+  uint32_t *rgba,
+  int width,
+  int height
+) {
+  if (!ed || !ui || !layout || !rgba || width <= 0 || height <= 0) return;
+
+  /* Safe fallback palette if caller passed NULL */
+  dp_theme_palette fallback;
+  if (!pal) {
+    memset(&fallback, 0, sizeof fallback);
+    fallback.paper = 0xFF3E190Eu;
+    fallback.line = 0xFF723A24u;
+    fallback.ink = 0xFFFFF4EEu;
+    fallback.dim = 0xFFE6BCA6u;
+    fallback.hover = 0xFF562516u;
+    fallback.blue = 0xFFFFD18Fu;
+    fallback.sky = 0xFFFFC064u;
+    fallback.act = 0xFFFFD18Fu;
+    fallback.on_act = 0xFF38170Au;
+    fallback.err = 0xFF7C8BFFu;
+    pal = &fallback;
+  }
+
+  /* 1. 60% night veil over dimmed game frame */
+  uint32_t night_col = 0xFF000000u | ((uint32_t)DP_TOK_NIGHT_B << 16) |
+                       ((uint32_t)DP_TOK_NIGHT_G << 8) | (uint32_t)DP_TOK_NIGHT_R;
+  ed_fill_rect(rgba, width, height, 0, 0, width, height, night_col, 153u);
+
+  /* 2. Subtle 8px snap grid dots (pal->line at 25% alpha) */
+  for (int y = 4; y < height; y += 8) {
+    uint32_t *row = rgba + (size_t)y * (size_t)width;
+    for (int x = 4; x < width; x += 8) {
+      row[x] = blend_pixel(row[x], pal->line, 64u);
+    }
+  }
+
+  /* 3. Live touch controls rendered at their customized positions and scales */
+  dp_touch_ui_render_rgba(ui, layout, rgba, width, height);
+
+  /* 4. Group outlines: dashed 2px pal->sky for idle, solid 2px pal->blue + corner pips + live pill for active */
+  int sel = ed->selected_group;
+  if (sel < 0 || sel >= DP_TOUCH_GRP_COUNT) sel = DP_TOUCH_GRP_DPAD;
+  for (int g = 0; g < DP_TOUCH_GRP_COUNT; g++) {
+    dp_touch_rect boxes[2];
+    int n = editor_group_boxes(layout, g, boxes);
+    for (int b = 0; b < n; b++) {
+      int ox = boxes[b].x - 3;
+      int oy = boxes[b].y - 3;
+      int ow = boxes[b].w + 6;
+      int oh = boxes[b].h + 6;
+      if (g == sel) {
+        ed_outline_rect(rgba, width, height, ox, oy, ow, oh, 2, 0, pal->blue);
+        if (b == 0) {
+          int cx[4] = { ox - 2, ox + ow - 4, ox - 2, ox + ow - 4 };
+          int cy[4] = { oy - 2, oy - 2, oy + oh - 4, oy + oh - 4 };
+          for (int c = 0; c < 4; c++) {
+            ed_fill_rect(rgba, width, height, cx[c], cy[c], 6, 6, pal->blue, 255u);
+            ed_fill_rect(rgba, width, height, cx[c] + 2, cy[c] + 2, 2, 2, pal->paper, 255u);
+          }
+        }
+      } else {
+        ed_outline_rect(rgba, width, height, ox, oy, ow, oh, 2, 1, pal->sky);
+      }
+    }
+  }
+
+  /* Live floating status pill on the selected group ("D-pad · 110% · +12, -8") */
+  dp_touch_rect sboxes[2];
+  if (editor_group_boxes(layout, sel, sboxes) > 0) {
+    const dp_touch_group_adj *adjs = editor_active_adjs_c(ed, layout);
+    int spct = clamp_scale_pct(adjs[sel].scale_pct);
+    char pill[96];
+    snprintf(pill, sizeof pill, "%s \xC2\xB7 %d%% \xC2\xB7 %+d, %+d",
+             editor_group_name(sel), spct, adjs[sel].dx, adjs[sel].dy);
+    int pscale = (width >= 480) ? 2 : 1;
+    int pw = ed_text_width(pill, pscale) + 16;
+    int ph = 7 * pscale + 10;
+    int px = sboxes[0].x + (sboxes[0].w - pw) / 2;
+    int py = sboxes[0].y - ph - 8;
+    if (py < 8) py = sboxes[0].y + sboxes[0].h + 8;
+    if (px < 6) px = 6;
+    if (px + pw > width - 6) px = width - 6 - pw;
+    if (py + ph > height - 6) py = height - 6 - ph;
+    dp_touch_rect pr = { px, py, pw, ph };
+    ed_notched_box(rgba, width, height, pr.x, pr.y, pr.w, pr.h, pal->paper, pal->blue);
+    ed_draw_text_centered(rgba, width, height, &pr, pscale, pal->ink, pill);
+  }
+
+  /* 5. Auto-flipping floating toolbar (top-center or bottom-center) */
+  editor_toolbar tb;
+  editor_toolbar_layout(ed, layout, &ed->last_safe, &tb);
+  ed_notched_box(rgba, width, height, tb.bar.x, tb.bar.y, tb.bar.w, tb.bar.h, pal->paper, pal->line);
+
+  if (tb.show_badge) {
+    const char *orient = layout->portrait
+      ? (tb.short_badge ? "PORT" : "PORTRAIT")
+      : (tb.short_badge ? "LAND" : "LANDSCAPE");
+    ed_draw_text_centered(rgba, width, height, &tb.badge, 1, pal->dim, orient);
+  }
+
+  ed_notched_box(rgba, width, height, tb.btn_minus.x, tb.btn_minus.y, tb.btn_minus.w, tb.btn_minus.h,
+                 ed->hover_btn == 1 ? pal->hover : pal->paper,
+                 ed->hover_btn == 1 ? pal->blue : pal->line);
+  ed_draw_text_centered(rgba, width, height, &tb.btn_minus, 2, pal->ink, "-");
+
+  const dp_touch_group_adj *adjs = editor_active_adjs_c(ed, layout);
+  char slbl[16];
+  snprintf(slbl, sizeof slbl, "%d%%", clamp_scale_pct(adjs[sel].scale_pct));
+  ed_draw_text_centered(rgba, width, height, &tb.scale_lbl, 1, pal->ink, slbl);
+
+  ed_notched_box(rgba, width, height, tb.btn_plus.x, tb.btn_plus.y, tb.btn_plus.w, tb.btn_plus.h,
+                 ed->hover_btn == 2 ? pal->hover : pal->paper,
+                 ed->hover_btn == 2 ? pal->blue : pal->line);
+  ed_draw_text_centered(rgba, width, height, &tb.btn_plus, 2, pal->ink, "+");
+
+  ed_notched_box(rgba, width, height, tb.btn_reset.x, tb.btn_reset.y, tb.btn_reset.w, tb.btn_reset.h,
+                 ed->hover_btn == 3 ? pal->hover : pal->paper, pal->err);
+  ed_draw_text_centered(rgba, width, height, &tb.btn_reset, 1, pal->ink, "Reset");
+
+  ed_notched_box(rgba, width, height, tb.btn_done.x, tb.btn_done.y, tb.btn_done.w, tb.btn_done.h,
+                 pal->act, pal->act);
+  ed_draw_text_centered(rgba, width, height, &tb.btn_done, 1, pal->on_act, "Done");
 }

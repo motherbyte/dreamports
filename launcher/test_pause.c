@@ -1208,6 +1208,170 @@ int main(void) {
     if (dp_pause_ui_step_input(ui, DP_UI_SOUND, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE) {
       return fail("DP_UI_SOUND should be ignored in Stopped view");
     }
+
+    /* Pause 3-tab header (Play | States | Display), States tab, and Display tab */
+    {
+      dp_pause_ui_set_viewport(ui, 1280, 760);
+      dp_pause_ui_set_theme(ui, DP_THEME_DARK, DP_THEME_MODE_DARK);
+      dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_PAD, 1);
+      ui->view = DP_PAUSE_VIEW_SETTINGS;
+      ui->morph_anim = 0;
+      ui->focus = 0;
+      dp_pause_ui_set_speed(ui, 100);
+
+      /* LB/RB cycles top-level tabs: Play -> States -> Display -> Play */
+      if (dp_pause_ui_step_input(ui, DP_UI_TAB_NEXT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+          ui->view != DP_PAUSE_VIEW_STATES) {
+        return fail("RB from Play tab should switch to States tab");
+      }
+      dp_pause_ui_tick(ui, 600u);
+      /* Unsupported states renders clean empty state while Speed & Screenshot remain usable */
+      dp_pause_ui_set_states(ui, 0, NULL, 1796904000000ULL);
+      dp_pause_ui_render(ui, &frame);
+      if (!frame_has_variance(&frame)) return fail("unsupported States tab should render cleanly");
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SPEED ||
+          ui->game_speed != 200 || ui->display.game_speed != 200) {
+        return fail("Right on Game speed should step 100 -> 200");
+      }
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SCREENSHOT) {
+        return fail("activating Take screenshot button should emit DP_PAUSE_ACT_SCREENSHOT");
+      }
+
+      /* Populate 4 Save State slots (slot 0 occupied with thumbnail, slot 1 empty, slot 2 occupied) */
+      dp_pause_state_slot slots_s[DP_PAUSE_STATE_SLOTS];
+      memset(slots_s, 0, sizeof slots_s);
+      slots_s[0].exists = 1;
+      slots_s[0].timestamp_ms = 1796904000000ULL - 3600000ULL;
+      slots_s[0].bytes = 131072u;
+      slots_s[0].thumb_pixels = bg_pixels;
+      slots_s[0].thumb_w = 240;
+      slots_s[0].thumb_h = 160;
+      slots_s[0].thumb_stride = 240;
+      slots_s[2].exists = 1;
+      slots_s[2].timestamp_ms = 1796904000000ULL - 90000000ULL;
+      slots_s[2].bytes = 65536u;
+      dp_pause_ui_set_states(ui, 1, slots_s, 1796904000000ULL);
+      dp_pause_ui_render(ui, &frame);
+      if (!frame_has_variance(&frame)) return fail("occupied States tab should render cleanly");
+
+      /* Navigate down from Screenshot (1) -> Slot 0 Load (2), Right -> Save (3), Right -> Delete (4) */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_STATE_LOAD ||
+          extra_idx != 0) {
+        return fail("activating occupied slot Load should return DP_PAUSE_ACT_STATE_LOAD for slot 0");
+      }
+      dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_STATE_SAVE ||
+          extra_idx != 0) {
+        return fail("activating occupied slot Save should return DP_PAUSE_ACT_STATE_SAVE for slot 0");
+      }
+      dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx);
+      /* First Delete opens inline confirm focused safely on Cancel; Esc cancels */
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+          ui->confirm_delete_slot != 0) {
+        return fail("Delete button should open inline delete confirmation for slot 0");
+      }
+      dp_pause_ui_render(ui, &frame);
+      if (dp_pause_ui_step_input(ui, DP_UI_BACK, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+          ui->confirm_delete_slot != -1) {
+        return fail("Back should cancel inline delete confirmation without closing sheet");
+      }
+      /* Re-open Delete, Right -> Delete confirm, Activate -> DP_PAUSE_ACT_STATE_DELETE */
+      dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx);
+      dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_STATE_DELETE ||
+          extra_idx != 0 || ui->confirm_delete_slot != -1) {
+        return fail("confirming Delete should emit DP_PAUSE_ACT_STATE_DELETE for slot 0");
+      }
+
+      /* Switch to Display tab via ] (DP_UI_PAGE_NEXT) and exercise Scope, Reset, Filter, Aspect, Fullscreen, HUD, Touch */
+      if (dp_pause_ui_step_input(ui, DP_UI_PAGE_NEXT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_NONE ||
+          ui->view != DP_PAUSE_VIEW_DISPLAY) {
+        return fail("DP_UI_PAGE_NEXT from States should switch to Display tab");
+      }
+      dp_pause_ui_tick(ui, 600u);
+      dp_pause_display_opts dopts;
+      memset(&dopts, 0, sizeof dopts);
+      dopts.is_game_scope = 0;
+      dopts.has_game_override = 1;
+      dopts.can_fullscreen = 1;
+      dopts.touch_mode = 0;
+      dopts.game_speed = 100;
+      dp_pause_ui_set_display(ui, &dopts);
+      dp_pause_ui_render(ui, &frame);
+      if (!frame_has_variance(&frame)) return fail("Display tab should render cleanly");
+
+      /* Stop 0: Scope toggle Global -> This game */
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_DISPLAY_SCOPE ||
+          ui->display.is_game_scope != 1) {
+        return fail("Right on Scope should switch to This game");
+      }
+      /* Stop 1: Reset to global */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_DISPLAY_RESET) {
+        return fail("activating Reset to global should emit DP_PAUSE_ACT_DISPLAY_RESET");
+      }
+      /* Stop 2: Resolution scale */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_SCALE_NEXT) {
+        return fail("Right on Display tab Scale should emit DP_PAUSE_ACT_SCALE_NEXT");
+      }
+      /* Stop 3: Aspect */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_ASPECT ||
+          ui->display.aspect_mode != 1) {
+        return fail("Right on Aspect should step to Integer (1)");
+      }
+      /* Stop 4: Filter */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_FILTER ||
+          ui->display.display_filter != 1) {
+        return fail("Right on Filter should step to LCD (1)");
+      }
+      /* Stop 5: Full screen */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_FULLSCREEN ||
+          ui->display.fullscreen != 1) {
+        return fail("activating Full screen should toggle fullscreen");
+      }
+      /* Stop 6: Performance HUD */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_PERF_HUD ||
+          ui->display.perf_hud != 1) {
+        return fail("Right on Performance HUD should step to FPS (1)");
+      }
+      /* Stop 7: Touch controls */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOUCH_MODE ||
+          ui->display.touch_mode != 1) {
+        return fail("Right on Touch controls should step to On (1)");
+      }
+      /* Stop 8: Touch haptics */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOUCH_HAPTICS ||
+          ui->display.touch_haptics != 1) {
+        return fail("Right on Touch haptics should step to Light (1)");
+      }
+      /* Stop 9: Touch opacity, Stop 10: Edit touch layout */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT) {
+        return fail("activating Edit touch layout should emit DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT");
+      }
+
+      /* Narrow phone viewport (<540px) renders States & Display cleanly and header camera icon emits Screenshot */
+      dp_pause_ui_set_viewport(ui, 360, 640);
+      dp_pause_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+      dp_pause_ui_set_input_mode(ui, DP_UI_INPUT_TOUCH, 0);
+      ui->view = DP_PAUSE_VIEW_STATES;
+      dp_pause_ui_render(ui, &frame);
+      ui->view = DP_PAUSE_VIEW_DISPLAY;
+      dp_pause_ui_render(ui, &frame);
+      /* Wrap Display -> Play via RB */
+      dp_pause_ui_step_input(ui, DP_UI_TAB_NEXT, 0, 0, 0, 0, &extra_idx);
+      if (ui->view != DP_PAUSE_VIEW_SETTINGS) return fail("RB from Display should wrap back to Play");
+    }
   }
 
   free(bg_pixels);

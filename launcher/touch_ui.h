@@ -13,6 +13,7 @@
 #include <stdint.h>
 #include "controls.h"
 #include "module.h"
+#include "theme.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,6 +23,15 @@ extern "C" {
 #define DP_TOUCH_OPACITY_MAX 100
 #define DP_TOUCH_OPACITY_STEP 5
 #define DP_TOUCH_OPACITY_DEFAULT 60
+#ifndef DP_TOUCH_SCALE_MIN
+#define DP_TOUCH_SCALE_MIN 75
+#endif
+#ifndef DP_TOUCH_SCALE_MAX
+#define DP_TOUCH_SCALE_MAX 150
+#endif
+#ifndef DP_TOUCH_SCALE_STEP
+#define DP_TOUCH_SCALE_STEP 5
+#endif
 #define DP_TOUCH_MAX_FINGERS 16u
 
 /* Console-aware touch button visibility bitmask. */
@@ -380,6 +390,115 @@ int dp_touch_ui_step_input(
 void dp_touch_ui_render_rgba(
   const dp_touch_ui *ui,
   const dp_touch_layout *layout,
+  uint32_t *rgba,
+  int width,
+  int height
+);
+
+#ifndef DP_TOUCH_SCALE_DEFAULT
+#define DP_TOUCH_SCALE_DEFAULT 100
+typedef enum dp_touch_group_id {
+  DP_TOUCH_GRP_DPAD      = 0,
+  DP_TOUCH_GRP_FACE      = 1,
+  DP_TOUCH_GRP_SHOULDERS = 2,
+  DP_TOUCH_GRP_SYS       = 3,
+  DP_TOUCH_GRP_MENU      = 4,
+  DP_TOUCH_GRP_COUNT     = 5
+} dp_touch_group_id;
+#else
+#ifndef DP_TOUCH_GRP_SYS
+#define DP_TOUCH_GRP_SYS DP_TOUCH_GRP_SELECT_START
+#endif
+#endif
+
+typedef struct dp_touch_group_adj {
+  int dx;
+  int dy;
+  int scale_pct; /* 75..150, 0 or 100 = default */
+} dp_touch_group_adj;
+
+typedef struct dp_touch_custom_layout {
+  dp_touch_group_adj portrait[DP_TOUCH_GRP_COUNT];
+  dp_touch_group_adj landscape[DP_TOUCH_GRP_COUNT];
+} dp_touch_custom_layout;
+
+typedef enum dp_touch_ed_action {
+  DP_TOUCH_ED_ACT_NONE   = 0,
+  DP_TOUCH_ED_ACT_DONE   = 1,
+  DP_TOUCH_ED_ACT_CANCEL = 2,
+  DP_TOUCH_ED_ACT_RESET  = 3
+} dp_touch_ed_action;
+
+typedef struct dp_touch_editor {
+  dp_touch_custom_layout draft;
+  dp_touch_custom_layout backup;
+  int selected_group;
+  int dragging;
+  uint64_t drag_finger;
+  float drag_start_x;
+  float drag_start_y;
+  int drag_orig_dx;
+  int drag_orig_dy;
+  int toolbar_at_bottom;
+  int hover_btn; /* 0 none, 1 scale-, 2 scale+, 3 reset, 4 done */
+  int last_sound;
+  dp_touch_safe_area last_safe;
+} dp_touch_editor;
+
+/** Resets every portrait and landscape touch group adjustment to `(0, 0)` offset and `100%` scale. */
+void dp_touch_custom_layout_reset(dp_touch_custom_layout *custom);
+
+/**
+ * Console-aware layout with per-orientation custom offsets and scales applied,
+ * clamped strictly inside the safe area. Zero offsets / 100% scale match
+ * `dp_touch_ui_compute_layout_for` identically.
+ */
+void dp_touch_ui_compute_layout_custom(
+  int win_w,
+  int win_h,
+  float screen_step,
+  const dp_touch_safe_area *safe,
+  int game_w,
+  int game_h,
+  int controls_visible,
+  const char *console_id,
+  const dp_touch_custom_layout *custom,
+  dp_touch_layout *out
+);
+
+/** Initializes the interactive full-screen touch layout editor from an optional initial layout. */
+void dp_touch_editor_init(dp_touch_editor *ed, const dp_touch_custom_layout *initial);
+
+/** Optionally primes the safe area insets used by the floating toolbar before pointer input. */
+void dp_touch_editor_set_safe(dp_touch_editor *ed, const dp_touch_safe_area *safe);
+
+/** Handles touch or mouse pointer input inside the touch layout editor (window pixels). */
+dp_touch_ed_action dp_touch_editor_pointer(
+  dp_touch_editor *ed,
+  const dp_touch_layout *layout,
+  const dp_touch_safe_area *safe,
+  uint64_t finger_id,
+  float x,
+  float y,
+  dp_touch_event_kind kind
+);
+
+/** Handles keyboard and gamepad navigation, nudging, scaling, reset, confirm, and cancel. */
+dp_touch_ed_action dp_touch_editor_step_keys(
+  dp_touch_editor *ed,
+  const dp_touch_layout *layout,
+  uint32_t ui_keys
+);
+
+/**
+ * Renders the dimmed editor backdrop, 8px snap grid, live touch controls,
+ * group outlines, active live coordinates pill, and auto-flipping toolbar.
+ */
+void dp_touch_editor_render_rgba(
+  const dp_touch_editor *ed,
+  const dp_touch_ui *ui,
+  const dp_touch_layout *layout,
+  const dp_theme_palette *pal,
   uint32_t *rgba,
   int width,
   int height

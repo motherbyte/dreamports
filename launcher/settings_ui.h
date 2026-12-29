@@ -71,7 +71,25 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_COLOUR_LAGOON = 43,
   DP_SETTINGS_ACT_PRIVACY = 44,
   DP_SETTINGS_ACT_FULLSCREEN_TOGGLE = 45,
-  DP_SETTINGS_ACT_UNDO_FORGET = 46
+  DP_SETTINGS_ACT_UNDO_FORGET = 46,
+  DP_SETTINGS_ACT_MENU_VOL_DOWN = 47,
+  DP_SETTINGS_ACT_MENU_VOL_UP = 48,
+  DP_SETTINGS_ACT_FILTER_SET = 49,
+  DP_SETTINGS_ACT_PERF_HUD_SET = 50,
+  DP_SETTINGS_ACT_PAD_STYLE_SET = 51,
+  DP_SETTINGS_ACT_DEADZONE_DOWN = 52,
+  DP_SETTINGS_ACT_DEADZONE_UP = 53,
+  DP_SETTINGS_ACT_RUMBLE_SET = 54,
+  DP_SETTINGS_ACT_TOUCH_MODE_SET = 55,
+  DP_SETTINGS_ACT_TOUCH_HAPTICS_SET = 56,
+  DP_SETTINGS_ACT_AUTO_UPDATE_TOGGLE = 57,
+  DP_SETTINGS_ACT_RELEASE_SOURCES = 58,
+  DP_SETTINGS_ACT_EDIT_TOUCH_LAYOUT = 59,
+  DP_SETTINGS_ACT_VOLUME_SET = 60,
+  DP_SETTINGS_ACT_MENU_VOL_SET = 61,
+  DP_SETTINGS_ACT_TOUCH_OPACITY_SET = 62,
+  DP_SETTINGS_ACT_DEADZONE_SET = 63,
+  DP_SETTINGS_ACT_CHECK_UPDATES = 64
 } dp_settings_action;
 
 /** Optional callback that refreshes the Catalog underlay (and optional bare underlay without labels) after look changes. */
@@ -111,6 +129,17 @@ typedef struct dp_settings_view {
   /* whether a controller is connected, for its icon beside the sound's in the top corner */
   int pad_connected;
   dp_ui_input_mode input_mode;
+  /* Extended Frontier settings (zero-initialized defaults remain safe) */
+  int menu_sound_volume;  /* 0..100, default 100 (0 treated as 100 unless menu_vol_explicit) */
+  int menu_vol_explicit;  /* 1 when menu_sound_volume is explicitly populated */
+  int display_filter;     /* 0=Sharp, 1=LCD, 2=CRT */
+  int perf_hud;           /* 0=Off, 1=FPS, 2=Detailed */
+  int pad_style_override; /* 0=Auto, 1=Xbox, 2=PlayStation, 3=Nintendo */
+  int stick_deadzone;     /* 5..40 (0 defaults to 22) */
+  int rumble_level;       /* 0=Off, 1=Low, 2=High */
+  int touch_mode;         /* 0=Auto, 1=On, 2=Off */
+  int touch_haptics;      /* 0=Off, 1=Light, 2=Strong */
+  int auto_check_updates; /* 0/1 */
 } dp_settings_view;
 
 typedef struct dp_settings_ui {
@@ -183,6 +212,18 @@ typedef struct dp_settings_ui {
   int confirm_forget_choice;
   int confirm_forget_on_key;
   uint32_t switch_anim_ms;
+  int active_tab;         /* 0=General, 1=Audio&Display, 2=Controls&Touch, 3=Updates */
+  int out_value;          /* payload value for *_SET actions */
+  int drag_slider_row;    /* -1 or active dragged slider row */
+  int last_menu_vol_pct;
+  int last_display_filter;
+  int last_perf_hud;
+  int last_pad_style;
+  int last_stick_deadzone;
+  int last_rumble_level;
+  int last_touch_mode;
+  int last_touch_haptics;
+  int last_auto_updates;
 } dp_settings_ui;
 
 /** Initializes Settings screen state cleanly. */
