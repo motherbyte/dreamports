@@ -4,15 +4,14 @@
 // has any, so a pull request never goes out half filled in.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { proofOf, percentText } from '../../src/lib/entries.mjs';
 import { languageOf, versionOf } from '../../src/lib/languages.mjs';
 import { notesIn } from '../../src/lib/notes.mjs';
 import { UPSTREAM, api, signedInAs } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
 import { filesAt } from './files.mjs';
-import { LOCAL, REPO } from './paths.mjs';
+import { REPO } from './paths.mjs';
+import { lastPassed, passed, treeOf } from './both-passed.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { currentPortMap } from '../portmap.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
@@ -76,6 +75,11 @@ const LIMITS = '<what still differs, what wasn\'t checked and what follows, or N
 const withoutComments = template => template.replace(/<!--[\s\S]*?-->\n?/g, '');
 // the label a line starts with, as in "Sources: …", without the language a number's line names, as in "Code ported in C: …"
 const labelOf = line => /^([A-Z][A-Za-z/ ]*?)(?: in [A-Z][A-Za-z+#]*)?:/.exec(line)?.[1] ?? null;
+
+/** What the Site build line says of what `ready` or `update` passed last (both-passed.mjs), and no more than it ran. */
+export const buildLine = (last, game) => (last.joined
+  ? `\`npm run dp -- ready ${last.game ?? game}\` (\`npm run check\` and \`npm run build\` passed) before \`npm run dp -- update\` brought main in, with what the two share checked after`
+  : `\`npm run dp -- ready ${last.game ?? game}\` (\`npm run check\` and \`npm run build\` passed)`);
 
 /**
  * Whether a pull request for an issue titled `title` finishes its task at the shared commit, and so should write
@@ -259,17 +263,12 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
     if (!notesCache.has(cacheKey)) notesCache.set(cacheKey, notesIn(REPO, top, name));
     return notesCache.get(cacheKey).find(note => note.path === path)?.title;
   }).filter(Boolean);
-  // Auto-fill Site build when `ready` already verified this exact commit, and Start points when no added/changed recording uses a start point.
+  // Auto-fill Site build when `ready` already verified this exact commit's files, and Start points when no added/changed recording uses a start point.
   let siteBuild = null;
-  const readyStamp = join(LOCAL, 'ready', 'last.json');
-  if (existsSync(readyStamp)) {
-    try {
-      const stamp = JSON.parse(readFileSync(readyStamp, 'utf8'));
-      if (stamp?.commit === commit && stamp.check && stamp.build) {
-        siteBuild = `\`npm run dp -- ready ${stamp.game ?? game}\` (\`npm run check\` and \`npm run build\` passed)`;
-      }
-    } catch {}
-  }
+  try {
+    const last = lastPassed();
+    if (last && passed(treeOf(REPO, commit), last)) siteBuild = buildLine(last, game);
+  } catch {}
   let startPoints = null;
   if (base) {
     const baseGame = versionOf(game).game;

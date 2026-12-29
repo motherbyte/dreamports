@@ -6,14 +6,17 @@
 // may differ as long as no frame that matched before does (lib/as-before.mjs). It prints what prove found and, of the rest, only what's wrong, with
 // the whole of it kept in .dreamports/ready/, as their full output costs an agent thousands of tokens on every request after it.
 // Once everything passes it prints the two lines of numbers a pull request asks for, before and after (#2888).
+// With --joined, which `update` gives it for a merge of two sides that each passed all of it, the type checks, the unit tests and
+// the site's build are left out, and the version in C is built alone (lib/both-passed.mjs, #2894).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO, LOCAL } from './lib/paths.mjs';
 import { gameAt, mainBase, stepClips } from './lib/clips.mjs';
 import { loadForgeConfig } from './lib/forge.mjs';
 import { merging } from './lib/merge-main.mjs';
+import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { DIFFERS_AS_BEFORE } from './lib/as-before.mjs';
 import { HERE } from './lib/files.mjs';
 import { commitReader, numberLines, proofAt } from './lib/pull-request.mjs';
@@ -21,8 +24,19 @@ import { asksForProofs, groupNamed } from './lib/proofs.mjs';
 import { tasksOf } from './lib/part-functions.mjs';
 import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
 import { readProof } from './readme.mjs';
+import { notePassed, treeOf } from './lib/both-passed.mjs';
+import { buildGame } from './lib/c.mjs';
 
 const KEPT_LINES = 30;
+// what the files are now, or null when git can't say, and then nothing is noted as passed
+const treeHere = () => {
+  try {
+    return treeOf();
+  } catch {
+    return null;
+  }
+};
+const buildsC = game => writtenIn(versionOf(game).language) === 'c' && existsSync(join(REPO, 'games', game, 'index.html'));
 
 const npm = script => (process.env.npm_execpath ? [process.execPath, [process.env.npm_execpath, 'run', script]] : ['npm', ['run', script], { shell: process.platform === 'win32' }]);
 const tool = (...args) => [process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args]];
@@ -90,13 +104,38 @@ export function isOnlyThisGame(repo, game, main) {
   return paths.length > 0 && paths.every(p => p.startsWith(prefix));
 }
 
+// what two sides that each passed every check can still break together: what the tools check across games, and the
+// version's C, whose files are built into one
+async function joinedChecks(game, recordStep, failed) {
+  console.log('check and build: both sides passed them, so only what the two share is checked here. The pull request\'s own Check runs all of it on the two.');
+  // side by side, the numbers' table by itself, as it takes as long as all the others
+  const [shared, numbers] = await Promise.all(['--skip=readme,notes', '--only=readme'].map(which => runAsync(process.execPath, [join(REPO, 'tools', 'check.mjs'), '--joined', which])));
+  recordStep('what they share', shared);
+  recordStep('the table of numbers', numbers);
+  const version = join(REPO, 'games', game);
+  if (failed.length || !buildsC(game)) return;
+  const out = join(LOCAL, 'tmp', `joined-${process.pid}.wasm`);
+  try {
+    mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+    await buildGame(version, out);
+    console.log('the game\'s build: passed.');
+  } catch (error) {
+    failed.push('the game\'s build');
+    console.log(`the game's build: failed.\n${error.message.split('\n').slice(-KEPT_LINES).join('\n')}`);
+  } finally {
+    rmSync(out, { force: true });
+  }
+}
+
 export async function run(args) {
   const at = args.indexOf('--task'), task = at < 0 ? null : args[at + 1];
   const [game] = args.filter((arg, i) => !arg.startsWith('--') && (at < 0 || i !== at + 1));
-  if (!game || (at >= 0 && !task)) throw new Error('Usage: npm run dp -- ready <game> [--no-worse] [--skip-prove] [--task <function or task>]');
+  if (!game || (at >= 0 && !task)) throw new Error('Usage: npm run dp -- ready <game> [--no-worse] [--skip-prove] [--joined] [--task <function or task>]');
   if (task && !asksForProofs(game)) throw new Error(`${game} keeps no proofs, so it has no task of functions: its tasks are its parts.`);
   const noWorse = args.includes('--no-worse');
   const skipProve = args.includes('--skip-prove');
+  // only update asks for it, for a merge it has open and has looked at, and it notes what passed itself
+  const joined = args.includes('--joined') && merging(REPO);
   const folder = join(LOCAL, 'ready');
   mkdirSync(folder, { recursive: true });
   const failed = [];
@@ -191,18 +230,18 @@ export async function run(args) {
       ...(onlyThisGame ? ['--exclude-test=launcher'] : []),
     ],
   ];
-  step('check', checkCmd);
-  if (!failed.length) {
+  // the files as the checks start on them, which is what passes when they're still the same after
+  const tree = treeHere();
+  if (joined) await joinedChecks(game, recordStep, failed);
+  else step('check', checkCmd);
+  if (!joined && !failed.length) {
     const [buildProg, buildArgs, buildOpts = {}] = npm('build');
     // nobody sees this build, so its Make pages show what dreamports.net last read from GitHub (src/lib/making.ts)
     const finalOpts = { ...buildOpts, env: { ...process.env, DP_LAST_READ: '1', ...(onlyThisGame ? { DP_READY_GAME: baseGame } : {}) } };
     step('build', [buildProg, buildArgs, finalOpts]);
   }
-  if (!failed.length) {
-    const headSha = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout?.trim() || null;
-    try {
-      writeFileSync(join(folder, 'last.json'), JSON.stringify({ commit: headSha, game, check: true, build: true, at: new Date().toISOString() }, null, 2) + '\n');
-    } catch {}
+  if (!joined && !failed.length) {
+    if (tree && treeHere() === tree) notePassed({ game, tree });
   }
   // a pull request says both numbers as main has them where the branch started, and as the code is now, committed or
   // not. `share` writes them too, with the preview it publishes

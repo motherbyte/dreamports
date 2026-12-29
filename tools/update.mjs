@@ -1,6 +1,6 @@
 // npm run dp -- update <game> [--base <branch>]: brings a branch up to date with main, for a pull request about to go
 // out or one that conflicts. It merges main, settles conflicts in the files the tools write by itself, runs `ready`
-// on what comes out, and commits it, so nothing that isn't proven goes on the branch. A merge is held to what both
+// on what comes out, without the checks both sides passed already when only games' files differ (lib/both-passed.mjs), and commits it, so nothing that isn't proven goes on the branch. A merge is held to what both
 // sides had: the check and the build pass, and no frame that matched in either side's last commit differs now, so a
 // version that doesn't match every recording yet, such as one in C behind its JavaScript, can be brought up to date too. Conflicts in anything else stop
 // it, with the merge left open: settle those, `git add` them and run it again. Pushing stays with whoever runs it.
@@ -19,6 +19,7 @@ import { UPSTREAM, api } from './lib/github.mjs';
 import { loadForgeConfig, tierGitTarget } from './lib/forge.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from './lib/merge-main.mjs';
 import { readRecord, treesNow, writtenOnMain } from './lib/same-proof.mjs';
+import { notePassed, treeOf, whyAllAgain } from './lib/both-passed.mjs';
 
 // a new process each, as the merge may have just changed the tools themselves
 const tool = (...args) => spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, stdio: 'inherit' }).status === 0;
@@ -62,7 +63,7 @@ export async function run(args) {
   const git = args => spawnSync('git', args, { cwd: REPO, encoding: 'utf8' });
 
   // Brings one commit in, as the start of this file says: nothing when the branch has it, or how it stopped.
-  const bring = (target, name, message = `Merge ${name}`, { unreviewed = false } = {}) => {
+  const bring = (target, name, message = `Merge ${name}`, { unreviewed = false, checked = false } = {}) => {
     if (unreviewed) {
       const raw = git(['diff', '--raw', '-z', '--no-renames', `HEAD...${target}`]).stdout ?? '';
       const entries = raw.split('\0').filter(Boolean);
@@ -101,6 +102,14 @@ export async function run(args) {
     if (!tool('results', '--place')) return 1;
     const games = [...new Set([game, ...provedOnBothSides(REPO)])];
     const added = newGames(REPO);
+    // main passed its own checks, so when the branch passed ready too, only what the two could break together is checked
+    let again = `${name} isn't main, whose files passed its own checks`;
+    try {
+      if (checked) again = whyAllAgain(target);
+    } catch (error) {
+      again = `git couldn't compare the two sides: ${error.message.split('\n')[0]}`;
+    }
+    if (again) console.log(`Every check runs again: ${again}.`);
     for (const each of games) {
       let skipProve = false;
       if (!touches(each)) {
@@ -110,7 +119,7 @@ export async function run(args) {
           skipProve = true;
         }
       }
-      if (!tool('ready', each, '--no-worse', ...(skipProve ? ['--skip-prove'] : []))) {
+      if (!tool('ready', each, '--no-worse', ...(skipProve ? ['--skip-prove'] : []), ...(again ? [] : ['--joined']))) {
         console.log(`Not committed, and the merge of ${name} is still open: fix what ${each} found, and run update again.`);
         return 1;
       }
@@ -118,6 +127,7 @@ export async function run(args) {
     if (added.length && !tool('readme')) return 1;
     keepMainsTable(REPO, added);
     finishMerge(REPO, games, message);
+    if (!again) notePassed({ game, tree: treeOf(REPO, 'HEAD'), joined: true });
     console.log(`Merged ${name}, and ready.`);
     return 0;
   };
@@ -171,13 +181,13 @@ export async function run(args) {
   // a merge left open by the run before goes on first, whichever it was
   const open = merging(REPO) ? git(['rev-parse', 'MERGE_HEAD']).stdout.trim() : null;
   const openPull = below.find(pull => pull.head === open);
-  const opened = !open ? [] : openPull ? [under(openPull)] : [[open, has(open, main) || isHolding(REPO, open, main) ? main : 'what was being merged']];
+  const opened = !open ? [] : openPull ? [under(openPull)] : [[open, ...(has(open, main) || isHolding(REPO, open, main) ? [main, undefined, { checked: base === 'main' }] : ['what was being merged'])]];
   // main last, saying which of those it holds, as by then the branch has all of each
   const held = below.filter(pull => pull.inMain);
   const mainNow = () => (has(main, 'HEAD') ? main : holding(REPO, main, held.map(pull => pull.head), `${base}, which holds ${numbers(held)}`));
   const behind = below.filter(pull => !pull.has);
   if (behind.length) console.log(`This branch is built on ${numbers(below)}, so the newest commits of ${numbers(behind)} come in first, and then ${main}.`);
-  const stopped = all([...opened, ...behind.map(under)]) ?? all([[mainNow(), main]]);
+  const stopped = all([...opened, ...behind.map(under)]) ?? all([[mainNow(), main, undefined, { checked: base === 'main' }]]);
   if (stopped) return stopped;
   console.log(merged ? 'Push the branch.' : `Already up to date with ${main}${below.length ? `, and with ${numbers(below)}, which it's built on` : ''}.`);
   return 0;
