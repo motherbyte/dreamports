@@ -20,13 +20,15 @@ function sqlite() {
  * Runs `work` while no other session on this computer runs its own on what's in `dir`, and returns what it returns,
  * so of any number of sessions that ask at once one goes first (#2762). The turn is SQLite's lock on an empty file,
  * which the computer gives back when a process ends, however it ends. A lock file of our own would have to be taken
- * from a session that ended halfway, and two sessions doing that at once is the same clash again. Throws after
- * waiting `wait` milliseconds for its turn, saying what the others have been `doing`.
+ * from a session that ended halfway, and two sessions doing that at once is the same clash again. Where `work` gives a
+ * promise, the turn is held until it's settled. Throws after waiting `wait` milliseconds for its turn, saying what the
+ * others have been `doing`.
  */
 export function oneAtATime(dir, work, { wait = 60000, doing = 'taking tasks' } = {}) {
   const { DatabaseSync } = sqlite() ?? {};
   if (!DatabaseSync) return work();
   const turn = new DatabaseSync(join(dir, 'turn.db'));
+  let settling = null;
   try {
     turn.exec(`PRAGMA busy_timeout = ${wait}`);
     try {
@@ -35,9 +37,12 @@ export function oneAtATime(dir, work, { wait = 60000, doing = 'taking tasks' } =
       if (error.errcode === 5) throw new Error(`Other sessions on this computer have been ${doing} for ${Math.round(wait / 1000)} seconds. Run this again.`);
       throw error;
     }
-    return work();
+    const done = work();
+    if (!(done instanceof Promise)) return done;
+    settling = done.finally(() => turn.close());
+    return settling;
   } finally {
-    turn.close();
+    if (!settling) turn.close();
   }
 }
 

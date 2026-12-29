@@ -14,10 +14,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { arch } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { buildJobs } from '../lib/jobs.mjs';
+import { oneAtATime } from '../lib/shared.mjs';
 import { consoleOf } from '../consoles.mjs';
 import { fetchSource } from '../libretro/build.mjs';
 import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
@@ -140,7 +141,8 @@ function sourcesOf(source) {
   ];
 }
 
-// the program, built once for this commit of the emulator and this call.cpp, in a folder of the tools' own
+// the program, built once for this commit of the emulator and this call.cpp, in a folder of the tools' own that every
+// folder of work on this computer shares (../lib/workspace.mjs)
 const FOLDER = join(LOCAL, 'twin', 'ps2-caller');
 
 // runs a compiler, answering what it said when it failed
@@ -166,16 +168,40 @@ function sourceIsAt(source, commit) {
   return found.status === 0 && found.stdout.trim() === commit;
 }
 
-/** Builds the program that calls the original's functions, if this computer hasn't yet: its file. */
+// how long a folder waits for another that's building it, which takes a slow computer many minutes
+const WAIT = 30 * 60 * 1000;
+let building = null;
+
+/** Builds the program that calls the original's functions, if this computer hasn't yet: its file. Of several folders of
+ *  work that need it at once, one builds it and the others wait for it. */
 export async function buildCaller(log = console.log) {
+  // one at a time in this process too, as waiting for the turn stops everything else the process does
+  building ??= callerBuilt(log).finally(() => { building = null; });
+  return building;
+}
+
+async function callerBuilt(log) {
   const { core } = consoleOf('ps2');
-  // built once for this commit of the emulator, the tools' patch of it and these flags, and call.cpp again whenever it
-  // changes: the patch gives Play!'s processors the console's own rules (../libretro/play.patch), so another patch is
-  // another program
+  // the emulator's files are built once for this commit of it, the tools' patch of it and these flags: the patch gives
+  // Play!'s processors the console's own rules (../libretro/play.patch), so another patch is another program. Each
+  // call.cpp has a program of its own, as two folders of work can have two, and one in use is never replaced
   const patch = core.patch ? createHash('sha1').update(readFileSync(join(REPO, core.patch))).digest('hex').slice(0, 12) : '';
-  const folder = join(FOLDER, `${core.commit.slice(0, 12)}-${createHash('sha1').update(`${FLAGS.join(' ')} ${patch}`).digest('hex').slice(0, 8)}`);
-  const program = join(folder, `call${process.platform === 'win32' ? '.exe' : ''}`), stamp = `${program}.source`, text = readFileSync(CALL, 'utf8');
-  if (existsSync(program) && existsSync(stamp) && readFileSync(stamp, 'utf8') === text) return program;
+  const text = readFileSync(CALL, 'utf8');
+  const emulator = join(FOLDER, `${core.commit.slice(0, 12)}-${createHash('sha1').update(`${FLAGS.join(' ')} ${patch}`).digest('hex').slice(0, 8)}`);
+  const folder = `${emulator}-${createHash('sha1').update(text).digest('hex').slice(0, 8)}`;
+  const program = join(folder, `call${process.platform === 'win32' ? '.exe' : ''}`), stamp = `${program}.source`;
+  const whole = () => existsSync(program) && existsSync(stamp) && readFileSync(stamp, 'utf8') === text;
+  if (whole()) return program;
+  mkdirSync(FOLDER, { recursive: true });
+  return oneAtATime(FOLDER, async () => {
+    // another folder of work may have built it while this one waited
+    if (!whole()) await build({ core, patch, text, objects: join(emulator, 'objects'), folder, program, stamp, log });
+    return program;
+  }, { wait: WAIT, doing: 'building the PlayStation 2\'s processors' });
+}
+
+async function build({ core, patch, text, objects, folder, program, stamp, log }) {
+  mkdirSync(folder, { recursive: true });
   // On Windows, where most computers have no compiler, with the one the tools fetch for a build, in its folder with
   // a plain name, which goes once the program is made (../gba/windows.mjs): the emulator's source is fetched there,
   // and every file is built there again. $CXX names a compiler the person has instead.
@@ -189,14 +215,13 @@ export async function buildCaller(log = console.log) {
       // call.cpp from there too, as the compiler can't read a path with some languages' letters in it
       copyFileSync(CALL, join(work, 'call.cpp'));
       const made = await compileCaller({ source, call: join(work, 'call.cpp'), objects: join(work, 'objects'), program: join(work, 'call.exe'), compiler: tools.gxx, env: tools.env, linked: ['-static'], log });
-      mkdirSync(folder, { recursive: true });
       rmSync(program, { force: true });
       copyFileSync(made, program);
     } finally {
       try { rmSync(WINDOWS_BUILD, { recursive: true, force: true }); } catch {}
     }
     writeFileSync(stamp, text);
-    return program;
+    return;
   }
   let source = join(LOCAL, 'libretro', `${core.built}-source`);
   // the source as this patch leaves it, which the stamp beside it says: what builds the emulator patches it too, and
@@ -208,9 +233,8 @@ export async function buildCaller(log = console.log) {
     writeFileSync(stamped, patch);
   }
   rmSync(program, { force: true });
-  await compileCaller({ source, call: CALL, objects: join(folder, 'objects'), program, compiler: process.env.CXX || 'c++', linked: process.platform === 'linux' ? ['-lpthread'] : [], log });
+  await compileCaller({ source, call: CALL, objects, program, compiler: process.env.CXX || 'c++', linked: process.platform === 'linux' ? ['-lpthread'] : [], log });
   writeFileSync(stamp, text);
-  return program;
 }
 
 // compiles the emulator's files in `source` that aren't built yet into `objects`, and `call` with them into `program`
@@ -220,7 +244,8 @@ async function compileCaller({ source, call, objects, program, compiler, env, li
   // the last is the filesystem header Play! takes on a Mac, where it doesn't use the compiler's own: it comes with its source
   const flags = [...FLAGS, ...['Source', 'Source/app_shared', 'deps/Framework/include', 'deps/CodeGen/include', 'deps/Dependencies/xxHash', 'deps/Dependencies/ghc_filesystem/include'].flatMap(folder => ['-I', join(source, folder)])];
   const objectOf = file => join(objects, `${basename(file, '.cpp')}.o`);
-  const waiting = [...files.filter(file => !existsSync(objectOf(file))).map(file => [file, objectOf(file)]), [call, join(objects, '..', 'call.o')]];
+  const callObject = join(dirname(program), 'call.o');
+  const waiting = [...files.filter(file => !existsSync(objectOf(file))).map(file => [file, objectOf(file)]), [call, callObject]];
   if (waiting.length > 1) log('Building the PlayStation 2\'s processors from Play!\'s source, once…');
   const failed = [];
   await Promise.all(Array.from({ length: buildJobs() }, async () => {
@@ -232,7 +257,7 @@ async function compileCaller({ source, call, objects, program, compiler, env, li
     }
   }));
   if (failed.length) throw new Error(`The program that calls the PlayStation 2's functions didn't build:\n${failed[0]}`);
-  const said = await compileOne(compiler, ['-o', program, join(objects, '..', 'call.o'), ...files.map(objectOf), ...linked], env);
+  const said = await compileOne(compiler, ['-o', program, callObject, ...files.map(objectOf), ...linked], env);
   if (said) throw new Error(`The program that calls the PlayStation 2's functions didn't link:\n${said}`);
   return program;
 }

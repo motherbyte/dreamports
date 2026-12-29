@@ -108,6 +108,7 @@ export function hydrateWorktree(mainRepo, wtPath) {
     'reference',
     join('proofs', 'recording-cache'),
     join('twin', 'proven-cache'),
+    join('twin', 'ps2-caller'),
     'memories',
   ]) {
     const src = join(mainLocal, relCache);
@@ -133,7 +134,7 @@ export function hydrateWorktree(mainRepo, wtPath) {
     mkdirSync(wtTwin, { recursive: true });
     try {
       for (const entry of readdirSync(mainTwin, { withFileTypes: true })) {
-        if (entry.name === 'proven-cache') continue;
+        if (['proven-cache', 'ps2-caller'].includes(entry.name)) continue;
         // but not a Game Boy Advance version's memories of play as the tools before #2666 kept them, 200 MB and more of
         // them: they're read from the shared folder now
         seedDirOnce(join(mainTwin, entry.name), join(wtTwin, entry.name), path => !(basename(path) === 'memories.bin' && basename(dirname(path)) === 'c' && existsSync(join(dirname(path), 'memories.json'))));

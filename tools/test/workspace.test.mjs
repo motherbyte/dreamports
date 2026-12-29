@@ -277,7 +277,7 @@ test('prepareWorktree links content-addressed caches and seeds mutable per-game 
     const wtLocal = join(res.folder, '.dreamports');
 
     // Content-addressed caches must be linked/shared with main repo.
-    for (const rel of [join('c', 'modules'), join('c', 'objects'), join('match', 'cache'), 'reference', join('proofs', 'recording-cache'), join('twin', 'proven-cache'), 'memories']) {
+    for (const rel of [join('c', 'modules'), join('c', 'objects'), join('match', 'cache'), 'reference', join('proofs', 'recording-cache'), join('twin', 'proven-cache'), join('twin', 'ps2-caller'), 'memories']) {
       const dst = join(wtLocal, rel);
       assert.ok(existsSync(dst), `${rel} should exist in worktree`);
       assert.equal(realpathSync(dst), realpathSync(join(mainLocal, rel)), `${rel} should point to main repo cache`);
@@ -310,10 +310,10 @@ test('a tool installed in one worktree is there for the main checkout and every 
     const local = session => join(prepareWorktree({ repo, noFetch: true, session: `DREAMPORTS_SESSION:${session}`, dir: notesDir }).folder, '.dreamports');
     const one = local('tools-1'), two = local('tools-2');
     assert.notEqual(one, two);
-    for (const tool of ['agbcc', 'binaryen', 'wasm2c']) {
+    for (const tool of ['agbcc', 'binaryen', 'wasm2c', join('twin', 'ps2-caller')]) {
       const version = join(one, tool, '1.0'), file = folder => join(folder, tool, '1.0', 'program');
       install(version, () => existsSync(file(one)), making => writeFileSync(join(making, 'program'), tool));
-      for (const folder of [two, join(repo, '.dreamports'), local(`tools-after-${tool}`)]) assert.equal(readFileSync(file(folder), 'utf8'), tool);
+      for (const folder of [two, join(repo, '.dreamports'), local(`tools-after-${tool.replace(/\W/g, '-')}`)]) assert.equal(readFileSync(file(folder), 'utf8'), tool);
       assert.equal(lstatSync(join(one, tool)).isSymbolicLink(), true, 'and the link stays one');
     }
   } finally {
