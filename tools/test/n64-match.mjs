@@ -175,6 +175,11 @@ async function wholeGame(cartridge, sizes) {
     check(!existsSync(proofs), 'a version made a part at a time keeps nothing');
     run = dp('proofs', VERSION, '--start');
     check(run.status === 0 && existsSync(proofs) && kept().length === 0, 'its proofs start with none');
+    // a file from outside the version, as one tries a function out before its twin is in it (#2889)
+    mkdirSync(join(WORK, 'elsewhere'), { recursive: true });
+    for (const file of ['program.c', 'program.h']) writeFileSync(join(WORK, 'elsewhere', file), readFileSync(join(HERE, file)));
+    run = dp('match', VERSION, join(WORK, 'elsewhere', 'program.c'));
+    check(run.status === 0 && /4 of 4 functions the same/.test(run.out) && /Nothing was kept as proven: a proof is only of a twin in the version's own files/.test(run.out) && kept().length === 0, `a file from outside the version is compared the same, and nothing of it is kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('match', VERSION);
     check(run.status === 0 && /4 functions kept as proven by the same bytes/.test(run.out) && kept().length === 4 && kept().every(line => /^80[0-9A-F]{6}$/.test(line[0]) && line[1] === 'bytes' && line.length === 4),
       `match keeps each function it finds the same, by its address: ${run.out.trim().split('\n').at(-1)}`);

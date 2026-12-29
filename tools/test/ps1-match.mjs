@@ -229,6 +229,11 @@ async function wholeGame(exe) {
     run = dp('match', VERSION);
     if (run.status !== 0) console.log(run.out);
     check(run.status === 0 && /3 of 3 functions the same/.test(run.out), `every twin is the same: ${run.out.trim().split('\n').filter(line => /functions? the same/.test(line)).join(' ')}`);
+    // a file from outside the version, as one tries a function out before its twin is in it (#2889)
+    mkdirSync(join(WORK, 'elsewhere'), { recursive: true });
+    for (const file of ['program.c', 'program.h']) writeFileSync(join(WORK, 'elsewhere', file), readFileSync(join(HERE, file)));
+    run = dp('match', VERSION, join(WORK, 'elsewhere', 'program.c'));
+    check(run.status === 0 && /3 of 3 functions the same/.test(run.out), `and so is every one of a file from outside the version: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('match', VERSION, 'Score');
     const listing = join(LOCAL, 'match', VERSION, '80010100.txt');
     check(run.status === 0 && /The same {2}0x80010100 Score/.test(run.out) && existsSync(listing) && readFileSync(listing, 'utf8').includes('jr      $ra'),

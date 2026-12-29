@@ -156,6 +156,11 @@ try {
   check(run.status === 1 && /8 of its 8 functions have no proof yet/.test(run.out) && /isn't done until each of its functions has its proof/.test(run.out), 'a task with nothing proven isn\'t done, named by any address in it');
   run = dp('match', VERSION, '--addresses', join(proofFolder(NAME), 'addresses.json'));
   check(run.status === 0 && /Nothing was kept as proven: --addresses is for trying a file out/.test(run.out) && kept().length === 0, 'a try with names from another file keeps nothing');
+  // a file from outside the version, as one tries a function out before its twin is in it (#2889)
+  mkdirSync(join(work, 'elsewhere'), { recursive: true });
+  for (const file of ['program.c', 'program.h']) cpSync(join(HERE, file), join(work, 'elsewhere', file));
+  run = dp('match', VERSION, join(work, 'elsewhere', 'program.c'));
+  check(run.status === 0 && /8 of 8 functions the same/.test(run.out) && /Nothing was kept as proven: a proof is only of a twin in the version's own files/.test(run.out) && kept().length === 0, `a file from outside the version is compared the same, and nothing of it is kept: ${last(run)}`);
   run = dp('match', VERSION);
   check(run.status === 0 && /8 functions kept as proven by the same bytes/.test(run.out) && kept().length === 8 && kept().every(line => line[1] === 'bytes' && line.length === 4), `match keeps each function it finds the same: ${last(run)}`);
   const piece = pieceFile(VERSION, 'src/program.c'), asMatchLeft = readFileSync(piece, 'utf8');
