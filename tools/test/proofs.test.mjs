@@ -44,10 +44,10 @@ function version(program = PROGRAM, header = HEADER) {
   const files = [join(folder, 'src', 'game.c')];
   return { folder, files, twinsOf: new Map(files.map(file => [file, twinsIn(readFileSync(file, 'utf8'))])) };
 }
-const marksOf = (program, header) => {
+const marksOf = (program, header, map = codeMap) => {
   const made = version(program, header);
   try {
-    return marksIn(codeMap, made);
+    return marksIn(map, made);
   } finally {
     rmSync(made.folder, { recursive: true, force: true });
   }
@@ -57,10 +57,27 @@ const mark = (bytes = ORIGINAL) => f => markOf(bytes.get(f.key));
 const proven = (marks = marksOf()) => withProofs(new Map(), { kind: 'bytes', proven: [{ key: '08000200' }, { key: '08000240' }], functions: codeMap.functions, marks, stopped: new Set(), mark: mark() }).functions;
 const states = options => new Map(stateOf('made-up/c', { codeMap, stopped: new Set(), mark: mark(), marks: marksOf(), ...options }).map(state => [state.key, state]));
 
+// the same functions, each starting where the one before ends, as those of one routine do
+const together = { ...codeMap, functions: codeMap.functions.map(f => ({ ...f, size: { '08000200': 64, '08000240': 32 }[f.key] ?? f.size })) };
+
 test('a twin of a run is the twin of each function of it, with one mark', () => {
-  const marks = marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', '/** Fall, 0x08000200 to 0x08000260: the ball a frame further down, as one routine. */').replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''));
+  const marks = marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', '/** Fall, 0x08000200 to 0x08000260: the ball a frame further down, as one routine. */').replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''), undefined, together);
   assert.deepEqual([...marks.keys()], ['08000200', '08000240', '08000260']);
   assert.ok([...marks.values()].every(each => each.name === 'Fall' && each.mark === marks.get('08000200').mark));
+});
+
+test('two addresses in a comment that are no run of the twin\'s own take no other function\'s proof', () => {
+  const said = words => marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', `/** Fall, 0x08000200${words}. */`), undefined, together);
+  const names = marks => [...marks].map(([key, { name }]) => [key, name]);
+  const each = [['08000200', 'Fall'], ['08000240', 'Step'], ['08000260', 'Skip']];
+  assert.deepEqual(names(said(': the ball a frame further down')), each);
+  // two values past them all, as the comment that moved 25 files of proofs had (#2910)
+  assert.deepEqual(said(': what 0x08000400 to 0x08000410 hold, copied'), said(': the ball a frame further down'));
+  // a run from its own function to where none starts, or over a gap, is one neither check compares
+  assert.deepEqual(names(said(' to 0x08000270: all of it')), each);
+  assert.deepEqual(names(said(' to 0x08000300: all of it')), each);
+  // and a run that is one still is
+  assert.deepEqual(names(said(' to 0x08000240: both')), [['08000200', 'Fall'], ['08000240', 'Fall'], ['08000260', 'Skip']]);
 });
 
 test('how a hand-written routine takes and gives in registers is part of its twin\'s mark, as the rest of its comment isn\'t', () => {
@@ -72,9 +89,9 @@ test('how a hand-written routine takes and gives in registers is part of its twi
 });
 
 test('a twin that gives its routine\'s length is the twin of each function of the run it covers, and of its first alone when the length ends in a function', () => {
-  const run = length => marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', `/** Fall, 0x08000200, dp:run ${length}: the ball a frame further down, as one routine. */`).replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''));
+  const run = length => marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', `/** Fall, 0x08000200, dp:run ${length}: the ball a frame further down, as one routine. */`).replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''), undefined, together);
   assert.deepEqual([...run(0x6C).keys()], ['08000200', '08000240', '08000260']);
-  assert.deepEqual([...run(0x4C).keys()], ['08000200', '08000240']);
+  assert.deepEqual([...run(0x60).keys()], ['08000200', '08000240']);
   assert.deepEqual([...run(0x50).keys()], ['08000200']);
 });
 

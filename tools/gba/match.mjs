@@ -85,13 +85,15 @@ export function keyIn(text) {
 
 /** The last function of a run a twin's comment names, as in `0x08001AA4 to 0x0800258E`, or null: a twin of one
  *  routine the code map holds as several functions, each running on into the next, is a twin of each of them, from the
- *  first address to the second, and its bytes are compared with all of theirs together. */
-export function throughIn(text, shifts = [], console = 'gba') {
+ *  first address to the second, and its bytes are compared with all of theirs together. A run starts at the twin's own
+ *  function, `own` when it's given, and any other two addresses are words: two values, or some other function's (#2910). */
+export function throughIn(text, shifts = [], console = 'gba', own = null) {
   const found = [...text.matchAll(namesOf(console).pattern)];
   for (let i = 0; i + 1 < found.length; i++) {
     const [first, second] = [found[i], found[i + 1]];
     if (!/^\s+to\s+$/.test(text.slice(first.index + first[0].length, second.index))) continue;
     const from = addressIn(first[0], shifts, console), to = addressIn(second[0], shifts, console);
+    if (own !== null && from !== own) continue;
     return from !== null && to !== null && to > from ? to : null;
   }
   return null;
@@ -259,11 +261,12 @@ export function piecesIn(text, shifts = [], given = null, console = 'gba') {
         if (!comment.text.startsWith('//')) break;
         at = comment.from;
       }
-      const name = m[1], through = given ? null : throughIn(above.join('\n'), shifts, console);
+      const name = m[1];
       // on the PlayStation 2 a comment can name a function of another program of the disc, or a vector unit's, by its
       // key, and on the Nintendo DS one of the ARM7's program or of an overlay
       const keyed = !given && (console === 'ps2' || console === 'nds') ? keyIn(above.join('\n')) : null;
       const address = given ? given.get(name) ?? null : keyed ? null : addressIn(above.join('\n'), shifts, console) ?? addressIn(name, shifts, console) ?? namedBase(above.join('\n'), name, console);
+      const through = given || address === null ? null : throughIn(above.join('\n'), shifts, console, address);
       // dp:unaligned in the comment: a twin of code that reads or writes where no halfword or word starts, on purpose,
       // whose calls the function check compares as the processor ran them (twin.mjs)
       const unaligned = /\bdp:unaligned\b/.test(above.join('\n'));
@@ -274,7 +277,7 @@ export function piecesIn(text, shifts = [], given = null, console = 'gba') {
       // which the code map may hold as several functions, as a shared library's twin, which names no address, says it
       // (throughOf)
       const runBytes = Number(/\bdp:run\s+(\d+)\b/.exec(above.join('\n'))?.[1] ?? 0);
-      twins.push({ name, address, ...(keyed ? { keyed } : {}), ...(through === null || keyed ? {} : { through }), ...(runBytes ? { runBytes } : {}), ...(unaligned ? { unaligned } : {}), ...(registers ? { registers } : {}), line: text.slice(0, start + m.index).split('\n').length, own: /\bstatic\b/.test(code.slice(start, start + m.index)), code: '' });
+      twins.push({ name, address, ...(keyed ? { keyed } : {}), ...(through === null ? {} : { through }), ...(runBytes ? { runBytes } : {}), ...(unaligned ? { unaligned } : {}), ...(registers ? { registers } : {}), line: text.slice(0, start + m.index).split('\n').length, own: /\bstatic\b/.test(code.slice(start, start + m.index)), code: '' });
       open = { twin: twins.at(-1), from: first };
       piece(from, first);
       from = first;

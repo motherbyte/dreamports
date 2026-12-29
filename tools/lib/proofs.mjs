@@ -55,7 +55,7 @@ import { copyWith } from './copies.mjs';
 import { helpersOf } from './helpers.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { versionTwins } from './twins.mjs';
-import { codeOf, piecesIn, throughOf } from '../gba/match.mjs';
+import { codeOf, piecesIn, runIn, throughOf } from '../gba/match.mjs';
 import { contractsIn } from '../nes/twin.mjs';
 import { cartOfLayout, mapOf, placeIn, readCartridge, ROM } from '../snes/cartridge.mjs';
 import { addressOf as snesAddressOf } from '../snes/functions.mjs';
@@ -392,6 +392,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
     }
     return marked();
   }
+  const booted = codeMap.functions.filter(inBootProgram);
   for (const file of files) {
     for (const twin of twinsOf.get(file)) {
       if (twin.keyed) keep(functionKey(twin.keyed), twin, file);
@@ -399,9 +400,10 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
       // how a hand-written routine takes and gives is part of what its twin is, as an NES twin's contract is (#1710)
       const more = twin.registers ? `${twin.registers.text}\n` : '';
       keep(twin.address, twin, file, more);
-      // a twin of a run (gba/match.mjs, throughOf) is the twin of each function of it
+      // a twin of a run (gba/match.mjs, throughOf) is the twin of each function of it, and one whose run isn't one, which
+      // neither check compares, of its own alone: it would take every proof between its two addresses with it (#2910)
       const through = throughOf(twin, codeMap.functions);
-      if (through) for (const f of codeMap.functions) if (inBootProgram(f) && f.address > twin.address && f.address <= through) keep(f.address, twin, file, more);
+      if (through) for (const f of runIn(booted, twin.address, through) ?? []) keep(f.address, twin, file, more);
     }
   }
   return marked();
