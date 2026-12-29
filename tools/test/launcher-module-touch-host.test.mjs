@@ -421,7 +421,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *path) {
       // its facts go by whole ones, of which this takes one with it
       ['the asset viewer', [...game, '--viewer'], 'viewer', { top: 250, up: 50 }],
       ['Settings in a game', inGame, 'pause'],
-      ['Report a problem', inGame, 'report', { open: [...Array(5).fill('key ArrowDown'), 'key Enter'], tall: 320, top: 60 }],
+      ['Report a problem', inGame, 'report', { open: [...Array(4).fill('key ArrowDown'), 'key Enter'], tall: 320, top: 60 }],
     ]) {
       rmSync(profile, { recursive: true, force: true });
       run(args, dump, [...open, 'wait 10'], tall);

@@ -35,7 +35,8 @@ typedef enum dp_ui_icon_id {
   DP_ICON_TROPHY = 11,
   DP_ICON_PAD_MENU = 12,
   DP_ICON_PAD_SELECT = 13,
-  DP_ICON_COUNT = 14
+  DP_ICON_EXTRAS = 14,
+  DP_ICON_COUNT = 15
 } dp_ui_icon_id;
 
 /** Which device the player last used: matches the site's data-input ('keys', 'pad', 'touch'). */

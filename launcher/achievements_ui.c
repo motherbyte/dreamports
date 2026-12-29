@@ -103,7 +103,7 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   if (lay->band_h < 60) lay->band_h = 60;
 
   int col_w = w < DP_TOK_COL_MAX_W ? w : DP_TOK_COL_MAX_W;
-  int pad = phone ? 16 : DP_TOK_COL_PAD_X;
+  int pad = phone ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   lay->x0 = (w - col_w) / 2 + pad;
   lay->cw = col_w - 2 * pad;
   lay->list_x = lay->x0 + 2;
@@ -118,7 +118,7 @@ static void compute_layout(const dp_achievements_ui *ui, ach_layout *lay) {
   if (lay->list_band_h < 40) lay->list_band_h = 40;
 
   lay->group_gap = compact ? 14 : 22;
-  lay->row_pad = compact ? 8 : ((w >= 700 && h <= 820) ? 10 : 14);
+  lay->row_pad = compact ? DP_TOK_ROW_PAD_Y_COMPACT : ((w >= 700 && h <= 820) ? DP_TOK_ROW_PAD_Y_TIGHT : DP_TOK_ROW_PAD_Y);
   lay->head_h = lay->row_pad * 2 + LABEL_LINE;
   lay->date_below = w <= DP_TOK_BP_NARROW_W;
 
@@ -644,7 +644,7 @@ void dp_achievements_ui_render(
                                    DP_TOK_FADE_TROPHIES_TOP_PX, DP_TOK_FADE_TROPHIES_BOT_PX);
 
     /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, 20, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX,
+    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX,
                  ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
     dp_ui_status_box st = lay.status;
     int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);

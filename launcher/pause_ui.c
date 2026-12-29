@@ -23,19 +23,20 @@ enum {
   STOP_RESUME = 0,
   STOP_OPEN_QUIT = 1,
   STOP_ACHIEVEMENTS = 2,
-  STOP_CONTROLS = 3,
-  STOP_VIEWER = 4,
-  STOP_REPORT = 5,
-  STOP_LAUNCHER_SETTINGS = 6,
-  STOP_EXTRA = 7,
-  STOP_SOUND = 8,
-  STOP_RES_SCALE = 9,
-  STOP_OPACITY = 10,
-  STOP_QUIT_BACK = 11,
-  STOP_QUIT_CONFIRM = 12,
-  STOP_REWIND_PICK = 13,
-  STOP_REWIND_GO = 14,
-  STOP_SEND = 15
+  STOP_OPEN_EXTRAS = 3,
+  STOP_CONTROLS = 4,
+  STOP_VIEWER = 5,
+  STOP_REPORT = 6,
+  STOP_LAUNCHER_SETTINGS = 7,
+  STOP_EXTRA = 8,
+  STOP_SOUND = 9,
+  STOP_RES_SCALE = 10,
+  STOP_OPACITY = 11,
+  STOP_QUIT_BACK = 12,
+  STOP_QUIT_CONFIRM = 13,
+  STOP_REWIND_PICK = 14,
+  STOP_REWIND_GO = 15,
+  STOP_SEND = 16
 };
 
 #define MAX_PAUSE_STOPS (16 + (int)DP_CATALOG_MAX_EXTRAS)
@@ -183,15 +184,43 @@ static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
 }
 
 /* An extra's row: its name, the line under it, and how many lines each takes in the room beside the switch, which
-   ends 14 px in with 10 px before it (.row-text and .row-end) */
+   ends DP_TOK_ROW_PAD_X in with DP_TOK_SECTION_GAP before it (.row-text and .row-end) */
 #define EXTRA_LINE 20
+#define SHEET_ROW_PX DP_TOK_ROW_PAD_X
+#define SHEET_ROW_PY DP_TOK_ROW_PAD_Y
+#define SHEET_ROW_PY_TWO DP_TOK_ITEM_GAP
+#define SHEET_ICON_SLOT 24
 
 /* the room a notice has under the rows, and where they're cut above it, with a line between them as at the foot */
-#define NOTE_ROOM 26
-#define NOTE_CUT_ROOM 30
+#define NOTE_ROOM 28
+#define NOTE_CUT_ROOM 32
 
 static int extra_text_w(int row_w) {
-  return row_w - 14 - SHEET_SWITCH_W - 14 - 10;
+  int w = row_w - SHEET_ROW_PX - SHEET_SWITCH_W - SHEET_ROW_PX - DP_TOK_SECTION_GAP;
+  return w > 60 ? w : 60;
+}
+
+static void format_extras_summary(const dp_pause_ui *ui, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  if (!ui || ui->extra_count == 0u) {
+    out[0] = '\0';
+    return;
+  }
+  if (!ui->extras_implemented) {
+    snprintf(out, out_size, "Not yet in C port");
+    return;
+  }
+  unsigned on = 0u;
+  for (uint32_t i = 0u; i < ui->extra_count; i++) {
+    if (ui->extras[i].available && ui->extras[i].enabled) on++;
+  }
+  if (on == 0u) {
+    snprintf(out, out_size, "None on");
+  } else if (on == (unsigned)ui->extra_count && ui->extra_count > 1u) {
+    snprintf(out, out_size, "All %u on", on);
+  } else {
+    snprintf(out, out_size, "%u of %u on", on, (unsigned)ui->extra_count);
+  }
 }
 
 static const char *extra_sub(const dp_pause_ui *ui, const dp_pause_extra_item *ex) {
@@ -280,20 +309,26 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
   L->w = (ui->vp_w > 0) ? ui->vp_w : DP_PAUSE_WIDTH;
   L->h = (ui->vp_h > 0) ? ui->vp_h : DP_PAUSE_HEIGHT;
 
-  int gap = L->h <= 500 ? 8 : (L->w <= 720 ? 10 : 16);
-  L->two_col = (ui->view == DP_PAUSE_VIEW_SETTINGS && L->w > 720) ? 1 : 0;
-  int target_w = (ui->view != DP_PAUSE_VIEW_SETTINGS) ? 480 : (L->two_col ? 720 : 440);
+  int compact = (L->h <= 500) ? 1 : 0;
+  int narrow = (L->w <= 720) ? 1 : 0;
+  int gap = compact ? 10 : (narrow ? 12 : 20);
+  L->two_col = (ui->view == DP_PAUSE_VIEW_SETTINGS && !narrow) ? 1 : 0;
+  int target_w = DP_TOK_COL_MAX_W;
+  if (ui->view == DP_PAUSE_VIEW_EXTRAS) target_w = 560;
+  else if (ui->view != DP_PAUSE_VIEW_SETTINGS) target_w = 500;
+  else if (!L->two_col) target_w = 460;
+
   L->sheet_w = L->w - gap * 2 - 4;
   if (L->sheet_w > target_w) L->sheet_w = target_w;
   if (L->sheet_w < 260) L->sheet_w = L->w > 260 ? 260 : L->w - 4;
   if (L->sheet_w < 200) L->sheet_w = L->w;
 
-  L->head_h = (L->h <= 500) ? 40 : 54;
-  int show_foot = (L->h > 500 && ui->input_mode != DP_UI_INPUT_TOUCH) ? 1 : 0;
-  L->foot_h = show_foot ? 38 : 0;
-  L->show_paused_badge = (ui->view == DP_PAUSE_VIEW_SETTINGS && L->w > 720 && L->h > 500) ? 1 : 0;
+  L->head_h = compact ? DP_TOK_SHEET_HEAD_COMPACT_H : DP_TOK_SHEET_HEAD_H;
+  int show_foot = (!compact && ui->input_mode != DP_UI_INPUT_TOUCH) ? 1 : 0;
+  L->foot_h = show_foot ? DP_TOK_SHEET_FOOT_H : 0;
+  L->show_paused_badge = (ui->view == DP_PAUSE_VIEW_SETTINGS && !narrow && !compact) ? 1 : 0;
 
-  int body_pad = (L->w <= 720 || L->h <= 500) ? 16 : 20;
+  int body_pad = (narrow || compact) ? DP_TOK_SHEET_PAD_NARROW_X : DP_TOK_SHEET_PAD_X;
   L->body_x = body_pad;
   L->body_w = L->sheet_w - body_pad * 2;
   if (L->body_w < 160) L->body_w = L->sheet_w - 8;
@@ -304,10 +339,10 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     int warn_lines = stopped_lines(ui, L->body_w);
     L->warn_y = y;
     L->warn_h = warn_lines * lh + (warn_lines - 1) * 6;
-    y += L->warn_h + 16;
+    y += L->warn_h + DP_TOK_SECTION_GAP;
     if (ui->rewind_count > 0) {
       if (ui->rewind_count > 1) {
-        int pick_h = 54;
+        int pick_h = 64;
         L->pref_grp_y = y;
         L->pref_grp_h = pick_h;
         add_stop(L, STOP_REWIND_PICK, -1, COL_LEFT, L->body_x, y, L->body_w, pick_h, 0, 1, 1);
@@ -315,21 +350,21 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
         if (L->slider_w > 160) L->slider_w = 160;
         if (L->slider_w < 72) L->slider_w = 72;
         L->slider_h = 16;
-        L->slider_x = L->body_x + L->body_w - 14 - L->slider_w;
+        L->slider_x = L->body_x + L->body_w - SHEET_ROW_PX - L->slider_w;
         L->slider_y = y + (pick_h - L->slider_h) / 2;
-        y += pick_h + 12;
+        y += pick_h + DP_TOK_ITEM_GAP;
       }
-      add_stop(L, STOP_REWIND_GO, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
-      y += 48 + 12;
+      add_stop(L, STOP_REWIND_GO, -1, COL_LEFT, L->body_x, y, L->body_w, DP_TOK_BTN_H, 0, 1, 1);
+      y += DP_TOK_BTN_H + DP_TOK_ITEM_GAP;
     }
-    add_stop(L, STOP_SEND, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
-    y += 48 + 8;
+    add_stop(L, STOP_SEND, -1, COL_LEFT, L->body_x, y, L->body_w, DP_TOK_BTN_H, 0, 1, 1);
+    y += DP_TOK_BTN_H + 10;
     /* what a report sends, then how the sending ended, in the same room so the sheet never changes size */
     L->extras_lbl_y = y;
     L->extra_grp_h = wrap_lines(DP_FONT_13_5, L->body_w - 4, ui->stopped_promise) * dp_font_line_height(DP_FONT_13_5);
-    y += L->extra_grp_h + 14;
-    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
-    y += 48 + body_pad;
+    y += L->extra_grp_h + DP_TOK_SECTION_GAP;
+    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, DP_TOK_BTN_H, 0, 1, 1);
+    y += DP_TOK_BTN_H + body_pad;
     L->content_h = y;
   } else if (ui->view == DP_PAUSE_VIEW_QUIT) {
     int y = body_pad;
@@ -337,14 +372,34 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     int lh = dp_font_line_height(DP_FONT_14);
     L->warn_y = y;
     L->warn_h = warn_lines * lh + (warn_lines - 1) * 6;
-    y += L->warn_h + 16;
-    add_stop(L, STOP_QUIT_BACK, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
-    y += 48 + 12;
-    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, 48, 0, 1, 1);
-    y += 48 + body_pad;
+    y += L->warn_h + DP_TOK_SECTION_GAP;
+    add_stop(L, STOP_QUIT_BACK, -1, COL_LEFT, L->body_x, y, L->body_w, DP_TOK_BTN_H, 0, 1, 1);
+    y += DP_TOK_BTN_H + DP_TOK_ITEM_GAP;
+    add_stop(L, STOP_QUIT_CONFIRM, -1, COL_LEFT, L->body_x, y, L->body_w, DP_TOK_BTN_H, 0, 1, 1);
+    y += DP_TOK_BTN_H + body_pad;
+    L->content_h = y;
+  } else if (ui->view == DP_PAUSE_VIEW_EXTRAS) {
+    int y = body_pad;
+    if (ui->extra_count > 0u) {
+      L->extra_grp_y = y;
+      for (uint32_t i = 0u; i < ui->extra_count; i++) {
+        int has_sub = (extra_sub(ui, &ui->extras[i]) != NULL) ? 1 : 0;
+        int name_lines = 1, sub_lines = 1;
+        extra_lines(ui, i, L->body_w, &name_lines, &sub_lines);
+        int eh = has_sub
+          ? (SHEET_ROW_PY * 2 + name_lines * EXTRA_LINE + 6 + sub_lines * EXTRA_LINE)
+          : (SHEET_ROW_PY * 2 + name_lines * EXTRA_LINE);
+        if (eh < 52) eh = 52;
+        add_stop(L, STOP_EXTRA, (int)i, COL_LEFT, L->body_x, y, L->body_w, eh, 2, i == 0u, i + 1u == ui->extra_count);
+        y += eh;
+        if (i + 1u < ui->extra_count) y += 2;
+      }
+      L->extra_grp_h = y - L->extra_grp_y;
+    }
+    y += body_pad;
     L->content_h = y;
   } else {
-    int col_gap = 24;
+    int col_gap = DP_TOK_SHEET_PAD_X;
     if (L->two_col) {
       L->left_w = (L->body_w - col_gap) / 2;
       L->right_w = L->body_w - col_gap - L->left_w;
@@ -358,18 +413,12 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     }
 
     int ly = body_pad;
-    add_stop(L, STOP_RESUME, -1, COL_LEFT, L->left_x, ly, L->left_w, 48, 0, 1, 1);
-    ly += 48 + 12;
-    add_stop(L, STOP_OPEN_QUIT, -1, COL_LEFT, L->left_x, ly, L->left_w, 48, 0, 1, 1);
-    ly += 48 + 14;
+    add_stop(L, STOP_RESUME, -1, COL_LEFT, L->left_x, ly, L->left_w, DP_TOK_BTN_H, 0, 1, 1);
+    ly += DP_TOK_BTN_H + DP_TOK_ITEM_GAP;
+    add_stop(L, STOP_OPEN_QUIT, -1, COL_LEFT, L->left_x, ly, L->left_w, DP_TOK_BTN_H, 0, 1, 1);
+    ly += DP_TOK_BTN_H + DP_TOK_SECTION_GAP;
 
-    if (ui->has_achievements) {
-      add_stop(L, STOP_ACHIEVEMENTS, -1, COL_LEFT, L->left_x, ly, L->left_w, 68, 0, 1, 1);
-      ly += 68 + 14;
-    }
-
-    int nav_h = 48;
-    int nav_view_h = 56;
+    int nav_h = 52;
     int nav_count = 3 + (ui->has_viewer ? 1 : 0);
     L->left_grp_y = ly;
     int n_idx = 0;
@@ -378,8 +427,8 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     n_idx++;
     if (ui->has_viewer) {
       ly += 2;
-      add_stop(L, STOP_VIEWER, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_view_h, 1, n_idx == 0, n_idx == nav_count - 1);
-      ly += nav_view_h;
+      add_stop(L, STOP_VIEWER, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_h, 1, n_idx == 0, n_idx == nav_count - 1);
+      ly += nav_h;
       n_idx++;
     }
     ly += 2;
@@ -391,40 +440,34 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     L->left_grp_h = ly - L->left_grp_y;
     ly += body_pad;
 
-    int ry = L->two_col ? body_pad : (ly - body_pad + 16);
+    int ry = L->two_col ? body_pad : (ly - body_pad + DP_TOK_SECTION_GAP);
+    if (ui->has_achievements) {
+      int ach_h = 76;
+      add_stop(L, STOP_ACHIEVEMENTS, -1, COL_RIGHT, L->right_x, ry, L->right_w, ach_h, 0, 1, 1);
+      ry += ach_h + DP_TOK_SECTION_GAP;
+    }
     if (ui->extra_count > 0u) {
-      L->extras_lbl_y = ry;
-      ry += dp_font_line_height(DP_FONT_13_5) + 8;
-      L->extra_grp_y = ry;
-      for (uint32_t i = 0u; i < ui->extra_count; i++) {
-        int has_sub = (!ui->extras_implemented || !ui->extras[i].available || ui->extras[i].description[0]) ? 1 : 0;
-        /* a long name or description wraps beside the switch (.row-text), each line after the first 20 px more */
-        int name_lines = 1, sub_lines = 1;
-        extra_lines(ui, i, L->right_w, &name_lines, &sub_lines);
-        int eh = (has_sub ? 54 : 46) + (name_lines - 1) * EXTRA_LINE + (has_sub ? (sub_lines - 1) * EXTRA_LINE : 0);
-        add_stop(L, STOP_EXTRA, (int)i, COL_RIGHT, L->right_x, ry, L->right_w, eh, 2, i == 0u, i + 1u == ui->extra_count);
-        ry += eh;
-        if (i + 1u < ui->extra_count) ry += 2;
-      }
-      L->extra_grp_h = ry - L->extra_grp_y;
-      ry += 14;
+      int ex_btn_h = 52;
+      add_stop(L, STOP_OPEN_EXTRAS, -1, COL_RIGHT, L->right_x, ry, L->right_w, ex_btn_h, 0, 1, 1);
+      ry += ex_btn_h + DP_TOK_SECTION_GAP;
     }
 
     L->pref_grp_y = ry;
-    add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, 48, 3, 1, 0);
-    ry += 48 + 2;
+    int pref_h = 52;
+    add_stop(L, STOP_SOUND, -1, COL_RIGHT, L->right_x, ry, L->right_w, pref_h, 3, 1, 0);
+    ry += pref_h + 2;
     if (!ui->size_settled) {
-      add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, 54, 3, 0, 0);
-      ry += 54 + 2;
+      add_stop(L, STOP_RES_SCALE, -1, COL_RIGHT, L->right_x, ry, L->right_w, pref_h, 3, 0, 0);
+      ry += pref_h + 2;
     }
 
-    int op_h = 54;
+    int op_h = pref_h;
     add_stop(L, STOP_OPACITY, -1, COL_RIGHT, L->right_x, ry, L->right_w, op_h, 3, 0, 1);
     L->slider_w = 104;
     if (L->slider_w > L->right_w / 3) L->slider_w = L->right_w / 3;
     if (L->slider_w < 56) L->slider_w = 56;
     L->slider_h = 16;
-    L->slider_x = L->right_x + L->right_w - 14 - L->slider_w;
+    L->slider_x = L->right_x + L->right_w - SHEET_ROW_PX - L->slider_w;
     L->slider_y = ry + (op_h - L->slider_h) / 2;
     ry += op_h;
     L->pref_grp_h = ry - L->pref_grp_y;
@@ -439,7 +482,7 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
      finger may be on one. The sheet grows down for it where the window has the room; where it hasn't, the rows end with
      that room at any time, so the last of them, with the ring around it, can be seen above the notice. */
   int grow = 0;
-  if (ui->view == DP_PAUSE_VIEW_SETTINGS) {
+  if (ui->view == DP_PAUSE_VIEW_SETTINGS || ui->view == DP_PAUSE_VIEW_EXTRAS) {
     L->note_cuts = L->head_h + L->content_h + L->foot_h + 2 * NOTE_ROOM > max_sh;
     if (ui->note[0]) L->note_h = L->note_cuts ? NOTE_CUT_ROOM : NOTE_ROOM;
     if (L->note_cuts) L->content_h += NOTE_CUT_ROOM + 4 - body_pad;
@@ -463,9 +506,10 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
   L->max_scroll = L->content_h > seen_h ? (L->content_h - seen_h) : 0;
 
   int b_sz = 34;
-  L->back_w = (ui->view == DP_PAUSE_VIEW_QUIT) ? b_sz : 0;
+  int has_back = (ui->view == DP_PAUSE_VIEW_QUIT || ui->view == DP_PAUSE_VIEW_EXTRAS) ? 1 : 0;
+  L->back_w = has_back ? b_sz : 0;
   L->back_h = b_sz;
-  L->back_x = 14;
+  L->back_x = body_pad;
   L->back_y = (L->head_h - 2 - b_sz) / 2;
 }
 
@@ -1087,6 +1131,87 @@ static uint32_t pad_face_color(const dp_theme_palette *pal, dp_theme_mode mode, 
   return pal->ink;
 }
 
+#define ARROW_KEYCAP_INNER_W 45
+#define ARROW_KEYCAP_OUTER_W (ARROW_KEYCAP_INNER_W + DP_TOK_FRAME_PX * 2)
+
+static int sheet_keycap_width(const char *label) {
+  if (!label) return ARROW_KEYCAP_OUTER_W;
+  int tw = dp_font_measure(DP_FONT_11, label);
+  int w = tw + 8;
+  if (w < DP_TOK_KEYCAP_MIN_W) w = DP_TOK_KEYCAP_MIN_W;
+  /* Keep (w - tw) even so odd-width glyphs like Z, H, M center with equal pixels left and right. */
+  if (((w - tw) & 1) != 0) w += 1;
+  return w + DP_TOK_FRAME_PX * 2;
+}
+
+/* Draws a notched keycap for the pause sheet with pixel-exact horizontal and vertical centering.
+   When `label` is NULL, draws four crisp pixel arrows (up, down, left, right) matching kit/gba/ui/sheet.js. */
+static int draw_sheet_keycap(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int x,
+  int y,
+  const char *label,
+  const dp_theme_palette *pal,
+  uint32_t fg_override
+) {
+  int h = DP_TOK_KEYCAP_H;
+  uint32_t bg = pal->chip;
+  uint32_t fg = fg_override ? fg_override : pal->on_chip;
+  int ix = x + DP_TOK_FRAME_PX;
+  int iy = y + DP_TOK_FRAME_PX;
+
+  if (!label) {
+    int w = ARROW_KEYCAP_INNER_W;
+    dp_ui_draw_notched_box(fb, fw, fh, ix, iy, w, h, bg, bg, DP_TOK_FRAME_PX);
+
+    /* Up arrow (5x8) at ix + 6, iy + 5 -> [y + 7 .. y + 14], 7px above and 7px below */
+    int ux = ix + 6, uy = iy + 5;
+    dp_ui_fill_rect(fb, fw, fh, ux + 2, uy, 1, 8, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux + 1, uy + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux + 3, uy + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux, uy + 2, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, ux + 4, uy + 2, 1, 1, fg);
+
+    /* Down arrow (5x8) at ix + 14, iy + 5 -> [y + 7 .. y + 14], 7px above and 7px below */
+    int dx = ix + 14, dy = iy + 5;
+    dp_ui_fill_rect(fb, fw, fh, dx + 2, dy, 1, 8, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx + 1, dy + 6, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx + 3, dy + 6, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx, dy + 5, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, dx + 4, dy + 5, 1, 1, fg);
+
+    /* Left arrow (7x5) at ix + 22, iy + 6 -> [y + 8 .. y + 12], centered with up/down shafts */
+    int lx = ix + 22, ly = iy + 6;
+    dp_ui_fill_rect(fb, fw, fh, lx, ly + 2, 7, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 3, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 2, ly, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, lx + 2, ly + 4, 1, 1, fg);
+
+    /* Right arrow (7x5) at ix + 32, iy + 6 -> [y + 8 .. y + 12] */
+    int rx = ix + 32, ry = iy + 6;
+    dp_ui_fill_rect(fb, fw, fh, rx, ry + 2, 7, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 1, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 3, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 4, ry, 1, 1, fg);
+    dp_ui_fill_rect(fb, fw, fh, rx + 4, ry + 4, 1, 1, fg);
+
+    return ARROW_KEYCAP_OUTER_W;
+  }
+
+  int tw = dp_font_measure(DP_FONT_11, label);
+  int ow = sheet_keycap_width(label);
+  int w = ow - DP_TOK_FRAME_PX * 2;
+  dp_ui_draw_notched_box(fb, fw, fh, ix, iy, w, h, bg, bg, DP_TOK_FRAME_PX);
+  /* DP_FONT_11 capitals are 8px tall (y_off=0): iy + 5 puts ink at [y + 7 .. y + 14], exact 7px top and bottom. */
+  int tx = ix + (w - tw) / 2;
+  int ty = iy + (h - 8) / 2;
+  dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fg, label);
+  return ow;
+}
+
 static void draw_footer(
   const dp_pause_ui *ui,
   const pause_layout *L,
@@ -1106,36 +1231,30 @@ static void draw_footer(
   int use_pad = (ui->pad_connected || ui->input_mode == DP_UI_INPUT_PAD);
   typedef struct { const char *k; const char *label; int color_face; int deeper_only; } fhint;
   static const fhint KEY_HINTS[] = {
-    { "Arrows", "Move", 0, 0 }, { "Z", "Pick", 0, 0 }, { "Esc", "Back", 0, 0 }, { "H", "Close", 0, 1 }
+    { NULL, "Move", 0, 0 }, { "Z", "Pick", 0, 0 }, { "Esc", "Back", 0, 0 }, { "H", "Close", 0, 1 }
   };
   static const fhint PAD_HINTS[] = {
     { "D-pad", "Move", 0, 0 }, { "A", "Pick", 1, 0 }, { "B", "Back", 1, 0 }, { "View+Menu", "Close", 0, 1 }
   };
   const fhint *hints = use_pad ? PAD_HINTS : KEY_HINTS;
-  int x = sx0 + 18;
+  int x = sx0 + L->body_x;
   int row_mid = fy + 2 + (L->foot_h - 2) / 2;
-  int lh = dp_font_line_height(DP_FONT_SM);
   int deeper = (ui->view != DP_PAUSE_VIEW_SETTINGS);
 
   for (int i = 0; i < 4; i++) {
     if (hints[i].deeper_only && !deeper) continue;
     /* nothing goes back from a game that stopped */
     if (ui->view == DP_PAUSE_VIEW_STOPPED && i >= 2) continue;
-    int kw = dp_ui_key_width(hints[i].k);
+    int kw = sheet_keycap_width(hints[i].k);
     int lw = dp_font_measure(DP_FONT_SM, hints[i].label);
-    if (x + kw + 6 + lw > sx0 + sw - 14) break;
+    if (x + kw + 8 + lw > sx0 + sw - L->body_x) break;
     int ky = row_mid - 11;
-    (void)dp_ui_draw_keycap(fb, fw, fh, x, ky, hints[i].k, pal, 0);
-    if (hints[i].color_face) {
-      uint32_t fc = pad_face_color(pal, ui->theme_mode, hints[i].k);
-      int tx = x + (kw - dp_font_measure(DP_FONT_11, hints[i].k)) / 2;
-      int ty = ky + dp_font_line_top(DP_FONT_11, 20);
-      dp_ui_fill_rect(fb, fw, fh, x + 2, ky + 2, kw - 4, 16, pal->line);
-      dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fc, hints[i].k);
-    }
-    x += kw + 6;
-    dp_font_draw(fb, fw, fh, x, row_mid - lh / 2, DP_FONT_SM, pal->dim, hints[i].label);
-    x += lw + 16;
+    uint32_t fg_col = hints[i].color_face ? pad_face_color(pal, ui->theme_mode, hints[i].k) : 0u;
+    (void)draw_sheet_keycap(fb, fw, fh, x, ky, hints[i].k, pal, fg_col);
+    x += kw + 8;
+    /* DP_FONT_SM capitals are 10px tall (y_off=0): ky + 6 puts ink at [ky + 6 .. ky + 15], sharing center ky + 10.5 with the 22px keycap. */
+    dp_font_draw(fb, fw, fh, x, ky + 6, DP_FONT_SM, pal->dim, hints[i].label);
+    x += lw + 20;
   }
 }
 
@@ -1210,26 +1329,38 @@ static void render_sheet_contents(
   /* Header */
   dp_ui_fill_rect(fb, fw, fh, ox + 2, oy + L->head_h - 2, sw - 4, 2, pal->line);
   int head_mid = oy + (L->head_h - 2) / 2;
-  int title_x = ox + 18;
-  if (ui->view == DP_PAUSE_VIEW_QUIT) {
+  int title_x = ox + L->body_x;
+  if (L->back_w > 0) {
     int bhov = pt_in(hx, hy, ox + L->back_x, oy + L->back_y, L->back_w, L->back_h);
     dp_ui_draw_notched_box(fb, fw, fh, ox + L->back_x, oy + L->back_y, L->back_w, L->back_h,
                            bhov ? pal->hover : pal->paper, pal->line, 2);
     dp_ui_draw_pixel_icon_fit(fb, fw, fh, ox + L->back_x + 10, oy + L->back_y + 10, 14, 14, DP_ICON_BACK, pal->ink);
-    title_x = ox + L->back_x + L->back_w + 12;
+    title_x = ox + L->back_x + L->back_w + DP_TOK_ITEM_GAP;
   }
 
   const char *title = (ui->view == DP_PAUSE_VIEW_QUIT) ? "Are you sure you want to quit?"
-    : (ui->view == DP_PAUSE_VIEW_STOPPED) ? "The game stopped" : "Settings";
-  dp_font_style tstyle = (L->h > 500 && dp_font_measure(DP_FONT_22, title) <= sw - (L->show_paused_badge ? 140 : 48))
+    : (ui->view == DP_PAUSE_VIEW_STOPPED) ? "The game stopped"
+    : (ui->view == DP_PAUSE_VIEW_EXTRAS) ? "Extras" : "Settings";
+  char ex_head_note[48] = "";
+  int ex_head_w = 0;
+  if (ui->view == DP_PAUSE_VIEW_EXTRAS && L->w > 500 && L->h > 500) {
+    format_extras_summary(ui, ex_head_note, sizeof ex_head_note);
+    if (ex_head_note[0]) ex_head_w = dp_font_measure(DP_FONT_13_5, ex_head_note);
+  }
+  int right_reserve = L->show_paused_badge ? (116 + L->body_x)
+    : (ex_head_w > 0 ? (ex_head_w + DP_TOK_SECTION_GAP + L->body_x) : L->body_x);
+  int right_limit = ox + sw - right_reserve;
+  dp_font_style tstyle = (L->h > 500 && dp_font_measure(DP_FONT_22, title) <= right_limit - title_x)
     ? DP_FONT_22 : DP_FONT_16;
-  int right_limit = ox + sw - (L->show_paused_badge ? 120 : 18);
-  dp_font_draw_clipped(fb, fw, fh, title_x, head_mid - dp_font_line_height(tstyle) / 2,
+  dp_font_draw_clipped(fb, fw, fh, title_x, oy + dp_font_line_top(tstyle, L->head_h - 2),
                        right_limit - title_x, tstyle, pal->ink, title);
 
   if (L->show_paused_badge) {
     int bright = (ui->motion == DP_MOTION_CALM) ? 1 : (ui->blink_ms < 1200u);
-    draw_paused_badge(fb, fw, fh, ox + sw - 14, head_mid, pal, bright);
+    draw_paused_badge(fb, fw, fh, ox + sw - L->body_x, head_mid, pal, bright);
+  } else if (ex_head_w > 0 && right_limit > title_x + 48) {
+    dp_font_draw(fb, fw, fh, ox + sw - L->body_x - ex_head_w,
+                 oy + dp_font_line_top(DP_FONT_13_5, L->head_h - 2), DP_FONT_13_5, pal->dim, ex_head_note);
   }
 
   /* Body */
@@ -1288,17 +1419,14 @@ static void render_sheet_contents(
         "We advise saving your progress in the game first, if you haven't already. Anything not saved will be lost."
       );
     }
-  } else {
-    if (ui->extra_count > 0u) {
-      int ely = body_top + L->extras_lbl_y - ui->scroll_top;
-      if (box_shows(ely, dp_font_line_height(DP_FONT_13_5), clip_top, clip_bot)) {
-        dp_font_draw(fb, fw, fh, ox + L->right_x + 2, ely, DP_FONT_13_5, pal->dim, "Extras");
-      }
+  } else if (ui->view == DP_PAUSE_VIEW_EXTRAS) {
+    if (L->extra_grp_h > 0) {
       int egy = body_top + L->extra_grp_y - ui->scroll_top;
       if (box_shows(egy, L->extra_grp_h, clip_top, clip_bot)) {
-        dp_ui_draw_notched_box(fb, fw, fh, ox + L->right_x, egy, L->right_w, L->extra_grp_h, pal->paper, pal->line, 2);
+        dp_ui_draw_notched_box(fb, fw, fh, ox + L->body_x, egy, L->body_w, L->extra_grp_h, pal->paper, pal->line, 2);
       }
     }
+  } else {
     if (L->left_grp_h > 0) {
       int lgy = body_top + L->left_grp_y - ui->scroll_top;
       if (box_shows(lgy, L->left_grp_h, clip_top, clip_bot)) {
@@ -1372,9 +1500,11 @@ static void render_sheet_contents(
       char span[32], ago[48];
       dp_pause_ui_span_words(dp_pause_ui_rewind_seconds(ui), span, sizeof span);
       snprintf(ago, sizeof ago, "%s ago", span);
-      int tw_max = tx - 12 - (sx + 14);
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, pal->ink, "Go back to");
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, pal->dim, ago);
+      int tw_max = tx - DP_TOK_ITEM_GAP - (sx + SHEET_ROW_PX);
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY_TWO + dp_font_line_top(DP_FONT_15, 20),
+                           tw_max, DP_FONT_15, pal->ink, "Go back to");
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY_TWO + 24 + dp_font_line_top(DP_FONT_13_5, 16),
+                           tw_max, DP_FONT_13_5, pal->dim, ago);
       dp_ui_draw_notched_box(fb, fw, fh, tx, ty, L->slider_w, L->slider_h, pal->line, pal->line, 2);
       /* a mark at each moment there is, and the knob on the one picked */
       int span_w = L->slider_w - 16;
@@ -1388,25 +1518,23 @@ static void render_sheet_contents(
     } else if (s->kind == STOP_ACHIEVEMENTS) {
       dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
                              hov ? pal->sky : pal->line, 2);
-      dp_ui_draw_trophy(fb, fw, fh, sx + 14, sy + 11, 3, ui->earned_achievements > 0);
-      int tx = sx + 62;
+      int trophy_h = DP_UI_TROPHY_H * 3;
+      dp_ui_draw_trophy(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY, 3, ui->earned_achievements > 0);
+      int tx = sx + SHEET_ROW_PX + DP_UI_TROPHY_W * 3 + 14;
+      int chev_x = sx + s->w - SHEET_ROW_PX - 6;
       char cnt_buf[32];
       snprintf(cnt_buf, sizeof cnt_buf, "%d / %d", ui->earned_achievements, ui->total_achievements);
       int cw = dp_font_measure(DP_FONT_15, cnt_buf);
-      dp_font_draw_clipped(fb, fw, fh, tx, sy + 9, sx + s->w - 26 - cw - tx - 6, DP_FONT_15, pal->ink, "Achievements");
-      dp_font_draw(fb, fw, fh, sx + s->w - 24 - cw, sy + 9, DP_FONT_15, pal->blue, cnt_buf);
-      char sub_buf[48];
-      if (ui->ach_mastered) snprintf(sub_buf, sizeof sub_buf, "Mastered");
-      else if (ui->ach_beaten) snprintf(sub_buf, sizeof sub_buf, "Beaten");
-      else if (ui->earned_achievements > 0) snprintf(sub_buf, sizeof sub_buf, "%d earned", ui->earned_achievements);
-      else snprintf(sub_buf, sizeof sub_buf, "None yet");
-      dp_font_draw_clipped(fb, fw, fh, tx, sy + 29, s->w - 86, DP_FONT_13_5, pal->dim, sub_buf);
-      draw_chevron(fb, fw, fh, sx + s->w - 18, sy + 20, pal->faint);
+      int cnt_x = chev_x - DP_TOK_ITEM_GAP - cw;
+      int top_y = sy + SHEET_ROW_PY + dp_font_line_top(DP_FONT_15, trophy_h);
+      dp_font_draw_clipped(fb, fw, fh, tx, top_y, cnt_x - tx - 8, DP_FONT_15, pal->ink, "Achievements");
+      dp_font_draw(fb, fw, fh, cnt_x, top_y, DP_FONT_15, pal->blue, cnt_buf);
+      draw_chevron(fb, fw, fh, chev_x, top_y + 1, pal->faint);
 
       /* Segmented .cells meter at bottom of achievements tile */
-      int cx = sx + 14;
-      int cy = sy + s->h - 16;
-      int cw_tot = s->w - 28;
+      int cx = sx + SHEET_ROW_PX;
+      int cy = sy + s->h - SHEET_ROW_PY - 8;
+      int cw_tot = s->w - SHEET_ROW_PX * 2;
       int segs = ui->total_achievements > 0 ? ui->total_achievements : 1;
       if (segs > 24) segs = 24;
       int earned_segs = (ui->total_achievements > 0)
@@ -1429,6 +1557,20 @@ static void render_sheet_contents(
         int sw_k = (k == segs - 1) ? (cx + cw_tot - seg_x) : seg_w;
         dp_ui_fill_rect(fb, fw, fh, seg_x, cy, sw_k, 8, k < earned_segs ? pal->blue : pal->line);
       }
+    } else if (s->kind == STOP_OPEN_EXTRAS) {
+      dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
+                             hov ? pal->sky : pal->line, 2);
+      int igw = 0, igh = 0;
+      dp_ui_pixel_icon_size(DP_ICON_EXTRAS, &igw, &igh);
+      int iw = igw * 2, ih = igh * 2;
+      dp_ui_draw_pixel_icon(fb, fw, fh, sx + SHEET_ROW_PX + (SHEET_ICON_SLOT - iw) / 2,
+                            sy + (s->h - ih) / 2, 2, DP_ICON_EXTRAS, pal->blue);
+      int tx = sx + SHEET_ROW_PX + SHEET_ICON_SLOT + DP_TOK_ITEM_GAP;
+      int chev_x = sx + s->w - SHEET_ROW_PX - 6;
+      int tw_max = chev_x - tx - DP_TOK_ITEM_GAP;
+      dp_font_draw_clipped(fb, fw, fh, tx, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max, DP_FONT_15, pal->ink, "Extras");
+      draw_chevron(fb, fw, fh, chev_x, sy + (s->h - 10) / 2, pal->faint);
     } else if (s->kind == STOP_CONTROLS || s->kind == STOP_VIEWER ||
                s->kind == STOP_REPORT || s->kind == STOP_LAUNCHER_SETTINGS) {
       if (hov) {
@@ -1439,11 +1581,9 @@ static void render_sheet_contents(
         dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
       }
       const char *lbl = "Controls";
-      const char *sub = NULL;
       dp_ui_icon_id icon = DP_ICON_PAD;
       if (s->kind == STOP_VIEWER) {
         lbl = "Asset viewer";
-        sub = "Sprites, levels and tables";
         icon = DP_ICON_SEARCH;
       } else if (s->kind == STOP_REPORT) {
         lbl = "Report a problem";
@@ -1452,15 +1592,18 @@ static void render_sheet_contents(
         lbl = "Launcher settings";
         icon = DP_ICON_SETTINGS;
       }
-      dp_ui_draw_pixel_icon_fit(fb, fw, fh, sx + 14, sy + (s->h - 18) / 2, 18, 18, icon, pal->blue);
-      if (sub) {
-        dp_font_draw_clipped(fb, fw, fh, sx + 44, sy + 9, s->w - 68, DP_FONT_15, pal->ink, lbl);
-        dp_font_draw_clipped(fb, fw, fh, sx + 44, sy + 30, s->w - 68, DP_FONT_13_5, pal->dim, sub);
-      } else {
-        dp_font_draw_clipped(fb, fw, fh, sx + 44, sy + dp_font_line_top(DP_FONT_15, s->h),
-                             s->w - 68, DP_FONT_15, pal->ink, lbl);
-      }
-      draw_chevron(fb, fw, fh, sx + s->w - 18, sy + (s->h - 10) / 2, pal->faint);
+      /* Draw every row icon at crisp 2x integer scale centered in SHEET_ICON_SLOT so wide icons keep their proportions. */
+      int igw = 0, igh = 0;
+      dp_ui_pixel_icon_size(icon, &igw, &igh);
+      int iw = igw * 2, ih = igh * 2;
+      dp_ui_draw_pixel_icon(fb, fw, fh, sx + SHEET_ROW_PX + (SHEET_ICON_SLOT - iw) / 2,
+                            sy + (s->h - ih) / 2, 2, icon, pal->blue);
+      int tx = sx + SHEET_ROW_PX + SHEET_ICON_SLOT + DP_TOK_ITEM_GAP;
+      int chev_x = sx + s->w - SHEET_ROW_PX - 6;
+      int tw_max = chev_x - tx - DP_TOK_ITEM_GAP;
+      dp_font_draw_clipped(fb, fw, fh, tx, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max, DP_FONT_15, pal->ink, lbl);
+      draw_chevron(fb, fw, fh, chev_x, sy + (s->h - 10) / 2, pal->faint);
     } else if (s->kind == STOP_EXTRA && s->extra_idx >= 0 && (uint32_t)s->extra_idx < ui->extra_count) {
       const dp_pause_extra_item *ex = &ui->extras[s->extra_idx];
       int usable = ui->extras_implemented && ex->available;
@@ -1471,9 +1614,7 @@ static void render_sheet_contents(
       if (!s->is_last_in_group) {
         dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
       }
-      /* the switch's frame ends 14 px in, where the resolution's choice and the opacity slider end, its middle on
-         the row's */
-      int sw_x = sx + s->w - 14 - SHEET_SWITCH_W;
+      int sw_x = sx + s->w - SHEET_ROW_PX - SHEET_SWITCH_W;
       int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, usable && ex->enabled, pal);
       int tw_max = extra_text_w(s->w);
@@ -1485,25 +1626,31 @@ static void render_sheet_contents(
       int ngap = EXTRA_LINE - dp_font_line_height(DP_FONT_15);
       int sgap = EXTRA_LINE - dp_font_line_height(DP_FONT_13_5);
       if (sub) {
-        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + 8, tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
-        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + 29 + (name_lines - 1) * EXTRA_LINE, tw_max, 0, sgap > 0 ? sgap : 0,
-                             DP_FONT_13_5, sub_col, sub);
+        dp_font_draw_wrapped(fb, fw, fh, sx + SHEET_ROW_PX,
+                             sy + SHEET_ROW_PY + dp_font_line_top(DP_FONT_15, EXTRA_LINE),
+                             tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
+        dp_font_draw_wrapped(fb, fw, fh, sx + SHEET_ROW_PX,
+                             sy + SHEET_ROW_PY + name_lines * EXTRA_LINE + 6 + dp_font_line_top(DP_FONT_13_5, EXTRA_LINE),
+                             tw_max, 0, sgap > 0 ? sgap : 0, DP_FONT_13_5, sub_col, sub);
       } else if (name_lines == 1) {
-        dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + dp_font_line_top(DP_FONT_15, s->h), tw_max, DP_FONT_15, name_col, ex->name);
+        dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
+                             tw_max, DP_FONT_15, name_col, ex->name);
       } else {
-        dp_font_draw_wrapped(fb, fw, fh, sx + 14, sy + (46 - EXTRA_LINE) / 2 + dp_font_line_top(DP_FONT_15, EXTRA_LINE),
+        dp_font_draw_wrapped(fb, fw, fh, sx + SHEET_ROW_PX,
+                             sy + SHEET_ROW_PY + dp_font_line_top(DP_FONT_15, EXTRA_LINE),
                              tw_max, 0, ngap > 0 ? ngap : 0, DP_FONT_15, name_col, ex->name);
       }
     } else if (s->kind == STOP_SOUND) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + 2, s->w - 4, s->h - 2, pal->hover);
       dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
-      int sw_x = sx + s->w - 14 - SHEET_SWITCH_W;
+      int sw_x = sx + s->w - SHEET_ROW_PX - SHEET_SWITCH_W;
       int sw_y = sy + (s->h - SHEET_SWITCH_H) / 2;
-      int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? dp_ui_key_width("M") : 0;
-      if (kw > 0) (void)dp_ui_draw_keycap(fb, fw, fh, sw_x - 8 - kw, sy + (s->h - 20) / 2, "M", pal, 0);
+      int kw = (ui->input_mode == DP_UI_INPUT_KEYS) ? sheet_keycap_width("M") : 0;
+      if (kw > 0) (void)draw_sheet_keycap(fb, fw, fh, sw_x - 10 - kw, sy + (s->h - 22) / 2, "M", pal, 0u);
       dp_ui_draw_switch(fb, fw, fh, sw_x, sw_y, ui->sound_on, pal);
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + dp_font_line_top(DP_FONT_15, s->h),
-                           sw_x - kw - sx - 26, DP_FONT_15, pal->ink, "Sound");
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           sw_x - (kw > 0 ? (kw + 10) : 0) - (sx + SHEET_ROW_PX) - DP_TOK_ITEM_GAP,
+                           DP_FONT_15, pal->ink, "Sound");
     } else if (s->kind == STOP_RES_SCALE) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy, s->w - 4, s->h, pal->hover);
       dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
@@ -1511,24 +1658,37 @@ static void render_sheet_contents(
       char pill[24];
       snprintf(pill, sizeof pill, "< %s >", slbl);
       int pw = dp_font_measure(DP_FONT_13_5, pill);
-      int px = sx + s->w - 14 - pw;
+      int px = sx + s->w - SHEET_ROW_PX - pw;
       dp_font_draw(fb, fw, fh, px, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->blue, pill);
 
-      char rsub[64];
+      char rval[32];
       int bw = ui->base_game_w > 0 ? ui->base_game_w : (ui->game_w > 0 ? ui->game_w : 240);
       int bh = ui->base_game_h > 0 ? ui->base_game_h : (ui->game_h > 0 ? ui->game_h : 160);
-      if (ui->display_scale == DP_DISPLAY_SCALE_AUTO) {
-        snprintf(rsub, sizeof rsub, "Largest square %dx%d", bw, bh);
-      } else if (ui->display_scale == DP_DISPLAY_SCALE_FIT) {
-        snprintf(rsub, sizeof rsub, "Fill window");
+      if (ui->display_scale == DP_DISPLAY_SCALE_AUTO || ui->display_scale == DP_DISPLAY_SCALE_FIT) {
+        float drx = 0.0f, dry = 0.0f, drw = 0.0f, drh = 0.0f;
+        int win_w = ui->win.w > 0 ? ui->win.w : L->w;
+        int win_h = ui->win.h > 0 ? ui->win.h : L->h;
+        dp_display_scale_rect(win_w, win_h, bw, bh, ui->display_scale, ui->integer_scale,
+                              ui->win.screen_step, &drx, &dry, &drw, &drh);
+        int rw_i = drw > 0.5f ? (int)(drw + 0.5f) : bw;
+        int rh_i = drh > 0.5f ? (int)(drh + 0.5f) : bh;
+        snprintf(rval, sizeof rval, "%dx%d", rw_i, rh_i);
       } else {
         int mult = (ui->display_scale >= DP_DISPLAY_SCALE_1X && ui->display_scale <= DP_DISPLAY_SCALE_4X)
           ? ui->display_scale : 1;
-        snprintf(rsub, sizeof rsub, "%dx%d pixels", bw * mult, bh * mult);
+        snprintf(rval, sizeof rval, "%dx%d", bw * mult, bh * mult);
       }
-      int tw_max = px - (sx + 14) - 8;
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, pal->ink, "Resolution");
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, pal->dim, rsub);
+      int lx = sx + SHEET_ROW_PX;
+      int tw_max = px - lx - DP_TOK_ITEM_GAP;
+      dp_font_draw_clipped(fb, fw, fh, lx, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max, DP_FONT_15, pal->ink, "Resolution");
+      int lbl_w = dp_font_measure(DP_FONT_15, "Resolution");
+      int vx = lx + lbl_w + 10;
+      int vw_max = px - vx - DP_TOK_ITEM_GAP;
+      if (vw_max >= 36) {
+        dp_font_draw_clipped(fb, fw, fh, vx, sy + dp_font_line_top(DP_FONT_13_5, s->h),
+                             vw_max, DP_FONT_13_5, pal->dim, rval);
+      }
     } else if (s->kind == STOP_OPACITY) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx + 2, sy, s->w - 4, s->h - 2, pal->hover);
       int tx = ox + L->slider_x;
@@ -1536,10 +1696,10 @@ static void render_sheet_contents(
       char pct_buf[16];
       snprintf(pct_buf, sizeof pct_buf, "%d%%", ui->touch_opacity);
       int pw = dp_font_measure(DP_FONT_13_5, pct_buf);
-      dp_font_draw(fb, fw, fh, tx - pw - 8, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->dim, pct_buf);
-      int tw_max = tx - pw - 16 - (sx + 14);
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 8, tw_max, DP_FONT_15, pal->ink, "Button opacity");
-      dp_font_draw_clipped(fb, fw, fh, sx + 14, sy + 29, tw_max, DP_FONT_13_5, pal->dim, "Touch overlay");
+      dp_font_draw(fb, fw, fh, tx - pw - 10, sy + dp_font_line_top(DP_FONT_13_5, s->h), DP_FONT_13_5, pal->dim, pct_buf);
+      int tw_max = tx - pw - 10 - DP_TOK_ITEM_GAP - (sx + SHEET_ROW_PX);
+      dp_font_draw_clipped(fb, fw, fh, sx + SHEET_ROW_PX, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max, DP_FONT_15, pal->ink, "Button opacity");
       dp_ui_draw_notched_box(fb, fw, fh, tx, ty, L->slider_w, L->slider_h, pal->line, pal->line, 2);
       int fill_w = ((ui->touch_opacity - DP_TOUCH_OPACITY_MIN) * (L->slider_w - 4)) /
                    (DP_TOUCH_OPACITY_MAX - DP_TOUCH_OPACITY_MIN);
@@ -1588,13 +1748,16 @@ static void draw_sheet_shadow(uint32_t *fb, int w, int h, int sx, int sy, int sw
     int dy = 0;
     if (y < sy + off_y) dy = (sy + off_y) - y;
     else if (y >= sy + sh + off_y) dy = y - (sy + sh + off_y - 1);
+    int in_sheet_y = (y >= sy && y < sy + sh);
     uint32_t *row = fb + (size_t)y * (size_t)w;
     for (int x = x0; x < x1; x++) {
+      /* Skip only pixels covered by the sheet itself; the vertically offset band below the sheet still receives shadow. */
+      if (in_sheet_y && x >= sx && x < sx + sw) continue;
       int dx = 0;
       if (x < sx) dx = sx - x;
       else if (x >= sx + sw) dx = x - (sx + sw - 1);
       int d = dx + dy;
-      if (d == 0 || d >= pad) continue;
+      if (d >= pad) continue;
       float t = 1.0f - (float)d / (float)pad;
       uint32_t a = (uint32_t)(t * t * max_a * 255.0f);
       if (a > 0u) row[x] = blend_px(row[x], 0xFF240A05u, a);
@@ -1704,20 +1867,24 @@ static int rise_parts(const dp_pause_ui *ui, const pause_layout *L, int *px, int
   int n = 0;
 #define RISE_PART(X, Y, W, H) do { if (n < max && (W) > 0 && (H) > 0) { px[n] = (X); py[n] = (Y); pw[n] = (W); ph[n] = (H); n++; } } while (0)
   if (ui->view == DP_PAUSE_VIEW_STOPPED) RISE_PART(L->body_x, L->extras_lbl_y, L->body_w, L->extra_grp_h);
-  if (ui->view != DP_PAUSE_VIEW_SETTINGS) {
+  if (ui->view == DP_PAUSE_VIEW_EXTRAS) {
+    RISE_PART(L->body_x, L->extra_grp_y, L->body_w, L->extra_grp_h);
+  } else if (ui->view != DP_PAUSE_VIEW_SETTINGS) {
     RISE_PART(L->body_x, L->warn_y, L->body_w, L->warn_h);
     for (int i = 0; i < L->stop_count; i++) RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
   } else {
     for (int i = 0; i < L->stop_count; i++) {
       int k = L->stops[i].kind;
-      if (k == STOP_RESUME || k == STOP_OPEN_QUIT || k == STOP_ACHIEVEMENTS) {
+      if (k == STOP_RESUME || k == STOP_OPEN_QUIT) {
         RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
       }
     }
     RISE_PART(L->left_x, L->left_grp_y, L->left_w, L->left_grp_h);
-    if (ui->extra_count > 0u) {
-      RISE_PART(L->right_x, L->extras_lbl_y, L->right_w, dp_font_line_height(DP_FONT_13_5));
-      RISE_PART(L->right_x, L->extra_grp_y, L->right_w, L->extra_grp_h);
+    for (int i = 0; i < L->stop_count; i++) {
+      int k = L->stops[i].kind;
+      if (k == STOP_ACHIEVEMENTS || k == STOP_OPEN_EXTRAS) {
+        RISE_PART(L->stops[i].x, L->stops[i].y, L->stops[i].w, L->stops[i].h);
+      }
     }
     RISE_PART(L->right_x, L->pref_grp_y, L->right_w, L->pref_grp_h);
   }
@@ -1815,6 +1982,10 @@ static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_id
     case STOP_OPEN_QUIT:
       ui->return_focus = ui->focus;
       start_view_morph(ui, DP_PAUSE_VIEW_QUIT, 0);
+      return DP_PAUSE_ACT_NONE;
+    case STOP_OPEN_EXTRAS:
+      ui->return_focus = ui->focus;
+      start_view_morph(ui, DP_PAUSE_VIEW_EXTRAS, 0);
       return DP_PAUSE_ACT_NONE;
     case STOP_ACHIEVEMENTS: return DP_PAUSE_ACT_ACHIEVEMENTS;
     case STOP_CONTROLS: return DP_PAUSE_ACT_CONTROLS;
@@ -1927,7 +2098,7 @@ int dp_pause_ui_step_input(
     if (!pt_in(mouse_x, mouse_y, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h)) {
       return stopped ? DP_PAUSE_ACT_NONE : DP_PAUSE_ACT_RESUME;
     }
-    if (ui->view == DP_PAUSE_VIEW_QUIT && L.back_w > 0 &&
+    if ((ui->view == DP_PAUSE_VIEW_QUIT || ui->view == DP_PAUSE_VIEW_EXTRAS) && L.back_w > 0 &&
         pt_in(mouse_x, mouse_y, L.sheet_x + L.back_x, L.sheet_y + L.back_y, L.back_w, L.back_h)) {
       start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
       return DP_PAUSE_ACT_NONE;
@@ -1961,7 +2132,7 @@ int dp_pause_ui_step_input(
   if (ui_keys != 0u) ui->keyed = 1;
 
   if (ui_keys & DP_UI_BACK) {
-    if (ui->view == DP_PAUSE_VIEW_QUIT) {
+    if (ui->view == DP_PAUSE_VIEW_QUIT || ui->view == DP_PAUSE_VIEW_EXTRAS) {
       start_view_morph(ui, DP_PAUSE_VIEW_SETTINGS, ui->return_focus);
       return DP_PAUSE_ACT_NONE;
     }

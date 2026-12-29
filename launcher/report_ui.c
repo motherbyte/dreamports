@@ -10,6 +10,7 @@
 
 #include "report_ui.h"
 #include "font.h"
+#include "tokens.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,17 +109,17 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->w = w;
   lay->h = h;
 
-  int narrow = w < 560;
-  int phone = w <= 640;
+  int narrow = w < DP_TOK_BP_NARROW_W;
+  int phone = w <= DP_TOK_BP_PHONE_W;
   int compact = h < 500;
-  lay->top_h = narrow ? 50 : 56;
-  lay->bot_h = narrow ? 60 : 68;
+  lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   lay->band_y = lay->top_h;
   lay->band_h = h - lay->top_h - lay->bot_h;
   if (lay->band_h < 40) lay->band_h = 40;
 
-  int col_w = w < 760 ? w : 760;
-  int pad = phone ? 16 : 24;
+  int col_w = w < DP_TOK_COL_MAX_W ? w : DP_TOK_COL_MAX_W;
+  int pad = phone ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   lay->x0 = (w - col_w) / 2 + pad;
   lay->cw = col_w - 2 * pad;
   lay->list_x = lay->x0 + 2;
@@ -129,13 +130,13 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   /* the summary and the question wrap on a narrow window rather than being cut */
   int sum_n = report_lines(ui ? ui->summary_shown : "", lay->cw, sub_gap());
   int prompt_n = report_lines(REPORT_PROMPT, lay->cw, sub_gap());
-  lay->prompt_y = lay->sum_y + sum_n * SUB_LINE + (compact ? 2 : 12);
-  lay->list_y = lay->prompt_y + prompt_n * SUB_LINE + (compact ? 6 : 16);
+  lay->prompt_y = lay->sum_y + sum_n * SUB_LINE + (compact ? 2 : DP_TOK_ITEM_GAP);
+  lay->list_y = lay->prompt_y + prompt_n * SUB_LINE + (compact ? 6 : DP_TOK_SECTION_GAP);
 
-  lay->row_h = compact ? 30 : 48;
+  lay->row_h = compact ? 30 : DP_TOK_BTN_H;
   lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h + ((int)DP_REPORT_REASON_COUNT - 1) * 2;
 
-  lay->btn_y = lay->list_y + lay->list_h + (compact ? 12 : 20);
+  lay->btn_y = lay->list_y + lay->list_h + (compact ? DP_TOK_ITEM_GAP : 20);
   lay->btn_h = compact ? 34 : 42;
   int bw = (lay->list_w - 14) / 2;
   if (bw > 240) bw = 240;
@@ -144,19 +145,19 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->send_x = lay->list_x + bw + 14;
   lay->send_w = bw;
 
-  lay->promise_y = lay->btn_y + lay->btn_h + (compact ? 12 : 18);
+  lay->promise_y = lay->btn_y + lay->btn_h + (compact ? DP_TOK_ITEM_GAP : 18);
   /* what a report sends is read whole: two lines on a wide window, more on a phone */
   int promise_n = report_lines(DP_REPORT_PROMISE, lay->list_w, 4);
   lay->note_y = lay->promise_y + 44 + (promise_n > 2 ? (promise_n - 2) * (dp_font_line_height(DP_FONT_13_5) + 4) : 0);
 
-  int pad_bottom = (w >= 700) ? 16 : 24;
+  int pad_bottom = (w >= 700) ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   lay->content_h = lay->note_y + 40 + pad_bottom;
   lay->max_scroll = lay->content_h - lay->band_h;
   if (lay->max_scroll < 0) lay->max_scroll = 0;
 
-  lay->corner_h = 38;
+  lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
-  lay->back_x = 18;
+  lay->back_x = DP_TOK_COL_PAD_NARROW_X;
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->pad_connected : 0, imode, &lay->status);
@@ -415,7 +416,7 @@ void dp_report_ui_render(
     dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
     /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
     dp_ui_status_box st = lay.status;
     int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
     if (st_hov && ui->mouse_down) st.y += 2;

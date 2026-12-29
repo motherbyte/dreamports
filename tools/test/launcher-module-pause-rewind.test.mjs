@@ -249,8 +249,8 @@ void game_sound(float *left, float *right, int count) {
     assert.equal(wideRaw.readUInt32LE(4), 270);
 
     // (e) Under touch buttons the wider view is what they leave room for at the size the original screen has there: 16 of a phone's
-    // pixels for each of its own held upright, and 22 on its side. Turned on or off in the sheet, it's so from the next frame. The switch
-    // is the third row from the end there, with no Resolution between Sound and Button opacity.
+    // pixels for each of its own held upright, and 22 on its side. Turned on or off via the Extras button (third row from the end,
+    // with no Resolution between Sound and Button opacity), it's so from the next frame.
     for (const [size, viewW, viewH] of [['1080x2400', 66, 102], ['2400x1080', 108, 48]]) {
       for (const [atFirst, inSheet, w, h] of [[1, null, viewW, viewH], [0, 1, viewW, viewH], [1, 0, 64, 48]]) {
         const name = `${size} widescreen ${atFirst}${inSheet == null ? '' : `, then ${inSheet} in the sheet`}`;
@@ -259,7 +259,7 @@ void game_sound(float *left, float *right, int count) {
           modPath, copyPath,
           '--allow-unsigned', '--headless', '--profile', join(work, 'profile-touch'), '--no-remember',
           '--window-size', size, '--ui-scale', '2.625', '--touch-controls', 'on', '--extra', `widescreen=${atFirst}`,
-          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUAB']),
+          ...(inSheet == null ? [] : ['--hold-key', 'H', '--ui-keys', 'UUUADABB']),
           '--dump', touchDump, '--frames', '2',
         ], { encoding: 'utf8', env: envDummy, timeout: 15000 });
         assert.equal(touchRun.status, 0, `${name}: ${touchRun.stderr}`);

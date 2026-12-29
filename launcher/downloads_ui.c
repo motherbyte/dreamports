@@ -11,6 +11,7 @@
 #include "downloads_ui.h"
 #include "font.h"
 #include "profile.h"
+#include "tokens.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,17 +165,17 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
   lay->w = w;
   lay->h = h;
 
-  int narrow = w < 560;
-  int phone = w <= 640;
+  int narrow = w < DP_TOK_BP_NARROW_W;
+  int phone = w <= DP_TOK_BP_PHONE_W;
   int compact = h < 500;
-  lay->top_h = narrow ? 50 : 56;
-  lay->bot_h = narrow ? 60 : 68;
+  lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   lay->band_y = lay->top_h;
   lay->band_h = h - lay->top_h - lay->bot_h;
   if (lay->band_h < 40) lay->band_h = 40;
 
-  int col_w = w < 760 ? w : 760;
-  int pad = phone ? 16 : 24;
+  int col_w = w < DP_TOK_COL_MAX_W ? w : DP_TOK_COL_MAX_W;
+  int pad = phone ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   lay->x0 = (w - col_w) / 2 + pad;
   lay->cw = col_w - 2 * pad;
   lay->list_x = lay->x0 + 2;
@@ -183,7 +184,7 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
   lay->title_y = compact ? 14 : (phone ? 22 : 30);
   lay->sub_y = lay->title_y + TITLE_LINE + 6;
   lay->ref_h = compact ? 30 : 32;
-  lay->row_pad = compact ? 8 : ((w >= 700 && h <= 820) ? 10 : 12);
+  lay->row_pad = compact ? DP_TOK_ROW_PAD_Y_COMPACT : ((w >= 700 && h <= 820) ? DP_TOK_ROW_PAD_Y_TIGHT : DP_TOK_ITEM_GAP);
   lay->row_h = lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE;
 
   if (ui && ui->view_mode == DP_DOWNLOADS_VIEW_SOURCES) {
@@ -197,24 +198,24 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
       lay->sub_y = lay->reset_y + lay->reset_h + 8;
     }
 
-    lay->add_y = lay->sub_y + SUB_LINE + (compact ? 12 : 16);
+    lay->add_y = lay->sub_y + SUB_LINE + (compact ? DP_TOK_ITEM_GAP : DP_TOK_SECTION_GAP);
     lay->add_h = 34 + 24 + 20;
     int btn_h = 34;
     lay->fld_bw = dp_font_measure(DP_FONT_13_5, "Folder") + 22;
     lay->add_bw = dp_font_measure(DP_FONT_13_5, "Add") + 24;
-    lay->fld_bx = lay->list_x + lay->list_w - 14 - lay->fld_bw;
+    lay->fld_bx = lay->list_x + lay->list_w - DP_TOK_ROW_PAD_X - lay->fld_bw;
     lay->add_bx = lay->fld_bx - 8 - lay->add_bw;
-    lay->in_x = lay->list_x + 14;
+    lay->in_x = lay->list_x + DP_TOK_ROW_PAD_X;
     lay->in_w = lay->add_bx - 8 - lay->in_x;
     if (lay->in_w < 120) lay->in_w = 120;
-    lay->in_y = lay->add_y + 12;
+    lay->in_y = lay->add_y + DP_TOK_ITEM_GAP;
     lay->in_h = btn_h;
     lay->add_by = lay->in_y;
     lay->add_bh = btn_h;
     lay->fld_by = lay->in_y;
     lay->fld_bh = btn_h;
 
-    lay->list_y = lay->add_y + lay->add_h + 12;
+    lay->list_y = lay->add_y + lay->add_h + DP_TOK_ITEM_GAP;
     int cnt = ui->source_count;
     lay->list_h = (cnt > 0) ? (cnt * lay->row_h + (cnt - 1) * 2) : (lay->row_pad * 2 + LABEL_LINE + DESC_GAP + DESC_LINE);
     lay->note_y = lay->list_y + lay->list_h + 14;
@@ -267,15 +268,15 @@ static void compute_layout(const dp_downloads_ui *ui, const dp_download_list *li
     lay->note_y = lay->list_y + lay->list_h + 14;
   }
 
-  int pad_bottom = (w >= 700) ? 16 : 24;
+  int pad_bottom = (w >= 700) ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   int note_h = (ui && ui->note[0]) ? words_h(DP_FONT_13_5, NOTE_LINE, lay->list_w, ui->note) : 0;
   lay->content_h = lay->note_y + (note_h > NOTE_LINE ? note_h : NOTE_LINE) + pad_bottom;
   lay->max_scroll = lay->content_h - lay->band_h;
   if (lay->max_scroll < 0) lay->max_scroll = 0;
 
-  lay->corner_h = 38;
+  lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
-  lay->back_x = 18;
+  lay->back_x = DP_TOK_COL_PAD_NARROW_X;
   dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->pad_connected : 0, imode, &lay->status);
@@ -1058,7 +1059,7 @@ void dp_downloads_ui_render(
     dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
     /* Top bar corners: dolphin logo and sound status button */
-    dp_mark_draw(dst, W, H, 20, (lay.top_h - 26) / 2, 26, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
+    dp_mark_draw(dst, W, H, DP_TOK_BAR_MARK_X, (lay.top_h - DP_TOK_BAR_MARK_PX) / 2, DP_TOK_BAR_MARK_PX, ui->logo_pose, ui->logo_colour, ui->theme_mode, 1);
     dp_ui_status_box st = lay.status;
     int st_hov = point_in_box(ui->hover_x, ui->hover_y, st.x, st.y, st.w, st.h);
     if (st_hov && ui->mouse_down) st.y += 2;
