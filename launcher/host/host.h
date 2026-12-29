@@ -84,7 +84,7 @@ typedef struct dp_host_events {
   int mouse_y;
   int mouse_down;
   int mouse_clicked;
-  int pointer_away; /* the last finger pulled the rows, so nothing is pointed at until the next one, or the mouse moves */
+  int pointer_away; /* suppress pointer hover (touch pull, gamepad/keyboard nav, or hidden cursor) until real mouse motion/click */
   dp_host_finger finger;
   int menu_mouse_x; /* where the mouse is in a menu's pixels, whatever the window shows */
   int menu_mouse_y;
@@ -101,6 +101,9 @@ typedef struct dp_host_events {
   int text_backspace;
   int touch_controls_visible;
   dp_touch_layout touch_layout;
+  float wheel_x_px; /* accumulated horizontal wheel scroll in menu pixels (ev.wheel.x * 48.0f) */
+  float wheel_y_px; /* accumulated vertical wheel scroll in menu pixels (ev.wheel.y * 48.0f) */
+  int pad_style;    /* active controller glyph style: 0 = Xbox, 1 = PlayStation, 2 = Nintendo */
 } dp_host_events;
 
 /**
@@ -114,6 +117,9 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
  * sound input rate on an already-open host cleanly. Returns 1 on success.
  */
 int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error_buf, size_t error_size);
+
+/** Updates the window title without reconfiguring presentation, input, or audio. */
+void dp_host_set_title(dp_host *host, const char *title);
 
 /** Silences and drains buffered audio cleanly when returning to a menu. */
 void dp_host_clear_audio(dp_host *host);
@@ -173,11 +179,17 @@ const char *dp_host_gpu_backend_name(const dp_host *host);
     size and margins in a menu's pixels. */
 int dp_host_set_overlay(dp_host *host, const dp_frame *overlay, int margin_x, int margin_y);
 
+/** Sets vertical slide offset (in menu pixels) and alpha modulation (0..255) for the active overlay. */
+void dp_host_set_overlay_anim(dp_host *host, int offset_y_px, uint8_t alpha);
+
 /** Returns the latest OS system theme reported by the host backend. */
 dp_system_theme dp_host_system_theme(const dp_host *host);
 
 /** Returns 1 if a controller is currently connected to the host, 0 otherwise. */
 int dp_host_gamepad_connected(const dp_host *host);
+
+/** Returns the active controller glyph style: 0 = Xbox, 1 = PlayStation, 2 = Nintendo. */
+int dp_host_pad_style(const dp_host *host);
 
 /** Returns the active input hint mode (keys, controller, or touch), matching the site's data-input. */
 dp_ui_input_mode dp_host_input_mode(const dp_host *host);

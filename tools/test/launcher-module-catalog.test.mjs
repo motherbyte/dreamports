@@ -278,9 +278,9 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
     rmSync(join(profDir, 'saves'), { recursive: true, force: true });
 
     // 2. Launch dreamports-launcher with NO <module.so> argument!
-    // Sequence: S (open Copies on Alpha) -> B (back to Catalog) -> P (play Alpha 2f)
-    //        -> D (select Zeta) -> A (its page) -> D (Play) -> D (extra 0) -> A (toggle palette ON)
-    //        -> P (play Zeta 2f) -> B (back to Row) -> B (quit Catalog cleanly)
+    // Sequence: A (enter GBA) -> S (open Copies on Alpha) -> B (back to Catalog) -> P (play Alpha 2f)
+    //        -> D (select Zeta) -> A (its page, Play focused) -> D (extra 0) -> A (toggle palette ON)
+    //        -> P (play Zeta 2f) -> B (back to Row) -> B (back to Systems) -> B (quit Catalog cleanly)
     const catDump = join(work, 'catalog.bin');
     const setupDump = join(work, 'cat-setup.bin');
     const gameDump = join(work, 'cat-games.bin');
@@ -294,7 +294,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--dump-setup', setupDump,
       '--dump', gameDump,
       '--frames', '2',
-      '--ui-keys', 'ASBPDADDAPBBB',
+      '--ui-keys', 'ASBPDADAPBBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(e2e.status, 0, e2e.stderr);
 
@@ -418,7 +418,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--profile', errProf,
       '--dump-catalog', errCatDump,
       '--dump', errGameDump,
-      '--ui-keys', 'AADA.BBB',
+      '--ui-keys', 'AA.A.BBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(errCatRun.status, 0, errCatRun.stderr);
     assert.ok(errCatRun.stderr.includes('The game called CreatePauseMenu, which has no code in it yet'), errCatRun.stderr);
@@ -440,7 +440,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       '--modules-dir', errModDir,
       '--profile', errProf,
       '--dump-catalog', wideCatDump,
-      '--ui-keys', 'AADA.BBB',
+      '--ui-keys', 'AA.A.BBB',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(wideRun.status, 0, wideRun.stderr);
     const wideRaw = readFileSync(wideCatDump);
@@ -565,10 +565,10 @@ test('remappable keyboard and controller bindings persist in profile and drive i
     const seed = spawnSync(launcher, [modPath, romPath, '--allow-unsigned', '--headless', '--profile', profDir, '--frames', '1'], { encoding: 'utf8', env: envDummy });
     assert.equal(seed.status, 0, seed.stderr);
 
-    // 2. Open Controls screen via Game Catalog's [Controls] button, rebind A -> key K & pad Y, return cleanly!
-    // Catalog: A (Inspect 0:Play) -> R (1:Copies/ROMs) -> R (2:Controls) -> A (open Controls screen)
+    // 2. Open Controls screen via Game Catalog's [Change controls] link, rebind A -> key K & pad Y, return cleanly!
+    // Catalog: A (enter GBA) -> A (Inspect: Play focused) -> R (Change controls) -> A (open Controls screen)
     // Controls: A (listen key A) -> [capture key:K] -> R (Controller col) -> A (listen pad A) -> [capture pad:Y] -> B (back to Catalog)
-    // Catalog: B (back to Row) -> B (quit Catalog)
+    // Catalog: B (back to Row) -> B (back to Systems) -> B (quit Catalog)
     const ctrlDump = join(work, 'controls.bin');
     const rebindRun = spawnSync(launcher, [
       '--allow-unsigned',
@@ -576,7 +576,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
       '--modules-dir', modDir,
       '--profile', profDir,
       '--dump-controls', ctrlDump,
-      '--ui-keys', 'AARRAARABBBB',
+      '--ui-keys', 'AARAARABBBB',
       '--capture-keys', 'key:K,pad:Y',
     ], { encoding: 'utf8', env: envDummy });
     assert.equal(rebindRun.status, 0, rebindRun.stderr);

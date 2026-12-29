@@ -815,6 +815,60 @@ static void test_finger_on_a_menu(void) {
   assert(news.tapped && news.landed && p.down && p.from_x == 20.0f);
 }
 
+static void test_face_button_thumb_roll(void) {
+  static const struct { int w, h; float step; } modes[] = {
+    { 800, 480, 1.0f },
+    { 1080, 2400, 2.75f }
+  };
+  for (size_t m = 0u; m < sizeof modes / sizeof modes[0]; m++) {
+    dp_touch_layout lay;
+    dp_touch_ui_compute_layout(modes[m].w, modes[m].h, modes[m].step, NULL, 240, 160, 1, &lay);
+    dp_touch_ui ui;
+    dp_touch_ui_init(&ui, 60);
+
+    float bx = mid_x(&lay, &lay.b_btn), by = mid_y(&lay, &lay.b_btn);
+    float ax = mid_x(&lay, &lay.a_btn), ay = mid_y(&lay, &lay.a_btn);
+    float xx = mid_x(&lay, &lay.x_btn), xy = mid_y(&lay, &lay.x_btn);
+    float yx = mid_x(&lay, &lay.y_btn), yy = mid_y(&lay, &lay.y_btn);
+
+    /* Hold B (run) */
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, bx, by, DP_TOUCH_DOWN);
+    assert(ui.held_pad_mask == (1u << DP_PAD_B));
+
+    /* Roll thumb to bridge between B and A -> holds both B and A simultaneously */
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, (bx + ax) * 0.5f, (by + ay) * 0.5f, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == ((1u << DP_PAD_B) | (1u << DP_PAD_A)));
+
+    /* Roll onto A (jump) -> holds A cleanly */
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, ax, ay, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == (1u << DP_PAD_A));
+
+    /* Roll onto X then Y */
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, (ax + xx) * 0.5f, (ay + xy) * 0.5f, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == ((1u << DP_PAD_A) | (1u << DP_PAD_X)));
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, xx, xy, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == (1u << DP_PAD_X));
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, yy, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == (1u << DP_PAD_Y));
+
+    /* Slight drift outside face cluster keeps last button held until lifted */
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, (float)(lay.face.y - 6) * lay.scale, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == (1u << DP_PAD_Y));
+
+    dp_touch_ui_handle_pointer(&ui, &lay, 11u, yx, yy, DP_TOUCH_UP);
+    assert(ui.held_pad_mask == 0u);
+
+    /* Shoulder finger sliding onto face buttons does not hijack face cluster */
+    float rbx = mid_x(&lay, &lay.rb_btn), rby = mid_y(&lay, &lay.rb_btn);
+    dp_touch_ui_handle_pointer(&ui, &lay, 12u, rbx, rby, DP_TOUCH_DOWN);
+    assert(ui.held_pad_mask == (1u << DP_PAD_RB));
+    dp_touch_ui_handle_pointer(&ui, &lay, 12u, ax, ay, DP_TOUCH_MOVE);
+    assert(ui.held_pad_mask == (1u << DP_PAD_RB));
+    dp_touch_ui_handle_pointer(&ui, &lay, 12u, ax, ay, DP_TOUCH_UP);
+    assert(ui.held_pad_mask == 0u);
+  }
+}
+
 int main(void) {
   test_modes_and_visibility();
   test_layout_safe_area_and_portrait();
@@ -824,6 +878,7 @@ int main(void) {
   test_layout_wide_view();
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
+  test_face_button_thumb_roll();
   test_finger_on_a_menu();
   test_render_palette_alpha_and_circles();
   test_profile_and_settings_row();

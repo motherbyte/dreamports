@@ -442,6 +442,7 @@ static int run_self_tests(const char *dir) {
   dp_setup_ui *ui = (dp_setup_ui *)malloc(sizeof *ui);
   ASSERT_TRUE(ui != NULL);
   dp_setup_ui_init(ui, &after_forget);
+  ASSERT_TRUE(ui->keyed == 0);
   dp_frame f1, f2;
   dp_setup_ui_render(ui, &after_forget, 0, &f1);
   ASSERT_TRUE(f1.width == DP_SETUP_WIDTH && f1.height == DP_SETUP_HEIGHT);
@@ -450,6 +451,7 @@ static int run_self_tests(const char *dir) {
 
   int pick = -1;
   ASSERT_TRUE(dp_setup_ui_step_input(ui, &after_forget, DP_UI_PLAY, -1, -1, 0, &pick) == DP_SETUP_ACT_NONE);
+  ASSERT_TRUE(dp_setup_ui_take_sound(ui) == DP_UI_SND_EMPTY);
   const char *one_main = p_main;
   ASSERT_TRUE(dp_copies_add_files(&after_forget, &one_main, 1, "main", 0, note, sizeof note) == 1);
   dp_setup_ui_render(ui, &after_forget, 0, &f2);
@@ -457,6 +459,51 @@ static int run_self_tests(const char *dir) {
   for (int i = 0; i < f2.width * f2.height; i++) hash2 = hash2 * 131u + f2.pixels[i];
   ASSERT_TRUE(hash1 != hash2);
   ASSERT_TRUE(dp_setup_ui_step_input(ui, &after_forget, DP_UI_PLAY, -1, -1, 0, &pick) == DP_SETUP_ACT_PLAY);
+
+  /* 6. Stationary mouse trap fix, 2D row vs column nav, Home/End, keyed hook, sound cues, closing guard, narrow stack */
+  dp_setup_ui_init(ui, &after_forget);
+  dp_setup_ui_set_keyed(ui, 1);
+  ASSERT_TRUE(ui->keyed == 1);
+  /* Ready game pre-focuses Play; frame 1 with cursor over slot 0 button must NOT steal focus */
+  int play_focus = ui->focus;
+  ASSERT_TRUE(play_focus > 0 && ui->items[play_focus].kind == 7 /* ITEM_PLAY */);
+  int slot0_x = ui->items[0].x + 4;
+  int slot0_y = ui->items[0].y + 4;
+  dp_setup_ui_step_input(ui, &after_forget, 0u, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(ui->focus == play_focus);
+  /* Keyboard Home -> slot 0 Change (0), scroll reset to 0; stationary mouse still must not interfere */
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_HOME, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(ui->focus == 0 && ui->scroll_top == 0 && dp_setup_ui_take_sound(ui) == DP_UI_SND_MOVE);
+  /* Right moves horizontally from Change (0) -> Remove (1); Down moves vertically to slot 1 row (index 2), NOT Remove! */
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_RIGHT, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(ui->focus == 1 && dp_setup_ui_take_sound(ui) == DP_UI_SND_MOVE);
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_RIGHT, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(ui->focus == 1 && dp_setup_ui_take_sound(ui) == DP_UI_SND_EDGE);
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_LEFT, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(ui->focus == 0 && dp_setup_ui_take_sound(ui) == DP_UI_SND_MOVE);
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_DOWN, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(ui->focus == 2 && dp_setup_ui_take_sound(ui) == DP_UI_SND_MOVE);
+  /* Down to Extra 0 (widescreen, available) and toggle OFF -> ON emits OFF then ON */
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_DOWN, slot0_x, slot0_y, 0, &pick);
+  (void)dp_setup_ui_take_sound(ui);
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_ACTIVATE, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(dp_setup_ui_take_sound(ui) == DP_UI_SND_OFF);
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_ACTIVATE, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(dp_setup_ui_take_sound(ui) == DP_UI_SND_ON);
+  /* Down to Extra 1 (boost-mode, locked) -> Activate emits EMPTY */
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_DOWN, slot0_x, slot0_y, 0, &pick);
+  (void)dp_setup_ui_take_sound(ui);
+  dp_setup_ui_step_input(ui, &after_forget, DP_UI_ACTIVATE, slot0_x, slot0_y, 0, &pick);
+  ASSERT_TRUE(dp_setup_ui_take_sound(ui) == DP_UI_SND_EMPTY);
+  /* Narrow 360px stacked render + drag_hover scrim render + PAD/TOUCH hints render cleanly */
+  dp_setup_ui_set_viewport(ui, 360, 640);
+  dp_setup_ui_set_input_mode(ui, DP_UI_INPUT_TOUCH);
+  dp_setup_ui_render(ui, &after_forget, 1, &f2);
+  ASSERT_TRUE(f2.width == 360 && f2.height == 640);
+  /* Input guarded while closing */
+  dp_setup_ui_begin_close(ui, DP_MOTION_FULL);
+  ASSERT_TRUE(dp_setup_ui_step_input(ui, &after_forget, DP_UI_BACK | DP_UI_PLAY, -1, -1, 0, &pick) == DP_SETUP_ACT_NONE);
+  dp_setup_ui_free(ui);
   free(ui);
 
   printf("copies tests passed\n");

@@ -70,8 +70,18 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_COLOUR_SOFT = 42,
   DP_SETTINGS_ACT_COLOUR_LAGOON = 43,
   DP_SETTINGS_ACT_PRIVACY = 44,
-  DP_SETTINGS_ACT_FULLSCREEN_TOGGLE = 45
+  DP_SETTINGS_ACT_FULLSCREEN_TOGGLE = 45,
+  DP_SETTINGS_ACT_UNDO_FORGET = 46
 } dp_settings_action;
+
+/** Optional callback that refreshes the Catalog underlay (and optional bare underlay without labels) after look changes. */
+typedef void (*dp_settings_underlay_refresh_fn)(
+  void *ctx,
+  uint32_t *out_underlay,
+  uint32_t *out_bare,
+  int w,
+  int h
+);
 
 /* the switches there are, for the slide of their knobs */
 #define DP_SETTINGS_SWITCHES 6
@@ -114,8 +124,13 @@ typedef struct dp_settings_ui {
   int no_fullscreen; /* no Full screen row, where the launcher always fills the screen */
   /* how far the page has moved up, in pixels: the title, the box and the note move as one, as the site's do */
   int scroll_px;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
   /* whether a key or a controller's button has been pressed here: as on the site, focus shows only after one */
   int keyed;
+  int last_sound;
+  int undo_available;
   /* whether the last view drawn had a controller connected, for where the top corner's buttons go */
   int last_pad;
   dp_ui_input_mode input_mode;
@@ -131,20 +146,23 @@ typedef struct dp_settings_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
-  /* last rendered radio selections, so clicking an already-picked option is a no-op like <input type="radio"> */
+  /* last rendered radio & switch selections, so clicking an already-picked option is a no-op like <input type="radio"> */
   int view_synced;
   int has_choices; /* 1 when any remembered choice differs from default (#forget-wrap[hidden]) */
   dp_motion_pref last_motion;
   dp_transition_kind last_transition;
   dp_logo_pose last_pose;
   dp_logo_colour last_colour;
-  /* 4-step 120 ms knob slide state for the switches (global.css .switch-knob) */
-  uint8_t sw_init[DP_SETTINGS_SWITCHES];
-  uint8_t sw_from[DP_SETTINGS_SWITCHES];
-  uint8_t sw_to[DP_SETTINGS_SWITCHES];
-  uint32_t sw_ms[DP_SETTINGS_SWITCHES];
+  int last_menu_sounds;
+  int last_early;
+  int last_muted;
+  int last_fullscreen;
+  int last_scale;
+  int last_vol_pct;
+  int last_touch_opacity;
   /* 760 ms shape morph / 150 ms calm fade / 500 ms colour flow for the 96px Settings logo */
   dp_mark_morph *mark_morph;
+  dp_ui_fade_buf fade_buf;
   /* site-matching view open/close animation (0 settled, 1 opening, 2 closing, 3 closed) */
   int view_phase;
   uint32_t view_ms;
@@ -159,6 +177,8 @@ typedef struct dp_settings_ui {
   double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  dp_settings_underlay_refresh_fn underlay_refresh_fn;
+  void *underlay_refresh_ctx;
 } dp_settings_ui;
 
 /** Initializes Settings screen state cleanly. */
@@ -187,6 +207,28 @@ void dp_settings_ui_begin_open(
 
 /** Starts the site-matching close transition (leaving from any in-progress open position). */
 void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion);
+
+/** Sets whether the Settings screen was opened via keyboard/gamepad (shows focus ring immediately). */
+void dp_settings_ui_set_opened_by_key(dp_settings_ui *ui, int keyed);
+
+/** Alias of dp_settings_ui_set_opened_by_key() for uniform screen entry wiring. */
+void dp_settings_ui_set_keyed(dp_settings_ui *ui, int keyed);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_settings_ui_last_sound(const dp_settings_ui *ui);
+
+/** Enables or clears the inline "Undo" link after "Forget my choices" clears remembered settings. */
+void dp_settings_ui_set_undo_available(dp_settings_ui *ui, int available);
+
+/** Replaces the cached menu underlay in place without restarting open/close animations. */
+void dp_settings_ui_set_underlay(dp_settings_ui *ui, const uint32_t *underlay, int w, int h);
+
+/** Registers an optional callback to refresh the Catalog underlay when closing after look changes. */
+void dp_settings_ui_set_underlay_refresh(
+  dp_settings_ui *ui,
+  dp_settings_underlay_refresh_fn fn,
+  void *ctx
+);
 
 /** Drops the cached menu underlay (used when theme changed so closing does not flash the old theme). */
 void dp_settings_ui_drop_underlay(dp_settings_ui *ui);

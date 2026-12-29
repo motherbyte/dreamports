@@ -42,7 +42,8 @@ typedef enum dp_about_action {
   DP_ABOUT_ACT_BACK = 1,
   DP_ABOUT_ACT_TOGGLE_SOUND = 2,
   DP_ABOUT_ACT_OPEN_URL = 3,
-  DP_ABOUT_ACT_OPEN_PROFILE = 4
+  DP_ABOUT_ACT_OPEN_PROFILE = 4,
+  DP_ABOUT_ACT_THEME = 5
 } dp_about_action;
 
 typedef struct dp_about_ui {
@@ -55,8 +56,13 @@ typedef struct dp_about_ui {
   int active_sec;
   int scroll_px;
   int max_scroll;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
   int nav_scroll;
+  int strip_scroll;
   int focus_link;       /* -1 = nav rail focused, >= 0 = inline link index focused */
+  int focus_back;       /* 1 = bottom-left Back corner focused */
   int pending_jump_sec; /* >= 0 to scroll to that section on next layout */
   int keyed;
   int hover_x;
@@ -65,6 +71,7 @@ typedef struct dp_about_ui {
   int last_sound;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_motion_pref motion;
   dp_ui_input_mode input_mode;
   dp_logo_pose logo_pose;
   dp_logo_colour logo_colour;
@@ -114,6 +121,15 @@ void dp_about_ui_set_bar(
   int menu_sounds,
   int pad_connected
 );
+
+/** Sets whether keyboard/gamepad focus outlines should be shown on entry. */
+void dp_about_ui_set_keyed(dp_about_ui *ui, int keyed);
+
+/** Updates the active motion preference (Full vs Calm) for smooth scrolling. */
+void dp_about_ui_set_motion(dp_about_ui *ui, dp_motion_pref motion);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_about_ui_last_sound(const dp_about_ui *ui);
 
 /** Jumps immediately to `sec` (`DP_ABOUT_SEC_*`), scrolling the prose column to it. */
 void dp_about_ui_jump_section(dp_about_ui *ui, dp_about_section sec);

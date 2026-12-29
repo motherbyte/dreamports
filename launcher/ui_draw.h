@@ -10,6 +10,7 @@
 #ifndef DREAMPORTS_LAUNCHER_UI_DRAW_H
 #define DREAMPORTS_LAUNCHER_UI_DRAW_H
 
+#include "font.h"
 #include "mark.h"
 #include "theme.h"
 
@@ -60,11 +61,25 @@ typedef enum dp_ui_hint_id {
   DP_HINT_COUNT = 9
 } dp_ui_hint_id;
 
+/** Controller glyph style for round button hints and pad chips. */
+typedef enum dp_ui_pad_style {
+  DP_UI_PAD_STYLE_XBOX = 0,
+  DP_UI_PAD_STYLE_PS = 1,
+  DP_UI_PAD_STYLE_NINTENDO = 2
+} dp_ui_pad_style;
+
+/** Sets active controller glyph style (`dp_ui_pad_style`, default Xbox = 0). */
+void dp_ui_set_pad_style(int style);
+
+/** Returns active controller glyph style (`dp_ui_pad_style`). */
+int dp_ui_get_pad_style(void);
+
 typedef struct dp_ui_bg_cache {
   uint32_t *pixels;
   int width;
   int height;
   dp_theme_mode mode;
+  dp_contrast_mode contrast;
   int valid;
 } dp_ui_bg_cache;
 
@@ -126,7 +141,7 @@ int dp_ui_draw_keycap(
  */
 void dp_ui_motion_tick(uint32_t dt_ms, int calm);
 
-/** Draws a 32x16 notched toggle switch with 12x12 sliding knob at `(x, y)`. */
+/** Draws a 32x16 notched toggle switch with 12x12 sliding knob at `(x, y)` (outer 36x20). */
 void dp_ui_draw_switch(
   uint32_t *fb,
   int fb_w,
@@ -137,7 +152,27 @@ void dp_ui_draw_switch(
   const dp_theme_palette *pal
 );
 
-/** Draws a notched multi-option segmented control at `(x, y, w, h)` with `count` segments. */
+/**
+ * Extended toggle switch supporting hover brightening on OFF knobs, a muted disabled state,
+ * and a stable non-zero `widget_id` to prevent scroll-position fade key collisions.
+ */
+void dp_ui_draw_switch_ex(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int on,
+  int hover,
+  int disabled,
+  uint32_t widget_id,
+  const dp_theme_palette *pal
+);
+
+/**
+ * Draws a notched multi-option segmented control strictly inside outer bounds
+ * `[x, x + w) x [y, y + h)` with `count` evenly divided segments.
+ */
 void dp_ui_draw_seg(
   uint32_t *fb,
   int fb_w,
@@ -149,6 +184,33 @@ void dp_ui_draw_seg(
   const char *const *labels,
   int count,
   int active_idx,
+  const dp_theme_palette *pal
+);
+
+/**
+ * Extended segmented control drawn strictly inside `[x, x + w) x [y, y + h)`.
+ * - `widths`: optional per-segment interior slice widths (including leading 2px divider for `i > 0`,
+ *   summing to `w - 4`), or NULL for even segment distribution.
+ * - `active_idx`, `hover_idx`, `focus_idx`, `pressed_idx`, `ink_idx`: segment indices or -1.
+ * - `font`: label font style (defaults to `DP_FONT_13_5` if out of range).
+ */
+void dp_ui_draw_seg_ex(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *const *labels,
+  const int *widths,
+  int count,
+  int active_idx,
+  int hover_idx,
+  int focus_idx,
+  int pressed_idx,
+  int ink_idx,
+  dp_font_style font,
   const dp_theme_palette *pal
 );
 
@@ -220,7 +282,39 @@ int dp_ui_draw_system_icon_opacity(
 /** A key's width with its 2px margin each side (.key): 11px letters, 4px of padding each side, at least 20 wide. */
 int dp_ui_key_width(const char *key);
 
-/** Width of `hint` in `mode`: keycap in keys mode, 20px circle or 24px icon box in pad mode, 0 on touch. */
+/** Outer width of the shared 4-way arrow keycap (`49` px). */
+int dp_ui_arrow_keycap_width(void);
+
+/** Draws a crisp 49x22 notched keycap with centered pixel arrows (up, down, left, right) at `(x, y)`. */
+void dp_ui_draw_arrow_keycap(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const dp_theme_palette *pal
+);
+
+/** Outer width of a controller badge chip for `label` under the active `dp_ui_pad_style` (`20` circle, `24` 2-char pill, or wider pill). */
+int dp_ui_pad_chip_width(const char *label);
+
+/**
+ * Draws a controller badge chip (`w x 20`) at `(x, y)` using `dp_ui_get_pad_style()` (round 20x20 circle
+ * for face buttons, crisp 24x20 notched pill for 2-char buttons such as `RS`/`L1`/`R1`/`LB`/`RB`).
+ * Pass `fg_override != 0` to tint the label/symbol (otherwise uses `pal->on_chip`).
+ */
+void dp_ui_draw_pad_chip_raw(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const char *label,
+  uint32_t fg_override,
+  const dp_theme_palette *pal
+);
+
+/** Width of `hint` in `mode`: keycap in keys mode, 20px circle or 24px pill/icon box in pad mode, 0 on touch. */
 int dp_ui_hint_width(dp_ui_hint_id hint, dp_ui_input_mode mode);
 
 /**
@@ -326,6 +420,34 @@ void dp_ui_draw_status_for(
  * `x`,`y`,`w`,`h`.
  */
 void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, int offset, int thick, uint32_t rgba);
+
+/**
+ * Draws a crisp notched hover tooltip anchored horizontally at `anchor_cx` and vertically
+ * at `anchor_y` (`above != 0` places the tooltip above `anchor_y`, `0` places it below),
+ * clamped cleanly inside `[0, fb_w) x [0, fb_h)`.
+ */
+void dp_ui_draw_tooltip(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int anchor_cx,
+  int anchor_y,
+  int above,
+  const char *text,
+  const dp_theme_palette *pal
+);
+
+/**
+ * Advances a smooth scroll position `*cur` toward `target` with a 65 ms exponential ease
+ * (snapping within 0.5 px, or immediately when `calm != 0`). Returns 1 if still moving, 0 when settled.
+ */
+int dp_ui_smooth_scroll_step(double *cur, double target, uint32_t dt_ms, int calm);
+
+/** Formats an ISO `"YYYY-MM-DD..."` date string as `"6 Dec 2026"`; empties `out` on invalid input. */
+void dp_ui_format_date(const char *iso_ymd, char *out, size_t out_size);
+
+/** Formats a UTC millisecond timestamp as `"6 Dec 2026"`; empties `out` when `utc_ms <= 0`. */
+void dp_ui_format_date_ms(int64_t utc_ms, char *out, size_t out_size);
 
 /** Which of the site's pixel icons (src/lib/icons.ts, baked in pixel_icons.h) is called `name`, or -1. */
 int dp_ui_px_icon_find(const char *name);
