@@ -603,13 +603,42 @@ export function starts(file, target, repo) {
 // docs and licenses alone: entry.md is game metadata read by the site and launcher, not a doc
 const isDoc = file => file.startsWith('docs/') || (docOf(file) !== null && posix.basename(file) !== 'entry.md');
 
+// a game's proof/original.json, which says what it's measured on
+const SUMMARY = /^games\/[^/]+\/(?:c\/)?proof\/original\.json$/;
+
+/**
+ * Whether a game's proof/original.json says all it did before but for its `compiler`, which only match reads and the
+ * launcher's tests don't (#2849). False when either isn't there or can't be read.
+ * @param {string | null} before
+ * @param {string | null} now
+ */
+export function onlyCompiler(before, now) {
+  const rest = text => {
+    const { compiler: _, ...others } = JSON.parse(text);
+    return JSON.stringify(others);
+  };
+  try {
+    return before !== null && now !== null && rest(before) === rest(now);
+  } catch {
+    return false;
+  }
+}
+
+/** Of these files, each game's proof/original.json that changed only its `compiler` since `textBefore` gives it. */
+export async function compilersAlone(changed, repo, textBefore) {
+  const found = new Set();
+  for (const file of changed.filter(each => SUMMARY.test(each))) if (onlyCompiler(await textBefore(file), repo.text(file))) found.add(file);
+  return found;
+}
+
 /**
  * What a pull request that changed these files starts in Check: each part with the commands to run in it, and why.
  * With afterMerge, the slow parts After merge runs on main instead, plus parts marked onMain for any push that changes
  * anything but docs or in the week's full run (#2447, #2846).
  * @param {string[] | null} changed the files, or null when nobody knows them, which starts everything
+ * `compilers` are the changed files that start no launcher part, as compilersAlone finds them.
  */
-export function partsFor(changed, repo, { commands } = targets(repo), { afterMerge = false } = {}) {
+export function partsFor(changed, repo, { commands } = targets(repo), { afterMerge = false, compilers = new Set() } = {}) {
   const parts = [], why = [];
   for (const { part, minutes, afterMerge: slow = false, onMain = false } of PARTS) {
     if (afterMerge ? !(slow || onMain) : slow) continue;
@@ -621,7 +650,7 @@ export function partsFor(changed, repo, { commands } = targets(repo), { afterMer
           ? 'the changed files aren\'t known'
           : afterMerge && onMain
             ? changed.find(file => !isDoc(file))
-            : changed.find(file => starts(file, command, repo));
+            : changed.find(file => starts(file, command, repo) && !(command.launcher && compilers.has(file)));
       if (first === undefined) continue;
       runs.push(command.run);
       why.push({ part, run: command.run, first });
@@ -736,6 +765,26 @@ async function changedFiles({ repository: name, token, number }) {
   return files.flatMap(file => [file.filename, file.previous_filename]).filter(Boolean);
 }
 
+// a file's text at a commit, from GitHub, or null when it isn't there or GitHub doesn't say, which starts what it would
+async function textAt({ repository: name, token, file, commit }) {
+  const { github } = await import('../stack/stack.mjs');
+  try {
+    const held = await github({ repository: name, token }).get(`/contents/${file}?ref=${commit}`);
+    return held?.encoding === 'base64' ? Buffer.from(held.content, 'base64').toString('utf8') : null;
+  } catch {
+    return null;
+  }
+}
+
+// a file's text on the main this folder last fetched, for --say, or null when it isn't there
+function onMain(file) {
+  try {
+    return execFileSync('git', ['show', `origin/main:${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return null;
+  }
+}
+
 // the files a push to main changed, from GitHub's comparison of the commits before and after it, or null when nobody
 // can say: the week's run, a run by hand, a new branch, or a push past the 300 files the comparison lists
 async function pushedFiles({ repository: name, token, before, after }) {
@@ -755,7 +804,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(stale.length ? `Wrote the paths of ${stale.map(({ file }) => file).join(', ')}.` : 'Every console workflow\'s paths are as the map gives them.');
   } else if (option === '--say') {
     const all = targets(repo);
-    const { parts } = partsFor(rest, repo, all);
+    const compilers = await compilersAlone(rest, repo, onMain);
+    const { parts } = partsFor(rest, repo, all, { compilers });
     for (const { part, run } of parts) console.log(`Check (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
     const { parts: later } = partsFor(rest, repo, all, { afterMerge: true });
     for (const { part, run } of later) console.log(`After merge (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
@@ -773,7 +823,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const from = { repository: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN };
       const number = event.pull_request?.number;
       const changed = afterMerge ? await pushedFiles({ ...from, before: event.before, after: event.after }) : number ? await changedFiles({ ...from, number }) : null;
-      said = partsFor(changed, repo, targets(repo), { afterMerge });
+      const base = event.pull_request?.base?.sha;
+      const compilers = changed && base ? await compilersAlone(changed, repo, file => textAt({ ...from, file, commit: base })) : new Set();
+      said = partsFor(changed, repo, targets(repo), { afterMerge, compilers });
       console.log(changed ? `${afterMerge ? 'The push' : 'The pull request'} changes ${changed.length} files.` : 'Nobody knows which files changed, so every part runs.');
     } catch (error) {
       console.log(`::warning title=Checks::What ${what} changes couldn't be worked out, so every part runs. ${String(error.message).replace(/\s+/g, ' ').slice(0, 300)}`);
