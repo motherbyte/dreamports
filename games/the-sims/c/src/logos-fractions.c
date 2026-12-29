@@ -334,3 +334,13 @@ u32 to_whole_001F0958(u64 value) {
   if (number.power > 60) return number.fraction << (number.power - 60);
   return number.fraction >> (60 - number.power);
 }
+
+/** 0x001F1628: a float put together from its parts, each given by itself */
+float together_001F1628(u32 kind, u32 negative, int power, u32 fraction) {
+  float_parts from;
+  from.kind = kind;
+  from.negative = negative;
+  from.power = power;
+  from.fraction = fraction;
+  return together_001F0AB8(&from);
+}
