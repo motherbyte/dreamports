@@ -8,11 +8,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { readReport, unpackSave } from '../../kit/gba/report.js';
-import { LAUNCHER_DIR, buildModule, buildWasm, cKit, gameModuleMeta, launcherNetLibs, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildModule, gameModuleMeta, launcherNetLibs, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readRecording } from '../lib/recording.mjs';
 import { recordingOf } from '../reports.mjs';
-import { buildTestLoader, cc, compileShared, ext, launcherIn, runCompile, runTimed, signedInProfile } from './launcher-shared.mjs';
+import { buildTestLoader, buildWasmBeside, cc, compileShared, ext, launcherIn, madeUpKit, runCompile, runTimed, signedInProfile } from './launcher-shared.mjs';
 
 test('kit_unlock across direct C, wasm2c, and WebAssembly packages static lists, writes append-only achievements.jsonl, and drives Trophies UI', async () => {
   const work = join(LOCAL, 'tmp', `launcher-ach-${process.pid}`);
@@ -51,7 +51,7 @@ test('kit_unlock across direct C, wasm2c, and WebAssembly packages static lists,
     assert.equal(sonicMeta.achievements.find(a => a.id === 'neo-green-hill')?.beaten, true);
     assert.equal(sonicMeta.achievements.find(a => a.id === 'hundred-rings')?.beaten, false);
 
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     const gameSrc = join(work, 'ach_game.c');
     writeFileSync(gameSrc, `
 #include "console.h"
@@ -97,7 +97,7 @@ void game_sound(float *left, float *right, int count) {
 
     // 1. WebAssembly build emits dreamports.unlock import cleanly
     const wasmOut = join(work, 'ach_game.wasm');
-    await buildWasm([gameSrc, ...kit.sources], wasmOut, kit);
+    await buildWasmBeside([gameSrc, ...kit.sources], wasmOut, kit);
     const wasmUnlocked = [];
     let wasmMem = null;
     const wasmMod = new WebAssembly.Module(readFileSync(wasmOut));

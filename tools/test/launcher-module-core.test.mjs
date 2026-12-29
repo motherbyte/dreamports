@@ -6,11 +6,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gameFolderFor } from '../../launcher/build.mjs';
-import { LAUNCHER_DIR, buildModule, buildWasm, cKit, gameModuleMeta, moduleMetaHeader, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildModule, gameModuleMeta, moduleMetaHeader, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
-import { buildTestLoader, ext, launcherIn, runCompile } from './launcher-shared.mjs';
+import { buildTestLoader, buildWasmBeside, ext, launcherIn, madeUpKit, runCompile } from './launcher-shared.mjs';
 
 test('gameModuleMeta extracts required/optional copies and extras cleanly without forge lock-in', async () => {
   const meta = await gameModuleMeta(join(REPO, 'games', 'sonic-advance'));
@@ -106,7 +106,7 @@ test('buildModule direct C shared library handles copy slots, optional-copy extr
   mkdirSync(work, { recursive: true });
   try {
     const loader = buildTestLoader(work);
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     const gameSrc = join(work, 'synthetic.c');
     writeFileSync(gameSrc, `
 #include "console.h"
@@ -409,7 +409,7 @@ test('SDL3 launcher binary runs direct C shared library cleanly with dummy video
     assert.notEqual(refused.status, 0);
     assert.ok(refused.stderr.includes('version 2, module reported version 999'), refused.stderr);
 
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     const gameSrc = join(work, 'synthetic.c');
     writeFileSync(gameSrc, `
 #include "console.h"
@@ -699,7 +699,7 @@ test('kit_host_frame coalesces repeated per-frame host_save_write calls into one
   mkdirSync(work, { recursive: true });
   try {
     const launcher = launcherIn(work);
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     const modSrc = join(work, 'coalesce.c');
     writeFileSync(modSrc, [
       '#include "console.h"',
@@ -771,7 +771,7 @@ test('optional copy streaming reads slot size and bounded slices in direct C and
   mkdirSync(work, { recursive: true });
   try {
     const launcher = launcherIn(work);
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     const modSrc = join(work, 'optstream.c');
     writeFileSync(modSrc, [
       '#include "console.h"',
@@ -822,7 +822,7 @@ test('optional copy streaming reads slot size and bounded slices in direct C and
 
     const directOut = join(work, `opt-direct${ext}`);
     await buildModule([...kit.launcherHost.direct, modSrc], directOut, { folders: kit.folders, meta });
-    const wasm = await buildWasm([modSrc, ...kit.sources], join(work, 'opt.wasm'), { ...kit, folders: kit.folders });
+    const wasm = await buildWasmBeside([modSrc, ...kit.sources], join(work, 'opt.wasm'), { ...kit, folders: kit.folders });
     const wasmOut = join(work, `opt-wasm${ext}`);
     await buildModule(kit.launcherHost.module, wasmOut, { folders: kit.folders, module: wasm, meta });
 

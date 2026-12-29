@@ -5,9 +5,9 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, buildModule, buildWasm, cKit, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildModule, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL } from '../lib/paths.mjs';
-import { cc, compileShared, ext, launcherIn, runCompile } from './launcher-shared.mjs';
+import { buildWasmBeside, cc, compileShared, ext, launcherIn, madeUpKit, runCompile } from './launcher-shared.mjs';
 
 test('in-game Settings sheet pauses cleanly on H or View+Menu, toggles settings, confirms quit, and leaves A+B+Select+Start soft reset untouched', async () => {
   const work = join(LOCAL, 'tmp', `launcher-pause-${process.pid}`);
@@ -70,7 +70,7 @@ test('in-game Settings sheet pauses cleanly on H or View+Menu, toggles settings,
     if (!sdl3Flags()) return;
 
     const launcher = launcherIn(work);
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     const gameSrc = join(work, 'pause_game.c');
     writeFileSync(gameSrc, `
 #include "console.h"
@@ -363,7 +363,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
 
     if (!sdl3Flags()) return;
     const launcher = launcherIn(work);
-    const kit = cKit('made-up');
+    const kit = madeUpKit();
     // counts its frames into its picture, takes more memory at frame 320, after the first moments are kept, and
     // stops at frame 600, as a game does at a read outside its memory
     const modSrc = join(work, 'stops.c');
@@ -402,7 +402,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
     };
     const copyPath = join(work, 'main.mu');
     writeFileSync(copyPath, Buffer.from([1, 2, 3, 4]));
-    const wasm = await buildWasm([modSrc, ...kit.sources], join(work, 'stops.wasm'), { ...kit, folders: kit.folders });
+    const wasm = await buildWasmBeside([modSrc, ...kit.sources], join(work, 'stops.wasm'), { ...kit, folders: kit.folders });
     const modPath = join(work, `stops${ext}`);
     await buildModule(kit.launcherHost.module, modPath, { folders: kit.folders, module: wasm, meta });
     const env = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
@@ -465,7 +465,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
       'void game_draw(void) { uint32_t *px = kit_screen(SCREEN_W, SCREEN_H); for (int p = 0; p < SCREEN_W * SCREEN_H; p++) px[p] = 0xFF000000u | frames; }',
       'void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) left[i] = right[i] = 0.0f; }',
     ].join('\n'));
-    const wrongWasm = await buildWasm([wrongSrc, ...kit.sources], join(work, 'wrong.wasm'), { ...kit, folders: kit.folders });
+    const wrongWasm = await buildWasmBeside([wrongSrc, ...kit.sources], join(work, 'wrong.wasm'), { ...kit, folders: kit.folders });
     const wrongPath = join(work, `wrong${ext}`);
     await buildModule(kit.launcherHost.module, wrongPath, { folders: kit.folders, module: wrongWasm, meta: { ...meta, gameId: 'wrong-test', title: 'Wrong Test' } });
     const wrongs = [

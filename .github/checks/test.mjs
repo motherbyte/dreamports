@@ -499,7 +499,7 @@ test('unit.mjs selects by prefix and exact path, works with split launcher-modul
     'tools/test/launcher-module-abi.test.mjs',
     'tools/test/launcher-module-sync.test.mjs',
   ]);
-  // before the split, launcher-module matches launcher-module.test.mjs too
+  // and a file named by the start alone
   assert.equal(matchesUnit('tools/test/launcher-module.test.mjs', 'launcher-module'), true);
   assert.equal(matchesUnit('tools/test/launcher-module.test.mjs', 'launcher'), true);
   assert.equal(matchesUnit('tools/test/launcher-shared.mjs', 'launcher'), false);
@@ -566,19 +566,20 @@ test('the launcher part starts only on files the launcher tests read, build or s
     assert.equal(starts(file, launcherTarget, repo), false, `${file} should skip launcher`);
     assert.equal(partsFor([file], repo, all).parts.some(({ part }) => part === 'launcher'), false, `${file} skipped in PR parts`);
   }
-  // direct imports stop at tools/lib/c.mjs and tools/reports.mjs: those two count themselves, what they import does not
+  // imports are followed all the way and stop at tools/lib/c.mjs and tools/reports.mjs: those two count themselves, what they import does not
   const synthetic = made({
     'package.json': JSON.stringify({ scripts: { 'test:launcher': 'node tools/test/unit.mjs --only=launcher' } }),
     'tools/test/launcher-one.test.mjs': "import './launcher-shared.mjs';\nimport '../reports.mjs';\n",
     'tools/test/launcher-shared.mjs': "import '../lib/c.mjs';\nimport '../lib/direct-helper.mjs';\n",
     'tools/lib/c.mjs': "import './deep-only.mjs';\n",
     'tools/reports.mjs': "import './lib/report-deep.mjs';\n",
-    'tools/lib/direct-helper.mjs': '',
+    'tools/lib/direct-helper.mjs': "import './second-hop.mjs';\n",
+    'tools/lib/second-hop.mjs': '',
     'tools/lib/deep-only.mjs': '',
     'tools/lib/report-deep.mjs': '',
   });
   const got = launcherReaches(synthetic);
-  assert.ok(got.has('tools/lib/c.mjs') && got.has('tools/reports.mjs') && got.has('tools/lib/direct-helper.mjs'));
+  assert.ok(got.has('tools/lib/c.mjs') && got.has('tools/reports.mjs') && got.has('tools/lib/direct-helper.mjs') && got.has('tools/lib/second-hop.mjs'));
   assert.ok(!got.has('tools/lib/deep-only.mjs') && !got.has('tools/lib/report-deep.mjs'));
   assert.ok(LAUNCHER.length > 0);
 });
@@ -669,7 +670,6 @@ test('every repository path named by launcher tests, launcher/*.mjs and launcher
   for (const id of parityGames) checkNamedPath('launcher/parity.mjs', `games/${id}`);
 
   // #include "..." of files outside launcher/ in launcher's own C and headers
-  const launcherHeaders = new Set(repo.files.filter(file => file.startsWith('launcher/') && file.endsWith('.h')).map(file => posix.basename(file)));
   for (const file of repo.files.filter(file => /^launcher\/.*\.(?:c|h)$/.test(file))) {
     const text = repo.text(file) ?? '';
     for (const [, inc] of text.matchAll(/^\s*#\s*include\s*"([^"]+)"/gm)) {
@@ -685,7 +685,9 @@ test('every repository path named by launcher tests, launcher/*.mjs and launcher
         }
         continue;
       }
-      if (launcherHeaders.has(inc)) continue;
+      // a header beside the file, or in launcher/ itself, is found first; one deeper, as host/host.h, isn't, so
+      // "host.h" there is kit/c/host.h
+      if ([posix.join(posix.dirname(file), inc), `launcher/${inc}`].some(each => repo.files.includes(each))) continue;
       const matches = repo.files.filter(each => !each.startsWith('launcher/') && each.endsWith(`/${inc}`));
       if (!matches.length) continue;
       assert.ok(matches.some(each => starts(each, launcherTarget, repo)), `${file} includes "${inc}" (${matches.join(', ')}), none of which starts launcher`);

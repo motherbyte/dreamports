@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { threadId } from 'node:worker_threads';
-import { LAUNCHER_DIR, buildLauncher, launcherNetLibs, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildLauncher, buildWasm, cKit, launcherNetLibs, sdl3Flags, sharedLibExt } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { oneAtATime } from '../lib/shared.mjs';
 
@@ -34,6 +34,9 @@ const UNCACHEABLE_FLAGS = new Set([
   '-c', '-S', '-E', '-shared', '-dynamiclib', '-include', '-imacros',
   '-fwhole-program', '-combine', '-x', '-M', '-MM', '-MD', '-MMD', '-MG', '-MP', '-MF', '-MT', '-MQ',
 ]);
+
+// which Mac a compiler builds for, and with which of Apple's own files
+const MAC_VARS = ['SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'DEVELOPER_DIR'];
 
 const versions = new Map();
 function compilerVersion(compiler) {
@@ -83,12 +86,23 @@ function headersDigest() {
   return hash.digest('hex');
 }
 
+// Hash the SDL3 a build links, by its bytes, as the same version may be built again in the same folder.
+function hashSdl(hash, sdl) {
+  if (sdl.dllPath && existsSync(sdl.dllPath)) hashFile(hash, 'SDL3.dll', sdl.dllPath);
+  if (!sdl.libDir) return;
+  for (const name of readdirSync(sdl.libDir).filter(each => /^libSDL3\b/.test(each)).sort()) {
+    const at = join(sdl.libDir, name);
+    if (statSync(at).isFile()) hashFile(hash, name, at);
+  }
+}
+
 // Hash every source, header, build rule, compiler identity, SDL3 flag, and relevant env var going into buildLauncher.
 function launcherFingerprint(sdl) {
   const hash = createHash('sha256');
   const envVars = [
     'CC', 'CFLAGS', 'LDFLAGS', 'CPATH', 'C_INCLUDE_PATH',
     'LIBRARY_PATH', 'LD_LIBRARY_PATH', 'PKG_CONFIG_PATH', 'PKG_CONFIG_LIBDIR', 'SDL3_PREFIX',
+    ...MAC_VARS,
   ].map(name => [name, process.env[name] ?? null]);
   hash.update(JSON.stringify({
     platform: process.platform,
@@ -99,7 +113,7 @@ function launcherFingerprint(sdl) {
     sdl,
     envVars,
   }));
-  if (sdl.dllPath && existsSync(sdl.dllPath)) hashFile(hash, 'SDL3.dll', sdl.dllPath);
+  hashSdl(hash, sdl);
   hashFile(hash, 'tools/lib/c.mjs', join(REPO, 'tools', 'lib', 'c.mjs'));
   const files = [
     ...walkFiles(LAUNCHER_DIR, (rel, name) => /\.[ch]$/.test(name) && !/^launcher\/test_[^/]+\.c$/.test(rel)),
@@ -234,6 +248,7 @@ export function compileShared(compiler, args, { checkStderr = false } = {}) {
     sdl: sdl ? { version: sdl.version, prefix: sdl.prefix ?? null, cflags: sdl.cflags } : null,
     cpath: process.env.CPATH ?? null,
     cIncludePath: process.env.C_INCLUDE_PATH ?? null,
+    mac: MAC_VARS.map(name => process.env[name] ?? null),
   });
 
   mkdirSync(OBJ_CACHE, { recursive: true });
@@ -322,6 +337,30 @@ export function compileShared(compiler, args, { checkStderr = false } = {}) {
     });
   } finally {
     for (const tmp of localTemps) rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * The made-up console's kit, for one test file at a time: getting it writes the console's header, which on a computer
+ * with none yet another file would find half written.
+ */
+export function madeUpKit() {
+  mkdirSync(join(LOCAL, 'c'), { recursive: true });
+  return oneAtATime(join(LOCAL, 'c'), () => cKit('made-up'), { doing: 'writing the made-up console\'s header' });
+}
+
+/**
+ * buildWasm, for test files that run at once: what it keeps of a build is moved into place, which Windows refuses while
+ * another file reads the one already there, so it waits a moment and builds again, up to five times.
+ */
+export async function buildWasmBeside(...args) {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await buildWasm(...args);
+    } catch (error) {
+      if (process.platform !== 'win32' || tries === 5 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error;
+      await new Promise(done => setTimeout(done, 100 * tries));
+    }
   }
 }
 

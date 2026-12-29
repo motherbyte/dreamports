@@ -253,7 +253,7 @@ export const SERVED = {
   'tools/lib/preview.mjs': ['tools/preview/'],
   'tools/capture.mjs': ['tools/capture/'],
 };
-// LAUNCHER is what the native launcher's unit tests read, build or start beside their direct imports (launcherReaches).
+// LAUNCHER is what the native launcher's unit tests read, build or start beside their imports (launcherReaches).
 // A path ending in / covers every non-doc file under that folder; an exact path matches itself, so a game's entry.md
 // counts while its README.md and LICENSE do not (#2846).
 const PARITY_GAMES = [
@@ -282,6 +282,7 @@ export const LAUNCHER = [...new Set([
   'src/lib/entries.mjs',
   'public/media/',
   'tools/lib/wasm2c.mjs',
+  'tools/lib/wasm-compile-worker.mjs',
   'tools/lib/binaryen.mjs',
   'tools/lib/clang.mjs',
   'tools/lib/shared.mjs',
@@ -420,16 +421,17 @@ export function near(entries, repo, of = []) {
   return found;
 }
 
-// What the launcher's unit tests, their shared helper and launcher/**/*.mjs directly import, stopping at tools/lib/c.mjs
-// and tools/reports.mjs so those two count themselves and what they import doesn't (#2846).
+// What the launcher's unit tests, their shared helper and launcher/**/*.mjs import, and what those import in turn,
+// stopping at tools/lib/c.mjs and tools/reports.mjs, so those two count themselves and what they import doesn't (#2846).
 export function launcherReaches(repo) {
   const seeds = [
     ...repo.files.filter(file => LAUNCHER_TEST.test(file) || /^launcher\/.*\.mjs$/.test(file)),
     ...(repo.files.includes(LAUNCHER_SHARED) ? [LAUNCHER_SHARED] : []),
   ];
   const found = new Set(['tools/test/unit.mjs', ...seeds]);
-  for (const file of seeds) {
-    if (LAUNCHER_STOPS.has(file)) continue;
+  // a Set goes on to what's added while it's read, so each file it finds is followed too
+  for (const file of found) {
+    if (LAUNCHER_STOPS.has(file) || file === 'tools/test/unit.mjs') continue;
     const text = repo.text(file);
     if (text === null) continue;
     for (const each of named(file, text, repo.files)) found.add(each);
