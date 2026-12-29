@@ -8,11 +8,26 @@
 #include "font.h"
 #include "monocraft_font.h"
 
+#include <stddef.h>
 #include <string.h>
+
+static const dp_monocraft_glyph *s_ascii_lut[DP_FONT_STYLE_COUNT][128];
+static uint8_t s_ascii_lut_init[DP_FONT_STYLE_COUNT];
+
+static void init_ascii_lut(int idx) {
+  const dp_monocraft_face *face = &dp_monocraft_faces[idx];
+  for (size_t i = 0u; i < face->count; i++) {
+    uint32_t cp = face->glyphs[i].codepoint;
+    if (cp >= 128u) break;
+    s_ascii_lut[idx][cp] = &face->glyphs[i];
+  }
+  s_ascii_lut_init[idx] = 1u;
+}
 
 static const dp_monocraft_face *get_face(dp_font_style style) {
   int idx = (int)style;
   if (idx < 0 || idx >= (int)DP_FONT_STYLE_COUNT) idx = (int)DP_FONT_MD;
+  if (!s_ascii_lut_init[idx]) init_ascii_lut(idx);
   return &dp_monocraft_faces[idx];
 }
 
@@ -57,6 +72,13 @@ static uint32_t decode_utf8(const char **p, const char *end) {
 }
 
 static const dp_monocraft_glyph *find_glyph(const dp_monocraft_face *face, uint32_t cp) {
+  if (cp < 128u) {
+    ptrdiff_t idx = face - dp_monocraft_faces;
+    if (idx >= 0 && idx < (ptrdiff_t)DP_FONT_STYLE_COUNT) {
+      if (!s_ascii_lut_init[idx]) init_ascii_lut((int)idx);
+      return s_ascii_lut[idx][cp];
+    }
+  }
   size_t lo = 0u;
   size_t hi = face->count;
   while (lo < hi) {
@@ -78,6 +100,12 @@ static const dp_monocraft_glyph *resolve_glyph(const dp_monocraft_face *face, ui
   return face->count > 0u ? &face->glyphs[0] : NULL;
 }
 
+/* Exact (x + 127) / 255 for all x in [0, 65025] (max v = 65152 <= 65534). */
+static inline uint32_t div255_round(uint32_t x) {
+  uint32_t v = x + 127u;
+  return (v + 1u + (v >> 8)) >> 8;
+}
+
 static void draw_glyph(uint32_t *fb, int fb_w, int fb_h, int pen_x, int pen_y,
                        int clip_x1, const dp_monocraft_glyph *g, uint32_t rgba) {
   if (!fb || fb_w <= 0 || fb_h <= 0 || !g || g->width == 0u || g->height == 0u) return;
@@ -85,39 +113,45 @@ static void draw_glyph(uint32_t *fb, int fb_w, int fb_h, int pen_x, int pen_y,
   if (limit_x <= 0) return;
   uint32_t fg_a = (rgba >> 24) & 0xFFu;
   if (fg_a == 0u) return;
-  uint32_t fg_r = rgba & 0xFFu;
-  uint32_t fg_g = (rgba >> 8) & 0xFFu;
-  uint32_t fg_b = (rgba >> 16) & 0xFFu;
 
   int gx0 = pen_x + (int)g->x_off;
   int gy0 = pen_y + (int)g->y_off;
   int gw = (int)g->width;
   int gh = (int)g->height;
+  if (gx0 >= limit_x || gx0 + gw <= 0 || gy0 >= fb_h || gy0 + gh <= 0) return;
+
+  int row0 = (gy0 < 0) ? -gy0 : 0;
+  int row1 = (gy0 + gh > fb_h) ? (fb_h - gy0) : gh;
+  int col0 = (gx0 < 0) ? -gx0 : 0;
+  int col1 = (gx0 + gw > limit_x) ? (limit_x - gx0) : gw;
+  if (row0 >= row1 || col0 >= col1) return;
+
+  uint32_t fg_r = rgba & 0xFFu;
+  uint32_t fg_g = (rgba >> 8) & 0xFFu;
+  uint32_t fg_b = (rgba >> 16) & 0xFFu;
+  uint32_t opaque_px = 0xFF000000u | (fg_b << 16) | (fg_g << 8) | fg_r;
 
   const uint8_t *alpha = dp_monocraft_alpha + g->data_off;
-  for (int row = 0; row < gh; row++) {
-    int dy = gy0 + row;
-    if (dy < 0 || dy >= fb_h) continue;
-    uint32_t *dst_row = fb + (size_t)dy * (size_t)fb_w;
-    const uint8_t *arow = alpha + (size_t)row * (size_t)gw;
-    for (int col = 0; col < gw; col++) {
-      int dx = gx0 + col;
-      if (dx < 0 || dx >= limit_x) continue;
-      uint32_t ga = (uint32_t)arow[col];
+  int span = col1 - col0;
+  for (int row = row0; row < row1; row++) {
+    uint32_t *dp = fb + (size_t)(gy0 + row) * (size_t)fb_w + (size_t)(gx0 + col0);
+    const uint8_t *ap = alpha + (size_t)row * (size_t)gw + (size_t)col0;
+    for (int i = 0; i < span; i++) {
+      uint32_t ga = (uint32_t)ap[i];
       if (ga == 0u) continue;
-      uint32_t eff_a = (ga * fg_a + 127u) / 255u;
+      uint32_t eff_a = (fg_a == 255u) ? ga : div255_round(ga * fg_a);
       if (eff_a == 0u) continue;
       if (eff_a == 255u) {
-        dst_row[dx] = 0xFF000000u | (fg_b << 16) | (fg_g << 8) | fg_r;
+        dp[i] = opaque_px;
       } else {
-        uint32_t dst = dst_row[dx];
+        uint32_t dst = dp[i];
         uint32_t inv_a = 255u - eff_a;
-        uint32_t dr = ((fg_r * eff_a) + ((dst & 0xFFu) * inv_a) + 127u) / 255u;
-        uint32_t dg = ((fg_g * eff_a) + (((dst >> 8) & 0xFFu) * inv_a) + 127u) / 255u;
-        uint32_t db = ((fg_b * eff_a) + (((dst >> 16) & 0xFFu) * inv_a) + 127u) / 255u;
-        uint32_t da = eff_a + ((((dst >> 24) & 0xFFu) * inv_a + 127u) / 255u);
+        uint32_t dr = div255_round((fg_r * eff_a) + ((dst & 0xFFu) * inv_a));
+        uint32_t dg = div255_round((fg_g * eff_a) + (((dst >> 8) & 0xFFu) * inv_a));
+        uint32_t db = div255_round((fg_b * eff_a) + (((dst >> 16) & 0xFFu) * inv_a));
+        uint32_t da = eff_a + div255_round(((dst >> 24) & 0xFFu) * inv_a);
         if (da > 255u) da = 255u;
-        dst_row[dx] = (da << 24) | (db << 16) | (dg << 8) | dr;
+        dp[i] = (da << 24) | (db << 16) | (dg << 8) | dr;
       }
     }
   }
