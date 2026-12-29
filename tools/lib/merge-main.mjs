@@ -22,6 +22,9 @@ const ENTRY = /^games\/([^/]+)\/entry\.md$/;
 // a version's functions' proofs or the names it gives, in the one file or a piece of it (lib/proof-pieces.mjs)
 const KEPT = /^(games\/[^/]+(?:\/[^/]+)?\/proof)\/(proofs|addresses)(?:\.json|\/.+\.json)$/;
 
+/** Whether a conflict in a file is one these settle with both sides' own lines, rather than with words of a person's. */
+export const settlesItself = file => KEPT.test(file) || RESULT.test(file) || FOLLOWED_FILE.test(file);
+
 const git = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const lines = text => text.split('\n').filter(Boolean);
 const passes = (cwd, args) => spawnSync('git', args, { cwd, stdio: 'ignore' }).status === 0;
