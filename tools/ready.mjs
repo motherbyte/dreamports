@@ -185,7 +185,7 @@ export async function run(args) {
     [
       join(REPO, 'tools', 'check.mjs'),
       '--skip=notes',
-      ...(onlyThisGame ? ['--exclude-test=tools/test/launcher-module.test.mjs,tools/test/launcher-parity.test.mjs'] : []),
+      ...(onlyThisGame ? ['--exclude-test=launcher'] : []),
     ],
   ];
   step('check', checkCmd);

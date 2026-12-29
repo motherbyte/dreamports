@@ -86,6 +86,7 @@
     "test:libraries": "node tools/test/libraries.mjs",
     "test:nes-libraries": "node tools/test/nes-libraries.mjs",
     "test:function-homes": "node tools/test/function-homes.mjs",
+    "test:launcher": "node tools/test/unit.mjs --only=launcher",
     "check": "node tools/check.mjs",
     "worker": "astro build && wrangler dev --local-upstream localhost:8787",
     "dp": "node tools/dp.mjs"

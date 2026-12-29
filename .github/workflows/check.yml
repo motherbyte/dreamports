@@ -35,7 +35,9 @@ name: Check
 # from what each test's script imports, so a change to the docs starts the light part alone and a game starts only
 # the light part and the site's build, with no synthetic console tests. The slowest parts, marked afterMerge there, never
 # run here: After merge runs them on main once a change lands, every week and by hand, so a pull request waits about 10
-# minutes at most (.github/workflows/after-merge.yml, #2447). The light part, npm run check, is in every pull request. The check main
+# minutes at most (.github/workflows/after-merge.yml, #2447). The light part, npm run check -- --exclude=launcher, is
+# in every pull request; the launcher part, npm run test:launcher, runs when a change can reach the native launcher
+# (#2846). The check main
 # requires, and the Readme workflow and the first-entry bot read, is the last job, Check, which passes only when every
 # part that started has. They start after Stack and Parts. Stack fails a pull request that one above it in a stack carries, and
 # Check then fails too, naming the one to merge it through, as only that one's tests decide anything

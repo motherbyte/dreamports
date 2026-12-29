@@ -7,22 +7,24 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { posix } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { CONSOLES } from '../../kit/consoles.js';
-import { BUILT, IDS, OWN_TESTS, PARTS, COMPUTER_ONLY, computerOnly, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
-import { unitTests } from '../../tools/test/unit.mjs';
+import { BUILT, IDS, LAUNCHER, OWN_TESTS, PARTS, COMPUTER_ONLY, computerOnly, PATCHES, SERVED, WORKFLOWS, consolesOfGame, consolesOwning, covers, launcherReaches, named, ownOf, partsFor, pathsOf, reached, repository, scriptOf, stalePaths, starts, targets, toolsStarted, withPaths, workflowsFor } from './checks.mjs';
+import { matchesUnit, selectUnitTests, unitTests } from '../../tools/test/unit.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const repo = repository(ROOT);
 const all = targets(repo);
 const scripts = JSON.parse(repo.text('package.json')).scripts;
 
-// what a change to these files starts, in Check on its pull request and in After merge once it's on main, in Check's
-// order of parts, as "part: script script", and the commands alone (#2447)
+// what a change to these files reaches, in Check on its pull request and in the slow parts After merge runs on main,
+// in Check's order of parts, as "part: script script", and the commands alone (#2447, #2846)
 const order = part => PARTS.findIndex(each => each.part === part);
-const reach = files => [...partsFor(files, repo, all).parts, ...partsFor(files, repo, all, { afterMerge: true }).parts].sort((a, b) => order(a.part) - order(b.part));
+const isSlow = part => Boolean(PARTS.find(each => each.part === part)?.afterMerge);
+const reach = files => [...partsFor(files, repo, all).parts, ...partsFor(files, repo, all, { afterMerge: true }).parts.filter(({ part }) => isSlow(part))].sort((a, b) => order(a.part) - order(b.part));
 const started = (...files) => reach(files).map(({ part, run }) => `${part}: ${run.split('\n').map(scriptOf).join(' ')}`);
 const commands = (...files) => reach(files).flatMap(({ run }) => run.split('\n'));
 const partsOf = (...files) => reach(files).map(({ part }) => part);
@@ -67,8 +69,9 @@ test('a tool the tests start is theirs, and one they never start is not',() => {
   assert.deepEqual(workflowsFor(['tools/test/new-unit.test.mjs'], repo, all), []);
   assert.deepEqual(started('.github/checks/test.mjs', '.github/stack/test.mjs'), ['light: check']);
   assert.deepEqual(workflowsFor(['.github/checks/test.mjs'], repo, all), []);
-  assert.deepEqual(started('tools/test/unit.mjs'), ['light: check']);
+  assert.deepEqual(started('tools/test/unit.mjs'), ['light: check', 'launcher: test:launcher']);
   assert.deepEqual(workflowsFor(['tools/test/unit.mjs'], repo, all), []);
+  assert.deepEqual(merged('tools/test/unit.mjs'), []);
   const discovered = unitTests(ROOT);
   const trackedTests = repo.files.filter(file => /^\.github\/[^/]+\/test\.mjs$/.test(file) || /^tools\/test\/[^/]+\.test\.mjs$/.test(file)).sort();
   for (const file of trackedTests) assert.ok(discovered.includes(file), `${file} was not discovered by unitTests`);
@@ -83,7 +86,7 @@ test('a game starts only the light check, the site\'s build and its own proofs b
     assert.deepEqual(started(file), ['light: check', 'site: build', 'proofs: test:rebuilt-proofs'], file);
   }
   const gba = commands('games/sonic-advance/c/src/main.c', 'games/sonic-advance/proof/results/title.json');
-  assert.deepEqual(gba, ['npm run check', 'npm run build', 'npm run test:rebuilt-proofs']);
+  assert.deepEqual(gba, ['npm run check -- --exclude=launcher', 'npm run build', 'npm run test:rebuilt-proofs']);
   // no console's workflow reads a game
   assert.deepEqual(pulled('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);
   assert.deepEqual(merged('games/sonic-advance/c/src/main.c', 'games/mega-man/entry.md', 'public/media/sonic-advance-still.webp'), []);
@@ -131,7 +134,8 @@ test('what every kit in C is built on starts each test that builds a game in C, 
 });
 
 test('the site\'s own files start its build and no emulator', () => {
-  assert.deepEqual(started('src/pages/index.astro', 'src/styles/site.css', 'public/media/sonic-advance.av1.mp4', 'worker/index.ts'), ['light: check', 'site: build']);
+  assert.deepEqual(started('src/pages/index.astro', 'src/styles/site.css'), ['light: check', 'site: build']);
+  assert.deepEqual(started('public/media/sonic-advance.av1.mp4', 'worker/index.ts'), ['light: check', 'launcher: test:launcher', 'site: build']);
   assert.deepEqual(workflowsFor(['src/pages/index.astro', 'src/lib/systems.ts'], repo, all), []);
 });
 
@@ -141,9 +145,9 @@ test('what decides the tests, and a file nothing knows, start everything', () =>
     assert.deepEqual(parts.map(({ part }) => part), PARTS.map(({ part }) => part), file);
     assert.deepEqual(parts.map(({ run }) => run), PARTS.map(part => part.commands.map(({ run }) => run).join('\n')), file);
   }
-  // and so does a pull request whose files nobody knows, but the parts After merge runs (#2447)
+  // and so does a pull request whose files nobody knows, but the parts After merge runs (#2447, #2846)
   assert.equal(partsFor(null, repo, all).parts.length, PARTS.filter(part => !part.afterMerge).length);
-  assert.equal(partsFor(null, repo, all, { afterMerge: true }).parts.length, PARTS.filter(part => part.afterMerge).length);
+  assert.equal(partsFor(null, repo, all, { afterMerge: true }).parts.length, PARTS.filter(part => part.afterMerge || part.onMain).length);
   // a workflow starts on its own file, and not on another's
   assert.deepEqual(pulled('.github/workflows/nes.yml'), ['nes.yml']);
   assert.deepEqual(merged('.github/workflows/nes.yml'), ['nes.yml']);
@@ -173,7 +177,7 @@ test('what only a build for a computer reads starts only the tests that build on
   // each entry is a file there, or a name that ends in * and stands for some
   for (const path of COMPUTER_ONLY) assert.ok(repo.files.some(file => computerOnly(file) === path), path);
   for (const file of repo.files.filter(computerOnly)) {
-    assert.deepEqual(started(file), ['light: check', 'site: build', 'consoles: test:c-kit'], file);
+    assert.deepEqual(started(file), ['light: check', 'launcher: test:launcher', 'site: build', 'consoles: test:c-kit'], file);
     assert.deepEqual(pulled(file), [], file);
   }
   // the host's files are all of it, and nothing else of kit/c/ is
@@ -195,7 +199,7 @@ test('what only a build for a computer reads starts only the tests that build on
   assert.deepEqual(started('launcher/README.md', 'launcher/LICENSE'), ['light: check']);
   assert.deepEqual(pulled('launcher/README.md', 'launcher/LICENSE', 'launcher/module.h', 'launcher/loader.c', 'launcher/gpu.h', 'launcher/gpu.c', 'launcher/test_gpu.c', 'launcher/ed25519.h', 'launcher/ed25519.c', 'launcher/verify.h', 'launcher/verify.c', 'launcher/downloads.h', 'launcher/downloads.c', 'launcher/downloads_ui.h', 'launcher/downloads_ui.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/profile_archive.h', 'launcher/profile_archive.c', 'launcher/test_profile.c', 'launcher/test_profile_archive.c', 'launcher/test_downloads.c', 'launcher/theme.h', 'launcher/theme.c', 'launcher/test_theme.c', 'launcher/controls.h', 'launcher/controls.c', 'launcher/controls_ui.h', 'launcher/controls_ui.c', 'launcher/test_controls.c', 'launcher/catalog.h', 'launcher/catalog.c', 'launcher/catalog_ui.h', 'launcher/catalog_ui.c', 'launcher/test_catalog.c', 'launcher/achievements.h', 'launcher/achievements.c', 'launcher/achievements_ui.h', 'launcher/achievements_ui.c', 'launcher/test_achievements.c', 'launcher/settings_ui.h', 'launcher/settings_ui.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/viewer.h', 'launcher/viewer.c', 'launcher/viewer_ui.h', 'launcher/viewer_ui.c', 'launcher/test_viewer.c', 'launcher/media.h', 'launcher/media.c', 'launcher/mark.h', 'launcher/mark.c', 'launcher/font.h', 'launcher/font.c', 'launcher/monocraft_font.h', 'launcher/systems_icons.h', 'launcher/ui_draw.h', 'launcher/ui_draw.c', 'launcher/labels_bg.h', 'launcher/labels_bg.c', 'launcher/test_ui_primitives.c', 'launcher/tools/gen-ui-assets.mjs', 'launcher/touch_ui.h', 'launcher/touch_ui.c', 'launcher/test_touch.c', 'launcher/test_look.c', 'launcher/test_copies.c', 'launcher/test_handhelds.c', 'launcher/host/host.h', 'launcher/host/gles2.h', 'launcher/host/gles2.c', 'launcher/host/sdl3_gpu.h', 'launcher/host/sdl3_gpu.c', 'launcher/host/sdl3.c', 'launcher/host/vita.c', 'launcher/host/psp.c', 'launcher/host/3ds.c', 'launcher/handhelds/handheld_core.h', 'launcher/handhelds/handheld_core.c', 'launcher/handhelds/build.mjs', 'launcher/main.c', 'launcher/sdl3.mjs', 'launcher/sign.mjs', 'launcher/package.mjs', 'launcher/packaging/icons.mjs', 'launcher/packaging/icon_dump.c', 'launcher/android/build.mjs', 'launcher/android/AndroidManifest.xml', 'launcher/android/DreamportsActivity.java'), ['launcher.yml']);
   assert.deepEqual(merged('launcher/README.md', 'launcher/LICENSE'), []);
-  assert.deepEqual(started('launcher/module.h', 'launcher/loader.c', 'launcher/gpu.h', 'launcher/gpu.c', 'launcher/test_gpu.c', 'launcher/ed25519.h', 'launcher/ed25519.c', 'launcher/verify.h', 'launcher/verify.c', 'launcher/downloads.h', 'launcher/downloads.c', 'launcher/downloads_ui.h', 'launcher/downloads_ui.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/profile_archive.h', 'launcher/profile_archive.c', 'launcher/test_profile.c', 'launcher/test_profile_archive.c', 'launcher/test_downloads.c', 'launcher/theme.h', 'launcher/theme.c', 'launcher/test_theme.c', 'launcher/controls.h', 'launcher/controls.c', 'launcher/controls_ui.h', 'launcher/controls_ui.c', 'launcher/test_controls.c', 'launcher/catalog.h', 'launcher/catalog.c', 'launcher/catalog_ui.h', 'launcher/catalog_ui.c', 'launcher/test_catalog.c', 'launcher/achievements.h', 'launcher/achievements.c', 'launcher/achievements_ui.h', 'launcher/achievements_ui.c', 'launcher/test_achievements.c', 'launcher/settings_ui.h', 'launcher/settings_ui.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/viewer.h', 'launcher/viewer.c', 'launcher/viewer_ui.h', 'launcher/viewer_ui.c', 'launcher/test_viewer.c', 'launcher/media.h', 'launcher/media.c', 'launcher/mark.h', 'launcher/mark.c', 'launcher/font.h', 'launcher/font.c', 'launcher/monocraft_font.h', 'launcher/systems_icons.h', 'launcher/ui_draw.h', 'launcher/ui_draw.c', 'launcher/labels_bg.h', 'launcher/labels_bg.c', 'launcher/test_ui_primitives.c', 'launcher/tools/gen-ui-assets.mjs', 'launcher/touch_ui.h', 'launcher/touch_ui.c', 'launcher/test_touch.c', 'launcher/test_look.c', 'launcher/test_copies.c', 'launcher/test_handhelds.c', 'launcher/host/host.h', 'launcher/host/gles2.h', 'launcher/host/gles2.c', 'launcher/host/sdl3_gpu.h', 'launcher/host/sdl3_gpu.c', 'launcher/host/sdl3.c', 'launcher/host/vita.c', 'launcher/host/psp.c', 'launcher/host/3ds.c', 'launcher/handhelds/handheld_core.h', 'launcher/handhelds/handheld_core.c', 'launcher/handhelds/build.mjs', 'launcher/main.c', 'launcher/sdl3.mjs', 'launcher/sign.mjs', 'launcher/package.mjs', 'launcher/packaging/icons.mjs', 'launcher/packaging/icon_dump.c', 'launcher/android/build.mjs', 'launcher/android/AndroidManifest.xml', 'launcher/android/DreamportsActivity.java'), ['light: check', 'consoles: test:c-kit']);
+  assert.deepEqual(started('launcher/module.h', 'launcher/loader.c', 'launcher/gpu.h', 'launcher/gpu.c', 'launcher/test_gpu.c', 'launcher/ed25519.h', 'launcher/ed25519.c', 'launcher/verify.h', 'launcher/verify.c', 'launcher/downloads.h', 'launcher/downloads.c', 'launcher/downloads_ui.h', 'launcher/downloads_ui.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/profile_archive.h', 'launcher/profile_archive.c', 'launcher/test_profile.c', 'launcher/test_profile_archive.c', 'launcher/test_downloads.c', 'launcher/theme.h', 'launcher/theme.c', 'launcher/test_theme.c', 'launcher/controls.h', 'launcher/controls.c', 'launcher/controls_ui.h', 'launcher/controls_ui.c', 'launcher/test_controls.c', 'launcher/catalog.h', 'launcher/catalog.c', 'launcher/catalog_ui.h', 'launcher/catalog_ui.c', 'launcher/test_catalog.c', 'launcher/achievements.h', 'launcher/achievements.c', 'launcher/achievements_ui.h', 'launcher/achievements_ui.c', 'launcher/test_achievements.c', 'launcher/settings_ui.h', 'launcher/settings_ui.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/viewer.h', 'launcher/viewer.c', 'launcher/viewer_ui.h', 'launcher/viewer_ui.c', 'launcher/test_viewer.c', 'launcher/media.h', 'launcher/media.c', 'launcher/mark.h', 'launcher/mark.c', 'launcher/font.h', 'launcher/font.c', 'launcher/monocraft_font.h', 'launcher/systems_icons.h', 'launcher/ui_draw.h', 'launcher/ui_draw.c', 'launcher/labels_bg.h', 'launcher/labels_bg.c', 'launcher/test_ui_primitives.c', 'launcher/tools/gen-ui-assets.mjs', 'launcher/touch_ui.h', 'launcher/touch_ui.c', 'launcher/test_touch.c', 'launcher/test_look.c', 'launcher/test_copies.c', 'launcher/test_handhelds.c', 'launcher/host/host.h', 'launcher/host/gles2.h', 'launcher/host/gles2.c', 'launcher/host/sdl3_gpu.h', 'launcher/host/sdl3_gpu.c', 'launcher/host/sdl3.c', 'launcher/host/vita.c', 'launcher/host/psp.c', 'launcher/host/3ds.c', 'launcher/handhelds/handheld_core.h', 'launcher/handhelds/handheld_core.c', 'launcher/handhelds/build.mjs', 'launcher/main.c', 'launcher/sdl3.mjs', 'launcher/sign.mjs', 'launcher/package.mjs', 'launcher/packaging/icons.mjs', 'launcher/packaging/icon_dump.c', 'launcher/android/build.mjs', 'launcher/android/AndroidManifest.xml', 'launcher/android/DreamportsActivity.java'), ['light: check', 'launcher: test:launcher', 'consoles: test:c-kit']);
   assert.deepEqual(merged('launcher/module.h', 'launcher/loader.c', 'launcher/gpu.h', 'launcher/gpu.c', 'launcher/test_gpu.c', 'launcher/ed25519.h', 'launcher/ed25519.c', 'launcher/verify.h', 'launcher/verify.c', 'launcher/downloads.h', 'launcher/downloads.c', 'launcher/downloads_ui.h', 'launcher/downloads_ui.c', 'launcher/audio.h', 'launcher/audio.c', 'launcher/test_audio.c', 'launcher/disc_hash.h', 'launcher/disc_hash.c', 'launcher/copies.h', 'launcher/copies.c', 'launcher/profile.h', 'launcher/profile.c', 'launcher/profile_archive.h', 'launcher/profile_archive.c', 'launcher/test_profile.c', 'launcher/test_profile_archive.c', 'launcher/test_downloads.c', 'launcher/theme.h', 'launcher/theme.c', 'launcher/test_theme.c', 'launcher/controls.h', 'launcher/controls.c', 'launcher/controls_ui.h', 'launcher/controls_ui.c', 'launcher/test_controls.c', 'launcher/catalog.h', 'launcher/catalog.c', 'launcher/catalog_ui.h', 'launcher/catalog_ui.c', 'launcher/test_catalog.c', 'launcher/achievements.h', 'launcher/achievements.c', 'launcher/achievements_ui.h', 'launcher/achievements_ui.c', 'launcher/test_achievements.c', 'launcher/settings_ui.h', 'launcher/settings_ui.c', 'launcher/setup_ui.h', 'launcher/setup_ui.c', 'launcher/viewer.h', 'launcher/viewer.c', 'launcher/viewer_ui.h', 'launcher/viewer_ui.c', 'launcher/test_viewer.c', 'launcher/media.h', 'launcher/media.c', 'launcher/mark.h', 'launcher/mark.c', 'launcher/font.h', 'launcher/font.c', 'launcher/monocraft_font.h', 'launcher/systems_icons.h', 'launcher/ui_draw.h', 'launcher/ui_draw.c', 'launcher/labels_bg.h', 'launcher/labels_bg.c', 'launcher/test_ui_primitives.c', 'launcher/tools/gen-ui-assets.mjs', 'launcher/touch_ui.h', 'launcher/touch_ui.c', 'launcher/test_touch.c', 'launcher/test_look.c', 'launcher/test_copies.c', 'launcher/test_handhelds.c', 'launcher/host/host.h', 'launcher/host/gles2.h', 'launcher/host/gles2.c', 'launcher/host/sdl3_gpu.h', 'launcher/host/sdl3_gpu.c', 'launcher/host/sdl3.c', 'launcher/host/vita.c', 'launcher/host/psp.c', 'launcher/host/3ds.c', 'launcher/handhelds/handheld_core.h', 'launcher/handhelds/handheld_core.c', 'launcher/handhelds/build.mjs', 'launcher/main.c', 'launcher/sdl3.mjs', 'launcher/sign.mjs', 'launcher/package.mjs', 'launcher/packaging/icons.mjs', 'launcher/packaging/icon_dump.c', 'launcher/android/build.mjs', 'launcher/android/AndroidManifest.xml', 'launcher/android/DreamportsActivity.java').sort(), ['gba.yml', 'launcher.yml', 'mac.yml']);
 });
 
@@ -231,7 +235,7 @@ test('a folder stands for its files beside its docs, so a new file changes no wo
 });
 
 test('the light part is in every answer, so Check always has a job to wait for', () => {
-  for (const changed of [[], ['docs/STATUS.md'], ['kit/c/kit.c'], null]) assert.deepEqual(partsFor(changed, repo, all).parts[0], { part: 'light', run: 'npm run check' });
+  for (const changed of [[], ['docs/STATUS.md'], ['kit/c/kit.c'], null]) assert.deepEqual(partsFor(changed, repo, all).parts[0], { part: 'light', run: 'npm run check -- --exclude=launcher' });
   assert.deepEqual(reach(['kit/gba/c/clock.c']).find(({ part }) => part === 'part tasks'), { part: 'part tasks', minutes: 45, run: 'npm run test:part-tasks -- gba' });
   // the consoles part's commands one after another take near 15 minutes since the kits' programs for a computer (#2246)
   assert.equal(reach(['kit/gba/c/clock.c']).find(({ part }) => part === 'consoles').minutes, 25);
@@ -239,23 +243,29 @@ test('the light part is in every answer, so Check always has a job to wait for',
   assert.equal(reach(['tools/lib/c.mjs']).find(({ part }) => part === 'ps1 kit').minutes, 25);
 });
 
-test('a pull request waits for no slow part, and After merge runs only those (#2447)', () => {
+test('a pull request waits for no slow part, and After merge runs slow parts plus launcher on non-doc pushes (#2447, #2846)', () => {
   const slow = PARTS.filter(part => part.afterMerge).map(({ part }) => part);
+  const onMain = PARTS.filter(part => part.onMain).map(({ part }) => part);
+  const afterAll = PARTS.filter(part => part.afterMerge || part.onMain).map(({ part }) => part);
   // the four that took 10 to 31 minutes on #2444, when every other part took 8 or less
   assert.deepEqual(slow, ['consoles', 'snes kit', 'ps1 kit', 'part tasks']);
+  assert.deepEqual(onMain, ['launcher']);
   for (const changed of [[], ['docs/STATUS.md'], ['kit/gba/c/clock.c'], ['kit/c/kit.c'], ['.github/checks/checks.mjs'], null]) {
     const pull = partsFor(changed, repo, all).parts.map(({ part }) => part);
     const later = partsFor(changed, repo, all, { afterMerge: true }).parts.map(({ part }) => part);
     assert.deepEqual(pull.filter(part => slow.includes(part)), [], String(changed));
-    assert.deepEqual(later.filter(part => !slow.includes(part)), [], String(changed));
-    // and when nobody knows what changed, every part runs in one or the other
-    if (changed === null) assert.deepEqual([...pull, ...later].sort(), PARTS.map(({ part }) => part).sort());
+    assert.deepEqual(later.filter(part => !afterAll.includes(part)), [], String(changed));
+    // when nobody knows what changed, every part runs in one or the other
+    if (changed === null) assert.deepEqual([...new Set([...pull, ...later])].sort(), PARTS.map(({ part }) => part).sort());
   }
-  // a change to the Game Boy Advance's kit runs part tasks after the merge, and the light part never there
-  assert.deepEqual(partsFor(['kit/gba/c/clock.c'], repo, all, { afterMerge: true }).parts.map(({ part }) => part), ['consoles', 'part tasks']);
-  assert.deepEqual(partsFor(null, repo, all, { afterMerge: true }).parts.map(({ part }) => part), slow);
-  // docs reach none of them, so a push of docs starts no test after the merge
-  assert.deepEqual(partsFor(['docs/STATUS.md', 'kit/gba/README.md', 'games/sonic-advance/README.md'], repo, all, { afterMerge: true }).parts, []);
+  // a change to the Game Boy Advance's kit runs launcher, consoles and part tasks after the merge, and never light
+  assert.deepEqual(partsFor(['kit/gba/c/clock.c'], repo, all, { afterMerge: true }).parts.map(({ part }) => part), ['launcher', 'consoles', 'part tasks']);
+  // a non-doc push that skipped launcher on the pull request still runs launcher in After merge
+  assert.deepEqual(partsFor(['games/the-sims/c/src/x.c'], repo, all).parts.map(({ part }) => part), ['light', 'site']);
+  assert.deepEqual(partsFor(['games/the-sims/c/src/x.c'], repo, all, { afterMerge: true }).parts.map(({ part }) => part), ['launcher']);
+  assert.deepEqual(partsFor(null, repo, all, { afterMerge: true }).parts.map(({ part }) => part), afterAll);
+  // docs and licenses reach none of them, so a push of docs starts no test after the merge
+  assert.deepEqual(partsFor(['docs/STATUS.md', 'kit/gba/README.md', 'games/sonic-advance/README.md', 'launcher/LICENSE'], repo, all, { afterMerge: true }).parts, []);
 });
 
 test('After merge runs Check\'s own test steps, on main, every week and by hand', () => {
@@ -467,5 +477,223 @@ test('the light part alone has the main it would merge into, so proofs --check s
     assert.equal(git(job, 'show', `${main}:proofs`), 'as main has it');
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('unit.mjs selects by prefix and exact path, works with split launcher-module files, and errors on unknown names (#2846)', () => {
+  const sample = [
+    '.github/checks/test.mjs',
+    'tools/test/at-once.test.mjs',
+    'tools/test/launcher-android.test.mjs',
+    'tools/test/launcher-module-abi.test.mjs',
+    'tools/test/launcher-module-sync.test.mjs',
+    'tools/test/launcher-tokens.test.mjs',
+  ];
+  assert.deepEqual(selectUnitTests(sample, { only: ['launcher'] }), [
+    'tools/test/launcher-android.test.mjs',
+    'tools/test/launcher-module-abi.test.mjs',
+    'tools/test/launcher-module-sync.test.mjs',
+    'tools/test/launcher-tokens.test.mjs',
+  ]);
+  assert.deepEqual(selectUnitTests(sample, { only: ['launcher-module'] }), [
+    'tools/test/launcher-module-abi.test.mjs',
+    'tools/test/launcher-module-sync.test.mjs',
+  ]);
+  // and a file named by the start alone
+  assert.equal(matchesUnit('tools/test/launcher-module.test.mjs', 'launcher-module'), true);
+  assert.equal(matchesUnit('tools/test/launcher-module.test.mjs', 'launcher'), true);
+  assert.equal(matchesUnit('tools/test/launcher-shared.mjs', 'launcher'), false);
+  assert.deepEqual(selectUnitTests(sample, { exclude: ['launcher'] }), [
+    '.github/checks/test.mjs',
+    'tools/test/at-once.test.mjs',
+  ]);
+  assert.deepEqual(selectUnitTests(sample, { exclude: ['tools/test/launcher-tokens.test.mjs'] }).includes('tools/test/launcher-tokens.test.mjs'), false);
+  assert.throws(() => selectUnitTests(sample, { only: ['does-not-exist'] }), /matched no unit test/);
+  assert.throws(() => selectUnitTests(sample, { exclude: ['does-not-exist'] }), /matched no unit test/);
+  assert.throws(() => selectUnitTests(sample, { only: ['launcher'], exclude: ['launcher'] }), /No unit tests left/);
+  // CLI rejects an unknown selector instead of passing with zero tests
+  for (const flag of ['--only=does-not-exist', '--exclude=does-not-exist', '--only=', '--exclude=']) {
+    let failed = false;
+    try {
+      execFileSync(process.execPath, [join(ROOT, 'tools/test/unit.mjs'), flag], { cwd: ROOT, stdio: 'pipe' });
+    } catch {
+      failed = true;
+    }
+    assert.equal(failed, true, `unit.mjs ${flag} must fail`);
+  }
+});
+
+test('the launcher part starts only on files the launcher tests read, build or start (#2846)', () => {
+  const launcherTarget = all.commands.find(command => command.launcher);
+  assert.ok(launcherTarget, 'launcher part exists');
+  assert.equal(launcherTarget.run, 'npm run test:launcher');
+  for (const file of [
+    'worker/index.ts',
+    'public/media/x.mp4',
+    'kit/c/host-launcher.c',
+    'src/scripts/label-rows.mjs',
+    'games/sonic-advance/entry.md',
+    'launcher/x.c',
+    'tools/test/launcher-module-abi.test.mjs',
+    'tools/test/launcher-shared.mjs',
+    'tools/test/unit.mjs',
+    'tools/lib/c.mjs',
+    'tools/reports.mjs',
+    'src/lib/players.ts',
+    'src/styles/tokens.css',
+    'games/sonic-battle/c/src/x.c',
+    'games/ghosts-n-goblins/proof/parts.json',
+    'games/sonic-rush/entry.md',
+  ]) {
+    assert.equal(starts(file, launcherTarget, repo), true, `${file} should start launcher`);
+    assert.ok(partsFor([file], repo, all).parts.some(({ part }) => part === 'launcher'), `${file} in PR parts`);
+  }
+  for (const file of [
+    'games/the-sims/c/src/x.c',
+    'games/sonic-advance/c/src/x.c',
+    'launcher/README.md',
+    'launcher/LICENSE',
+    'kit/c/README.md',
+    'kit/c/LICENSE',
+    'kit/gba/README.md',
+    'docs/STATUS.md',
+    'tools/test/new-unit.test.mjs',
+    'tools/help.mjs',
+    'tools/lib/twin-table.mjs',
+    'tools/lib/twins.mjs',
+    'kit/snes/c/ppu.c',
+  ]) {
+    assert.equal(starts(file, launcherTarget, repo), false, `${file} should skip launcher`);
+    assert.equal(partsFor([file], repo, all).parts.some(({ part }) => part === 'launcher'), false, `${file} skipped in PR parts`);
+  }
+  // imports are followed all the way and stop at tools/lib/c.mjs and tools/reports.mjs: those two count themselves, what they import does not
+  const synthetic = made({
+    'package.json': JSON.stringify({ scripts: { 'test:launcher': 'node tools/test/unit.mjs --only=launcher' } }),
+    'tools/test/launcher-one.test.mjs': "import './launcher-shared.mjs';\nimport '../reports.mjs';\n",
+    'tools/test/launcher-shared.mjs': "import '../lib/c.mjs';\nimport '../lib/direct-helper.mjs';\n",
+    'tools/lib/c.mjs': "import './deep-only.mjs';\n",
+    'tools/reports.mjs': "import './lib/report-deep.mjs';\n",
+    'tools/lib/direct-helper.mjs': "import './second-hop.mjs';\n",
+    'tools/lib/second-hop.mjs': '',
+    'tools/lib/deep-only.mjs': '',
+    'tools/lib/report-deep.mjs': '',
+  });
+  const got = launcherReaches(synthetic);
+  assert.ok(got.has('tools/lib/c.mjs') && got.has('tools/reports.mjs') && got.has('tools/lib/direct-helper.mjs') && got.has('tools/lib/second-hop.mjs'));
+  assert.ok(!got.has('tools/lib/deep-only.mjs') && !got.has('tools/lib/report-deep.mjs'));
+  assert.ok(LAUNCHER.length > 0);
+});
+
+test('every tools/test/*.test.mjs is in either the light part or the launcher part, and light tests stay off launcher/ (#2846)', () => {
+  const discovered = unitTests(ROOT);
+  const light = selectUnitTests(discovered, { exclude: ['launcher'] });
+  const launcher = selectUnitTests(discovered, { only: ['launcher'] });
+  const toolTests = discovered.filter(file => file.startsWith('tools/test/'));
+  for (const file of toolTests) {
+    const inLight = light.includes(file);
+    const inLauncher = launcher.includes(file);
+    assert.notEqual(inLight, inLauncher, `${file} must be in exactly one of light or launcher`);
+  }
+  assert.equal(new Set([...light, ...launcher]).size, discovered.length);
+  // no light test imports from launcher/ (except the pre-existing gamesAsTheyAre check in port-maps.test.mjs from #2774)
+  const lightLauncherImports = [];
+  for (const file of light) {
+    for (const dep of named(file, repo.text(file) ?? '', repo.files)) {
+      if (dep.startsWith('launcher/')) lightLauncherImports.push(`${file} -> ${dep}`);
+    }
+  }
+  assert.deepEqual(lightLauncherImports, ['tools/test/port-maps.test.mjs -> launcher/parity.mjs']);
+});
+
+test('every repository path named by launcher tests, launcher/*.mjs and launcher C headers starts the launcher part (#2846)', () => {
+  const launcherTarget = all.commands.find(command => command.launcher);
+  const doc = file => file.endsWith('.md') || posix.basename(file) === 'LICENSE';
+  const checkNamedPath = (from, rel) => {
+    const clean = posix.normalize(rel).replace(/\/+$/, '');
+    if (!clean || clean === 'dist' || clean === 'games' || clean.startsWith('.dreamports')) return;
+    const gameDir = /^games\/([^/]+)(\/c)?$/.exec(clean);
+    if (gameDir) {
+      const id = gameDir[1];
+      for (const probe of [`games/${id}/entry.md`, `games/${id}/proof/original.json`, ...(gameDir[2] && repo.files.includes(`games/${id}/c/proof/original.json`) ? [`games/${id}/c/proof/original.json`] : [])]) {
+        assert.ok(starts(probe, launcherTarget, repo), `${from} names ${clean}, and ${probe} does not start launcher`);
+      }
+      return;
+    }
+    const underDir = repo.files.filter(file => file.startsWith(`${clean}/`) && !doc(file));
+    if (underDir.length) {
+      for (const file of underDir) assert.ok(starts(file, launcherTarget, repo), `${from} names ${clean}/, and ${file} does not start launcher`);
+      return;
+    }
+    assert.ok(starts(clean, launcherTarget, repo), `${from} names ${clean}, which does not start launcher`);
+  };
+
+  // scan launcher unit tests, launcher-shared.mjs (when present), top-level launcher/*.mjs, and launcher/**/*.mjs imported by tests
+  const importedLauncher = new Set();
+  const launcherTests = repo.files.filter(file => /^tools\/test\/launcher-[^/]+\.test\.mjs$/.test(file));
+  for (const file of [...launcherTests, ...(repo.files.includes('tools/test/launcher-shared.mjs') ? ['tools/test/launcher-shared.mjs'] : [])]) {
+    for (const dep of named(file, repo.text(file) ?? '', repo.files)) if (dep.startsWith('launcher/')) importedLauncher.add(dep);
+  }
+  const jsToScan = [...new Set([
+    ...launcherTests,
+    ...(repo.files.includes('tools/test/launcher-shared.mjs') ? ['tools/test/launcher-shared.mjs'] : []),
+    ...repo.files.filter(file => /^launcher\/[^/]+\.mjs$/.test(file)),
+    ...importedLauncher,
+  ])];
+  for (const file of jsToScan) {
+    const text = repo.text(file) ?? '';
+    // join(REPO, 'a', 'b', ...) or join(REPO_ROOT, 'a', 'b', ...)
+    for (const [, args] of text.matchAll(/\bjoin\(\s*(?:REPO|REPO_ROOT)\s*,([^)]+)\)/g)) {
+      const parts = [];
+      for (const raw of args.split(',')) {
+        const lit = /^\s*['"]([^'"]+)['"]\s*$/.exec(raw);
+        if (!lit) break;
+        parts.push(lit[1]);
+      }
+      if (parts.length) checkNamedPath(file, parts.join('/'));
+    }
+    // esbuild entryPoints: ['worker/index.ts']
+    for (const [, list] of text.matchAll(/\bentryPoints\s*:\s*\[([^\]]+)\]/g)) {
+      for (const [, entry] of list.matchAll(/['"]([^'"]+)['"]/g)) {
+        if (entry.includes('/')) checkNamedPath(file, entry);
+      }
+    }
+    // generateHandheldSources('<game>', ...)
+    for (const [, id] of text.matchAll(/\bgenerateHandheldSources\(\s*['"]([^'"]+)['"]/g)) {
+      checkNamedPath(file, `games/${id}`);
+      if (consolesOfGame(id, repo)?.includes('gba')) checkNamedPath(file, `games/${id}/c/src`);
+    }
+  }
+  // every game in launcher/parity.mjs's GAMES list
+  const parityList = /export const GAMES = \[([^\]]+)\]/s.exec(repo.text('launcher/parity.mjs') ?? '')?.[1] ?? '';
+  const parityGames = [...parityList.matchAll(/['"]([^'"]+)['"]/g)].map(([, id]) => id);
+  assert.ok(parityGames.length > 0, 'parsed GAMES from launcher/parity.mjs');
+  for (const id of parityGames) checkNamedPath('launcher/parity.mjs', `games/${id}`);
+
+  // #include "..." of files outside launcher/ in launcher's own C and headers
+  for (const file of repo.files.filter(file => /^launcher\/.*\.(?:c|h)$/.test(file))) {
+    const text = repo.text(file) ?? '';
+    for (const [, inc] of text.matchAll(/^\s*#\s*include\s*"([^"]+)"/gm)) {
+      if (inc.includes('..') || inc.includes('/')) {
+        const fromFile = posix.normalize(posix.join(posix.dirname(file), inc));
+        if (!fromFile.startsWith('launcher/')) {
+          assert.ok(starts(fromFile, launcherTarget, repo), `${file} includes ${inc} (${fromFile}), which does not start launcher`);
+          continue;
+        }
+        const fromLauncher = posix.normalize(posix.join('launcher', inc));
+        if (!repo.files.includes(fromFile) && !repo.files.includes(fromLauncher) && repo.files.includes(inc)) {
+          assert.ok(starts(inc, launcherTarget, repo), `${file} includes ${inc}, which does not start launcher`);
+        }
+        continue;
+      }
+      // a header beside the file, or in launcher/ itself, is found first; one deeper, as host/host.h, isn't, so
+      // "host.h" there is kit/c/host.h
+      if ([posix.join(posix.dirname(file), inc), `launcher/${inc}`].some(each => repo.files.includes(each))) continue;
+      const matches = repo.files.filter(each => !each.startsWith('launcher/') && each.endsWith(`/${inc}`));
+      if (!matches.length) continue;
+      assert.ok(matches.some(each => starts(each, launcherTarget, repo)), `${file} includes "${inc}" (${matches.join(', ')}), none of which starts launcher`);
+      for (const kitHeader of matches.filter(each => each.startsWith('kit/'))) {
+        assert.ok(starts(kitHeader, launcherTarget, repo), `${file} includes "${inc}" (${kitHeader}), which does not start launcher`);
+      }
+    }
   }
 });

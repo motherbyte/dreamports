@@ -148,7 +148,7 @@ jobs:
           key: appimage-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/package.mjs') }}
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
-      - run: node --test tools/test/launcher-module.test.mjs
+      - run: node tools/test/unit.mjs --only=launcher-module
       - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
@@ -239,7 +239,7 @@ jobs:
           key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/sdl3.mjs') }}
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
-      - run: node --test tools/test/launcher-module.test.mjs
+      - run: node tools/test/unit.mjs --only=launcher-module
       - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
@@ -309,7 +309,7 @@ jobs:
           key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/sdl3.mjs') }}
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
-      - run: node --test tools/test/launcher-module.test.mjs
+      - run: node tools/test/unit.mjs --only=launcher-module
       - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
