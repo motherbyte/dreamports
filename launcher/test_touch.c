@@ -125,8 +125,8 @@ static void test_layout_plain_screen(void) {
 
   dp_touch_ui_compute_layout(3840, 2160, 1.0f, NULL, 240, 160, 1, &lay);
   assert(lay.scale == 1.0f && lay.area_w == 3840 && lay.area_h == 2160 && lay.pad_size == 148);
-  /* In landscape, Menu sits top-center safely separated from top-left Select and top-right Start */
-  assert(is_rect(&lay.menu_btn, 1898, 16, 44, 44) && is_rect(&lay.dpad, 14, 1998, 148, 148));
+  /* In landscape, Menu sits cleanly below top-left Select so it never overlaps Select or the centered game */
+  assert(is_rect(&lay.menu_btn, 16, 52, 44, 44) && is_rect(&lay.dpad, 14, 1998, 148, 148));
   assert(is_rect(&lay.select_btn, 14, 14, 72, 30) && is_rect(&lay.start_btn, 3754, 14, 72, 30));
 }
 
@@ -168,9 +168,9 @@ static void test_layout_dense_phone(void) {
     if (lay.portrait) {
       assert(lay.menu_btn.x == edge->left + 2 && lay.menu_btn.y == edge->top + 2);
     } else {
-      assert(lay.menu_btn.y == edge->top + 2);
-      assert(lay.menu_btn.x >= lay.select_btn.x + lay.select_btn.w + 24);
-      assert(lay.start_btn.x >= lay.menu_btn.x + lay.menu_btn.w + 24);
+      assert(lay.menu_btn.x == edge->left + 2 && lay.menu_btn.y == edge->top + 38);
+      assert(lay.menu_btn.y >= lay.select_btn.y + lay.select_btn.h + 8);
+      assert(lay.menu_btn.y + lay.menu_btn.h < lay.shoulders_left.y);
     }
     assert(lay.dpad.x == edge->left && lay.dpad.y + lay.dpad.h == lay.area_h - edge->bottom);
     assert(lay.face.x + lay.face.w == lay.area_w - edge->right && lay.face.y == lay.dpad.y);

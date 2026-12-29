@@ -314,15 +314,11 @@ void dp_touch_ui_compute_layout_masked(
   }
 
   /* Settings / Menu button (44x44 with 2px margin for outward 2px pixel frame):
-     top-left in portrait (far from bottom Select/Start), top-center in landscape (far from top-left Select). */
+     top-left in portrait, directly below top-left Select in landscape so it never overlaps Select or the centered game. */
   if (out->portrait) {
     out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 2, 44, 44 };
   } else {
-    int mx = (area_w - 44) / 2;
-    int min_mx = edge_left + 2;
-    int max_mx = area_w - edge_right - 46;
-    if (min_mx <= max_mx) mx = clamp_int(mx, min_mx, max_mx);
-    out->menu_btn = (dp_touch_rect){ mx, edge_top + 2, 44, 44 };
+    out->menu_btn = (dp_touch_rect){ edge_left + 2, edge_top + 38, 44, 44 };
   }
 
   /* D-pad (bottom left) and face cluster (bottom right). */

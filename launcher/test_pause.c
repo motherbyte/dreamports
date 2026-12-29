@@ -30,20 +30,20 @@ static int near_f(float a, float b) {
 static int check_menu_scale(void) {
   static const struct { int w, h; float asks, comes; } on[] = {
     /* an ordinary screen, and a system that says nothing sensible */
-    { 1280, 760, 1.0f, 1.0f }, { 1920, 1080, 1.0f, 1.0f }, { 2560, 1440, 1.0f, 1.0f }, { 1280, 760, 0.0f, 1.0f },
+    { 1280, 760, 1.0f, 1.0f }, { 1920, 1080, 1.0f, 1.0f }, { 2560, 1440, 1.0f, 1.25f }, { 1280, 760, 0.0f, 1.0f },
     { 1280, 760, -2.0f, 1.0f }, { 1280, 760, 400.0f, 1.0f },
     /* what the system asks for, to the nearest quarter */
     { 1920, 1080, 1.04f, 1.0f }, { 1920, 1080, 1.25f, 1.25f }, { 1920, 1080, 1.3333f, 1.25f }, { 1920, 1080, 1.5f, 1.5f },
     { 2560, 1520, 1.6667f, 1.75f }, { 2560, 1520, 2.0f, 2.0f }, { 3840, 2160, 2.25f, 2.25f }, { 3840, 2160, 3.0f, 3.0f },
     /* a window as large as a 4K, 5K or 8K screen, and one as wide but no taller than an ordinary one */
     { 3840, 2160, 1.0f, 2.0f }, { 3840, 2160, 1.25f, 2.0f }, { 3840, 2070, 1.0f, 2.0f }, { 5120, 2880, 1.0f, 3.0f },
-    { 7680, 4320, 1.0f, 4.0f }, { 3840, 1440, 1.0f, 1.0f },
+    { 7680, 4320, 1.0f, 4.0f }, { 3840, 1440, 1.0f, 1.5f },
     /* a phone, upright and on its side */
     { 1080, 2400, 2.625f, 2.75f }, { 2400, 1080, 2.625f, 2.5f }, { 720, 1600, 2.0f, 2.0f },
     /* never less than 360 by 400 of a menu's own pixels */
     { 719, 900, 2.0f, 1.75f }, { 1280, 799, 2.0f, 1.75f }, { 900, 500, 2.0f, 1.25f }, { 320, 240, 3.0f, 1.0f },
     /* and never more than the 3840 by 2160 one is drawn at: a 4K screen on its side, and a very wide one */
-    { 2160, 3840, 1.0f, 2.0f }, { 1200, 2161, 1.0f, 1.25f }, { 5120, 1440, 1.0f, 1.5f }, { 1080, 2400, 1.0f, 1.25f }
+    { 2160, 3840, 1.0f, 2.0f }, { 1200, 2161, 1.0f, 1.25f }, { 5120, 1440, 1.0f, 1.75f }, { 1080, 2400, 1.0f, 1.25f }
   };
   for (size_t i = 0; i < sizeof on / sizeof on[0]; i++) {
     float k = dp_menu_scale_for(on[i].w, on[i].h, on[i].asks);

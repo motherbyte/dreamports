@@ -922,7 +922,17 @@ static void test_catalog_ux_polish(void) {
       if (strcmp(ui->open_url, "https://example.org/ref") == 0) saw_src = 1;
       if (strcmp(ui->open_url, "https://github.com/NahuelGenchi") == 0) saw_lead = 1;
     }
-    if (ui->ins_lang_idx != prev_lang) saw_lang = 1;
+    if (ui->ins_lang_idx != prev_lang) {
+      saw_lang = 1;
+    } else if (!saw_lang && saw_src) {
+      int before_r = ui->detail_item;
+      dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+      if (ui->detail_item != before_r) {
+        int prev_l = ui->ins_lang_idx;
+        dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+        if (ui->ins_lang_idx != prev_l) saw_lang = 1;
+      }
+    }
   }
   CHECK(saw_part && saw_evid, "expanded Gameplay proven part and evidence links reachable by keyboard");
   CHECK(saw_kit && saw_src, "expanded Built with kit and source links reachable by keyboard");
