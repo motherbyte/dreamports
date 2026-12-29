@@ -40,18 +40,28 @@ typedef struct dp_report_ui {
   dp_ui_bg_cache bg_cache;
   dp_report_reason reason;
   int focus;
+  int action_col; /* 0 = Save as file, 1 = Send report */
   int scroll_top;
+  double scroll_vis;
+  int scroll_last_top;
+  int animate_scroll;
   int max_scroll;
   int keyed;
   int in_session;
+  int can_send;
+  int sending;
+  int report_sent;
   int prev_mouse_x;
   int prev_mouse_y;
+  int mouse_seen;
   int hover_x;
   int hover_y;
+  int last_sound; /* pending dp_ui_sound_kind or -1 */
   char note[256];
   /* the line under the title as last drawn (the game, how long, its save), so what is under it follows its lines */
   char summary_shown[320];
   int note_is_error;
+  int note_kind; /* 0 = info (dim), 1 = success (ok), 2 = error (err) */
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
   dp_ui_input_mode input_mode;
@@ -96,6 +106,18 @@ void dp_report_ui_set_bar(
 
 /** Sets the status or error message shown near the bottom of the screen. */
 void dp_report_ui_set_note(dp_report_ui *ui, const char *note, int is_error);
+
+/** Sets the status note with explicit visual kind (0 = info, 1 = success, 2 = error). */
+void dp_report_ui_set_note_kind(dp_report_ui *ui, const char *note, int kind);
+
+/** Updates send button availability and in-flight/sent state. */
+void dp_report_ui_set_send_state(dp_report_ui *ui, int can_send, int sending, int sent);
+
+/** Sets whether keyboard/controller focus rings are initially shown (init defaults to 0). */
+void dp_report_ui_set_keyed(dp_report_ui *ui, int keyed);
+
+/** Returns and clears the most recent pending UI sound cue (`dp_ui_sound_kind`), or -1 if none. */
+int dp_report_ui_take_sound(dp_report_ui *ui);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_report_ui_set_mouse_down(dp_report_ui *ui, int mouse_down);

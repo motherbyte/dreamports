@@ -18,7 +18,11 @@
 
 #define PF_WHEEL_STEP 48
 #define PF_MAX_LINES 16
-#define PF_NAVY_INK DP_TOK_RGBA(DP_TOK_LIGHT_INK)
+#define PF_NAVY_INK DP_TOK_ON_SKY
+#define PF_ROW_BTN_H 42
+#define PF_INT_VIEW_SUBMIT (-1)
+#define PF_INT_SIGNOUT_KEEP (-2)
+#define PF_INT_SIGNOUT_CONFIRM (-3)
 
 #define VIEW_MENU_FADE_MS DP_TOK_MS_VIEW_MENU_FADE_CARD
 #define VIEW_PART_WAIT_MS DP_TOK_MS_VIEW_PART_WAIT
@@ -57,30 +61,6 @@ static double pf_bezier(double x1, double y1, double x2, double y2, double x) {
   }
   double u = 1.0 - t;
   return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
-}
-
-static void pf_format_day(int64_t ms, char *out, size_t out_sz) {
-  static const char *const MON[12] = {
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
-  };
-  if (!out || out_sz == 0u) return;
-  if (ms <= 0) {
-    out[0] = '\0';
-    return;
-  }
-  /* Howard Hinnant's civil-from-days algorithm: portable pure C11 UTC date with zero POSIX macros */
-  int64_t z = (ms / 86400000LL) + 719468LL;
-  int64_t era = (z >= 0 ? z : z - 146096LL) / 146097LL;
-  unsigned doe = (unsigned)(z - era * 146097LL);
-  unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
-  int64_t y = (int64_t)yoe + era * 400LL;
-  unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
-  unsigned mp = (5u * doy + 2u) / 153u;
-  unsigned d = doy - (153u * mp + 2u) / 5u + 1u;
-  unsigned m = mp < 10u ? mp + 3u : mp - 9u;
-  if (m <= 2u) y += 1LL;
-  snprintf(out, out_sz, "%u %s %lld", d, MON[(m - 1u) % 12u], (long long)y);
 }
 
 static void pf_draw_ext_arrow(uint32_t *fb, int fw, int fh, int x, int y, uint32_t col) {
@@ -196,8 +176,40 @@ static void pf_draw_btn(
   uint32_t br = primary ? (hov ? pal->act : pal->sky) : (hov ? pal->sky : pal->line);
   uint32_t ink = primary ? (hov ? pal->on_act : PF_NAVY_INK) : pal->ink;
   dp_ui_draw_notched_box(cb, W, CH, x, y + dy, w, h, bg, br, 2);
-  int tw = dp_font_measure(DP_FONT_13_5, label);
-  dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dy + dp_font_line_top(DP_FONT_13_5, h), DP_FONT_13_5, ink, label);
+  int tw = dp_font_measure(DP_FONT_15, label);
+  dp_font_draw(cb, W, CH, x + (w - tw) / 2, y + dy + dp_font_line_top(DP_FONT_15, h), DP_FONT_15, ink, label);
+}
+
+static int pf_in_band(const dp_profile_ui *ui) {
+  return ui && ui->hover_y >= ui->last_band_y && ui->hover_y < ui->last_band_y + ui->last_band_h;
+}
+
+static int pf_vis_scroll(const dp_profile_ui *ui) {
+  int v = ui->scroll_ticked ? (int)floor(ui->scroll_vis + 0.5) : ui->scroll_px;
+  if (v < 0) v = 0;
+  if (v > ui->max_scroll) v = ui->max_scroll;
+  return v;
+}
+
+static void pf_sync_scroll_vis(dp_profile_ui *ui) {
+  if (ui->scroll_px < 0) ui->scroll_px = 0;
+  if (ui->scroll_px > ui->max_scroll) ui->scroll_px = ui->max_scroll;
+  if (!ui->scroll_ticked || ui->motion == DP_MOTION_CALM || ui->scroll_px != ui->last_scroll_target) {
+    ui->scroll_vis = (double)ui->scroll_px;
+    ui->last_scroll_target = ui->scroll_px;
+  }
+  if (ui->scroll_vis < 0.0) ui->scroll_vis = 0.0;
+  if (ui->scroll_vis > (double)ui->max_scroll) ui->scroll_vis = (double)ui->max_scroll;
+}
+
+static void pf_set_scroll_target(dp_profile_ui *ui, int target) {
+  if (target < 0) target = 0;
+  if (target > ui->max_scroll) target = ui->max_scroll;
+  ui->scroll_px = target;
+  ui->last_scroll_target = target;
+  if (!ui->scroll_ticked || ui->motion == DP_MOTION_CALM) {
+    ui->scroll_vis = (double)target;
+  }
 }
 
 /* Draws a 14x14 crisp pixel star matching .pf-star in src/scripts/profile.ts */
@@ -212,10 +224,73 @@ static void pf_draw_star(uint32_t *cb, int W, int CH, int x, int y, uint32_t col
   dp_ui_fill_rect(cb, W, CH, x + 10, y + 12, 3, 2, col);
 }
 
+/* Shared achievement row measurement & text-width helper so measure and draw never diverge. */
+typedef struct pf_ach_metrics {
+  char day[32];
+  int date_w;
+  int narrow_stack;
+  int text_w;
+  int title_lines;
+  int desc_lines;
+  int h;
+} pf_ach_metrics;
+
+static void pf_measure_ach_item(
+  int col_w,
+  const char *title,
+  const char *desc,
+  int64_t earned_ms,
+  pf_ach_metrics *m
+) {
+  memset(m, 0, sizeof *m);
+  dp_ui_format_date_ms(earned_ms, m->day, sizeof m->day);
+  m->date_w = m->day[0] ? dp_font_measure(DP_FONT_13_5, m->day) : 0;
+  m->narrow_stack = (col_w <= DP_TOK_BP_NARROW_W) ? 1 : 0;
+  m->text_w = m->narrow_stack ? (col_w - 60) : (col_w - 60 - m->date_w - 16);
+  if (m->text_w < 80) m->text_w = 80;
+  m->title_lines = (title && title[0]) ? pf_draw_wrapped(NULL, 0, 0, 0, 0, m->text_w, 20, DP_FONT_15, 0, title) : 1;
+  if (m->title_lines < 1) m->title_lines = 1;
+  m->desc_lines = (desc && desc[0]) ? pf_draw_wrapped(NULL, 0, 0, 0, 0, m->text_w, 20, DP_FONT_13_5, 0, desc) : 0;
+  int body_h = m->title_lines * 20;
+  if (m->desc_lines > 0) body_h += 4 + m->desc_lines * 20;
+  if (m->narrow_stack && m->day[0]) body_h += 4 + 20;
+  if (body_h < 20) body_h = 20;
+  m->h = 12 + body_h + 12;
+}
+
+static void pf_draw_ach_item(
+  uint32_t *cb, int W, int CH,
+  int col_x, int col_w, int item_y, int sy_off,
+  const char *title, const char *desc,
+  const pf_ach_metrics *m,
+  const dp_theme_palette *pal
+) {
+  dp_ui_fill_rect(cb, W, CH, col_x + 2, item_y - 2 + sy_off, col_w - 4, 2, pal->line);
+  pf_draw_star(cb, W, CH, col_x + 18, item_y + sy_off + 15, pal->blue);
+  if (!m->narrow_stack && m->day[0]) {
+    dp_font_draw(cb, W, CH, col_x + col_w - 18 - m->date_w,
+                 item_y + sy_off + 12 + dp_font_line_top(DP_FONT_13_5, 20),
+                 DP_FONT_13_5, pal->dim, m->day);
+  }
+  int ty = item_y + 12;
+  pf_draw_wrapped(cb, W, CH, col_x + 42, ty + sy_off, m->text_w, 20, DP_FONT_15, pal->ink, title ? title : "");
+  ty += m->title_lines * 20;
+  if (m->desc_lines > 0 && desc && desc[0]) {
+    ty += 4;
+    pf_draw_wrapped(cb, W, CH, col_x + 42, ty + sy_off, m->text_w, 20, DP_FONT_13_5, pal->dim, desc);
+    ty += m->desc_lines * 20;
+  }
+  if (m->narrow_stack && m->day[0]) {
+    ty += 4;
+    dp_font_draw(cb, W, CH, col_x + 42, ty + sy_off + dp_font_line_top(DP_FONT_13_5, 20),
+                 DP_FONT_13_5, pal->dim, m->day);
+  }
+}
+
 typedef struct pf_row_spec {
   const char *label;
   const char *desc;
-  int kind; /* 0 button alt, 1 button primary, 2 switch, 3 lookup input */
+  int kind; /* 0 button alt, 1 button primary, 2 switch, 3 lookup input + View submit */
   const char *btn_text;
   int sw_on;
   int act;
@@ -235,22 +310,32 @@ static int pf_box_pass(
   const dp_theme_palette *pal,
   int record_stops
 ) {
-  int pad_x = 18;
-  int pad_y = 14;
+  int vp_w = 0, vp_h = 0;
+  pf_dims(ui, &vp_w, &vp_h);
+  int pad_x = DP_TOK_ROW_PAD_X;
+  int pad_y = (vp_h < 500) ? DP_TOK_ROW_PAD_Y_COMPACT
+                           : ((vp_w >= 700 && vp_h <= 820) ? DP_TOK_ROW_PAD_Y_TIGHT : DP_TOK_ROW_PAD_Y);
   int row_y[8], row_h[8];
-  /* .set-row: 18 px between a row's words and its control; a switch is its 40 by 32 button (.switch) */
   enum { PF_ROW_GAP = 18 };
+  int view_btn_w = dp_font_measure(DP_FONT_15, "View") + 32;
   int cy = y;
   for (int i = 0; i < row_count && i < 8; i++) {
+    if (i > 0) cy += 2; /* 2px divider spacing between rows */
     int ctrl_w = 0;
-    if (rows[i].kind == 2) ctrl_w = 40;
-    else if (rows[i].kind == 3) ctrl_w = 180;
-    else ctrl_w = dp_font_measure(DP_FONT_13_5, rows[i].btn_text) + 28;
+    if (rows[i].kind == 2) {
+      ctrl_w = 40;
+    } else if (rows[i].kind == 3) {
+      int iw = (col_w < 460) ? 130 : 168;
+      ctrl_w = iw + 8 + view_btn_w;
+    } else {
+      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + 44;
+    }
     int text_w = col_w - pad_x * 2 - ctrl_w - PF_ROW_GAP;
     if (text_w < 100) text_w = 100;
-    int dlines = (rows[i].desc && rows[i].desc[0]) ? pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, rows[i].desc) : 0;
+    int dlines = (rows[i].desc && rows[i].desc[0])
+      ? pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, rows[i].desc) : 0;
     int th = 20 + (dlines > 0 ? 4 + dlines * 20 : 0);
-    int ch = (rows[i].kind == 2) ? 32 : 38;
+    int ch = (rows[i].kind == 2) ? 32 : PF_ROW_BTN_H;
     int body = th > ch ? th : ch;
     row_y[i] = cy;
     row_h[i] = pad_y * 2 + body;
@@ -260,44 +345,75 @@ static int pf_box_pass(
   if (cb && pal) {
     dp_ui_draw_notched_box(cb, W, CH, col_x + 2, y + sy_off, col_w - 4, box_h, pal->paper, pal->line, 2);
   }
+  int in_band = pf_in_band(ui);
   for (int i = 0; i < row_count && i < 8; i++) {
     if (cb && pal && i > 0) {
-      dp_ui_fill_rect(cb, W, CH, col_x + 2, row_y[i] + sy_off, col_w - 4, 2, pal->line);
+      dp_ui_fill_rect(cb, W, CH, col_x + 2, row_y[i] - 2 + sy_off, col_w - 4, 2, pal->line);
     }
-    int ctrl_w = 0, ctrl_h = 0;
-    if (rows[i].kind == 2) { ctrl_w = 40; ctrl_h = 32; }
-    else if (rows[i].kind == 3) { ctrl_w = 180; ctrl_h = 34; }
-    else { ctrl_w = dp_font_measure(DP_FONT_13_5, rows[i].btn_text) + 28; ctrl_h = 36; }
+    int ctrl_w = 0, ctrl_h = 0, inp_w = 0;
+    if (rows[i].kind == 2) {
+      ctrl_w = 40;
+      ctrl_h = 32;
+    } else if (rows[i].kind == 3) {
+      inp_w = (col_w < 460) ? 130 : 168;
+      ctrl_w = inp_w + 8 + view_btn_w;
+      ctrl_h = PF_ROW_BTN_H;
+    } else {
+      ctrl_w = dp_font_measure(DP_FONT_15, rows[i].btn_text) + 44;
+      ctrl_h = PF_ROW_BTN_H;
+    }
     int cx = col_x + col_w - pad_x - ctrl_w;
     int cy_ctrl = row_y[i] + (row_h[i] - ctrl_h) / 2;
     int text_w = cx - (col_x + pad_x) - PF_ROW_GAP;
     if (text_w < 100) text_w = 100;
 
     if (record_stops) {
-      pf_add_stop(ui, rows[i].act, 0, cx, cy_ctrl, ctrl_w, ctrl_h);
+      if (rows[i].kind == 3) {
+        pf_add_stop(ui, rows[i].act, 0, cx, cy_ctrl, inp_w, ctrl_h);
+        pf_add_stop(ui, PF_INT_VIEW_SUBMIT, 0, cx + inp_w + 8, cy_ctrl, view_btn_w, ctrl_h);
+      } else {
+        pf_add_stop(ui, rows[i].act, 0, cx, cy_ctrl, ctrl_w, ctrl_h);
+      }
     }
     if (cb && pal) {
       int tx = col_x + pad_x;
-      int dlines = (rows[i].desc && rows[i].desc[0]) ? pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, rows[i].desc) : 0;
+      int dlines = (rows[i].desc && rows[i].desc[0])
+        ? pf_draw_wrapped(NULL, 0, 0, 0, 0, text_w, 20, DP_FONT_13_5, 0, rows[i].desc) : 0;
       int th = 20 + (dlines > 0 ? 4 + dlines * 20 : 0);
       int ty = row_y[i] + (row_h[i] - th) / 2 + sy_off;
       dp_font_draw_clipped(cb, W, CH, tx, ty + dp_font_line_top(DP_FONT_15, 20), text_w, DP_FONT_15, pal->ink, rows[i].label);
       if (dlines > 0) {
         pf_draw_wrapped(cb, W, CH, tx, ty + 24, text_w, 20, DP_FONT_13_5, pal->dim, rows[i].desc);
       }
-      int hov = pf_pt_in(ui->hover_x, ui->hover_y - ui->last_band_y, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h);
+      int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
       if (rows[i].kind == 2) {
-        /* .switch: its frame 2 px in from the button's sides and 6 px from its top and bottom */
-        dp_ui_draw_switch(cb, W, CH, cx + 2, cy_ctrl + 6 + sy_off, rows[i].sw_on, pal);
+        int hov = in_band && pf_pt_in(ui->hover_x, hy_band, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h);
+        int sdy = (hov && ui->mouse_down) ? 2 : 0;
+        uint32_t wid = 0x50460000u | (uint32_t)(rows[i].act & 0xFFFF);
+        dp_ui_draw_switch_ex(cb, W, CH, cx + 2, cy_ctrl + 6 + sy_off + sdy, rows[i].sw_on, hov, 0, wid, pal);
       } else if (rows[i].kind == 3) {
-        uint32_t br = ui->lookup_editing ? pal->blue : (hov ? pal->sky : pal->line);
-        dp_ui_draw_notched_box(cb, W, CH, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h, pal->hollow, br, 2);
-        const char *shown = ui->player_query[0] ? ui->player_query : (ui->lookup_editing ? "_" : "Player name");
-        uint32_t col = ui->player_query[0] ? pal->ink : pal->dim;
+        int ihov = in_band && pf_pt_in(ui->hover_x, hy_band, cx, cy_ctrl + sy_off, inp_w, ctrl_h);
+        uint32_t br = ui->lookup_editing ? pal->blue : (ihov ? pal->sky : pal->line);
+        dp_ui_draw_notched_box(cb, W, CH, cx, cy_ctrl + sy_off, inp_w, ctrl_h, pal->hollow, br, 2);
+        char shown[80];
+        uint32_t col;
+        if (ui->player_query[0]) {
+          snprintf(shown, sizeof shown, "%s%s", ui->player_query, ui->lookup_editing ? "_" : "");
+          col = pal->ink;
+        } else {
+          snprintf(shown, sizeof shown, "%s", ui->lookup_editing ? "_" : "Player name");
+          col = pal->dim;
+        }
         dp_font_draw_clipped(cb, W, CH, cx + 10, cy_ctrl + sy_off + dp_font_line_top(DP_FONT_13_5, ctrl_h),
-                             ctrl_w - 20, DP_FONT_13_5, col, shown);
+                             inp_w - 20, DP_FONT_13_5, col, shown);
+        int vx = cx + inp_w + 8;
+        int vhov = in_band && pf_pt_in(ui->hover_x, hy_band, vx, cy_ctrl + sy_off, view_btn_w, ctrl_h);
+        pf_draw_btn(cb, W, CH, vx, cy_ctrl + sy_off, view_btn_w, ctrl_h, "View", ui->player_query[0] != '\0',
+                    vhov, ui->mouse_down, pal);
       } else {
-        pf_draw_btn(cb, W, CH, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h, rows[i].btn_text, rows[i].kind == 1, hov, ui->mouse_down, pal);
+        int hov = in_band && pf_pt_in(ui->hover_x, hy_band, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h);
+        pf_draw_btn(cb, W, CH, cx, cy_ctrl + sy_off, ctrl_w, ctrl_h, rows[i].btn_text, rows[i].kind == 1,
+                    hov, ui->mouse_down, pal);
       }
     }
   }
@@ -315,6 +431,12 @@ static int pf_own_pass(
   int record_stops
 );
 
+static int pf_title_y(const dp_profile_ui *ui) {
+  int vp_w = 0, vp_h = 0;
+  pf_dims(ui, &vp_w, &vp_h);
+  return (vp_w <= DP_TOK_BP_PHONE_W) ? 22 : 30;
+}
+
 static int pf_content_pass(
   dp_profile_ui *ui,
   const dp_profile_view *view,
@@ -329,7 +451,9 @@ static int pf_content_pass(
   int record_stops
 ) {
   if (record_stops) ui->stop_count = 0;
-  int cy = 30;
+  int cy = pf_title_y(ui);
+  int in_band = pf_in_band(ui);
+  int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
 
   if (ui->is_player) {
     /* Public PlayerCard.astro view */
@@ -359,20 +483,19 @@ static int pf_content_pass(
         cy += 12;
         int box_y = cy;
         int head_h = 46;
-        int item_y[DP_PLAYER_MAX_ACHS], item_h[DP_PLAYER_MAX_ACHS];
+        int item_y[DP_PLAYER_MAX_ACHS];
+        pf_ach_metrics metrics[DP_PLAYER_MAX_ACHS];
         int ry = box_y + head_h;
         uint32_t shown = gb->earned_count > DP_PLAYER_MAX_ACHS ? DP_PLAYER_MAX_ACHS : gb->earned_count;
         if (shown == 0u) {
-          ry += 44;
+          ry += 2 + 44;
         } else {
           for (uint32_t ai = 0u; ai < shown; ai++) {
-            int tw = col_w - 150;
-            if (tw < 100) tw = 100;
-            int dl = gb->items[ai].description[0]
-              ? pf_draw_wrapped(NULL, 0, 0, 0, 0, tw, 20, DP_FONT_13_5, 0, gb->items[ai].description) : 0;
+            ry += 2; /* 2px divider spacing above each item */
+            pf_measure_ach_item(col_w, gb->items[ai].title, gb->items[ai].description,
+                                gb->items[ai].earned_ms, &metrics[ai]);
             item_y[ai] = ry;
-            item_h[ai] = 24 + 20 + (dl > 0 ? 4 + dl * 20 : 0);
-            ry += item_h[ai];
+            ry += metrics[ai].h;
           }
         }
         int bh = ry - box_y;
@@ -389,28 +512,12 @@ static int pf_content_pass(
           }
           if (shown == 0u) {
             dp_ui_fill_rect(cb, W, CH, col_x + 2, box_y + head_h + sy_off, col_w - 4, 2, pal->line);
-            dp_font_draw(cb, W, CH, col_x + 18, box_y + head_h + sy_off + dp_font_line_top(DP_FONT_13_5, 44),
+            dp_font_draw(cb, W, CH, col_x + 18, box_y + head_h + 2 + sy_off + dp_font_line_top(DP_FONT_13_5, 44),
                          DP_FONT_13_5, pal->dim, "None yet.");
           } else {
             for (uint32_t ai = 0u; ai < shown; ai++) {
-              dp_ui_fill_rect(cb, W, CH, col_x + 2, item_y[ai] + sy_off, col_w - 4, 2, pal->line);
-              pf_draw_star(cb, W, CH, col_x + 18, item_y[ai] + sy_off + 15, pal->blue);
-              char day[32];
-              pf_format_day(gb->items[ai].earned_ms, day, sizeof day);
-              int dw = day[0] ? dp_font_measure(DP_FONT_12_5, day) : 0;
-              if (day[0]) {
-                dp_font_draw(cb, W, CH, col_x + col_w - 18 - dw,
-                             item_y[ai] + sy_off + 12 + dp_font_line_top(DP_FONT_12_5, 20),
-                             DP_FONT_12_5, pal->dim, day);
-              }
-              int tw = col_w - 60 - dw - 16;
-              if (tw < 100) tw = 100;
-              dp_font_draw_clipped(cb, W, CH, col_x + 42, item_y[ai] + sy_off + 12 + dp_font_line_top(DP_FONT_15, 20),
-                                   tw, DP_FONT_15, pal->ink, gb->items[ai].title);
-              if (gb->items[ai].description[0]) {
-                pf_draw_wrapped(cb, W, CH, col_x + 42, item_y[ai] + sy_off + 36, tw, 20, DP_FONT_13_5,
-                                pal->dim, gb->items[ai].description);
-              }
+              pf_draw_ach_item(cb, W, CH, col_x, col_w, item_y[ai], sy_off,
+                               gb->items[ai].title, gb->items[ai].description, &metrics[ai], pal);
             }
           }
         }
@@ -424,14 +531,18 @@ static int pf_content_pass(
       int lw = dp_font_measure(DP_FONT_13_5, lbl) + 12;
       if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_OPEN_URL, 0, col_x, cy, lw, 20);
       if (cb && pal) {
-        int dy = cy + sy_off + dp_font_line_top(DP_FONT_13_5, 20);
-        dp_font_draw(cb, W, CH, col_x, dy, DP_FONT_13_5, pal->blue, lbl);
-        pf_draw_ext_arrow(cb, W, CH, col_x + lw - 7, dy + dp_font_baseline(DP_FONT_13_5) - 8, pal->blue);
-        dp_ui_fill_rect(cb, W, CH, col_x, dy + dp_font_baseline(DP_FONT_13_5) + 3, lw, 1, pal->blue);
+        int lhov = in_band && pf_pt_in(ui->hover_x, hy_band, col_x, cy + sy_off, lw, 20);
+        int ldy = (lhov && ui->mouse_down) ? 1 : 0;
+        if (lhov) dp_ui_fill_rect(cb, W, CH, col_x - 4, cy + sy_off, lw + 8, 20, pal->hover);
+        int dy = cy + sy_off + ldy + dp_font_line_top(DP_FONT_13_5, 20);
+        uint32_t fg = lhov ? pal->ink : pal->blue;
+        dp_font_draw(cb, W, CH, col_x, dy, DP_FONT_13_5, fg, lbl);
+        pf_draw_ext_arrow(cb, W, CH, col_x + lw - 7, dy + dp_font_baseline(DP_FONT_13_5) - 8, fg);
+        dp_ui_fill_rect(cb, W, CH, col_x, dy + dp_font_baseline(DP_FONT_13_5) + 3, lw, lhov ? 2 : 1, pal->blue);
       }
       cy += 24;
     }
-    return cy + 36;
+    return cy + DP_TOK_FADE_TROPHIES_BOT_PX;
   }
 
   return pf_own_pass(ui, view, cb, W, CH, col_x, col_w, sy_off, pal, record_stops);
@@ -477,11 +588,14 @@ static int pf_door_measure_height(const dp_profile_ui *ui, const dp_profile_view
   int pn = pf_wrap(DP_FONT_13_5, priv, door_w, (int[32]){0}, (int[32]){0});
   h += 18 + (pn > 0 ? pn : 1) * 20 + 6 + 20; /* privacy + Your privacy link */
   h += 24 + 20; /* quiet device tools footer */
-  if (ui->lookup_editing) h += 14 + DP_TOK_BTN_H;
+  if (ui->lookup_editing) {
+    h += 14 + PF_ROW_BTN_H;
+    if (view && view->input_mode == DP_UI_INPUT_PAD) h += 26;
+  }
   return h;
 }
 
-/* Draws a centered row of blue underlined .linkish links separated by " · " */
+/* Draws a row of blue underlined .linkish links separated by " · " with hover highlight */
 static int pf_draw_link_row(
   dp_profile_ui *ui,
   uint32_t *cb, int W, int CH,
@@ -489,13 +603,13 @@ static int pf_draw_link_row(
   const char *const *labels, const int *acts, int count,
   const dp_theme_palette *pal, int record_stops
 ) {
-  /* links in a line with dots between them, as words are: one that doesn't fit goes on to a new line, 4 px under,
-     with no dot at the end of the one before, so a narrow window never cuts one off at its edge */
   const char *sep = " \xC2\xB7 ";
   int sep_w = dp_font_measure(DP_FONT_13_5, sep);
   int widths[8];
   if (count > 8) count = 8;
   for (int i = 0; i < count; i++) widths[i] = dp_font_measure(DP_FONT_13_5, labels[i]);
+  int in_band = pf_in_band(ui);
+  int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
   int lines = 0;
   for (int first = 0; first < count; lines++) {
     int last = first, line_w = widths[first];
@@ -514,14 +628,68 @@ static int pf_draw_link_row(
       }
       if (record_stops) pf_add_stop(ui, acts[i], 0, lx, ly, widths[i], 20);
       if (cb && pal) {
-        dp_font_draw(cb, W, CH, lx, dy, DP_FONT_13_5, pal->blue, labels[i]);
-        dp_ui_fill_rect(cb, W, CH, lx, dy + dp_font_baseline(DP_FONT_13_5) + 3, widths[i], 1, pal->blue);
+        int hov = in_band && pf_pt_in(ui->hover_x, hy_band, lx, ly + sy_off, widths[i], 20);
+        int ldy = (hov && ui->mouse_down) ? 1 : 0;
+        if (hov) dp_ui_fill_rect(cb, W, CH, lx - 4, ly + sy_off, widths[i] + 8, 20, pal->hover);
+        dp_font_draw(cb, W, CH, lx, dy + ldy, DP_FONT_13_5, hov ? pal->ink : pal->blue, labels[i]);
+        dp_ui_fill_rect(cb, W, CH, lx, dy + ldy + dp_font_baseline(DP_FONT_13_5) + 3,
+                        widths[i], hov ? 2 : 1, pal->blue);
       }
       lx += widths[i];
     }
     first = last + 1;
   }
   return lines > 0 ? 20 + (lines - 1) * 24 : 20;
+}
+
+/* Inline .pf-confirm box for signing out on this device */
+static int pf_signout_confirm_pass(
+  dp_profile_ui *ui,
+  uint32_t *cb, int W, int CH,
+  int col_x, int col_w, int cy, int sy_off,
+  const dp_theme_palette *pal, int record_stops
+) {
+  const char *prompt = "Sign out on this device?";
+  const char *keep_lbl = "Keep signed in";
+  const char *out_lbl = "Sign out";
+  int keep_w = dp_font_measure(DP_FONT_15, keep_lbl) + 32;
+  int out_w = dp_font_measure(DP_FONT_15, out_lbl) + 32;
+  int bh = PF_ROW_BTN_H;
+  int pad = 14;
+  int pw = dp_font_measure(DP_FONT_15, prompt);
+  int btns_w = keep_w + 10 + out_w;
+  int inner_w = col_w - 4 - 32;
+  int stacked = (pw + 16 + btns_w > inner_w);
+  int box_h = stacked ? (pad + 20 + 12 + bh + pad) : (pad * 2 + bh);
+  int keep_x, out_x, btn_y;
+  if (!stacked) {
+    out_x = col_x + col_w - 2 - 16 - out_w;
+    keep_x = out_x - 10 - keep_w;
+    btn_y = cy + (box_h - bh) / 2;
+  } else {
+    keep_x = col_x + 2 + 16;
+    out_x = keep_x + keep_w + 10;
+    btn_y = cy + pad + 20 + 12;
+  }
+  if (record_stops) {
+    pf_add_stop(ui, PF_INT_SIGNOUT_KEEP, 0, keep_x, btn_y, keep_w, bh);
+    pf_add_stop(ui, PF_INT_SIGNOUT_CONFIRM, 0, out_x, btn_y, out_w, bh);
+  }
+  if (cb && pal) {
+    int in_band = pf_in_band(ui);
+    int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
+    dp_ui_draw_notched_box(cb, W, CH, col_x + 2, cy + sy_off, col_w - 4, box_h, pal->paper, pal->line, 2);
+    int py = stacked ? (cy + pad) : (cy + (box_h - 20) / 2);
+    int pmax = stacked ? inner_w : (keep_x - (col_x + 18) - 12);
+    if (pmax < 60) pmax = 60;
+    dp_font_draw_clipped(cb, W, CH, col_x + 18, py + sy_off + dp_font_line_top(DP_FONT_15, 20),
+                         pmax, DP_FONT_15, pal->ink, prompt);
+    int khov = in_band && pf_pt_in(ui->hover_x, hy_band, keep_x, btn_y + sy_off, keep_w, bh);
+    int ohov = in_band && pf_pt_in(ui->hover_x, hy_band, out_x, btn_y + sy_off, out_w, bh);
+    pf_draw_btn(cb, W, CH, keep_x, btn_y + sy_off, keep_w, bh, keep_lbl, 0, khov, ui->mouse_down, pal);
+    pf_draw_btn(cb, W, CH, out_x, btn_y + sy_off, out_w, bh, out_lbl, 1, ohov, ui->mouse_down, pal);
+  }
+  return box_h;
 }
 
 /* Own ProfileCard.astro view */
@@ -536,13 +704,16 @@ static int pf_own_pass(
   int record_stops
 ) {
   int signed_in = view && view->signed_in;
+  int in_band = pf_in_band(ui);
+  int hy_band = in_band ? (ui->hover_y - ui->last_band_y) : -100000;
 
   /* Signed-out centered door (.pf-door, max-width 452px, vertically centered) */
   if (!signed_in) {
     int door_w = col_w < DP_TOK_DOOR_INNER_W ? col_w : DP_TOK_DOOR_INNER_W;
     int door_x = col_x + (col_w - door_w) / 2;
     int door_h = pf_door_measure_height(ui, view, door_w);
-    int cy = (ui->last_band_h > door_h + 48) ? ((ui->last_band_h - door_h) / 2) : 28;
+    int top_pad = pf_title_y(ui);
+    int cy = (ui->last_band_h > door_h + 48) ? ((ui->last_band_h - door_h) / 2) : top_pad;
 
     const char *title = "Profile";
     int tw = dp_font_measure(DP_FONT_24, title);
@@ -598,9 +769,7 @@ static int pf_own_pass(
         int bh = DP_TOK_BTN_H;
         if (record_stops) pf_add_stop(ui, WAY_ACTS[i], 0, bx, cy, bw, bh);
         if (cb && pal) {
-          int hy_doc = (ui->hover_y >= ui->last_band_y && ui->hover_y < ui->last_band_y + ui->last_band_h)
-            ? (ui->hover_y - ui->last_band_y + ui->scroll_px) : -100000;
-          int hov = pf_pt_in(ui->hover_x, hy_doc, bx, cy, bw, bh);
+          int hov = in_band && pf_pt_in(ui->hover_x, hy_band, bx, cy + sy_off, bw, bh);
           pf_draw_btn(cb, W, CH, bx, cy + sy_off, bw, bh, WAY_LABELS[i], 0, hov, ui->mouse_down, pal);
         }
         cy += bh + (i == 0 ? 12 : 0);
@@ -631,16 +800,42 @@ static int pf_own_pass(
 
     if (ui->lookup_editing) {
       cy += 14;
-      int ix = door_x + 2, iw = door_w - 4, ih = DP_TOK_BTN_H;
-      if (record_stops) pf_add_stop(ui, DP_PROFILE_ACT_VIEW_PLAYER, 0, ix, cy, iw, ih);
+      int vbw = dp_font_measure(DP_FONT_15, "View") + 32;
+      int ix = door_x + 2;
+      int ih = PF_ROW_BTN_H;
+      int iw = door_w - 4 - vbw - 10;
+      if (iw < 120) iw = 120;
+      int vx = ix + iw + 10;
+      if (record_stops) {
+        pf_add_stop(ui, DP_PROFILE_ACT_VIEW_PLAYER, 0, ix, cy, iw, ih);
+        pf_add_stop(ui, PF_INT_VIEW_SUBMIT, 0, vx, cy, vbw, ih);
+      }
       if (cb && pal) {
         dp_ui_draw_notched_box(cb, W, CH, ix, cy + sy_off, iw, ih, pal->paper, pal->blue, 2);
         char qbuf[80];
-        snprintf(qbuf, sizeof qbuf, "%s_", ui->player_query);
-        dp_font_draw_clipped(cb, W, CH, ix + 14, cy + sy_off + dp_font_line_top(DP_FONT_15, ih),
-                             iw - 28, DP_FONT_15, pal->ink, qbuf);
+        uint32_t qcol;
+        if (ui->player_query[0]) {
+          snprintf(qbuf, sizeof qbuf, "%s_", ui->player_query);
+          qcol = pal->ink;
+        } else {
+          snprintf(qbuf, sizeof qbuf, "Player name");
+          qcol = pal->dim;
+        }
+        dp_font_draw_clipped(cb, W, CH, ix + 12, cy + sy_off + dp_font_line_top(DP_FONT_15, ih),
+                             iw - 24, DP_FONT_15, qcol, qbuf);
+        int vhov = in_band && pf_pt_in(ui->hover_x, hy_band, vx, cy + sy_off, vbw, ih);
+        pf_draw_btn(cb, W, CH, vx, cy + sy_off, vbw, ih, "View", ui->player_query[0] != '\0',
+                    vhov, ui->mouse_down, pal);
       }
       cy += ih;
+      if (view && view->input_mode == DP_UI_INPUT_PAD) {
+        cy += 6;
+        if (cb && pal) {
+          pf_draw_centered_wrapped(cb, W, CH, door_x, cy + sy_off, door_w, 20, DP_FONT_13_5,
+                                   pal->dim, "Requires keyboard");
+        }
+        cy += 20;
+      }
     }
 
     if (view && view->drag_hover && cb && pal) {
@@ -651,11 +846,11 @@ static int pf_own_pass(
       dp_font_draw(cb, W, CH, dx + (dw - dmw) / 2, dy + dp_font_line_top(DP_FONT_13_5, 32),
                    DP_FONT_13_5, pal->ink, dm);
     }
-    return cy + 28;
+    return cy + DP_TOK_FADE_TROPHIES_BOT_PX;
   }
 
   /* Signed-in view (#pf-in, 760px column) */
-  int cy = 30;
+  int cy = pf_title_y(ui);
   const char *title = (view->player_name && view->player_name[0]) ? view->player_name : "Profile";
   ui->title_top = cy;
   ui->title_bot = cy + 32;
@@ -715,21 +910,20 @@ static int pf_own_pass(
         }
       }
       int ry = box_y + head_h;
-      int item_y[64], item_h[64];
+      int item_y[64];
+      pf_ach_metrics metrics[64];
       char none_txt[180];
       snprintf(none_txt, sizeof none_txt, "None yet. Play %.80s and they'll show up here.", g->title);
       if (earned_n == 0) {
         int nl = pf_draw_wrapped(NULL, 0, 0, 0, 0, col_w - 36, 20, DP_FONT_13_5, 0, none_txt);
-        ry += 24 + (nl > 0 ? nl : 1) * 20;
+        ry += 2 + 24 + (nl > 0 ? nl : 1) * 20;
       } else {
         for (int k = 0; k < earned_n; k++) {
           const dp_catalog_achievement *ac = &g->achievements[earned_idx[k]];
-          int tw = col_w - 150;
-          if (tw < 100) tw = 100;
-          int dl = ac->description[0] ? pf_draw_wrapped(NULL, 0, 0, 0, 0, tw, 20, DP_FONT_13_5, 0, ac->description) : 0;
+          ry += 2; /* 2px divider spacing above each item */
+          pf_measure_ach_item(col_w, ac->title, ac->description, ac->timestamp_ms, &metrics[k]);
           item_y[k] = ry;
-          item_h[k] = 24 + 20 + (dl > 0 ? 4 + dl * 20 : 0);
-          ry += item_h[k];
+          ry += metrics[k].h;
         }
       }
       int bh = ry - box_y;
@@ -740,9 +934,14 @@ static int pf_own_pass(
       }
       if (cb && pal) {
         dp_ui_draw_notched_box(cb, W, CH, col_x + 2, box_y + sy_off, col_w - 4, bh, pal->paper, pal->line, 2);
-        int dy_t = box_y + sy_off + dp_font_line_top(DP_FONT_15, head_h);
-        dp_font_draw_clipped(cb, W, CH, col_x + 18, dy_t, col_w - 120, DP_FONT_15, pal->blue, g->title);
-        dp_ui_fill_rect(cb, W, CH, col_x + 18, dy_t + dp_font_baseline(DP_FONT_15) + 3, tw_title, 1, pal->blue);
+        int ghov = in_band && pf_pt_in(ui->hover_x, hy_band, col_x + 18, box_y + 10 + sy_off, tw_title, 26);
+        int gdy = (ghov && ui->mouse_down) ? 1 : 0;
+        if (ghov) dp_ui_fill_rect(cb, W, CH, col_x + 14, box_y + 10 + sy_off, tw_title + 8, 26, pal->hover);
+        int dy_t = box_y + sy_off + gdy + dp_font_line_top(DP_FONT_15, head_h);
+        dp_font_draw_clipped(cb, W, CH, col_x + 18, dy_t, col_w - 120, DP_FONT_15,
+                             ghov ? pal->ink : pal->blue, g->title);
+        dp_ui_fill_rect(cb, W, CH, col_x + 18, dy_t + dp_font_baseline(DP_FONT_15) + 3,
+                        tw_title, ghov ? 2 : 1, pal->blue);
         char cnt[48];
         snprintf(cnt, sizeof cnt, "%u of %u", (unsigned)g->achievements_earned, (unsigned)g->achievement_count);
         int cw = dp_font_measure(DP_FONT_13_5, cnt);
@@ -750,29 +949,13 @@ static int pf_own_pass(
                      DP_FONT_13_5, pal->dim, cnt);
         if (earned_n == 0) {
           dp_ui_fill_rect(cb, W, CH, col_x + 2, box_y + head_h + sy_off, col_w - 4, 2, pal->line);
-          pf_draw_wrapped(cb, W, CH, col_x + 18, box_y + head_h + 12 + sy_off, col_w - 36, 20, DP_FONT_13_5,
+          pf_draw_wrapped(cb, W, CH, col_x + 18, box_y + head_h + 14 + sy_off, col_w - 36, 20, DP_FONT_13_5,
                           pal->dim, none_txt);
         } else {
           for (int k = 0; k < earned_n; k++) {
             const dp_catalog_achievement *ac = &g->achievements[earned_idx[k]];
-            dp_ui_fill_rect(cb, W, CH, col_x + 2, item_y[k] + sy_off, col_w - 4, 2, pal->line);
-            pf_draw_star(cb, W, CH, col_x + 18, item_y[k] + sy_off + 15, pal->blue);
-            char day[32];
-            pf_format_day(ac->timestamp_ms, day, sizeof day);
-            int dw = day[0] ? dp_font_measure(DP_FONT_12_5, day) : 0;
-            if (day[0]) {
-              dp_font_draw(cb, W, CH, col_x + col_w - 18 - dw,
-                           item_y[k] + sy_off + 12 + dp_font_line_top(DP_FONT_12_5, 20),
-                           DP_FONT_12_5, pal->dim, day);
-            }
-            int tw = col_w - 60 - dw - 16;
-            if (tw < 100) tw = 100;
-            dp_font_draw_clipped(cb, W, CH, col_x + 42, item_y[k] + sy_off + 12 + dp_font_line_top(DP_FONT_15, 20),
-                                 tw, DP_FONT_15, pal->ink, ac->title);
-            if (ac->description[0]) {
-              pf_draw_wrapped(cb, W, CH, col_x + 42, item_y[k] + sy_off + 36, tw, 20, DP_FONT_13_5,
-                              pal->dim, ac->description);
-            }
+            pf_draw_ach_item(cb, W, CH, col_x, col_w, item_y[k], sy_off,
+                             ac->title, ac->description, &metrics[k], pal);
           }
         }
       }
@@ -810,18 +993,22 @@ static int pf_own_pass(
     "Get games", "Browse and install signed Dreamport releases.", 0, "Get games", 0, DP_PROFILE_ACT_GET_GAMES
   };
   dev_rows[3] = (pf_row_spec){
-    "View a player", "Type a player name and press Enter.", 3, NULL, 0, DP_PROFILE_ACT_VIEW_PLAYER
+    "View a player",
+    (view->input_mode == DP_UI_INPUT_PAD) ? "Requires keyboard." : "Type a player name and press Enter.",
+    3, NULL, 0, DP_PROFILE_ACT_VIEW_PLAYER
   };
   cy += pf_box_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, dev_rows, 4, pal, record_stops);
 
-  /* Footer .card-note links (Sync now · Sign out · Your privacy) */
+  /* Footer .card-note links or inline Sign out confirmation */
   cy += 18;
-  {
+  if (ui->confirm_sign_out) {
+    cy += pf_signout_confirm_pass(ui, cb, W, CH, col_x, col_w, cy, sy_off, pal, record_stops);
+  } else {
     static const char *const FOOT_LBLS[3] = { "Sync now", "Sign out", "Your privacy" };
     static const int FOOT_ACTS[3] = { DP_PROFILE_ACT_SYNC_NOW, DP_PROFILE_ACT_SIGN_OUT, DP_PROFILE_ACT_PRIVACY };
     cy += pf_draw_link_row(ui, cb, W, CH, col_x, col_w, cy, sy_off, 0, FOOT_LBLS, FOOT_ACTS, 3, pal, record_stops);
   }
-  return cy + 36;
+  return cy + DP_TOK_FADE_TROPHIES_BOT_PX;
 }
 
 static void pf_draw_back(const dp_profile_ui *ui, const dp_profile_view *view, int W, int H,
@@ -832,6 +1019,11 @@ static void pf_draw_back(const dp_profile_ui *ui, const dp_profile_view *view, i
   int bdy = (back_hov && ui->mouse_down) ? 2 : 0;
   dp_ui_draw_corner_for(fb, W, H, ui->last_back_x, ui->last_back_y + bdy, ui->last_back_w, ui->last_back_h,
                         DP_HINT_BACK, mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
+  if (ui->keyed && ui->focus_back) {
+    dp_ui_draw_outline(fb, W, H, ui->last_back_x + 2, ui->last_back_y + bdy + 2,
+                       ui->last_back_w - 4, ui->last_back_h - 4,
+                       DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+  }
 }
 
 /* the logo and the sound's button, which stay where they stand while the view comes and goes */
@@ -869,6 +1061,7 @@ void dp_profile_ui_init(dp_profile_ui *ui) {
   ui->hover_y = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
+  ui->motion = DP_MOTION_FULL;
   ui->soft_flow = -1;
 }
 
@@ -889,18 +1082,56 @@ void dp_profile_ui_free(dp_profile_ui *ui) {
   ui->base_pixels = NULL;
   ui->base_cap = 0;
   dp_ui_bg_cache_free(&ui->bg_cache);
+  dp_ui_fade_buf_free(&ui->fade_buf);
+}
+
+static void pf_refresh_scroll_bounds(dp_profile_ui *ui) {
+  int W = 0, H = 0;
+  pf_dims(ui, &W, &H);
+  int small = W < DP_TOK_BP_NARROW_W;
+  int top_h = small ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
+  int bot_h = small ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
+  int band_h = H - top_h - bot_h;
+  if (band_h < 80) band_h = 80;
+  ui->last_band_y = top_h;
+  ui->last_band_h = band_h;
+  if (ui->last_content_h > 0) {
+    ui->max_scroll = ui->last_content_h > band_h ? (ui->last_content_h - band_h) : 0;
+  }
+  pf_sync_scroll_vis(ui);
 }
 
 void dp_profile_ui_set_viewport(dp_profile_ui *ui, int w, int h) {
-  if (!ui || w <= 0 || h <= 0) return;
+  if (!ui) return;
+  if (w < 320) w = 320;
+  if (h < 240) h = 240;
   ui->vp_w = w;
   ui->vp_h = h;
+  pf_refresh_scroll_bounds(ui);
 }
 
 void dp_profile_ui_set_theme(dp_profile_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
   if (!ui) return;
   ui->theme_pref = pref;
   ui->theme_mode = mode;
+}
+
+void dp_profile_ui_set_keyed(dp_profile_ui *ui, int keyed) {
+  if (!ui) return;
+  ui->keyed = keyed ? 1 : 0;
+}
+
+void dp_profile_ui_set_motion(dp_profile_ui *ui, dp_motion_pref motion) {
+  if (!ui) return;
+  ui->motion = motion;
+  if (motion == DP_MOTION_CALM) {
+    ui->scroll_vis = (double)ui->scroll_px;
+    ui->last_scroll_target = ui->scroll_px;
+  }
+}
+
+int dp_profile_ui_last_sound(const dp_profile_ui *ui) {
+  return ui ? ui->last_sound : -1;
 }
 
 void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error) {
@@ -911,10 +1142,34 @@ void dp_profile_ui_set_note(dp_profile_ui *ui, const char *note, int is_error) {
 
 void dp_profile_ui_set_player_mode(dp_profile_ui *ui, int is_player) {
   if (!ui) return;
-  ui->is_player = is_player ? 1 : 0;
-  ui->focus = 0;
-  ui->scroll_px = 0;
+  int next = is_player ? 1 : 0;
+  if (next == 1 && ui->is_player == 0) {
+    ui->return_focus = ui->focus;
+    ui->return_scroll = ui->scroll_px;
+    ui->return_focus_back = ui->focus_back;
+    ui->is_player = 1;
+    ui->focus = 0;
+    ui->focus_back = 0;
+    ui->scroll_px = 0;
+    ui->scroll_vis = 0.0;
+    ui->last_scroll_target = 0;
+  } else if (next == 0 && ui->is_player == 1) {
+    ui->is_player = 0;
+    ui->focus = ui->return_focus;
+    ui->focus_back = ui->return_focus_back;
+    ui->scroll_px = ui->return_scroll;
+    ui->scroll_vis = (double)ui->scroll_px;
+    ui->last_scroll_target = ui->scroll_px;
+  } else {
+    ui->is_player = next;
+    ui->focus = 0;
+    ui->focus_back = 0;
+    ui->scroll_px = 0;
+    ui->scroll_vis = 0.0;
+    ui->last_scroll_target = 0;
+  }
   ui->lookup_editing = 0;
+  ui->confirm_sign_out = 0;
 }
 
 void dp_profile_ui_set_mouse_down(dp_profile_ui *ui, int mouse_down) {
@@ -930,6 +1185,7 @@ void dp_profile_ui_begin_open(
   dp_motion_pref motion
 ) {
   if (!ui) return;
+  ui->motion = motion;
   ui->anim_motion = motion;
   ui->view_phase = 1;
   ui->view_ms = 0u;
@@ -959,6 +1215,8 @@ void dp_profile_ui_set_bare_underlay(dp_profile_ui *ui, const uint32_t *bare, in
 
 void dp_profile_ui_begin_close(dp_profile_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
+  if (ui->view_phase == 2 || ui->view_phase == 3) return;
+  ui->motion = motion;
   ui->anim_motion = motion;
   ui->labels_from = (ui->view_phase == 1 && !ui->replacing) ? dp_ui_labels_open_level(ui->view_ms) : 0.0;
   ui->open_ms = (ui->view_phase == 1) ? ui->view_ms : VIEW_OPEN_ALL_MS;
@@ -968,6 +1226,7 @@ void dp_profile_ui_begin_close(dp_profile_ui *ui, dp_motion_pref motion) {
 
 void dp_profile_ui_begin_replace(dp_profile_ui *ui, dp_motion_pref motion) {
   if (!ui) return;
+  ui->motion = motion;
   ui->anim_motion = motion;
   ui->view_phase = 1;
   ui->view_ms = 0u;
@@ -977,6 +1236,8 @@ void dp_profile_ui_begin_replace(dp_profile_ui *ui, dp_motion_pref motion) {
 
 void dp_profile_ui_tick(dp_profile_ui *ui, uint32_t dt_ms) {
   if (!ui) return;
+  ui->scroll_ticked = 1;
+  (void)dp_ui_smooth_scroll_step(&ui->scroll_vis, (double)ui->scroll_px, dt_ms, ui->motion == DP_MOTION_CALM);
   if (ui->soft_ms > 0u) {
     ui->soft_ms += dt_ms;
     if (ui->soft_ms > PF_SOFT_MS) ui->soft_ms = 0u;
@@ -1014,19 +1275,28 @@ void dp_profile_ui_text_input(dp_profile_ui *ui, const char *utf8_text, int back
   }
 }
 
-int dp_profile_ui_scroll_pixels(dp_profile_ui *ui, int dy) {
+static int pf_scroll_by(dp_profile_ui *ui, int dy, int immediate) {
   if (!ui || dy == 0) return 0;
+  pf_refresh_scroll_bounds(ui);
   int next = ui->scroll_px + dy;
   if (next < 0) next = 0;
   if (next > ui->max_scroll) next = ui->max_scroll;
   if (next == ui->scroll_px) return 0;
-  ui->scroll_px = next;
+  pf_set_scroll_target(ui, next);
+  if (immediate) {
+    ui->scroll_vis = (double)ui->scroll_px;
+    ui->last_scroll_target = ui->scroll_px;
+  }
   return 1;
+}
+
+int dp_profile_ui_scroll_pixels(dp_profile_ui *ui, int dy) {
+  return pf_scroll_by(ui, dy, 1);
 }
 
 int dp_profile_ui_scroll_wheel(dp_profile_ui *ui, int wheel_y) {
   if (!ui || wheel_y == 0) return 0;
-  return dp_profile_ui_scroll_pixels(ui, wheel_y > 0 ? -PF_WHEEL_STEP : PF_WHEEL_STEP);
+  return pf_scroll_by(ui, wheel_y > 0 ? -PF_WHEEL_STEP : PF_WHEEL_STEP, 0);
 }
 
 static void pf_layout_bars(dp_profile_ui *ui, const dp_profile_view *view, int W, int H, int *out_top, int *out_bot, int *out_col_x, int *out_col_w) {
@@ -1036,7 +1306,7 @@ static void pf_layout_bars(dp_profile_ui *ui, const dp_profile_view *view, int W
   int band_h = H - top_h - bot_h;
   if (band_h < 80) band_h = 80;
   int max_w = W < DP_TOK_COL_MAX_W ? W : DP_TOK_COL_MAX_W;
-  int pad = W <= DP_TOK_BP_PHONE_W ? DP_TOK_COL_PAD_NARROW_X : DP_TOK_COL_PAD_X;
+  int pad = W <= DP_TOK_BP_PHONE_W ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
   int col_x = (W - max_w) / 2 + pad;
   int col_w = max_w - pad * 2;
   if (col_w < 200) col_w = 200;
@@ -1063,11 +1333,21 @@ static void pf_render_content_into(
   const dp_theme_palette *pal
 ) {
   int CH = ui->last_band_h;
+  int vis_scroll = pf_vis_scroll(ui);
+  int fade_top = (vis_scroll > 0) ? DP_TOK_FADE_TROPHIES_TOP_PX : 0;
+  int fade_bot = (ui->max_scroll > 0 && vis_scroll < ui->max_scroll) ? DP_TOK_FADE_TROPHIES_BOT_PX : 0;
+  if (fade_top > 0 || fade_bot > 0) {
+    dp_ui_fade_capture(&ui->fade_buf, fb, W, H, col_x - 6, top_h, col_w + 12, CH, fade_top, fade_bot);
+  }
   uint32_t *cb = fb + (size_t)top_h * (size_t)W;
-  (void)pf_content_pass(ui, view, player, cb, W, CH, col_x, col_w, -ui->scroll_px, pal, 0);
-  if (ui->keyed && ui->focus >= 0 && ui->focus < ui->stop_count) {
-    dp_ui_draw_outline(cb, W, CH, ui->stop_x[ui->focus], ui->stop_y[ui->focus] - ui->scroll_px,
-                       ui->stop_w[ui->focus], ui->stop_h[ui->focus], 4, 2, pal->blue);
+  (void)pf_content_pass(ui, view, player, cb, W, CH, col_x, col_w, -vis_scroll, pal, 0);
+  if (ui->keyed && !ui->focus_back && ui->focus >= 0 && ui->focus < ui->stop_count) {
+    dp_ui_draw_outline(cb, W, CH, ui->stop_x[ui->focus], ui->stop_y[ui->focus] - vis_scroll,
+                       ui->stop_w[ui->focus], ui->stop_h[ui->focus],
+                       DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+  }
+  if (fade_top > 0 || fade_bot > 0) {
+    dp_ui_fade_apply(&ui->fade_buf, fb, W, H, col_x - 6, top_h, col_w + 12, CH, fade_top, fade_bot);
   }
   pf_draw_bars(ui, view, W, H, top_h, bot_h, pal, fb);
 }
@@ -1084,11 +1364,16 @@ void dp_profile_ui_render(
   pf_layout_bars(ui, view, W, H, &top_h, &bot_h, &col_x, &col_w);
 
   int content_h = pf_content_pass(ui, view, player, NULL, 0, 0, col_x, col_w, 0, NULL, 1);
+  ui->last_content_h = content_h;
   ui->max_scroll = content_h > ui->last_band_h ? (content_h - ui->last_band_h) : 0;
-  if (ui->scroll_px < 0) ui->scroll_px = 0;
-  if (ui->scroll_px > ui->max_scroll) ui->scroll_px = ui->max_scroll;
-  if (ui->focus >= ui->stop_count && ui->stop_count > 0) ui->focus = ui->stop_count - 1;
-  if (ui->focus < 0) ui->focus = 0;
+  pf_sync_scroll_vis(ui);
+  if (ui->stop_count == 0) {
+    ui->focus = 0;
+    ui->focus_back = 1;
+  } else {
+    if (ui->focus >= ui->stop_count) ui->focus = ui->stop_count - 1;
+    if (ui->focus < 0) ui->focus = 0;
+  }
 
   uint32_t *fb = pf_fb(ui, W, H);
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
@@ -1101,6 +1386,7 @@ void dp_profile_ui_render(
   if (ui->soft_flow != -1 && flow_now != ui->soft_flow && flow_now != -2 && ui->soft_flow != -2) ui->soft_ms = 1u;
   ui->soft_flow = flow_now;
 
+  int vis_scroll = pf_vis_scroll(ui);
   int need = W * H;
   if (ui->base_cap < need) {
     uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
@@ -1116,7 +1402,7 @@ void dp_profile_ui_render(
       double e = pf_bezier(0.0, 0.0, 0.58, 1.0, t > 1.0 ? 1.0 : t);
       uint8_t a = (uint8_t)(e * 255.0 + 0.5);
       /* with the 4 px around them, as the boxes' borders reach past their rows; nothing else stands that close */
-      int y0 = top_h + ui->soft_top - 4 - ui->scroll_px, y1 = top_h + ui->soft_bot + 4 - ui->scroll_px;
+      int y0 = top_h + ui->soft_top - 4 - vis_scroll, y1 = top_h + ui->soft_bot + 4 - vis_scroll;
       if (y0 < top_h) y0 = top_h;
       if (y1 > top_h + ui->last_band_h) y1 = top_h + ui->last_band_h;
       for (int y = y0; y < y1; y++) {
@@ -1151,14 +1437,23 @@ void dp_profile_ui_render(
       memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
       memcpy(ui->layer_pixels, fb, (size_t)need * sizeof(uint32_t));
       int CH = ui->last_band_h;
+      int fade_top = (vis_scroll > 0) ? DP_TOK_FADE_TROPHIES_TOP_PX : 0;
+      int fade_bot = (ui->max_scroll > 0 && vis_scroll < ui->max_scroll) ? DP_TOK_FADE_TROPHIES_BOT_PX : 0;
+      if (fade_top > 0 || fade_bot > 0) {
+        dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, W, H, col_x - 6, top_h, col_w + 12, CH, fade_top, fade_bot);
+      }
       uint32_t *cb = ui->layer_pixels + (size_t)top_h * (size_t)W;
-      (void)pf_content_pass(ui, view, player, cb, W, CH, col_x, col_w, -ui->scroll_px, pal, 0);
-      if (ui->keyed && ui->focus >= 0 && ui->focus < ui->stop_count) {
-        dp_ui_draw_outline(cb, W, CH, ui->stop_x[ui->focus], ui->stop_y[ui->focus] - ui->scroll_px,
-                           ui->stop_w[ui->focus], ui->stop_h[ui->focus], 4, 2, pal->blue);
+      (void)pf_content_pass(ui, view, player, cb, W, CH, col_x, col_w, -vis_scroll, pal, 0);
+      if (ui->keyed && !ui->focus_back && ui->focus >= 0 && ui->focus < ui->stop_count) {
+        dp_ui_draw_outline(cb, W, CH, ui->stop_x[ui->focus], ui->stop_y[ui->focus] - vis_scroll,
+                           ui->stop_w[ui->focus], ui->stop_h[ui->focus],
+                           DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+      }
+      if (fade_top > 0 || fade_bot > 0) {
+        dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, W, H, col_x - 6, top_h, col_w + 12, CH, fade_top, fade_bot);
       }
       int band0 = top_h, band1 = top_h + CH;
-      int ty0 = top_h + ui->title_top - ui->scroll_px, ty1 = top_h + ui->title_bot - ui->scroll_px;
+      int ty0 = top_h + ui->title_top - vis_scroll, ty1 = top_h + ui->title_bot - vis_scroll;
       if (ty0 < band0) ty0 = band0;
       if (ty1 > band1) ty1 = band1;
       if (ty1 < ty0) ty1 = ty0;
@@ -1197,25 +1492,84 @@ void dp_profile_ui_render(
 
 static void pf_ensure_visible(dp_profile_ui *ui, int idx) {
   if (idx < 0 || idx >= ui->stop_count) return;
-  int top = ui->stop_y[idx] - 16;
-  int bot = ui->stop_y[idx] + ui->stop_h[idx] + 16;
-  if (top < ui->scroll_px) ui->scroll_px = top < 0 ? 0 : top;
-  else if (bot > ui->scroll_px + ui->last_band_h) ui->scroll_px = bot - ui->last_band_h;
-  if (ui->scroll_px < 0) ui->scroll_px = 0;
-  if (ui->scroll_px > ui->max_scroll) ui->scroll_px = ui->max_scroll;
+  int pad_top = (ui->last_band_h > DP_TOK_FADE_TROPHIES_TOP_PX + DP_TOK_FADE_TROPHIES_BOT_PX + ui->stop_h[idx] + 24)
+    ? (DP_TOK_FADE_TROPHIES_TOP_PX + 8) : 16;
+  int pad_bot = (ui->last_band_h > DP_TOK_FADE_TROPHIES_TOP_PX + DP_TOK_FADE_TROPHIES_BOT_PX + ui->stop_h[idx] + 24)
+    ? (DP_TOK_FADE_TROPHIES_BOT_PX + 8) : 16;
+  int top = ui->stop_y[idx] - pad_top;
+  int bot = ui->stop_y[idx] + ui->stop_h[idx] + pad_bot;
+  int target = ui->scroll_px;
+  if (top < target) target = top < 0 ? 0 : top;
+  else if (bot > target + ui->last_band_h) target = bot - ui->last_band_h;
+  pf_set_scroll_target(ui, target);
 }
 
-static int pf_trigger_stop(dp_profile_ui *ui, const dp_player_view *player, int idx) {
+static int pf_find_stop_by_act(const dp_profile_ui *ui, int act) {
+  for (int i = 0; i < ui->stop_count; i++) {
+    if (ui->stop_act[i] == act) return i;
+  }
+  return -1;
+}
+
+static int pf_trigger_stop(
+  dp_profile_ui *ui,
+  const dp_profile_view *view,
+  const dp_player_view *player,
+  int col_x,
+  int col_w,
+  int idx
+) {
   if (idx < 0 || idx >= ui->stop_count) return DP_PROFILE_ACT_NONE;
   int act = ui->stop_act[idx];
+  if (act == PF_INT_SIGNOUT_KEEP) {
+    ui->confirm_sign_out = 0;
+    ui->last_sound = DP_UI_SND_CLOSE;
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (act == PF_INT_SIGNOUT_CONFIRM) {
+    ui->confirm_sign_out = 0;
+    ui->last_sound = DP_UI_SND_CLOSE;
+    return DP_PROFILE_ACT_SIGN_OUT;
+  }
+  if (act == DP_PROFILE_ACT_SIGN_OUT) {
+    ui->confirm_sign_out = 1;
+    ui->confirm_choice = 0;
+    int ch = pf_content_pass(ui, view, player, NULL, 0, 0, col_x, col_w, 0, NULL, 1);
+    ui->last_content_h = ch;
+    ui->max_scroll = ch > ui->last_band_h ? (ch - ui->last_band_h) : 0;
+    int keep_idx = pf_find_stop_by_act(ui, PF_INT_SIGNOUT_KEEP);
+    if (keep_idx >= 0) {
+      ui->focus = keep_idx;
+      ui->focus_back = 0;
+      pf_ensure_visible(ui, keep_idx);
+    } else {
+      pf_set_scroll_target(ui, ui->max_scroll);
+    }
+    ui->last_sound = DP_UI_SND_TICK;
+    return DP_PROFILE_ACT_NONE;
+  }
   if (act == DP_PROFILE_ACT_GAME_TROPHIES) {
     ui->selected_game_idx = ui->stop_arg[idx];
     ui->last_sound = DP_UI_SND_OPEN;
     return act;
   }
+  if (act == PF_INT_VIEW_SUBMIT) {
+    if (ui->player_query[0]) {
+      ui->lookup_editing = 0;
+      ui->last_sound = DP_UI_SND_OPEN;
+      return DP_PROFILE_ACT_VIEW_PLAYER;
+    }
+    ui->lookup_editing = 1;
+    ui->last_sound = DP_UI_SND_EMPTY;
+    return DP_PROFILE_ACT_NONE;
+  }
   if (act == DP_PROFILE_ACT_VIEW_PLAYER) {
     if (!ui->lookup_editing) {
       ui->lookup_editing = 1;
+      int ch = pf_content_pass(ui, view, player, NULL, 0, 0, col_x, col_w, 0, NULL, 1);
+      ui->last_content_h = ch;
+      ui->max_scroll = ch > ui->last_band_h ? (ch - ui->last_band_h) : 0;
+      pf_set_scroll_target(ui, ui->max_scroll);
       ui->last_sound = DP_UI_SND_TICK;
       return DP_PROFILE_ACT_NONE;
     }
@@ -1247,6 +1601,7 @@ int dp_profile_ui_step_input(
 ) {
   if (!ui) return DP_PROFILE_ACT_NONE;
   ui->last_sound = -1;
+  if (ui->view_phase == 2 || ui->view_phase == 3) return DP_PROFILE_ACT_NONE;
   if (mouse_x >= 0 && mouse_y >= 0) {
     ui->hover_x = mouse_x;
     ui->hover_y = mouse_y;
@@ -1258,10 +1613,24 @@ int dp_profile_ui_step_input(
   pf_dims(ui, &W, &H);
   pf_layout_bars(ui, view, W, H, &top_h, &bot_h, &col_x, &col_w);
   int content_h = pf_content_pass(ui, view, player, NULL, 0, 0, col_x, col_w, 0, NULL, 1);
+  ui->last_content_h = content_h;
   ui->max_scroll = content_h > ui->last_band_h ? (content_h - ui->last_band_h) : 0;
+  pf_sync_scroll_vis(ui);
 
-  if (ui_keys & DP_UI_SOUND) return DP_PROFILE_ACT_TOGGLE_SOUND;
+  if (ui_keys & DP_UI_THEME) {
+    ui->last_sound = DP_UI_SND_TICK;
+    return DP_PROFILE_ACT_THEME;
+  }
+  if (ui_keys & DP_UI_SOUND) {
+    ui->last_sound = DP_UI_SND_TICK;
+    return DP_PROFILE_ACT_TOGGLE_SOUND;
+  }
   if (ui_keys & DP_UI_BACK) {
+    if (ui->confirm_sign_out) {
+      ui->confirm_sign_out = 0;
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_PROFILE_ACT_NONE;
+    }
     if (ui->lookup_editing) {
       ui->lookup_editing = 0;
       ui->last_sound = DP_UI_SND_CLOSE;
@@ -1273,64 +1642,62 @@ int dp_profile_ui_step_input(
 
   if (mouse_clicked) {
     if (pf_pt_in(mouse_x, mouse_y, ui->last_status.x, ui->last_status.y, ui->last_status.w, ui->last_status.h)) {
+      ui->last_sound = DP_UI_SND_TICK;
       return DP_PROFILE_ACT_TOGGLE_SOUND;
     }
     if (pf_pt_in(mouse_x, mouse_y, ui->last_back_x, ui->last_back_y, ui->last_back_w, ui->last_back_h)) {
       ui->lookup_editing = 0;
+      ui->confirm_sign_out = 0;
+      ui->focus_back = 1;
       ui->last_sound = DP_UI_SND_CLOSE;
       return DP_PROFILE_ACT_BACK;
     }
     if (mouse_y >= ui->last_band_y && mouse_y < ui->last_band_y + ui->last_band_h) {
-      int doc_y = (mouse_y - ui->last_band_y) + ui->scroll_px;
+      int doc_y = (mouse_y - ui->last_band_y) + pf_vis_scroll(ui);
       for (int i = 0; i < ui->stop_count; i++) {
         if (pf_pt_in(mouse_x, doc_y, ui->stop_x[i], ui->stop_y[i], ui->stop_w[i], ui->stop_h[i])) {
           ui->focus = i;
-          if (ui->stop_act[i] != DP_PROFILE_ACT_VIEW_PLAYER) ui->lookup_editing = 0;
-          return pf_trigger_stop(ui, player, i);
+          ui->focus_back = 0;
+          int sa = ui->stop_act[i];
+          if (sa != DP_PROFILE_ACT_VIEW_PLAYER && sa != PF_INT_VIEW_SUBMIT) ui->lookup_editing = 0;
+          if (sa != PF_INT_SIGNOUT_KEEP && sa != PF_INT_SIGNOUT_CONFIRM) ui->confirm_sign_out = 0;
+          return pf_trigger_stop(ui, view, player, col_x, col_w, i);
         }
       }
       ui->lookup_editing = 0;
+      ui->confirm_sign_out = 0;
     }
   }
 
   if (ui->lookup_editing) {
     if (ui_keys & DP_UI_ACTIVATE) {
-      ui->lookup_editing = 0;
       if (ui->player_query[0]) {
+        ui->lookup_editing = 0;
         ui->last_sound = DP_UI_SND_OPEN;
         return DP_PROFILE_ACT_VIEW_PLAYER;
       }
+      ui->last_sound = DP_UI_SND_EMPTY;
     }
     return DP_PROFILE_ACT_NONE;
   }
 
-  if (ui->stop_count > 0) {
-    if (ui_keys & DP_UI_HOME) {
-      ui->focus = 0;
-      ui->scroll_px = 0;
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_PROFILE_ACT_NONE;
-    }
-    if (ui_keys & DP_UI_END) {
-      ui->focus = ui->stop_count - 1;
-      pf_ensure_visible(ui, ui->focus);
-      ui->last_sound = DP_UI_SND_MOVE;
-      return DP_PROFILE_ACT_NONE;
-    }
-    if (ui_keys & (DP_UI_UP | DP_UI_LEFT)) {
-      if (ui->focus > 0) {
-        ui->focus--;
-        pf_ensure_visible(ui, ui->focus);
+  if (ui->confirm_sign_out) {
+    int keep_idx = pf_find_stop_by_act(ui, PF_INT_SIGNOUT_KEEP);
+    int out_idx = pf_find_stop_by_act(ui, PF_INT_SIGNOUT_CONFIRM);
+    if (ui_keys & DP_UI_LEFT) {
+      if (ui->confirm_choice != 0) {
+        ui->confirm_choice = 0;
+        if (keep_idx >= 0) ui->focus = keep_idx;
         ui->last_sound = DP_UI_SND_MOVE;
       } else {
         ui->last_sound = DP_UI_SND_EDGE;
       }
       return DP_PROFILE_ACT_NONE;
     }
-    if (ui_keys & (DP_UI_DOWN | DP_UI_RIGHT)) {
-      if (ui->focus + 1 < ui->stop_count) {
-        ui->focus++;
-        pf_ensure_visible(ui, ui->focus);
+    if (ui_keys & DP_UI_RIGHT) {
+      if (ui->confirm_choice != 1) {
+        ui->confirm_choice = 1;
+        if (out_idx >= 0) ui->focus = out_idx;
         ui->last_sound = DP_UI_SND_MOVE;
       } else {
         ui->last_sound = DP_UI_SND_EDGE;
@@ -1338,8 +1705,99 @@ int dp_profile_ui_step_input(
       return DP_PROFILE_ACT_NONE;
     }
     if (ui_keys & DP_UI_ACTIVATE) {
-      return pf_trigger_stop(ui, player, ui->focus);
+      int chosen = ui->confirm_choice;
+      ui->confirm_sign_out = 0;
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return chosen == 1 ? DP_PROFILE_ACT_SIGN_OUT : DP_PROFILE_ACT_NONE;
     }
+    if (ui_keys & (DP_UI_UP | DP_UI_DOWN | DP_UI_HOME | DP_UI_END)) {
+      ui->confirm_sign_out = 0;
+    } else {
+      return DP_PROFILE_ACT_NONE;
+    }
+  }
+
+  if (ui->stop_count == 0) {
+    ui->focus_back = 1;
+    if (ui_keys & DP_UI_ACTIVATE) {
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_PROFILE_ACT_BACK;
+    }
+    if (ui_keys & (DP_UI_UP | DP_UI_DOWN | DP_UI_LEFT | DP_UI_RIGHT | DP_UI_HOME | DP_UI_END)) {
+      ui->last_sound = DP_UI_SND_EDGE;
+    }
+    return DP_PROFILE_ACT_NONE;
+  }
+
+  if (ui->focus_back) {
+    if (ui_keys & DP_UI_ACTIVATE) {
+      ui->last_sound = DP_UI_SND_CLOSE;
+      return DP_PROFILE_ACT_BACK;
+    }
+    if (ui_keys & (DP_UI_UP | DP_UI_LEFT)) {
+      ui->focus_back = 0;
+      ui->focus = ui->stop_count - 1;
+      pf_ensure_visible(ui, ui->focus);
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_PROFILE_ACT_NONE;
+    }
+    if (ui_keys & DP_UI_HOME) {
+      ui->focus_back = 0;
+      ui->focus = 0;
+      pf_set_scroll_target(ui, 0);
+      ui->last_sound = DP_UI_SND_MOVE;
+      return DP_PROFILE_ACT_NONE;
+    }
+    if (ui_keys & (DP_UI_DOWN | DP_UI_RIGHT | DP_UI_END)) {
+      ui->last_sound = DP_UI_SND_EDGE;
+      return DP_PROFILE_ACT_NONE;
+    }
+    return DP_PROFILE_ACT_NONE;
+  }
+
+  if (ui_keys & DP_UI_HOME) {
+    if (ui->focus == 0 && ui->scroll_px == 0) {
+      ui->last_sound = DP_UI_SND_EDGE;
+    } else {
+      ui->focus = 0;
+      pf_set_scroll_target(ui, 0);
+      ui->last_sound = DP_UI_SND_MOVE;
+    }
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_END) {
+    if (ui->focus == ui->stop_count - 1) {
+      ui->last_sound = DP_UI_SND_EDGE;
+    } else {
+      ui->focus = ui->stop_count - 1;
+      pf_ensure_visible(ui, ui->focus);
+      ui->last_sound = DP_UI_SND_MOVE;
+    }
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (ui_keys & (DP_UI_UP | DP_UI_LEFT)) {
+    if (ui->focus > 0) {
+      ui->focus--;
+      pf_ensure_visible(ui, ui->focus);
+      ui->last_sound = DP_UI_SND_MOVE;
+    } else {
+      ui->last_sound = DP_UI_SND_EDGE;
+    }
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (ui_keys & (DP_UI_DOWN | DP_UI_RIGHT)) {
+    if (ui->focus + 1 < ui->stop_count) {
+      ui->focus++;
+      pf_ensure_visible(ui, ui->focus);
+      ui->last_sound = DP_UI_SND_MOVE;
+    } else {
+      ui->focus_back = 1;
+      ui->last_sound = DP_UI_SND_MOVE;
+    }
+    return DP_PROFILE_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_ACTIVATE) {
+    return pf_trigger_stop(ui, view, player, col_x, col_w, ui->focus);
   }
   return DP_PROFILE_ACT_NONE;
 }

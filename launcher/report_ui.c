@@ -102,6 +102,85 @@ static int sub_gap(void) {
   return gap > 0 ? gap : 0;
 }
 
+static void emit_sound(dp_report_ui *ui, int snd) {
+  if (ui) ui->last_sound = snd;
+}
+
+static void sync_scroll_external(dp_report_ui *ui) {
+  if (!ui) return;
+  if (ui->scroll_top != ui->scroll_last_top) {
+    ui->scroll_vis = (double)ui->scroll_top;
+    ui->scroll_last_top = ui->scroll_top;
+  }
+}
+
+static void set_scroll_target(dp_report_ui *ui, int next, int instant) {
+  if (!ui) return;
+  ui->scroll_top = next;
+  ui->scroll_last_top = next;
+  if (instant || !ui->animate_scroll || ui->view_anim.motion == DP_MOTION_CALM) {
+    ui->scroll_vis = (double)next;
+  }
+}
+
+static int current_draw_scroll(dp_report_ui *ui, int max_scroll) {
+  sync_scroll_external(ui);
+  if (ui->scroll_top < 0) set_scroll_target(ui, 0, 1);
+  if (ui->scroll_top > max_scroll) set_scroll_target(ui, max_scroll, 1);
+  if (!ui->animate_scroll || ui->view_anim.motion == DP_MOTION_CALM) {
+    ui->scroll_vis = (double)ui->scroll_top;
+    return ui->scroll_top;
+  }
+  int v = (int)(ui->scroll_vis + 0.5);
+  if (v < 0) v = 0;
+  if (v > max_scroll) v = max_scroll;
+  return v;
+}
+
+static void step_smooth_scroll(double *vis, int target, uint32_t dt_ms, int calm) {
+  if (calm) {
+    *vis = (double)target;
+    return;
+  }
+  if (dt_ms == 0u) {
+    (void)dp_ui_smooth_scroll_step(vis, (double)target, 0u, 0);
+    return;
+  }
+  uint32_t rem = dt_ms;
+  while (rem > 0u) {
+    uint32_t chunk = rem > 100u ? 100u : rem;
+    rem -= chunk;
+    if (!dp_ui_smooth_scroll_step(vis, (double)target, chunk, 0)) break;
+  }
+}
+
+/* Draws a 14x14 circular pixel radio button (distinct from Setup's square checkbox). */
+static void draw_pixel_radio(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int x,
+  int y,
+  int checked,
+  const dp_theme_palette *pal
+) {
+  uint32_t ring = checked ? pal->blue : pal->dim;
+  /* Outer 14x14 pixel circle fill */
+  dp_ui_fill_rect(fb, fw, fh, x + 4, y + 0,  6,  2, ring);
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y + 2, 10,  2, ring);
+  dp_ui_fill_rect(fb, fw, fh, x + 0, y + 4, 14,  6, ring);
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y + 10, 10, 2, ring);
+  dp_ui_fill_rect(fb, fw, fh, x + 4, y + 12,  6, 2, ring);
+  /* Inner 10x10 pixel circle punch-out */
+  dp_ui_fill_rect(fb, fw, fh, x + 4, y + 2,  6, 10, pal->paper);
+  dp_ui_fill_rect(fb, fw, fh, x + 2, y + 4, 10,  6, pal->paper);
+  if (checked) {
+    /* Centered 6x6 circular pixel dot */
+    dp_ui_fill_rect(fb, fw, fh, x + 5, y + 4, 4, 6, pal->blue);
+    dp_ui_fill_rect(fb, fw, fh, x + 4, y + 5, 6, 4, pal->blue);
+  }
+}
+
 static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   int w = (ui && ui->vp_w > 0) ? ui->vp_w : DP_REPORT_UI_WIDTH;
   int h = (ui && ui->vp_h > 0) ? ui->vp_h : DP_REPORT_UI_HEIGHT;
@@ -111,7 +190,9 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
 
   int narrow = w < DP_TOK_BP_NARROW_W;
   int phone = w <= DP_TOK_BP_PHONE_W;
-  int compact = h < 500;
+  int compact = h < DP_TOK_BP_LANDSCAPE_H;
+  dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
+
   lay->top_h = narrow ? DP_TOK_TOP_BAR_NARROW_H : DP_TOK_TOP_BAR_H;
   lay->bot_h = narrow ? DP_TOK_BOT_BAR_NARROW_H : DP_TOK_BOT_BAR_H;
   lay->band_y = lay->top_h;
@@ -125,7 +206,7 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->list_x = lay->x0 + 2;
   lay->list_w = lay->cw - 4;
 
-  lay->title_y = compact ? 10 : (phone ? 22 : 30);
+  lay->title_y = compact ? 12 : (phone ? 22 : 30);
   lay->sum_y = lay->title_y + TITLE_LINE + (compact ? 2 : 6);
   /* the summary and the question wrap on a narrow window rather than being cut */
   int sum_n = report_lines(ui ? ui->summary_shown : "", lay->cw, sub_gap());
@@ -134,10 +215,12 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
   lay->list_y = lay->prompt_y + prompt_n * SUB_LINE + (compact ? 6 : DP_TOK_SECTION_GAP);
 
   lay->row_h = compact ? 30 : DP_TOK_BTN_H;
+  if (phone && !compact && lay->row_h < DP_TOK_TOUCH_BTN_MIN_H) lay->row_h = DP_TOK_TOUCH_BTN_MIN_H;
   lay->list_h = (int)DP_REPORT_REASON_COUNT * lay->row_h + ((int)DP_REPORT_REASON_COUNT - 1) * 2;
 
   lay->btn_y = lay->list_y + lay->list_h + (compact ? DP_TOK_ITEM_GAP : 20);
   lay->btn_h = compact ? 34 : 42;
+  if (phone && !compact && lay->btn_h < DP_TOK_TOUCH_BTN_MIN_H) lay->btn_h = DP_TOK_TOUCH_BTN_MIN_H;
   int bw = (lay->list_w - 14) / 2;
   if (bw > 240) bw = 240;
   lay->save_x = lay->list_x;
@@ -147,18 +230,23 @@ static void compute_layout(const dp_report_ui *ui, report_layout *lay) {
 
   lay->promise_y = lay->btn_y + lay->btn_h + (compact ? DP_TOK_ITEM_GAP : 18);
   /* what a report sends is read whole: two lines on a wide window, more on a phone */
+  int line_step = dp_font_line_height(DP_FONT_13_5) + 4;
   int promise_n = report_lines(DP_REPORT_PROMISE, lay->list_w, 4);
-  lay->note_y = lay->promise_y + 44 + (promise_n > 2 ? (promise_n - 2) * (dp_font_line_height(DP_FONT_13_5) + 4) : 0);
+  lay->note_y = lay->promise_y + promise_n * line_step + 12;
+
+  const char *note_txt = (ui && ui->note[0]) ? ui->note : ((ui && !ui->can_send) ? DP_REPORT_TOO_SHORT_MSG : "");
+  int note_lines = note_txt[0] ? report_lines(note_txt, lay->list_w, 4) : 1;
+  int note_h = note_lines * line_step;
+  if (note_h < 32) note_h = 32;
 
   int pad_bottom = (w >= 700) ? DP_TOK_COL_PAD_PHONE_X : DP_TOK_COL_PAD_X;
-  lay->content_h = lay->note_y + 40 + pad_bottom;
+  lay->content_h = lay->note_y + note_h + pad_bottom;
   lay->max_scroll = lay->content_h - lay->band_h;
   if (lay->max_scroll < 0) lay->max_scroll = 0;
 
   lay->corner_h = DP_TOK_CORNER_H;
   lay->corner_y = h - lay->bot_h + (lay->bot_h - lay->corner_h) / 2;
   lay->back_x = DP_TOK_COL_PAD_NARROW_X;
-  dp_ui_input_mode imode = ui ? ui->input_mode : DP_UI_INPUT_KEYS;
   lay->back_w = dp_ui_corner_width_for(DP_HINT_BACK, imode);
   dp_ui_status_layout_for(w, lay->top_h, ui ? ui->pad_connected : 0, imode, &lay->status);
 }
@@ -168,21 +256,28 @@ static void clamp_scroll(dp_report_ui *ui, const report_layout *lay);
 /* a key that moves to a reason keeps its row in sight; one that moves to the buttons shows the end, with what a report
    sends written under them */
 static void show_focus(dp_report_ui *ui, const report_layout *lay) {
-  if (ui->focus >= FOCUS_SAVE_FILE && ui->focus < FOCUS_BACK) {
-    ui->scroll_top = lay->max_scroll;
-  } else if (ui->focus >= 0 && ui->focus < (int)DP_REPORT_REASON_COUNT) {
+  sync_scroll_external(ui);
+  int next = ui->scroll_top;
+  if (ui->focus == 0) {
+    next = 0;
+  } else if (ui->focus >= FOCUS_SAVE_FILE && ui->focus <= FOCUS_BACK) {
+    next = lay->max_scroll;
+  } else if (ui->focus > 0 && ui->focus < (int)DP_REPORT_REASON_COUNT) {
     int top = lay->list_y + ui->focus * (lay->row_h + 2) - 12;
     int bottom = top + lay->row_h + 24;
-    if (top < ui->scroll_top) ui->scroll_top = top;
-    else if (bottom > ui->scroll_top + lay->band_h) ui->scroll_top = bottom - lay->band_h;
+    if (top < next) next = top;
+    else if (bottom > next + lay->band_h) next = bottom - lay->band_h;
   }
-  clamp_scroll(ui, lay);
+  if (next < 0) next = 0;
+  if (next > lay->max_scroll) next = lay->max_scroll;
+  set_scroll_target(ui, next, 0);
 }
 
 static void clamp_scroll(dp_report_ui *ui, const report_layout *lay) {
+  sync_scroll_external(ui);
   ui->max_scroll = lay->max_scroll;
-  if (ui->scroll_top < 0) ui->scroll_top = 0;
-  if (ui->scroll_top > lay->max_scroll) ui->scroll_top = lay->max_scroll;
+  if (ui->scroll_top < 0) set_scroll_target(ui, 0, 1);
+  if (ui->scroll_top > lay->max_scroll) set_scroll_target(ui, lay->max_scroll, 1);
 }
 
 void dp_report_ui_init(dp_report_ui *ui, int in_session) {
@@ -190,11 +285,17 @@ void dp_report_ui_init(dp_report_ui *ui, int in_session) {
   memset(ui, 0, sizeof *ui);
   ui->reason = DP_REPORT_REASON_LOOKED;
   ui->focus = 0;
+  ui->action_col = 0;
   ui->in_session = in_session ? 1 : 0;
+  ui->can_send = 1;
+  ui->sending = 0;
+  ui->report_sent = 0;
   ui->prev_mouse_x = -1;
   ui->prev_mouse_y = -1;
+  ui->mouse_seen = 0;
   ui->hover_x = -1;
   ui->hover_y = -1;
+  ui->last_sound = -1;
   ui->theme_pref = DP_THEME_SYSTEM;
   ui->theme_mode = DP_THEME_MODE_LIGHT;
   ui->logo_pose = DP_LOGO_POSE_LEAP;
@@ -229,13 +330,23 @@ int dp_report_ui_scroll_pixels(dp_report_ui *ui, int dy) {
   if (next < 0) next = 0;
   if (next > lay.max_scroll) next = lay.max_scroll;
   if (next == ui->scroll_top) return 0;
-  ui->scroll_top = next;
+  set_scroll_target(ui, next, 1);
   return 1;
 }
 
 int dp_report_ui_scroll_wheel(dp_report_ui *ui, int wheel_y) {
-  if (wheel_y == 0) return 0;
-  return dp_report_ui_scroll_pixels(ui, wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP);
+  if (!ui || wheel_y == 0) return 0;
+  report_layout lay;
+  compute_layout(ui, &lay);
+  clamp_scroll(ui, &lay);
+  if (lay.max_scroll <= 0) return 0;
+  int dy = wheel_y < 0 ? WHEEL_STEP : -WHEEL_STEP;
+  int next = ui->scroll_top + dy;
+  if (next < 0) next = 0;
+  if (next > lay.max_scroll) next = lay.max_scroll;
+  if (next == ui->scroll_top) return 0;
+  set_scroll_target(ui, next, 0);
+  return 1;
 }
 
 void dp_report_ui_set_theme(dp_report_ui *ui, dp_theme_pref pref, dp_theme_mode mode) {
@@ -263,10 +374,47 @@ void dp_report_ui_set_bar(
   ui->pad_connected = pad_connected ? 1 : 0;
 }
 
-void dp_report_ui_set_note(dp_report_ui *ui, const char *note, int is_error) {
+void dp_report_ui_set_note_kind(dp_report_ui *ui, const char *note, int kind) {
   if (!ui) return;
   snprintf(ui->note, sizeof ui->note, "%s", note ? note : "");
-  ui->note_is_error = is_error ? 1 : 0;
+  if (kind < 0) kind = 0;
+  if (kind > 2) kind = 2;
+  ui->note_kind = kind;
+  ui->note_is_error = (kind == 2) ? 1 : 0;
+}
+
+void dp_report_ui_set_note(dp_report_ui *ui, const char *note, int is_error) {
+  if (!ui) return;
+  const char *txt = note ? note : "";
+  int kind = 0;
+  if (is_error) {
+    kind = 2;
+  } else if (txt[0]) {
+    int looks_ok = (strstr(txt, "Saved") != NULL || strstr(txt, "saved") != NULL ||
+                    strstr(txt, "Sent") != NULL || strstr(txt, "sent") != NULL) &&
+                   strstr(txt, "Sending") == NULL && strstr(txt, "sending") == NULL;
+    kind = looks_ok ? 1 : 0;
+  }
+  dp_report_ui_set_note_kind(ui, txt, kind);
+}
+
+void dp_report_ui_set_send_state(dp_report_ui *ui, int can_send, int sending, int sent) {
+  if (!ui) return;
+  ui->can_send = can_send ? 1 : 0;
+  ui->sending = sending ? 1 : 0;
+  ui->report_sent = sent ? 1 : 0;
+}
+
+void dp_report_ui_set_keyed(dp_report_ui *ui, int keyed) {
+  if (!ui) return;
+  ui->keyed = keyed ? 1 : 0;
+}
+
+int dp_report_ui_take_sound(dp_report_ui *ui) {
+  if (!ui) return -1;
+  int snd = ui->last_sound;
+  ui->last_sound = -1;
+  return snd;
 }
 
 void dp_report_ui_set_mouse_down(dp_report_ui *ui, int mouse_down) {
@@ -282,6 +430,7 @@ void dp_report_ui_begin_open(
   dp_motion_pref motion
 ) {
   if (!ui) return;
+  ui->animate_scroll = (motion != DP_MOTION_CALM) ? 1 : 0;
   dp_ui_view_anim_begin_open(&ui->view_anim, underlay, w, h, motion);
 }
 
@@ -293,6 +442,8 @@ void dp_report_ui_begin_close(dp_report_ui *ui, dp_motion_pref motion) {
 void dp_report_ui_tick(dp_report_ui *ui, uint32_t dt_ms) {
   if (!ui) return;
   dp_ui_view_anim_tick(&ui->view_anim, dt_ms);
+  sync_scroll_external(ui);
+  step_smooth_scroll(&ui->scroll_vis, ui->scroll_top, dt_ms, !ui->animate_scroll || ui->view_anim.motion == DP_MOTION_CALM);
 }
 
 int dp_report_ui_close_done(const dp_report_ui *ui) {
@@ -314,6 +465,7 @@ void dp_report_ui_render(
     const char *save_txt = (session && session->kept_save) ? "Start save kept" : "No save";
     snprintf(ui->summary_shown, sizeof ui->summary_shown, "%s  \xC2\xB7  %us (%llu frames)  \xC2\xB7  %s",
              title, secs, (unsigned long long)frames, save_txt);
+    ui->can_send = (frames >= DP_REPORT_FEWEST_FRAMES) ? 1 : 0;
   }
   report_layout lay;
   compute_layout(ui, &lay);
@@ -324,14 +476,16 @@ void dp_report_ui_render(
 
   uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
   if (dst) {
+    int draw_scroll = current_draw_scroll(ui, lay.max_scroll);
     uint32_t *band = dst + (size_t)lay.band_y * (size_t)W;
     int BH = lay.band_h;
     if (lay.band_y + BH > H) BH = H - lay.band_y;
-    int fade_top = (ui->vp_w > 0 && ui->vp_h > 0 && ui->scroll_top > 0) ? 20 : 0;
-    int fade_bot = (ui->vp_w > 0 && ui->vp_h > 0 && ui->max_scroll > 0 && ui->scroll_top < ui->max_scroll) ? 36 : 0;
+    int fade_top = (ui->vp_w > 0 && ui->vp_h > 0 && draw_scroll > 0) ? DP_TOK_FADE_TROPHIES_TOP_PX : 0;
+    int fade_bot = (ui->vp_w > 0 && ui->vp_h > 0 && ui->max_scroll > 0 && draw_scroll < ui->max_scroll)
+      ? DP_TOK_FADE_TROPHIES_BOT_PX : 0;
     dp_ui_fade_capture(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
 
-    int oy = -ui->scroll_top;
+    int oy = -draw_scroll;
     int hx = ui->hover_x;
     int hy = (ui->hover_y >= lay.band_y && ui->hover_y < lay.band_y + BH)
       ? (ui->hover_y - lay.band_y - oy) : -100000;
@@ -359,20 +513,19 @@ void dp_report_ui_render(
         dp_ui_fill_rect(band, W, BH, lay.list_x, ry + oy, lay.list_w, lay.row_h, pal->hover);
       }
       if (ui->keyed && foc) {
-        dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4, 0, 2, pal->blue);
+        dp_ui_draw_outline(band, W, BH, lay.list_x + 2, ry + oy + 2, lay.list_w - 4, lay.row_h - 4,
+                           0, DP_TOK_FOCUS_THICK, pal->focus);
       }
 
-      int cbx = lay.list_x + 16;
-      int cby = ry + oy + (lay.row_h - 14) / 2;
-      dp_ui_draw_notched_box(band, W, BH, cbx, cby, 14, 14, checked ? pal->blue : pal->paper,
-                             checked ? pal->blue : pal->dim, 2);
-      if (checked) dp_ui_fill_rect(band, W, BH, cbx + 4, cby + 4, 6, 6, pal->paper);
+      int rbx = lay.list_x + 16;
+      int rby = ry + oy + (lay.row_h - 14) / 2;
+      draw_pixel_radio(band, W, BH, rbx, rby, checked, pal);
 
-      dp_font_draw_clipped(band, W, BH, cbx + 26, text_y(ry + oy, lay.row_h, DP_FONT_15),
+      dp_font_draw_clipped(band, W, BH, rbx + 26, text_y(ry + oy, lay.row_h, DP_FONT_15),
                            lay.list_w - 56, DP_FONT_15, pal->ink, dp_report_reason_label((dp_report_reason)i));
     }
 
-    int can_send = ((session ? session->frames : 0u) >= DP_REPORT_FEWEST_FRAMES);
+    int send_live = (ui->can_send && !ui->sending && !ui->report_sent);
     int foc_save = (ui->focus == FOCUS_SAVE_FILE);
     int foc_send = (ui->focus == FOCUS_SEND);
     int foc_back = (ui->focus == FOCUS_BACK);
@@ -383,34 +536,38 @@ void dp_report_ui_render(
                            save_hov ? pal->hover : pal->paper,
                            save_hov ? pal->blue : pal->line, 2);
     if (ui->keyed && foc_save) {
-      dp_ui_draw_outline(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h, 4, 2, pal->blue);
+      dp_ui_draw_outline(band, W, BH, lay.save_x, lay.btn_y + oy + save_dy, lay.save_w, lay.btn_h,
+                         DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
     }
     int sw = dp_font_measure(DP_FONT_15, "Save as file");
     dp_font_draw(band, W, BH, lay.save_x + (lay.save_w - sw) / 2,
                  text_y(lay.btn_y + oy + save_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, pal->ink, "Save as file");
 
     int send_hov = point_in_box(hx, hy, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h);
-    int send_dy = (send_hov && can_send && ui->mouse_down) ? 2 : 0;
-    uint32_t send_bg = can_send ? (send_hov ? pal->act : pal->sky) : pal->hover;
-    uint32_t send_fg = can_send ? (send_hov ? pal->on_act : 0xFF38170Au) : pal->dim;
-    uint32_t send_bd = can_send ? (send_hov ? pal->act : pal->sky) : pal->line;
+    int send_dy = (send_hov && send_live && ui->mouse_down) ? 2 : 0;
+    uint32_t send_bg = send_live ? (send_hov ? pal->act : pal->sky) : pal->hover;
+    uint32_t send_fg = send_live ? (send_hov ? pal->on_act : DP_TOK_ON_SKY) : pal->dim;
+    uint32_t send_bd = send_live ? (send_hov ? pal->act : pal->sky) : pal->line;
     dp_ui_draw_notched_box(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h, send_bg, send_bd, 2);
     if (ui->keyed && foc_send) {
-      dp_ui_draw_outline(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h, 4, 2, pal->blue);
+      dp_ui_draw_outline(band, W, BH, lay.send_x, lay.btn_y + oy + send_dy, lay.send_w, lay.btn_h,
+                         DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
     }
-    int rw = dp_font_measure(DP_FONT_15, "Send report");
+    const char *send_lbl = ui->sending ? "Sending..." : (ui->report_sent ? "Report sent" : "Send report");
+    int rw = dp_font_measure(DP_FONT_15, send_lbl);
     dp_font_draw(band, W, BH, lay.send_x + (lay.send_w - rw) / 2,
-                 text_y(lay.btn_y + oy + send_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, send_fg, "Send report");
+                 text_y(lay.btn_y + oy + send_dy, lay.btn_h, DP_FONT_15), DP_FONT_15, send_fg, send_lbl);
 
     dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.promise_y + oy, lay.list_w, 0, 4,
                          DP_FONT_13_5, pal->dim, DP_REPORT_PROMISE);
 
     if (ui->note[0]) {
-      dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.note_y + oy, lay.list_w, 2, 4,
-                           DP_FONT_13_5, ui->note_is_error ? pal->err : pal->ok, ui->note);
-    } else if (!can_send) {
-      dp_font_draw_clipped(band, W, BH, lay.list_x, text_y(lay.note_y + oy, SUB_LINE, DP_FONT_13_5),
-                           lay.list_w, DP_FONT_13_5, pal->dim, DP_REPORT_TOO_SHORT_MSG);
+      uint32_t ncol = (ui->note_kind == 2) ? pal->err : ((ui->note_kind == 1) ? pal->ok : pal->dim);
+      dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.note_y + oy, lay.list_w, 0, 4,
+                           DP_FONT_13_5, ncol, ui->note);
+    } else if (!ui->can_send) {
+      dp_font_draw_wrapped(band, W, BH, lay.list_x, lay.note_y + oy, lay.list_w, 0, 4,
+                           DP_FONT_13_5, pal->dim, DP_REPORT_TOO_SHORT_MSG);
     }
 
     dp_ui_fade_apply(&ui->fade_buf, dst, W, H, lay.x0 - 4, lay.band_y, lay.cw + 8, BH, fade_top, fade_bot);
@@ -428,7 +585,8 @@ void dp_report_ui_render(
     dp_ui_draw_corner_for(dst, W, H, lay.back_x, lay.corner_y + back_dy, lay.back_w, lay.corner_h,
                           DP_HINT_BACK, ui->input_mode, DP_ICON_BACK, pal->ink, back_hov, pal->line, pal);
     if (ui->keyed && foc_back) {
-      dp_ui_draw_outline(dst, W, H, lay.back_x + 2, lay.corner_y + back_dy + 2, lay.back_w - 4, lay.corner_h - 4, 4, 2, pal->blue);
+      dp_ui_draw_outline(dst, W, H, lay.back_x + 2, lay.corner_y + back_dy + 2, lay.back_w - 4, lay.corner_h - 4,
+                         DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
     }
 
     dp_ui_view_anim_end_frame(&ui->view_anim, fb, W, H, lay.top_h, lay.bot_h);
@@ -450,7 +608,15 @@ int dp_report_ui_step_input(
   int mouse_clicked
 ) {
   if (!ui) return DP_REPORT_ACT_NONE;
-  if (mouse_x >= 0 && mouse_y >= 0) {
+  if (ui->view_anim.phase == 2 || ui->view_anim.phase == 3) return DP_REPORT_ACT_NONE;
+
+  int mouse_valid = (mouse_x >= 0 && mouse_y >= 0);
+  int mouse_moved = (mouse_valid && ui->mouse_seen &&
+                     (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y));
+  if (mouse_valid) {
+    ui->prev_mouse_x = mouse_x;
+    ui->prev_mouse_y = mouse_y;
+    ui->mouse_seen = 1;
     ui->hover_x = mouse_x;
     ui->hover_y = mouse_y;
   }
@@ -461,22 +627,20 @@ int dp_report_ui_step_input(
   compute_layout(ui, &lay);
   clamp_scroll(ui, &lay);
 
-  int mouse_moved = (mouse_x != ui->prev_mouse_x || mouse_y != ui->prev_mouse_y);
-  ui->prev_mouse_x = mouse_x;
-  ui->prev_mouse_y = mouse_y;
-
   if (ui_keys & DP_UI_BACK) return DP_REPORT_ACT_BACK;
   if (ui_keys & DP_UI_THEME) return DP_REPORT_ACT_THEME;
   if (ui_keys & DP_UI_SOUND) return DP_REPORT_ACT_SOUND;
 
-  if ((mouse_moved || mouse_clicked) && mouse_x >= 0 && mouse_y >= 0) {
+  int draw_scroll = current_draw_scroll(ui, lay.max_scroll);
+
+  if ((mouse_moved || mouse_clicked) && mouse_valid) {
     if (point_in_box(mouse_x, mouse_y, lay.status.x, lay.status.y, lay.status.w, lay.status.h)) {
       if (mouse_clicked) return DP_REPORT_ACT_SOUND;
     } else if (point_in_box(mouse_x, mouse_y, lay.back_x, lay.corner_y, lay.back_w, lay.corner_h)) {
       ui->focus = FOCUS_BACK;
       if (mouse_clicked) return DP_REPORT_ACT_BACK;
     } else if (mouse_y >= lay.band_y && mouse_y < lay.band_y + lay.band_h) {
-      int py = mouse_y - lay.band_y + ui->scroll_top;
+      int py = mouse_y - lay.band_y + draw_scroll;
       for (int i = 0; i < (int)DP_REPORT_REASON_COUNT; i++) {
         int ry = lay.list_y + i * (lay.row_h + 2);
         if (point_in_box(mouse_x, py, lay.list_x, ry, lay.list_w, lay.row_h)) {
@@ -484,41 +648,105 @@ int dp_report_ui_step_input(
           if (mouse_clicked) {
             ui->reason = (dp_report_reason)i;
             dp_report_ui_set_note(ui, "", 0);
+            emit_sound(ui, DP_UI_SND_TICK);
           }
           return DP_REPORT_ACT_NONE;
         }
       }
       if (point_in_box(mouse_x, py, lay.save_x, lay.btn_y, lay.save_w, lay.btn_h)) {
         ui->focus = FOCUS_SAVE_FILE;
+        ui->action_col = 0;
         if (mouse_clicked) return DP_REPORT_ACT_SAVE_FILE;
       } else if (point_in_box(mouse_x, py, lay.send_x, lay.btn_y, lay.send_w, lay.btn_h)) {
         ui->focus = FOCUS_SEND;
-        if (mouse_clicked) return DP_REPORT_ACT_SEND;
+        ui->action_col = 1;
+        if (mouse_clicked) {
+          if (!ui->can_send || ui->sending || ui->report_sent) {
+            emit_sound(ui, DP_UI_SND_EMPTY);
+            return DP_REPORT_ACT_NONE;
+          }
+          return DP_REPORT_ACT_SEND;
+        }
       }
     }
   }
 
+  if (ui_keys & DP_UI_HOME) {
+    int prev = ui->focus;
+    ui->focus = FOCUS_REASON_BASE;
+    show_focus(ui, &lay);
+    emit_sound(ui, ui->focus != prev ? DP_UI_SND_MOVE : DP_UI_SND_EDGE);
+    return DP_REPORT_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_END) {
+    int prev = ui->focus;
+    ui->focus = FOCUS_BACK;
+    show_focus(ui, &lay);
+    emit_sound(ui, ui->focus != prev ? DP_UI_SND_MOVE : DP_UI_SND_EDGE);
+    return DP_REPORT_ACT_NONE;
+  }
   if (ui_keys & DP_UI_UP) {
-    if (ui->focus >= FOCUS_SAVE_FILE) ui->focus = (int)DP_REPORT_REASON_COUNT - 1;
-    else ui->focus = (ui->focus + REPORT_FOCUS_COUNT - 1) % REPORT_FOCUS_COUNT;
+    if (ui->focus == FOCUS_REASON_BASE) {
+      ui->focus = FOCUS_BACK;
+    } else if (ui->focus > FOCUS_REASON_BASE && ui->focus < (int)DP_REPORT_REASON_COUNT) {
+      ui->focus--;
+    } else if (ui->focus == FOCUS_SAVE_FILE || ui->focus == FOCUS_SEND) {
+      ui->focus = (int)DP_REPORT_REASON_COUNT - 1;
+    } else { /* FOCUS_BACK */
+      ui->focus = ui->action_col ? FOCUS_SEND : FOCUS_SAVE_FILE;
+    }
+    emit_sound(ui, DP_UI_SND_MOVE);
     show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_DOWN) {
-    if (ui->focus >= FOCUS_SAVE_FILE) ui->focus = 0;
-    else ui->focus = (ui->focus + 1) % REPORT_FOCUS_COUNT;
+    if (ui->focus >= FOCUS_REASON_BASE && ui->focus < (int)DP_REPORT_REASON_COUNT - 1) {
+      ui->focus++;
+    } else if (ui->focus == (int)DP_REPORT_REASON_COUNT - 1) {
+      ui->focus = ui->action_col ? FOCUS_SEND : FOCUS_SAVE_FILE;
+    } else if (ui->focus == FOCUS_SAVE_FILE || ui->focus == FOCUS_SEND) {
+      ui->focus = FOCUS_BACK;
+    } else { /* FOCUS_BACK */
+      ui->focus = FOCUS_REASON_BASE;
+    }
+    emit_sound(ui, DP_UI_SND_MOVE);
     show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
   if (ui_keys & DP_UI_LEFT) {
-    if (ui->focus > FOCUS_SAVE_FILE && ui->focus <= FOCUS_BACK) ui->focus--;
-    else if (ui->focus == FOCUS_SAVE_FILE) ui->focus = FOCUS_BACK;
-    show_focus(ui, &lay);
+    if (ui->focus == FOCUS_SEND) {
+      ui->focus = FOCUS_SAVE_FILE;
+      ui->action_col = 0;
+      emit_sound(ui, DP_UI_SND_MOVE);
+      show_focus(ui, &lay);
+    } else {
+      emit_sound(ui, DP_UI_SND_EDGE);
+    }
     return DP_REPORT_ACT_NONE;
   }
-  if ((ui_keys & DP_UI_RIGHT) || (ui_keys & DP_UI_NEXT_PANE)) {
-    if (ui->focus >= FOCUS_SAVE_FILE && ui->focus < FOCUS_BACK) ui->focus++;
-    else if (ui->focus == FOCUS_BACK) ui->focus = FOCUS_SAVE_FILE;
+  if (ui_keys & DP_UI_RIGHT) {
+    if (ui->focus == FOCUS_SAVE_FILE) {
+      ui->focus = FOCUS_SEND;
+      ui->action_col = 1;
+      emit_sound(ui, DP_UI_SND_MOVE);
+      show_focus(ui, &lay);
+    } else {
+      emit_sound(ui, DP_UI_SND_EDGE);
+    }
+    return DP_REPORT_ACT_NONE;
+  }
+  if (ui_keys & DP_UI_NEXT_PANE) {
+    if (ui->focus == FOCUS_SAVE_FILE) {
+      ui->focus = FOCUS_SEND;
+      ui->action_col = 1;
+      emit_sound(ui, DP_UI_SND_MOVE);
+    } else if (ui->focus == FOCUS_SEND) {
+      ui->focus = FOCUS_SAVE_FILE;
+      ui->action_col = 0;
+      emit_sound(ui, DP_UI_SND_MOVE);
+    } else {
+      emit_sound(ui, DP_UI_SND_EDGE);
+    }
     show_focus(ui, &lay);
     return DP_REPORT_ACT_NONE;
   }
@@ -526,10 +754,17 @@ int dp_report_ui_step_input(
     if (ui->focus >= 0 && ui->focus < (int)DP_REPORT_REASON_COUNT) {
       ui->reason = (dp_report_reason)ui->focus;
       dp_report_ui_set_note(ui, "", 0);
+      emit_sound(ui, DP_UI_SND_TICK);
       return DP_REPORT_ACT_NONE;
     }
     if (ui->focus == FOCUS_SAVE_FILE) return DP_REPORT_ACT_SAVE_FILE;
-    if (ui->focus == FOCUS_SEND) return DP_REPORT_ACT_SEND;
+    if (ui->focus == FOCUS_SEND) {
+      if (!ui->can_send || ui->sending || ui->report_sent) {
+        emit_sound(ui, DP_UI_SND_EMPTY);
+        return DP_REPORT_ACT_NONE;
+      }
+      return DP_REPORT_ACT_SEND;
+    }
     if (ui->focus == FOCUS_BACK) return DP_REPORT_ACT_BACK;
   }
   return DP_REPORT_ACT_NONE;

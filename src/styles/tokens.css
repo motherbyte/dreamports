@@ -10,7 +10,7 @@
   --blue: #1a4fb0;
   --ink: #0a1738;
   --dim: rgba(10, 23, 56, 0.68);
-  --faint: rgba(10, 23, 56, 0.46);
+  --faint: rgba(10, 23, 56, 0.52);
   --chip: #cde3f8;
   --on-chip: #0a1738;
   --tint: rgba(10, 23, 56, 0.1);
@@ -124,6 +124,14 @@
     --dim: rgba(10, 23, 56, 0.84);
     --faint: rgba(10, 23, 56, 0.64);
     --line: #9cc4ea;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --dim: #d4ddf6;
+      --faint: #a9b8e6;
+      --line: #4a64a0;
+    }
   }
 
   :root[data-theme='dark'] {
