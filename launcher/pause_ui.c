@@ -419,7 +419,6 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     ly += DP_TOK_BTN_H + DP_TOK_SECTION_GAP;
 
     int nav_h = 52;
-    int nav_view_h = 64;
     int nav_count = 3 + (ui->has_viewer ? 1 : 0);
     L->left_grp_y = ly;
     int n_idx = 0;
@@ -428,8 +427,8 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     n_idx++;
     if (ui->has_viewer) {
       ly += 2;
-      add_stop(L, STOP_VIEWER, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_view_h, 1, n_idx == 0, n_idx == nav_count - 1);
-      ly += nav_view_h;
+      add_stop(L, STOP_VIEWER, -1, COL_LEFT, L->left_x, ly, L->left_w, nav_h, 1, n_idx == 0, n_idx == nav_count - 1);
+      ly += nav_h;
       n_idx++;
     }
     ly += 2;
@@ -443,12 +442,12 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
 
     int ry = L->two_col ? body_pad : (ly - body_pad + DP_TOK_SECTION_GAP);
     if (ui->has_achievements) {
-      int ach_h = 84;
+      int ach_h = 76;
       add_stop(L, STOP_ACHIEVEMENTS, -1, COL_RIGHT, L->right_x, ry, L->right_w, ach_h, 0, 1, 1);
       ry += ach_h + DP_TOK_SECTION_GAP;
     }
     if (ui->extra_count > 0u) {
-      int ex_btn_h = 64;
+      int ex_btn_h = 52;
       add_stop(L, STOP_OPEN_EXTRAS, -1, COL_RIGHT, L->right_x, ry, L->right_w, ex_btn_h, 0, 1, 1);
       ry += ex_btn_h + DP_TOK_SECTION_GAP;
     }
@@ -1133,6 +1132,61 @@ static uint32_t pad_face_color(const dp_theme_palette *pal, dp_theme_mode mode, 
   return pal->ink;
 }
 
+#define ARROW_KEYCAP_INNER_W 43
+#define ARROW_KEYCAP_OUTER_W (ARROW_KEYCAP_INNER_W + DP_TOK_FRAME_PX * 2)
+
+/* Draws a notched keycap containing crisp pixel arrows (up, down, left, right) matching kit/gba/ui/sheet.js. */
+static int draw_arrow_keycap(
+  uint32_t *fb,
+  int fw,
+  int fh,
+  int x,
+  int y,
+  const dp_theme_palette *pal
+) {
+  int w = ARROW_KEYCAP_INNER_W;
+  int h = DP_TOK_KEYCAP_H;
+  uint32_t bg = pal->chip;
+  uint32_t fg = pal->on_chip;
+  int ix = x + DP_TOK_FRAME_PX;
+  int iy = y + DP_TOK_FRAME_PX;
+  dp_ui_draw_notched_box(fb, fw, fh, ix, iy, w, h, bg, bg, DP_TOK_FRAME_PX);
+
+  /* Up arrow (5x7) at ix + 5, iy + 6 */
+  int ux = ix + 5, uy = iy + 6;
+  dp_ui_fill_rect(fb, fw, fh, ux + 2, uy, 1, 7, fg);
+  dp_ui_fill_rect(fb, fw, fh, ux + 1, uy + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, ux + 3, uy + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, ux, uy + 2, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, ux + 4, uy + 2, 1, 1, fg);
+
+  /* Down arrow (5x7) at ix + 13, iy + 6 */
+  int dx = ix + 13, dy = iy + 6;
+  dp_ui_fill_rect(fb, fw, fh, dx + 2, dy, 1, 7, fg);
+  dp_ui_fill_rect(fb, fw, fh, dx + 1, dy + 5, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, dx + 3, dy + 5, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, dx, dy + 4, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, dx + 4, dy + 4, 1, 1, fg);
+
+  /* Left arrow (7x5) at ix + 21, iy + 7 */
+  int lx = ix + 21, ly = iy + 7;
+  dp_ui_fill_rect(fb, fw, fh, lx, ly + 2, 7, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, lx + 1, ly + 3, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, lx + 2, ly, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, lx + 2, ly + 4, 1, 1, fg);
+
+  /* Right arrow (7x5) at ix + 31, iy + 7 */
+  int rx = ix + 31, ry = iy + 7;
+  dp_ui_fill_rect(fb, fw, fh, rx, ry + 2, 7, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, rx + 5, ry + 3, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, rx + 4, ry, 1, 1, fg);
+  dp_ui_fill_rect(fb, fw, fh, rx + 4, ry + 4, 1, 1, fg);
+
+  return ARROW_KEYCAP_OUTER_W;
+}
+
 static void draw_footer(
   const dp_pause_ui *ui,
   const pause_layout *L,
@@ -1152,7 +1206,7 @@ static void draw_footer(
   int use_pad = (ui->pad_connected || ui->input_mode == DP_UI_INPUT_PAD);
   typedef struct { const char *k; const char *label; int color_face; int deeper_only; } fhint;
   static const fhint KEY_HINTS[] = {
-    { "Arrows", "Move", 0, 0 }, { "Z", "Pick", 0, 0 }, { "Esc", "Back", 0, 0 }, { "H", "Close", 0, 1 }
+    { NULL, "Move", 0, 0 }, { "Z", "Pick", 0, 0 }, { "Esc", "Back", 0, 0 }, { "H", "Close", 0, 1 }
   };
   static const fhint PAD_HINTS[] = {
     { "D-pad", "Move", 0, 0 }, { "A", "Pick", 1, 0 }, { "B", "Back", 1, 0 }, { "View+Menu", "Close", 0, 1 }
@@ -1167,17 +1221,22 @@ static void draw_footer(
     if (hints[i].deeper_only && !deeper) continue;
     /* nothing goes back from a game that stopped */
     if (ui->view == DP_PAUSE_VIEW_STOPPED && i >= 2) continue;
-    int kw = dp_ui_key_width(hints[i].k);
+    int is_arrows = (hints[i].k == NULL);
+    int kw = is_arrows ? ARROW_KEYCAP_OUTER_W : dp_ui_key_width(hints[i].k);
     int lw = dp_font_measure(DP_FONT_SM, hints[i].label);
     if (x + kw + 8 + lw > sx0 + sw - L->body_x) break;
     int ky = row_mid - 11;
-    (void)dp_ui_draw_keycap(fb, fw, fh, x, ky, hints[i].k, pal, 0);
-    if (hints[i].color_face) {
-      uint32_t fc = pad_face_color(pal, ui->theme_mode, hints[i].k);
-      int tx = x + (kw - dp_font_measure(DP_FONT_11, hints[i].k)) / 2;
-      int ty = ky + dp_font_line_top(DP_FONT_11, 20);
-      dp_ui_fill_rect(fb, fw, fh, x + 2, ky + 2, kw - 4, 16, pal->line);
-      dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fc, hints[i].k);
+    if (is_arrows) {
+      (void)draw_arrow_keycap(fb, fw, fh, x, ky, pal);
+    } else {
+      (void)dp_ui_draw_keycap(fb, fw, fh, x, ky, hints[i].k, pal, 0);
+      if (hints[i].color_face) {
+        uint32_t fc = pad_face_color(pal, ui->theme_mode, hints[i].k);
+        int tx = x + (kw - dp_font_measure(DP_FONT_11, hints[i].k)) / 2;
+        int ty = ky + dp_font_line_top(DP_FONT_11, 20);
+        dp_ui_fill_rect(fb, fw, fh, x + 2, ky + 2, kw - 4, 16, pal->line);
+        dp_font_draw(fb, fw, fh, tx, ty, DP_FONT_11, fc, hints[i].k);
+      }
     }
     x += kw + 8;
     dp_font_draw(fb, fw, fh, x, row_mid - lh / 2, DP_FONT_SM, pal->dim, hints[i].label);
@@ -1445,6 +1504,7 @@ static void render_sheet_contents(
     } else if (s->kind == STOP_ACHIEVEMENTS) {
       dp_ui_draw_notched_box(fb, fw, fh, sx, sy, s->w, s->h, hov ? pal->hover : pal->paper,
                              hov ? pal->sky : pal->line, 2);
+      int trophy_h = DP_UI_TROPHY_H * 3;
       dp_ui_draw_trophy(fb, fw, fh, sx + SHEET_ROW_PX, sy + SHEET_ROW_PY, 3, ui->earned_achievements > 0);
       int tx = sx + SHEET_ROW_PX + DP_UI_TROPHY_W * 3 + 14;
       int chev_x = sx + s->w - SHEET_ROW_PX - 6;
@@ -1452,17 +1512,10 @@ static void render_sheet_contents(
       snprintf(cnt_buf, sizeof cnt_buf, "%d / %d", ui->earned_achievements, ui->total_achievements);
       int cw = dp_font_measure(DP_FONT_15, cnt_buf);
       int cnt_x = chev_x - DP_TOK_ITEM_GAP - cw;
-      int top_y = sy + SHEET_ROW_PY + dp_font_line_top(DP_FONT_15, 20);
+      int top_y = sy + SHEET_ROW_PY + dp_font_line_top(DP_FONT_15, trophy_h);
       dp_font_draw_clipped(fb, fw, fh, tx, top_y, cnt_x - tx - 8, DP_FONT_15, pal->ink, "Achievements");
       dp_font_draw(fb, fw, fh, cnt_x, top_y, DP_FONT_15, pal->blue, cnt_buf);
-      char sub_buf[48];
-      if (ui->ach_mastered) snprintf(sub_buf, sizeof sub_buf, "Mastered");
-      else if (ui->ach_beaten) snprintf(sub_buf, sizeof sub_buf, "Beaten");
-      else if (ui->earned_achievements > 0) snprintf(sub_buf, sizeof sub_buf, "%d earned", ui->earned_achievements);
-      else snprintf(sub_buf, sizeof sub_buf, "None yet");
-      dp_font_draw_clipped(fb, fw, fh, tx, sy + SHEET_ROW_PY + 22 + dp_font_line_top(DP_FONT_13_5, 16),
-                           chev_x - tx - DP_TOK_ITEM_GAP, DP_FONT_13_5, pal->dim, sub_buf);
-      draw_chevron(fb, fw, fh, chev_x, sy + SHEET_ROW_PY + 14, pal->faint);
+      draw_chevron(fb, fw, fh, chev_x, top_y + 1, pal->faint);
 
       /* Segmented .cells meter at bottom of achievements tile */
       int cx = sx + SHEET_ROW_PX;
@@ -1501,12 +1554,8 @@ static void render_sheet_contents(
       int tx = sx + SHEET_ROW_PX + SHEET_ICON_SLOT + DP_TOK_ITEM_GAP;
       int chev_x = sx + s->w - SHEET_ROW_PX - 6;
       int tw_max = chev_x - tx - DP_TOK_ITEM_GAP;
-      char sub_buf[48];
-      format_extras_summary(ui, sub_buf, sizeof sub_buf);
-      dp_font_draw_clipped(fb, fw, fh, tx, sy + SHEET_ROW_PY_TWO + dp_font_line_top(DP_FONT_15, 20),
+      dp_font_draw_clipped(fb, fw, fh, tx, sy + dp_font_line_top(DP_FONT_15, s->h),
                            tw_max, DP_FONT_15, pal->ink, "Extras");
-      dp_font_draw_clipped(fb, fw, fh, tx, sy + SHEET_ROW_PY_TWO + 24 + dp_font_line_top(DP_FONT_13_5, 16),
-                           tw_max, DP_FONT_13_5, pal->dim, sub_buf);
       draw_chevron(fb, fw, fh, chev_x, sy + (s->h - 10) / 2, pal->faint);
     } else if (s->kind == STOP_CONTROLS || s->kind == STOP_VIEWER ||
                s->kind == STOP_REPORT || s->kind == STOP_LAUNCHER_SETTINGS) {
@@ -1518,11 +1567,9 @@ static void render_sheet_contents(
         dp_ui_fill_rect(fb, fw, fh, sx + 2, sy + s->h, s->w - 4, 2, pal->line);
       }
       const char *lbl = "Controls";
-      const char *sub = NULL;
       dp_ui_icon_id icon = DP_ICON_PAD;
       if (s->kind == STOP_VIEWER) {
         lbl = "Asset viewer";
-        sub = "Sprites, levels and tables";
         icon = DP_ICON_SEARCH;
       } else if (s->kind == STOP_REPORT) {
         lbl = "Report a problem";
@@ -1540,15 +1587,8 @@ static void render_sheet_contents(
       int tx = sx + SHEET_ROW_PX + SHEET_ICON_SLOT + DP_TOK_ITEM_GAP;
       int chev_x = sx + s->w - SHEET_ROW_PX - 6;
       int tw_max = chev_x - tx - DP_TOK_ITEM_GAP;
-      if (sub) {
-        dp_font_draw_clipped(fb, fw, fh, tx, sy + SHEET_ROW_PY_TWO + dp_font_line_top(DP_FONT_15, 20),
-                             tw_max, DP_FONT_15, pal->ink, lbl);
-        dp_font_draw_clipped(fb, fw, fh, tx, sy + SHEET_ROW_PY_TWO + 24 + dp_font_line_top(DP_FONT_13_5, 16),
-                             tw_max, DP_FONT_13_5, pal->dim, sub);
-      } else {
-        dp_font_draw_clipped(fb, fw, fh, tx, sy + dp_font_line_top(DP_FONT_15, s->h),
-                             tw_max, DP_FONT_15, pal->ink, lbl);
-      }
+      dp_font_draw_clipped(fb, fw, fh, tx, sy + dp_font_line_top(DP_FONT_15, s->h),
+                           tw_max, DP_FONT_15, pal->ink, lbl);
       draw_chevron(fb, fw, fh, chev_x, sy + (s->h - 10) / 2, pal->faint);
     } else if (s->kind == STOP_EXTRA && s->extra_idx >= 0 && (uint32_t)s->extra_idx < ui->extra_count) {
       const dp_pause_extra_item *ex = &ui->extras[s->extra_idx];
