@@ -1,0 +1,10 @@
+{
+  "game": "the-sims/c",
+  "title": "The Sims Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2788-functions-001664a0",
+  "commit": "b6db094da45f84c51c02a44ec266eab2bc506527",
+  "made": "2026-12-29T00:51:51.577Z",
+  "about": "Twelve more of the functions The Sims runs as it switches on and shows its logos are in C, each proven against the original. One of the task's functions is left for later."
+}
