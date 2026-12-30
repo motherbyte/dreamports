@@ -20,9 +20,15 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <direct.h>
 #include <io.h>
+#include <windows.h>
 #else
+#include <fcntl.h>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -107,6 +113,111 @@ static int find_open_unpinned_slot(
   return -1;
 }
 
+static int is_compressed_archive_file(const char *path) {
+  if (!path || !path[0]) return 0;
+  if (path_matches_extensions(path, ".zip,.7z,.rar")) return 1;
+  FILE *f = fopen(path, "rb");
+  if (!f) return 0;
+  uint8_t magic[8];
+  size_t got = fread(magic, 1u, sizeof magic, f);
+  fclose(f);
+  if (got >= 4u && magic[0] == 'P' && magic[1] == 'K' && (magic[2] == 3u || magic[2] == 5u || magic[2] == 7u)) {
+    return 1;
+  }
+  if (got >= 6u && magic[0] == '7' && magic[1] == 'z' && magic[2] == 0xBCu &&
+      magic[3] == 0xAFu && magic[4] == 0x27u && magic[5] == 0x1Cu) {
+    return 1;
+  }
+  if (got >= 7u && memcmp(magic, "Rar!\x1A\x07", 6u) == 0) {
+    return 1;
+  }
+  return 0;
+}
+
+static int slot_mentions_snes_ext(const dp_copy_slot *slot) {
+  if (!slot || !slot->extensions) return 0;
+  return strstr(slot->extensions, "sfc") != NULL || strstr(slot->extensions, "smc") != NULL ||
+         strstr(slot->extensions, "SFC") != NULL || strstr(slot->extensions, "SMC") != NULL;
+}
+
+static int looks_like_snes_copier_header(const dp_copy_slot *slot, uint64_t size_bytes) {
+  if (!slot || slot->kind != DP_COPY_CARTRIDGE) return 0;
+  if (size_bytes <= 512u || (size_bytes % 1024u) != 512u) return 0;
+  if (slot_mentions_snes_ext(slot)) return 1;
+  if (slot->versions) {
+    for (uint32_t i = 0u; i < slot->version_count; i++) {
+      if (slot->versions[i].size_bytes > 0u && slot->versions[i].size_bytes == size_bytes - 512u) {
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+static void format_expected_versions(const dp_copy_slot *slot, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  if (!slot || !slot->versions || slot->version_count == 0u) return;
+  size_t pos = 0u;
+  uint32_t shown = 0u;
+  uint32_t named = 0u;
+  for (uint32_t i = 0u; i < slot->version_count; i++) {
+    const char *nm = slot->versions[i].name;
+    if (!nm || !nm[0]) continue;
+    named++;
+    if (shown >= 2u) continue;
+    int w = snprintf(out + pos, out_sz - pos, "%s%.48s", shown ? ", " : "", nm);
+    if (w > 0 && pos + (size_t)w < out_sz) {
+      pos += (size_t)w;
+      shown++;
+    }
+  }
+  if (named > shown && pos + 16u < out_sz) {
+    snprintf(out + pos, out_sz - pos, " (+%u more)", (unsigned)(named - shown));
+  }
+}
+
+static void format_mismatch_diagnostic(
+  const dp_copy_slot *slot,
+  const char *path,
+  const dp_hash_result *hr,
+  char *err,
+  size_t err_size
+) {
+  if (!err || err_size == 0u) return;
+  const char *base = base_name_of(path);
+  const char *lbl = (slot && slot->label && slot->label[0]) ? slot->label : "slot";
+  char short_hash[13];
+  snprintf(short_hash, sizeof short_hash, "%.12s", (hr && hr->sha1[0]) ? hr->sha1 : "");
+
+  if (is_compressed_archive_file(path)) {
+    snprintf(err, err_size,
+             "%s is a compressed archive and did not match %s. Unzip it first and choose the game file inside.",
+             base, lbl);
+    return;
+  }
+  if (slot && slot->kind == DP_COPY_DISC && path_matches_extensions(path, ".bin") &&
+      (!hr || strcmp(hr->format, "cue") != 0)) {
+    snprintf(err, err_size,
+             "%s is a loose .bin track and did not match %s. Choose its .cue sheet (or a .chd/.iso) instead.",
+             base, lbl);
+    return;
+  }
+  if (slot && hr && looks_like_snes_copier_header(slot, hr->size_bytes)) {
+    snprintf(err, err_size,
+             "%s has an extra 512-byte copier header and did not match %s. Use an unheadered .sfc copy (SHA-1 %s).",
+             base, lbl, short_hash);
+    return;
+  }
+  char expected[128];
+  format_expected_versions(slot, expected, sizeof expected);
+  if (expected[0]) {
+    snprintf(err, err_size, "%s did not match %s (expected %s; SHA-1 %s).", base, lbl, expected, short_hash);
+  } else {
+    snprintf(err, err_size, "%s did not match supported version for %s (SHA-1 %s).", base, lbl, short_hash);
+  }
+}
+
 static void format_unpinned_rejection(
   const dp_copy_slot *slot,
   const char *slot_label,
@@ -119,7 +230,14 @@ static void format_unpinned_rejection(
   if (slot->extensions && slot->extensions[0] && !path_matches_extensions(path, slot->extensions)) {
     set_msg(err, err_size, "");
     if (err && err_size) {
-      snprintf(err, err_size, "%s is not a supported file type for %s (expected %s).", base_name_of(path), lbl, slot->extensions);
+      if (is_compressed_archive_file(path)) {
+        snprintf(err, err_size,
+                 "%s is a compressed archive and is not a supported file type for %s. Unzip it first (expected %s).",
+                 base_name_of(path), lbl, slot->extensions);
+      } else {
+        snprintf(err, err_size, "%s is not a supported file type for %s (expected %s).",
+                 base_name_of(path), lbl, slot->extensions);
+      }
     }
     return;
   }
@@ -178,6 +296,7 @@ static void activate_slot(
   snprintf(slot->path, sizeof slot->path, "%s", path ? path : "");
   snprintf(slot->sha1, sizeof slot->sha1, "%s", hash->sha1);
   slot->size_bytes = hash->size_bytes;
+  snprintf(slot->mark, sizeof slot->mark, "%s", hash->mark);
   if (ver_name && ver_name[0]) {
     snprintf(slot->version_name, sizeof slot->version_name, "%s", ver_name);
   } else {
@@ -256,22 +375,113 @@ void dp_copies_init(dp_copies_state *st, const dp_module_info *info, const char 
   refresh_all_disabled_extras(st);
 }
 
-int dp_copies_verify_slot(
+/* --- Reading a copy once -------------------------------------------------------------------- */
+
+/*
+ * The last copies this run has read, so one is never read twice while it stays as it was: a file tried in one slot and
+ * then another, or a copy kept for this visit only, which the store on disk doesn't hold.
+ */
+#define DP_READ_COPIES 8u
+typedef struct read_copy {
+  char path[DP_COPIES_PATH_MAX];
+  int as_disc;
+  dp_hash_result hash;
+} read_copy;
+static read_copy s_read_copies[DP_READ_COPIES];
+static uint32_t s_read_copies_next;
+
+#ifdef _WIN32
+static INIT_ONCE s_read_copies_once = INIT_ONCE_STATIC_INIT;
+static CRITICAL_SECTION s_read_copies_cs;
+static BOOL CALLBACK init_read_copies_cs(PINIT_ONCE once, PVOID param, PVOID *ctx) {
+  (void)once;
+  (void)param;
+  (void)ctx;
+  InitializeCriticalSection(&s_read_copies_cs);
+  return TRUE;
+}
+static void read_copies_lock(void) {
+  (void)InitOnceExecuteOnce(&s_read_copies_once, init_read_copies_cs, NULL, NULL);
+  EnterCriticalSection(&s_read_copies_cs);
+}
+static void read_copies_unlock(void) {
+  LeaveCriticalSection(&s_read_copies_cs);
+}
+#else
+static pthread_mutex_t s_read_copies_mu = PTHREAD_MUTEX_INITIALIZER;
+static void read_copies_lock(void) {
+  pthread_mutex_lock(&s_read_copies_mu);
+}
+static void read_copies_unlock(void) {
+  pthread_mutex_unlock(&s_read_copies_mu);
+}
+#endif
+
+/* dp_hash_file_image_ex(), but for a file whose mark is the one in `known` (may be NULL) or one this run has read. */
+static int hash_once(
+  const char *path,
+  int as_disc,
+  uint64_t max_bytes,
+  const dp_hash_result *known,
+  volatile int *cancel_flag,
+  dp_hash_progress_fn on_progress,
+  void *progress_userdata,
+  dp_hash_result *out,
+  char *err,
+  size_t err_size
+) {
+  char mark[DP_IMAGE_MARK_SIZE];
+  if (dp_image_mark(path, as_disc, mark)) {
+    int hit = 0;
+    if (known && strcmp(known->mark, mark) == 0) {
+      *out = *known;
+      hit = 1;
+    } else {
+      read_copies_lock();
+      for (uint32_t i = 0; i < DP_READ_COPIES; i++) {
+        const read_copy *r = &s_read_copies[i];
+        if (r->as_disc == as_disc && strcmp(r->hash.mark, mark) == 0 && strcmp(r->path, path) == 0) {
+          *out = r->hash;
+          hit = 1;
+          break;
+        }
+      }
+      read_copies_unlock();
+    }
+    if (hit) {
+      if (max_bytes > 0u && out->size_bytes > max_bytes) {
+        set_msg(err, err_size, "The file is larger than the slot allows.");
+        return 0;
+      }
+      if (on_progress) on_progress(out->size_bytes, out->size_bytes, progress_userdata);
+      return 1;
+    }
+  }
+  if (!dp_hash_file_image_ex(path, as_disc, max_bytes, cancel_flag, on_progress, progress_userdata, out, err, err_size)) {
+    return 0;
+  }
+  if (out->mark[0] && strlen(path) < DP_COPIES_PATH_MAX) {
+    read_copies_lock();
+    read_copy *r = &s_read_copies[s_read_copies_next++ % DP_READ_COPIES];
+    snprintf(r->path, sizeof r->path, "%s", path);
+    r->as_disc = as_disc;
+    r->hash = *out;
+    read_copies_unlock();
+  }
+  return 1;
+}
+
+static int verify_slot_checked(
   const dp_copy_slot *slot,
   const char *path,
-  dp_hash_result *out_hash,
+  const dp_hash_result *hr,
   char *out_version,
   size_t ver_size,
   char *err,
   size_t err_size
 ) {
-  if (!slot || !path || !path[0]) {
-    set_msg(err, err_size, "Missing copy slot or path.");
-    return 0;
-  }
-  dp_hash_result tmp_hash;
-  dp_hash_result *hr = out_hash ? out_hash : &tmp_hash;
-  if (!dp_hash_file_image(path, slot->kind == DP_COPY_DISC, slot->max_bytes, hr, err, err_size)) {
+  if (slot->max_bytes > 0u && hr->size_bytes > slot->max_bytes) {
+    set_msg(err, err_size, "The file is larger than the slot allows.");
     return 0;
   }
   if (slot->version_count > 0 && slot->versions) {
@@ -285,18 +495,7 @@ int dp_copies_verify_slot(
         return 1;
       }
     }
-    if (err && err_size) {
-      char short_hash[13];
-      snprintf(short_hash, sizeof short_hash, "%.12s", hr->sha1);
-      snprintf(
-        err,
-        err_size,
-        "%s did not match supported version for %s (SHA-1 %s).",
-        base_name_of(path),
-        (slot->label && slot->label[0]) ? slot->label : "slot",
-        short_hash
-      );
-    }
+    format_mismatch_diagnostic(slot, path, hr, err, err_size);
     return 0;
   }
   if (slot->version_count == 0u && slot->extensions && slot->extensions[0] &&
@@ -310,15 +509,78 @@ int dp_copies_verify_slot(
   return 1;
 }
 
+static int verify_slot(
+  const dp_copy_slot *slot,
+  const char *path,
+  const dp_hash_result *known,
+  dp_hash_result *hr,
+  char *out_version,
+  size_t ver_size,
+  char *err,
+  size_t err_size
+) {
+  if (!hash_once(path, slot->kind == DP_COPY_DISC, slot->max_bytes, known, NULL, NULL, NULL, hr, err, err_size)) {
+    return 0;
+  }
+  return verify_slot_checked(slot, path, hr, out_version, ver_size, err, err_size);
+}
+
+int dp_copies_verify_slot_with_hash(
+  const dp_copy_slot *slot,
+  const char *path,
+  const dp_hash_result *precomputed_hash,
+  dp_hash_result *out_hash,
+  char *out_version,
+  size_t ver_size,
+  char *err,
+  size_t err_size
+) {
+  if (!slot || !path || !path[0]) {
+    set_msg(err, err_size, "Missing copy slot or path.");
+    return 0;
+  }
+  if (precomputed_hash && precomputed_hash->sha1[0]) {
+    if (out_hash) *out_hash = *precomputed_hash;
+    return verify_slot_checked(slot, path, precomputed_hash, out_version, ver_size, err, err_size);
+  }
+  dp_hash_result tmp_hash;
+  return verify_slot(slot, path, NULL, out_hash ? out_hash : &tmp_hash, out_version, ver_size, err, err_size);
+}
+
+int dp_copies_verify_slot(
+  const dp_copy_slot *slot,
+  const char *path,
+  dp_hash_result *out_hash,
+  char *out_version,
+  size_t ver_size,
+  char *err,
+  size_t err_size
+) {
+  return dp_copies_verify_slot_with_hash(slot, path, NULL, out_hash, out_version, ver_size, err, err_size);
+}
+
 /* --- TSV Escaping & Atomic File Store ------------------------------------------------------- */
 
+/*
+ * A line of the store. The last two, the copy's size as the game reads it and its mark, are only on a line whose copy has
+ * a mark. A launcher from before #2667 reads the first five of any line, and gives none of the last two.
+ */
 typedef struct stored_entry {
   char game_id[128];
   char slot_id[128];
   char sha1[41];
   char version_name[256];
   char path[DP_COPIES_PATH_MAX];
+  uint64_t size_bytes;
+  char mark[DP_IMAGE_MARK_SIZE];
 } stored_entry;
+
+static int is_sha1_hex(const char *s) {
+  for (int i = 0; i < 40; i++) {
+    if (!isxdigit((unsigned char)s[i])) return 0;
+  }
+  return s[40] == '\0';
+}
 
 static void write_escaped(FILE *f, const char *s) {
   if (!s) return;
@@ -383,8 +645,16 @@ static int parse_store_file(const char *store_path, stored_entry **out_entries, 
     p = read_escaped_field(p, e.slot_id, sizeof e.slot_id);
     p = read_escaped_field(p, e.sha1, sizeof e.sha1);
     p = read_escaped_field(p, e.version_name, sizeof e.version_name);
-    read_escaped_field(p, e.path, sizeof e.path);
+    p = read_escaped_field(p, e.path, sizeof e.path);
     if (!e.game_id[0] || !e.slot_id[0] || !e.path[0]) continue;
+    char size_text[32];
+    p = read_escaped_field(p, size_text, sizeof size_text);
+    read_escaped_field(p, e.mark, sizeof e.mark);
+    e.size_bytes = strtoull(size_text, NULL, 10);
+    if (e.size_bytes == 0u || !is_sha1_hex(e.sha1) || !is_sha1_hex(e.mark)) {
+      e.size_bytes = 0u;
+      e.mark[0] = '\0';
+    }
 
     if (n == cap) {
       cap *= 2u;
@@ -466,6 +736,7 @@ static int write_store_entries(const char *store_path, const stored_entry *entri
     write_escaped(f, entries[i].version_name);
     fputc('\t', f);
     write_escaped(f, entries[i].path);
+    if (entries[i].mark[0]) fprintf(f, "\t%llu\t%s", (unsigned long long)entries[i].size_bytes, entries[i].mark);
     fputc('\n', f);
   }
   if (fflush(f) != 0 || ferror(f)) {
@@ -475,23 +746,49 @@ static int write_store_entries(const char *store_path, const stored_entry *entri
     return 0;
   }
 #ifdef _WIN32
-  _commit(_fileno(f));
+  int synced = (_commit(_fileno(f)) == 0);
 #else
-  fsync(fileno(f));
+  int synced = (fsync(fileno(f)) == 0);
 #endif
-  if (fclose(f) != 0) {
+  if (fclose(f) != 0 || !synced) {
     remove(tmp);
     set_msg(err, err_sz, "Failed closing copy store file.");
     return 0;
   }
 #ifdef _WIN32
-  remove(store_path);
-#endif
+  if (!MoveFileExA(tmp, store_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    remove(tmp);
+    set_msg(err, err_sz, "Failed replacing copy store file.");
+    return 0;
+  }
+#else
   if (rename(tmp, store_path) != 0) {
     remove(tmp);
     set_msg(err, err_sz, "Failed replacing copy store file.");
     return 0;
   }
+  {
+    const char *slash = strrchr(store_path, '/');
+    if (slash) {
+      char dir[DP_COPIES_PATH_MAX];
+      size_t dlen = (size_t)(slash - store_path);
+      if (dlen == 0u) snprintf(dir, sizeof dir, "/");
+      else if (dlen < sizeof dir) {
+        memcpy(dir, store_path, dlen);
+        dir[dlen] = '\0';
+      } else {
+        dir[0] = '\0';
+      }
+      if (dir[0]) {
+        int dfd = open(dir, O_RDONLY);
+        if (dfd >= 0) {
+          (void)fsync(dfd);
+          close(dfd);
+        }
+      }
+    }
+  }
+#endif
   return 1;
 }
 
@@ -507,15 +804,29 @@ int dp_copies_load_remembered(dp_copies_state *st, char *err, size_t err_size) {
   }
 
   const char *gid = (st->info->game_id && st->info->game_id[0]) ? st->info->game_id : "game";
+  int learned = 0;
   for (size_t i = 0; i < count; i++) {
     if (strcmp(entries[i].game_id, gid) != 0) continue;
     int idx = dp_copies_find_slot(st, entries[i].slot_id);
     if (idx < 0) continue;
 
-    dp_hash_result hr;
+    dp_hash_result known, hr;
+    memset(&known, 0, sizeof known);
+    memset(&hr, 0, sizeof hr);
+    memcpy(known.sha1, entries[i].sha1, sizeof known.sha1);
+    memcpy(known.mark, entries[i].mark, sizeof known.mark);
+    known.size_bytes = entries[i].size_bytes;
     char ver[256];
     char verr[256];
-    if (dp_copies_verify_slot(&st->info->copies[idx], entries[i].path, &hr, ver, sizeof ver, verr, sizeof verr)) {
+    int fits = verify_slot(&st->info->copies[idx], entries[i].path, &known, &hr, ver, sizeof ver, verr, sizeof verr);
+    /* what was read is kept even when it no longer fits, so a changed copy isn't read whole at every start either */
+    if (hr.sha1[0] && (strcmp(hr.mark, entries[i].mark) != 0 || strcmp(hr.sha1, entries[i].sha1) != 0)) {
+      memcpy(entries[i].sha1, hr.sha1, sizeof entries[i].sha1);
+      memcpy(entries[i].mark, hr.mark, sizeof entries[i].mark);
+      entries[i].size_bytes = hr.size_bytes;
+      learned = 1;
+    }
+    if (fits) {
       activate_slot(st, (uint32_t)idx, entries[i].path, &hr, ver, 1, "Remembered on this device");
     } else {
       dp_copy_slot_state *slot = &st->slots[idx];
@@ -528,6 +839,7 @@ int dp_copies_load_remembered(dp_copies_state *st, char *err, size_t err_size) {
     }
   }
 
+  if (learned) (void)write_store_entries(st->store_path, entries, count, NULL, 0u);
   free(entries);
   refresh_all_disabled_extras(st);
   return 1;
@@ -570,6 +882,8 @@ int dp_copies_save(const dp_copies_state *st, char *err, size_t err_size) {
       snprintf(ne.sha1, sizeof ne.sha1, "%s", s->sha1);
       snprintf(ne.version_name, sizeof ne.version_name, "%s", s->version_name);
       snprintf(ne.path, sizeof ne.path, "%s", s->path);
+      ne.size_bytes = s->size_bytes;
+      snprintf(ne.mark, sizeof ne.mark, "%s", s->mark);
       merged[out_n++] = ne;
     }
   }
@@ -624,12 +938,15 @@ static int find_matching_sha1_slot(const dp_copies_state *st, const char *sha1, 
   return -1;
 }
 
-int dp_copies_add_files(
+int dp_copies_add_files_ex(
   dp_copies_state *st,
   const char *const *paths,
   int count,
   const char *preferred_slot_id,
   int persist,
+  volatile int *cancel_flag,
+  dp_hash_progress_fn on_progress,
+  void *progress_userdata,
   char *note_buf,
   size_t note_size
 ) {
@@ -672,6 +989,10 @@ int dp_copies_add_files(
   int accepted = 0;
 
   for (int i = 0; i < count; i++) {
+    if (cancel_flag && *cancel_flag) {
+      set_msg(note_buf, note_size, "Cancelled.");
+      break;
+    }
     const char *p = paths[i];
     if (!p || !p[0]) continue;
 
@@ -686,12 +1007,13 @@ int dp_copies_add_files(
 
     dp_hash_result hr;
     char err[256];
-    if (!dp_hash_file_image(p, has_disc_slot, max_allowed, &hr, err, sizeof err)) {
+    if (!hash_once(p, has_disc_slot, max_allowed, NULL, cancel_flag, on_progress, progress_userdata, &hr, err, sizeof err)) {
       if (pref_idx >= 0) {
         st->slots[pref_idx].status_is_error = 1;
         snprintf(st->slots[pref_idx].status, sizeof st->slots[pref_idx].status, "%s", err);
       }
       set_msg(note_buf, note_size, err);
+      if (cancel_flag && *cancel_flag) break;
       continue;
     }
 
@@ -717,7 +1039,10 @@ int dp_copies_add_files(
       } else if (pref_idx >= 0 && count == 1) {
         /* Single file dropped onto a SHA-1-pinned slot that didn't match any slot's SHA-1. */
         char verr[256];
-        dp_copies_verify_slot(&st->info->copies[pref_idx], p, NULL, NULL, 0, verr, sizeof verr);
+        const dp_copy_slot *pslot = &st->info->copies[pref_idx];
+        int same_kind = ((pslot->kind == DP_COPY_DISC) == (hr.is_disc != 0)) ||
+                        strcmp(hr.format, "disc") == 0 || strcmp(hr.format, "rom") == 0;
+        dp_copies_verify_slot_with_hash(pslot, p, same_kind ? &hr : NULL, NULL, NULL, 0, verr, sizeof verr);
         st->slots[pref_idx].status_is_error = 1;
         snprintf(st->slots[pref_idx].status, sizeof st->slots[pref_idx].status, "%s", verr);
         set_msg(note_buf, note_size, verr);
@@ -742,9 +1067,8 @@ int dp_copies_add_files(
       if (matched_ext_slot && matched_ext_slot->max_bytes > 0u && hr.size_bytes > matched_ext_slot->max_bytes) {
         snprintf(msg, sizeof msg, "%s is too large for %s.", base_name_of(p), st->slots[matched_ext_idx].label);
       } else {
-        char sh[13];
-        snprintf(sh, sizeof sh, "%.12s", hr.sha1);
-        snprintf(msg, sizeof msg, "%s did not match any expected copy version (SHA-1 %s).", base_name_of(p), sh);
+        const dp_copy_slot *diag_slot = (pref_idx >= 0) ? &st->info->copies[pref_idx] : &st->info->copies[0];
+        format_mismatch_diagnostic(diag_slot, p, &hr, msg, sizeof msg);
       }
       if (pref_idx >= 0) {
         st->slots[pref_idx].status_is_error = 1;
@@ -790,6 +1114,18 @@ int dp_copies_add_files(
   return accepted;
 }
 
+int dp_copies_add_files(
+  dp_copies_state *st,
+  const char *const *paths,
+  int count,
+  const char *preferred_slot_id,
+  int persist,
+  char *note_buf,
+  size_t note_size
+) {
+  return dp_copies_add_files_ex(st, paths, count, preferred_slot_id, persist, NULL, NULL, NULL, note_buf, note_size);
+}
+
 int dp_copies_remove_slot(dp_copies_state *st, const char *slot_id, int persist, char *note_buf, size_t note_size) {
   if (!st || !st->info) return 0;
   int idx = dp_copies_find_slot(st, slot_id);
@@ -802,6 +1138,7 @@ int dp_copies_remove_slot(dp_copies_state *st, const char *slot_id, int persist,
   s->path[0] = '\0';
   s->sha1[0] = '\0';
   s->size_bytes = 0u;
+  s->mark[0] = '\0';
   s->version_name[0] = '\0';
   s->status_is_error = 0;
 

@@ -6,12 +6,12 @@
 extern const u16 gUnknown_084A6F04[];
 extern const s16 gUnknown_08480104[4];
 extern const s16 gUnknown_0848010C[4];
+extern const s16 gUnknown_084801E0[12][2];
+extern const s16 gUnknown_08480210[8][2];
+extern const s16 gUnknown_08480230[][2];
 
-void SpStageObjectUnk_802C01C(struct SpStageObject *obj);
 void Task_SpStageObjectUnk_802C09C(void);
 void Task_SpStageObjectUnk_802C1F4(void);
-void SpStageObjectUnk_802C2AC(struct SpStageObject *obj);
-void Task_SpStageObjectUnk_802C458(void);
 s32 Div(s32 num, s32 denom);
 
 /** SpStageCreateFallEffect, 0x0802B1E4: spawns the falling board particle when the player fails a quota. */
@@ -258,9 +258,9 @@ void SpStageObjectCollide(void) {
     case 2:
       obj->flags |= 1;
       if (!gUnknown_03005730) m4aSongNumStart(150);
-      SpStageObjectUnk_802C2AC(obj);
-      SpStageObjectUnk_802C01C(obj);
-      gCurTask->main = CODE(Task_SpStageObjectUnk_802C458);
+      SpStageCreateBumperSparks(obj);
+      SpStageCreateBumperRings(obj);
+      gCurTask->main = CODE(Task_SpStageBumperMessage);
       p->window = 10;
       obj->timer = 11;
       break;
@@ -459,6 +459,97 @@ void Task_SpStageObjectInit(void) {
   SpStageTransformSprite(s, tf);
 }
 
+/** SpStageCreateBumperRings, 0x0802C01C: puts twelve rings around a bumper the player touched, which can't be taken for
+ *  their first 15 frames. */
+void SpStageCreateBumperRings(struct SpStageObject *bumper) {
+  s32 i;
+
+  for (i = 0; i < 12; i++) {
+    struct Task *t = TaskCreate(CODE(Task_SpStageObjectInit), sizeof(struct SpStageObject), 0x1510, 0, NULL);
+    struct SpStageObject *obj = TASK_DATA(t);
+
+    obj->kind = 3;
+    obj->x = bumper->x + (gUnknown_084801E0[i][0] << 6);
+    obj->y = bumper->y + (gUnknown_084801E0[i][1] << 6);
+    obj->z = bumper->z;
+    obj->layoutId = bumper->layoutId;
+    obj->unk70 = 15;
+  }
+}
+
+/** SpStageCreateBumperSparks, 0x0802C2AC: throws eight sparks out of a bumper the player touched, each slowing down on
+ *  its own way. */
+void SpStageCreateBumperSparks(struct SpStageObject *bumper) {
+  s32 i;
+
+  for (i = 0; i < 8; i++) {
+    struct Task *t = TaskCreate(CODE(Task_SpStageObjectBurst), sizeof(struct SpStageObject), 0x1510, 0, NULL);
+    struct SpStageObject *obj = TASK_DATA(t);
+    struct Sprite *s;
+
+    obj->kind = 13;
+    obj->x = bumper->x + (gUnknown_08480210[i][0] << 8);
+    obj->y = bumper->y + (gUnknown_08480210[i][1] << 8);
+    obj->z = bumper->z;
+    obj->depth = 0;
+    obj->vx = (u16)gUnknown_08480210[i][0] << 3;
+    obj->vy = (u16)gUnknown_08480210[i][1] << 3;
+    obj->vz = 0;
+    obj->ax = -(obj->vx / 32);
+    obj->ay = -(obj->vy / 32);
+    obj->az = 0;
+    obj->anim = gUnknown_0848018C[obj->kind][0];
+    obj->variant = gUnknown_0848018C[obj->kind][1];
+    obj->matrix = bumper->matrix;
+    obj->flags = 1;
+
+    s = &obj->s;
+    s->graphics.dest = (void *)(OBJ_VRAM0 + (gUnknown_084801C4[obj->kind] << 5));
+    s->graphics.size = 0;
+    s->graphics.anim = obj->anim;
+    s->variant = obj->variant;
+    s->prevVariant = -1;
+    s->qAnimDelay = 0;
+    s->animSpeed = SPRITE_ANIM_SPEED_1;
+    s->palId = 0;
+    s->frameFlags = 0x2020 | obj->matrix;
+    s->oamFlags = 0x7C0;
+  }
+}
+
+/** Task_SpStageBumperMessage, 0x0802C458: eleven frames after the touch, turns the bumper into its message for a
+ *  second, one for the bumper trick done and another for it missed. */
+void Task_SpStageBumperMessage(void) {
+  struct SpStageObject *obj = TASK_DATA(gCurTask);
+  struct Sprite *s = &obj->s;
+
+  if (--obj->timer == 0) {
+    obj->timer = 60;
+
+    if (gUnknown_03005690.state == 4) {
+      obj->anim = 0x32C;
+      obj->variant = 1;
+    } else {
+      obj->anim = 0x32C;
+      obj->variant = 2;
+    }
+
+    s->graphics.dest = (void *)(OBJ_VRAM0 + (gUnknown_084801C4[obj->kind] << 5));
+    s->graphics.size = 0;
+    s->graphics.anim = obj->anim;
+    s->variant = obj->variant;
+    s->prevVariant = -1;
+    s->qAnimDelay = 0;
+    s->animSpeed = SPRITE_ANIM_SPEED_1;
+    s->x = 120;
+    s->y = 40;
+    s->oamFlags = 0x40;
+    s->frameFlags = 0x2000;
+
+    gCurTask->main = CODE(Task_SpStageMessage);
+  }
+}
+
 /** CreateSpStageMessage, 0x0802C53C: spawns the quota clear, failed, or checkpoint banner sprite. */
 void CreateSpStageMessage(u8 kind) {
   struct Task *t = TaskCreate(CODE(Task_SpStageMessage), sizeof(struct SpStageObject), 0x1500, 0, NULL);
@@ -504,6 +595,75 @@ void CreateSpStageMessage(u8 kind) {
   s->palId = 0;
   s->animCursor = 0;
   s->hitboxes[0].index = -1;
+}
+
+/** Task_SpStageLostRingInit, 0x0802C694: sends a lost ring out from the player on its own way, slowing, and sets up
+ *  its sprite. */
+void Task_SpStageLostRingInit(void) {
+  struct SpStageObject *obj = TASK_DATA(gCurTask);
+  struct Sprite *s;
+  struct SpSpriteTransform *tf;
+
+  obj->depth = 0;
+  obj->vx = gUnknown_08480230[obj->index][0];
+  obj->vy = gUnknown_08480230[obj->index][1];
+  obj->vz = 0x800;
+  obj->ax = -(obj->vx / 32);
+  obj->ay = -(obj->vy / 32);
+  obj->az = -(obj->vz / 64);
+
+  obj->anim = gUnknown_0848018C[0][0];
+  obj->variant = gUnknown_0848018C[0][1];
+  obj->flags = 0;
+  obj->matrix = SpStageAllocDepthMatrix((gUnknown_03005690.depth >> 8) - (obj->z >> 8));
+
+  s = &obj->s;
+  tf = &obj->tf;
+  s->graphics.dest = (void *)(OBJ_VRAM0 + (gUnknown_084801C4[obj->kind] << 5));
+  s->graphics.size = 0;
+  s->graphics.anim = obj->anim;
+  s->variant = obj->variant;
+  s->prevVariant = -1;
+  s->qAnimDelay = 0;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->x = (obj->x >> 8) + 120;
+  s->y = 80 - (obj->y >> 8);
+  s->oamFlags = 0x180;
+  s->qAnimDelay = 0;
+  s->animSpeed = SPRITE_ANIM_SPEED_1;
+  s->palId = 0;
+  s->frameFlags = 0x2020 | obj->matrix;
+
+  tf->rotation = 0;
+  tf->scaleX = 0x100;
+  tf->scaleY = 0x100;
+  tf->x = s->x;
+  tf->y = s->y;
+
+  gCurTask->main = CODE(Task_SpStageLostRing);
+
+  SpStageShareGraphics(s);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+}
+
+/** Task_SpStageLostRing, 0x0802C86C: a lost ring flying off and slowing, drawn every other frame. */
+void Task_SpStageLostRing(void) {
+  struct SpStageObject *obj = TASK_DATA(gCurTask);
+  struct Sprite *s = &obj->s;
+  struct SpSpriteTransform *tf = &obj->tf;
+
+  obj->ax = -(obj->vx / 32);
+  obj->ay = -(obj->vy / 32);
+
+  SpStageObjectMove();
+
+  if (SpStageObjectProject()) {
+    SpStageShareGraphics(s);
+    UpdateSpriteAnimation(s);
+    SpStageTransformSprite(s, tf);
+    if (obj->blink++ & 1) DisplaySprite(s);
+  }
 }
 
 /** Task_SpStageEndMarker, 0x0802D30C: triggers the checkpoint or stage end once the player reaches the marker depth. */

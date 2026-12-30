@@ -27,7 +27,7 @@
 // which copies what it pushed itself: the register the check's call starts with and where it goes back to, which the
 // program that calls the original says (#1896).
 
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
@@ -37,7 +37,7 @@ import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { withBuildTools } from '../gba/build.mjs';
 import { ensureOriginal, runOriginal } from '../gba/original.mjs';
 import { memorySpec } from '../lib/memory.mjs';
-import { reachedFrom, stackedCopy, stackOfFile, syntaxOf, withStack } from '../gba/stack.mjs';
+import { openStacks, reachedFrom, stackedCopy, stackOfFile, syntaxOf, withStack } from '../gba/stack.mjs';
 import { routineMap } from '../gba/stack-map.mjs';
 import { checkFile, ensureCaller, openBuild, openOriginal } from '../gba/twin.mjs';
 import { madeUpGame } from './made-up-game.mjs';
@@ -47,7 +47,7 @@ const HERE = fileURLToPath(new URL('./stack/', import.meta.url));
 const WORK = join(LOCAL, 'tmp', 'stack-test');
 const PROGRAM = join(HERE, 'leftovers.c'), ROUTINES = join(HERE, 'routines.s');
 const compiler = { name: 'agbcc', flags: ['-mthumb-interwork', '-O2', '-fprologue-bugfix'] };
-const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140, Heavy: 0x08001180, Beside: 0x08001200, Shift: 0x080012C0, Spill: 0x08001340, More: 0x08001400, Lift: 0x08001540 };
+const FUNCTIONS = { Keep: 0x08000200, Push: 0x08000240, Inner: 0x08000280, Read: 0x080002C0, Copy: 0x08000300, Main: 0x08000740, Deep: 0x08000380, Through: 0x080003C0, Far: 0x08000400, Local: 0x08000440, Pass: 0x08000480, Wrap: 0x080004C0, Take: 0x08000600, Look: 0x08000640, Hand: 0x08000700, Again: 0x08000800, Top: 0x08000880, Hold: 0x08000A00, Field: 0x08000A40, Params: 0x08000C80, Pick: 0x08000AC0, Spare: 0x08000B00, Four: 0x08000B40, Wide: 0x08000B80, Wider: 0x08000C00, Twice: 0x08000D00, Data: 0x08000D40, Slots: 0x08000D80, Probe: 0x08000E00, Sense: 0x08000E40, Low: 0x08001080, Senses: 0x080010C0, Within: 0x08001140, Heavy: 0x08001180, Beside: 0x08001200, Shift: 0x080012C0, Spill: 0x08001340, More: 0x08001400, Lift: 0x08001540, Fork: 0x08001580, Give: 0x080015C0, Given: 0x08001600 };
 // those the cartridge has as the console's compiler builds the C, all but the routine in assembly
 const COMPILED = new Set(Object.keys(FUNCTIONS).filter(name => name !== 'Hand'));
 const NAMED = new Map([['gKept', 0x03000100], ['gOther', 0x03000104], ['gInner', 0x03000108], ['gDone', 0x0300010C], ['gOut', 0x03000110],
@@ -75,6 +75,10 @@ for (const [name, address] of [['gWithinSeen', 0x03000364], ['gWithinLeft', 0x03
 for (const [name, address] of [['gShifted', 0x030003B0], ['gShiftLeft', 0x030003B4], ['gSpilled', 0x030003CC], ['gSpill', 0x030003D0], ['gSpillLeft', 0x030003D4]]) NAMED.set(name, address);
 // what Lift keeps and left (#2408)
 for (const [name, address] of [['gLifted', 0x030003EC], ['gLiftLeft', 0x030003F0]]) NAMED.set(name, address);
+// what Fork keeps and left, each way (#2661)
+for (const [name, address] of [['gForked', 0x03000408], ['gForkLeft', 0x0300040C], ['gForkLeft2', 0x03000424]]) NAMED.set(name, address);
+// what Give hands on and left (#2734)
+for (const [name, address] of [['gGiven', 0x0300043C], ['gGiveLeft', 0x03000440]]) NAMED.set(name, address);
 const SHIFT_INFO = 0x08001500;
 // what the compiler calls to call through a pointer in r4 to r7, as Sense does, beside the four the made-up cartridge
 // has: bx r4 to bx r7
@@ -91,7 +95,7 @@ const FAR_HERE = 0x03000500, FAR_BYTES = 0x100;
 const START = [0xE59F0008, 0xE1A0E00F, 0xE12FFF10, 0xEAFFFFFE, FUNCTIONS.Main + 1], BACK = 0x080000CC;
 // what's compared: the program's values, and the stack under Main's own frame, whose first push is the start's r4,
 // which no C gives
-const VALUES = { address: 0x03000100, bytes: 0x308 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
+const VALUES = { address: 0x03000100, bytes: 0x358 }, STACK = { address: 0x03007E00, bytes: 0xF4 };
 
 let failed = 0;
 const check = (ok, what) => {
@@ -388,6 +392,27 @@ const noShifts = await built_('no-shifts', { without: new Set(['shifts']) });
 check(!sameLeft(noShifts, 'gLiftLeft') && noShifts.gaps.some(gap => gap.startsWith('Lift ')) && sameLeft(noShifts, 'gShiftLeft'),
   `without a parameter shifted by a number, Lift's register is missing, and listed: ${show(noShifts.left('gLiftLeft'))}; ${noShifts.gaps.filter(gap => gap.startsWith('Lift ')).join('; ')}`);
 
+// The paths to a call disagree about a register, each having left a number in it (#2661): Fork keeps 0x480 one way and
+// 0x1234 the other in a register across Deep, which saves it, and the copy says which line ran last
+const forks = map.functions.Fork?.calls.find(c => c.callee === 'Deep');
+const forkIn = Object.keys(forks?.sets ?? {}).find(reg => forks.sets[reg].length === 2 && forks.sets[reg].some(set => set.value.const === 0x480) && forks.sets[reg].some(set => set.value.const === 0x1234));
+check(forkIn && forks.regs[forkIn].unknown === 'the paths to here disagree', `the compiler's assembly says Fork's paths leave 0x480 or 0x1234 in a register at its call of Deep: ${JSON.stringify(forks?.sets)}`);
+check(theirLeft('gForkLeft').includes(0x1234) && theirLeft('gForkLeft2').includes(0x480) && sameLeft(mine, 'gForkLeft') && sameLeft(mine, 'gForkLeft2'),
+  `mGBA's stack has the number Fork kept across Deep each way, and so has the Dreamport's: ${show(theirLeft('gForkLeft'))}; ${show(theirLeft('gForkLeft2'))}`);
+const noPaths = await built_('no-paths', { without: new Set(['paths']) });
+check(!sameLeft(noPaths, 'gForkLeft') && noPaths.gaps.some(gap => gap.startsWith('Fork ')) && sameLeft(noPaths, 'gLiftLeft'),
+  `without the numbers the paths leave, Fork's register is missing, and listed: ${show(noPaths.left('gForkLeft'))}; ${noPaths.gaps.filter(gap => gap.startsWith('Fork ')).join('; ')}`);
+
+// A register nothing else says, copied straight into a call's argument (#2734): Give adds to a number in place and hands
+// it to Given, which saves the register it's in, so the copy says what the call is given
+const gives = map.functions.Give?.calls.find(c => c.callee === 'Given');
+const giveIn = Object.keys(gives?.handed ?? {}).find(reg => gives.handed[reg] === 0);
+check(giveIn && gives.regs[giveIn].unknown, `the compiler's assembly says Give copies a register into Given's first argument: ${JSON.stringify(gives?.handed)}`);
+check(sameLeft(mine, 'gGiveLeft'), `what Give and Given left is mGBA's: ${show(theirLeft('gGiveLeft'))}`);
+const noHanded = await built_('no-handed', { without: new Set(['handed']) });
+check(!sameLeft(noHanded, 'gGiveLeft') && noHanded.gaps.some(gap => gap.startsWith('Give ')) && sameLeft(noHanded, 'gForkLeft'),
+  `without what a call is given, Give's register is missing, and listed: ${show(noHanded.left('gGiveLeft'))}; ${noHanded.gaps.filter(gap => gap.startsWith('Give ')).join('; ')}`);
+
 // A file's copy is kept from one run to the next, and made again only when something it's made from changes (#2070):
 // the program in a folder of its own, with a header it includes and one it doesn't
 console.log('A copy kept from one run to the next:');
@@ -452,6 +477,59 @@ console.log('A copy kept from one run to the next:');
   check(reachedFrom('src/a.c', map({ 'src/a.c': '#if defined(__has_include)\n#if __has_include("e.h") && __has_include(<g.h>)\n#endif\n#endif\n', 'src/e.h': '', 'src/f.h': '' })).join() === 'src/a.c,src/e.h', 'a file asked after with __has_include is taken like one included, and one that isn\'t there yet is none');
   check(reachedFrom('src/a.c', map({ 'src/a.c': '#if __has_include(NAME)\n#endif\n', 'src/e.h': '', 'src/f.h': '' })).length === 3 && reachedFrom('src/a.c', map({ 'src/a.c': '#define HAS __has_include\n', 'src/e.h': '', 'src/f.h': '' })).length === 3, 'and with one a macro asks after, or the question under another name, every file there is');
   check(reachedFrom('src/a.c', map({ 'src/a.c': '#inc\\\nlude "e.h"\n', 'src/e.h': '', 'src/f.h': '' })).join() === 'src/a.c,src/e.h', 'a directive split over two lines is read as the compiler joins it');
+}
+
+// A version's copies are made several at once, on threads that are handed what they're all made from (openStacks, #2666):
+// a version of its own, with a file for each of three functions, one with none, and one the console's compiler refuses
+console.log('A version\'s copies, made several at once:');
+{
+  const GAME = 'test-stacked-copies', VERSION = `${GAME}/c`, game = join(REPO, 'games', GAME), folder = join(game, 'c'), src = join(folder, 'src');
+  const FILES = {
+    'first.c': ['First', 0x08001000, 'int First(int a) {\n  int b = Second(a + 1);\n  return Second(b) + a;\n}'],
+    'second.c': ['Second', 0x08001040, 'int Second(int a) { int out[2]; Third(out, a); return out[0] + out[1]; }'],
+    'third.c': ['Third', 0x08001080, 'void Third(int *out, int a) { out[0] = a; out[1] = gCount; }'],
+    'plain.c': [null, null, 'int plain(int a) { return a; }'],
+    'refused.c': ['Refused', 0x080010C0, 'void Refused(void) { this is no C }'],
+  };
+  const written = (name, more = '') => {
+    const [function_, address, code] = FILES[name];
+    return `extern int gCount;\nint Second(int a);\nvoid Third(int *out, int a);\n${address === null ? '' : `/** ${function_}, 0x0${address.toString(16).toUpperCase()}: made up. */\n`}${code}\n${more}`;
+  };
+  const own = Object.keys(FILES).map(name => join(src, name)), sha = 'a'.repeat(40);
+  const opened = where => {
+    const tree = { kit: { c: {}, gba: { c: { 'stack.h': readFileSync(join(REPO, 'kit', 'gba', 'c', 'stack.h')) } } }, games: { [GAME]: { c: { src: Object.fromEntries(readdirSync(src).map(name => [name, readFileSync(join(src, name))])) } } } };
+    return openStacks({ game: VERSION, folder, args: [...args, '-I', inRepo(src)], filesTree: tree, out: join(WORK, where), repo: REPO, clang: 'made up' });
+  };
+  const kept = where => own.map(file => ['', 'kept/'].map(under => {
+    const path = join(WORK, where, `${under}${file.slice(src.length + 1)}${under ? '.json' : ''}`);
+    try { return readFileSync(path, 'utf8'); } catch { return null; }
+  }));
+  const tidy = () => { for (const path of [game, join(WORK, 'at-once'), join(WORK, 'one-by-one')]) rmSync(path, { recursive: true, force: true }); };
+  tidy();
+  try {
+    for (const path of [src, join(game, 'proof'), join(folder, 'proof')]) mkdirSync(path, { recursive: true });
+    for (const name of Object.keys(FILES)) writeFileSync(join(src, name), written(name));
+    writeFileSync(join(folder, 'index.html'), '<!doctype html>\n');
+    writeFileSync(join(game, 'proof', 'original.json'), JSON.stringify({ console: 'gba', name: 'Made up', title: 'MADE UP', code: 'MADE', sha1: sha, compiler: { name: compiler.name, flags: compiler.flags }, workMemory: [{ address: '02000000', bytes: 4 }] }));
+    writeFileSync(join(folder, 'proof', 'proofs.json'), JSON.stringify({ original: sha, from: 'test', functions: Object.values(FILES).filter(([, address]) => address).map(([, address]) => [address.toString(16).toUpperCase().padStart(8, '0'), 'bytes', '0123456789abcdef', 'fedcba9876543210']) }));
+    const names = files => files.map(file => file.slice(src.length + 1)).join(', ');
+    const stacks = await opened('at-once');
+    check(names(stacks.stale(own)) === 'first.c, second.c, third.c, refused.c', `before any is made, those with a function are to be: ${names(stacks.stale(own))}`);
+    const copies = await stacks.copies(own);
+    check(own.slice(0, 3).every(file => copies.get(file).made) && copies.get(own[3]) === null, 'those with a function are made, and the one with none is built as it is');
+    check(/refused\.c/.test(copies.get(own[4]).error ?? ''), `and one the console's compiler refuses says why: ${copies.get(own[4]).error?.split('\n').find(line => line.includes('refused.c'))}`);
+    // one asked for by itself is made in the program, with no thread
+    for (const file of own.slice(0, 3)) await (await opened('one-by-one')).copies([file]);
+    check(kept('at-once').slice(0, 3).flat().every(text => text?.length > 100) && JSON.stringify(kept('at-once')) === JSON.stringify(kept('one-by-one')), 'each copy and its note are the ones made one at a time');
+    check(/gba_stack_call\(/.test(kept('at-once')[0][0]), `with the stack\'s calls in them: ${/gba_stack_call\([^)]*\)/.exec(kept('at-once')[0][0])?.[0]}`);
+    // an edit is found by what the file holds and not by when it was written, as a cache put back is newer than the edit (#2664)
+    const later = new Date(Date.now() + 60_000);
+    for (const file of own.slice(0, 3)) utimesSync(join(WORK, 'at-once', 'kept', `${file.slice(src.length + 1)}.json`), later, later);
+    writeFileSync(own[0], written('first.c', '// a line more\n'));
+    check(names((await opened('at-once')).stale(own)) === 'first.c, refused.c', 'and after an edit to one of them, that one is to be made again, whatever their dates say');
+  } finally {
+    tidy();
+  }
 }
 
 // The function check builds a version's twins as its build does, from the copies with the stack's calls in, and starts

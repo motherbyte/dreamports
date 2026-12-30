@@ -54,6 +54,7 @@
     "test:sound-console": "node tools/test/sound-console.mjs",
     "test:match": "node tools/test/match.mjs",
     "test:rebuild": "node tools/test/rebuild.mjs",
+    "test:rebuilt-proofs": "node tools/rebuilt-proofs.mjs",
     "test:nes-twin": "node tools/test/nes-twin.mjs",
     "test:gb-twin": "node tools/test/gb-twin.mjs",
     "test:ps1-call": "node tools/test/ps1-call.mjs",
@@ -85,6 +86,7 @@
     "test:libraries": "node tools/test/libraries.mjs",
     "test:nes-libraries": "node tools/test/nes-libraries.mjs",
     "test:function-homes": "node tools/test/function-homes.mjs",
+    "test:launcher": "node tools/test/unit.mjs --only=launcher",
     "check": "node tools/check.mjs",
     "worker": "astro build && wrangler dev --local-upstream localhost:8787",
     "dp": "node tools/dp.mjs"

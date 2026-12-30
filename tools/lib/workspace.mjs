@@ -4,7 +4,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, realpathSync, statSync, symlinkSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { REPO } from './paths.mjs';
 import { sessionId, sessions } from './taking.mjs';
@@ -84,7 +84,8 @@ function copyIfMissing(src, dst) {
 
 /**
  * Hydrates a linked worktree with shared dependencies (`node_modules`), remembered ROM locations (`copies.json`),
- * and immutable prebuilt tools from `mainRepo/.dreamports/`.
+ * prebuilt tools, and shared content-addressed caches from `mainRepo/.dreamports/`.
+ * Mutable per-game caches (`c/stack` and `twin` memories/types) are seeded once without symlinking.
  */
 export function hydrateWorktree(mainRepo, wtPath) {
   linkOrCopy(join(mainRepo, 'node_modules'), join(wtPath, 'node_modules'));
@@ -92,14 +93,64 @@ export function hydrateWorktree(mainRepo, wtPath) {
   const wtLocal = join(wtPath, '.dreamports');
   mkdirSync(wtLocal, { recursive: true });
   copyIfMissing(join(mainLocal, 'copies.json'), join(wtLocal, 'copies.json'));
-  for (const dirName of ['binaryen', 'wasm2c', 'sdl3', 'sources']) {
+  for (const dirName of ['sdl3', 'sources']) {
     linkOrCopy(join(mainLocal, dirName), join(wtLocal, dirName));
+  }
+  // Tools whichever folder first needs one installs for them all (lib/shared.mjs), so they're linked before they're there.
+  // Content-addressed proof, compiler, and reference caches are safe to share across worktrees.
+  for (const relCache of [
+    'agbcc',
+    'binaryen',
+    'wasm2c',
+    join('c', 'modules'),
+    join('c', 'objects'),
+    join('match', 'cache'),
+    'reference',
+    join('proofs', 'recording-cache'),
+    join('twin', 'proven-cache'),
+    join('twin', 'ps2-caller'),
+    // the originals' compilers: the PlayStation's, the PlayStation 2's and the Nintendo 64's
+    join('ps1', 'gcc'),
+    join('ps2', 'ee-gcc'),
+    join('ps2', 'sn-gcc'),
+    'ido',
+    'memories',
+  ]) {
+    const src = join(mainLocal, relCache);
+    const dst = join(wtLocal, relCache);
+    try {
+      mkdirSync(src, { recursive: true });
+      mkdirSync(dirname(dst), { recursive: true });
+    } catch {}
+    linkOrCopy(src, dst);
+  }
+  // Seed mutable per-game caches once so linked worktrees start warm without colliding on writes.
+  const seedDirOnce = (src, dst, filter) => {
+    if (!existsSync(src) || existsSync(dst)) return;
+    try {
+      mkdirSync(dirname(dst), { recursive: true });
+      cpSync(src, dst, { recursive: true, force: false, errorOnExist: false, ...(filter ? { filter } : {}) });
+    } catch {}
+  };
+  seedDirOnce(join(mainLocal, 'c', 'stack'), join(wtLocal, 'c', 'stack'));
+  const mainTwin = join(mainLocal, 'twin');
+  const wtTwin = join(wtLocal, 'twin');
+  if (existsSync(mainTwin)) {
+    mkdirSync(wtTwin, { recursive: true });
+    try {
+      for (const entry of readdirSync(mainTwin, { withFileTypes: true })) {
+        if (['proven-cache', 'ps2-caller'].includes(entry.name)) continue;
+        // but not a Game Boy Advance version's memories of play as the tools before #2666 kept them, 200 MB and more of
+        // them: they're read from the shared folder now
+        seedDirOnce(join(mainTwin, entry.name), join(wtTwin, entry.name), path => !(basename(path) === 'memories.bin' && basename(dirname(path)) === 'c' && existsSync(join(dirname(path), 'memories.json'))));
+      }
+    } catch {}
   }
   const mainGba = join(mainLocal, 'gba');
   const wtGba = join(wtLocal, 'gba');
   if (existsSync(mainGba) && !existsSync(wtGba)) {
     mkdirSync(wtGba, { recursive: true });
-    for (const item of ['mgba', 'mgba-build', 'agbcc', 'agbcc.exe', 'agbcc.json']) {
+    for (const item of ['mgba', 'mgba-build']) {
       linkOrCopy(join(mainGba, item), join(wtGba, item));
     }
     for (const file of [
@@ -148,7 +199,10 @@ export function prepareWorktree({ repo = REPO, env = process.env, here = false, 
   const branch = currentBranch(repoPath);
   const activeHere = busyHere ?? sessions({ dir: notesDir, folder: repoPath, session }).here();
 
-  if (linked && activeHere === null) return { isolated: false, folder: repoPath };
+  if (linked && activeHere === null) {
+    if (mainRepo !== repoPath) hydrateWorktree(mainRepo, repoPath);
+    return { isolated: false, folder: repoPath };
+  }
   if (!linked && activeHere === null && branch && /^feat\/\d+-/.test(branch)) {
     return { isolated: false, folder: repoPath };
   }

@@ -450,14 +450,14 @@ function startProfile(card: HTMLDialogElement) {
       appConsent.hidden = false;
       appCodeForm.hidden = true;
       appTitle.textContent = `Allow ${pending.label}?`;
-      appDesc.textContent = 'Lets this app keep your Dreamports achievements in sync on this device.';
+      appDesc.textContent = 'Lets this app keep your Dreamports achievements in sync on this device, and send the problem reports you choose to.';
       return;
     }
     if (pending.code && pending.label) {
       appConsent.hidden = false;
       appCodeForm.hidden = true;
       appTitle.textContent = `Allow ${pending.label}?`;
-      appDesc.textContent = `Lets the device showing code ${pending.code} keep your Dreamports achievements in sync.`;
+      appDesc.textContent = `Lets the device showing code ${pending.code} keep your Dreamports achievements in sync, and send the problem reports you choose to.`;
       return;
     }
     appConsent.hidden = true;

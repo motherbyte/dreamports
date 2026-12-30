@@ -1,5 +1,5 @@
 /*
- * PlayStation Vita host backend for single-game Dreamports GBA builds.
+ * PlayStation Vita host backend for single-game Dreamports GBA and NES builds.
  * Renders 960x544 RGBA8888 via sceDisplay double-buffering, reads controls +
  * left stick, and outputs 48 kHz stereo PCM audio through sceAudioOut.
  *
@@ -20,23 +20,23 @@
 #define VITA_H 544
 #define VITA_AUDIO_GRAIN 768
 
-static uint32_t map_vita_gba_buttons(const SceCtrlData *pad) {
-  uint32_t g = 0u;
-  if (pad->buttons & (SCE_CTRL_CROSS | SCE_CTRL_TRIANGLE)) g |= 0x001u;
-  if (pad->buttons & (SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE)) g |= 0x002u;
-  if (pad->buttons & SCE_CTRL_SELECT) g |= 0x004u;
-  if (pad->buttons & SCE_CTRL_START) g |= 0x008u;
-  if (pad->buttons & SCE_CTRL_RIGHT) g |= 0x010u;
-  if (pad->buttons & SCE_CTRL_LEFT) g |= 0x020u;
-  if (pad->buttons & SCE_CTRL_UP) g |= 0x040u;
-  if (pad->buttons & SCE_CTRL_DOWN) g |= 0x080u;
-  if (pad->buttons & SCE_CTRL_RTRIGGER) g |= 0x100u;
-  if (pad->buttons & SCE_CTRL_LTRIGGER) g |= 0x200u;
-  if (pad->lx > 168u) g |= 0x010u;
-  if (pad->lx < 88u) g |= 0x020u;
-  if (pad->ly < 88u) g |= 0x040u;
-  if (pad->ly > 168u) g |= 0x080u;
-  return g;
+static uint32_t map_vita_buttons(const SceCtrlData *pad) {
+  uint32_t b = 0u;
+  if (pad->buttons & (SCE_CTRL_CROSS | SCE_CTRL_TRIANGLE)) b |= DP_HH_BTN_A;
+  if (pad->buttons & (SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE)) b |= DP_HH_BTN_B;
+  if (pad->buttons & SCE_CTRL_SELECT) b |= DP_HH_BTN_SELECT;
+  if (pad->buttons & SCE_CTRL_START) b |= DP_HH_BTN_START;
+  if (pad->buttons & SCE_CTRL_RIGHT) b |= DP_HH_BTN_RIGHT;
+  if (pad->buttons & SCE_CTRL_LEFT) b |= DP_HH_BTN_LEFT;
+  if (pad->buttons & SCE_CTRL_UP) b |= DP_HH_BTN_UP;
+  if (pad->buttons & SCE_CTRL_DOWN) b |= DP_HH_BTN_DOWN;
+  if (pad->buttons & SCE_CTRL_RTRIGGER) b |= DP_HH_BTN_R;
+  if (pad->buttons & SCE_CTRL_LTRIGGER) b |= DP_HH_BTN_L;
+  if (pad->lx > 168u) b |= DP_HH_BTN_RIGHT;
+  if (pad->lx < 88u) b |= DP_HH_BTN_LEFT;
+  if (pad->ly < 88u) b |= DP_HH_BTN_UP;
+  if (pad->ly > 168u) b |= DP_HH_BTN_DOWN;
+  return b;
 }
 
 int dp_handheld_main_vita(const dp_module_info *info, void (*extra_set)(uint32_t, int32_t)) {
@@ -95,6 +95,7 @@ int dp_handheld_main_vita(const dp_module_info *info, void (*extra_set)(uint32_t
 
   int16_t pcm[VITA_AUDIO_GRAIN * 2];
   int fb_idx = 0;
+  int fb_cleared[2] = { 0, 0 }, fb_sw[2] = { -1, -1 }, fb_sh[2] = { -1, -1 }, fb_si[2] = { -1, -1 };
 
   for (;;) {
 #if defined(DP_HANDHELD_MOCK)
@@ -106,7 +107,7 @@ int dp_handheld_main_vita(const dp_module_info *info, void (*extra_set)(uint32_t
 
     dp_handheld_input hin;
     memset(&hin, 0, sizeof hin);
-    hin.gba_buttons = map_vita_gba_buttons(&pad);
+    hin.buttons = map_vita_buttons(&pad);
     const uint32_t chord = SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER | SCE_CTRL_SELECT | SCE_CTRL_START;
     hin.menu_chord = (pad.buttons & chord) == chord;
     hin.ui_up = (pad.buttons & SCE_CTRL_UP) != 0u;
@@ -120,11 +121,14 @@ int dp_handheld_main_vita(const dp_module_info *info, void (*extra_set)(uint32_t
 
     int src_w = 0, src_h = 0;
     const uint32_t *src = dp_handheld_video_rgba(hh, &src_w, &src_h);
-    dp_handheld_blit_rgba8888(
+    int iscale = dp_handheld_get_integer_scale(hh);
+    int clear = !fb_cleared[fb_idx] || fb_sw[fb_idx] != src_w || fb_sh[fb_idx] != src_h || fb_si[fb_idx] != iscale;
+    dp_handheld_blit_rgba8888_ex(
       src, src_w, src_h,
       fbs[fb_idx], VITA_W, VITA_H, VITA_W,
-      dp_handheld_get_integer_scale(hh)
+      iscale, clear
     );
+    fb_cleared[fb_idx] = 1; fb_sw[fb_idx] = src_w; fb_sh[fb_idx] = src_h; fb_si[fb_idx] = iscale;
 
     SceDisplayFrameBuf dfb;
     memset(&dfb, 0, sizeof dfb);
@@ -138,18 +142,16 @@ int dp_handheld_main_vita(const dp_module_info *info, void (*extra_set)(uint32_t
     fb_idx ^= 1;
 
     if (audio_port >= 0) {
-#if defined(DP_HANDHELD_MOCK)
+      int drained = 0;
       while (dp_handheld_audio_available(hh) >= VITA_AUDIO_GRAIN) {
         dp_handheld_sound_pcm16(hh, pcm, VITA_AUDIO_GRAIN);
         sceAudioOutOutput(audio_port, pcm);
+        drained = 1;
       }
+#if !defined(DP_HANDHELD_MOCK)
+      if (!drained) sceDisplayWaitVblankStart();
 #else
-      if (dp_handheld_audio_available(hh) >= VITA_AUDIO_GRAIN) {
-        dp_handheld_sound_pcm16(hh, pcm, VITA_AUDIO_GRAIN);
-        sceAudioOutOutput(audio_port, pcm);
-      } else {
-        sceDisplayWaitVblankStart();
-      }
+      (void)drained;
 #endif
     } else {
       sceDisplayWaitVblankStart();

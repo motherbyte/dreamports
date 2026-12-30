@@ -1,6 +1,6 @@
 /*
  * Shared pure-C11 handheld host core for PS Vita, PSP, and Nintendo 3DS
- * per-game builds starting with the Game Boy Advance C kit.
+ * per-game builds starting with the Game Boy Advance and NES C kits.
  * Zero SDK headers; allocates state on the heap for bounded stack frames.
  *
  * SPDX-License-Identifier: MIT
@@ -33,20 +33,23 @@
 #define hh_mkdir(p) mkdir((p), 0755)
 #endif
 
-/* GBA kit entry points shared across direct-C GBA builds. */
+/* Kit entry points shared across direct-C builds. */
 void dp_start(void);
-void dp_vblank_keys(uint32_t keys);
 uint32_t *dp_draw(void);
-void dp_sound_output(int rate, int raw);
-int dp_sound_running(void);
 float *dp_sound_render(int count);
 int dp_sound_render_max(void);
+#if DP_HH_CONSOLE_GBA
+void dp_vblank_keys(uint32_t keys);
+void dp_sound_output(int rate, int raw);
+int dp_sound_running(void);
+#endif
 
 #define HH_UI_W 240
 #define HH_UI_H 160
 #define HH_3DS_BOT_W 320
 #define HH_3DS_BOT_H 240
 #define HH_AUDIO_FIFO_CAP 4096
+#define HH_RESAMPLE_CAP 4096
 #define HH_MAX_EXTRAS 16u
 #define HH_DIR_MAX 512
 #define HH_PATH_MAX 1024
@@ -97,6 +100,18 @@ struct dp_handheld_state {
   int audio_rd;
   int audio_wr;
   int audio_count;
+  int16_t audio_last_l;
+  int16_t audio_last_r;
+
+#if !DP_HH_CONSOLE_GBA
+  /* Plain kits render sound at their own rate; linear interpolation carries it to the device's rate. */
+  float resample_l[HH_RESAMPLE_CAP];
+  float resample_r[HH_RESAMPLE_CAP];
+  int resample_len;
+  int resample_idx;
+  int resample_rem;
+  long long resample_out_done;
+#endif
 
   uint32_t ui_rgba[HH_UI_W * HH_UI_H];
   uint32_t bottom_rgba[HH_3DS_BOT_W * HH_3DS_BOT_H];
@@ -180,15 +195,38 @@ static int ci_ends_with(const char *name, const char *ext) {
   return 1;
 }
 
-static int matches_slot_ext(const char *name, const char *exts_csv) {
-  if (!exts_csv || !exts_csv[0]) return ci_ends_with(name, ".gba");
+static void first_slot_ext(const char *exts_csv, char *out, size_t out_sz) {
+  if (out_sz == 0u) return;
+  const char *p = exts_csv;
+  while (p && (*p == ',' || *p == ';' || *p == ' ')) p++;
+  if (!p || !*p) {
+    snprintf(out, out_sz, ".%s", DP_HH_STR(DP_HH_EXT));
+    return;
+  }
+  size_t len = 0u;
+  while (*p && *p != ',' && *p != ';' && *p != ' ') {
+    if (len + 1u < out_sz) out[len++] = *p;
+    p++;
+  }
+  out[len] = '\0';
+  if (len == 0u) snprintf(out, out_sz, ".%s", DP_HH_STR(DP_HH_EXT));
+}
+
+static void primary_extension(const dp_handheld_state *hh, char *out, size_t out_sz) {
+  const char *exts = (hh && hh->info && hh->info->copy_count > 0u && hh->info->copies)
+    ? hh->info->copies[0].extensions : NULL;
+  first_slot_ext(exts, out, out_sz);
+}
+
+static int matches_slot_ext(const char *name, const char *exts_csv, const char *fallback_ext) {
+  if (!exts_csv || !exts_csv[0]) return ci_ends_with(name, fallback_ext);
   const char *p = exts_csv;
   while (*p) {
-    while (*p == ',' || *p == ' ') p++;
+    while (*p == ',' || *p == ';' || *p == ' ') p++;
     if (!*p) break;
     char tok[32];
     size_t tlen = 0u;
-    while (*p && *p != ',' && *p != ' ') {
+    while (*p && *p != ',' && *p != ';' && *p != ' ') {
       if (tlen + 1u < sizeof tok) tok[tlen++] = *p;
       p++;
     }
@@ -196,6 +234,46 @@ static int matches_slot_ext(const char *name, const char *exts_csv) {
     if (tlen > 0u && ci_ends_with(name, tok)) return 1;
   }
   return 0;
+}
+
+static const char *console_label(const dp_handheld_state *hh) {
+  if (hh && hh->info && hh->info->console_name && hh->info->console_name[0]) return hh->info->console_name;
+  return "Dreamports";
+}
+
+static uint32_t console_buttons(const dp_handheld_state *hh, uint32_t neutral) {
+#if DP_HH_CONSOLE_GBA
+  uint32_t g = 0u;
+  if (neutral & DP_HH_BTN_A) g |= 0x001u;
+  if (neutral & DP_HH_BTN_B) g |= 0x002u;
+  if (neutral & DP_HH_BTN_SELECT) g |= 0x004u;
+  if (neutral & DP_HH_BTN_START) g |= 0x008u;
+  if (neutral & DP_HH_BTN_RIGHT) g |= 0x010u;
+  if (neutral & DP_HH_BTN_LEFT) g |= 0x020u;
+  if (neutral & DP_HH_BTN_UP) g |= 0x040u;
+  if (neutral & DP_HH_BTN_DOWN) g |= 0x080u;
+  if (neutral & DP_HH_BTN_R) g |= 0x100u;
+  if (neutral & DP_HH_BTN_L) g |= 0x200u;
+  return g;
+#else
+  /* Plain kits take a bit per button in the console's own order (kit/consoles.js, info->buttons). */
+  static const struct { uint32_t neutral; const char *name; } map[] = {
+    { DP_HH_BTN_A, "A" }, { DP_HH_BTN_B, "B" }, { DP_HH_BTN_L, "L" }, { DP_HH_BTN_R, "R" },
+    { DP_HH_BTN_SELECT, "SELECT" }, { DP_HH_BTN_START, "START" },
+    { DP_HH_BTN_UP, "UP" }, { DP_HH_BTN_DOWN, "DOWN" }, { DP_HH_BTN_LEFT, "LEFT" }, { DP_HH_BTN_RIGHT, "RIGHT" }
+  };
+  uint32_t out = 0u;
+  const dp_module_info *info = hh ? hh->info : NULL;
+  if (!info || !info->buttons) return 0u;
+  for (uint32_t i = 0u; i < info->button_count && i < 32u; i++) {
+    const char *name = info->buttons[i];
+    if (!name) continue;
+    for (size_t k = 0; k < sizeof map / sizeof map[0]; k++) {
+      if (strcmp(name, map[k].name) == 0 && (neutral & map[k].neutral)) out |= 1u << i;
+    }
+  }
+  return out;
+#endif
 }
 
 static void ensure_dir_tree(const char *dir) {
@@ -258,12 +336,12 @@ static int scan_dir_for_slot(
 ) {
   if (!dir || !dir[0] || !slot) return 0;
   const char *gid = (hh->info && hh->info->game_id) ? hh->info->game_id : "game";
-  static const char *const DIRECT_EXTS[] = { ".gba" };
-  (void)DIRECT_EXTS;
+  char ext[32];
+  first_slot_ext(slot->extensions, ext, sizeof ext);
   char direct_names[3][160];
-  snprintf(direct_names[0], sizeof direct_names[0], "%.120s.gba", gid);
-  snprintf(direct_names[1], sizeof direct_names[1], "rom.gba");
-  snprintf(direct_names[2], sizeof direct_names[2], "game.gba");
+  snprintf(direct_names[0], sizeof direct_names[0], "%.120s%s", gid, ext);
+  snprintf(direct_names[1], sizeof direct_names[1], "rom%s", ext);
+  snprintf(direct_names[2], sizeof direct_names[2], "game%s", ext);
 
   for (int i = 0; i < 3; i++) {
     snprintf(hh->scan_cand, sizeof hh->scan_cand, "%s/%s", dir, direct_names[i]);
@@ -281,7 +359,7 @@ static int scan_dir_for_slot(
   struct dirent *ent = NULL;
   while ((ent = readdir(d)) != NULL) {
     if (ent->d_name[0] == '.') continue;
-    if (!matches_slot_ext(ent->d_name, slot->extensions)) continue;
+    if (!matches_slot_ext(ent->d_name, slot->extensions, ext)) continue;
     snprintf(hh->scan_cand, sizeof hh->scan_cand, "%s/%s", dir, ent->d_name);
     if (verify_copy_against_slot(hh, hh->scan_cand, slot, out_ver, ver_sz)) {
       snprintf(out_path, path_sz, "%s", hh->scan_cand);
@@ -362,7 +440,13 @@ static int try_locate_and_start(dp_handheld_state *hh) {
   }
   if (!found) {
     if (!hh->status_msg[0]) {
-      snprintf(hh->status_msg, sizeof hh->status_msg, "Waiting for %s", main_slot->label ? main_slot->label : ".gba file");
+      if (main_slot->label && main_slot->label[0]) {
+        snprintf(hh->status_msg, sizeof hh->status_msg, "Waiting for %s", main_slot->label);
+      } else {
+        char ext[32];
+        primary_extension(hh, ext, sizeof ext);
+        snprintf(hh->status_msg, sizeof hh->status_msg, "Waiting for %s file", ext);
+      }
     }
     return 0;
   }
@@ -391,7 +475,15 @@ static int try_locate_and_start(dp_handheld_state *hh) {
 
   ensure_dir_tree(hh->data_dir);
   int rate = hh->cfg.audio_rate > 0 ? hh->cfg.audio_rate : 48000;
+#if DP_HH_CONSOLE_GBA
   dp_sound_output(rate, 0);
+#else
+  (void)rate;
+  hh->resample_len = 0;
+  hh->resample_idx = 0;
+  hh->resample_rem = 0;
+  hh->resample_out_done = 0;
+#endif
   if (!kit_host_save_at(hh->save_path)) {
     snprintf(hh->status_msg, sizeof hh->status_msg, "%.240s", kit_host_problem() ? kit_host_problem() : "Save path error");
     return 0;
@@ -416,10 +508,15 @@ static void render_setup_ui(dp_handheld_state *hh) {
   const dp_theme_palette *pal = dp_theme_palette_for(DP_THEME_MODE_DARK);
   fill_rect(hh->ui_rgba, HH_UI_W, HH_UI_H, 0, 0, HH_UI_W, HH_UI_H, pal->page);
 
+  char heading[64];
+  const char *title = (hh->info && hh->info->title && hh->info->title[0]) ? hh->info->title : NULL;
+  if (!title) {
+    snprintf(heading, sizeof heading, "Dreamports %.48s", console_label(hh));
+    title = heading;
+  }
   fill_rect(hh->ui_rgba, HH_UI_W, HH_UI_H, 8, 8, HH_UI_W - 16, 22, pal->card);
   stroke_rect(hh->ui_rgba, HH_UI_W, HH_UI_H, 8, 8, HH_UI_W - 16, 22, pal->line);
-  draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 15,
-                    (hh->info && hh->info->title) ? hh->info->title : "Dreamports GBA", pal->ink, 36);
+  draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 15, title, pal->ink, 36);
 
   fill_rect(hh->ui_rgba, HH_UI_W, HH_UI_H, 8, 36, HH_UI_W - 16, 94, pal->card);
   stroke_rect(hh->ui_rgba, HH_UI_W, HH_UI_H, 8, 36, HH_UI_W - 16, 94,
@@ -429,17 +526,21 @@ static void render_setup_ui(dp_handheld_state *hh) {
                     hh->bad_copy_name[0] ? "Copy check failed:" : "Copy required (bring your own)",
                     hh->bad_copy_name[0] ? pal->err : pal->sky, 36);
 
+  char ext[32];
+  primary_extension(hh, ext, sizeof ext);
   if (hh->bad_copy_name[0]) {
     draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 58, hh->bad_copy_name, pal->ink, 36);
     draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 70, hh->status_msg, pal->warn, 36);
   } else {
-    draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 58, "Place your legal .gba file in:", pal->ink, 36);
+    char hint[96];
+    snprintf(hint, sizeof hint, "Place your legal %s file in:", ext);
+    draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 58, hint, pal->ink, 36);
     draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 70, hh->display_folder, pal->ok, 36);
   }
 
   const char *gid = (hh->info && hh->info->game_id) ? hh->info->game_id : "game";
   char fname[96];
-  snprintf(fname, sizeof fname, "Name: %.30s.gba", gid);
+  snprintf(fname, sizeof fname, "Name: %.30s%s", gid, ext);
   draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 88, fname, pal->dim, 36);
   draw_text_clipped(hh->ui_rgba, HH_UI_W, HH_UI_H, 14, 102, "No game files are bundled here.", pal->dim, 36);
 
@@ -505,15 +606,37 @@ static int16_t clamp_s16_sample(float v) {
   return (int16_t)(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
 }
 
+static void clear_handheld_audio(dp_handheld_state *hh) {
+  if (!hh) return;
+  hh->audio_rd = 0;
+  hh->audio_wr = 0;
+  hh->audio_count = 0;
+  hh->audio_last_l = 0;
+  hh->audio_last_r = 0;
+}
+
 static void mix_frame_audio(dp_handheld_state *hh) {
   int rate = hh->cfg.audio_rate > 0 ? hh->cfg.audio_rate : 48000;
   uint32_t ft = (hh->info && hh->info->frame_ticks) ? hh->info->frame_ticks : 1u;
   uint32_t fc = (hh->info && hh->info->frame_clock) ? hh->info->frame_clock : 60u;
+#if DP_HH_CONSOLE_GBA
   double spf = (double)rate * ((double)ft / (double)fc);
   long long prev_tot = (long long)floor((double)hh->frame_no * spf);
   long long next_tot = (long long)floor((double)(hh->frame_no + 1) * spf);
   int count = (int)(next_tot - prev_tot);
   if (count <= 0) return;
+
+  /* Trim excess cleanly to half capacity once on overrun instead of dropping single samples continuously. */
+  if (hh->audio_count + count > HH_AUDIO_FIFO_CAP) {
+    int target = HH_AUDIO_FIFO_CAP / 2;
+    if (target + count > HH_AUDIO_FIFO_CAP) target = HH_AUDIO_FIFO_CAP - count;
+    if (target < 0) target = 0;
+    if (hh->audio_count > target) {
+      int drop = hh->audio_count - target;
+      hh->audio_rd = (hh->audio_rd + drop) % HH_AUDIO_FIFO_CAP;
+      hh->audio_count -= drop;
+    }
+  }
 
   int max = dp_sound_render_max();
   int running = dp_sound_running();
@@ -537,6 +660,89 @@ static void mix_frame_audio(dp_handheld_state *hh) {
     }
     done += now;
   }
+#else
+  /* Plain kits mix at the console's own rate; resample to the device's rate, its place kept in whole numbers so it never drifts. */
+  int source_rate = DP_HH_SOUND_RATE;
+  uint64_t src_num = (uint64_t)source_rate * (uint64_t)ft;
+  uint64_t out_num = (uint64_t)rate * (uint64_t)ft;
+  uint64_t den = (uint64_t)fc;
+  long long prev_src = (long long)(((uint64_t)hh->frame_no * src_num) / den);
+  long long next_src = (long long)(((uint64_t)(hh->frame_no + 1) * src_num) / den);
+  int src_count = (int)(next_src - prev_src);
+
+  int max = dp_sound_render_max();
+  if (max > 0) {
+    int need = src_count;
+    while (need > 0 && hh->resample_len < HH_RESAMPLE_CAP) {
+      int now = need < max ? need : max;
+      if (now > HH_RESAMPLE_CAP - hh->resample_len) now = HH_RESAMPLE_CAP - hh->resample_len;
+      if (now <= 0) break;
+      const float *s = dp_sound_render(now);
+      if (!s) break;
+      for (int i = 0; i < now; i++) {
+        hh->resample_l[hh->resample_len + i] = s[i];
+        hh->resample_r[hh->resample_len + i] = s[max + i];
+      }
+      hh->resample_len += now;
+      need -= now;
+    }
+  }
+
+  long long target = (long long)(((uint64_t)(hh->frame_no + 1) * out_num) / den);
+  int want = target > hh->resample_out_done ? (int)(target - hh->resample_out_done) : 0;
+  if (hh->audio_count + want > HH_AUDIO_FIFO_CAP) {
+    int room = HH_AUDIO_FIFO_CAP / 2;
+    if (room + want > HH_AUDIO_FIFO_CAP) room = HH_AUDIO_FIFO_CAP - want;
+    if (room < 0) room = 0;
+    if (hh->audio_count > room) {
+      int drop = hh->audio_count - room;
+      hh->audio_rd = (hh->audio_rd + drop) % HH_AUDIO_FIFO_CAP;
+      hh->audio_count -= drop;
+    }
+  }
+
+  int step_whole = source_rate / rate, step_rem = source_rate % rate;
+  float inv_rate = 1.0f / (float)rate;
+  while (hh->resample_out_done < target) {
+    int idx = hh->resample_idx, rem = hh->resample_rem;
+    if (idx >= hh->resample_len) break;
+    if (rem != 0 && idx + 1 >= hh->resample_len) break;
+    float frac = rem ? (float)rem * inv_rate : 0.0f;
+    float l0 = hh->resample_l[idx], r0 = hh->resample_r[idx];
+    float l1 = rem ? hh->resample_l[idx + 1] : l0;
+    float r1 = rem ? hh->resample_r[idx + 1] : r0;
+    int16_t sl = clamp_s16_sample(l0 + (l1 - l0) * frac);
+    int16_t sr = clamp_s16_sample(r0 + (r1 - r0) * frac);
+    if (hh->audio_count >= HH_AUDIO_FIFO_CAP) {
+      hh->audio_rd = (hh->audio_rd + 1) % HH_AUDIO_FIFO_CAP;
+      hh->audio_count--;
+    }
+    int pos = hh->audio_wr * 2;
+    hh->audio_fifo[pos] = sl;
+    hh->audio_fifo[pos + 1] = sr;
+    hh->audio_wr = (hh->audio_wr + 1) % HH_AUDIO_FIFO_CAP;
+    hh->audio_count++;
+    hh->resample_idx += step_whole;
+    hh->resample_rem += step_rem;
+    if (hh->resample_rem >= rate) {
+      hh->resample_rem -= rate;
+      hh->resample_idx++;
+    }
+    hh->resample_out_done++;
+  }
+
+  int drop = hh->resample_idx;
+  if (drop > hh->resample_len) drop = hh->resample_len;
+  if (drop > 0) {
+    int remain = hh->resample_len - drop;
+    if (remain > 0) {
+      memmove(hh->resample_l, hh->resample_l + drop, (size_t)remain * sizeof(float));
+      memmove(hh->resample_r, hh->resample_r + drop, (size_t)remain * sizeof(float));
+    }
+    hh->resample_len = remain;
+    hh->resample_idx -= drop;
+  }
+#endif
 }
 
 static void toggle_extra(dp_handheld_state *hh, uint32_t idx) {
@@ -552,6 +758,7 @@ static void handle_3ds_touch(dp_handheld_state *hh, int tx, int ty) {
     if (hh->started) {
       hh->phase = (hh->phase == DP_HH_PHASE_PLAY) ? DP_HH_PHASE_PAUSE : DP_HH_PHASE_PLAY;
       hh->pause_focus = 0;
+      if (hh->phase == DP_HH_PHASE_PAUSE) clear_handheld_audio(hh);
     } else {
       (void)try_locate_and_start(hh);
     }
@@ -683,6 +890,7 @@ int dp_handheld_step(dp_handheld_state *hh, const dp_handheld_input *in) {
     hh->phase = (hh->phase == DP_HH_PHASE_PLAY) ? DP_HH_PHASE_PAUSE : DP_HH_PHASE_PLAY;
     hh->pause_focus = 0;
     if (hh->phase == DP_HH_PHASE_PAUSE) {
+      clear_handheld_audio(hh);
       render_pause_ui(hh);
       return 1;
     }
@@ -713,8 +921,11 @@ int dp_handheld_step(dp_handheld_state *hh, const dp_handheld_input *in) {
     return 1;
   }
 
-  dp_vblank_keys(ev->gba_buttons);
-  (void)kit_host_frame(ev->gba_buttons, NULL, NULL);
+  uint32_t buttons = console_buttons(hh, ev->buttons);
+#if DP_HH_CONSOLE_GBA
+  dp_vblank_keys(buttons);
+#endif
+  (void)kit_host_frame(buttons, NULL, NULL);
   hh->last_game_rgba = dp_draw();
   mix_frame_audio(hh);
   hh->frame_no++;
@@ -742,14 +953,32 @@ int dp_handheld_sound_pcm16(dp_handheld_state *hh, int16_t *out_stereo, int want
   int take = want_frames < hh->audio_count ? want_frames : hh->audio_count;
   for (int i = 0; i < take; i++) {
     int pos = hh->audio_rd * 2;
-    out_stereo[i * 2] = hh->audio_fifo[pos];
-    out_stereo[i * 2 + 1] = hh->audio_fifo[pos + 1];
+    int16_t l = hh->audio_fifo[pos];
+    int16_t r = hh->audio_fifo[pos + 1];
+    out_stereo[i * 2] = l;
+    out_stereo[i * 2 + 1] = r;
+    hh->audio_last_l = l;
+    hh->audio_last_r = r;
     hh->audio_rd = (hh->audio_rd + 1) % HH_AUDIO_FIFO_CAP;
   }
   hh->audio_count -= take;
-  for (int i = take; i < want_frames; i++) {
-    out_stereo[i * 2] = 0;
-    out_stereo[i * 2 + 1] = 0;
+  /* Fade tail smoothly to zero on underrun instead of stepping abruptly. */
+  int rem = want_frames - take;
+  if (rem > 0) {
+    int fade_len = rem < 64 ? rem : 64;
+    for (int j = 0; j < rem; j++) {
+      int idx = (take + j) * 2;
+      if (j < fade_len && (hh->audio_last_l != 0 || hh->audio_last_r != 0)) {
+        int scale = fade_len - 1 - j;
+        out_stereo[idx] = (int16_t)(((int32_t)hh->audio_last_l * scale) / fade_len);
+        out_stereo[idx + 1] = (int16_t)(((int32_t)hh->audio_last_r * scale) / fade_len);
+      } else {
+        out_stereo[idx] = 0;
+        out_stereo[idx + 1] = 0;
+      }
+    }
+    hh->audio_last_l = 0;
+    hh->audio_last_r = 0;
   }
   return take;
 }
@@ -772,6 +1001,95 @@ static void compute_scale_rect(int src_w, int src_h, int dst_w, int dst_h, int i
   *oh = h;
 }
 
+#define HH_BLIT_CACHE_MAX 1024
+typedef struct {
+  int valid;
+  int src_w, src_h, dst_w, dst_h, integer_scale;
+  int ox, oy, ow, oh;
+  int xmap[HH_BLIT_CACHE_MAX];
+  int ymap[HH_BLIT_CACHE_MAX];
+} hh_blit_cache;
+static hh_blit_cache hh_blit;
+
+static void blit_fill_black(uint32_t *p, int n) {
+  for (int i = 0; i < n; i++) p[i] = 0xFF000000u;
+}
+
+void dp_handheld_blit_rgba8888_ex(
+  const uint32_t *src,
+  int src_w,
+  int src_h,
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int dst_stride_pixels,
+  int integer_scale,
+  int clear_borders
+) {
+  if (!dst || dst_w <= 0 || dst_h <= 0 || dst_stride_pixels < dst_w) return;
+  if (!src || src_w <= 0 || src_h <= 0) {
+    if (clear_borders) {
+      for (int y = 0; y < dst_h; y++) blit_fill_black(dst + (size_t)y * (size_t)dst_stride_pixels, dst_w);
+    }
+    return;
+  }
+  int is_int = integer_scale ? 1 : 0;
+  int maxed = dst_w <= HH_BLIT_CACHE_MAX && dst_h <= HH_BLIT_CACHE_MAX;
+  int ox = 0, oy = 0, ow = 0, oh = 0;
+  if (maxed) {
+    if (!hh_blit.valid || hh_blit.src_w != src_w || hh_blit.src_h != src_h ||
+        hh_blit.dst_w != dst_w || hh_blit.dst_h != dst_h || hh_blit.integer_scale != is_int) {
+      compute_scale_rect(src_w, src_h, dst_w, dst_h, is_int, &hh_blit.ox, &hh_blit.oy, &hh_blit.ow, &hh_blit.oh);
+      hh_blit.src_w = src_w; hh_blit.src_h = src_h;
+      hh_blit.dst_w = dst_w; hh_blit.dst_h = dst_h; hh_blit.integer_scale = is_int;
+      for (int dx = 0; dx < hh_blit.ow; dx++) hh_blit.xmap[dx] = (int)(((long long)dx * src_w) / hh_blit.ow);
+      for (int dy = 0; dy < hh_blit.oh; dy++) hh_blit.ymap[dy] = (int)(((long long)dy * src_h) / hh_blit.oh);
+      hh_blit.valid = 1;
+    }
+    ox = hh_blit.ox; oy = hh_blit.oy; ow = hh_blit.ow; oh = hh_blit.oh;
+  } else {
+    compute_scale_rect(src_w, src_h, dst_w, dst_h, is_int, &ox, &oy, &ow, &oh);
+  }
+
+  if (clear_borders) {
+    for (int y = 0; y < oy; y++) blit_fill_black(dst + (size_t)y * (size_t)dst_stride_pixels, dst_w);
+    for (int y = oy; y < oy + oh; y++) {
+      uint32_t *row = dst + (size_t)y * (size_t)dst_stride_pixels;
+      if (ox > 0) blit_fill_black(row, ox);
+      if (ox + ow < dst_w) blit_fill_black(row + ox + ow, dst_w - ox - ow);
+    }
+    for (int y = oy + oh; y < dst_h; y++) blit_fill_black(dst + (size_t)y * (size_t)dst_stride_pixels, dst_w);
+  }
+
+  int prev_sy = -1;
+  int identity_x = ow == src_w;
+  for (int dy = 0; dy < oh; dy++) {
+    int sy = maxed ? hh_blit.ymap[dy] : (int)(((long long)dy * src_h) / oh);
+    uint32_t *drow = dst + (size_t)(oy + dy) * (size_t)dst_stride_pixels + ox;
+    if (dy > 0 && sy == prev_sy) {
+      memcpy(drow, drow - dst_stride_pixels, (size_t)ow * sizeof(uint32_t));
+      continue;
+    }
+    const uint32_t *srow = src + (size_t)sy * (size_t)src_w;
+    if (identity_x) {
+      int dx = 0;
+      for (; dx + 4 <= ow; dx += 4) {
+        drow[dx + 0] = srow[dx + 0] | 0xFF000000u;
+        drow[dx + 1] = srow[dx + 1] | 0xFF000000u;
+        drow[dx + 2] = srow[dx + 2] | 0xFF000000u;
+        drow[dx + 3] = srow[dx + 3] | 0xFF000000u;
+      }
+      for (; dx < ow; dx++) drow[dx] = srow[dx] | 0xFF000000u;
+    } else {
+      for (int dx = 0; dx < ow; dx++) {
+        int sx = maxed ? hh_blit.xmap[dx] : (int)(((long long)dx * src_w) / ow);
+        drow[dx] = srow[sx] | 0xFF000000u;
+      }
+    }
+    prev_sy = sy;
+  }
+}
+
 void dp_handheld_blit_rgba8888(
   const uint32_t *src,
   int src_w,
@@ -782,24 +1100,7 @@ void dp_handheld_blit_rgba8888(
   int dst_stride_pixels,
   int integer_scale
 ) {
-  if (!dst || dst_w <= 0 || dst_h <= 0 || dst_stride_pixels < dst_w) return;
-  for (int y = 0; y < dst_h; y++) {
-    uint32_t *row = dst + (size_t)y * (size_t)dst_stride_pixels;
-    for (int x = 0; x < dst_w; x++) row[x] = 0xFF000000u;
-  }
-  if (!src || src_w <= 0 || src_h <= 0) return;
-
-  int ox = 0, oy = 0, ow = 0, oh = 0;
-  compute_scale_rect(src_w, src_h, dst_w, dst_h, integer_scale, &ox, &oy, &ow, &oh);
-  for (int dy = 0; dy < oh; dy++) {
-    int sy = (int)(((long long)dy * src_h) / oh);
-    const uint32_t *srow = src + (size_t)sy * (size_t)src_w;
-    uint32_t *drow = dst + (size_t)(oy + dy) * (size_t)dst_stride_pixels + ox;
-    for (int dx = 0; dx < ow; dx++) {
-      int sx = (int)(((long long)dx * src_w) / ow);
-      drow[dx] = srow[sx] | 0xFF000000u;
-    }
-  }
+  dp_handheld_blit_rgba8888_ex(src, src_w, src_h, dst, dst_w, dst_h, dst_stride_pixels, integer_scale, 1);
 }
 
 static void write_rotated_bgr8(const uint32_t *rgba, int w, int h, uint8_t *dst_bgr8) {
@@ -854,10 +1155,15 @@ void dp_handheld_render_3ds_bottom_bgr8(dp_handheld_state *hh, uint8_t *dst_bgr8
   const dp_theme_palette *pal = dp_theme_palette_for(DP_THEME_MODE_DARK);
   fill_rect(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 0, 0, HH_3DS_BOT_W, HH_3DS_BOT_H, pal->page);
 
+  char heading[64];
+  const char *title = (hh->info && hh->info->title && hh->info->title[0]) ? hh->info->title : NULL;
+  if (!title) {
+    snprintf(heading, sizeof heading, "Dreamports %.48s", console_label(hh));
+    title = heading;
+  }
   fill_rect(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 16, 12, 288, 28, pal->card);
   stroke_rect(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 16, 12, 288, 28, pal->line);
-  draw_text_clipped(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 24, 22,
-                    (hh->info && hh->info->title) ? hh->info->title : "Dreamports GBA", pal->ink, 44);
+  draw_text_clipped(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 24, 22, title, pal->ink, 44);
 
   fill_rect(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 16, 48, 288, 76, pal->card);
   stroke_rect(hh->bottom_rgba, HH_3DS_BOT_W, HH_3DS_BOT_H, 16, 48, 288, 76, pal->line);

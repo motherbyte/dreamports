@@ -19,6 +19,7 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { hex, readCodeMap } from '../lib/proof-files.mjs';
 import { madeUpNdsParts } from './made-up-nds-parts.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const HERE = fileURLToPath(new URL('./nds-flow/', import.meta.url));
 const NAME = 'test-nds-flow', VERSION = `${NAME}/c`, REPOSITORY = 'stand-in/dreamports', HOME = 900;
@@ -78,7 +79,7 @@ const dp = (...args) => {
   });
   return { status, out: stdout + stderr };
 };
-const kept = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+const kept = () => keptLines(VERSION);
 const issues = () => JSON.parse(readFileSync(github, 'utf8'));
 const tidy = () => {
   const media = existsSync(MEDIA) ? readdirSync(MEDIA).filter(file => file.startsWith(NAME)).map(file => join(MEDIA, file)) : [];

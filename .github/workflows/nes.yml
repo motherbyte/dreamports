@@ -49,17 +49,24 @@ on:
       - 'tools/dp.mjs'
       - 'tools/find.mjs'
       - 'tools/gba/**'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
+      - 'tools/lib/files.mjs'
       - 'tools/lib/lock.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
+      - 'tools/lib/played.mjs'
+      - 'tools/lib/progress.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/proof-pieces.mjs'
       - 'tools/lib/proofs.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/lib/wasm2c.mjs'
@@ -82,10 +89,12 @@ on:
       - 'tools/prove.mjs'
       - 'tools/read.mjs'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
       - 'tools/start.mjs'
       - 'tools/tasks.mjs'
+      - 'tools/test/kept-lines.mjs'
       - 'tools/test/made-up-nes.c'
       - 'tools/test/made-up-nes.mjs'
       - 'tools/test/nes-libraries.mjs'
@@ -93,6 +102,7 @@ on:
       - 'tools/test/nes-twin/**'
       - 'tools/test/part-tasks.mjs'
       - 'tools/test/part-tasks/**'
+      - 'tools/test/proven.mjs'
       - 'tools/test/real-console.mjs'
       - 'tools/test/stand-in/**'
       - 'tools/twin.mjs'
@@ -111,9 +121,10 @@ on:
 permissions:
   contents: read
 
+# a build that runs on main ends, and only the newest waits meanwhile; elsewhere a new push cancels the older (#2764)
 concurrency:
   group: nes-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # fails a pull request that one above it in a stack carries, so none of the jobs after it starts (.github/stack/stack.mjs)
@@ -139,6 +150,10 @@ jobs:
     needs: stack
     runs-on: macos-latest
     timeout-minutes: 40
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-mac-4' || format('nes-mac-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,6 +210,10 @@ jobs:
     needs: stack
     runs-on: windows-latest
     timeout-minutes: 40
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-windows-1' || format('nes-windows-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

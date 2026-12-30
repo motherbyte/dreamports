@@ -10,6 +10,7 @@
 
 #include "labels_bg.h"
 
+#include "canvas.h"
 #include "label_scenes.h"
 #include "media.h"
 #include "tokens.h"
@@ -33,12 +34,14 @@
 /* labels.ts waits this long after the window's size last changed before it draws the rows again, in milliseconds */
 #define LABEL_SETTLE_MS DP_TOK_LABEL_SETTLE_MS
 
-/* One row: its picture, tinted, and how it moves. */
+/* One row: its untinted picture, light/dark tinted caches, and how it moves. */
 typedef struct label_strip {
-  int half;         /* the picture's width: the row's places together, shown again and again */
-  uint32_t *pixels; /* half x LABEL_ROW_H, tinted (A in high byte) */
-  uint64_t period;  /* how long the row takes to move `half` pixels, in milliseconds */
-  uint64_t ahead;   /* how far into that it starts, in milliseconds */
+  int half;            /* the picture's width: the row's places together, shown again and again */
+  uint8_t *raw_rgba;   /* half x LABEL_ROW_H x 4 untinted RGBA (freed once both light & dark tints exist) */
+  uint32_t *pixels[2]; /* [0] light, [1] dark: half x LABEL_ROW_H, tinted (A in high byte) */
+  uint64_t keys[2];    /* the graphics card's names for them (canvas.h) */
+  uint64_t period;     /* how long the row takes to move `half` pixels, in milliseconds */
+  uint64_t ahead;      /* how far into that it starts, in milliseconds */
 } label_strip;
 
 struct dp_labels_bg {
@@ -60,6 +63,8 @@ struct dp_labels_bg {
   int rows_w;
   int rows_h;
   dp_theme_mode rows_mode;
+  int has_tint[2];
+  uint64_t strips_gen;
 
   /* a size the rows are not yet drawn for, when the window last took it, and the clock at the last draw */
   int waiting;
@@ -69,6 +74,25 @@ struct dp_labels_bg {
   uint64_t last_ms;
 
   uint8_t *alpha_mask; /* w * h: how much of the rows shows at each pixel (0..255) */
+
+  /* for the graphics card, which draws the rows first: the background over them, as strong as the mask is weak */
+  uint32_t *over;
+  uint64_t over_key;
+  uint64_t over_page; /* the background it was made from */
+
+  /* composed W * H cache for DP_MOTION_CALM (where strip_shift is always 0) */
+  uint32_t *calm_pixels;
+  size_t calm_cap;
+  int calm_valid;
+  int calm_w;
+  int calm_h;
+  int calm_card_w;
+  int calm_row_y;
+  dp_theme_mode calm_mode;
+  dp_contrast_mode calm_contrast;
+  uint32_t calm_page;
+  uint32_t calm_page_glow;
+  uint64_t calm_strips_gen;
 };
 
 static uint8_t clamp_u8(float v) {
@@ -104,7 +128,13 @@ static uint32_t tint_pixel_for_mode(uint8_t r, uint8_t g, uint8_t b, uint8_t a, 
 
 static void free_strips(label_strip *strips, int rows) {
   if (!strips) return;
-  for (int r = 0; r < rows; r++) free(strips[r].pixels);
+  for (int r = 0; r < rows; r++) {
+    dp_canvas_forget(strips[r].keys[0]);
+    dp_canvas_forget(strips[r].keys[1]);
+    free(strips[r].raw_rgba);
+    free(strips[r].pixels[0]);
+    free(strips[r].pixels[1]);
+  }
   free(strips);
 }
 
@@ -251,6 +281,10 @@ int dp_labels_bg_load_dir(dp_labels_bg *bg, const char *labels_dir, int64_t now_
   free_strips(bg->strips, bg->rows);
   bg->strips = NULL;
   bg->rows = 0;
+  bg->has_tint[0] = 0;
+  bg->has_tint[1] = 0;
+  bg->strips_gen++;
+  bg->calm_valid = 0;
   bg->waiting = 0;
   if (!labels_dir || !labels_dir[0]) return 0;
 
@@ -381,6 +415,58 @@ static uint64_t hundredths(double seconds) {
   return (uint64_t)floor(seconds * 100.0 + 0.5);
 }
 
+static int mode_index(dp_theme_mode mode) {
+  return (mode == DP_THEME_MODE_DARK) ? 1 : 0;
+}
+
+static int ensure_rows_tint(dp_labels_bg *bg, dp_theme_mode mode) {
+  int mi = mode_index(mode);
+  if (bg->has_tint[mi]) {
+    bg->rows_mode = mode;
+    return 1;
+  }
+  for (int r = 0; r < bg->rows; r++) {
+    label_strip *s = &bg->strips[r];
+    if (!s->raw_rgba) {
+      for (int k = 0; k < r; k++) {
+        dp_canvas_forget(bg->strips[k].keys[mi]);
+        bg->strips[k].keys[mi] = 0u;
+        free(bg->strips[k].pixels[mi]);
+        bg->strips[k].pixels[mi] = NULL;
+      }
+      return 0;
+    }
+    size_t count = (size_t)s->half * (size_t)LABEL_ROW_H;
+    uint32_t *tinted = (uint32_t *)malloc(count * sizeof(uint32_t));
+    if (!tinted) {
+      for (int k = 0; k < r; k++) {
+        dp_canvas_forget(bg->strips[k].keys[mi]);
+        bg->strips[k].keys[mi] = 0u;
+        free(bg->strips[k].pixels[mi]);
+        bg->strips[k].pixels[mi] = NULL;
+      }
+      return 0;
+    }
+    const uint8_t *rgba = s->raw_rgba;
+    for (size_t i = 0; i < count; i++) {
+      tinted[i] = tint_pixel_for_mode(
+        rgba[i * 4u], rgba[i * 4u + 1u], rgba[i * 4u + 2u], rgba[i * 4u + 3u], mode
+      );
+    }
+    s->pixels[mi] = tinted;
+  }
+  bg->has_tint[mi] = 1;
+  bg->rows_mode = mode;
+  /* Once both light and dark tinted caches exist, untinted source pixels are no longer needed. */
+  if (bg->has_tint[0] && bg->has_tint[1]) {
+    for (int r = 0; r < bg->rows; r++) {
+      free(bg->strips[r].raw_rgba);
+      bg->strips[r].raw_rgba = NULL;
+    }
+  }
+  return 1;
+}
+
 /*
  * The rows of a window `w` x `h`, as labels.ts builds them: the layout's places, any active community
  * labels placed into the rows furthest from the game first, scenes or invitations everywhere else,
@@ -390,6 +476,7 @@ static uint64_t hundredths(double seconds) {
 static int rebuild_rows(dp_labels_bg *bg, int w, int h, dp_theme_mode mode) {
   dp_label_rows *plan = dp_label_layout(w, h, bg->label_count, LABEL_ROW_H);
   label_strip *strips;
+  int mi = mode_index(mode);
   if (!plan) return 0;
   strips = (label_strip *)calloc((size_t)plan->count, sizeof(label_strip));
   if (!strips) {
@@ -400,22 +487,22 @@ static int rebuild_rows(dp_labels_bg *bg, int w, int h, dp_theme_mode mode) {
     const dp_label_row *row = &plan->rows[r];
     size_t count = (size_t)row->half * (size_t)LABEL_ROW_H;
     uint8_t *rgba = (uint8_t *)malloc(count * 4u);
+    uint32_t *tinted = (uint32_t *)malloc(count * sizeof(uint32_t));
     double seconds = (double)row->half / (double)LABEL_SPEED_PX;
     strips[r].half = row->half;
-    strips[r].pixels = (uint32_t *)malloc(count * sizeof(uint32_t));
-    if (!rgba || !strips[r].pixels ||
+    strips[r].raw_rgba = rgba;
+    strips[r].pixels[mi] = tinted;
+    if (!rgba || !tinted ||
         !dp_label_row_picture_with_labels(row, r, (const uint8_t *const *)bg->labels, bg->label_count, rgba)) {
-      free(rgba);
       free_strips(strips, plan->count);
       dp_label_layout_free(plan);
       return 0;
     }
     for (size_t i = 0; i < count; i++) {
-      strips[r].pixels[i] = tint_pixel_for_mode(
+      tinted[i] = tint_pixel_for_mode(
         rgba[i * 4u], rgba[i * 4u + 1u], rgba[i * 4u + 2u], rgba[i * 4u + 3u], mode
       );
     }
-    free(rgba);
     strips[r].period = hundredths(seconds) * 10u;
     strips[r].ahead = hundredths(fmod((double)r * 29.0, seconds)) * 10u;
     if (strips[r].period == 0u) strips[r].period = 1u;
@@ -426,6 +513,10 @@ static int rebuild_rows(dp_labels_bg *bg, int w, int h, dp_theme_mode mode) {
   bg->rows_w = w;
   bg->rows_h = h;
   bg->rows_mode = mode;
+  bg->has_tint[0] = (mi == 0);
+  bg->has_tint[1] = (mi == 1);
+  bg->strips_gen++;
+  bg->calm_valid = 0;
   dp_label_layout_free(plan);
   return 1;
 }
@@ -437,11 +528,15 @@ static int rebuild_rows(dp_labels_bg *bg, int w, int h, dp_theme_mode mode) {
  */
 static int rebuild_mask(dp_labels_bg *bg, int w, int h, int card_w, int row_y, dp_theme_mode mode) {
   size_t mask_px = (size_t)w * (size_t)h;
+  dp_canvas_forget(bg->over_key);
+  bg->over_key = 0u;
   uint8_t *new_mask = (uint8_t *)realloc(bg->alpha_mask, mask_px);
   if (!new_mask) return 0;
   bg->alpha_mask = new_mask;
 
-  float base_o = (mode == DP_THEME_MODE_DARK) ? 0.30f : 0.32f;
+  float base_o = (mode == DP_THEME_MODE_DARK)
+    ? ((float)DP_TOK_LABEL_OPACITY_DARK_PM / 1000.0f)
+    : ((float)DP_TOK_LABEL_OPACITY_LIGHT_PM / 1000.0f);
   float rx = (float)(card_w > 0 ? card_w : 280) * 1.6f;
   float ry = (float)h * 0.53f;
   if (rx < 1.0f) rx = 1.0f;
@@ -487,7 +582,10 @@ void dp_labels_bg_destroy(dp_labels_bg *bg) {
   if (!bg) return;
   free_loaded_labels(bg);
   free_strips(bg->strips, bg->rows);
+  dp_canvas_forget(bg->over_key);
+  free(bg->over);
   free(bg->alpha_mask);
+  free(bg->calm_pixels);
   free(bg);
 }
 
@@ -529,6 +627,94 @@ void dp_labels_bg_draw(
   dp_labels_bg_draw_level(bg, fb, w, h, card_w, row_y, pal, mode, motion, anim_ms, show_rows ? 256 : 0, bg_cache);
 }
 
+static void composite_strip_span_full(
+  uint32_t *dp,
+  const uint32_t *bp,
+  const uint32_t *sp,
+  const uint8_t *ap,
+  int span
+) {
+  for (int i = 0; i < span; i++) {
+    uint32_t dst_px = bp[i];
+    uint32_t a = ap[i];
+    if (a > 0u) {
+      uint32_t src_px = sp[i];
+      uint32_t sa = src_px >> 24;
+      if (sa < 255u) a = (a * sa + 127u) / 255u;
+      if (a > 0u) {
+        uint32_t inv = 256u - a;
+        uint32_t rr = (((src_px & 0xFFu) * a) + ((dst_px & 0xFFu) * inv)) >> 8;
+        uint32_t gg = ((((src_px >> 8) & 0xFFu) * a) + (((dst_px >> 8) & 0xFFu) * inv)) >> 8;
+        uint32_t bb = ((((src_px >> 16) & 0xFFu) * a) + (((dst_px >> 16) & 0xFFu) * inv)) >> 8;
+        dst_px = 0xFF000000u | (bb << 16) | (gg << 8) | rr;
+      }
+    }
+    dp[i] = dst_px;
+  }
+}
+
+static void composite_strip_span_level(
+  uint32_t *dp,
+  const uint32_t *bp,
+  const uint32_t *sp,
+  const uint8_t *ap,
+  int span,
+  uint32_t lvl
+) {
+  for (int i = 0; i < span; i++) {
+    uint32_t dst_px = bp[i];
+    uint32_t a = ap[i];
+    if (a > 0u) {
+      uint32_t src_px = sp[i];
+      uint32_t sa = src_px >> 24;
+      if (sa < 255u) a = (a * sa + 127u) / 255u;
+      a = (a * lvl) >> 8;
+      if (a > 0u) {
+        uint32_t inv = 256u - a;
+        uint32_t rr = (((src_px & 0xFFu) * a) + ((dst_px & 0xFFu) * inv)) >> 8;
+        uint32_t gg = ((((src_px >> 8) & 0xFFu) * a) + (((dst_px >> 8) & 0xFFu) * inv)) >> 8;
+        uint32_t bb = ((((src_px >> 16) & 0xFFu) * a) + (((dst_px >> 16) & 0xFFu) * inv)) >> 8;
+        dst_px = 0xFF000000u | (bb << 16) | (gg << 8) | rr;
+      }
+    }
+    dp[i] = dst_px;
+  }
+}
+
+/* The same picture for the graphics card: the background, the rows whole, and the background over them again, clearing
+   them around the game as the mask does. Returns 0 when the processor draws it. */
+static int draw_on_canvas(dp_labels_bg *bg, uint32_t *fb, int w, int h, int mi, dp_motion_pref motion, uint64_t anim_ms,
+                          int level, const dp_ui_bg_cache *page) {
+  if (!dp_canvas_on(fb) || !page || !page->pixels || !page->canvas_key || page->width != w || page->height != h) return 0;
+  if (!bg->over_key || bg->over_page != page->canvas_key) {
+    dp_canvas_forget(bg->over_key);
+    bg->over_key = 0u;
+    size_t n = (size_t)w * (size_t)h;
+    uint32_t *over = (uint32_t *)realloc(bg->over, n * sizeof(uint32_t));
+    if (!over) return 0;
+    bg->over = over;
+    for (size_t i = 0; i < n; i++) over[i] = (page->pixels[i] & 0x00FFFFFFu) | ((uint32_t)(255u - bg->alpha_mask[i]) << 24);
+    bg->over_key = dp_canvas_key();
+    bg->over_page = page->canvas_key;
+  }
+  (void)dp_ui_page_bg_canvas(fb, w, h, page);
+  for (int r = 0; r < bg->rows; r++) {
+    label_strip *strip = &bg->strips[r];
+    int hw = strip->half;
+    if (hw <= 0 || !strip->pixels[mi]) continue;
+    if (!strip->keys[mi]) strip->keys[mi] = dp_canvas_key();
+    const dp_canvas_pic pic = { strip->keys[mi], 0u, DP_CANVAS_KEPT, hw, LABEL_ROW_H, hw, strip->pixels[mi], NULL };
+    int y = h - (r + 1) * LABEL_ROW_H, sx = strip_shift(strip, r, motion, anim_ms);
+    for (int x = 0; x < w; x += hw - sx, sx = 0) {
+      (void)dp_canvas_pic_at(fb, w, h, x, y, &pic, sx, 0, hw - sx, LABEL_ROW_H, 0u, (level * 255 + 128) / 256);
+      if (x + hw - sx >= w) break;
+    }
+  }
+  const dp_canvas_pic over = { bg->over_key, 0u, DP_CANVAS_KEPT, w, h, w, bg->over, NULL };
+  (void)dp_canvas_pic_at(fb, w, h, 0, 0, &over, 0, 0, w, h, 0u, 255);
+  return 1;
+}
+
 void dp_labels_bg_draw_level(
   dp_labels_bg *bg,
   uint32_t *fb,
@@ -544,44 +730,112 @@ void dp_labels_bg_draw_level(
   dp_ui_bg_cache *bg_cache
 ) {
   if (!fb || w <= 0 || h <= 0 || !pal) return;
-  dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
-  if (level <= 0 || !bg) return;
+  if (level <= 0 || !bg) {
+    dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
+    return;
+  }
   if (level > 256) level = 256;
 
   /* the mask follows the window, the game and the theme at once, as the site's styles do */
   if (!bg->valid || bg->w != w || bg->h != h || bg->card_w != card_w || bg->row_y != row_y || bg->mode != mode) {
     if (!rebuild_mask(bg, w, h, card_w, row_y, mode)) {
       bg->valid = 0;
+      bg->calm_valid = 0;
+      dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
       return;
     }
+    bg->calm_valid = 0;
   }
 
   /*
-   * The rows are drawn again for a new theme at once. For a new size the site waits until the size has
-   * stood still for a quarter of a second, showing the rows it has meanwhile, so a window being dragged
-   * wider never draws them again at every step; with the clock standing still there is nothing to wait for.
+   * Theme switches re-tint or reuse cached light/dark strips without regenerating procedural
+   * scenes. For a new size the site waits until the size has stood still for a quarter of a
+   * second, showing the rows it has meanwhile; with the clock standing still there is nothing
+   * to wait for.
    */
-  if (!bg->strips || bg->rows_mode != mode) {
-    if (!rebuild_rows(bg, w, h, mode)) return;
+  int mi = mode_index(mode);
+  if (!bg->strips) {
+    if (!rebuild_rows(bg, w, h, mode)) {
+      dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
+      return;
+    }
     bg->waiting = 0;
   } else if (bg->rows_w != w || bg->rows_h != h) {
-    if (!bg->waiting || bg->want_w != w || bg->want_h != h) {
-      bg->waiting = 1;
-      bg->want_w = w;
-      bg->want_h = h;
-      bg->changed_ms = anim_ms;
-    }
-    if (bg->last_ms == anim_ms || anim_ms < bg->changed_ms || anim_ms - bg->changed_ms >= LABEL_SETTLE_MS) {
-      if (!rebuild_rows(bg, w, h, mode)) return;
+    if (bg->rows_mode != mode) {
+      if (!rebuild_rows(bg, w, h, mode)) {
+        dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
+        return;
+      }
       bg->waiting = 0;
+    } else {
+      if (!bg->waiting || bg->want_w != w || bg->want_h != h) {
+        bg->waiting = 1;
+        bg->want_w = w;
+        bg->want_h = h;
+        bg->changed_ms = anim_ms;
+      }
+      if (bg->last_ms == anim_ms || anim_ms < bg->changed_ms || anim_ms - bg->changed_ms >= LABEL_SETTLE_MS) {
+        if (!rebuild_rows(bg, w, h, mode)) {
+          dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
+          return;
+        }
+        bg->waiting = 0;
+      }
     }
   } else {
     bg->waiting = 0;
+    if (bg->rows_mode != mode || !bg->has_tint[mi]) {
+      if (!ensure_rows_tint(bg, mode)) {
+        dp_ui_draw_page_bg(fb, w, h, pal, mode, bg_cache);
+        return;
+      }
+    }
+  }
+
+  size_t total_px = (size_t)w * (size_t)h;
+  dp_contrast_mode contrast = dp_theme_get_contrast();
+  const uint32_t *bg_src = dp_ui_page_bg_ensure(w, h, pal, mode, bg_cache);
+
+  if (draw_on_canvas(bg, fb, w, h, mi, motion, anim_ms, level, bg_cache)) {
+    bg->last_ms = anim_ms;
+    return;
+  }
+
+  /* Calm motion holds every strip at shift 0: serve composed full-screen cache via a single memcpy. */
+  if (motion == DP_MOTION_CALM) {
+    if (level == 256 && bg->calm_valid && bg->calm_pixels &&
+        bg->calm_w == w && bg->calm_h == h && bg->calm_card_w == card_w && bg->calm_row_y == row_y &&
+        bg->calm_mode == mode && bg->calm_contrast == contrast &&
+        bg->calm_page == pal->page && bg->calm_page_glow == pal->page_glow &&
+        bg->calm_strips_gen == bg->strips_gen) {
+      memcpy(fb, bg->calm_pixels, total_px * sizeof(uint32_t));
+      bg->last_ms = anim_ms;
+      return;
+    }
+  } else if (bg->calm_pixels) {
+    free(bg->calm_pixels);
+    bg->calm_pixels = NULL;
+    bg->calm_cap = 0u;
+    bg->calm_valid = 0;
+  }
+
+  if (!bg_src) {
+    dp_ui_draw_page_bg(fb, w, h, pal, mode, NULL);
+    bg_src = fb;
+  }
+
+  /* Copy any top rows left uncovered while waiting for a taller resize to settle. */
+  int y_uncovered = h - bg->rows * LABEL_ROW_H;
+  if (bg_src != fb && y_uncovered > 0) {
+    int rows_top = y_uncovered > h ? h : y_uncovered;
+    memcpy(fb, bg_src, (size_t)rows_top * (size_t)w * sizeof(uint32_t));
   }
 
   for (int r = 0; r < bg->rows; r++) {
     const label_strip *strip = &bg->strips[r];
     int hw = strip->half;
+    const uint32_t *strip_px = strip->pixels[mi];
+    if (hw <= 0 || !strip_px) continue;
     int y_bot = h - r * LABEL_ROW_H;
     int y_top = y_bot - LABEL_ROW_H;
     int shift = strip_shift(strip, r, motion, anim_ms);
@@ -589,28 +843,46 @@ void dp_labels_bg_draw_level(
     int y1 = y_bot > h ? h : y_bot;
     for (int y = y0; y < y1; y++) {
       int sy = y - y_top;
-      const uint32_t *srow = strip->pixels + (size_t)sy * (size_t)hw;
+      const uint32_t *srow = strip_px + (size_t)sy * (size_t)hw;
+      const uint32_t *brow = bg_src + (size_t)y * (size_t)w;
       const uint8_t *arow = bg->alpha_mask + (size_t)y * (size_t)w;
       uint32_t *drow = fb + (size_t)y * (size_t)w;
+      int x = 0;
       int sx = shift;
-      for (int x = 0; x < w; x++) {
-        uint32_t a = arow[x];
-        if (a > 0u) {
-          uint32_t sp = srow[sx];
-          uint32_t sa = (sp >> 24) & 0xFFu;
-          if (sa < 255u) a = (a * sa + 127u) / 255u;
-          if (level < 256) a = (a * (uint32_t)level) >> 8;
-          if (a > 0u) {
-            uint32_t dp = drow[x];
-            uint32_t inv = 256u - a;
-            uint32_t rr = (((sp & 0xFFu) * a) + ((dp & 0xFFu) * inv)) >> 8;
-            uint32_t gg = ((((sp >> 8) & 0xFFu) * a) + (((dp >> 8) & 0xFFu) * inv)) >> 8;
-            uint32_t bb = ((((sp >> 16) & 0xFFu) * a) + (((dp >> 16) & 0xFFu) * inv)) >> 8;
-            drow[x] = 0xFF000000u | (bb << 16) | (gg << 8) | rr;
-          }
+      while (x < w) {
+        int span = hw - sx;
+        if (span > w - x) span = w - x;
+        if (level == 256) {
+          composite_strip_span_full(drow + x, brow + x, srow + sx, arow + x, span);
+        } else {
+          composite_strip_span_level(drow + x, brow + x, srow + sx, arow + x, span, (uint32_t)level);
         }
-        if (++sx >= hw) sx = 0;
+        x += span;
+        sx = 0;
       }
+    }
+  }
+
+  if (motion == DP_MOTION_CALM && level == 256) {
+    if (bg->calm_cap < total_px) {
+      uint32_t *grown = (uint32_t *)realloc(bg->calm_pixels, total_px * sizeof(uint32_t));
+      if (grown) {
+        bg->calm_pixels = grown;
+        bg->calm_cap = total_px;
+      }
+    }
+    if (bg->calm_pixels && bg->calm_cap >= total_px) {
+      memcpy(bg->calm_pixels, fb, total_px * sizeof(uint32_t));
+      bg->calm_w = w;
+      bg->calm_h = h;
+      bg->calm_card_w = card_w;
+      bg->calm_row_y = row_y;
+      bg->calm_mode = mode;
+      bg->calm_contrast = contrast;
+      bg->calm_page = pal->page;
+      bg->calm_page_glow = pal->page_glow;
+      bg->calm_strips_gen = bg->strips_gen;
+      bg->calm_valid = 1;
     }
   }
   bg->last_ms = anim_ms;

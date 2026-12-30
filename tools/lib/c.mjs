@@ -16,17 +16,23 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { availableParallelism } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
+import { Worker, threadId } from 'node:worker_threads';
 import { buildJobs } from './jobs.mjs';
+import { hardwareJobs } from './at-once.mjs';
 import { CONSOLES } from '../../kit/consoles.js';
+import { loadClang } from './clang.mjs';
+import { HERE } from './files.mjs';
 import { LOCAL, REPO } from './paths.mjs';
+import { ADDRESSES, pathsOf, PROOFS } from './proof-pieces.mjs';
+import { stretchFiles } from './stretches.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
 import { BINARYEN_VERSION, binaryen } from './binaryen.mjs';
+import { TABLE, twinTable, WRITES_TABLE } from './twin-table.mjs';
 import { WASM2C_RUNTIME, runtimeSources, wasm2c } from './wasm2c.mjs';
 import { readOriginal } from './proof-files.mjs';
+import { scopeTwinsInTree } from './twins.mjs';
 import { parseAchievementsList } from '../../src/lib/achievements-parse.mjs';
 
 // a version's original.json as it reads it, or null for one that has none
@@ -43,12 +49,23 @@ const readOriginalOf = game => {
 export const C_BASE = fileURLToPath(new URL('../../kit/c/', import.meta.url));
 export const LAUNCHER_DIR = fileURLToPath(new URL('../../launcher/', import.meta.url));
 export const sharedLibExt = (target = process.platform) => (target === 'win32' ? '.dll' : target === 'darwin' ? '.dylib' : '.so');
+/** Flags to build a shared library on `target`, defaulting to this computer; a Windows module links its compiler's
+ *  own runtime statically so it needs only files Windows itself has beside it (docs/history/2938.md). */
+export function sharedLibFlags(target = process.platform) {
+  return target === 'win32'
+    ? ['-shared', '-static']
+    : target === 'darwin'
+      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+      : target === 'android'
+        ? ['-shared', '-fPIC', '-fvisibility=hidden', '-Wl,-z,max-page-size=16384']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+}
 
 // the consoles with a kit in C of their own, on top of the base: its folder and its sources. One with `header` also has
 // console.h, and runs on a computer with the base's program for one (native.c), as a console with no kit of its own does
 const OWN = {
   gba: {
-    folder: fileURLToPath(new URL('../../kit/gba/c/', import.meta.url)), sources: ['gba.c', 'video.c', 'apu.c', 'm4a.c', 'sound.c', 'memory.c', 'bus.c', 'clock.c', 'stack.c'],
+    folder: fileURLToPath(new URL('../../kit/gba/c/', import.meta.url)), sources: ['gba.c', 'video.c', 'apu.c', 'm4a.c', 'sound.c', 'memory.c', 'bus.c', 'clock.c', 'stack.c', 'link.c'],
     // what the console's compiler takes for granted, which C written for it leans on: a char with no sign, and code
     // that reads a value through a pointer of another type or through address 0; and, as twins keep every value where
     // the console does, the colours, the video memory and the sprites' list at the console's addresses (gba.h)
@@ -253,7 +270,7 @@ function remember(key, row) {
   built[key] = row;
   for (const other of Object.keys(built)) if (!existsSync(join(REPO, other))) delete built[other];
   mkdirSync(dirname(BUILT), { recursive: true });
-  const part = `${BUILT}.${process.pid}.part`;
+  const part = `${BUILT}.${process.pid}-${threadId}.part`;
   writeFileSync(part, `${JSON.stringify(built, null, 2)}\n`);
   renameSync(part, BUILT);
 }
@@ -296,7 +313,7 @@ const prunedFolders = new Set();
 
 function writeKeptFile(folder, file, bytes) {
   mkdirSync(folder, { recursive: true });
-  const part = `${file}.${process.pid}.part`;
+  const part = `${file}.${process.pid}-${threadId}.part`;
   writeFileSync(part, bytes);
   renameSync(part, file);
   if (prunedFolders.has(folder)) return;
@@ -373,8 +390,8 @@ function subsetTree(paths, flat) {
  *  and again only when one of those changes. The compiler runs with no file but those in `files`, every file of each
  *  folder on its include path and of the kit's own folders it includes from by their path, so every header a source
  *  can include is in the key, as is every flag and define in `args`. With no compiler installed, nothing is kept. */
-export async function keptObject(files, args, make) {
-  const compiler = compilerVersion(), file = compiler ? join(OBJECTS, `${buildFingerprint(files, args, compiler)}.o`) : null;
+export async function keptObject(files, args, make, keyFiles = files) {
+  const compiler = compilerVersion(), file = compiler ? join(OBJECTS, `${buildFingerprint(keyFiles, args, compiler)}.o`) : null;
   if (file && existsSync(file)) {
     // a kept object's time is when a build last took it
     const now = new Date();
@@ -394,22 +411,26 @@ const ofKit = source => KIT_FOLDERS.some(folder => !relative(folder, resolve(sou
  *  as cKit gives them, `flags`, anything more the compiler is asked, and `addressOf(name)`, where the console keeps a
  *  value the C names and doesn't define, or null. The kit's own sources come from their kept objects (keptObject). A
  *  module inside the repository that was built from the same files, asked the same way of the same compiler, is left
- *  as it is, with nothing printed. */
+ *  as it is, with nothing printed. `as` asks for something else of the same C: 'marked', the module saying which of its
+ *  functions ran, or 'functions', what they are, as JSON, for which nothing past the linker runs (wasm-functions.mjs). */
 export function buildWasm(sources, out, kit) {
   if (!building.has(out)) building.set(out, build(sources, out, kit).finally(() => building.delete(out)));
   return building.get(out);
 }
 
-async function build(sources, out, { folders, flags = [], addressOf = null, codeOf = null, neverWait = [], cacheKey }) {
+// what a build of another kind than the game's own is asked besides, which names it apart: its kind and what makes it
+const otherKind = as => (as === 'game' ? [] : ['--as', as, sha1(`${readFileSync(new URL('./wasm-functions.mjs', import.meta.url))}${tableIn}`)]);
+
+async function build(sources, out, { folders, flags = [], addressOf = null, codeOf = null, neverWait = [], cacheKey, table = null, as = 'game' }) {
   // the compiler runs in a folder of its own, with the repository's C at the same paths
   const files = filesFor(sources, folders), name = basename(out);
   const linkArgs = ['clang', ...WASM_FLAGS, ...FLAGS, ...flags,
     // with addresses to place, the linker leaves what says where each one goes, and a name nothing defines for them
-    ...folders.flatMap(folder => ['-I', inRepo(folder)]), '-Wl,--no-entry', '-Wl,-z,stack-size=1048576', ...(addressOf ? ['-Wl,--emit-relocs', '-Wl,--allow-undefined'] : ['-Wl,--strip-all'])];
+    ...folders.flatMap(folder => ['-I', inRepo(folder)]), '-Wl,--no-entry', '-Wl,-z,stack-size=1048576', ...(addressOf ? ['-Wl,--emit-relocs', '-Wl,--allow-undefined'] : as === 'game' ? ['-Wl,--strip-all'] : ['-Wl,--emit-relocs'])];
   const args = [...linkArgs, '-o', name, ...sources.map(inRepo)];
   // canonical cache args independent of output path/filename so site/share/temp builds reuse cached modules, and how
   // the wait pass takes the page's imports, which a module built before #2244 took as able to wait (withWaits)
-  const cacheArgs = [...linkArgs, '-o', 'game.wasm', ...sources.map(inRepo), ...(addressOf ? ['--twins', cacheKey ?? ''] : []), ...(neverWait.length ? ['--never-wait', ...neverWait.map(inRepo)] : []), '--binaryen', BINARYEN_VERSION, '--imports-never-wait'];
+  const cacheArgs = [...linkArgs, '-o', 'game.wasm', ...sources.map(inRepo), ...(addressOf ? ['--twins', cacheKey ?? ''] : []), ...(neverWait.length ? ['--never-wait', ...neverWait.map(inRepo)] : []), '--binaryen', BINARYEN_VERSION, ...otherKind(as), '--imports-never-wait'];
   // only what's built inside the repository is remembered: anywhere else, such as a test's own folder, it's built each time
   const key = relative(REPO, out).split(sep).join('/'), compiler = compilerVersion();
   const from = compiler && !key.startsWith('../') && !isAbsolute(key) ? buildFingerprint(files, cacheArgs, compiler) : null;
@@ -417,7 +438,7 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
     const was = readBuilt()[key];
     if (was?.from === from && was.module === sha1(readFileSync(out)) && (was.pass ?? BINARYEN_VERSION) === BINARYEN_VERSION) return out;
   }
-  const cached = from && ((!addressOf && !codeOf) || cacheKey !== undefined) ? join(MODULES, `${from}.wasm`) : null;
+  const cached = from && ((!addressOf && !codeOf) || cacheKey !== undefined) ? join(MODULES, `${from}.${as === 'functions' ? 'json' : 'wasm'}`) : null;
   if (cached && existsSync(cached)) {
     const now = new Date();
     utimesSync(cached, now, now);
@@ -427,14 +448,7 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
     remember(key, { from, module: sha1(bytes), pass: BINARYEN_VERSION });
     return out;
   }
-  let runClang, runLLVM;
-  try {
-    ({ runClang, runLLVM } = await import('@yowasp/clang'));
-  } catch {
-    throw new Error('The compiler for WebAssembly isn\'t here: run npm ci in the repository\'s folder first.');
-  }
-  // the compiler's files, read once from node_modules, quietly
-  await runLLVM(null, {}, { fetchProgress: () => {} });
+  const { runClang } = await loadClang();
   let made, said = '';
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
   // Every C source (kit, shared library, and game) is compiled to its own cached object keyed only by
@@ -455,9 +469,12 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
       own.push(rel);
       continue;
     }
-    const tree = forcedInclude ? files : subsetTree(reachedFromFiles(rel, flatFiles), flatFiles);
+    const reachedPaths = forcedInclude ? [...flatFiles.keys()].sort() : reachedFromFiles(rel, flatFiles);
+    const tree = forcedInclude ? files : subsetTree(reachedPaths, flatFiles);
+    const keyFlat = scopeTwinsInTree(reachedPaths, flatFiles);
+    const keyTree = keyFlat === flatFiles ? tree : subsetTree(reachedPaths, keyFlat);
     const ask = ['clang', ...compileArgs, '-c', rel, '-o', 'object.o'];
-    const cacheFile = compiler ? join(OBJECTS, `${buildFingerprint(tree, ask, compiler)}.o`) : null;
+    const cacheFile = compiler ? join(OBJECTS, `${buildFingerprint(keyTree, ask, compiler)}.o`) : null;
     const slot = units.length;
     if (cacheFile && existsSync(cacheFile)) {
       try { utimesSync(cacheFile, now, now); } catch {}
@@ -469,7 +486,7 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
     }
   }
   if (misses.length >= 4) {
-    const workersCount = Math.min(misses.length, Math.max(2, Math.min(6, availableParallelism())));
+    const workersCount = hardwareJobs({ wanted: misses.length, max: 6, bytesEach: 220 * 1024 * 1024 });
     const workerUrl = new URL('./wasm-compile-worker.mjs', import.meta.url);
     const queue = [...misses];
     await new Promise((resolveAll, rejectAll) => {
@@ -547,14 +564,26 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
   } catch (error) {
     throw new Error(`The C didn't build to WebAssembly:\n${said.trim() || String(error.message ?? error).trim()}`);
   }
-  if (said.trim()) console.log(said.trim());
+  // the marked one is built beside the game's own, which says it all
+  if (said.trim() && as !== 'marked') console.log(said.trim());
   if (!made?.[name]) throw new Error('The C didn\'t build to WebAssembly, and the compiler didn\'t say why.');
-  const linked = addressOf ? await atAddresses(made[name], addressOf, codeOf) : made[name];
+  const functions = as === 'game' ? null : await import('./wasm-functions.mjs');
+  if (as === 'functions') {
+    const found = functions.functionsOf(made[name], { addressOf: addressOf ?? undefined, codeOf: codeOf ?? undefined, table: codeOf ? TWIN_FINDER : null });
+    const said = Buffer.from(JSON.stringify({ ...found, ...table }));
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, said);
+    if (cached) writeKeptFile(MODULES, cached, said);
+    if (from) remember(key, { from, module: sha1(said) });
+    return out;
+  }
+  let linked = addressOf ? await atAddresses(made[name], addressOf, codeOf) : made[name];
+  if (as === 'marked') linked = functions.markedModule(linked);
   const waits = waitsInside(linked);
   let module = linked;
   if (waits && never.size) {
     // the pass finds the functions by their names, which the linker drops, so the module is linked again with them
-    const named = addressOf ? linked : (await runClang(link.filter(arg => arg !== '-Wl,--strip-all'), linkTree, { stdout: stderr, stderr }))[name];
+    const named = addressOf || as !== 'game' ? linked : (await runClang(link.filter(arg => arg !== '-Wl,--strip-all'), linkTree, { stdout: stderr, stderr }))[name];
     // a name defined anywhere else too, in the game's own C, isn't left out, as that function may wait
     const graph = callGraph(named), counts = functionNames(graph);
     const leftOut = [...never].filter(([each, times]) => counts.get(each) === times).map(([each]) => each);
@@ -580,18 +609,18 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
 // game's build too. A name with no address stops the build, as a linker would.
 // what a game's twins.h calls for an address with no twin, which the page gives (kit/c/game.js) and a computer's
 // program too (moduleNames): it stops the game, naming the address
-const NO_TWIN = 'kit_no_twin';
+const NO_TWIN = 'kit_no_twin', TWIN_FINDER = 'kit_twin';
 
 async function atAddresses(module, addressOf, codeOf = null) {
   const { placeAddresses } = await import('./wasm-addresses.mjs');
   // a game of twins keeps a function's address as the original's and calls through it to the twin, through its table
   // (twins.h's TWIN_TABLE), as the function check does: so the same C keeps the same memory in the game too
-  const placed = placeAddresses({ module, addressOf, ...(codeOf ? { codeOf, translate: 'kit_twin', own: name => name === 'kit_twin' } : {}) });
+  const placed = placeAddresses({ module, addressOf, ...(codeOf ? { codeOf, translate: TWIN_FINDER, own: name => name === TWIN_FINDER } : {}) });
   // a function of the original the C calls and doesn't define yet is left for the page, which stops the game if it's
   // ever called (kit/c/game.js), as it does for an address with no twin, through kit_no_twin (twins.h)
   const called = WebAssembly.Module.imports(new WebAssembly.Module(placed.module)).filter(each => each.module === 'env' && each.name !== NO_TWIN && addressOf(each.name) === null).map(each => each.name);
   if (placed.missing.length || called.length) {
-    throw new Error(`The C didn't build to WebAssembly: nothing defines ${[...placed.missing, ...called].join(', ')}${placed.missing.length ? ', and the game\'s proof/addresses.json gives no address for a value of that name' : ''}.`);
+    throw new Error(`The C didn't build to WebAssembly: nothing defines ${[...placed.missing, ...called].join(', ')}${placed.missing.length ? ', and the game\'s proof/addresses/ gives no address for a value of that name' : ''}.`);
   }
   return Buffer.from(placed.module);
 }
@@ -869,6 +898,57 @@ function compile(args) {
   if (result.stderr.trim()) console.log(result.stderr.trim());
 }
 
+function compileAsync(args) {
+  const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
+  return new Promise((resolve, reject) => {
+    const child = spawn(compiler, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const err = [];
+    child.stderr.on('data', chunk => err.push(chunk));
+    child.on('error', error => {
+      if (error?.code === 'ENOENT') reject(new Error(`There's no C compiler here (${compiler}): tools/README.md says how to get one.`));
+      else reject(error);
+    });
+    child.on('close', status => {
+      const text = Buffer.concat(err).toString('utf8').trim();
+      if (status !== 0) reject(new Error(`The C didn't build: ${text}`));
+      else {
+        if (text) console.log(text);
+        resolve();
+      }
+    });
+  });
+}
+
+function wasm2cOutputs(modulePath) {
+  try {
+    if (statSync(modulePath).size < 128 * 1024) return 1;
+  } catch {
+    return 1;
+  }
+  return hardwareJobs({ wanted: 8, max: 8, bytesEach: 256 * 1024 * 1024 });
+}
+
+async function compileMany(argLists, concurrency) {
+  if (concurrency <= 1 || argLists.length <= 1) {
+    for (const args of argLists) compile(args);
+    return;
+  }
+  let next = 0;
+  let firstErr = null;
+  const worker = async () => {
+    while (next < argLists.length && !firstErr) {
+      const args = argLists[next++];
+      try {
+        await compileAsync(args);
+      } catch (err) {
+        firstErr ??= err;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, argLists.length) }, () => worker()));
+  if (firstErr) throw firstErr;
+}
+
 // A game's own WebAssembly module, the one the page runs, built for this computer (buildNative's `module`): wasm2c
 // turns it into C (wasm2c.mjs), which is built as wasm2c's own guide builds it, with nothing said of how it's
 // written as it isn't the project's, beside its runtime, whose default is a read or write outside the module's memory
@@ -903,18 +983,23 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
   const work = `${out}.module`;
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
-  await wasm2c(module, join(work, 'game.c'));
+  const numOutputs = wasm2cOutputs(module);
+  await wasm2c(module, join(work, 'game.c'), undefined, { numOutputs });
   if (!fingerprint) fingerprint = computeFingerprint();
   writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
   const rtCacheDir = join(LOCAL, 'c', 'wasm2c-rt');
   mkdirSync(rtCacheDir, { recursive: true });
-  const gameObj = join(work, 'game.o');
-  compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', join(work, 'game.c'), '-o', gameObj]);
+  const gameSources = readdirSync(work).filter(n => /^game(?:_\d+)?\.c$/.test(n)).sort().map(n => join(work, n));
+  const gameObjects = gameSources.map(src => join(work, `${basename(src, '.c')}.o`));
+  await compileMany(
+    gameSources.map((src, i) => [...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', src, '-o', gameObjects[i]]),
+    numOutputs,
+  );
   const rtObjects = rtSources.map(source => {
     const rtKey = sha1(JSON.stringify([compiler, SAME_FLAGS, COMPUTER_FLAGS, basename(source)]) + sha1(readFileSync(source)));
     const cachedObj = join(rtCacheDir, `${rtKey}.o`);
     if (existsSync(cachedObj)) return cachedObj;
-    const tmpObj = `${cachedObj}.${process.pid}.part`;
+    const tmpObj = `${cachedObj}.${process.pid}-${threadId}.part`;
     compile([...SAME_FLAGS, ...COMPUTER_FLAGS, '-w', '-I', WASM2C_RUNTIME, '-c', source, '-o', tmpObj]);
     try {
       renameSync(tmpObj, cachedObj);
@@ -925,7 +1010,7 @@ async function fromModule(module, sources, out, { folders, computerFlags, paused
     return cachedObj;
   });
   compile([...FLAGS, ...COMPUTER_FLAGS, ...computerFlags, '-DKIT_MODULE', ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
-    '-o', out, ...sources, gameObj, ...rtObjects, '-lm']);
+    '-o', out, ...sources, ...gameObjects, ...rtObjects, '-lm']);
   writeFileSync(metaFile, JSON.stringify({ fingerprint }) + '\n');
   return out;
 }
@@ -1215,27 +1300,24 @@ export function moduleMetaHeader(meta) {
 export async function buildModule(sources, out, { folders, computerFlags = [], module = null, paused = 'dp_paused', meta, target = null }) {
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
   const hostTarget = target ?? (/mingw/i.test(compiler) ? 'win32' : process.platform);
-  const sharedFlags = hostTarget === 'win32'
-    ? ['-shared']
-    : hostTarget === 'darwin'
-      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-      : hostTarget === 'android'
-        ? ['-shared', '-fPIC', '-fvisibility=hidden', '-Wl,-z,max-page-size=16384']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const sharedFlags = sharedLibFlags(hostTarget);
   const work = `${out}.module`;
   rmSync(work, { recursive: true, force: true });
   mkdirSync(dirname(out), { recursive: true });
   mkdirSync(work, { recursive: true });
   writeFileSync(join(work, 'module-meta.h'), moduleMetaHeader(meta));
   if (module) {
-    await wasm2c(module, join(work, 'game.c'));
+    const numOutputs = wasm2cOutputs(module);
+    await wasm2c(module, join(work, 'game.c'), undefined, { numOutputs });
     writeFileSync(join(work, 'module-names.h'), moduleNames(readFileSync(join(work, 'game.h'), 'utf8'), { paused }));
     const pic = hostTarget === 'win32' ? [] : ['-fPIC', '-fvisibility=hidden'];
-    const objects = [join(work, 'game.c'), ...runtimeSources()].map(source => {
-      const object = join(work, `${basename(source, '.c')}.o`);
-      compile([...SAME_FLAGS, ...COMPUTER_FLAGS, ...pic, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', object]);
-      return object;
-    });
+    const gameSources = readdirSync(work).filter(n => /^game(?:_\d+)?\.c$/.test(n)).sort().map(n => join(work, n));
+    const allSources = [...gameSources, ...runtimeSources()];
+    const objects = allSources.map(source => join(work, `${basename(source, '.c')}.o`));
+    await compileMany(
+      allSources.map((source, i) => [...SAME_FLAGS, ...COMPUTER_FLAGS, ...pic, '-w', '-I', WASM2C_RUNTIME, '-I', work, '-c', source, '-o', objects[i]]),
+      Math.max(numOutputs, 1),
+    );
     compile([...FLAGS, ...COMPUTER_FLAGS, ...sharedFlags, ...computerFlags, '-DKIT_MODULE', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, '-I', work, ...folders.flatMap(folder => ['-I', folder]), '-isystem', WASM2C_RUNTIME, '-isystem', work,
       '-o', out, ...sources, ...objects, '-lm']);
     return out;
@@ -1306,10 +1388,72 @@ export function launcherNetLibs() {
   return [];
 }
 
+function findWindowsResourceCompiler() {
+  const compiler = process.env.CC || 'gcc';
+  const dir = dirname(compiler);
+  const windresCands = [
+    ...(dir && dir !== '.' ? [join(dir, 'windres.exe'), join(dir, 'llvm-windres.exe')] : []),
+    'windres.exe',
+    'windres',
+    'x86_64-w64-mingw32-windres',
+    'llvm-windres.exe',
+    'llvm-windres',
+  ];
+  for (const cmd of windresCands) {
+    const res = spawnSync(cmd, ['--version'], { stdio: 'ignore' });
+    if (!res.error && res.status === 0) return { kind: 'windres', cmd };
+  }
+  const llvmRcCands = [
+    ...(dir && dir !== '.' ? [join(dir, 'llvm-rc.exe')] : []),
+    'llvm-rc.exe',
+    'llvm-rc',
+  ];
+  for (const cmd of llvmRcCands) {
+    const res = spawnSync(cmd, ['/?'], { stdio: 'ignore' });
+    if (!res.error && res.status === 0) return { kind: 'llvm-rc', cmd };
+  }
+  return null;
+}
+
+function compileWindowsLauncherResource(stageDir) {
+  const rcTool = findWindowsResourceCompiler();
+  if (!rcTool) return null;
+  const pkgDir = join(LAUNCHER_DIR, 'packaging');
+  const rcSrc = join(pkgDir, 'windows.rc');
+  const manifestSrc = join(pkgDir, 'windows.manifest');
+  if (!existsSync(rcSrc) || !existsSync(manifestSrc)) return null;
+
+  mkdirSync(stageDir, { recursive: true });
+  copyFileSync(manifestSrc, join(stageDir, 'windows.manifest'));
+  let rcText = readFileSync(rcSrc, 'utf8');
+  const icoSrc = join(pkgDir, 'Dreamports.ico');
+  if (existsSync(icoSrc)) {
+    copyFileSync(icoSrc, join(stageDir, 'Dreamports.ico'));
+  } else {
+    /* Local dev builds without a pre-generated .ico still embed the PerMonitorV2 DPI + UTF-8 manifest and version info. */
+    rcText = rcText.replace(/^\s*1\s+ICON\s+"Dreamports\.ico"\s*\r?\n?/m, '');
+  }
+  writeFileSync(join(stageDir, 'windows.rc'), rcText);
+
+  const resObj = join(stageDir, rcTool.kind === 'windres' ? 'windows.res.o' : 'windows.res');
+  const args = rcTool.kind === 'windres'
+    ? ['-O', 'coff', '-i', 'windows.rc', '-o', resObj]
+    : ['/fo', resObj, 'windows.rc'];
+  const r = spawnSync(rcTool.cmd, args, { cwd: stageDir, encoding: 'utf8' });
+  return (!r.error && r.status === 0 && existsSync(resObj)) ? resObj : null;
+}
+
 export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
   const sdl = sdl3Flags();
   if (!sdl) throw new Error('SDL3 is required to build the launcher: run node launcher/sdl3.mjs or install libsdl3-dev.');
   mkdirSync(dirname(out), { recursive: true });
+  let winResDir = null;
+  const resolvedExtra = [...extraObjects];
+  if (process.platform === 'win32' && !resolvedExtra.some(o => /\.(res|res\.o|rc\.o)$/i.test(String(o)))) {
+    winResDir = join(LOCAL, 'tmp', `win-rc-${process.pid}-${Date.now()}`);
+    const resObj = compileWindowsLauncherResource(winResDir);
+    if (resObj) resolvedExtra.push(resObj);
+  }
   const filteredSdlLibs = [];
   for (let i = 0; i < sdl.libs.length; i++) {
     const flag = sdl.libs[i];
@@ -1334,56 +1478,65 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
     ...(process.platform === 'linux' ? ['-ldl', '-lpthread'] : process.platform === 'darwin' ? ['-lpthread'] : []),
     ...launcherNetLibs(),
   ];
-  compile([
-    ...FLAGS, ...COMPUTER_FLAGS,
-    '-I', LAUNCHER_DIR,
-    ...sdl.cflags,
-    '-o', out,
-    join(LAUNCHER_DIR, 'main.c'),
-    join(LAUNCHER_DIR, 'gpu.c'),
-    join(LAUNCHER_DIR, 'loader.c'),
-    join(LAUNCHER_DIR, 'ed25519.c'),
-    join(LAUNCHER_DIR, 'verify.c'),
-    join(LAUNCHER_DIR, 'downloads.c'),
-    join(LAUNCHER_DIR, 'downloads_ui.c'),
-    join(LAUNCHER_DIR, 'audio.c'),
-    join(LAUNCHER_DIR, 'disc_hash.c'),
-    join(LAUNCHER_DIR, 'copies.c'),
-    join(LAUNCHER_DIR, 'profile.c'),
-    join(LAUNCHER_DIR, 'profile_archive.c'),
-    join(LAUNCHER_DIR, 'net.c'),
-    join(LAUNCHER_DIR, 'sync.c'),
-    join(LAUNCHER_DIR, 'report.c'),
-    join(LAUNCHER_DIR, 'report_ui.c'),
-    join(LAUNCHER_DIR, 'controls.c'),
-    join(LAUNCHER_DIR, 'controls_ui.c'),
-    join(LAUNCHER_DIR, 'catalog.c'),
-    join(LAUNCHER_DIR, 'catalog_ui.c'),
-    join(LAUNCHER_DIR, 'video.c'),
-    join(LAUNCHER_DIR, 'h264.c'),
-    join(LAUNCHER_DIR, 'media.c'),
-    join(LAUNCHER_DIR, 'mark.c'),
-    join(LAUNCHER_DIR, 'font.c'),
-    join(LAUNCHER_DIR, 'ui_draw.c'),
-    join(LAUNCHER_DIR, 'labels_bg.c'),
-    join(LAUNCHER_DIR, 'label_scenes.c'),
-    join(LAUNCHER_DIR, 'setup_ui.c'),
-    join(LAUNCHER_DIR, 'settings_ui.c'),
-    join(LAUNCHER_DIR, 'pause_ui.c'),
-    join(LAUNCHER_DIR, 'about_ui.c'),
-    join(LAUNCHER_DIR, 'profile_ui.c'),
-    join(LAUNCHER_DIR, 'viewer.c'),
-    join(LAUNCHER_DIR, 'viewer_ui.c'),
-    join(LAUNCHER_DIR, 'achievements.c'),
-    join(LAUNCHER_DIR, 'achievements_ui.c'),
-    join(LAUNCHER_DIR, 'touch_ui.c'),
-    join(LAUNCHER_DIR, 'theme.c'),
-    join(LAUNCHER_DIR, 'host', 'gles2.c'),
-    join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
-    join(LAUNCHER_DIR, 'host', 'sdl3.c'),
-    ...extraObjects,
-    ...libs,
-  ]);
+  try {
+    compile([
+      ...FLAGS, ...COMPUTER_FLAGS,
+      '-I', LAUNCHER_DIR,
+      ...sdl.cflags,
+      '-o', out,
+      join(LAUNCHER_DIR, 'main.c'),
+      join(LAUNCHER_DIR, 'gpu.c'),
+      join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'apart.c'),
+      join(LAUNCHER_DIR, 'ed25519.c'),
+      join(LAUNCHER_DIR, 'verify.c'),
+      join(LAUNCHER_DIR, 'downloads.c'),
+      join(LAUNCHER_DIR, 'downloads_ui.c'),
+      join(LAUNCHER_DIR, 'audio.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'copies.c'),
+      join(LAUNCHER_DIR, 'profile.c'),
+      join(LAUNCHER_DIR, 'profile_archive.c'),
+      join(LAUNCHER_DIR, 'net.c'),
+      join(LAUNCHER_DIR, 'sync.c'),
+      join(LAUNCHER_DIR, 'report.c'),
+      join(LAUNCHER_DIR, 'report_ui.c'),
+      join(LAUNCHER_DIR, 'rewind.c'),
+      join(LAUNCHER_DIR, 'controls.c'),
+      join(LAUNCHER_DIR, 'controls_ui.c'),
+      join(LAUNCHER_DIR, 'catalog.c'),
+      join(LAUNCHER_DIR, 'catalog_ui.c'),
+      join(LAUNCHER_DIR, 'osk_ui.c'),
+      join(LAUNCHER_DIR, 'video.c'),
+      join(LAUNCHER_DIR, 'h264.c'),
+      join(LAUNCHER_DIR, 'media.c'),
+      join(LAUNCHER_DIR, 'mark.c'),
+      join(LAUNCHER_DIR, 'font.c'),
+      join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
+      join(LAUNCHER_DIR, 'labels_bg.c'),
+      join(LAUNCHER_DIR, 'label_scenes.c'),
+      join(LAUNCHER_DIR, 'setup_ui.c'),
+      join(LAUNCHER_DIR, 'settings_ui.c'),
+      join(LAUNCHER_DIR, 'pause_ui.c'),
+      join(LAUNCHER_DIR, 'about_ui.c'),
+      join(LAUNCHER_DIR, 'profile_ui.c'),
+      join(LAUNCHER_DIR, 'viewer.c'),
+      join(LAUNCHER_DIR, 'viewer_ui.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'achievements_ui.c'),
+      join(LAUNCHER_DIR, 'touch_ui.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+      join(LAUNCHER_DIR, 'host', 'gles2.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_canvas.c'),
+      ...resolvedExtra,
+      ...libs,
+    ]);
+  } finally {
+    if (winResDir) rmSync(winResDir, { recursive: true, force: true });
+  }
   if (process.platform === 'win32' && sdl.dllPath && existsSync(sdl.dllPath)) {
     copyFileSync(sdl.dllPath, join(dirname(out), 'SDL3.dll'));
   }
@@ -1427,6 +1580,8 @@ export async function partsOf(folder) {
   // where the copy keeps each value a library names, as ADDRESS_<name>, on a console whose game has no twins.h to say it
   const defines = kit.id === 'gba' ? [] : libraries.flatMap(library => [...library.values].map(([name, value]) => `-DADDRESS_${name}=0x${value.toString(16).toUpperCase()}`));
   const twins = await twinsFolder(folder);
+  // the table the build writes, right after the game's main.c, where a game that writes its own has it
+  if (twins?.tableFile) sources.splice(own.findIndex(file => basename(file) === 'main.c') + 1 || own.length, 0, twins.tableFile);
   const gameFlags = kit.gameFlags ?? [];
   // a game of twins is C written as the console's compiler reads it, and is built as the function check builds it:
   // with what that compiler takes for granted, and each value it names where the console keeps it
@@ -1444,52 +1599,23 @@ function stackedGame(folder, kit) {
   return kit.id !== 'gba' || game.startsWith('..') || isAbsolute(game) || !readOriginalOf(game)?.workMemory ? null : game;
 }
 
-async function stackedOf(folder, { kit, own, libraries, sources, flags, all }) {
+// what a version's copies are asked with (openStacks in ../gba/stack.mjs), and the folders its build then includes from,
+// or null for a version built from its files as they are
+function stacking(folder, { kit, sources, flags, all }) {
   const game = stackedGame(folder, kit);
   if (!game) return null;
+  const folders = [...all, join(folder, 'src')];
+  const args = [...WASM_FLAGS, ...FLAGS, ...flags.filter(f => !f.startsWith('-Wl')), ...folders.flatMap(f => ['-I', inRepo(f)])];
+  return { folders, version: { game, folder, args, filesTree: filesFor(sources, folders), out: join(LOCAL, 'c', 'stack', ...game.split('/')), repo: REPO, clang: compilerVersion() } };
+}
+
+async function stackedOf(folder, parts) {
+  const stack = stacking(folder, parts);
+  if (!stack) return null;
   const { stackSources } = await import('../gba/stack.mjs');
-  const withSrc = [...all, join(folder, 'src')];
-  const args = [...WASM_FLAGS, ...FLAGS, ...flags.filter(f => !f.startsWith('-Wl')), ...withSrc.flatMap(f => ['-I', inRepo(f)])];
-  const stackable = [...own, ...libraries.flatMap(library => library.files)];
-  // A copy takes seconds to make, nearly all of them one compiler writing the file's syntax tree, and a game has
-  // well over a hundred files, so from nothing they are made several at once, each run of this taking its share
-  // (DP_STACK_SHARE, read by stackSources), and this run then finds each one kept (#2507).
-  // Only spawn parallel child processes when many copies are missing or potentially stale (newer source/header/tool
-  // than kept record); when warm or editing 1-3 files, running in-process avoids spawning N full Node + agbcc passes.
-  const stackOut = join(LOCAL, 'c', 'stack', ...game.split('/'));
-  const keptDir = join(stackOut, 'kept');
-  const newestInputMtime = Math.max(
-    statSync(join(REPO, 'tools', 'gba', 'stack.mjs')).mtimeMs,
-    ...withSrc.flatMap(dir => (existsSync(dir) ? readdirSync(dir).filter(n => n.endsWith('.h')).map(n => statSync(join(dir, n)).mtimeMs) : [])),
-  );
-  let staleCount = 0;
-  for (const file of stackable) {
-    const rec = join(keptDir, `${basename(file)}.json`);
-    if (!existsSync(rec)) { staleCount++; continue; }
-    const recMtime = statSync(rec).mtimeMs;
-    if (statSync(file).mtimeMs > recMtime || newestInputMtime > recMtime) staleCount++;
-  }
-  const needsParallel = staleCount >= 4;
-  const jobs = process.env.DP_STACK_SHARE || !needsParallel ? 1 : Math.min(buildJobs(), Math.floor(stackable.length / 8));
-  if (jobs > 1) {
-    const { buildCompilers, isCompilerBuilt } = await import('../gba/agbcc.mjs');
-    const { withBuildTools } = await import('../gba/build.mjs');
-    // the console's compilers are built once, by this run, before the others ask for them
-    const original = readOriginalOf(game);
-    const needed = [...new Set([original.compiler?.name, ...(original.compiler?.stretches ?? []).map(each => each.name)].filter(Boolean))].filter(name => !isCompilerBuilt(name));
-    if (needed.length) withBuildTools(console.log, tools => buildCompilers(needed, console.log, tools));
-    {
-      const run = share => new Promise(done => {
-        const child = spawn(process.execPath, ['-e', `import(${JSON.stringify(pathToFileURL(fileURLToPath(import.meta.url)).href)}).then(m => m.stackedCopies(${JSON.stringify(folder)}))`],
-          { stdio: 'ignore', env: { ...process.env, DP_STACK_SHARE: `${share}/${jobs}` } });
-        child.on('error', () => done());
-        child.on('exit', () => done());
-      });
-      await Promise.all(Array.from({ length: jobs }, (_, share) => run(share)));
-    }
-  }
-  const made = await stackSources({ game, folder, own: stackable, args, filesTree: filesFor(sources, withSrc), out: join(LOCAL, 'c', 'stack', ...game.split('/')), repo: REPO, clang: compilerVersion() });
-  return { copies: new Map(stackable.map((file, i) => [file, made.sources[i]])), folders: withSrc };
+  const files = [...parts.own, ...parts.libraries.flatMap(library => library.files)];
+  const { sources } = await stackSources({ ...stack.version, own: files });
+  return { copies: new Map(files.map((file, i) => [file, sources[i]])), folders: stack.folders };
 }
 
 /** For the function check (../gba/twin.mjs): the copy of each of a version's files, its own and its shared libraries',
@@ -1500,30 +1626,101 @@ export async function stackedCopies(folder) {
   return parts.twins ? (await stackedOf(folder, parts))?.copies ?? null : null;
 }
 
+/**
+ * The same copies, each made when it's asked for, for a check of a few of a version's functions: only the files that
+ * check builds are made, on a computer that has none kept. What they're made from is read once, and those asked for at
+ * the same time are made at the same time (#2666).
+ */
+export async function lazyStackedCopies(folder) {
+  const parts = await partsOf(folder), stack = parts.twins ? stacking(folder, parts) : null;
+  if (!stack) return null;
+  const { openStacks } = await import('../gba/stack.mjs');
+  const stacks = await openStacks(stack.version), found = new Map(), asked = new Map();
+  let together = null;
+  const make = async () => {
+    // every file asked for before this turn of the program ends
+    await new Promise(done => setImmediate(done));
+    const files = together.files;
+    together = null;
+    return stacks ? stacks.each(files) : new Map();
+  };
+  return {
+    get: file => found.get(file),
+    has: file => found.has(file),
+    keys: () => found.keys(),
+    ensure(file) {
+      if (!asked.has(file)) {
+        together ??= { files: [], made: make() };
+        together.files.push(file);
+        asked.set(file, together.made.then(copies => copies.get(file)).then(copied => {
+          found.set(file, copied?.copy ?? file);
+          return found.get(file);
+        }));
+      }
+      return asked.get(file);
+    },
+  };
+}
+
+/** Fast cache lookup for sibling games during game-scoped `ready` builds: copies an already-built
+ *  stacked WASM from disk if present without compiling from scratch. Returns true on hit. */
+export async function copyWarmBuild(folder, out) {
+  const parts = await partsOf(folder);
+  if (!parts.twins) return false;
+  const game = stackedGame(folder, parts.kit);
+  const kept = game ? keptStacked(game, parts) : null;
+  if (!kept || !existsSync(kept)) return false;
+  const now = new Date();
+  try { utimesSync(kept, now, now); } catch {}
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, readFileSync(kept));
+  return true;
+}
+
 // Where a game built with the console's stack is kept: named by all it's built from, which is its files and every
 // file they can take in, what the compiler is asked, both compilers, the game's proofs, which say the functions the
 // stack is read from, its original.json and its names, and the tools that make the copies and the module.
-function keptStacked(game, { sources, flags, all, twins }) {
+function keptStacked(game, { sources, flags, all, twins }, as = 'game') {
   const compiler = compilerVersion();
   if (!compiler) return null;
   const hash = createHash('sha1').update(buildFingerprint(filesFor(sources, [...all, join(gameFolderOf(game), 'src')]), ['stacked', ...WASM_FLAGS, ...FLAGS, ...flags, twins.cacheKey ?? '', BINARYEN_VERSION], compiler));
-  const made = [...['proofs.json', 'original.json', 'addresses.json', 'libraries.json'].flatMap(name => [join(gameFolderOf(game), 'proof', name), join(gameFolderOf(game.split('/')[0]), 'proof', name)]),
+  const proofs = [...new Set([game, game.split('/')[0]])].map(each => `games/${each}/proof`);
+  const made = [...['original.json', 'libraries.json'].flatMap(name => proofs.map(folder => join(REPO, folder, name))),
+    ...[PROOFS, ADDRESSES].flatMap(name => proofs.flatMap(folder => pathsOf(HERE, folder, name))).map(path => join(REPO, path)),
     join(gameFolderOf(game.split('/')[0]), 'proof', 'names.json'),
-    ...['gba/stack.mjs', 'gba/stack-map.mjs', 'gba/thumb.mjs', 'gba/agbcc.mjs', 'gba/match.mjs', 'lib/c.mjs', 'lib/twins.mjs', 'lib/wasm-addresses.mjs', 'lib/binaryen.mjs'].map(name => join(REPO, 'tools', name))];
+    ...stretchFiles(join(gameFolderOf(game.split('/')[0]), 'proof')),
+    ...['gba/stack.mjs', 'gba/stack-worker.mjs', 'gba/stack-map.mjs', 'gba/thumb.mjs', 'gba/agbcc.mjs', 'gba/match.mjs', 'lib/c.mjs', 'lib/clang.mjs', 'lib/twins.mjs', 'lib/wasm-addresses.mjs', 'lib/binaryen.mjs'].map(name => join(REPO, 'tools', name))];
   for (const file of made) hash.update(`\0${relative(REPO, file)}\0`).update(existsSync(file) ? readFileSync(file) : '');
-  return join(MODULES, `stacked-${hash.digest('hex')}.wasm`);
+  for (const text of otherKind(as)) hash.update(`\0${text}`);
+  return join(MODULES, `stacked-${hash.digest('hex')}.${as === 'functions' ? 'json' : 'wasm'}`);
 }
 const gameFolderOf = game => join(REPO, 'games', ...game.split('/'));
 
+// what stands in for the kit's pause.c in a build for a quick round of prove, which needs no wait pass (quick-page.js)
+const QUICK_WAITS = fileURLToPath(new URL('./quick-waits.c', import.meta.url));
+
+/** Whether a quick round of prove can play a version from a build with no wait pass, which takes longer than everything
+ *  else that round does after an edit (#2666): a Game Boy Advance game whose own C runs under kit_run, with nothing
+ *  beside it. The other consoles' kits that run a game so read a disc too, and no such game has a recording yet. */
+export function buildsQuickly(folder) {
+  if (consoleOfFolder(folder) !== 'gba') return false;
+  const calls = ownSources(folder).flatMap(file => [...readFileSync(file, 'utf8').matchAll(/\bkit_(run|run_beside|pause)\s*\(/g)].map(([, name]) => name));
+  return calls.length > 0 && calls.every(name => name === 'run');
+}
+
 /** A game's own C, every .c file in its folder's src/, such as games/<game>/c/src/, built with its console's kit to
- *  src/game.wasm there, or to `out`, with the files of the shared libraries it takes, from their folders in the kit. */
-export async function buildGame(folder, out = join(folder, 'src', 'game.wasm')) {
-  const parts = await partsOf(folder), { kit, sources, folders, twins, flags, all } = parts;
-  if (!twins) return buildWasm(sources, out, { ...kit, folders, ...(flags.length ? { flags } : {}) });
+ *  src/game.wasm there, or to `out`, with the files of the shared libraries it takes, from their folders in the kit.
+ *  `quick` builds it for a quick round of prove instead (buildsQuickly), which only quick-page.js can play, and `as`
+ *  asks for something else of the same C, as buildWasm says. */
+export async function buildGame(folder, out = join(folder, 'src', 'game.wasm'), { quick = false, as = 'game' } = {}) {
+  const parts = await partsOf(folder);
+  if (quick) parts.sources = parts.sources.map(file => (file === join(C_BASE, 'pause.c') ? QUICK_WAITS : file));
+  const { kit, sources, folders, twins, flags, all } = parts;
+  if (!twins) return buildWasm(sources, out, { ...kit, folders, ...(flags.length ? { flags } : {}), as });
   // The copies with the stack's calls in take minutes to make on a computer that has none kept, as the site's build
   // and a pull request's checks start. So a game built with them is kept by everything it was built from, before any
   // copy is made, and the same game is taken from there (#2507).
-  const game = stackedGame(folder, kit), kept = game ? keptStacked(game, parts) : null;
+  const game = stackedGame(folder, kit), kept = game ? keptStacked(game, parts, as) : null;
   if (kept && existsSync(kept)) {
     const now = new Date();
     utimesSync(kept, now, now);
@@ -1531,14 +1728,29 @@ export async function buildGame(folder, out = join(folder, 'src', 'game.wasm')) 
     writeFileSync(out, readFileSync(kept));
     return out;
   }
-  const stacked = await stackedOf(folder, parts);
+  const stacked = await stackedOf(folder, parts), asked = { flags, addressOf: twins.addressOf, codeOf: twins.codeOf, cacheKey: twins.cacheKey, table: twins.table, as };
   if (stacked && kept) {
-    await buildWasm(sources.map(file => stacked.copies.get(file) ?? file), out, { ...kit, folders: stacked.folders, flags, addressOf: twins.addressOf, codeOf: twins.codeOf, cacheKey: twins.cacheKey });
+    await buildWasm(sources.map(file => stacked.copies.get(file) ?? file), out, { ...kit, folders: stacked.folders, ...asked });
     writeKeptFile(MODULES, kept, readFileSync(out));
     return out;
   }
-  if (stacked) return buildWasm(sources.map(file => stacked.copies.get(file) ?? file), out, { ...kit, folders: stacked.folders, flags, addressOf: twins.addressOf, codeOf: twins.codeOf, cacheKey: twins.cacheKey });
-  return buildWasm(sources, out, { ...kit, folders: all, flags, addressOf: twins.addressOf, codeOf: twins.codeOf, cacheKey: twins.cacheKey });
+  if (stacked) return buildWasm(sources.map(file => stacked.copies.get(file) ?? file), out, { ...kit, folders: stacked.folders, ...asked });
+  return buildWasm(sources, out, { ...kit, folders: all, ...asked });
+}
+
+/** Everything a game's C is built from, its kit's and its libraries' among it, as one SHA-1. */
+export async function sourcesOf(folder) {
+  const { sources, all } = await partsOf(folder), hash = createHash('sha1');
+  for (const [path, bytes] of flattenTree(filesFor(sources, [...all, join(folder, 'src')]))) hash.update(`\0${path}\0`).update(bytes);
+  return hash.digest('hex');
+}
+
+/** What isn't in the C and still decides how a built game plays: what's done to its module past the linker, by which
+ *  tools (#2666). Two builds whose functions are the same (wasm-functions.mjs) play the same only while this is too. */
+export function pastTheLinker() {
+  const hash = createHash('sha1').update(`${BINARYEN_VERSION}\0${withWaits}\0${atAddresses}\0`);
+  for (const file of [join(C_BASE, 'pause.c'), fileURLToPath(new URL('./wasm-addresses.mjs', import.meta.url))]) hash.update(readFileSync(file)).update('\0');
+  return hash.digest('hex');
 }
 
 // a file of the game's own that includes twins.h
@@ -1546,7 +1758,7 @@ const ASKS_FOR_TWINS = /^[ \t]*#[ \t]*include[ \t]*"twins\.h"/m;
 
 /**
  * twins.h for a game, from `twins`, each function's { name, address, own } as its comment names it, and `named`, a Map of
- * the names the game gives addresses (its proof/addresses.json): each one's address in the original as memory keeps
+ * the names the game gives addresses (its proof/addresses/): each one's address in the original as memory keeps
  * it, ADDRESS_<name>, and what turns an address kept in memory into the twin to call, for every twin but a file's own
  * static ones, which no table in another file can name. A function of the cartridge is Thumb code, whose address is
  * kept odd, unless the game's own names say otherwise.
@@ -1637,10 +1849,18 @@ void *kit_no_twin(uint32_t address);
 `;
 }
 
+// writes a file the build makes if what it says is new
+function writeMade(file, text) {
+  if (existsSync(file) && readFileSync(file, 'utf8') === text) return;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, text);
+}
+
 /** A game's twins.h, written if what it would say is new, as { folder, named, addressOf }, the folder it's in, the
  *  names the game gives addresses, and where the console keeps what a name names, as match and the function check
  *  read it, a label by its own address among them, or null for a game that doesn't include it: `folder` is the
- *  game's, or its version's. */
+ *  game's, or its version's. `table` is what its list of functions says of kit_twin besides (tableIn), and `tableFile`
+ *  the file with the table itself, written beside it (twin-table.mjs), or null for a game that writes its own. */
 export async function twinsFolder(folder) {
   const src = join(folder, 'src');
   if (!existsSync(src)) return null;
@@ -1656,12 +1876,24 @@ export async function twinsFolder(folder) {
   const sizes = new Map((readCodeMap(game)?.functions ?? []).filter(inBootProgram).map(f => [f.address, f.size]));
   const text = twinsHeader([...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)].flatMap(file => twinsOf.get(file) ?? []), named, address => sizes.get(address) ?? null);
   const made = join(LOCAL, 'c', 'twins', ...game.split('/'));
-  const header = join(made, 'twins.h');
-  if (!existsSync(header) || readFileSync(header, 'utf8') !== text) {
-    mkdirSync(made, { recursive: true });
-    writeFileSync(header, text);
-  }
-  return { folder: made, named, addressOf: addressFinder({ named, twins, shifts }), codeOf: name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null), cacheKey: JSON.stringify(shifts) };
+  writeMade(join(made, 'twins.h'), text);
+  const table = tableIn(text), sources = [...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)], read = files => new Map(files.map(file => [file, readFileSync(file, 'utf8')]));
+  const texts = read(sources), tableFile = [...texts.values()].some(each => WRITES_TABLE.test(each)) ? null : join(made, TABLE);
+  if (tableFile) {
+    const theirs = libraries.map(library => library.library.folder).flatMap(each => readdirSync(each).filter(name => name.endsWith('.h')).map(name => join(each, name)));
+    writeMade(tableFile, twinTable(table.twins.map(([name]) => name), texts, read([...own.filter(file => file.endsWith('.h')), ...theirs])));
+  } else rmSync(join(made, TABLE), { force: true });
+  return { folder: made, tableFile, named, addressOf: addressFinder({ named, twins, shifts }), codeOf: name => (twins.get(name)?.size === 1 ? [...twins.get(name)][0] | 1 : null), cacheKey: JSON.stringify(shifts), table };
+}
+
+// what kit_twin goes through, in its order, as twins.h has it: `twins`, every twin's name with the address it answers to,
+// and `copies`, where the original has the code a copy of one is known by and how long that is
+function tableIn(header) {
+  const at = new Map([...header.matchAll(/^#define ADDRESS_(\w+) 0x([0-9A-F]{8})u$/gm)].map(([, name, address]) => [name, parseInt(address, 16)]));
+  return {
+    twins: [...header.matchAll(/ TWIN_OF\((\w+)\)/g)].map(([, name]) => [name, at.get(name) >= 0x08000000 ? (at.get(name) | 1) >>> 0 : at.get(name)]),
+    copies: [...header.matchAll(/ CODE_OF\(\w+, 0x([0-9A-F]{8})u, (\d+)u\)/g)].map(([, address, size]) => [parseInt(address, 16), Number(size)]),
+  };
 }
 
 /** The folders under kit/ a game's build reads on `console`, as the repository has them, such as kit/c/ and kit/gba/c/. */

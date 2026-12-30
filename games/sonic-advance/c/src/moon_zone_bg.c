@@ -5,6 +5,7 @@
 #include "screen.h"
 #include "background.h"
 #include "moon_zone_bg.h"
+#include "time.h"
 
 #define REG_BG1HOFS 0x014
 
@@ -26,6 +27,7 @@ void StageBgUpdate_Zone7Act2(s32 x, s32 y) {
 
   bg->scrollX = 0;
   bg->scrollY = 0;
+  TIME(0x0803F4F8, 0x0803F512, 0x080019C1, IW, IW, IW, IW, IW, IW);
   DrawBackground(bg);
 
   cursor = (u32 *)gBgOffsetsHBlankPrimary;
@@ -43,9 +45,11 @@ void StageBgUpdate_Zone7Act2(s32 x, s32 y) {
 
   DMA3_FILL32((stageTime >> 3) & 0xFF, cursor, 64);
   cursor += 16;
+  TIME(0x0803F514, 0x0803F576, 0x0803F579, IW, IW, DMA3, DMA3, DMA3, DMA3);
 
   for (i = 1; i <= 31; i++) {
     *cursor++ = ((gUnknown_03005120 >> 3) + ((gUnknown_03005120 * i) >> 5)) & 0xFF;
+    TIME(0x0803F578, 0x0803F58A, i < 31 ? 0x0803F579 : 0x0803F58D, IW, gUnknown_03005120, IW);
   }
 
   gHBlankCallbacks[gNumHBlankCallbacks++] = CODE(HBlankCallback_803F8F8);
@@ -53,11 +57,13 @@ void StageBgUpdate_Zone7Act2(s32 x, s32 y) {
 
   gVBlankCallbacks[gNumVBlankCallbacks++] = CODE(VBlankCallback_803F8EC);
   gFlags |= FLAGS_EXECUTE_VBLANK_CALLBACKS;
+  TIME(0x0803F58C, 0x0803F5C8, BACK, IW, IW, IW, IW, IW, IW, IW, IW);
 }
 
 /** VBlankCallback_803F8EC, 0x0803F8EC to 0x0803F8F2: clears BG1 horizontal and vertical scroll at VBlank. */
 void VBlankCallback_803F8EC(void) {
   REG_WRITE32(REG_BG1HOFS, 0);
+  TIME(0x0803F8EC, 0x0803F8F2, BACK, 0x04000014);
 }
 
 /** HBlankCallback_803F8F8, 0x0803F8F8: writes BG1's per-line scroll offset from scanline 90 to 158, and zero on all
@@ -68,7 +74,11 @@ void HBlankCallback_803F8F8(u8 vcount) {
   if (row >= 0 && vcount != 159) {
     u32 *offsets = (u32 *)((u8 *)gBgOffsetsHBlankSecondary + 360);
     REG_WRITE32(REG_BG1HOFS, offsets[row]);
+    TIME(0x0803F8F8, 0x0803F91C, 0x0803F92F, IW, (u32)&offsets[row], 0x04000014);
+    TIME(0x0803F92E, 0x0803F92E, BACK);
   } else {
     REG_WRITE32(REG_BG1HOFS, 0);
+    TIME(0x0803F8F8, row < 0 ? 0x0803F902 : 0x0803F906, 0x0803F929);
+    TIME(0x0803F928, 0x0803F92E, BACK, 0x04000014);
   }
 }

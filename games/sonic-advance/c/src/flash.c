@@ -3,6 +3,9 @@
 #include "flash.h"
 #include "core.h"
 #include "time.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 
 #define REG_TMCNT(n) (0x100 + (n) * 4)
 #define INTR_FLAG_TIMER0 0x0008
@@ -373,6 +376,10 @@ u32 ProgramFlashSectorAndVerifyNBytes(u16 sectorNum, void *dataSrc, u32 n) {
   for (i = 0; i < 3; i++) {
     TIME(0x080991A0, 0x080991AE, 0x0809984D, IW);
     TIME(0x0809984C, 0x0809984C, (u32)ProgramFlashSector);
+#ifndef MATCHING
+    // the count of tries, in r6, which the chip's function saves: a byte, so the stack's copy of the C leaves it out
+    gba_stack_store(-12, i, 4);
+#endif
     result = CALL(ProgramFlashSector)(sectorNum, dataSrc);
     if (result != 0) continue;
     TIME(0x080991B0, 0x080991C0, 0x080990D5);

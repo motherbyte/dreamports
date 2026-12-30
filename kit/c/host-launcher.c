@@ -41,6 +41,7 @@ uint32_t dp_draw_list(void);
 uint32_t dp_draw_list_count(void);
 const uint8_t *dp_draw_list_bytes(void);
 uint32_t dp_draw_list_size(void);
+uint32_t dp_rumble(void);
 #endif
 
 #if DP_META_IS_GBA
@@ -427,6 +428,53 @@ DP_MODULE_API int dp_module_extras_supported(void) {
 #elif DP_META_HAS_EXTRA_SET
   return 1;
 #else
+  return 0;
+#endif
+}
+
+DP_MODULE_API int dp_module_state(dp_state_part *out_parts, int max_parts) {
+#ifdef KIT_MODULE
+  if (!started || !out_parts) return 0;
+  kit_module_part parts[4];
+  int count = kit_module_state(parts, max_parts < 4 ? max_parts : 4);
+  for (int i = 0; i < count; i++) {
+    out_parts[i].bytes = parts[i].bytes;
+    out_parts[i].size = parts[i].size;
+  }
+  return count;
+#else
+  (void)out_parts;
+  (void)max_parts;
+  return 0;
+#endif
+}
+
+DP_MODULE_API void dp_module_state_restored(void) {
+#ifdef KIT_MODULE
+  kit_module_state_back();
+  kit_host_forget();
+#endif
+}
+
+DP_MODULE_API int dp_module_rumble(uint8_t *out_small, uint8_t *out_large) {
+#ifdef KIT_MODULE
+  if (STOPPED() || !kit_module_has_rumble()) {
+    if (out_small) *out_small = 0u;
+    if (out_large) *out_large = 0u;
+    return 0;
+  }
+  uint32_t motors = dp_rumble();
+  if (STOPPED()) {
+    if (out_small) *out_small = 0u;
+    if (out_large) *out_large = 0u;
+    return 0;
+  }
+  if (out_small) *out_small = (uint8_t)(motors & 1u);
+  if (out_large) *out_large = (uint8_t)((motors >> 8) & 0xFFu);
+  return 1;
+#else
+  if (out_small) *out_small = 0u;
+  if (out_large) *out_large = 0u;
   return 0;
 #endif
 }

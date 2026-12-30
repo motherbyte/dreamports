@@ -24,6 +24,10 @@ typedef struct dp_mock_hh_state {
   uint8_t touch_down_sequence[256];
   int16_t touch_x_sequence[256];
   int16_t touch_y_sequence[256];
+  uint8_t lx_sequence[256];
+  uint8_t ly_sequence[256];
+  int16_t circle_dx_sequence[256];
+  int16_t circle_dy_sequence[256];
   int seq_len;
 
   /* Captured Vita/PSP RGBA8888 output */
@@ -44,6 +48,7 @@ typedef struct dp_mock_hh_state {
   size_t audio_frames;
   size_t audio_cap;
   int audio_rate;
+  int psp_clock_mhz;
 } dp_mock_hh_state;
 
 dp_mock_hh_state *dp_mock_hh_get(void);

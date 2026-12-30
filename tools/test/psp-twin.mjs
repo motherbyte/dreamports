@@ -25,6 +25,7 @@ import { findFunctions } from '../psp/functions.mjs';
 import { checkFile, openPspBuild } from '../psp/twin.mjs';
 import { Original } from '../psp/original.mjs';
 import { madeUpPspTwin, NAMES, UNITS } from './made-up-psp-twin.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const GAME = fileURLToPath(new URL('./psp-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'psp-twin-test');
@@ -151,7 +152,7 @@ try {
     run = dp('proofs', VERSION, '--start');
     check(run.status === 0, `proofs --start starts the version's proofs: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('twin', VERSION, '--calls', '1000');
-    const kept = existsSync(join(proofFolder(VERSION), 'proofs.json')) ? JSON.parse(readFileSync(join(proofFolder(VERSION), 'proofs.json'), 'utf8')).functions : [];
+    const kept = existsSync(join(proofFolder(VERSION), 'proofs.json')) ? keptLines(VERSION) : [];
     check(run.status === 0 && kept.length === checkedSame && kept.every(line => line[1] === 'memory' && line[4] === 1000), `twin keeps each of the ${checkedSame} proven by the same memory over 1,000 calls: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0, `and proofs --check holds them: ${run.out.trim().split('\n').at(-1)}`);

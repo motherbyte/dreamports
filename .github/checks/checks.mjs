@@ -10,10 +10,12 @@
 //
 // node .github/checks/checks.mjs is the second step of Check's first job, Stack. It asks GitHub which files the pull
 // request changed and gives the parts to start, each with only the commands those files can reach, as the matrix of the
-// jobs that follow. The light part, npm run check, is always among them, so the last job, Check, which main requires,
-// reports on every pull request. If GitHub doesn't answer, or anything here fails, every part runs in full. The parts
-// marked afterMerge are never among them: with --after-merge it gives those instead, for the files a push to main
-// changed, or every one of them on the week's run and a run by hand, as the matrix of After merge (#2447).
+// jobs that follow. The light part, npm run check -- --exclude=launcher, is always among them, so the last job, Check,
+// which main requires, reports on every pull request. The launcher part, npm run test:launcher, runs when a pull request
+// changes what its tests read, build or start (#2846). If GitHub doesn't answer, or anything here fails, every part runs
+// in full. The parts marked afterMerge are never among them: with --after-merge it gives those instead, plus parts marked
+// onMain on every non-doc push to main, or every one of them on the week's run and a run by hand, as the matrix of After
+// merge (#2447, #2846).
 //
 // node .github/checks/checks.mjs --write writes each console workflow's paths from the same answers, as GitHub decides
 // from them alone whether a workflow starts, and the tests (test.mjs, which npm run check runs) fail when a workflow's
@@ -35,14 +37,22 @@ export const IDS = Object.keys(CONSOLES).filter(id => id !== 'made-up');
 // Check's parts, side by side, each 15 minutes long unless it says, and the commands of each with the consoles they
 // are of: the ones whose kit, tools or games they try. `site` marks what the site's own files start. `afterMerge`
 // marks the slowest, from 10 to 31 minutes on #2444, which a pull request doesn't wait for: After merge runs them on
-// main for what each push reaches, every week in full, and by hand, as the consoles' workflows already run there (#2447)
+// main for what each push reaches, every week in full, and by hand, as the consoles' workflows already run there (#2447).
+// `onMain` marks a part that runs in Check on matching pull requests and also in After merge on every push to main that
+// changes anything but docs and in the week's full run (#2846).
 export const PARTS = [
-  // what every pull request runs: the types, the tools' own checks and every test that needs no emulator
-  { part: 'light', commands: [{ run: 'npm run check', always: true }] },
+  // what every pull request runs: the types, the tools' own checks and every unit test outside the launcher's
+  { part: 'light', commands: [{ run: 'npm run check -- --exclude=launcher', always: true }] },
+  // the native launcher's unit tests, split out of the light part so changes that can't reach the launcher don't wait
+  // for them, and run in After merge on every non-doc push to main and in the week's full run (#2846)
+  { part: 'launcher', onMain: true, commands: [{ run: 'npm run test:launcher', launcher: true }] },
   // the site's build, and a new game's start in a real browser on each kind of console
   // 45 minutes, for the run with nothing kept: the build reads the console's stack for a game that keeps the console's
   // memory, which from nothing took 11 to 20 minutes on Sonic Advance in C, and under a second with the game kept (#2507)
   { part: 'site', minutes: 45, commands: [{ run: 'npm run build', site: true }, { run: 'npm run test:game', of: IDS }, { run: 'npm run test:capture-window', of: [] }] },
+  // each function of a game kept as proven by the same bytes, built again and compared with the mark kept of the
+  // original's, with nobody's copy. `proofs` marks it as started by the games of its consoles, which no other test reads (#2751)
+  { part: 'proofs', commands: [{ run: 'npm run test:rebuilt-proofs', of: ['gba'], proofs: true }] },
   // the Nintendo 64's kit, proven against Parallel N64, which this job builds
   { part: 'n64 kit', commands: [{ run: 'npm run test:n64-kit', of: ['n64'] }] },
   // the kits and the consoles' emulators, and the Nintendo 64's function check, here as the functions job is near
@@ -243,6 +253,68 @@ export const SERVED = {
   'tools/lib/preview.mjs': ['tools/preview/'],
   'tools/capture.mjs': ['tools/capture/'],
 };
+// LAUNCHER is what the native launcher's unit tests read, build or start beside their imports (launcherReaches).
+// A path ending in / covers every non-doc file under that folder; an exact path matches itself, so a game's entry.md
+// counts while its README.md and LICENSE do not (#2846).
+const PARITY_GAMES = [
+  'crash-bandicoot-purple',
+  'ghosts-n-goblins',
+  'mega-man',
+  'sonic-advance',
+  'sonic-advance-2',
+  'sonic-advance-3',
+  'sonic-battle',
+  'the-sims',
+];
+export const LAUNCHER = [...new Set([
+  'launcher/',
+  'kit/c/',
+  'kit/gba/c/',
+  'kit/nes/c/',
+  'kit/copy/',
+  'kit/consoles.js',
+  'kit/gba/report.js',
+  'worker/',
+  'src/lib/players.ts',
+  'src/styles/tokens.css',
+  'src/scripts/label-rows.mjs',
+  'src/scripts/label-scenes/',
+  'src/lib/achievements-parse.mjs',
+  'src/lib/entries.mjs',
+  'public/media/',
+  'tools/lib/wasm2c.mjs',
+  'tools/lib/wasm-compile-worker.mjs',
+  'tools/lib/binaryen.mjs',
+  'tools/lib/clang.mjs',
+  'tools/lib/shared.mjs',
+  'tools/lib/at-once.mjs',
+  'tools/lib/libraries.mjs',
+  'tools/lib/proof-files.mjs',
+  'games/sonic-advance/c/proof/original.json',
+  'games/sonic-rush/entry.md',
+  'games/sonic-battle/c/proof/original.json',
+  'games/sonic-battle/c/src/',
+  'games/sonic-battle/c/proof/libraries.json',
+  'games/ghosts-n-goblins/proof/',
+  'games/ghosts-n-goblins/c/proof/',
+  'games/ghosts-n-goblins/c/src/',
+  // the games launcher/parity.mjs builds stub modules for and reads catalog entries and proof summaries from
+  ...PARITY_GAMES.flatMap(id => [
+    `games/${id}/entry.md`,
+    `games/${id}/proof/original.json`,
+    `games/${id}/proof/code-map.json`,
+    `games/${id}/proof/parts.json`,
+    `games/${id}/proof/port-map.json`,
+    `games/${id}/proof/progress.json`,
+    `games/${id}/c/proof/port-map.json`,
+    `games/${id}/c/proof/progress.json`,
+    `games/${id}/src/achievements/list.js`,
+  ]),
+])];
+const LAUNCHER_TEST = /^tools\/test\/launcher-[^/]+\.test\.mjs$/;
+const LAUNCHER_SHARED = 'tools/test/launcher-shared.mjs';
+const LAUNCHER_STOPS = new Set(['tools/lib/c.mjs', 'tools/reports.mjs']);
+const matchesLauncher = file => LAUNCHER.some(path => (path.endsWith('/') ? file.startsWith(path) && !docOf(file) : file === path));
 
 const INSTALLED = ['package.json', 'package-lock.json', '.node-version', '.npmrc'];
 const EVERYTHING = [...INSTALLED, '.github/workflows/check.yml', '.github/workflows/after-merge.yml', '.github/checks/', '.github/stack/'];
@@ -350,6 +422,25 @@ export function near(entries, repo, of = []) {
   return found;
 }
 
+// What the launcher's unit tests, their shared helper and launcher/**/*.mjs import, and what those import in turn,
+// stopping at tools/lib/c.mjs and tools/reports.mjs, so those two count themselves and what they import doesn't (#2846).
+export function launcherReaches(repo) {
+  const seeds = [
+    ...repo.files.filter(file => LAUNCHER_TEST.test(file) || /^launcher\/.*\.mjs$/.test(file)),
+    ...(repo.files.includes(LAUNCHER_SHARED) ? [LAUNCHER_SHARED] : []),
+  ];
+  const found = new Set(['tools/test/unit.mjs', ...seeds]);
+  // a Set goes on to what's added while it's read, so each file it finds is followed too
+  for (const file of found) {
+    if (LAUNCHER_STOPS.has(file) || file === 'tools/test/unit.mjs') continue;
+    const text = repo.text(file);
+    if (text === null) continue;
+    for (const each of named(file, text, repo.files)) found.add(each);
+  }
+  for (const own of Object.keys(OWN_TESTS)) found.delete(own);
+  return found;
+}
+
 // the files a script of package.json starts with
 export function entriesOf(script, scripts) {
   return [...String(scripts[script] ?? '').matchAll(/\bnode (tools\/[\w./-]+\.mjs)/g)].map(([, file]) => file);
@@ -359,7 +450,8 @@ export function entriesOf(script, scripts) {
 export function workflowEntries(text, scripts) {
   const entries = new Set();
   for (const [, script] of text.matchAll(/\bnpm run (test:[\w-]+)/g)) for (const entry of entriesOf(script, scripts)) entries.add(entry);
-  for (const [, file] of text.matchAll(/\bnode (tools\/[\w./-]+\.mjs)/g)) entries.add(file);
+  // tools/test/unit.mjs runs unit tests already checked on Linux, so invoking it in a workflow does not widen its paths
+  for (const [, file] of text.matchAll(/\bnode (tools\/[\w./-]+\.mjs)/g)) if (file !== 'tools/test/unit.mjs') entries.add(file);
   for (const [, tool] of text.matchAll(/\bnpm run dp -- (\w+)/g)) entries.add(DP).add(`tools/${tool}.mjs`);
   return [...entries];
 }
@@ -375,9 +467,10 @@ export function targets(repo) {
   const scripts = JSON.parse(repo.text('package.json')).scripts;
   const commands = PARTS.flatMap(({ part, commands: list }) => list.map(command => {
     const script = scriptOf(command.run);
-    // a test reaches what its script does; the light part and the build are started by rules of their own
-    const entries = script?.startsWith('test:') ? entriesOf(script, scripts) : [];
-    return { ...command, part, of: command.of ?? [], reaches: reached(entries, repo), served: true, everything: EVERYTHING, games: true };
+    // a test reaches what its script does; the light part, the launcher part and the build have rules of their own
+    const entries = !command.launcher && script?.startsWith('test:') ? entriesOf(script, scripts) : [];
+    const reaches = command.launcher ? launcherReaches(repo) : reached(entries, repo);
+    return { ...command, part, of: command.of ?? [], reaches, served: !command.launcher, everything: EVERYTHING, games: true };
   }));
   const workflows = Object.entries(WORKFLOWS).map(([name, { of, owns = [], also = [] }]) => {
     const file = `.github/workflows/${name}`;
@@ -419,10 +512,30 @@ export function consolesOfGame(game, repo) {
  * @returns {boolean}
  */
 export function starts(file, target, repo) {
-  // unit tests and their runner run in npm run check alone, never starting emulators or workflows
-  if (file.endsWith('.test.mjs') || /^\.github\/[^/]+\/test\.mjs$/.test(file) || file === 'tools/test/unit.mjs') return false;
+  // the launcher's unit tests, their shared helper and the unit runner start the launcher part alone, never emulators
+  // or workflows; every other unit test runs in the light part alone
+  if (LAUNCHER_TEST.test(file) || file === LAUNCHER_SHARED || file === 'tools/test/unit.mjs') return Boolean(target.launcher);
+  if (file.endsWith('.test.mjs') || /^\.github\/[^/]+\/test\.mjs$/.test(file)) return false;
   if (under(file, target.everything)) return true;
   if (file in OWN_TESTS) return false;
+  if (target.launcher) {
+    if (matchesLauncher(file) || target.reaches.has(file)) return true;
+    if (file.startsWith('games/') || under(file, SITE) || under(file, LIGHT) || file.endsWith('.md') || file.startsWith('launcher/')) return false;
+    if (file.startsWith('kit/')) {
+      if (file === 'kit/consoles.js' || docOf(file) || file.startsWith('kit/copy/') || file.startsWith('kit/c/')) return false;
+      return consolesOwning(file).length === 0;
+    }
+    if (file.startsWith('tools/')) {
+      if (under(file, LIGHT) || file.endsWith('.md') || file.endsWith('.test.mjs')) return false;
+      if (consolesOwning(file).length) return false;
+      const beside = /^tools\/test\/([^/.]+)[/.]/.exec(file)?.[1];
+      if (beside && repo.files.includes(`tools/test/${beside}.mjs`)) return false;
+      if (beside && repo.files.some(each => /^tools\/test\/[^/]+\.mjs$/.test(each) && (repo.text(each) ?? '').includes(beside))) return false;
+      const known = [BUILT, SERVED].some(table => Object.values(table).some(paths => under(file, paths)));
+      return !known && !(isCode(file) && !/^tools\/test\/[^/]+\//.test(file));
+    }
+    return true;
+  }
   const shares = ids => ids.some(id => target.of.includes(id));
   // what reads the folder the file is in, beside what imports it
   const reads = table => Object.entries(table).some(([reader, paths]) => target.reaches.has(reader) && under(file, paths));
@@ -432,7 +545,9 @@ export function starts(file, target, repo) {
   const game = /^games\/([^/]+)\//.exec(file)?.[1];
   if (game) {
     // a game is on the site, and its own proof files are checked by npm run check and npm run build;
-    // the consoles' synthetic tests and workflows read no game
+    // the consoles' synthetic tests and workflows read no game, and only what builds the games' proofs again does,
+    // for its own consoles' games and one whose console nothing says
+    if (target.proofs && !docOf(file)) return shares(consolesOfGame(game, repo) ?? target.of);
     return Boolean(target.site);
   }
   if (file.startsWith('kit/')) {
@@ -486,18 +601,57 @@ export function starts(file, target, repo) {
   return true;
 }
 
+// docs and licenses alone: entry.md is game metadata read by the site and launcher, not a doc
+const isDoc = file => file.startsWith('docs/') || (docOf(file) !== null && posix.basename(file) !== 'entry.md');
+
+// a game's proof/original.json, which says what it's measured on
+const SUMMARY = /^games\/[^/]+\/(?:c\/)?proof\/original\.json$/;
+
+/**
+ * Whether a game's proof/original.json says all it did before but for its `compiler`, which only match reads and the
+ * launcher's tests don't (#2849). False when either isn't there or can't be read.
+ * @param {string | null} before
+ * @param {string | null} now
+ */
+export function onlyCompiler(before, now) {
+  const rest = text => {
+    const { compiler: _, ...others } = JSON.parse(text);
+    return JSON.stringify(others);
+  };
+  try {
+    return before !== null && now !== null && rest(before) === rest(now);
+  } catch {
+    return false;
+  }
+}
+
+/** Of these files, each game's proof/original.json that changed only its `compiler` since `textBefore` gives it. */
+export async function compilersAlone(changed, repo, textBefore) {
+  const found = new Set();
+  for (const file of changed.filter(each => SUMMARY.test(each))) if (onlyCompiler(await textBefore(file), repo.text(file))) found.add(file);
+  return found;
+}
+
 /**
  * What a pull request that changed these files starts in Check: each part with the commands to run in it, and why.
- * With afterMerge, the slow parts After merge runs on main instead, which a pull request leaves out (#2447).
+ * With afterMerge, the slow parts After merge runs on main instead, plus parts marked onMain for any push that changes
+ * anything but docs or in the week's full run (#2447, #2846).
  * @param {string[] | null} changed the files, or null when nobody knows them, which starts everything
+ * `compilers` are the changed files that start no launcher part, as compilersAlone finds them.
  */
-export function partsFor(changed, repo, { commands } = targets(repo), { afterMerge = false } = {}) {
+export function partsFor(changed, repo, { commands } = targets(repo), { afterMerge = false, compilers = new Set() } = {}) {
   const parts = [], why = [];
-  for (const { part, minutes, afterMerge: slow = false } of PARTS) {
-    if (slow !== afterMerge) continue;
+  for (const { part, minutes, afterMerge: slow = false, onMain = false } of PARTS) {
+    if (afterMerge ? !(slow || onMain) : slow) continue;
     const runs = [];
     for (const command of commands.filter(each => each.part === part)) {
-      const first = command.always ? 'every pull request' : changed === null ? 'the changed files aren\'t known' : changed.find(file => starts(file, command, repo));
+      const first = command.always
+        ? 'every pull request'
+        : changed === null
+          ? 'the changed files aren\'t known'
+          : afterMerge && onMain
+            ? changed.find(file => !isDoc(file))
+            : changed.find(file => starts(file, command, repo) && !(command.launcher && compilers.has(file)));
       if (first === undefined) continue;
       runs.push(command.run);
       why.push({ part, run: command.run, first });
@@ -612,6 +766,26 @@ async function changedFiles({ repository: name, token, number }) {
   return files.flatMap(file => [file.filename, file.previous_filename]).filter(Boolean);
 }
 
+// a file's text at a commit, from GitHub, or null when it isn't there or GitHub doesn't say, which starts what it would
+async function textAt({ repository: name, token, file, commit }) {
+  const { github } = await import('../stack/stack.mjs');
+  try {
+    const held = await github({ repository: name, token }).get(`/contents/${file}?ref=${commit}`);
+    return held?.encoding === 'base64' ? Buffer.from(held.content, 'base64').toString('utf8') : null;
+  } catch {
+    return null;
+  }
+}
+
+// a file's text on the main this folder last fetched, for --say, or null when it isn't there
+function onMain(file) {
+  try {
+    return execFileSync('git', ['show', `origin/main:${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return null;
+  }
+}
+
 // the files a push to main changed, from GitHub's comparison of the commits before and after it, or null when nobody
 // can say: the week's run, a run by hand, a new branch, or a push past the 300 files the comparison lists
 async function pushedFiles({ repository: name, token, before, after }) {
@@ -631,7 +805,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(stale.length ? `Wrote the paths of ${stale.map(({ file }) => file).join(', ')}.` : 'Every console workflow\'s paths are as the map gives them.');
   } else if (option === '--say') {
     const all = targets(repo);
-    const { parts } = partsFor(rest, repo, all);
+    const compilers = await compilersAlone(rest, repo, onMain);
+    const { parts } = partsFor(rest, repo, all, { compilers });
     for (const { part, run } of parts) console.log(`Check (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
     const { parts: later } = partsFor(rest, repo, all, { afterMerge: true });
     for (const { part, run } of later) console.log(`After merge (${part}): ${run.split('\n').map(each => each.replace('npm run ', '')).join(', ')}`);
@@ -649,14 +824,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const from = { repository: process.env.GITHUB_REPOSITORY, token: process.env.GH_TOKEN };
       const number = event.pull_request?.number;
       const changed = afterMerge ? await pushedFiles({ ...from, before: event.before, after: event.after }) : number ? await changedFiles({ ...from, number }) : null;
-      said = partsFor(changed, repo, targets(repo), { afterMerge });
+      const base = event.pull_request?.base?.sha;
+      const compilers = changed && base ? await compilersAlone(changed, repo, file => textAt({ ...from, file, commit: base })) : new Set();
+      said = partsFor(changed, repo, targets(repo), { afterMerge, compilers });
       console.log(changed ? `${afterMerge ? 'The push' : 'The pull request'} changes ${changed.length} files.` : 'Nobody knows which files changed, so every part runs.');
     } catch (error) {
       console.log(`::warning title=Checks::What ${what} changes couldn't be worked out, so every part runs. ${String(error.message).replace(/\s+/g, ' ').slice(0, 300)}`);
       said = partsFor(null, repo, { commands: PARTS.flatMap(({ part, commands }) => commands.map(command => ({ ...command, part }))) }, { afterMerge });
     }
     const lines = said.why.map(({ part, run, first }) => `${where} (${part}) runs ${run.replace('npm run ', '')}: ${first}`);
-    const left = PARTS.filter(each => Boolean(each.afterMerge) === afterMerge && !said.parts.some(({ part }) => part === each.part)).map(({ part }) => part);
+    const left = PARTS.filter(each => (afterMerge ? Boolean(each.afterMerge || each.onMain) : !each.afterMerge) && !said.parts.some(({ part }) => part === each.part)).map(({ part }) => part);
     if (left.length) lines.push(`Left out, as nothing ${what} changes reaches them: ${left.join(', ')}.`);
     if (!afterMerge) lines.push(`Not waited for here, as After merge runs them on main: ${PARTS.filter(each => each.afterMerge).map(({ part }) => part).join(', ')}.`);
     console.log(lines.join('\n'));

@@ -60,18 +60,23 @@ on:
       - 'tools/dp.mjs'
       - 'tools/find.mjs'
       - 'tools/gba/**'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
+      - 'tools/lib/files.mjs'
       - 'tools/lib/lock.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/part-functions.mjs'
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/proof-pieces.mjs'
       - 'tools/lib/proofs.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/lib/wasm-fold.mjs'
@@ -93,10 +98,12 @@ on:
       - 'tools/ps2/twin.mjs'
       - 'tools/psp/**'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
       - 'tools/start.mjs'
       - 'tools/tasks.mjs'
+      - 'tools/test/kept-lines.mjs'
       - 'tools/test/made-up-psp-disc.mjs'
       - 'tools/test/made-up-psp-dreamports.mjs'
       - 'tools/test/made-up-psp-ge.mjs'
@@ -137,9 +144,10 @@ on:
 permissions:
   contents: read
 
+# a build that runs on main ends, and only the newest waits meanwhile; elsewhere a new push cancels the older (#2764)
 concurrency:
   group: psp-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # fails a pull request that one above it in a stack carries, so none of the jobs after it starts (.github/stack/stack.mjs)
@@ -165,6 +173,10 @@ jobs:
     needs: stack
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-1' || format('psp-linux-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -206,6 +218,10 @@ jobs:
     needs: stack
     runs-on: macos-latest
     timeout-minutes: 120
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-mac-2' || format('psp-mac-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -256,6 +272,10 @@ jobs:
     needs: stack
     runs-on: windows-latest
     timeout-minutes: 120
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-windows-1' || format('psp-windows-{0}', github.run_id) }}
+      queue: max
     steps:
       # Git on GitHub's Windows machines writes CRLF where a file has no rule of its own, as in the scratch repositories
       # the tools' tests make, which then don't read back as they were written

@@ -6,7 +6,7 @@ int Div(int num, int denom);
 void TaskDestructor_BrakingDust(struct Task *t);
 void PlayerCollisionHelperA(void);
 void PlayerCollisionHelperB(void);
-void Task_PlayerMoonZone(void);
+void Task_SuperSonicMain(void);
 void Task_PlayerMain(void);
 void Task_PartnerMain(void);
 void TaskDestructor_Player(struct Task *t);
@@ -16,7 +16,7 @@ void InputRecorderReset(void);
 void VramFree(void *addr);
 
 #define CHARACTER_TAILS 1
-void InitMoonZonePlayer(struct StagePlayer *player);
+void SuperSonicInit(struct StagePlayer *player);
 
 void Task_BrakingDustEffect(void);
 
@@ -156,7 +156,7 @@ void InitPlayerSprite(s32 character, s32 level, struct StagePlayer *player) {
     if (level == 13) {
       TIME(0x08041FF8, 0x0804201C, 0x08042035, IW);
       TIME(0x08042034, 0x08042038, 0x08001589);
-      player->spriteTask = TaskCreate(CODE(Task_PlayerMoonZone), 140, 0x3000, 0, CODE(TaskDestructor_Player));
+      player->spriteTask = TaskCreate(CODE(Task_SuperSonicMain), 140, 0x3000, 0, CODE(TaskDestructor_Player));
     } else {
       TIME(0x08041FF8, 0x0804200E, 0x08042029, IW);
       TIME(0x08042028, 0x08042038, 0x08001589);
@@ -209,7 +209,7 @@ void InitPlayerSprite(s32 character, s32 level, struct StagePlayer *player) {
   InitPlayerTailSprite(player, player->tailSprite);
   TIME(0x080420B2, level == 13 ? 0x080420BA : 0x080420B4, level == 13 ? 0x0804A185 : 0x080420BD);
   if (level == 13) {
-    InitMoonZonePlayer(player);
+    SuperSonicInit(player);
   }
   TIME(0x080420BC, 0x080420C2, BACK);
 }

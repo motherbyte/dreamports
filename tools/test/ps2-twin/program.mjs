@@ -29,7 +29,8 @@
 //   moded      a0 + 1 when the program's mode is the one play sets, and a0 otherwise
 //   play       what stands for play: sets the mode, calls moded and then main, as a game's own code runs its functions
 //   highest    the place of a0's highest bit, in a loop that ends with a branch likely
-//   first      the byte a0 points at, or 7 when a0 is 0
+//   first      the byte a0 points at, or 7 when a0 is 0, with the jump to its end a compiler that optimises nothing
+//              leaves after another, which nothing leads to
 //   run        the words from a0 up to a1 copied to a2, and where the copy ends
 // and after them the program's values, the switch's table, the table of functions, a buffer and its mode.
 
@@ -38,8 +39,8 @@ export const LOAD = 0x00100000;
 export const STACK = 0x01F00000;
 /** The program's values, read by lookup. */
 export const VALUES = [0x11111111, 0x22222222, 0x33333333, 0x44444444];
-/** The mode play sets, which moded looks for. */
-export const MODE = 0x1234ABCD;
+/** The mode play sets, which moded looks for by eight times it, so the number its code has isn't the mode. */
+export const MODE = 0x0246A000;
 
 const R = { zero: 0, at: 1, v0: 2, v1: 3, a0: 4, a1: 5, a2: 6, a3: 7, t0: 8, t1: 9, t2: 10, t3: 11, s0: 16, gp: 28, sp: 29, fp: 30, ra: 31 };
 const i = (op, rs, rt, imm) => ((op << 26) | (R[rs] << 21) | (R[rt] << 16) | (imm & 0xFFFF)) >>> 0;
@@ -124,7 +125,7 @@ const PROGRAM = [
   here('shine'), jr('ra'), addiu('v0', 'zero', 1),
   here('ten'), lw('v0', 0, 'sp'), lw('v1', 8, 'sp'), addu('v0', 'v0', 'v1'), addu('v0', 'v0', 'a0'), addu('v0', 'v0', 'a1'), addu('v0', 'v0', 'a2'),
   addu('v0', 'v0', 'a3'), addu('v0', 'v0', 't0'), addu('v0', 'v0', 't1'), addu('v0', 'v0', 't2'), jr('ra'), addu('v0', 'v0', 't3'),
-  here('moded'), hi('v1', 'mode'), lwLo('v1', 'v1', 'mode'), lui('v0', MODE >>> 16), ori('v0', 'v0', MODE & 0xFFFF), bne('v1', 'v0', 'modedOut'),
+  here('moded'), hi('v1', 'mode'), lwLo('v1', 'v1', 'mode'), sll('v1', 'v1', 3), lui('v0', (MODE << 3) >>> 16), bne('v1', 'v0', 'modedOut'),
   daddu('v0', 'a0', 'zero'), addiu('v0', 'a0', 1),
   here('modedOut'), jr('ra'), nop,
   here('play'), addiu('sp', 'sp', -16), sd('ra', 0, 'sp'), lui('t0', MODE >>> 16), ori('t0', 't0', MODE & 0xFFFF), hi('t1', 'mode'), swLo('t0', 't1', 'mode'),
@@ -132,7 +133,8 @@ const PROGRAM = [
   here('highest'), srl('a0', 'a0', 1), beq('a0', 'zero', 'highestOut'), daddu('v0', 'zero', 'zero'), addiu('v0', 'v0', 1),
   here('highestLoop'), srl('a0', 'a0', 1), bnel('a0', 'zero', 'highestLoop'), addiu('v0', 'v0', 1),
   here('highestOut'), jr('ra'), nop,
-  here('first'), beq('a0', 'zero', 'firstOut'), addiu('v0', 'zero', 7), lbu('v0', 0, 'a0'),
+  here('first'), beq('a0', 'zero', 'firstOut'), addiu('v0', 'zero', 7), lbu('v0', 0, 'a0'), b('firstOut'), nop,
+  here('firstLeft'), b('firstOut'), nop,
   here('firstOut'), jr('ra'), nop,
   here('run'), beq('a0', 'a1', 'runOut'), nop,
   here('runLoop'), lw('v0', 0, 'a0'), addiu('a0', 'a0', 4), addiu('a2', 'a2', 4), bne('a0', 'a1', 'runLoop'), sw('v0', -4, 'a2'),

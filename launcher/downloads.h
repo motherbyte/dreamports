@@ -88,8 +88,18 @@ typedef struct dp_download_list {
   /* the source that served the list: a web address or a folder */
   char source_url[512];
   /* a source passed over on the way, and why; empty when none was */
-  char warning[256];
+  char warning[1024];
+  /* the original configured source string (e.g. rad:<rid> or URL/folder) that produced this list */
+  char configured_source[512];
 } dp_download_list;
+
+/** Optional progress callback for manifest fetch, module install, and launcher update operations. */
+typedef void (*dp_downloads_progress_fn)(
+  uint64_t done_bytes,
+  uint64_t total_bytes,
+  const char *phase,
+  void *userdata
+);
 
 /* How many sources one search tries, and the built-in ones tried when the player has given none. */
 #define DP_DOWNLOADS_MAX_SOURCES 8
@@ -165,6 +175,18 @@ int dp_downloads_fetch_manifest(
   size_t err_size
 );
 
+/** Like `dp_downloads_fetch_manifest`, with cooperative cancellation and progress reporting. */
+int dp_downloads_fetch_manifest_ex(
+  const char *sources_opt,
+  const dp_verify_policy *policy,
+  dp_download_list *out,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
+  char *err,
+  size_t err_size
+);
+
 /**
  * Compares downloaded manifest entries against `<modules_dir>/<filename>` SHA-256
  * to classify each item as `AVAILABLE`, `INSTALLED`, or `UPDATE`.
@@ -183,6 +205,18 @@ int dp_downloads_install_game(
   const dp_download_item *item,
   const char *modules_dir,
   const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+);
+
+/** Like `dp_downloads_install_game`, with cooperative cancellation and progress reporting. */
+int dp_downloads_install_game_ex(
+  const dp_download_item *item,
+  const char *modules_dir,
+  const dp_verify_policy *policy,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
   char *err,
   size_t err_size
 );
@@ -212,8 +246,92 @@ int dp_downloads_update_launcher(
   size_t err_size
 );
 
+/** Like `dp_downloads_update_launcher`, with cooperative cancellation and progress reporting. */
+int dp_downloads_update_launcher_ex(
+  const dp_launcher_release *rel,
+  const char *target_exe_path,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
+  char *err,
+  size_t err_size
+);
+
 /** Best-effort removal of `<exe_path>.old` left behind by a prior Windows self-update. */
 void dp_downloads_cleanup_old_launcher(const char *exe_path);
+
+/* --- Cached Auto-Update Check & Self-Relaunch --------------------------------------------- */
+
+#define DP_UPDATES_TTL_MS (12ULL * 60ULL * 60ULL * 1000ULL)
+#define DP_UPDATES_MAX_OUTDATED DP_DOWNLOADS_MAX
+
+typedef struct dp_update_check_result {
+  int from_cache;                /* 1 when answered from TTL cache or HTTP 304 Not Modified */
+  int not_modified;              /* 1 when server returned HTTP 304 Not Modified */
+  int launcher_update_available; /* 1 when a newer signed launcher version is available */
+  char launcher_version[32];     /* latest signed launcher version reported by manifest */
+  char outdated_game_ids[DP_UPDATES_MAX_OUTDATED][80];
+  uint32_t outdated_count;
+  uint64_t checked_at_ms;        /* UTC epoch ms when check/revalidation succeeded */
+  uint64_t manifest_serial;
+  char generated_at[40];
+  char source_url[512];
+  char sources_hash[65];
+  char etag[128];
+  char last_modified[64];
+} dp_update_check_result;
+
+/** Loads `<profile_dir>/update-cache.tsv` into `out`. Returns 1 if a valid cache entry loaded. */
+int dp_downloads_load_update_cache(
+  const char *profile_dir,
+  dp_update_check_result *out
+);
+
+/** Atomically writes `cache` to `<profile_dir>/update-cache.tsv` with fsync. Returns 1 on success. */
+int dp_downloads_save_update_cache(
+  const char *profile_dir,
+  const dp_update_check_result *cache,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Checks for launcher and installed module updates using a 12-hour TTL cache in
+ * `<profile_dir>/update-cache.tsv` and conditional `ETag` / `If-Modified-Since`
+ * revalidation on HTTP/HTTPS sources.
+ *
+ * When `force_refresh == 0` and `(now_ms - cache.checked_at_ms) < DP_UPDATES_TTL_MS`
+ * for the same `sources_opt` (and `out_list == NULL`), returns cached status without
+ * hitting the network (`out->from_cache = 1`). Pass `now_ms == 0` for current UTC time.
+ * On HTTP 304 Not Modified (when `out_list == NULL`), updates `checked_at_ms` and reuses
+ * cached status (`out->from_cache = 1`, `out->not_modified = 1`). Otherwise fetches and
+ * verifies the signed manifest, compares installed modules in `modules_dir` and
+ * `current_version`, saves `update-cache.tsv`, and fills `out` (and optional `out_list`).
+ */
+int dp_downloads_check_updates_cached(
+  const char *profile_dir,
+  const char *sources_opt,
+  const char *modules_dir,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  uint64_t now_ms,
+  int force_refresh,
+  volatile int *cancel_flag,
+  dp_update_check_result *out,
+  dp_download_list *out_list,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Relaunches the current launcher executable with `argv[0..argc-1]` after a self-update:
+ * calls `execv()` on POSIX (replacing the process; returns 0 only on failure) and
+ * `CreateProcessW()` on Windows (spawning the updated process and returning 1 so the caller
+ * can exit cleanly). Returns 0 on failure.
+ */
+int dp_downloads_relaunch_self(int argc, char **argv);
 
 #ifdef __cplusplus
 }

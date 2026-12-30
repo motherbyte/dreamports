@@ -7,6 +7,12 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "downloads.h"
 #include "downloads_ui.h"
 #include "ed25519.h"
@@ -16,6 +22,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #define CHECK(cond, msg) do { \
   if (!(cond)) { \
@@ -307,6 +320,20 @@ static int test_manifest_freshness(void) {
   return 0;
 }
 
+typedef struct dl_prog_probe {
+  int calls;
+  uint64_t last_done;
+} dl_prog_probe;
+
+static void record_dl_progress(uint64_t done, uint64_t total, const char *phase, void *ud) {
+  (void)total;
+  (void)phase;
+  dl_prog_probe *p = (dl_prog_probe *)ud;
+  if (!p) return;
+  p->calls++;
+  p->last_done = done;
+}
+
 static int test_signed_artifacts(
   const char *pubkey_hex,
   const char *mod_path,
@@ -418,6 +445,192 @@ static int test_signed_artifacts(
           "reject 1-byte tampered launcher binary");
     remove(ltampered);
     free(l_bytes);
+  }
+
+  /* Test local release folder fetch_ex, configured_source, cancel, progress, unique staging, and paired swap. */
+  const char *mslash = strrchr(manifest_path, '/');
+#ifdef _WIN32
+  const char *mbslash = strrchr(manifest_path, '\\');
+  if (mbslash && (!mslash || mbslash > mslash)) mslash = mbslash;
+#endif
+  if (mslash && (size_t)(mslash - manifest_path) < 512u) {
+    char rel_dir[512];
+    size_t rlen = (size_t)(mslash - manifest_path);
+    memcpy(rel_dir, manifest_path, rlen);
+    rel_dir[rlen] = '\0';
+
+    dp_download_list *dlist = (dp_download_list *)calloc(1u, sizeof *dlist);
+    CHECK(dlist != NULL, "alloc dlist");
+    volatile int cancel_yes = 1;
+    volatile int cancel_no = 0;
+    CHECK(dp_downloads_fetch_manifest_ex(rel_dir, &pol, dlist, &cancel_yes, NULL, NULL, err, sizeof err) == 0,
+          "pre-canceled fetch_manifest_ex fails cleanly");
+    CHECK(dp_downloads_fetch_manifest_ex(rel_dir, &pol, dlist, &cancel_no, NULL, NULL, err, sizeof err) == 1,
+          "fetch_manifest_ex from local folder");
+    CHECK(strcmp(dlist->configured_source, rel_dir) == 0, "configured_source stores original source string");
+    if (dlist->count > 0u) {
+      char inst_dir[512];
+      char inst_path[768];
+      snprintf(inst_dir, sizeof inst_dir, "%s/inst_check", work_dir);
+      snprintf(inst_path, sizeof inst_path, "%s/%s", inst_dir, dlist->items[0].filename);
+      CHECK(dp_downloads_install_game_ex(&dlist->items[0], inst_dir, &pol, &cancel_yes, NULL, NULL,
+                                         err, sizeof err) == 0,
+            "pre-canceled install_game_ex aborts cleanly");
+      dl_prog_probe dpp;
+      memset(&dpp, 0, sizeof dpp);
+      CHECK(dp_downloads_install_game_ex(&dlist->items[0], inst_dir, &pol, &cancel_no,
+                                         record_dl_progress, &dpp,
+                                         err, sizeof err) == 1,
+            "install_game_ex installs verified module");
+      CHECK(dpp.calls > 0 && dpp.last_done > 0u, "install_game_ex reports progress");
+      CHECK(dp_verify_module_file(inst_path, NULL, &pol, err, sizeof err) == 1,
+            "installed module + .sig verify cleanly");
+      /* Re-install over existing binary + .sig exercises paired backup & atomic swap. */
+      CHECK(dp_downloads_install_game_ex(&dlist->items[0], inst_dir, &pol, &cancel_no,
+                                         record_dl_progress, &dpp,
+                                         err, sizeof err) == 1,
+            "re-install over existing binary + .sig succeeds");
+      CHECK(dp_verify_module_file(inst_path, NULL, &pol, err, sizeof err) == 1,
+            "re-installed module + .sig verify cleanly");
+
+      /* Test 12-hour TTL update cache + outdated game / launcher detection */
+      char cache_prof[512];
+      snprintf(cache_prof, sizeof cache_prof, "%s/upd_cache_prof", work_dir);
+      /* Overwrite installed module with older dummy bytes so it reports as outdated */
+      FILE *of = fopen(inst_path, "wb");
+      CHECK(of != NULL, "write stale module for update check");
+      fwrite("OLDMOD", 1u, 6u, of);
+      fclose(of);
+
+      dp_update_check_result *ures = (dp_update_check_result *)calloc(1u, sizeof *ures);
+      CHECK(ures != NULL, "alloc update check result");
+      const uint64_t t0 = 1700000000000ULL;
+      CHECK(dp_downloads_check_updates_cached(cache_prof, rel_dir, inst_dir, "0.1.0", &pol,
+                                              t0, 0, NULL, ures, NULL, err, sizeof err) == 1,
+            "initial cached update check succeeds");
+      CHECK(ures->from_cache == 0 && ures->not_modified == 0, "initial check fetched fresh manifest");
+      CHECK(ures->outdated_count == 1u && strcmp(ures->outdated_game_ids[0], dlist->items[0].game_id) == 0,
+            "outdated game detected cleanly");
+      if (dlist->launcher.present) {
+        CHECK(ures->launcher_update_available == 1, "newer launcher detected cleanly");
+      }
+
+      /* Within 12h TTL: returns immediately from cache */
+      CHECK(dp_downloads_check_updates_cached(cache_prof, rel_dir, inst_dir, "0.1.0", &pol,
+                                              t0 + 3600000ULL, 0, NULL, ures, NULL, err, sizeof err) == 1,
+            "within-TTL update check succeeds from cache");
+      CHECK(ures->from_cache == 1 && ures->not_modified == 0 && ures->outdated_count == 1u,
+            "within-TTL check served from cache");
+
+      /* After launcher self-update (higher current_version), cached result clears launcher_update_available */
+      CHECK(dp_downloads_check_updates_cached(cache_prof, rel_dir, inst_dir, "9.9.9", &pol,
+                                              t0 + 3700000ULL, 0, NULL, ures, NULL, err, sizeof err) == 1,
+            "higher version check within TTL");
+      CHECK(ures->from_cache == 1 && ures->launcher_update_available == 0,
+            "higher current version clears launcher_update_available from cache");
+
+      /* After 12h TTL expiry: re-fetches manifest cleanly */
+      CHECK(dp_downloads_check_updates_cached(cache_prof, rel_dir, inst_dir, "0.1.0", &pol,
+                                              t0 + DP_UPDATES_TTL_MS + 1000ULL, 0, NULL, ures, NULL, err, sizeof err) == 1,
+            "expired-TTL update check re-fetches");
+      CHECK(ures->from_cache == 0 && ures->outdated_count == 1u, "expired-TTL fetched fresh manifest");
+
+#ifndef _WIN32
+      /* Real loopback HTTP ETag / If-Modified-Since -> HTTP 304 Not Modified test */
+      {
+        int srv = socket(AF_INET, SOCK_STREAM, 0);
+        CHECK(srv >= 0, "create loopback test socket");
+        int one = 1;
+        (void)setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof addr);
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        CHECK(bind(srv, (struct sockaddr *)&addr, sizeof addr) == 0, "bind loopback");
+        socklen_t alen = sizeof addr;
+        CHECK(getsockname(srv, (struct sockaddr *)&addr, &alen) == 0, "getsockname");
+        uint16_t srv_port = ntohs(addr.sin_port);
+        CHECK(listen(srv, 8) == 0, "listen loopback");
+
+        uint8_t *raw_man = NULL, *raw_msig = NULL;
+        size_t raw_man_len = 0u, raw_msig_len = 0u;
+        CHECK(read_all(manifest_path, &raw_man, &raw_man_len) &&
+              read_all(manifest_sig_path, &raw_msig, &raw_msig_len), "read manifest+sig for http test");
+
+        pid_t pid = fork();
+        if (pid == 0) {
+          /* Serve 4 requests: GET manifest, GET .sig, HEAD manifest (200+ETag), HEAD manifest (304 on If-None-Match) */
+          for (int r = 0; r < 4; r++) {
+            int c = accept(srv, NULL, NULL);
+            if (c < 0) break;
+            char req[2048];
+            ssize_t n = recv(c, req, sizeof req - 1u, 0);
+            if (n > 0) {
+              req[n] = '\0';
+              if (strncmp(req, "HEAD ", 5) == 0) {
+                if (strstr(req, "If-None-Match: \"dp-etag-v1\"") != NULL) {
+                  const char *r304 =
+                    "HTTP/1.1 304 Not Modified\r\n"
+                    "ETag: \"dp-etag-v1\"\r\n"
+                    "Last-Modified: Tue, 29 Dec 2026 00:00:00 GMT\r\n"
+                    "Connection: close\r\n\r\n";
+                  (void)send(c, r304, strlen(r304), 0);
+                } else {
+                  const char *r200 =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/json\r\n"
+                    "ETag: \"dp-etag-v1\"\r\n"
+                    "Last-Modified: Tue, 29 Dec 2026 00:00:00 GMT\r\n"
+                    "Connection: close\r\n\r\n";
+                  (void)send(c, r200, strlen(r200), 0);
+                }
+              } else if (strstr(req, "modules-manifest.json.sig") != NULL) {
+                char h[256];
+                int hl = snprintf(h, sizeof h,
+                  "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", raw_msig_len);
+                (void)send(c, h, (size_t)hl, 0);
+                (void)send(c, raw_msig, raw_msig_len, 0);
+              } else {
+                char h[256];
+                int hl = snprintf(h, sizeof h,
+                  "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: \"dp-etag-v1\"\r\n"
+                  "Last-Modified: Tue, 29 Dec 2026 00:00:00 GMT\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+                  raw_man_len);
+                (void)send(c, h, (size_t)hl, 0);
+                (void)send(c, raw_man, raw_man_len, 0);
+              }
+            }
+            close(c);
+          }
+          close(srv);
+          _exit(0);
+        }
+        close(srv);
+        free(raw_man);
+        free(raw_msig);
+
+        char http_src[128], http_prof[512];
+        snprintf(http_src, sizeof http_src, "http://127.0.0.1:%u", (unsigned)srv_port);
+        snprintf(http_prof, sizeof http_prof, "%s/http_cache_prof", work_dir);
+        CHECK(dp_downloads_check_updates_cached(http_prof, http_src, inst_dir, "0.1.0", &pol,
+                                                t0, 0, NULL, ures, NULL, err, sizeof err) == 1,
+              "HTTP initial update check populates ETag");
+        CHECK(strcmp(ures->etag, "\"dp-etag-v1\"") == 0 &&
+              strcmp(ures->last_modified, "Tue, 29 Dec 2026 00:00:00 GMT") == 0,
+              "captured ETag and Last-Modified headers");
+        CHECK(dp_downloads_check_updates_cached(http_prof, http_src, inst_dir, "0.1.0", &pol,
+                                                t0 + DP_UPDATES_TTL_MS + 5000ULL, 0, NULL, ures, NULL, err, sizeof err) == 1,
+              "HTTP conditional revalidation receives 304 Not Modified");
+        CHECK(ures->from_cache == 1 && ures->not_modified == 1 && ures->outdated_count == 1u,
+              "HTTP 304 reused cached status and bumped checked_at_ms");
+        int wstatus = 0;
+        (void)waitpid(pid, &wstatus, 0);
+      }
+#endif
+      free(ures);
+    }
+    free(dlist);
   }
 
   free(mod_bytes);
@@ -534,7 +747,76 @@ static int test_downloads_ui_render(void) {
   CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_CLOSE_SOURCES,
         "Back in Sources returns to Games view");
   CHECK(ui->view_mode == DP_DOWNLOADS_VIEW_GAMES, "view_mode restored to games");
+  CHECK(ui->selected == 1, "returning from Sources preserves game list selection");
+  CHECK(dp_downloads_ui_take_sound(ui) == DP_UI_SND_CLOSE, "closing Sources emits CLOSE sound");
 
+  /* Verify TAB_NEXT no longer misfires Refresh */
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_TAB_NEXT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "DP_UI_TAB_NEXT must not trigger Refresh");
+
+  /* Verify unified focus model works when list is empty (cnt == 0) */
+  list->count = 0u;
+  list->launcher.present = 0;
+  ui->focus_zone = 0;
+  dp_downloads_ui_set_keyed(ui, 1);
+  CHECK(ui->keyed == 1, "set_keyed sets keyed flag");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_REFRESH,
+        "empty list default focus activates Refresh");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_LEFT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE && ui->focus_sources == 1,
+        "Left on empty list moves from Refresh to Sources");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_DOWN, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE && ui->focus_back == 1,
+        "Down from header on empty list focuses Back");
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_BACK,
+        "Activate on Back returns BACK");
+
+  /* Loading disables Refresh and animates dots over ticks */
+  dp_downloads_ui_set_loading(ui, 1);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_REPORT, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "Refresh shortcut blocked while loading");
+  CHECK(dp_downloads_ui_take_sound(ui) == DP_UI_SND_EMPTY, "blocked refresh emits EMPTY");
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t dot0 = 0u;
+  for (int i = 0; i < 640 * 400; i++) dot0 ^= ui->pixels[i] * (uint32_t)(i + 1);
+  dp_downloads_ui_tick(ui, 350u);
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  uint32_t dot1 = 0u;
+  for (int i = 0; i < 640 * 400; i++) dot1 ^= ui->pixels[i] * (uint32_t)(i + 1);
+  CHECK(dot0 != dot1, "loading dots animate across tick");
+  dp_downloads_ui_set_loading(ui, 0);
+
+  /* Busy state blocks installs/refresh and renders banner */
+  list->count = 1u;
+  list->items[0].state = DP_DL_STATE_INSTALLED;
+  ui->focus_zone = 0;
+  ui->selected = 0;
+  dp_downloads_ui_set_busy(ui, 1, "Installing Sonic Advance");
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_ACTIVATE, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "Activate blocked while busy");
+  CHECK(dp_downloads_ui_take_sound(ui) == DP_UI_SND_EMPTY, "busy activate emits EMPTY");
+  dp_downloads_ui_set_busy(ui, 0, NULL);
+
+  /* UTF-8 input and full-codepoint backspace in Sources + narrow stacked layout + drag hover + PAD/TOUCH */
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_SETTINGS, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_OPEN_SOURCES,
+        "re-open Sources for UTF-8 test");
+  ui->source_editing = 1;
+  dp_downloads_ui_text_input(ui, "/juegos/caf\xC3\xA9", 0);
+  CHECK(strcmp(ui->source_input, "/juegos/caf\xC3\xA9") == 0, "UTF-8 multi-byte sequence accepted");
+  dp_downloads_ui_text_input(ui, NULL, 1);
+  CHECK(strcmp(ui->source_input, "/juegos/caf") == 0, "backspace removes full UTF-8 codepoint");
+  dp_downloads_ui_set_viewport(ui, 360, 640);
+  dp_downloads_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_downloads_ui_set_drag_hover(ui, 1);
+  dp_downloads_ui_render(ui, list, "linux-x64", &frame_dark);
+  CHECK(frame_dark.width == 360 && frame_dark.height == 640, "narrow Sources + drag hover render");
+  dp_downloads_ui_set_drag_hover(ui, 0);
+
+  /* Closing animation blocks input */
+  dp_downloads_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_downloads_ui_step_input(ui, list, DP_UI_BACK, 0, 0, 0, &idx) == DP_DOWNLOADS_ACT_NONE,
+        "input ignored while closing");
+
+  dp_downloads_ui_free(ui);
   free(ui);
   free(list);
   return 0;
@@ -599,7 +881,52 @@ static int test_real_seed(
   return 0;
 }
 
+static int test_update_cache_and_relaunch(const char *argv0) {
+  (void)argv0;
+#ifndef _WIN32
+  char marker[512];
+  const char *slash = argv0 ? strrchr(argv0, '/') : NULL;
+  if (slash && (size_t)(slash - argv0) < 400u) {
+    snprintf(marker, sizeof marker, "%.*s/relaunch-probe-%lu.txt",
+             (int)(slash - argv0), argv0, (unsigned long)getpid());
+  } else {
+    snprintf(marker, sizeof marker, "relaunch-probe-%lu.txt", (unsigned long)getpid());
+  }
+  remove(marker);
+  pid_t pid = fork();
+  if (pid == 0) {
+    char *child_argv[4];
+    child_argv[0] = (char *)argv0;
+    child_argv[1] = (char *)"--relaunch-probe";
+    child_argv[2] = marker;
+    child_argv[3] = NULL;
+    (void)dp_downloads_relaunch_self(3, child_argv);
+    _exit(99);
+  }
+  CHECK(pid > 0, "fork for relaunch probe");
+  int st = 0;
+  CHECK(waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0,
+        "dp_downloads_relaunch_self execv succeeded");
+  FILE *mf = fopen(marker, "rb");
+  CHECK(mf != NULL, "relaunch probe marker file written");
+  char mbuf[32];
+  size_t mlen = fread(mbuf, 1u, sizeof mbuf - 1u, mf);
+  fclose(mf);
+  remove(marker);
+  mbuf[mlen] = '\0';
+  CHECK(strcmp(mbuf, "RELAUNCH_OK") == 0, "relaunch probe marker content matches");
+#endif
+  return 0;
+}
+
 int main(int argc, char **argv) {
+  if (argc >= 3 && strcmp(argv[1], "--relaunch-probe") == 0) {
+    FILE *f = fopen(argv[2], "wb");
+    if (!f) return 2;
+    fwrite("RELAUNCH_OK", 1u, 11u, f);
+    fclose(f);
+    return 0;
+  }
   if (argc >= 7 && strcmp(argv[1], "--real-seed") == 0) {
     return test_real_seed(argv[2], argv[3], argv[4], argv[5], argv[6]);
   }
@@ -608,6 +935,7 @@ int main(int argc, char **argv) {
   if (test_validation_and_redirects() != 0) return 1;
   if (test_manifest_freshness() != 0) return 1;
   if (test_downloads_ui_render() != 0) return 1;
+  if (test_update_cache_and_relaunch(argc > 0 ? argv[0] : "") != 0) return 1;
   if (argc >= 6) {
     const char *lpath = argc >= 8 ? argv[6] : NULL;
     const char *lver = argc >= 8 ? argv[7] : NULL;

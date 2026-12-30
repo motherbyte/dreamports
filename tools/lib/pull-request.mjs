@@ -3,17 +3,21 @@
 // step can say stays as the template's own words in <angle brackets>, and `share --check` refuses a text that still
 // has any, so a pull request never goes out half filled in.
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { proofOf, percentText } from '../../src/lib/entries.mjs';
 import { languageOf, versionOf } from '../../src/lib/languages.mjs';
 import { notesIn } from '../../src/lib/notes.mjs';
 import { UPSTREAM, api, signedInAs } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
-import { LOCAL, REPO } from './paths.mjs';
+import { filesAt } from './files.mjs';
+import { REPO } from './paths.mjs';
+import { lastPassed, passed, treeOf } from './both-passed.mjs';
 import { parseCodeMap } from './proof-files.mjs';
+import { currentPortMap } from '../portmap.mjs';
 import { parsePartFunctions, partGroups } from './part-functions.mjs';
+import { CALLS, parseCalls } from './calls.mjs';
+import { progressOf } from './progress.mjs';
+import { keptProofs } from './proof-pieces.mjs';
 import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
 
 /** The issue a branch is for, from its name: numeric id (feat/741-...) or Radicle hex id (feat/a1b2c3d-...), or null. */
@@ -26,10 +30,11 @@ export function issueOfBranch(branch) {
 
 /**
  * A game's or a version's proof as a commit has it, measured as the site measures it (src/lib/entries.mjs), or null
- * when the commit has none that adds up. `read(path)` gives a file of that commit as text, or null, and `list(folder)`
- * the names of the files in one of its folders.
+ * when the commit has none that adds up. `files` are the commit's, as commitReader gives them. Its port map is made from
+ * its code, as the one it keeps can be behind it (tools/portmap.mjs).
  */
-export function proofAt(game, read, list) {
+export function proofAt(game, files) {
+  const { read, list } = files;
   const own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
   const json = path => {
     const text = read(path);
@@ -38,8 +43,8 @@ export function proofAt(game, read, list) {
   try {
     const recordings = Object.fromEntries(list(`${shared}/recordings`).filter(name => name.endsWith('.json')).map(name => [name.slice(0, -5), json(`${shared}/recordings/${name}`)]));
     return proofOf(game, {
-      original: json(`${shared}/original.json`), map: json(`${shared}/code-map.json`), progress: json(`${own}/progress.json`),
-      portMap: json(`${own}/port-map.json`), parts: json(`${shared}/parts.json`), proofs: json(`${own}/proofs.json`), recordings,
+      original: json(`${shared}/original.json`), map: json(`${shared}/code-map.json`), progress: progressOf(files, { own, shared }),
+      portMap: currentPortMap(game, files), parts: json(`${shared}/parts.json`), proofs: keptProofs(files, own) ?? undefined, recordings,
     });
   } catch {
     return null;
@@ -71,15 +76,21 @@ const withoutComments = template => template.replace(/<!--[\s\S]*?-->\n?/g, '');
 // the label a line starts with, as in "Sources: …", without the language a number's line names, as in "Code ported in C: …"
 const labelOf = line => /^([A-Z][A-Za-z/ ]*?)(?: in [A-Z][A-Za-z+#]*)?:/.exec(line)?.[1] ?? null;
 
+/** What the Site build line says of what `ready` or `update` passed last (both-passed.mjs), and no more than it ran. */
+export const buildLine = (last, game) => `${ranLine(last, game)}${last.reworded ? '. Only notes changed since, and their own check passed' : ''}`;
+const ranLine = (last, game) => (last.joined
+  ? `\`npm run dp -- ready ${last.game ?? game}\` (\`npm run check\` and \`npm run build\` passed) before \`npm run dp -- update\` brought main in, with what the two share checked after`
+  : `\`npm run dp -- ready ${last.game ?? game}\` (\`npm run check\` and \`npm run build\` passed)`);
+
 /**
  * Whether a pull request for an issue titled `title` finishes its task at the shared commit, and so should write
  * `Closes #<issue>` rather than `Refs #<issue>` (#2087). Returns true when the issue is not a part or function task
  * of a version that keeps its proofs, or when every function in that task has a proof in `proofs` and, for a part
  * task, the part is recorded and proven in `gameplay`.
  */
-export function taskCloses(title, { codeMap = null, parts = [], partFunctions = null, proofs = null, gameplay = null } = {}) {
+export function taskCloses(title, { codeMap = null, parts = [], partFunctions = null, calls = null, proofs = null, gameplay = null } = {}) {
   if (!title || !codeMap || !proofs) return true;
-  const groups = partFunctions && parts.length ? partGroups(parts, partFunctions.parts, codeMap) : groupsOf(codeMap);
+  const groups = partFunctions && parts.length ? partGroups(parts, partFunctions.parts, codeMap, calls?.functions) : groupsOf(codeMap);
   const group = groupNamed(groups, title);
   if (!group) return true;
   if (group.part && !group.recorded) return false;
@@ -147,49 +158,16 @@ export function unfilled(text, template) {
 }
 
 /**
- * Batch-reads a game's entry and proof files from a git commit using one `git ls-tree` and one `git cat-file --batch`,
- * returning `[read(path), list(folder)]` as `proofAt` expects.
+ * Batch-reads a game's entry, proof files and code, with the kit's shared libraries, from a git commit using one
+ * `git ls-tree` and one `git cat-file --batch`, returning `{ read(path), list(folder), all(folder) }`, as files.mjs has
+ * them of the files here.
  */
 export function commitReader(wanted, game) {
   const base = versionOf(game).game;
-  const targets = [`games/${base}/entry.md`, `games/${base}/proof`, ...(game !== base ? [`games/${game}/proof`] : [])];
-  const files = new Map();
-  const listed = spawnSync('git', ['ls-tree', '-r', '-z', '--full-tree', wanted, '--', ...targets], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28 });
-  if (listed.status === 0 && listed.stdout) {
-    const entries = [];
-    for (const row of listed.stdout.split('\0').filter(Boolean)) {
-      const tab = row.indexOf('\t');
-      if (tab < 0) continue;
-      const [mode, type, oid] = row.slice(0, tab).split(' ');
-      if (type === 'blob' && mode) entries.push([row.slice(tab + 1), oid]);
-    }
-    if (entries.length) {
-      const oids = [...new Set(entries.map(([, oid]) => oid))];
-      const batched = execFileSync('git', ['cat-file', '--batch'], { cwd: REPO, input: `${oids.join('\n')}\n`, maxBuffer: 2 ** 28, stdio: ['pipe', 'pipe', 'ignore'] });
-      const blobs = new Map();
-      let pos = 0;
-      for (const oid of oids) {
-        const nl = batched.indexOf(10, pos);
-        if (nl < 0) break;
-        const header = batched.subarray(pos, nl).toString('utf8');
-        const parts = header.split(' ');
-        pos = nl + 1;
-        if (parts[1] === 'missing') continue;
-        const size = Number(parts[2]);
-        blobs.set(oid, batched.subarray(pos, pos + size).toString('utf8'));
-        pos += size + 1;
-      }
-      for (const [path, oid] of entries) {
-        if (blobs.has(oid)) files.set(path, blobs.get(oid));
-      }
-    }
-  }
-  const read = path => files.get(path) ?? null;
-  const list = folder => {
-    const prefix = `${folder.replace(/\/$/, '')}/`;
-    return [...files.keys()].filter(path => path.startsWith(prefix) && !path.slice(prefix.length).includes('/')).map(path => path.slice(prefix.length));
-  };
-  return [read, list];
+  const targets = [`games/${base}/entry.md`, `games/${base}/proof`, `games/${game}`, 'kit'];
+  // what the port map reads: the version's page and code, and in the kit, the shared libraries
+  const wants = path => (path.startsWith('kit/') ? /^kit\/(?:[^/]+\/)?c\/lib\//.test(path) : /\.(?:md|json|html|c|h|m?js)$/.test(path));
+  return filesAt(wanted, targets, { wants });
 }
 
 /**
@@ -213,7 +191,7 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
   const issue = issueOfBranch(branch);
   // the game's lead, when it's someone else than whoever is signed in: whoever its game's issue is assigned to, or else
   // its entry's lead
-  const entry = atCommit[0](`games/${versionOf(game).game}/entry.md`) ?? '';
+  const entry = atCommit.read(`games/${versionOf(game).game}/entry.md`) ?? '';
   const rawHome = /^issue:\s*['"]?([0-9a-f]+)['"]?/im.exec(entry)?.[1] ?? null;
   const home = rawHome ? (/^\d+$/.test(rawHome) ? Number(rawHome) : rawHome.toLowerCase()) : null;
   let milestone = null, title = null, buildsOn = [], lead = /^lead:\s*['"]?([\w-]+)/m.exec(entry)?.[1] ?? null;
@@ -259,19 +237,20 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
       }
     }
   }
-  const before = atBase ? proofAt(game, ...atBase) : null, after = proofAt(game, ...atCommit);
+  const before = atBase ? proofAt(game, atBase) : null, after = proofAt(game, atCommit);
   let closes = true;
   try {
-    const read = atCommit[0], own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
-    const proofsText = read(`${own}/proofs.json`), mapText = read(`${shared}/code-map.json`);
-    if (title && proofsText && mapText) {
+    const { read } = atCommit, own = `games/${game}/proof`, shared = `games/${versionOf(game).game}/proof`;
+    const kept = keptProofs(atCommit, own), mapText = read(`${shared}/code-map.json`);
+    if (title && kept && mapText) {
       const original = read(`${shared}/original.json`) ? JSON.parse(read(`${shared}/original.json`)) : null;
       const codeMap = { ...parseCodeMap(JSON.parse(mapText)), ...(original?.console ? { console: original.console } : {}) };
       const parts = read(`${shared}/parts.json`) ? JSON.parse(read(`${shared}/parts.json`)).parts ?? [] : [];
       const pfText = read(`${shared}/part-functions.json`);
       const partFunctions = pfText ? parsePartFunctions(pfText) : null;
-      const proofs = parseProofs(JSON.parse(proofsText));
-      closes = taskCloses(title, { codeMap, parts, partFunctions, proofs, gameplay: after?.gameplay ?? null });
+      const callsText = read(`${shared}/${CALLS}`);
+      const proofs = parseProofs(kept);
+      closes = taskCloses(title, { codeMap, parts, partFunctions, calls: callsText ? parseCalls(callsText) : null, proofs, gameplay: after?.gameplay ?? null });
     }
   } catch {
     // leave Closes when the proof files can't be read
@@ -285,24 +264,19 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
     if (!notesCache.has(cacheKey)) notesCache.set(cacheKey, notesIn(REPO, top, name));
     return notesCache.get(cacheKey).find(note => note.path === path)?.title;
   }).filter(Boolean);
-  // Auto-fill Site build when `ready` already verified this exact commit, and Start points when no added/changed recording uses a start point.
+  // Auto-fill Site build when `ready` already verified this exact commit's files, and Start points when no added/changed recording uses a start point.
   let siteBuild = null;
-  const readyStamp = join(LOCAL, 'ready', 'last.json');
-  if (existsSync(readyStamp)) {
-    try {
-      const stamp = JSON.parse(readFileSync(readyStamp, 'utf8'));
-      if (stamp?.commit === commit && stamp.check && stamp.build) {
-        siteBuild = `\`npm run dp -- ready ${stamp.game ?? game}\` (\`npm run check\` and \`npm run build\` passed)`;
-      }
-    } catch {}
-  }
+  try {
+    const last = lastPassed();
+    if (last && passed(treeOf(REPO, commit), last)) siteBuild = buildLine(last, game);
+  } catch {}
   let startPoints = null;
   if (base) {
     const baseGame = versionOf(game).game;
     const changedRecs = git(['diff', '--name-only', '--diff-filter=d', base, commit, '--', `games/${baseGame}/proof/recordings/*.json`]).split('\n').filter(Boolean);
     const hasStart = changedRecs.some(path => {
       try {
-        const text = atCommit[0](path);
+        const text = atCommit.read(path);
         return Boolean(text && JSON.parse(text).start);
       } catch {
         return true;

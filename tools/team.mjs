@@ -23,13 +23,15 @@ import { REPO } from './lib/paths.mjs';
 import { head, remotes } from './lib/preview.mjs';
 import { UPSTREAM, api, signedInAs, findFork, pagesOf } from './lib/github.mjs';
 import { readClaims, leadOf, teamBuildOf, teamBranch } from './lib/claims.mjs';
-import { versionsOf, readProgress, readCodeMap } from './lib/proof-files.mjs';
+import { versionsOf } from './lib/proof-files.mjs';
+import { FOLLOWED } from './lib/played.mjs';
+import { readRows } from './lib/progress.mjs';
+import { RESULTS, foldersOf } from './lib/results.mjs';
 import { LANGUAGES, versionOf } from '../src/lib/languages.mjs';
 import { gameplayText, mapOf, percentText } from '../src/lib/entries.mjs';
 import { STATUS, dreamports, readProof } from './readme.mjs';
 // loaded now, before a piece is merged, so add runs the lead's own tools whatever the piece holds
 import { run as prove } from './prove.mjs';
-import { run as portmap } from './portmap.mjs';
 import { run as share } from './share.mjs';
 import { NOTE_PATH, canBeNote, noteProblems, parseNote } from '../.github/moderation/notes.mjs';
 
@@ -126,12 +128,17 @@ function taskOf(game, { title, home, pieces }, login, task) {
   return mine.length ? String(mine[0].number) : undefined;
 }
 
-// back to the team build as it was: the merge undone, and what portmap and prove wrote with it, since the folder
+// back to the team build as it was: the merge undone, and what prove wrote with it, since the folder
 // had no changes when add began
 function undo() {
   git(['merge', '--abort'], { quiet: true });
   git(['reset', '--quiet', '--hard', 'HEAD']);
+  // a recording's first results are a new file, which git leaves there
+  git(['clean', '--quiet', '--force', '--', ':(glob)games/**/proof/results/*.json']);
 }
+
+// the folder of a version's results, a file for each recording (lib/results.mjs)
+const resultsOf = version => `${foldersOf(version).own}/${RESULTS}`;
 
 function needsClean() {
   const changed = git(['status', '--porcelain', '--untracked-files=no']);
@@ -303,9 +310,9 @@ async function add(game, rest, { fork: wanted, all = false, yes = false }) {
   // the game and its versions in other languages already in the team build, each with its own numbers, proven again
   // alike (src/lib/languages.mjs)
   const versions = versionsOf(game);
-  const measured = () => Object.fromEntries(versions.map(v => [v, { proof: readProof(v), progress: readProgress(v) }]));
+  const measured = () => Object.fromEntries(versions.map(v => [v, { proof: readProof(v), rows: readRows(v) }]));
   const before = measured();
-  const generated = new Set([STATUS, ...versions.flatMap(v => [`games/${v}/proof/progress.json`, `games/${v}/proof/played.json`, `games/${v}/proof/port-map.json`, mapOf(v)])]);
+  const generated = new Set([STATUS, ...versions.flatMap(v => [`games/${v}/proof/progress.json`, `games/${v}/proof/port-map.json`, `${foldersOf(v).shared}/${FOLLOWED}`, mapOf(v)])]);
   if (git(['merge', '--no-ff', '--no-commit', piece], { quiet: true }) === null) {
     const clashes = git(['diff', '--name-only', '--diff-filter=U']).split('\n').filter(Boolean);
     const real = clashes.filter(f => !generated.has(f));
@@ -319,7 +326,6 @@ async function add(game, rest, { fork: wanted, all = false, yes = false }) {
   }
   let after, worse;
   try {
-    if (readCodeMap(game)) await portmap(versions);
     console.log('');
     for (const v of versions) await prove([v]);
     after = measured();
@@ -335,7 +341,7 @@ async function add(game, rest, { fork: wanted, all = false, yes = false }) {
   }
 
   git(['add', '--update']);
-  for (const file of generated) if (existsSync(resolve(REPO, file))) git(['add', '--', file]);
+  for (const file of [...generated, ...versions.map(resultsOf)]) if (existsSync(resolve(REPO, file))) git(['add', '--', file]);
   git(['commit', '--quiet', '--no-edit', '-m', `Add #${number} from @${pull.user.login}: ${pull.title}`]);
   git(['push', '--quiet', fork.remote, branch]);
   const merged = await mergedSoon(fork.repository, number);
@@ -362,8 +368,8 @@ function worseThan(before, after) {
     return found;
   };
   const worse = [];
-  for (const [name, was] of Object.entries(before.progress.recordings ?? {})) {
-    const now = after.progress.recordings?.[name];
+  for (const [name, was] of Object.entries(before.rows)) {
+    const now = after.rows[name];
     if (!now) worse.push(`the recording ${name} isn't proven any more`);
     else if (now.frames === was.frames) {
       const differed = frames(was.differs);

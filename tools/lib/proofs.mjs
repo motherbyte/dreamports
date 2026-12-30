@@ -1,10 +1,8 @@
 // A version's proofs, function by function (docs/STANDARD.md#twins-and-their-proof): which of the original's
-// functions has a twin that was proven, and by which of the two proofs. They're kept in
-// games/<version>/proof/proofs.json:
+// functions has a twin that was proven, and by which of the two proofs. They're kept in games/<version>/proof/, those of
+// the twins in src/<file>.c in proofs/<file>.json (#2776, proof-pieces.mjs), beside proofs.json, which names the copy:
 //
 // {
-//   "original": the copy's SHA-1,
-//   "from": who writes it,
 //   "functions": [
 //     ["080001C4", "bytes", "1f0c…", "9a3e…"],
 //     ["0800024C", "memory", "77b2…", "c41d…", 2000],
@@ -17,9 +15,10 @@
 // mark of the twin as it was written then, a mark of the original's function as the copy had it, and for "memory"
 // how many calls were compared, and, for one whose calls took every path only over several runs of the check, each
 // run's seed and calls (#1768). Only those two tools write a line, and only for a twin with no stop in it. A mark is
-// the start of a SHA-1: the twin's of its own code, of what its file holds outside every function, and of the game's
-// own headers the file includes, without their comments, and the original's of its bytes. So a proof goes stale by
-// itself: once the twin's code changes, or a line of its file outside the functions, or a header of its file, or the
+// the start of a SHA-1: the twin's of its own code, of what its file holds outside every function, of the game's
+// own headers the file includes, and of the helpers its code reaches that are the twin of no function (helpers.mjs),
+// without their comments, and the original's of its bytes. So a proof goes stale by itself: once the twin's code
+// changes, or a line of its file outside the functions, or a header of its file, or a helper it relies on, or the
 // code map gives the function other bytes, its line no longer counts, and the tool has to prove it again. The
 // original's mark is taken the way the console's code is laid out. A Super Nintendo function's is of its bytes in the
 // ROM with the processor's mode it starts in, as the code map says it, and the address its code runs at, bank and all
@@ -34,43 +33,56 @@
 // saves registers and takes its frame, is the original's, which the console's stack goes by (gba/stack.mjs). Only
 // `match` writes it, and the list is left out while it's empty.
 //
-// The file is also how a version says it's made this way, a function at a time: with it, the version's tasks are
+// "removed" lists the functions main had proven whose twin was taken out on purpose, by key, `["08012D4C"]`, which
+// `npm run dp -- proofs <version> --removed <function>` writes, so `proofs --check` doesn't take their proofs for lost
+// (lost-proofs.mjs, #2714). A function whose twin is back goes from it the next time `match` or `twin` keeps a proof,
+// and the list is left out while it's empty.
+//
+// proofs.json is also how a version says it's made this way, a function at a time: with it, the version's tasks are
 // groups of functions from its code map (groupsOf), `find` and `ready` go by each function's proof, and a Dreamport
 // isn't done while a function has none. `npm run dp -- proofs <version> --start` writes an empty one, and a version
 // without the file is made a part at a time, as before, and nothing here touches it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { proofFolder, REPO } from './paths.mjs';
+import { HERE } from './files.mjs';
+import { gameFolder, LOCAL, REPO } from './paths.mjs';
+import { oneAtATime } from './shared.mjs';
+import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pieceOf, placesIn, proofFiles, PROOFS, proofsText, writeKept } from './proof-pieces.mjs';
 import { cartridgeOf, functionKey, hex, inBootProgram, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
+import { helpersOf } from './helpers.mjs';
+import { librariesFile, versionLibraries } from './libraries.mjs';
 import { versionTwins } from './twins.mjs';
-import { codeOf, piecesIn, throughOf } from '../gba/match.mjs';
+import { codeOf, piecesIn, runIn, throughOf } from '../gba/match.mjs';
 import { contractsIn } from '../nes/twin.mjs';
 import { cartOfLayout, mapOf, placeIn, readCartridge, ROM } from '../snes/cartridge.mjs';
 import { addressOf as snesAddressOf } from '../snes/functions.mjs';
 import { contractsIn as gbContractsIn } from '../gbc/twin.mjs';
 import { n64Cartridge, programOf as n64ProgramOf } from '../n64/functions.mjs';
-import { portMap } from '../portmap.mjs';
+import { codeFiles, portMap } from '../portmap.mjs';
 import { keptPiece, keptProgram } from '../ps2/original-program.mjs';
 import { exeReader, keptProgram as keptPs1Program, readProgram } from '../ps1/functions.mjs';
 import { functionBytes, keptGamecubeCode, readGamecubeCode } from '../gamecube/functions.mjs';
 import { stoppedFunctions } from '../../src/lib/entries.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 
-export const PROOFS = 'proofs.json';
+export { PROOFS };
 /** The consoles whose functions' proofs the tools keep, so a version on one can be made a function at a time, and a
  *  new game on one is (tasks.mjs, #1864). */
 export const KEEPS_PROOFS = ['gba', 'nes', 'snes', 'n64', 'gb', 'gbc', 'ps1', 'ps2', 'psp', 'nds', 'gamecube'];
 /** The two proofs, by what a line calls each, with how people say it. */
 export const KINDS = { bytes: 'the same bytes', memory: 'the same memory' };
-const FROM = 'Each function\'s proof, as npm run dp -- match and npm run dp -- twin found it: nothing else writes one';
 const MARK = /^[0-9a-f]{16}$/;
+// a function's key in the code map (proof-files.mjs, functionKey)
+const KEY = /^[0-9A-F]{8}(?:\/[0-9A-F]{16})?(?:@[^~]+)?(?:~vu)?$/;
 
 // how a group of functions is cut from the code map: at most this many, this much code, and never over this much
 // of the cartridge that isn't a function, which is the game's data
 const MOST_FUNCTIONS = 12, MOST_BYTES = 2048, WIDEST_GAP = 0x400;
+// how a big game's functions are cut into tasks (smallGroups): at least this many each, and at most
+export const LEAST_IN_TASK = 10, MOST_IN_TASK = 20;
 
 // where the console starts a Game Boy game
 const GB_START = 0x0100;
@@ -121,18 +133,19 @@ function snesReset(layout) {
 /** A mark of some text or bytes: the first 16 digits of its SHA-1. */
 export const markOf = what => createHash('sha1').update(what).digest('hex').slice(0, 16);
 
-/** Where a version keeps its proofs. */
-export const proofsFile = version => join(proofFolder(version), PROOFS);
+// where a version keeps its proofs, by its path in the repository
+const folderOf = version => `games/${version}/proof`;
 
 /** Whether a version is made a function at a time: it keeps its proofs. */
-export const asksForProofs = version => existsSync(proofsFile(version));
+export const asksForProofs = version => HERE.read(`${folderOf(version)}/${PROOFS}`) !== null;
 
-/** A proofs.json's JSON read: { original, functions }, `functions` a Map of each key to { kind, twin, original, calls,
- *  runs }, `runs` for a proof over several runs, each [seed, calls]. Throws, saying what's wrong `where`, when it
- *  isn't one. */
+/** A version's proofs read, from its pieces as one (keptProofs, proof-pieces.mjs): { original, functions }, `functions`
+ *  a Map of each key to { kind, twin, original, calls, runs }, `runs` for a proof over several runs, each [seed, calls],
+ *  and with `starts`, a Map, and `removed`, a Set of keys, when it has any. Throws, saying what's wrong `where`, when
+ *  it isn't one. */
 export function parseProofs(found, where = PROOFS) {
   const lines = found?.functions;
-  const good = line => Array.isArray(line) && /^[0-9A-F]{8}(?:\/[0-9A-F]{16})?(?:@[^~]+)?(?:~vu)?$/.test(line[0]) && Object.hasOwn(KINDS, line[1]) && MARK.test(line[2]) && MARK.test(line[3])
+  const good = line => Array.isArray(line) && KEY.test(line[0]) && Object.hasOwn(KINDS, line[1]) && MARK.test(line[2]) && MARK.test(line[3])
     && (line[1] === 'memory' ? (line.length === 5 || (line.length === 6 && goodRuns(line[5], line[4]))) && Number.isInteger(line[4]) && line[4] > 0 : line.length === 4);
   if (!found || typeof found.original !== 'string' || !Array.isArray(lines) || !lines.every(good)) {
     throw new Error(`${where} isn't as npm run dp -- match and npm run dp -- twin write it: only they write a function's proof, so take your changes to it back and run them again.`);
@@ -143,7 +156,11 @@ export function parseProofs(found, where = PROOFS) {
   const goodStart = line => Array.isArray(line) && line.length === 4 && /^[0-9A-F]{8}$/.test(line[0]) && MARK.test(line[1]) && MARK.test(line[2]) && Number.isInteger(line[3]) && line[3] > 0;
   if (!Array.isArray(started) || !started.every(goodStart)) throw new Error(`${where} isn't as npm run dp -- match writes it: only it writes which functions start as the original's do, so take your changes to it back and run it again.`);
   const starts = new Map(started.map(([key, twin, original, bytes]) => [key, { twin, original, bytes }]));
-  return { original: found.original, functions, ...(starts.size ? { starts } : {}) };
+  const out = found.removed ?? [], removed = new Set(Array.isArray(out) ? out : []);
+  if (!Array.isArray(out) || !out.every(key => typeof key === 'string' && KEY.test(key)) || removed.size !== out.length || out.some(key => functions.has(key))) {
+    throw new Error(`${where} isn't as npm run dp -- proofs --removed writes it: only it lists a function whose twin was taken out, so take your changes to it back and run it again.`);
+  }
+  return { original: found.original, functions, ...(starts.size ? { starts } : {}), ...(removed.size ? { removed } : {}) };
 }
 
 // the runs a proof by the same memory over several of them says: two or more, each [seed, calls], no seed twice, as
@@ -152,37 +169,85 @@ const goodRuns = (runs, calls) => Array.isArray(runs) && runs.length > 1
   && runs.every(run => Array.isArray(run) && run.length === 2 && Number.isInteger(run[0]) && run[0] >= 0 && Number.isInteger(run[1]) && run[1] > 0)
   && new Set(runs.map(([seed]) => seed)).size === runs.length && runs.reduce((sum, [, each]) => sum + each, 0) === calls;
 
-/** A version's proofs as its file has them, or null for a version that keeps none. */
+/** A version's proofs as its files have them, all together, or null for a version that keeps none. */
 export function readProofs(version) {
-  const file = proofsFile(version);
-  if (!existsSync(file)) return null;
-  const where = `games/${version}/proof/${PROOFS}`;
-  let found;
-  try {
-    found = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`${where} can't be read: ${error.message}`);
-  }
-  return parseProofs(found, where);
+  const kept = keptProofs(HERE, folderOf(version));
+  return kept && parseProofs(kept, `${folderOf(version)}/${PROOFS}`);
 }
 
-/** A proofs.json's text, a function to a line, in the code map's order. */
-export function formatProofs({ original, functions, starts = new Map() }) {
-  const lines = [...functions].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([key, { kind, twin, original: theirs, calls, runs }]) => `    ${JSON.stringify([key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : [])] : [])])}`);
-  const started = [...starts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, { twin, original: theirs, bytes }]) => `    ${JSON.stringify([key, twin, theirs, bytes])}`);
-  const after = started.length ? `,\n  "starts": [\n${started.join(',\n')}\n  ]` : '';
-  return `{\n  "original": ${JSON.stringify(original)},\n  "from": ${JSON.stringify(FROM)},\n  "functions": [${lines.length ? `\n${lines.join(',\n')}\n  ` : ''}]${after}\n}\n`;
+// a version's proofs, as readProofs gives them, with its lines as JSON has them
+const linesOf = ({ original, functions, starts = new Map(), removed = new Set() }) => ({
+  original,
+  functions: [...functions].map(([key, { kind, twin, original: theirs, calls, runs }]) => [key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : [])] : [])]),
+  starts: [...starts].map(([key, { twin, original: theirs, bytes }]) => [key, twin, theirs, bytes]),
+  removed: [...removed],
+});
+
+/** A version's proofs as one proofs.json, a function to a line, in the code map's order. */
+export const formatProofs = proofs => proofsText({ ...linesOf(proofs), from: FROM });
+
+// how long a tool waits for its turn to write a version's proofs, in milliseconds: each turn is about a second in the
+// biggest game, and one that gives up loses what it found
+const TURN = 10 * 60 * 1000;
+
+/**
+ * Runs `work`, which reads a version's proofs and writes them again, while no other tool in this folder does (#2814):
+ * of two `match` or `twin` runs that ended at the same moment, the second to write took out what the first had just
+ * kept. Everything `work` goes by has to be read in it, the twins' marks too. One turn can't be taken inside another.
+ */
+export function changingProofs(version, work) {
+  const dir = join(LOCAL, 'locks', `proofs-${version.replace(/[^\w.-]+/g, '-')}`);
+  mkdirSync(dir, { recursive: true });
+  return oneAtATime(dir, work, { wait: TURN, doing: `keeping proofs of ${version}` });
+}
+
+/** Writes a version's proofs, each in the piece of the file its twin is in, as `marks` has it (twinMarks), or, for one
+ *  with no twin, in the piece it was in. Answers whether that changed any file. Only in a turn of changingProofs. */
+export function writeProofs(version, proofs, marks) {
+  const folder = folderOf(version), were = placesIn(HERE, folder);
+  const placeOf = key => (marks.has(key) ? pieceOf(marks.get(key).file) : were.get(key) ?? null);
+  return writeKept(REPO, HERE, folder, PROOFS, proofFiles(folder, linesOf(proofs), placeOf)) > 0;
 }
 
 /** Starts a version's proofs, with none in it: from then on it's made a function at a time. Answers whether it wrote
  *  the file, which it never writes over. */
 export function startProofs(version) {
-  const file = proofsFile(version);
-  if (existsSync(file)) return false;
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, formatProofs({ original: readOriginal(version).sha1, functions: new Map() }));
-  return true;
+  return changingProofs(version, () => !asksForProofs(version) && writeProofs(version, { original: readOriginal(version).sha1, functions: new Map() }, new Map()));
+}
+
+/**
+ * What of a version isn't in the piece it goes in: { proofs, names }. `proofs` are the keys of the functions whose proof
+ * isn't in the piece of the file their twin is in, as a branch from before #2776 has them, or as a twin moved to another
+ * file leaves its own; one with no twin goes nowhere, and stays. `names` is a Map of each name in addresses.json that a
+ * file of the version says to that file, the first that does. A name no file says, such as a call the compiler writes
+ * by itself, stays there.
+ */
+export function outOfPlace(version) {
+  const folder = folderOf(version), were = placesIn(HERE, folder), kept = readProofs(version);
+  const marks = kept ? twinMarks(version) : null;
+  const proofs = kept ? [...new Set([...kept.functions.keys(), ...kept.starts?.keys() ?? []])].filter(key => marks.has(key) && were.get(key) !== pieceOf(marks.get(key).file)) : [];
+  const left = [...keptNames(HERE, folder)].filter(([, { piece }]) => piece === null).map(([name]) => name), names = new Map();
+  if (left.length) {
+    const code = codeFiles(gameFolder(version), 'c').filter(file => file.endsWith('.c')).sort()
+      .map(file => [relative(gameFolder(version), file).split(sep).join('/'), new Set(codeOf(readFileSync(file, 'utf8')).match(/[A-Za-z_]\w*/g))]);
+    for (const name of left) {
+      const first = code.find(([, words]) => words.has(name));
+      if (first) names.set(name, first[0]);
+    }
+  }
+  return { proofs, names };
+}
+
+/** Puts what outOfPlace finds of a version in its pieces, and answers it. No proof changes, only where it's kept. */
+export const place = version => changingProofs(version, () => placeNow(version));
+function placeNow(version) {
+  const found = outOfPlace(version), folder = folderOf(version);
+  if (found.proofs.length) writeProofs(version, readProofs(version), twinMarks(version));
+  if (found.names.size) {
+    const names = new Map([...keptNames(HERE, folder)].map(([name, { address, piece }]) => [name, { address, piece: found.names.has(name) ? pieceOf(found.names.get(name)) : piece }]));
+    writeKept(REPO, HERE, folder, ADDRESSES, nameFiles(folder, names, aboutNames(HERE, folder)));
+  }
+  return found;
 }
 
 // the game's own headers a file of C includes, and those they include, each once, in the order they're met: a name in
@@ -220,6 +285,39 @@ export function twinMarks(version, codeMap = readCodeMap(version)) {
   return marksIn(codeMap, versionTwins(version));
 }
 
+// the text of all a version's marks are taken from: its C and headers, its libraries', and what names its twins
+function codeText(version) {
+  const { game } = versionOf(version), text = createHash('sha1');
+  const libraries = existsSync(librariesFile(version)) ? versionLibraries(version, readOriginal(version).console) : [];
+  const shared = ['code-map.json', 'names.json'].map(name => join(gameFolder(game), 'proof', name));
+  for (const file of [...codeFiles(gameFolder(version), 'c'), ...libraries.flatMap(library => library.files), librariesFile(version), ...shared]) text.update(`${file}\0${onDisk(file) ?? ''}\0`);
+  return text.digest('hex');
+}
+
+/**
+ * A version's code as a check starts, taken before the check reads any of it: what keepProofs and keepRuns
+ * (twin-runs.mjs) go by to keep nothing of a function whose code changed while it was checked (#2816). Null for a
+ * version that keeps no proofs.
+ */
+export function codeAsItIs(version) {
+  if (!asksForProofs(version)) return null;
+  const text = codeText(version);
+  return { text, marks: twinMarks(version) };
+}
+
+/** Every twin's mark now, and `changed(key)`, whether a function's twin isn't as `was`, from codeAsItIs, has it. */
+export function codeSince(version, was) {
+  const marks = codeText(version) === was.text ? was.marks : twinMarks(version);
+  return { marks, changed: key => marks.get(key)?.mark !== was.marks.get(key)?.mark };
+}
+
+/** Takes in `was` the twins of `keys` as the check itself has just written them, as `match --permute --write` does. */
+export function wroteItself(version, was, keys) {
+  if (!was) return;
+  const now = twinMarks(version);
+  for (const key of keys) if (now.has(key)) was.marks.set(key, now.get(key));
+}
+
 /** The same, of a version's `folder`, its `files` of C and what each defines, `twinsOf`, and for a file of a shared
  *  library its twins' addresses, `givenOf`, as versionTwins gives them, with `read(path)` for a file's text, or null,
  *  when the files aren't the computer's own. A library's file is named as the repository has it, kit/... */
@@ -241,10 +339,34 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
     if (!around.has(file)) around.set(file, [piecesIn(readCached(file) ?? '').rest.map(piece => piece.text).join('\n'), ...headersOf(file, folders, readCached, new Map(), headerCodeCache).values()].join('\n'));
     return around.get(file);
   };
+  // the mark of each twin found, once every one is: of its own code and what it's built with, and of the helpers it
+  // relies on that are no twin (helpers.mjs), each with what its own file builds it with. One with none keeps the mark
+  // it always had
+  const found = [];
+  const marked = () => {
+    const twins = new Set(found.map(({ file, twin }) => `${file}\n${twin.name}`)), headerPieces = new Map();
+    // and one that names a function of the original's the code map has none of is that one's twin, not a helper
+    for (const [file, its] of twinsOf) for (const twin of its) if (twin.address !== null || twin.keyed) twins.add(`${file}\n${twin.name}`);
+    const inHeader = header => {
+      if (!headerPieces.has(header)) headerPieces.set(header, piecesIn(readCached(header) ?? ''));
+      return headerPieces.get(header);
+    };
+    const reached = helpersOf(files.map(file => ({
+      file, pieces: piecesIn(readCached(file) ?? '', [], givenOf(file), codeMap.console),
+      headers: [...headersOf(file, folders, readCached, new Map(), headerCodeCache).keys()].map(inHeader),
+    })), (file, name) => twins.has(`${file}\n${name}`));
+    for (const { key, file, twin, more } of found) {
+      const helpers = reached(file, twin.name, `${more}${twin.code}`), code = helpers.filter(helper => helper.code !== null).map(helper => helper.code);
+      const elsewhere = [...new Set(helpers.map(helper => helper.file))].filter(each => each !== file).map(built);
+      marks.get(key).mark = markOf([`${more}${twin.code}\n${built(file)}`, ...(code.length ? [...code, ...elsewhere] : [])].join('\n'));
+    }
+    return marks;
+  };
   const keep = (address, twin, file, more = '') => {
     const key = keyAt.get(address);
     if (key === undefined || marks.has(key) || !twin.code) return;
-    marks.set(key, { name: twin.name, file: inFolder(file), line: twin.line, mark: markOf(`${more}${twin.code}\n${built(file)}`) });
+    marks.set(key, { name: twin.name, file: inFolder(file), line: twin.line, mark: null });
+    found.push({ key, file, twin, more });
   };
   if (codeMap.console === 'nes' || codeMap.console === 'gb' || codeMap.console === 'gbc') {
     const banks = Math.floor(Math.max(...codeMap.functions.map(f => f.address)) / 0x4000) + 1;
@@ -257,7 +379,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
         if (twin) keep(contract.offset, twin, file, `${contract.text}\n`);
       }
     }
-    return marks;
+    return marked();
   }
   if (codeMap.console === 'snes') {
     const map = mapOf(cartOfLayout(codeMap.layout));
@@ -268,8 +390,9 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
         if (what === ROM && written) keep(at, { name: twin.name, line: written.line, code: written.code }, file, `${twin.code}\n`);
       }
     }
-    return marks;
+    return marked();
   }
+  const booted = codeMap.functions.filter(inBootProgram);
   for (const file of files) {
     for (const twin of twinsOf.get(file)) {
       if (twin.keyed) keep(functionKey(twin.keyed), twin, file);
@@ -277,12 +400,13 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
       // how a hand-written routine takes and gives is part of what its twin is, as an NES twin's contract is (#1710)
       const more = twin.registers ? `${twin.registers.text}\n` : '';
       keep(twin.address, twin, file, more);
-      // a twin of a run (gba/match.mjs, throughOf) is the twin of each function of it
+      // a twin of a run (gba/match.mjs, throughOf) is the twin of each function of it, and one whose run isn't one, which
+      // neither check compares, of its own alone: it would take every proof between its two addresses with it (#2910)
       const through = throughOf(twin, codeMap.functions);
-      if (through) for (const f of codeMap.functions) if (inBootProgram(f) && f.address > twin.address && f.address <= through) keep(f.address, twin, file, more);
+      if (through) for (const f of runIn(booted, twin.address, through) ?? []) keep(f.address, twin, file, more);
     }
   }
-  return marks;
+  return marked();
 }
 
 /** What reads the original's functions for their marks, from the copy this computer knows, or null without one:
@@ -376,29 +500,37 @@ export function stateText(state) {
         : state.beyond === 'reset' ? 'where the console starts the cartridge, which never comes back, so no proof reaches it yet' : 'no twin yet',
     stop: 'not proven: its twin has a stop, a path marked as left out',
     unproven: 'not proven yet',
-    'twin changed': 'not proven: its twin changed since its proof',
+    'twin changed': 'not proven: its twin changed since its proof, or a helper it relies on did',
     'original changed': 'not proven: its proof is of other bytes than the copy has there',
   }[state.why];
 }
 
 /**
- * Keeps what `match` or `twin` found in a version's proofs, for a version that keeps them: `kind` is the tool's
+ * Keeps what `match` or `twin` found in a version's proofs, for a version that keeps them. `was` is its code as the
+ * check started (codeAsItIs): of a function whose twin has changed since, what the check found is of code that's gone,
+ * so nothing is kept of it, and a proof another session made of the new code stays. `kind` is the tool's
  * proof, `proven` the keys of the functions it found the same, each with `calls` for 'memory', and `runs` for one
  * proven over several runs (each [seed, calls]), and `failed` the
  * keys of those it tried and didn't. A twin with a stop is never kept as proven, whatever the tool found. The same
  * bytes are the stronger proof, so a line that says them stays when `twin` finds the same memory too, and a line of
  * the other kind stays when this tool's own proof fails, as it's still what it says. A line whose twin has gone,
  * or isn't in the code map, goes. Answers null for a version that keeps none, or
- * { kept, stopped, already, changed }: the keys newly kept, those left out for a stop, those the stronger proof has
- * already, and whether the file was written.
+ * { kept, stopped, already, since, changed }: the keys newly kept, those left out for a stop, those the stronger proof
+ * has already, those found proven whose twin has changed since, and whether the file was written. Any number of tools
+ * that end at once each keep theirs, one at a time.
  */
-export function keepProofs(version, { kind, proven = [], failed = [], starts = null }) {
-  const proofs = readProofs(version);
-  if (!proofs) return null;
-  const codeMap = readCodeMap(version), original = readOriginal(version);
+export function keepProofs(version, was, found) {
+  if (!asksForProofs(version)) return null;
+  if (!was) throw new Error('keepProofs needs the version\'s code as the check started: codeAsItIs, before it reads any.');
+  return changingProofs(version, () => keepNow(version, was, found));
+}
+
+function keepNow(version, was, { kind, proven: right = [], failed: wrong = [], starts: begun = null }) {
+  const proofs = readProofs(version), codeMap = readCodeMap(version), original = readOriginal(version);
   const mark = originalMarks(version, codeMap);
   if (!mark) throw new Error(`A proof is of ${original.name} as your copy has it. Show the tools your copy first: npm run dp -- rom <file>.`);
-  const marks = twinMarks(version, codeMap);
+  const { marks, changed } = codeSince(version, was);
+  const proven = right.filter(({ key }) => !changed(key)), failed = wrong.filter(key => !changed(key)), starts = begun?.filter(({ key }) => !changed(key));
   const { functions, result } = withProofs(proofs.functions, {
     kind, proven, failed, functions: codeMap.functions, marks, stopped: stoppedFunctions(portMap(version)), mark,
   });
@@ -411,10 +543,15 @@ export function keepProofs(version, { kind, proven = [], failed = [], starts = n
   for (const [key, line] of started) {
     if (!byKey.has(key) || marks.get(key)?.mark !== line.twin || mark(byKey.get(key)) !== line.original || functions.get(key)?.kind === 'bytes') started.delete(key);
   }
-  const text = formatProofs({ original: original.sha1, functions, starts: started });
-  const changed = readFileSync(proofsFile(version), 'utf8') !== text;
-  if (changed) writeFileSync(proofsFile(version), text);
-  return { ...result, changed };
+  const removed = new Set([...proofs.removed ?? []].filter(key => byKey.has(key) && !marks.has(key)));
+  return { ...result, since: right.map(({ key }) => key).filter(changed), changed: writeProofs(version, { original: original.sha1, functions, starts: started, removed }, marks) };
+}
+
+/** A version's proofs, as readProofs gives them, with the functions of `keys` listed as removed and no line of them
+ *  left: their twins were taken out on purpose. */
+export function withRemoved({ original, functions, starts = new Map(), removed = new Set() }, keys) {
+  const left = lines => new Map([...lines].filter(([key]) => !keys.includes(key)));
+  return { original, functions: left(functions), starts: left(starts), removed: new Set([...removed, ...keys]) };
 }
 
 /**
@@ -454,9 +591,10 @@ export function keptText(version, result, kind) {
   if (!result) return [];
   const count = (keys, words) => `${keys.length.toLocaleString('en')} function${keys.length === 1 ? '' : 's'} ${words}`;
   return [
-    ...(result.kept.length ? [`${count(result.kept, `kept as proven by ${KINDS[kind]}`)} in games/${version}/proof/${PROOFS}.`] : []),
+    ...(result.kept.length ? [`${count(result.kept, `kept as proven by ${KINDS[kind]}`)} in games/${version}/proof/proofs/.`] : []),
     ...(result.already.length ? [`${count(result.already, `already proven by ${KINDS.bytes}, the stronger proof, which stays`)}.`] : []),
     ...(result.stopped.length ? [`${count(result.stopped, 'not kept as proven')}: ${result.stopped.join(', ')} ${result.stopped.length === 1 ? 'has a stop in its twin' : 'have a stop in their twins'}, a path marked as left out, and a function isn't proven until every path of it is written (docs/STANDARD.md#stops).`] : []),
+    ...(result.since.length ? [`${count(result.since, 'not kept as proven')}: the code of ${result.since.join(', ')} changed while the check ran, in its twin, its file, a header or a helper, so what was checked isn't what's there now. Run it again.`] : []),
   ];
 }
 
@@ -493,17 +631,50 @@ export function groupsOf(codeMap) {
   return groups.map(functions => ({ name: groupName(functions), first: functions[0].key, functions }));
 }
 
+/**
+ * Some of a code map's functions, `functions`, cut into tasks of LEAST_IN_TASK to MOST_IN_TASK of them, for a game whose
+ * parts are too big for a task each (lib/part-functions.mjs, #2784): [{ name, first, functions }] in the code map's
+ * order, a PlayStation 2 disc's programs one after another. A task with enough of them ends where two kilobytes of
+ * code or its program do, whatever lies between two of them, and what would be left over with too few goes in with the
+ * task before, or shares its functions with it. So only a list with fewer than LEAST_IN_TASK gives a smaller one, and
+ * the same list always comes out cut the same. With `asGiven` it's cut in the order it's in, as a list that goes by
+ * what calls what is (#2807).
+ */
+export function smallGroups(codeMap, functions, { asGiven = false } = {}) {
+  const groups = [];
+  let group = [], bytes = 0;
+  for (const f of asGiven ? functions : inProgramOrder(codeMap, functions)) {
+    if (group.length >= MOST_IN_TASK || (group.length >= LEAST_IN_TASK && (bytes + f.size > MOST_BYTES || program(f) !== program(group.at(-1))))) {
+      groups.push(group);
+      group = [];
+      bytes = 0;
+    }
+    group.push(f);
+    bytes += f.size;
+  }
+  if (group.length && group.length < LEAST_IN_TASK && groups.length) {
+    const both = [...groups.pop(), ...group], half = Math.ceil(both.length / 2);
+    groups.push(...(both.length <= MOST_IN_TASK ? [both] : [both.slice(0, half), both.slice(half)]));
+  } else if (group.length) groups.push(group);
+  return groups.map(functions => ({ name: groupName(functions), first: functions[0].key, functions }));
+}
+
 const groupName = functions => (functions.length === 1 ? `Function ${functions[0].key}` : `Functions ${functions[0].key} to ${functions.at(-1).key}`);
 
 /** The group someone means by `named`: a task's name or title, as "Functions 080001C4 to 0800024C in C", or the
- *  address of any function in it, as 0x080001C8. A task's name that no group goes by any more, as the code map found
+ *  address of any function in it, as 0x080001C8, or a function's key, as 000007A4@SOUND.IRX for one of a program of a
+ *  PlayStation 2 disc that isn't the one it boots. A task's name that no group goes by any more, as the code map found
  *  more functions since it was opened and its group ends elsewhere now, means the group its first function is in.
  *  null when none goes by it. */
 export function groupNamed(groups, named) {
   const whole = String(named).trim().replace(/^Task:\s*/i, '').toLowerCase(), said = whole.replace(/\s+in\s+\w+$/i, '');
   const byName = groups.find(group => group.name.toLowerCase() === whole) ?? groups.find(group => group.name.toLowerCase() === said);
   if (byName) return byName;
-  const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1] ?? /^functions? ([0-9a-f]{8})(?: to [0-9a-f]{8})?$/.exec(said)?.[1];
+  // its first function's key, or the one key said: another program's is its address in that program, so never an address alone
+  const key = (/^functions? (\S+)(?: to \S+)?$/.exec(said)?.[1] ?? whole).replace(/^0x/, '');
+  const byKey = /[@~]/.test(key) ? groups.find(group => group.functions.some(f => f.key.toLowerCase() === key)) : null;
+  if (byKey) return byKey;
+  const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1] ?? /^functions? ([0-9a-f]{8})(?: to \S+)?$/.exec(said)?.[1];
   if (!digits) return null;
   const address = parseInt(digits, 16);
   return groups.find(group => group.functions.some(f => inBootProgram(f) && address >= f.address && address < f.address + f.size)) ?? null;

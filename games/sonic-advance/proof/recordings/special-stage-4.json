@@ -1,6 +1,6 @@
 {
   "about": "From power-on with nothing saved: the menus, Sonic in the character select with Ice Mountain Zone act 1 open, the course select down to Ice Mountain Zone act 1 and A on it, and the act's title card, all played in both; then at frame 2422 Sonic is put in the air over the act's special spring with the camera on it, as the start point puts the Dreamport's: he lands on it and rises into special stage 4, left alone but for a turn to the right that misses a bomb, to its end and its results, after which Ice Mountain Zone act 1 comes back with its title card and Sonic by the spring, left alone.",
-  "start": "unlocked=6&select=1&put=2422&put-x=3040&put-y=494&put-camera-x=2920&put-camera-y=444",
+  "start": "unlocked=6&given=1710&select=1&put=2422&put-x=3040&put-y=494&put-camera-x=2920&put-camera-y=444",
   "frames": 8200,
   "held": [
     [0,[]],
@@ -39,5 +39,6 @@
     {"frame": 2422, "address": "03005A24", "bytes": 4, "value": 126464},
     {"frame": 2422, "address": "030059D0", "bytes": 2, "value": 2920},
     {"frame": 2422, "address": "030059D2", "bytes": 2, "value": 444}
-  ]
+  ],
+  "clip": {"at": 4540, "frames": 300}
 }

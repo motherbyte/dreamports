@@ -42,6 +42,7 @@ import { firstFiles } from '../lib/new-game.mjs';
 import { readCodeMap } from '../lib/proof-files.mjs';
 import { beyondProof, groupsOf } from '../lib/proofs.mjs';
 import { GH, newSite } from './stand-in/github.mjs';
+import { keptLines } from './kept-lines.mjs';
 
 const HERE = fileURLToPath(new URL('./part-tasks/', import.meta.url));
 const HOME = 900, RECORDING = 'the-whole-game';
@@ -64,7 +65,7 @@ async function flow(machine) {
   const GAME = `test-part-tasks-${machine.id}`, VERSION = `${GAME}/c`, REPOSITORY = `stand-in/${GAME}`, TITLE = `Test Part Tasks ${machine.id.toUpperCase()}`;
   const work = join(LOCAL, 'tmp', `part-tasks-${machine.id}`), bin = join(work, 'bin'), kept = join(work, 'github.json');
   const proofs = join(proofFolder(VERSION), 'proofs.json'), lists = join(proofFolder(GAME), 'part-functions.json'), partsFile = join(proofFolder(GAME), 'parts.json');
-  const env = { ...process.env, DREAMPORTS_GH: join(bin, 'gh'), STAND_IN_GITHUB: kept, STAND_IN_LOGIN: 'sam', STAND_IN_WORK: join(work, 'claims') };
+  const env = { ...process.env, DP_READY_GAME: GAME, DREAMPORTS_GH: join(bin, 'gh'), STAND_IN_GITHUB: kept, STAND_IN_LOGIN: 'sam', STAND_IN_WORK: join(work, 'claims') };
   const dp = (...args) => {
     const { status, stdout, stderr } = spawnSync(process.execPath, [join(REPO, 'tools', 'dp.mjs'), ...args], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 27, env });
     return { status, out: stdout + stderr };
@@ -76,7 +77,7 @@ async function flow(machine) {
   const site = () => JSON.parse(readFileSync(kept, 'utf8'));
   const tasks = () => site().issues.filter(issue => /^Task: /.test(issue.title));
   const taskOf = name => tasks().find(issue => issue.title === `Task: ${name} in C`);
-  const keptProofs = () => JSON.parse(readFileSync(proofs, 'utf8')).functions;
+  const keptProofs = () => keptLines(VERSION);
   const keptLists = () => JSON.parse(readFileSync(lists, 'utf8')).parts;
   const tidy = () => {
     const media = existsSync(MEDIA) ? readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file)) : [];
@@ -243,6 +244,7 @@ async function flow(machine) {
     run = ready(firstPart.name);
     said(run, run.status === 0 && /^Ready/m.test(run.out) && new RegExp(`${escaped(firstPart.name)}: each of its ${first.keys.length} functions has its proof`).test(readFileSync(join(LOCAL, 'ready', 'proofs.log'), 'utf8')),
       `with each function proven and every frame of the part the same, ready --task "${firstPart.name}" passes: ${last(run)}`);
+    said(run, /^For the pull request:\nCode ported in C: .+ → \d[\d.]*%.*\nGameplay proven in C: .+ → \d[\d.]*%, \d+ of \d+ parts, adding .+$/m.test(run.out), 'and says the two numbers a pull request asks for, before and after');
     if (machine.named) {
       const defines = text => new RegExp(`^[\\w \\*]+\\b${machine.named.name}\\([^;{]*\\{`, 'm').test(text);
       check(!provenKeys().includes(key(machine.named.name)) && !Object.values(machine.source({ twins: first.names })).some(defines) && Object.values(machine.source({ twins: Object.keys(machine.functions) })).some(defines),

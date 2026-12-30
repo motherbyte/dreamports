@@ -6,7 +6,8 @@
 // names (kit/c/README.md). A game that started in C, with no JavaScript version, has no page of its own, so its address,
 // /play/<game>/, gets one that sends players on to its version's, /play/<game>/c/. The build stops and names every problem if a folder breaks one of the rules in
 // games/README.md, if a note breaks the rules for notes, or if the site grows past what Cloudflare's free plan takes.
-import { copyFile, cp, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ENTRY } from '../lib/entries.mjs';
@@ -52,29 +53,22 @@ export default function games() {
         // each version in C, built from its source rather than from a game.wasm someone left in it
         const built = [];
         const C = LANGUAGES.c.folder;
-        // Cloudflare's build starts with nothing the last one made, but for the folders its build cache keeps, of
-        // which Astro's is one (node_modules/.astro). What the games' builds keep is carried there and back, so a
-        // game nothing has changed in is taken as it was built, and the console's stack, which takes minutes to
-        // read from nothing, is read again only for the files that changed (#2507).
-        const carried = process.env.WORKERS_CI ? join(root, 'node_modules', '.astro', 'dreamports') : null;
-        const CARRY = ['c/modules', 'c/objects', 'c/stack', 'gba/agbcc', 'gba/old_agbcc', 'gba/agbcc.json'];
-        const carry = async (from, to) => {
-          for (const each of CARRY) {
-            if (!(await exists(join(from, each)))) continue;
-            await mkdir(dirname(join(to, each)), { recursive: true });
-            await cp(join(from, each), join(to, each), { recursive: true, force: true, preserveTimestamps: true });
-          }
-        };
-        if (carried) await carry(carried, join(root, '.dreamports'));
+        const readyGame = process.env.DP_READY_GAME || null;
         for (const name of found.find(({ kind }) => kind === GAMES).names) {
           const version = join(root, 'games', name, C);
           if (!(await exists(join(version, 'index.html')))) continue;
+          const outWasm = join(site, 'play', name, C, 'src', 'game.wasm');
+          if (readyGame && name !== readyGame) {
+            const { copyWarmBuild } = await import('../../tools/lib/c.mjs');
+            if (await copyWarmBuild(version, outWasm)) built.push(`${name}/${C}`);
+            else logger.info(`Skipped cold sibling build during ready: ${name}/${C}`);
+            continue;
+          }
           const { buildGame } = await import('../../tools/lib/c.mjs');
-          await buildGame(version, join(site, 'play', name, C, 'src', 'game.wasm'));
+          await buildGame(version, outWasm);
           built.push(`${name}/${C}`);
         }
         if (built.length) logger.info(`Built to WebAssembly: ${built.join(', ')}`);
-        if (carried) await carry(join(root, '.dreamports'), carried);
         // a game with no JavaScript version plays at its own address all the same, in its version in another language
         const sent = [];
         for (const name of found.find(({ kind }) => kind === GAMES).names) {
@@ -179,14 +173,19 @@ const sendOn = (to) => `<!doctype html>
 // while they're tried (src/lib/languages.mjs)
 const KEPT_OFF = new Set(['notes', ...Object.values(TRIALS).map((trial) => trial.folder)]);
 
-// copies a game's or a kit's files in parallel batches, leaving out names starting with a dot, its notes and its trials
+// and the functions' proofs and the names of a version, a file for each file of C (tools/lib/proof-pieces.mjs), and its
+// results, a file for each recording (tools/lib/results.mjs), with followed.json beside them, which nothing on the site
+// reads: hundreds of them, and the site can hold only so many files
+const PIECES = /(?:^|\/)proof\/(?:(?:proofs|addresses|results)\/|followed\.json$)/;
+
+// copies a game's or a kit's files in parallel batches, leaving out names starting with a dot and what's kept off
 async function copy(from, to) {
   const items = (await walk(from, false)).files
     .map((file) => relative(from, file.path))
-    .filter((rel) => !KEPT_OFF.has(rel.split(sep)[0]));
+    .filter((rel) => !KEPT_OFF.has(rel.split(sep)[0]) && !PIECES.test(rel.split(sep).join('/')));
   const dirs = new Set(items.map((rel) => dirname(join(to, rel))));
   await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
-  const CONCURRENCY = 32;
+  const CONCURRENCY = Math.max(4, Math.min(32, availableParallelism() * 4));
   let idx = 0;
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, async () => {
     while (idx < items.length) {

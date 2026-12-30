@@ -137,3 +137,33 @@ u16 WriteSaveGame(void) {
   }
   return result;
 }
+
+/** EraseSaves, 0x08012F20: every sector of the flash emptied, one after another, until one fails, whose answer it gives.
+ *  With no flash, nothing. */
+u32 EraseSaves(void) {
+  s8 i;
+
+  // (timed with a flash that every sector is emptied of)
+  TIME(0x08012F20, 0x08012F2E, (gFlags & FLAGS_NO_FLASH_MEMORY) ? 0x08012F31 : 0x08012F3D, IW);
+  if (gFlags & FLAGS_NO_FLASH_MEMORY) {
+    TIME(0x08012F30, 0x08012F30, 0x08012F67);
+    TIME(0x08012F66, 0x08012F6C, BACK);
+    return 0;
+  }
+
+  for (i = 0; i < NUM_SAVE_SECTORS; i++) {
+    s32 result;
+    TIME(i == 0 ? 0x08012F3C : 0x08012F40, 0x08012F4C, 0x08099849, IW);
+    TIME(0x08099848, 0x08099848, (u32)EraseFlashSector);
+    result = (u16)CALL(EraseFlashSector)(i);
+    if (result != 0) {
+      return result;
+    }
+    TIME(0x08012F4E, 0x08012F60, i + 1 < NUM_SAVE_SECTORS ? 0x08012F41 : 0x08012F63);
+  }
+
+  gUsedSaveSectorID = 0;
+  TIME(0x08012F62, 0x08012F6C, BACK, IW);
+
+  return 0;
+}

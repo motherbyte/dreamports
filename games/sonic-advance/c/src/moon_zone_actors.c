@@ -7,6 +7,7 @@
 #include "task.h"
 #include "super_egg_robo_extra.h"
 #include "moon_zone_actors.h"
+#include "time.h"
 
 s32 Mod(s32 num, s32 denom);
 s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
@@ -16,9 +17,9 @@ void PlayerUpdatePosition(struct StagePlayer *p);
 void PlayerLand(struct StagePlayer *p);
 void *VramMalloc(u32 tiles);
 void TransformSprite(struct Sprite *s, void *transform);
-bool32 MoonPlayer_CheckDashStart(struct StagePlayer *p);
-void MoonPlayer_CheckGround(struct StagePlayer *p);
-struct Task *MoonBoss_CreatePartTaskHighPrio(void *param0, TaskMain main, TaskDestructor dtor);
+bool32 SuperSonicCheckDash(struct StagePlayer *p);
+void SuperSonicFloorCollision(struct StagePlayer *p);
+struct Task *CreateBossSpriteExtTask(void *param0, TaskMain main, TaskDestructor dtor);
 void Task_MoonIceProjectileFly(void);
 void CreateSuperExplosion(s32 x, s32 y, u8 unk);
 
@@ -99,7 +100,7 @@ void MoonPlayer_UpdateAir(struct StagePlayer *p) {
   if ((s8)p->unk3E == 0) {
     s32 rot;
 
-    if (MoonPlayer_CheckDashStart(p)) {
+    if (SuperSonicCheckDash(p)) {
       return;
     }
 
@@ -158,7 +159,7 @@ void MoonPlayer_UpdateAir(struct StagePlayer *p) {
 
     PlayerUpdatePosition(p);
     PlayerUpdatePosition(p);
-    MoonPlayer_CheckGround(p);
+    SuperSonicFloorCollision(p);
     p->unk40 = 3;
   }
 }
@@ -432,11 +433,14 @@ have_scale:
 /** TaskDestructor_MoonSparkle, 0x0804A7FC: returns a sparkle slot and frees its VRAM tiles. */
 void TaskDestructor_MoonSparkle(struct Task *t) {
   gUnknown_03005C74++;
+  TIME(0x0804A7FC, 0x0804A808, 0x0804CF55, IW, IW);
   TaskDestructor_MoonBossPart(t);
+  TIME(0x0804A80A, 0x0804A80C, BACK);
 }
 
-/** CreateMoonSuperSonicAura, 0x0804A820: spawns Super Sonic's dash aura sprite task in The Moon Zone. */
-void CreateMoonSuperSonicAura(void) {
+/** CreateMoonSuperSonicAura, 0x0804A820: spawns Super Sonic's dash aura sprite task in The Moon Zone. Its caller hands it
+ *  the player, which it never reads. */
+void CreateMoonSuperSonicAura(struct StagePlayer *p) {
   struct MoonPartInit init;
   struct Task *t;
   struct MoonBossPart *part;
@@ -575,7 +579,7 @@ void Task_MoonIceTrapHold(void) {
     part->timer -= 20;
   }
 
-  MoonPlayer_CheckGround(p);
+  SuperSonicFloorCollision(p);
 
   part->qX = p->x + part->shakeX;
   part->qY = p->y;
@@ -597,7 +601,7 @@ void CreateMoonIceShards(s32 qX, s32 qY) {
   init.tiles = (void *)0x06012580;
 
   for (i = 0; i < 2; i++) {
-    struct Task *t = MoonBoss_CreatePartTaskHighPrio(&init, CODE(Task_MoonIceShard), NULL);
+    struct Task *t = CreateBossSpriteExtTask(&init, CODE(Task_MoonIceShard), NULL);
     struct MoonBossPart *part = TASK_DATA(t);
 
     part->qX = qX;
@@ -691,7 +695,7 @@ void CreateMoonZoneRing(s32 qX, s32 qY) {
   init.variant = 0;
   init.tiles = VramMalloc(8);
 
-  t = MoonBoss_CreatePartTaskHighPrio(&init, CODE(Task_MoonIceProjectileSpawn), CODE(TaskDestructor_MoonBossPart));
+  t = CreateBossSpriteExtTask(&init, CODE(Task_MoonIceProjectileSpawn), CODE(TaskDestructor_MoonBossPart));
   part = TASK_DATA(t);
   part->qX = qX;
   part->qY = qY;

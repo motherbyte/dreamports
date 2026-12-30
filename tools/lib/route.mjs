@@ -156,7 +156,7 @@ export function goalsNamed(parts, route, where) {
 }
 
 /**
- * The stretches of frames over which each goal held, as progress.json keeps them: `read` is what the original held,
+ * The stretches of frames over which each goal held, as a recording's results keep them: `read` is what the original held,
  * every frame's values one after another in the order of `values`, as goalsNamed gives them, and `route` the game's
  * route.json.
  */

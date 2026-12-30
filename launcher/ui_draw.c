@@ -6,14 +6,30 @@
  */
 
 #include "ui_draw.h"
+#include "canvas.h"
 #include "font.h"
 #include "systems_icons.h"
 #include "pixel_icons.h"
 #include "tokens.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static int s_pad_style = DP_UI_PAD_STYLE_XBOX;
+
+void dp_ui_set_pad_style(int style) {
+  if (style == DP_UI_PAD_STYLE_PS || style == DP_UI_PAD_STYLE_NINTENDO) {
+    s_pad_style = style;
+  } else {
+    s_pad_style = DP_UI_PAD_STYLE_XBOX;
+  }
+}
+
+int dp_ui_get_pad_style(void) {
+  return s_pad_style;
+}
 
 /* ---- What moves on its own between one frame and the next ----
    A corner button's colour as the pointer comes and goes, and a switch's knob as it is turned, move as the site's CSS
@@ -125,6 +141,7 @@ void dp_ui_blend_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int
   if (!fb || fb_w <= 0 || fb_h <= 0 || w <= 0 || h <= 0) return;
   uint32_t a = (rgba >> 24) & 0xFFu;
   if (a == 0u) return;
+  if (dp_canvas_rect(fb, fb_w, fb_h, x, y, w, h, rgba)) return;
 
   int x0 = x, y0 = y, x1 = x + w, y1 = y + h;
   clip_rect(fb_w, fb_h, &x0, &y0, &x1, &y1);
@@ -182,6 +199,8 @@ void dp_ui_draw_dashed_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int 
 
 void dp_ui_bg_cache_free(dp_ui_bg_cache *cache) {
   if (!cache) return;
+  dp_canvas_forget(cache->canvas_key);
+  cache->canvas_key = 0u;
   free(cache->pixels);
   cache->pixels = NULL;
   cache->width = 0;
@@ -196,7 +215,9 @@ static void render_page_bg(uint32_t *dst, int w, int h, const dp_theme_palette *
   dp_theme_rgba_to_rgb(pal->page_glow, &gr, &gg, &gb);
 
   /* Match global.css: light 900x560 at 50% 0 to 80%, dark 1200x600 at 50% -10% to 60%. */
-  float cx = (float)w * (float)DP_TOK_LIGHT_GLOW_CX_PCT / 100.0f;
+  float cx = (mode == DP_THEME_MODE_DARK)
+    ? ((float)w * (float)DP_TOK_DARK_GLOW_CX_PCT / 100.0f)
+    : ((float)w * (float)DP_TOK_LIGHT_GLOW_CX_PCT / 100.0f);
   float cy = (mode == DP_THEME_MODE_DARK)
     ? ((float)DP_TOK_DARK_GLOW_CY_PCT / 100.0f * (float)h)
     : ((float)DP_TOK_LIGHT_GLOW_CY_PCT / 100.0f * (float)h);
@@ -236,6 +257,39 @@ static void render_page_bg(uint32_t *dst, int w, int h, const dp_theme_palette *
   }
 }
 
+const uint32_t *dp_ui_page_bg_ensure(
+  int w,
+  int h,
+  const dp_theme_palette *pal,
+  dp_theme_mode mode,
+  dp_ui_bg_cache *cache
+) {
+  if (w <= 0 || h <= 0 || !pal || !cache) return NULL;
+  size_t n = (size_t)w * (size_t)h;
+  dp_contrast_mode contrast = dp_theme_get_contrast();
+  if (!cache->valid || !cache->pixels || cache->width != w || cache->height != h ||
+      cache->mode != mode || cache->contrast != contrast) {
+    dp_canvas_forget(cache->canvas_key);
+    cache->canvas_key = dp_canvas_key();
+    uint32_t *buf = (uint32_t *)realloc(cache->pixels, n * sizeof(uint32_t));
+    if (!buf) return NULL;
+    cache->pixels = buf;
+    cache->width = w;
+    cache->height = h;
+    cache->mode = mode;
+    cache->contrast = contrast;
+    cache->valid = 1;
+    render_page_bg(cache->pixels, w, h, pal, mode);
+  }
+  return cache->pixels;
+}
+
+int dp_ui_page_bg_canvas(uint32_t *fb, int w, int h, const dp_ui_bg_cache *cache) {
+  if (!dp_canvas_on(fb)) return 0;
+  const dp_canvas_pic pic = { cache->canvas_key, 0u, DP_CANVAS_KEPT, w, h, w, cache->pixels, NULL };
+  return dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, 255);
+}
+
 void dp_ui_draw_page_bg(
   uint32_t *fb,
   int w,
@@ -245,24 +299,12 @@ void dp_ui_draw_page_bg(
   dp_ui_bg_cache *cache
 ) {
   if (!fb || w <= 0 || h <= 0 || !pal) return;
-  size_t n = (size_t)w * (size_t)h;
-  if (cache) {
-    if (!cache->valid || !cache->pixels || cache->width != w || cache->height != h || cache->mode != mode) {
-      uint32_t *buf = (uint32_t *)realloc(cache->pixels, n * sizeof(uint32_t));
-      if (!buf) {
-        render_page_bg(fb, w, h, pal, mode);
-        return;
-      }
-      cache->pixels = buf;
-      cache->width = w;
-      cache->height = h;
-      cache->mode = mode;
-      cache->valid = 1;
-      render_page_bg(cache->pixels, w, h, pal, mode);
-    }
-    memcpy(fb, cache->pixels, n * sizeof(uint32_t));
+  const uint32_t *cached = dp_ui_page_bg_ensure(w, h, pal, mode, cache);
+  if (cached) {
+    if (!dp_ui_page_bg_canvas(fb, w, h, cache)) memcpy(fb, cached, (size_t)w * (size_t)h * sizeof(uint32_t));
     return;
   }
+  dp_canvas_settle(fb);
   render_page_bg(fb, w, h, pal, mode);
 }
 
@@ -288,6 +330,43 @@ void dp_ui_draw_notched_box(
   }
 }
 
+void dp_ui_draw_notched_outer(
+  uint32_t *fb,
+  int W,
+  int H,
+  int x,
+  int y,
+  int w,
+  int h,
+  uint32_t fill,
+  uint32_t border
+) {
+  if (!fb || w <= DP_TOK_FRAME_PX * 2 || h <= DP_TOK_FRAME_PX * 2) return;
+  dp_ui_draw_notched_box(fb, W, H,
+                         x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX,
+                         w - DP_TOK_FRAME_PX * 2, h - DP_TOK_FRAME_PX * 2,
+                         fill, border, DP_TOK_FRAME_PX);
+}
+
+static int keycap_inner_width_from(int tw, int iw) {
+  int w = tw + 8;
+  if (w < DP_TOK_KEYCAP_MIN_W) {
+    w = DP_TOK_KEYCAP_MIN_W;
+    /* Keep (w - iw) even so odd-width glyphs like M, Z, H get equal left/right padding. */
+    if (((w - iw) & 1) != 0) w += 1;
+  }
+  return w;
+}
+
+static int keycap_inner_width(const char *label) {
+  const char *text = label ? label : "";
+  int tw = dp_font_measure(DP_FONT_11, text);
+  int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
+  dp_font_ink_bounds(DP_FONT_11, text, &ix0, &ix1, &iy0, &iy1);
+  int iw = (ix1 > ix0) ? (ix1 - ix0) : tw;
+  return keycap_inner_width_from(tw, iw);
+}
+
 int dp_ui_draw_keycap(
   uint32_t *fb,
   int fb_w,
@@ -300,21 +379,64 @@ int dp_ui_draw_keycap(
 ) {
   if (!pal) return 0;
   const char *text = label ? label : "";
-  /* .key in the site's styles: 11px letters with 4px each side, at least 20 wide, 18 high, in a 2px margin */
   int tw = dp_font_measure(DP_FONT_11, text);
-  int w = tw + 8;
-  if (w < DP_TOK_KEYCAP_MIN_W) w = DP_TOK_KEYCAP_MIN_W;
+  int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
+  dp_font_ink_bounds(DP_FONT_11, text, &ix0, &ix1, &iy0, &iy1);
+  int iw = (ix1 > ix0) ? (ix1 - ix0) : tw;
+  int ih = iy1 - iy0;
+  int w = keycap_inner_width_from(tw, iw);
   int h = DP_TOK_KEYCAP_H;
   uint32_t bg = active ? pal->act : pal->chip;
   uint32_t fg = active ? pal->on_act : pal->on_chip;
 
-  /* Outer border occupies [x-2, x+w+2), so place inner box at x+2, y+2. */
+  /* Outer border occupies [x, x+w+4) x [y, y+h+4), so place inner box at x+2, y+2. */
   dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX, w, h, bg, bg, DP_TOK_FRAME_PX);
-  int tx = x + 2 + (w - tw) / 2;
-  /* its line, 11px/1, in the middle of 18: three and a half pixels down, which the site's letters show as four */
-  int ty = y + 2 + (h - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11);
+  int tx = x + DP_TOK_FRAME_PX + (w - iw) / 2 - ix0;
+  /* True ink centering: 8px DP_FONT_11 caps sit at exact 7px top / 7px bottom inside 22px keycap. */
+  int ty = (ih > 0)
+    ? (y + DP_TOK_FRAME_PX + (h - ih) / 2 - iy0)
+    : (y + DP_TOK_FRAME_PX + (h - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11));
   dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, text);
-  return w + 4;
+  return w + DP_TOK_FRAME_PX * 2;
+}
+
+void dp_ui_draw_switch_ex(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int on,
+  int hover,
+  int disabled,
+  uint32_t widget_id,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  if (disabled) {
+    uint32_t fill = on ? ui_mix(pal->paper, pal->sky, 0.30) : pal->paper;
+    uint32_t knob = on ? pal->dim : pal->line;
+    dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX,
+                           DP_TOK_SWITCH_W, DP_TOK_SWITCH_H, fill, pal->line, DP_TOK_FRAME_PX);
+    int kx = x + DP_TOK_FRAME_PX + 2 + (on ? 16 : 0);
+    int ky = y + DP_TOK_FRAME_PX + 2;
+    dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, DP_TOK_SWITCH_KNOB_PX, DP_TOK_SWITCH_KNOB_PX, knob);
+    return;
+  }
+
+  uint32_t track = on ? pal->sky : pal->line;
+  uint32_t off_base = (dp_theme_get_contrast() == DP_CONTRAST_MORE) ? pal->dim : pal->faint;
+  uint32_t knob = on ? DP_TOK_ON_SKY : (hover ? pal->ink : off_base);
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX,
+                         DP_TOK_SWITCH_W, DP_TOK_SWITCH_H, track, track, DP_TOK_FRAME_PX);
+  /* The knob slides across in four steps over 0.12 s, and at once with Calm motion (.switch-knob). */
+  uint32_t key = widget_id
+    ? (0xC0000000u | (widget_id & 0x3FFFFFFFu))
+    : (0x80000000u | ((uint32_t)(x & 0x7FFF) << 15) | (uint32_t)(y & 0x7FFF));
+  double over = ui_fade_to(key, on, DP_TOK_MS_SWITCH_KNOB, UI_FADE_STEPS4, 1);
+  int kx = x + DP_TOK_FRAME_PX + 2 + (int)floor(16.0 * over + 0.5);
+  int ky = y + DP_TOK_FRAME_PX + 2;
+  dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, DP_TOK_SWITCH_KNOB_PX, DP_TOK_SWITCH_KNOB_PX, knob);
 }
 
 void dp_ui_draw_switch(
@@ -326,17 +448,111 @@ void dp_ui_draw_switch(
   int on,
   const dp_theme_palette *pal
 ) {
-  if (!fb || !pal) return;
-  uint32_t track = on ? pal->sky : pal->line;
-  uint32_t knob = on ? DP_TOK_RGBA(DP_TOK_DARK_ON_ACT) : pal->faint;
-  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + DP_TOK_FRAME_PX, y + DP_TOK_FRAME_PX, DP_TOK_SWITCH_W, DP_TOK_SWITCH_H, track, track, DP_TOK_FRAME_PX);
-  /* the knob slides across in four steps over 0.12 s, and at once with Calm motion (.switch-knob); the switch is
-     known by where it stands */
-  uint32_t key = 0x80000000u | ((uint32_t)(x & 0x7FFF) << 15) | (uint32_t)(y & 0x7FFF);
-  double over = ui_fade_to(key, on, DP_TOK_MS_SWITCH_KNOB, UI_FADE_STEPS4, 1);
-  int kx = x + DP_TOK_FRAME_PX + 2 + (int)floor(16.0 * over + 0.5);
-  int ky = y + DP_TOK_FRAME_PX + 2;
-  dp_ui_blend_rect(fb, fb_w, fb_h, kx, ky, DP_TOK_SWITCH_KNOB_PX, DP_TOK_SWITCH_KNOB_PX, knob);
+  dp_ui_draw_switch_ex(fb, fb_w, fb_h, x, y, on, 0, 0, 0u, pal);
+}
+
+void dp_ui_draw_seg_ex(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int w,
+  int h,
+  const char *const *labels,
+  const int *widths,
+  int count,
+  int active_idx,
+  int hover_idx,
+  int focus_idx,
+  int pressed_idx,
+  int ink_idx,
+  dp_font_style font,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal || count <= 0 || w <= 4 || h <= 4) return;
+  dp_font_style st = ((int)font >= 0 && (int)font < (int)DP_FONT_STYLE_COUNT) ? font : DP_FONT_13_5;
+  int ix = x + DP_TOK_FRAME_PX;
+  int iy = y + DP_TOK_FRAME_PX;
+  int iw = w - DP_TOK_FRAME_PX * 2;
+  int ih = h - DP_TOK_FRAME_PX * 2;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, ix, iy, iw, ih, pal->paper, pal->line, DP_TOK_FRAME_PX);
+
+  int div_total = (count - 1) * 2;
+  int avail = iw - div_total;
+  if (avail < 0) avail = 0;
+
+  int cursor_x = ix;
+  int focus_x = 0, focus_w = 0, have_focus = 0;
+
+  for (int i = 0; i < count; i++) {
+    int seg_x = 0, seg_w = 0, sx = 0, sw = 0;
+    if (widths) {
+      seg_x = cursor_x;
+      seg_w = widths[i];
+      cursor_x += seg_w;
+      int max_end = ix + iw;
+      if (seg_x >= max_end) continue;
+      if (seg_x + seg_w > max_end) seg_w = max_end - seg_x;
+      int div_w = (i > 0) ? 2 : 0;
+      sx = seg_x + div_w;
+      sw = seg_w - div_w;
+    } else {
+      int p0 = (i * avail) / count;
+      int p1 = ((i + 1) * avail) / count;
+      sx = ix + p0 + i * 2;
+      sw = p1 - p0;
+      seg_x = (i > 0) ? (sx - 2) : sx;
+      seg_w = sw + (i > 0 ? 2 : 0);
+    }
+
+    if (i > 0) {
+      dp_ui_draw_line_v(fb, fb_w, fb_h, seg_x, iy, ih, 2, pal->line);
+    }
+
+    int is_act = (i == active_idx);
+    int is_hov = (!is_act && i == hover_idx);
+    int is_prs = (i == pressed_idx);
+    uint32_t fg = pal->dim;
+    if (is_act) {
+      if (sw > 0) {
+        uint32_t fill = is_prs ? ui_mix(pal->sky, pal->blue, 0.14) : pal->sky;
+        dp_ui_blend_rect(fb, fb_w, fb_h, sx, iy, sw, ih, fill);
+      }
+      fg = DP_TOK_ON_SKY;
+    } else if (is_hov || is_prs) {
+      if (sw > 0) {
+        uint32_t fill = is_prs ? ui_mix(pal->hover, pal->line, 0.35) : pal->hover;
+        dp_ui_blend_rect(fb, fb_w, fb_h, sx, iy, sw, ih, fill);
+      }
+      fg = pal->ink;
+    } else if (i == ink_idx) {
+      fg = pal->ink;
+    }
+
+    if (labels && labels[i] && sw > 0) {
+      const char *lbl = labels[i];
+      int tw = dp_font_measure(st, lbl);
+      int tx = sx + (sw - tw + 1) / 2;
+      int ty = iy + dp_font_line_top(st, ih) + (is_prs ? 1 : 0);
+      if (tw <= sw - 4) {
+        dp_font_draw(fb, fb_w, fb_h, tx, ty, st, fg, lbl);
+      } else if (sw > 4) {
+        dp_font_draw_clipped(fb, fb_w, fb_h, sx + 2, ty, sw - 4, st, fg, lbl);
+      }
+    }
+
+    if (i == focus_idx) {
+      focus_x = seg_x;
+      focus_w = seg_w;
+      have_focus = 1;
+    }
+  }
+
+  if (have_focus && focus_w > 0) {
+    dp_ui_draw_outline(fb, fb_w, fb_h, focus_x, iy, focus_w, ih,
+                       DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
+  }
 }
 
 void dp_ui_draw_seg(
@@ -352,37 +568,8 @@ void dp_ui_draw_seg(
   int active_idx,
   const dp_theme_palette *pal
 ) {
-  if (!fb || !pal || count <= 0 || w <= 0 || h <= 0) return;
-  int ix = x + 2;
-  int iy = y + 2;
-  dp_ui_draw_notched_box(fb, fb_w, fb_h, ix, iy, w, h, pal->paper, pal->line, 2);
-
-  int lh = dp_font_line_height(DP_FONT_MD);
-  for (int i = 0; i < count; i++) {
-    int x0 = ix + (i * w) / count;
-    int x1 = ix + ((i + 1) * w) / count;
-    int sx = (i > 0) ? (x0 + 2) : x0;
-    int sw = x1 - sx;
-    if (i > 0) {
-      dp_ui_draw_line_v(fb, fb_w, fb_h, x0, iy, h, 2, pal->line);
-    }
-    int is_act = (i == active_idx);
-    if (is_act && sw > 0) {
-      dp_ui_blend_rect(fb, fb_w, fb_h, sx, iy, sw, h, pal->sky);
-    }
-    if (labels && labels[i]) {
-      const char *lbl = labels[i];
-      int tw = dp_font_measure(DP_FONT_MD, lbl);
-      int tx = sx + (sw - tw) / 2;
-      int ty = iy + (h - lh) / 2;
-      uint32_t fg = is_act ? 0xFF38170Au : pal->dim;
-      if (tw <= sw - 4) {
-        dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_MD, fg, lbl);
-      } else {
-        dp_font_draw_clipped(fb, fb_w, fb_h, sx + 2, ty, sw - 4, DP_FONT_MD, fg, lbl);
-      }
-    }
-  }
+  dp_ui_draw_seg_ex(fb, fb_w, fb_h, x, y, w, h, labels, NULL, count,
+                    active_idx, -1, -1, -1, -1, DP_FONT_13_5, pal);
 }
 
 typedef struct pixel_rect {
@@ -426,11 +613,11 @@ static const pixel_rect ICON_SOUND_OFF_R[] = {
   {6,2,1,1}, {10,2,1,1}, {7,3,1,1}, {9,3,1,1}, {8,4,1,1},
   {7,5,1,1}, {9,5,1,1}, {6,6,1,1}, {10,6,1,1}
 };
+/* Rectangular NES-style controller outline (12x7): notched casing, left D-pad, level B/A buttons. */
 static const pixel_rect ICON_PAD_R[] = {
-  {2,0,9,1}, {1,1,11,1}, {0,2,13,4}, {0,6,4,1}, {9,6,4,1}, {0,7,3,1}, {10,7,3,1}
-};
-static const pixel_rect ICON_PAD_NEG[] = {
-  {3,2,1,1}, {2,3,3,1}, {3,4,1,1}, {9,2,1,1}, {10,4,1,1}
+  {1,0,10,1}, {1,6,10,1}, {0,1,1,5}, {11,1,1,5},
+  {3,2,1,3}, {2,3,3,1},
+  {7,4,1,1}, {9,4,1,1}
 };
 static const pixel_rect ICON_LOCK_R[] = {
   {2,0,4,1}, {1,1,1,2}, {6,1,1,2}, {0,3,8,1}, {0,4,3,2}, {5,4,3,2}, {0,6,8,1}
@@ -439,8 +626,9 @@ static const pixel_rect ICON_LOCK_R[] = {
 static const pixel_rect ICON_GET_R[] = {
   {3,0,3,5}, {1,4,7,1}, {2,5,5,1}, {3,6,3,1}, {4,7,1,1}, {0,8,9,1}
 };
+/* Symmetric 9x9 trophy: x=2..6 bowl, x=4 (w=1) stem, x=2..6 base. */
 static const pixel_rect ICON_TROPHY_R[] = {
-  {2,0,6,1}, {0,1,9,2}, {1,3,8,1}, {2,4,6,1}, {4,5,2,2}, {3,7,4,1}, {2,8,6,1}
+  {2,0,5,1}, {0,1,9,2}, {1,3,7,1}, {2,4,5,1}, {4,5,1,2}, {3,7,3,1}, {2,8,5,1}
 };
 /* Controller Menu/Start and Select/View button hints (Launcher.astro 5x4 SVGs at 10x8). */
 static const pixel_rect ICON_PAD_MENU_R[] = {
@@ -448,6 +636,12 @@ static const pixel_rect ICON_PAD_MENU_R[] = {
 };
 static const pixel_rect ICON_PAD_SELECT_R[] = {
   {0,0,6,2}, {0,2,2,2}, {4,2,6,2}, {0,4,6,2}, {8,4,2,2}, {4,6,6,2}
+};
+/* Hollow 4-point pixel sparkle (9x9) matching the 2px stroke outline style of Search and Info. */
+static const pixel_rect ICON_EXTRAS_R[] = {
+  {4,0,1,1}, {3,1,1,2}, {5,1,1,2}, {1,3,2,1}, {6,3,2,1},
+  {0,4,1,1}, {8,4,1,1},
+  {1,5,2,1}, {6,5,2,1}, {3,6,1,2}, {5,6,1,2}, {4,8,1,1}
 };
 
 static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
@@ -459,12 +653,13 @@ static const pixel_icon_def PIXEL_ICONS[DP_ICON_COUNT] = {
   /* CLOSE      */ {  7, 7, 13, 0, ICON_CLOSE_R, NULL },
   /* SOUND_ON   */ { 11, 9, 6, 0, ICON_SOUND_ON_R, NULL },
   /* SOUND_OFF  */ { 11, 9, 13, 0, ICON_SOUND_OFF_R, NULL },
-  /* PAD        */ { 13, 8, 7, 5, ICON_PAD_R, ICON_PAD_NEG },
+  /* PAD        */ { 12, 7, 8, 0, ICON_PAD_R, NULL },
   /* LOCK       */ {  8, 7, 7, 0, ICON_LOCK_R, NULL },
   /* GET        */ {  9, 9, 6, 0, ICON_GET_R, NULL },
   /* TROPHY     */ {  9, 9, 7, 0, ICON_TROPHY_R, NULL },
   /* PAD_MENU   */ { 10, 8, 3, 0, ICON_PAD_MENU_R, NULL },
-  /* PAD_SELECT */ { 10, 8, 6, 0, ICON_PAD_SELECT_R, NULL }
+  /* PAD_SELECT */ { 10, 8, 6, 0, ICON_PAD_SELECT_R, NULL },
+  /* EXTRAS     */ {  9, 9, 12, 0, ICON_EXTRAS_R, NULL }
 };
 
 void dp_ui_pixel_icon_size(dp_ui_icon_id icon, int *out_w, int *out_h) {
@@ -576,23 +771,31 @@ int dp_ui_draw_system_icon(
   return dp_ui_draw_system_icon_opacity(fb, fb_w, fb_h, x, y, size, console_id, pal, 255);
 }
 
-int dp_ui_draw_system_icon_opacity(
-  uint32_t *fb,
-  int fb_w,
-  int fb_h,
-  int x,
-  int y,
-  int size,
-  const char *console_id,
-  const dp_theme_palette *pal,
-  int opacity
-) {
-  if (opacity < 0) opacity = 0;
-  if (opacity > 255) opacity = 255;
-  const dp_system_icon_entry *entry = find_system_icon(console_id);
-  if (!entry) return 0;
-  if (!fb || !pal || size <= 0 || fb_w <= 0 || fb_h <= 0) return 1;
+#define SYS_ICON_CACHE_SLOTS 16
+#define SYS_ICON_CACHE_MAX_SIZE 512
 
+typedef struct sys_icon_cache_slot {
+  const dp_system_icon_entry *entry;
+  int size;
+  uint32_t mk_b1;
+  uint32_t mk_b2;
+  uint32_t mk_b3;
+  uint32_t *pixels; /* straight RGBA: (a << 24) | (b << 16) | (g << 8) | r */
+  uint64_t use_tick;
+  uint64_t canvas_key;
+} sys_icon_cache_slot;
+
+static sys_icon_cache_slot s_sys_icon_cache[SYS_ICON_CACHE_SLOTS];
+static uint64_t s_sys_icon_cache_tick = 0u;
+
+static int rasterize_system_icon(
+  const dp_system_icon_entry *entry,
+  int size,
+  uint32_t mk_b1,
+  uint32_t mk_b2,
+  uint32_t mk_b3,
+  uint32_t *out_rgba
+) {
   int sw = (int)entry->width;
   int sh = (int)entry->height;
   size_t total = (size_t)sw * (size_t)sh;
@@ -614,25 +817,19 @@ int dp_ui_draw_system_icon_opacity(
   if (dst_pos < total) memset(alpha + dst_pos, 0, total - dst_pos);
 
   uint8_t r1, g1, b1, r2, g2, b2, r3, g3, b3;
-  dp_theme_rgba_to_rgb(pal->mk_b1, &r1, &g1, &b1);
-  dp_theme_rgba_to_rgb(pal->mk_b2, &r2, &g2, &b2);
-  dp_theme_rgba_to_rgb(pal->mk_b3, &r3, &g3, &b3);
+  dp_theme_rgba_to_rgb(mk_b1, &r1, &g1, &b1);
+  dp_theme_rgba_to_rgb(mk_b2, &r2, &g2, &b2);
+  dp_theme_rgba_to_rgb(mk_b3, &r3, &g3, &b3);
+  float denom = (float)(2 * size > 0 ? 2 * size : 1);
 
-  int x0 = x < 0 ? 0 : x;
-  int y0 = y < 0 ? 0 : y;
-  int x1 = x + size > fb_w ? fb_w : x + size;
-  int y1 = y + size > fb_h ? fb_h : y + size;
-
-  for (int dy = y0; dy < y1; dy++) {
-    int ry = dy - y;
+  for (int ry = 0; ry < size; ry++) {
     int sy0 = (int)(((int64_t)ry * sh) / size);
     int sy1 = (int)(((int64_t)(ry + 1) * sh) / size);
     if (sy1 <= sy0) sy1 = sy0 + 1;
     if (sy1 > sh) sy1 = sh;
-    uint32_t *drow = fb + (size_t)dy * (size_t)fb_w;
+    uint32_t *orow = out_rgba + (size_t)ry * (size_t)size;
 
-    for (int dx = x0; dx < x1; dx++) {
-      int rx = dx - x;
+    for (int rx = 0; rx < size; rx++) {
       int sx0 = (int)(((int64_t)rx * sw) / size);
       int sx1 = (int)(((int64_t)(rx + 1) * sw) / size);
       if (sx1 <= sx0) sx1 = sx0 + 1;
@@ -647,11 +844,13 @@ int dp_ui_draw_system_icon_opacity(
         }
       }
       uint32_t a = cnt > 0u ? (sum_a / cnt) : 0u;
-      a = (a * (uint32_t)opacity) / 255u;
-      if (a == 0u) continue;
+      if (a == 0u) {
+        orow[rx] = 0u;
+        continue;
+      }
 
       /* CSS: linear-gradient(to bottom right, mk-b1 0%, mk-b2 55%, mk-b3 100%). */
-      float t = (float)(rx + ry) / (float)(2 * size > 0 ? 2 * size : 1);
+      float t = (float)(rx + ry) / denom;
       uint32_t gr = 0u, gg = 0u, gb = 0u;
       if (t <= 0.55f) {
         float u = t / 0.55f;
@@ -664,7 +863,7 @@ int dp_ui_draw_system_icon_opacity(
         gg = (uint32_t)((float)g2 + ((float)g3 - (float)g2) * u + 0.5f);
         gb = (uint32_t)((float)b2 + ((float)b3 - (float)b2) * u + 0.5f);
       }
-      drow[dx] = blend_pixel(drow[dx], gr, gg, gb, a);
+      orow[rx] = (a << 24) | (gb << 16) | (gg << 8) | gr;
     }
   }
 
@@ -672,10 +871,324 @@ int dp_ui_draw_system_icon_opacity(
   return 1;
 }
 
+static void composite_system_icon(
+  uint64_t canvas_key,
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int size,
+  int x0,
+  int y0,
+  int x1,
+  int y1,
+  const uint32_t *icon_rgba,
+  int opacity
+) {
+  const dp_canvas_pic pic = { canvas_key, 0u, 0, size, size, size, icon_rgba, NULL };
+  if (dp_canvas_pic_at(fb, fb_w, fb_h, x, y, &pic, 0, 0, size, size, 0u, opacity)) return;
+  uint32_t op = (uint32_t)opacity;
+  int span = x1 - x0;
+  for (int dy = y0; dy < y1; dy++) {
+    const uint32_t *sp = icon_rgba + (size_t)(dy - y) * (size_t)size + (size_t)(x0 - x);
+    uint32_t *dp = fb + (size_t)dy * (size_t)fb_w + (size_t)x0;
+    if (op == 255u) {
+      for (int i = 0; i < span; i++) {
+        uint32_t px = sp[i];
+        uint32_t a = px >> 24;
+        if (a == 0u) continue;
+        dp[i] = blend_pixel(dp[i], px & 0xFFu, (px >> 8) & 0xFFu, (px >> 16) & 0xFFu, a);
+      }
+    } else {
+      for (int i = 0; i < span; i++) {
+        uint32_t px = sp[i];
+        uint32_t a = ((px >> 24) * op) / 255u;
+        if (a == 0u) continue;
+        dp[i] = blend_pixel(dp[i], px & 0xFFu, (px >> 8) & 0xFFu, (px >> 16) & 0xFFu, a);
+      }
+    }
+  }
+}
+
+int dp_ui_draw_system_icon_opacity(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  int size,
+  const char *console_id,
+  const dp_theme_palette *pal,
+  int opacity
+) {
+  if (opacity < 0) opacity = 0;
+  if (opacity > 255) opacity = 255;
+  const dp_system_icon_entry *entry = find_system_icon(console_id);
+  if (!entry) return 0;
+  if (!fb || !pal || size <= 0 || fb_w <= 0 || fb_h <= 0 || opacity == 0) return 1;
+
+  int x0 = x < 0 ? 0 : x;
+  int y0 = y < 0 ? 0 : y;
+  int x1 = x + size > fb_w ? fb_w : x + size;
+  int y1 = y + size > fb_h ? fb_h : y + size;
+  if (x0 >= x1 || y0 >= y1) return 1;
+
+  uint32_t b1 = pal->mk_b1, b2 = pal->mk_b2, b3 = pal->mk_b3;
+  if (size <= SYS_ICON_CACHE_MAX_SIZE) {
+    int victim = 0;
+    for (int i = 0; i < SYS_ICON_CACHE_SLOTS; i++) {
+      sys_icon_cache_slot *s = &s_sys_icon_cache[i];
+      if (s->pixels && s->entry == entry && s->size == size &&
+          s->mk_b1 == b1 && s->mk_b2 == b2 && s->mk_b3 == b3) {
+        s->use_tick = ++s_sys_icon_cache_tick;
+        composite_system_icon(s->canvas_key, fb, fb_w, fb_h, x, y, size, x0, y0, x1, y1, s->pixels, opacity);
+        return 1;
+      }
+      if (!s->pixels) {
+        if (s_sys_icon_cache[victim].pixels) victim = i;
+      } else if (s_sys_icon_cache[victim].pixels && s->use_tick < s_sys_icon_cache[victim].use_tick) {
+        victim = i;
+      }
+    }
+
+    sys_icon_cache_slot *slot = &s_sys_icon_cache[victim];
+    size_t npx = (size_t)size * (size_t)size;
+    uint32_t *buf = (slot->pixels && slot->size == size) ? slot->pixels
+                                                         : (uint32_t *)malloc(npx * sizeof(uint32_t));
+    if (!buf) return 0;
+    if (!rasterize_system_icon(entry, size, b1, b2, b3, buf)) {
+      if (buf != slot->pixels) free(buf);
+      else slot->entry = NULL;
+      return 0;
+    }
+    if (buf != slot->pixels) {
+      free(slot->pixels);
+      slot->pixels = buf;
+    }
+    slot->entry = entry;
+    slot->size = size;
+    slot->mk_b1 = b1;
+    slot->mk_b2 = b2;
+    slot->mk_b3 = b3;
+    slot->use_tick = ++s_sys_icon_cache_tick;
+    slot->canvas_key = dp_canvas_key();
+    composite_system_icon(slot->canvas_key, fb, fb_w, fb_h, x, y, size, x0, y0, x1, y1, slot->pixels, opacity);
+    return 1;
+  }
+
+  uint32_t *tmp = (uint32_t *)malloc((size_t)size * (size_t)size * sizeof(uint32_t));
+  if (!tmp) return 0;
+  int ok = rasterize_system_icon(entry, size, b1, b2, b3, tmp);
+  if (ok) composite_system_icon(dp_canvas_key(), fb, fb_w, fb_h, x, y, size, x0, y0, x1, y1, tmp, opacity);
+  free(tmp);
+  return ok;
+}
+
 int dp_ui_key_width(const char *key) {
-  int kw = dp_font_measure(DP_FONT_11, key ? key : "") + 8;
-  if (kw < 20) kw = 20;
-  return kw + 4;
+  return keycap_inner_width(key) + DP_TOK_FRAME_PX * 2;
+}
+
+#define ARROW_KEYCAP_INNER_W 45
+#define ARROW_KEYCAP_OUTER_W (ARROW_KEYCAP_INNER_W + DP_TOK_FRAME_PX * 2)
+
+int dp_ui_arrow_keycap_width(void) {
+  return ARROW_KEYCAP_OUTER_W;
+}
+
+void dp_ui_draw_arrow_keycap(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  int h = DP_TOK_KEYCAP_H;
+  int w = ARROW_KEYCAP_INNER_W;
+  int ix = x + DP_TOK_FRAME_PX;
+  int iy = y + DP_TOK_FRAME_PX;
+  uint32_t bg = pal->chip;
+  uint32_t fg = pal->on_chip;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, ix, iy, w, h, bg, bg, DP_TOK_FRAME_PX);
+
+  /* Up arrow (5x8) at ix + 6, iy + 5 -> [y + 7 .. y + 14], 7px above and 7px below */
+  int ux = ix + 6, uy = iy + 5;
+  dp_ui_fill_rect(fb, fb_w, fb_h, ux + 2, uy, 1, 8, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ux + 1, uy + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ux + 3, uy + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ux, uy + 2, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, ux + 4, uy + 2, 1, 1, fg);
+
+  /* Down arrow (5x8) at ix + 14, iy + 5 -> [y + 7 .. y + 14] */
+  int dx = ix + 14, dy = iy + 5;
+  dp_ui_fill_rect(fb, fb_w, fb_h, dx + 2, dy, 1, 8, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, dx + 1, dy + 6, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, dx + 3, dy + 6, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, dx, dy + 5, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, dx + 4, dy + 5, 1, 1, fg);
+
+  /* Left arrow (7x5) at ix + 22, iy + 6 -> [y + 8 .. y + 12] */
+  int lx = ix + 22, ly = iy + 6;
+  dp_ui_fill_rect(fb, fb_w, fb_h, lx, ly + 2, 7, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, lx + 1, ly + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, lx + 1, ly + 3, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, lx + 2, ly, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, lx + 2, ly + 4, 1, 1, fg);
+
+  /* Right arrow (7x5) at ix + 32, iy + 6 -> [y + 8 .. y + 12] */
+  int rx = ix + 32, ry = iy + 6;
+  dp_ui_fill_rect(fb, fb_w, fb_h, rx, ry + 2, 7, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, rx + 5, ry + 1, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, rx + 5, ry + 3, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, rx + 4, ry, 1, 1, fg);
+  dp_ui_fill_rect(fb, fb_w, fb_h, rx + 4, ry + 4, 1, 1, fg);
+}
+
+enum {
+  PS_SYM_NONE = 0,
+  PS_SYM_CROSS = 1,
+  PS_SYM_CIRCLE = 2,
+  PS_SYM_SQUARE = 3,
+  PS_SYM_TRIANGLE = 4
+};
+
+/* Maps canonical Xbox pad label to active controller glyph style (Xbox / PlayStation / Nintendo). */
+static const char *pad_label_for_style(const char *label, int *out_ps_sym) {
+  if (out_ps_sym) *out_ps_sym = PS_SYM_NONE;
+  if (!label) return "";
+  if (s_pad_style == DP_UI_PAD_STYLE_PS) {
+    if (strcmp(label, "A") == 0) { if (out_ps_sym) *out_ps_sym = PS_SYM_CROSS; return "X"; }
+    if (strcmp(label, "B") == 0) { if (out_ps_sym) *out_ps_sym = PS_SYM_CIRCLE; return "O"; }
+    if (strcmp(label, "X") == 0) { if (out_ps_sym) *out_ps_sym = PS_SYM_SQUARE; return "Sq"; }
+    if (strcmp(label, "Y") == 0) { if (out_ps_sym) *out_ps_sym = PS_SYM_TRIANGLE; return "Tr"; }
+    if (strcmp(label, "LB") == 0) return "L1";
+    if (strcmp(label, "RB") == 0) return "R1";
+    if (strcmp(label, "LT") == 0) return "L2";
+    if (strcmp(label, "RT") == 0) return "R2";
+    if (strcmp(label, "LS") == 0) return "L3";
+    if (strcmp(label, "RS") == 0) return "R3";
+  } else if (s_pad_style == DP_UI_PAD_STYLE_NINTENDO) {
+    if (strcmp(label, "A") == 0) return "B";
+    if (strcmp(label, "B") == 0) return "A";
+    if (strcmp(label, "X") == 0) return "Y";
+    if (strcmp(label, "Y") == 0) return "X";
+    if (strcmp(label, "LB") == 0) return "L";
+    if (strcmp(label, "RB") == 0) return "R";
+    if (strcmp(label, "LT") == 0) return "ZL";
+    if (strcmp(label, "RT") == 0) return "ZR";
+  }
+  return label;
+}
+
+static void draw_ps_symbol(uint32_t *fb, int fb_w, int fb_h, int x, int y, int sym, uint32_t fg) {
+  /* Centered inside a 20x20 circle: 8x8 symbols sit at (x + 6, y + 6) for exact 6px padding all around. */
+  int sx = x + 6;
+  int sy = y + 6;
+  if (sym == PS_SYM_CROSS) {
+    for (int i = 0; i < 8; i++) {
+      dp_ui_blend_rect(fb, fb_w, fb_h, sx + i, sy + i, 1, 1, fg);
+      dp_ui_blend_rect(fb, fb_w, fb_h, sx + 7 - i, sy + i, 1, 1, fg);
+    }
+  } else if (sym == PS_SYM_CIRCLE) {
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 2, sy + 0, 4, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 1, sy + 1, 1, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 6, sy + 1, 1, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 0, sy + 2, 1, 4, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 7, sy + 2, 1, 4, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 1, sy + 6, 1, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 6, sy + 6, 1, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 2, sy + 7, 4, 1, fg);
+  } else if (sym == PS_SYM_SQUARE) {
+    /* Optical-weight 6x6 hollow square centered at (x + 7, y + 7) -> 7px padding all around. */
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 7, y + 7, 6, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 7, y + 12, 6, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 7, y + 8, 1, 4, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 12, y + 8, 1, 4, fg);
+  } else if (sym == PS_SYM_TRIANGLE) {
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 3, sy + 0, 2, 1, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 2, sy + 1, 1, 2, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 5, sy + 1, 1, 2, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 1, sy + 3, 1, 2, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 6, sy + 3, 1, 2, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 0, sy + 5, 1, 2, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 7, sy + 5, 1, 2, fg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, sx + 0, sy + 7, 8, 1, fg);
+  }
+}
+
+int dp_ui_pad_chip_width(const char *label) {
+  int ps_sym = PS_SYM_NONE;
+  const char *mapped = pad_label_for_style(label, &ps_sym);
+  if (ps_sym != PS_SYM_NONE) return 20;
+  int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
+  dp_font_ink_bounds(DP_FONT_11, mapped, &ix0, &ix1, &iy0, &iy1);
+  int iw = (ix1 > ix0) ? (ix1 - ix0) : dp_font_measure(DP_FONT_11, mapped);
+  if (strlen(mapped) <= 1u && iw <= 8) return 20;
+  if (iw <= 14) return 24;
+  return iw + 10;
+}
+
+static int draw_pad_chip_impl(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const char *label,
+  uint32_t bg,
+  uint32_t fg
+) {
+  int ps_sym = PS_SYM_NONE;
+  const char *mapped = pad_label_for_style(label, &ps_sym);
+  int ix0 = 0, ix1 = 0, iy0 = 0, iy1 = 0;
+  dp_font_ink_bounds(DP_FONT_11, mapped, &ix0, &ix1, &iy0, &iy1);
+  int iw = (ix1 > ix0) ? (ix1 - ix0) : dp_font_measure(DP_FONT_11, mapped);
+  int ih = iy1 - iy0;
+  int is_circle = (ps_sym != PS_SYM_NONE) || (strlen(mapped) <= 1u && iw <= 8);
+
+  if (is_circle) {
+    /* Exact 20x20 pixel circle matching :root[data-input='pad'] .key.round clip-path in global.css. */
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 6, y + 0,  8, 2, bg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 2, 14, 2, bg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 4, 16, 2, bg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 0, y + 6, 20, 8, bg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 14, 16, 2, bg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 16, 14, 2, bg);
+    dp_ui_blend_rect(fb, fb_w, fb_h, x + 6, y + 18,  8, 2, bg);
+    if (ps_sym != PS_SYM_NONE) {
+      draw_ps_symbol(fb, fb_w, fb_h, x, y, ps_sym, fg);
+    } else {
+      int tx = x + (20 - iw) / 2 - ix0;
+      int ty = (ih > 0) ? (y + (20 - ih) / 2 - iy0) : (y + 6);
+      dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, mapped);
+    }
+    return 20;
+  }
+
+  /* Crisp 24x20 (or wider for multi-word labels) notched pill so 2-char badges like RS/L1/R1/LB/RB never clip. */
+  int pill_w = (iw <= 14) ? 24 : (iw + 10);
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, pill_w - 4, 16, bg, bg, 2);
+  int tx = x + (pill_w - iw) / 2 - ix0;
+  int ty = (ih > 0) ? (y + (20 - ih) / 2 - iy0) : (y + 6);
+  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, mapped);
+  return pill_w;
+}
+
+void dp_ui_draw_pad_chip_raw(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int x,
+  int y,
+  const char *label,
+  uint32_t fg_override,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal) return;
+  uint32_t fg = fg_override ? fg_override : pal->on_chip;
+  (void)draw_pad_chip_impl(fb, fb_w, fb_h, x, y, label, pal->chip, fg);
 }
 
 typedef struct hint_def {
@@ -703,15 +1216,14 @@ int dp_ui_hint_width(dp_ui_hint_id hint, dp_ui_input_mode mode) {
   if (mode == DP_UI_INPUT_TOUCH) return 0;
   const hint_def *d = &HINT_DEFS[idx];
   if (mode == DP_UI_INPUT_PAD) {
-    if (d->pad_round && d->pad_label) return 20;
+    if (d->pad_round && d->pad_label) return dp_ui_pad_chip_width(d->pad_label);
     if (d->pad_icon >= 0) return 24;
     return 0;
   }
   return d->key_label ? dp_ui_key_width(d->key_label) : 0;
 }
 
-/* Exact 20x20 pixel circle matching :root[data-input='pad'] .key.round clip-path in global.css. */
-static void draw_round_pad_chip(
+static int draw_round_pad_chip(
   uint32_t *fb,
   int fb_w,
   int fb_h,
@@ -723,18 +1235,7 @@ static void draw_round_pad_chip(
 ) {
   uint32_t bg = active ? pal->act : pal->chip;
   uint32_t fg = active ? pal->on_act : pal->on_chip;
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 6, y + 0,  8, 2, bg);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 2, 14, 2, bg);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 4, 16, 2, bg);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 0, y + 6, 20, 8, bg);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 2, y + 14, 16, 2, bg);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 3, y + 16, 14, 2, bg);
-  dp_ui_blend_rect(fb, fb_w, fb_h, x + 6, y + 18,  8, 2, bg);
-  const char *text = label ? label : "";
-  int tw = dp_font_measure(DP_FONT_11, text);
-  int tx = x + (20 - tw) / 2;
-  int ty = y + (20 - 11 + 1) / 2 + dp_font_line_top(DP_FONT_11, 11);
-  dp_font_draw(fb, fb_w, fb_h, tx, ty, DP_FONT_11, fg, text);
+  return draw_pad_chip_impl(fb, fb_w, fb_h, x, y, label, bg, fg);
 }
 
 int dp_ui_draw_hint(
@@ -755,8 +1256,7 @@ int dp_ui_draw_hint(
   const hint_def *d = &HINT_DEFS[idx];
   if (mode == DP_UI_INPUT_PAD) {
     if (d->pad_round && d->pad_label) {
-      draw_round_pad_chip(fb, fb_w, fb_h, x, y + (box_h - 20) / 2, d->pad_label, pal, active);
-      return 20;
+      return draw_round_pad_chip(fb, fb_w, fb_h, x, y + (box_h - 20) / 2, d->pad_label, pal, active);
     }
     if (d->pad_icon >= 0) {
       int ky = y + (box_h - 22) / 2;
@@ -800,8 +1300,9 @@ void dp_ui_draw_corner(
   const dp_theme_palette *pal
 ) {
   if (!fb || !pal) return;
-  /* its colour fades to the hover colour and back in 0.15 s (.corner) */
-  double lit = ui_fade_to(0x10000u | ((uint32_t)icon << 8), hover, DP_TOK_MS_CORNER_HOVER, UI_FADE_EASE, 0);
+  /* Distinct namespace 0x20000u prevents fade-key collisions with dp_ui_draw_corner_for (0x10000u, DP_HINT_BACK == 0). */
+  uint32_t key_ch = (key && key[0]) ? (uint32_t)(unsigned char)key[0] : 0xFFu;
+  double lit = ui_fade_to(0x20000u | ((uint32_t)icon << 8) | key_ch, hover, DP_TOK_MS_CORNER_HOVER, UI_FADE_EASE, 0);
   dp_ui_draw_notched_box(fb, fb_w, fb_h, x + 2, y + 2, w - 4, h - 4, ui_mix(pal->paper, pal->hover, lit), pal->line, 2);
   int kw = dp_ui_draw_keycap(fb, fb_w, fb_h, x + 8, y + (h - 22) / 2, key, pal, 0);
   dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, x + 8 + kw + 8, y + (h - CORNER_ICON) / 2, CORNER_ICON, CORNER_ICON, icon,
@@ -842,9 +1343,10 @@ void dp_ui_draw_corner_for(
   }
 }
 
-/* the sound's and the controller's icons, 13 high and as wide as their drawings make them (.status svg) */
+/* Sound icon is 16x13 fitted; NES controller icon (12x7) is drawn at crisp integer 2x (24x14). */
 #define SOUND_ICON_W 16
-#define PAD_ICON_W 21
+#define PAD_ICON_W 24
+#define PAD_ICON_H 14
 #define STATUS_ICON_H 13
 
 void dp_ui_status_layout(int w, int top_h, int pad_connected, dp_ui_status_box *out) {
@@ -892,14 +1394,22 @@ void dp_ui_draw_status_for(
   const dp_theme_palette *pal
 ) {
   if (!fb || !box || !pal) return;
-  if (hover) dp_ui_fill_rect(fb, fb_w, fb_h, box->x, box->y, box->w, box->h, pal->hover);
+  double lit = ui_fade_to(0x30001u, hover, DP_TOK_MS_CORNER_HOVER, UI_FADE_EASE, 0);
+  if (lit > 0.0) {
+    uint8_t ha = (uint8_t)(lit * 255.0 + 0.5);
+    if (ha == 255u) {
+      dp_ui_fill_rect(fb, fb_w, fb_h, box->x, box->y, box->w, box->h, pal->hover);
+    } else if (ha > 0u) {
+      dp_ui_blend_rect(fb, fb_w, fb_h, box->x, box->y, box->w, box->h,
+                       (pal->hover & 0x00FFFFFFu) | ((uint32_t)ha << 24));
+    }
+  }
   int sx = box->x + 8;
   if (box->key) sx += dp_ui_draw_hint(fb, fb_w, fb_h, sx, box->y, box->h, DP_HINT_SOUND, mode, pal, sound_on) + 6;
   dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, sx, box->y + (box->h - STATUS_ICON_H) / 2, SOUND_ICON_W, STATUS_ICON_H,
                             sound_on ? DP_ICON_SOUND_ON : DP_ICON_SOUND_OFF, sound_on ? pal->ink : pal->dim);
   if (box->pad_w > 0) {
-    dp_ui_draw_pixel_icon_fit(fb, fb_w, fb_h, box->pad_x, (top_h - STATUS_ICON_H) / 2, box->pad_w, STATUS_ICON_H,
-                              DP_ICON_PAD, pal->ink);
+    dp_ui_draw_pixel_icon(fb, fb_w, fb_h, box->pad_x, (top_h - PAD_ICON_H) / 2, 2, DP_ICON_PAD, pal->ink);
   }
 }
 
@@ -913,6 +1423,124 @@ void dp_ui_draw_outline(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, i
   dp_ui_fill_rect(fb, fb_w, fb_h, ox + ow - thick, oy + thick, thick, oh - 2 * thick, rgba);
 }
 
+void dp_ui_draw_tooltip(
+  uint32_t *fb,
+  int fb_w,
+  int fb_h,
+  int anchor_cx,
+  int anchor_y,
+  int above,
+  const char *text,
+  const dp_theme_palette *pal
+) {
+  if (!fb || !pal || !text || !text[0] || fb_w <= 16 || fb_h <= 16) return;
+  const dp_font_style st = DP_FONT_12_5;
+  const int pad_x = 8;
+  const int ih = 22;
+  int max_iw = fb_w - 20;
+  if (max_iw < 32) max_iw = fb_w - 8;
+  int tw = dp_font_measure(st, text);
+  int iw = tw + pad_x * 2;
+  if (iw > max_iw) iw = max_iw;
+  int ow = iw + DP_TOK_FRAME_PX * 2;
+  int oh = ih + DP_TOK_FRAME_PX * 2;
+
+  int ox = anchor_cx - ow / 2;
+  if (ox < 8) ox = 8;
+  if (ox + ow > fb_w - 8) ox = fb_w - 8 - ow;
+  if (ox < 2) ox = 2;
+
+  int oy = above ? (anchor_y - 6 - oh) : (anchor_y + 6);
+  if (above && oy < 4) oy = anchor_y + 6;
+  if (oy < 4) oy = 4;
+  if (oy + oh > fb_h - 4) oy = fb_h - 4 - oh;
+  if (oy < 2) oy = 2;
+
+  int ix = ox + DP_TOK_FRAME_PX;
+  int iy = oy + DP_TOK_FRAME_PX;
+  dp_ui_draw_notched_box(fb, fb_w, fb_h, ix, iy, iw, ih, pal->paper, pal->blue, DP_TOK_FRAME_PX);
+
+  /* Small pixel pointer notch facing the anchor edge. */
+  int px = anchor_cx - 2;
+  if (px < ox + 6) px = ox + 6;
+  if (px > ox + ow - 10) px = ox + ow - 10;
+  if (above && oy + oh <= anchor_y) {
+    dp_ui_fill_rect(fb, fb_w, fb_h, px, oy + oh, 4, 2, pal->blue);
+  } else if (!above && oy >= anchor_y) {
+    dp_ui_fill_rect(fb, fb_w, fb_h, px, oy - 2, 4, 2, pal->blue);
+  }
+
+  int max_tw = iw - pad_x * 2;
+  int ty = iy + dp_font_line_top(st, ih);
+  if (tw <= max_tw) {
+    dp_font_draw(fb, fb_w, fb_h, ix + (iw - tw) / 2, ty, st, pal->ink, text);
+  } else if (max_tw > 0) {
+    dp_font_draw_clipped(fb, fb_w, fb_h, ix + pad_x, ty, max_tw, st, pal->ink, text);
+  }
+}
+
+int dp_ui_smooth_scroll_step(double *cur, double target, uint32_t dt_ms, int calm) {
+  if (!cur) return 0;
+  double diff = target - *cur;
+  if (calm || fabs(diff) <= 0.5) {
+    *cur = target;
+    return 0;
+  }
+  if (dt_ms == 0u) return 1;
+  uint32_t dt = dt_ms > 100u ? 100u : dt_ms;
+  double alpha = 1.0 - exp(-(double)dt / 65.0);
+  *cur += diff * alpha;
+  if (fabs(target - *cur) <= 0.5) {
+    *cur = target;
+    return 0;
+  }
+  return 1;
+}
+
+static const char *const UI_MONTH_NAMES[12] = {
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+};
+
+void dp_ui_format_date(const char *iso_ymd, char *out, size_t out_size) {
+  static const int MDAYS[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+  if (!iso_ymd || strlen(iso_ymd) < 10u) return;
+  if (iso_ymd[4] != '-' || iso_ymd[7] != '-') return;
+  for (int i = 0; i < 10; i++) {
+    if (i == 4 || i == 7) continue;
+    if (iso_ymd[i] < '0' || iso_ymd[i] > '9') return;
+  }
+  int y = (iso_ymd[0] - '0') * 1000 + (iso_ymd[1] - '0') * 100 +
+          (iso_ymd[2] - '0') * 10 + (iso_ymd[3] - '0');
+  int m = (iso_ymd[5] - '0') * 10 + (iso_ymd[6] - '0');
+  int d = (iso_ymd[8] - '0') * 10 + (iso_ymd[9] - '0');
+  if (m < 1 || m > 12) return;
+  int leap = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+  int max_d = MDAYS[m - 1] + (m == 2 && leap ? 1 : 0);
+  if (d < 1 || d > max_d) return;
+  snprintf(out, out_size, "%d %s %04d", d, UI_MONTH_NAMES[m - 1], y);
+}
+
+void dp_ui_format_date_ms(int64_t utc_ms, char *out, size_t out_size) {
+  if (!out || out_size == 0u) return;
+  out[0] = '\0';
+  if (utc_ms <= 0) return;
+  /* Howard Hinnant's civil-from-days algorithm: portable pure C11 UTC date. */
+  int64_t z = (utc_ms / 86400000LL) + 719468LL;
+  int64_t era = (z >= 0 ? z : z - 146096LL) / 146097LL;
+  unsigned doe = (unsigned)(z - era * 146097LL);
+  unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+  int64_t y = (int64_t)yoe + era * 400LL;
+  unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+  unsigned mp = (5u * doy + 2u) / 153u;
+  unsigned d = doy - (153u * mp + 2u) / 5u + 1u;
+  unsigned m = mp < 10u ? mp + 3u : mp - 9u;
+  if (m <= 2u) y += 1LL;
+  snprintf(out, out_size, "%u %s %lld", d, UI_MONTH_NAMES[(m - 1u) % 12u], (long long)y);
+}
+
 int dp_ui_px_icon_find(const char *name) {
   if (!name || !name[0]) return -1;
   for (int i = 0; i < DP_PIXEL_ICON_COUNT; i++) {
@@ -922,11 +1550,14 @@ int dp_ui_px_icon_find(const char *name) {
 }
 
 void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size, int index, uint32_t rgba) {
-  if (!fb || index < 0 || index >= DP_PIXEL_ICON_COUNT || size < 24) return;
-  int k = size / 24;
+  if (!fb || index < 0 || index >= DP_PIXEL_ICON_COUNT || size <= 0 || ((rgba >> 24) & 0xFFu) == 0u) return;
   const uint32_t *rows = dp_pixel_icons[index].rows;
   for (int gy = 0; gy < 24; gy++) {
+    int y0 = (gy * size * 2 + 24) / 48;
+    int y1 = ((gy + 1) * size * 2 + 24) / 48;
+    if (y1 <= y0) continue;
     uint32_t bits = rows[gy];
+    if (!bits) continue;
     int gx = 0;
     while (gx < 24) {
       if (!(bits & (1u << gx))) {
@@ -935,7 +1566,11 @@ void dp_ui_draw_px_icon(uint32_t *fb, int fb_w, int fb_h, int x, int y, int size
       }
       int run = gx;
       while (run < 24 && (bits & (1u << run))) run++;
-      dp_ui_blend_rect(fb, fb_w, fb_h, x + gx * k, y + gy * k, (run - gx) * k, k, rgba);
+      int x0 = (gx * size * 2 + 24) / 48;
+      int x1 = (run * size * 2 + 24) / 48;
+      if (x1 > x0) {
+        dp_ui_blend_rect(fb, fb_w, fb_h, x + x0, y + y0, x1 - x0, y1 - y0, rgba);
+      }
       gx = run;
     }
   }
@@ -1004,7 +1639,10 @@ void dp_ui_draw_star(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int 
     for (int gx = 0; gx < DP_UI_STAR_W; gx++) {
       char c = STAR[gy][gx];
       if (c == '.') continue;
-      uint32_t rgb = (c == 'A') ? 0x000A0A0Au : (c == 'B') ? 0x0000B8F5u : (c == 'C') ? 0x00FFFFFFu : 0x00007CB4u;
+      uint32_t rgb = (c == 'A') ? (DP_TOK_STAR_EDGE & 0x00FFFFFFu)
+                   : (c == 'B') ? (DP_TOK_STAR_GOLD & 0x00FFFFFFu)
+                   : (c == 'C') ? (DP_TOK_STAR_LIGHT & 0x00FFFFFFu)
+                                : (DP_TOK_STAR_SHADE & 0x00FFFFFFu);
       int x0 = (gx * w * 2 + DP_UI_STAR_W) / (DP_UI_STAR_W * 2);
       int x1 = ((gx + 1) * w * 2 + DP_UI_STAR_W) / (DP_UI_STAR_W * 2);
       if (x1 <= x0) continue;
@@ -1048,7 +1686,7 @@ void dp_ui_fade_buf_free(dp_ui_fade_buf *buf) {
 
 void dp_ui_fade_capture(
   dp_ui_fade_buf *buf,
-  const uint32_t *fb,
+  uint32_t *fb,
   int fb_w,
   int fb_h,
   int x,
@@ -1097,6 +1735,12 @@ void dp_ui_fade_capture(
   buf->w = cw;
   buf->top_h = tp;
   buf->bot_h = bp;
+  if (dp_canvas_on(fb)) {
+    /* what is under the whole of it: only its two edges are brought back */
+    buf->kept = (uint8_t)dp_canvas_keep((uint32_t *)fb, x0, y0, cw, ch);
+    return;
+  }
+  buf->kept = 0u;
   for (int r = 0; r < tp; r++) {
     memcpy(buf->pixels + (size_t)r * (size_t)cw,
            fb + (size_t)(y0 + r) * (size_t)fb_w + x0,
@@ -1110,7 +1754,7 @@ void dp_ui_fade_capture(
 }
 
 void dp_ui_fade_apply(
-  const dp_ui_fade_buf *buf,
+  dp_ui_fade_buf *buf,
   uint32_t *fb,
   int fb_w,
   int fb_h,
@@ -1133,6 +1777,13 @@ void dp_ui_fade_apply(
 
   int tp = buf->top_h;
   int bp = buf->bot_h;
+  if (buf->kept) {
+    for (int r = 0; r < tp; r++) dp_canvas_mix(fb, x0, y0 + r, cw, 1, 255 - ((r * 2 + 1) * 255 + tp) / (tp * 2));
+    for (int r = 0; r < bp; r++) dp_canvas_mix(fb, x0, y1 - 1 - r, cw, 1, 255 - ((r * 2 + 1) * 255 + bp) / (bp * 2));
+    dp_canvas_drop(fb);
+    buf->kept = 0u;
+    return;
+  }
   for (int r = 0; r < tp; r++) {
     int ry = y0 + r;
     if (ry < 0 || ry >= fb_h) continue;
@@ -1267,10 +1918,10 @@ void dp_ui_view_part_over(uint32_t *fb, const uint32_t *layer, const uint32_t *b
   }
 }
 
-#define DP_LABELS_OUT_MS 300u
-#define DP_LABELS_IN_MS 600u
-#define DP_LABELS_BACK_MS 110u
-#define DP_LABELS_BACK_CALM_MS 60u
+#define DP_LABELS_OUT_MS ((uint32_t)DP_TOK_MS_LABELS_OUT)
+#define DP_LABELS_IN_MS ((uint32_t)DP_TOK_MS_LABELS_IN)
+#define DP_LABELS_BACK_MS ((uint32_t)DP_TOK_MS_LABELS_BACK)
+#define DP_LABELS_BACK_CALM_MS ((uint32_t)DP_TOK_MS_LABELS_BACK_CALM)
 
 double dp_ui_labels_open_level(uint32_t ms) {
   double t = (double)ms / (double)DP_LABELS_OUT_MS;
@@ -1305,12 +1956,80 @@ void dp_ui_view_underlay_mix(uint32_t *fb, const uint32_t *full, const uint32_t 
   }
 }
 
+void dp_ui_underlay_changed(dp_ui_underlay_pics *pics) {
+  dp_canvas_forget(pics->menu_key);
+  dp_canvas_forget(pics->bare_key);
+  dp_canvas_forget(pics->labels_key);
+  pics->gen++;
+  pics->labels_made = 0;
+}
+
+void dp_ui_underlay_free(dp_ui_underlay_pics *pics) {
+  dp_ui_underlay_changed(pics);
+  free(pics->labels);
+  pics->labels = NULL;
+  pics->labels_cap = 0;
+}
+
+static int underlay_labels(dp_ui_underlay_pics *pics, const uint32_t *full, const uint32_t *bare, size_t n) {
+  if (pics->labels_made) return 1;
+  if (pics->labels_cap < n) {
+    uint32_t *grown = (uint32_t *)realloc(pics->labels, n * sizeof(uint32_t));
+    if (!grown) return 0;
+    pics->labels = grown;
+    pics->labels_cap = n;
+  }
+  for (size_t i = 0; i < n; i++) pics->labels[i] = full[i] != bare[i] ? (full[i] | 0xFF000000u) : 0u;
+  pics->labels_made = 1;
+  return 1;
+}
+
+void dp_ui_underlay_draw(dp_ui_underlay_pics *pics, uint32_t *fb, int w, int h, const uint32_t *full, const uint32_t *bare,
+                         int band_y, int band_h, int drop, int menu, int labels) {
+  if (!full) return;
+  if (!pics->menu_key) {
+    pics->menu_key = dp_canvas_key();
+    pics->bare_key = dp_canvas_key();
+    pics->labels_key = dp_canvas_key();
+  }
+  if (menu > 255) menu = 255;
+  if (labels > 255) labels = 255;
+  if (menu > 0) {
+    const dp_canvas_pic pic = { bare ? pics->bare_key : pics->menu_key, pics->gen, DP_CANVAS_KEPT, w, h, w, bare ? bare : full, NULL };
+    if (drop == 0) {
+      (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, menu);
+    } else {
+      int end = band_y + band_h > h ? h : band_y + band_h;
+      if (band_y > 0) (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, band_y, 0u, menu);
+      if (end - band_y > drop) (void)dp_canvas_pic_at(fb, w, h, 0, band_y + drop, &pic, 0, band_y, w, end - band_y - drop, 0u, menu);
+      if (end < h) (void)dp_canvas_pic_at(fb, w, h, 0, end, &pic, 0, end, w, h - end, 0u, menu);
+    }
+  }
+  if (labels > 0 && bare && underlay_labels(pics, full, bare, (size_t)w * (size_t)h)) {
+    const dp_canvas_pic pic = { pics->labels_key, pics->gen, DP_CANVAS_KEPT, w, h, w, pics->labels, NULL };
+    (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, labels);
+  }
+}
+
 void dp_ui_view_anim_free(dp_ui_view_anim *a) {
   if (!a) return;
+  dp_canvas_forget(a->underlay_key);
+  dp_canvas_forget(a->scaled_key);
   free(a->underlay);
   a->underlay = NULL;
   a->underlay_w = 0;
   a->underlay_h = 0;
+  a->underlay_key = 0u;
+  a->underlay_gen = 0u;
+  free(a->underlay_scaled);
+  a->underlay_scaled = NULL;
+  a->underlay_scaled_w = 0;
+  a->underlay_scaled_h = 0;
+  a->underlay_scaled_src_w = 0;
+  a->underlay_scaled_src_h = 0;
+  a->underlay_scaled_src_gen = 0u;
+  a->scaled_key = 0u;
+  a->scaled_gen = 0u;
   free(a->layer);
   a->layer = NULL;
   a->layer_cap = 0;
@@ -1327,15 +2046,27 @@ void dp_ui_view_anim_begin_open(
   dp_motion_pref motion
 ) {
   if (!a) return;
+  dp_canvas_settle(underlay);
   a->phase = 1;
   a->ms = 0u;
   a->open_ms = 0u;
   a->motion = motion;
   a->replacing = 0;
+  dp_canvas_forget(a->underlay_key);
+  dp_canvas_forget(a->scaled_key);
   free(a->underlay);
   a->underlay = NULL;
   a->underlay_w = 0;
   a->underlay_h = 0;
+  free(a->underlay_scaled);
+  a->underlay_scaled = NULL;
+  a->underlay_scaled_w = 0;
+  a->underlay_scaled_h = 0;
+  a->underlay_scaled_src_w = 0;
+  a->underlay_scaled_src_h = 0;
+  a->underlay_scaled_src_gen = 0u;
+  a->scaled_key = 0u;
+  a->scaled_gen = 0u;
   if (underlay && w > 0 && h > 0) {
     size_t n = (size_t)w * (size_t)h;
     a->underlay = (uint32_t *)malloc(n * sizeof(uint32_t));
@@ -1343,6 +2074,8 @@ void dp_ui_view_anim_begin_open(
       memcpy(a->underlay, underlay, n * sizeof(uint32_t));
       a->underlay_w = w;
       a->underlay_h = h;
+      if (!a->underlay_key) a->underlay_key = dp_canvas_key();
+      a->underlay_gen++;
     }
   }
 }
@@ -1391,33 +2124,118 @@ int dp_ui_view_anim_close_done(const dp_ui_view_anim *a) {
   return a && a->phase == 3;
 }
 
+static double view_underlay_open_alpha(uint32_t ms, int calm) {
+  double denom = (double)(calm ? DP_VIEW_CALM_IN_MS : DP_VIEW_MENU_FADE_MS);
+  double p = (double)ms / denom;
+  if (p < 0.0) p = 0.0;
+  if (p > 1.0) p = 1.0;
+  double e = calm ? p : ui_bezier(0.25, 0.1, 0.25, 1.0, p);
+  return 1.0 - e;
+}
+
+static double view_bar_open_alpha(uint32_t ms, dp_motion_pref motion, int replacing) {
+  if (replacing) return 1.0;
+  if (motion == DP_MOTION_CALM) {
+    double t = (double)ms / (double)DP_VIEW_CALM_IN_MS;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    return t;
+  }
+  double ub = (double)ms / (double)DP_VIEW_BAR_IN_MS;
+  if (ub < 0.0) ub = 0.0;
+  if (ub > 1.0) ub = 1.0;
+  return ui_bezier(0.2, 0.9, 0.25, 1.0, ub);
+}
+
+/* the underlay at the size of the window, in its own buffer, made again only when it or the window changes */
+static uint32_t *view_underlay_scaled(dp_ui_view_anim *a, int w, int h) {
+  if (a->underlay_scaled && a->underlay_scaled_w == w && a->underlay_scaled_h == h &&
+      a->underlay_scaled_src_w == a->underlay_w && a->underlay_scaled_src_h == a->underlay_h &&
+      a->underlay_scaled_src_gen == a->underlay_gen) {
+    return a->underlay_scaled;
+  }
+  dp_canvas_forget(a->scaled_key);
+  size_t n = (size_t)w * (size_t)h;
+  uint32_t *buf = (uint32_t *)realloc(a->underlay_scaled, n * sizeof(uint32_t));
+  if (!buf) return NULL;
+  a->underlay_scaled = buf;
+  int uw = a->underlay_w;
+  int uh = a->underlay_h;
+  for (int y = 0; y < h; y++) {
+    int sy = (int)(((int64_t)y * uh) / h);
+    if (sy >= uh) sy = uh - 1;
+    const uint32_t *urow = a->underlay + (size_t)sy * (size_t)uw;
+    uint32_t *drow = buf + (size_t)y * (size_t)w;
+    for (int x = 0; x < w; x++) {
+      int sx = (int)(((int64_t)x * uw) / w);
+      if (sx >= uw) sx = uw - 1;
+      drow[x] = urow[sx];
+    }
+  }
+  if (!a->scaled_key) a->scaled_key = dp_canvas_key();
+  a->scaled_gen++;
+  a->underlay_scaled_w = w;
+  a->underlay_scaled_h = h;
+  a->underlay_scaled_src_w = a->underlay_w;
+  a->underlay_scaled_src_h = a->underlay_h;
+  a->underlay_scaled_src_gen = a->underlay_gen;
+  return buf;
+}
+
 uint32_t *dp_ui_view_anim_begin_frame(dp_ui_view_anim *a, uint32_t *fb, int w, int h) {
   if (!fb || w <= 0 || h <= 0) return NULL;
   if (!dp_ui_view_anim_active(a)) return fb;
 
   int need = w * h;
   int calm = (a->motion == DP_MOTION_CALM);
-  if (a->underlay && a->underlay_w == w && a->underlay_h == h) {
-    double m_alpha = 0.0;
+  double m_alpha = 0.0;
+  int has_underlay = a->underlay && a->underlay_w > 0 && a->underlay_h > 0;
+  if (has_underlay) {
     if (a->phase == 1) {
-      double denom = (double)(calm ? DP_VIEW_CALM_IN_MS : DP_VIEW_MENU_FADE_MS);
-      double p = (double)a->ms / denom;
-      if (p > 1.0) p = 1.0;
-      m_alpha = 1.0 - p;
+      m_alpha = view_underlay_open_alpha(a->ms, calm);
     } else if (a->phase == 2) {
+      double from_m = view_underlay_open_alpha(a->open_ms, calm);
       double denom = (double)(calm ? DP_VIEW_CALM_OUT_MS : DP_VIEW_PART_OUT_MS);
       double p = (double)a->ms / denom;
+      if (p < 0.0) p = 0.0;
       if (p > 1.0) p = 1.0;
-      m_alpha = p;
+      double e = calm ? p : ui_bezier(0.25, 0.1, 0.25, 1.0, p);
+      m_alpha = from_m + (1.0 - from_m) * e;
     } else {
       m_alpha = 1.0;
     }
-    uint8_t ma = (uint8_t)(m_alpha * 255.0 + 0.5);
-    if (ma == 255u) {
-      memcpy(fb, a->underlay, (size_t)need * sizeof(uint32_t));
-    } else if (ma > 0u) {
+  }
+  uint8_t ma = (uint8_t)(m_alpha * 255.0 + 0.5);
+
+  if (dp_canvas_on(fb)) {
+    if (has_underlay && ma > 0u) {
+      if (a->underlay_w == w && a->underlay_h == h) {
+        if (!a->underlay_key) a->underlay_key = dp_canvas_key();
+        const dp_canvas_pic pic = { a->underlay_key, a->underlay_gen, DP_CANVAS_KEPT, w, h, w, a->underlay, NULL };
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, ma);
+      } else if (view_underlay_scaled(a, w, h)) {
+        const dp_canvas_pic pic = { a->scaled_key, a->scaled_gen, DP_CANVAS_KEPT, w, h, w, a->underlay_scaled, NULL };
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, ma);
+      }
+    }
+    if (a->phase == 3) return NULL;
+    (void)dp_canvas_group_begin(fb);
+    return fb;
+  }
+
+  if (has_underlay && ma > 0u) {
+    if (a->underlay_w == w && a->underlay_h == h) {
+      if (ma == 255u) {
+        memcpy(fb, a->underlay, (size_t)need * sizeof(uint32_t));
+      } else {
+        for (int i = 0; i < need; i++) {
+          fb[i] = ui_blend_opaque(fb[i], a->underlay[i], ma);
+        }
+      }
+    } else if (view_underlay_scaled(a, w, h)) {
+      /* Window resized while view was open: scale underlay cleanly instead of dropping to blank. */
       for (int i = 0; i < need; i++) {
-        fb[i] = ui_blend_opaque(fb[i], a->underlay[i], ma);
+        fb[i] = (ma == 255u) ? a->underlay_scaled[i] : ui_blend_opaque(fb[i], a->underlay_scaled[i], ma);
       }
     }
   }
@@ -1441,7 +2259,7 @@ void dp_ui_view_anim_end_frame(
   int top_h,
   int bot_h
 ) {
-  if (!a || !fb || !a->layer || w <= 0 || h <= 0) return;
+  if (!a || !fb || w <= 0 || h <= 0) return;
   if (a->phase != 1 && a->phase != 2) return;
 
   int calm = (a->motion == DP_MOTION_CALM);
@@ -1449,42 +2267,19 @@ void dp_ui_view_anim_end_frame(
   double t_bar = 0.0;
   int dy = 0;
 
-  if (a->phase == 1 && a->replacing) {
-    uint32_t at = a->ms + 32u;
-    t_bar = 1.0;
-    if (calm) {
-      t_body = (double)at / (double)DP_VIEW_CALM_IN_MS;
-      if (t_body > 1.0) t_body = 1.0;
-    } else {
-      double u = (double)at / (double)DP_VIEW_PART_IN_MS;
-      if (u > 1.0) u = 1.0;
-      t_body = ui_bezier(0.2, 0.9, 0.25, 1.0, u);
-      dy = (int)floor((1.0 - t_body) * 18.0 + 0.5);
-    }
-  } else if (a->phase == 1) {
-    if (calm) {
-      t_body = (double)a->ms / (double)DP_VIEW_CALM_IN_MS;
-      if (t_body > 1.0) t_body = 1.0;
-      t_bar = t_body;
-    } else {
-      double ub = (double)a->ms / (double)DP_VIEW_BAR_IN_MS;
-      if (ub > 1.0) ub = 1.0;
-      t_bar = ui_bezier(0.2, 0.9, 0.25, 1.0, ub);
-      double u = (a->ms > DP_VIEW_PART_WAIT_MS)
-        ? (double)(a->ms - DP_VIEW_PART_WAIT_MS) / (double)DP_VIEW_PART_IN_MS
-        : 0.0;
-      if (u > 1.0) u = 1.0;
-      t_body = ui_bezier(0.2, 0.9, 0.25, 1.0, u);
-      dy = (int)floor((1.0 - t_body) * 18.0 + 0.5);
-    }
+  /* Body uses viewport-scaled travel and mid-open continuity via dp_ui_view_part_pose(). */
+  dp_ui_view_part_pose(a->phase, a->ms, a->open_ms, a->motion, a->replacing, 0, w, h, &dy, &t_body);
+
+  if (a->phase == 1) {
+    t_bar = view_bar_open_alpha(a->ms, a->motion, a->replacing);
   } else {
+    double from_bar = view_bar_open_alpha(a->open_ms, a->motion, a->replacing);
     double dur = (double)(calm ? DP_VIEW_CALM_OUT_MS : DP_VIEW_PART_OUT_MS);
     double u = (double)a->ms / dur;
+    if (u < 0.0) u = 0.0;
     if (u > 1.0) u = 1.0;
     double out = calm ? u : ui_bezier(0.4, 0.0, 1.0, 1.0, u);
-    t_body = 1.0 - out;
-    t_bar = t_body;
-    dy = calm ? 0 : (int)floor(out * 10.0 + 0.5);
+    t_bar = from_bar * (1.0 - out);
   }
 
   uint8_t abody = (uint8_t)(t_body * 255.0 + 0.5);
@@ -1495,16 +2290,44 @@ void dp_ui_view_anim_end_frame(
   int bot_y = h - (bot_h > 0 ? bot_h : 0);
   if (bot_y < top_h) bot_y = top_h;
 
-  /* Body band: iterate bottom-to-top so sy = y - dy <= y always reads untouched fb[sy]. */
+  if (dp_canvas_on(fb)) {
+    int body_y0 = top_h + (dy < 0 ? -dy : 0);
+    int body_y1 = bot_y - (dy > 0 ? dy : 0);
+    if (abody > 0u && body_y1 > body_y0) {
+      dp_canvas_group_put(fb, 0, body_y0, w, body_y1 - body_y0, 0, dy, abody);
+    }
+    if (abar > 0u) {
+      if (top_h > 0) dp_canvas_group_put(fb, 0, 0, w, top_h, 0, 0, abar);
+      if (bot_y < h) dp_canvas_group_put(fb, 0, bot_y, w, h - bot_y, 0, 0, abar);
+    }
+    dp_canvas_group_end(fb);
+    return;
+  }
+  if (!a->layer) return;
+
+  /* Body band: iterate so sy = y - dy always reads untouched fb[sy]. */
   if (abody > 0u) {
-    for (int y = bot_y - 1; y >= top_h; y--) {
-      int sy = y - dy;
-      if (sy < top_h || sy >= bot_y) continue;
-      const uint32_t *src = a->layer + (size_t)sy * (size_t)w;
-      const uint32_t *ref = fb + (size_t)sy * (size_t)w;
-      uint32_t *dst = fb + (size_t)y * (size_t)w;
-      for (int x = 0; x < w; x++) {
-        if (src[x] != ref[x]) dst[x] = ui_blend_opaque(dst[x], src[x], abody);
+    if (dy >= 0) {
+      for (int y = bot_y - 1; y >= top_h; y--) {
+        int sy = y - dy;
+        if (sy < top_h || sy >= bot_y) continue;
+        const uint32_t *src = a->layer + (size_t)sy * (size_t)w;
+        const uint32_t *ref = fb + (size_t)sy * (size_t)w;
+        uint32_t *dst = fb + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+          if (src[x] != ref[x]) dst[x] = ui_blend_opaque(dst[x], src[x], abody);
+        }
+      }
+    } else {
+      for (int y = top_h; y < bot_y; y++) {
+        int sy = y - dy;
+        if (sy < top_h || sy >= bot_y) continue;
+        const uint32_t *src = a->layer + (size_t)sy * (size_t)w;
+        const uint32_t *ref = fb + (size_t)sy * (size_t)w;
+        uint32_t *dst = fb + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+          if (src[x] != ref[x]) dst[x] = ui_blend_opaque(dst[x], src[x], abody);
+        }
       }
     }
   }
@@ -1576,9 +2399,25 @@ void dp_ui_draw_opening_cover(
   const int line_h = 20;
   const int back_inner_h = DP_TOK_BO_BACK_H;
   const int back_outer_h = back_inner_h + DP_TOK_FRAME_PX * 2;
-  int total_h = mark_sz + gap + line_h + (show_back ? (gap + back_outer_h) : 0);
-  int top_y = (h - total_h) / 2;
-  if (top_y < 16) top_y = 16;
+
+  /* Keep mark & title anchored when .bo-back appears; on very short viewports ease top_y smoothly over 240 ms. */
+  int base_h = mark_sz + gap + line_h;
+  int base_top = (h - base_h) / 2;
+  if (base_top < 16) base_top = 16;
+  int top_y = base_top;
+  double back_ease = 1.0;
+  if (show_back) {
+    if (motion != DP_MOTION_CALM && elapsed_ms < (uint32_t)(DP_TOK_MS_COVER_BACK_WAIT + DP_VIEW_BAR_IN_MS)) {
+      double bt = (double)(elapsed_ms - (uint32_t)DP_TOK_MS_COVER_BACK_WAIT) / (double)DP_VIEW_BAR_IN_MS;
+      back_ease = ui_bezier(0.2, 0.9, 0.25, 1.0, bt);
+    }
+    int full_h = base_h + gap + back_outer_h;
+    if (base_top + full_h > h - 16) {
+      int target_top = (h - full_h) / 2;
+      if (target_top < 16) target_top = 16;
+      top_y = base_top + (int)floor((double)(target_top - base_top) * back_ease + 0.5);
+    }
+  }
 
   /* 64x64 La Plata dolphin mark in dark palette on night */
   int mx = (w - mark_sz) / 2;
@@ -1597,7 +2436,7 @@ void dp_ui_draw_opening_cover(
     }
   }
 
-  /* "Opening <title>" + fixed 3ch animated dots slot (.bo-line, 14px/20px, #8fd1ff) */
+  /* "Opening <title>" + animated dots slot when not Calm and not truncated (avoids double ellipsis). */
   char line[192];
   const char *prefix = "Opening ";
   const char *title = (game_title && game_title[0]) ? game_title : "game";
@@ -1608,16 +2447,21 @@ void dp_ui_draw_opening_cover(
   memcpy(line + plen, title, tlen);
   line[plen + tlen] = '\0';
 
+  int raw_w = dp_font_measure(DP_FONT_14, line);
+  int dots_slot = (motion != DP_MOTION_CALM) ? dp_font_measure(DP_FONT_14, "...") : 0;
+  int max_avail = w - 48;
+  if (max_avail < 40) max_avail = 40;
+  int truncated = (raw_w + dots_slot > max_avail) ? 1 : 0;
+  int dots_w = truncated ? 0 : dots_slot;
+  int max_line_w = max_avail - dots_w;
+  if (max_line_w < 40) max_line_w = 40;
+  int text_w = (raw_w > max_line_w) ? max_line_w : raw_w;
+
   const char *dots = "";
-  if (motion != DP_MOTION_CALM) {
+  if (!truncated && motion != DP_MOTION_CALM) {
     static const char *const DOTS[4] = {"", ".", "..", "..."};
     dots = DOTS[((elapsed_ms - (uint32_t)DP_TOK_MS_COVER_WAIT) / (uint32_t)DP_TOK_MS_COVER_DOT_STEP) % 4u];
   }
-  int dots_w = dp_font_measure(DP_FONT_14, "...");
-  int max_line_w = w - 48 - dots_w;
-  if (max_line_w < 40) max_line_w = 40;
-  int text_w = dp_font_measure(DP_FONT_14, line);
-  if (text_w > max_line_w) text_w = max_line_w;
 
   int full_w = text_w + dots_w;
   int lx = (w - full_w) / 2;
@@ -1626,7 +2470,7 @@ void dp_ui_draw_opening_cover(
   dp_font_draw_clipped(fb, w, h, lx, ly, max_line_w, DP_FONT_14, ink, line);
   if (dots[0]) dp_font_draw(fb, w, h, lx + text_w, ly, DP_FONT_14, ink, dots);
 
-  /* .bo-back button revealed after 6000 ms */
+  /* .bo-back button revealed after 6000 ms (back_hover: bit 0 = hovered, bit 1 = pressed shift) */
   if (show_back) {
     int hw = dp_ui_hint_width(DP_HINT_BACK, input_mode);
     int pad_x = (hw > 0) ? 10 : 16;
@@ -1634,35 +2478,44 @@ void dp_ui_draw_opening_cover(
     int bw = inner_w + 4;
     int bh = back_outer_h;
     int bx = (w - bw) / 2;
-    int by = my + mark_sz + gap + line_h + gap;
-    uint32_t bg = back_hover ? sky_hover : sky;
+    int pressed = (back_hover & 2) ? 1 : 0;
+    int by = my + mark_sz + gap + line_h + gap + (pressed ? 1 : 0);
+
+    double hlit = ui_fade_to(0x40001u, (back_hover != 0), DP_TOK_MS_CORNER_HOVER, UI_FADE_EASE, 0);
+    uint32_t bg_solid = ui_mix(sky, sky_hover, hlit);
+    uint8_t ba = (uint8_t)(back_ease * 255.0 + 0.5);
+    uint32_t bg = (ba < 255u) ? ui_blend_opaque(night, bg_solid, ba) : bg_solid;
+    uint32_t fg = (ba < 255u) ? ui_blend_opaque(night, on_sky, ba) : on_sky;
     dp_ui_draw_notched_box(fb, w, h, bx + 2, by + 2, inner_w, back_inner_h, bg, bg, 2);
 
     /* Keycap / pad hint inside .bo-back uses rgba(10, 23, 56, 0.14) over bg with #0a1738 ink */
     dp_theme_palette back_pal = *dp_theme_palette_for(DP_THEME_MODE_DARK);
-    back_pal.chip = ui_blend_opaque(bg, on_sky, 36u); /* ~0.14 alpha */
-    back_pal.on_chip = on_sky;
+    back_pal.chip = ui_blend_opaque(bg, fg, 36u); /* ~0.14 alpha */
+    back_pal.on_chip = fg;
     back_pal.act = back_pal.chip;
-    back_pal.on_act = on_sky;
+    back_pal.on_act = fg;
 
     if (hw > 0) {
       int cx = bx + 2 + pad_x;
       dp_ui_draw_hint(fb, w, h, cx, by, bh, DP_HINT_BACK, input_mode, &back_pal, 0);
       dp_ui_draw_pixel_icon_fit(
         fb, w, h, cx + hw + 10, by + (bh - CORNER_ICON) / 2,
-        CORNER_ICON, CORNER_ICON, DP_ICON_BACK, on_sky
+        CORNER_ICON, CORNER_ICON, DP_ICON_BACK, fg
       );
     } else {
       dp_ui_draw_pixel_icon_fit(
         fb, w, h, bx + (bw - CORNER_ICON) / 2, by + (bh - CORNER_ICON) / 2,
-        CORNER_ICON, CORNER_ICON, DP_ICON_BACK, on_sky
+        CORNER_ICON, CORNER_ICON, DP_ICON_BACK, fg
       );
     }
-    if (back_focused) dp_ui_draw_outline(fb, w, h, bx + 2, by + 2, inner_w, back_inner_h, 5, 2, sky);
+    if (back_focused) {
+      uint32_t fcol = (ba < 255u) ? ui_blend_opaque(night, sky, ba) : sky;
+      dp_ui_draw_outline(fb, w, h, bx + 2, by + 2, inner_w, back_inner_h, 5, DP_TOK_FOCUS_THICK, fcol);
+    }
 
     if (out_back_rect) {
       out_back_rect[0] = bx;
-      out_back_rect[1] = by;
+      out_back_rect[1] = by - (pressed ? 1 : 0);
       out_back_rect[2] = bw;
       out_back_rect[3] = bh;
     }

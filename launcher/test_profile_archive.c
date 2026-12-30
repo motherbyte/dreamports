@@ -14,6 +14,7 @@
 #include "achievements.h"
 #include "controls.h"
 #include "disc_hash.h"
+#include "media.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "settings_ui.h"
@@ -170,10 +171,12 @@ static int test_path_allowlist(void) {
   CHECK(dp_profile_archive_path_valid("settings.tsv") == 1, "settings.tsv allowed");
   CHECK(dp_profile_archive_path_valid("controls.tsv") == 1, "controls.tsv allowed");
   CHECK(dp_profile_archive_path_valid("achievements.jsonl") == 1, "achievements.jsonl allowed");
+  CHECK(dp_profile_archive_path_valid("history.tsv") == 1, "history.tsv allowed");
   CHECK(dp_profile_archive_path_valid("saves/a.sav") == 1, "single-char game id allowed");
   CHECK(dp_profile_archive_path_valid("saves/sonic-advance.sav") == 1, "sonic-advance save allowed");
 
   CHECK(dp_profile_archive_path_valid("copies.tsv") == 0, "copies.tsv excluded");
+  CHECK(dp_profile_archive_path_valid("window.tsv") == 0, "window.tsv, which is this computer's, excluded");
   CHECK(dp_profile_archive_path_valid("saves/sonic-advance.sav.bak") == 0, "backup excluded");
   CHECK(dp_profile_archive_path_valid("settings.tsv.tmp") == 0, "tmp excluded");
   CHECK(dp_profile_archive_path_valid("token.txt") == 0, "token excluded");
@@ -225,32 +228,51 @@ static int test_round_trip_and_privacy(const char *root) {
   }
   dp_achievements_free(&ach);
 
-  char save1[DP_PROFILE_PATH_MAX + 64u], save2[DP_PROFILE_PATH_MAX + 64u];
-  if (!dp_profile_save_path(src, "sonic-advance", save1, sizeof save1) ||
-      !dp_profile_save_path(src, "ghosts-n-goblins", save2, sizeof save2)) goto out;
+  char *save1 = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *save2 = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *bak_p = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *tmp_p = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  char *tok_p = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  if (!save1 || !save2 || !bak_p || !tmp_p || !tok_p) {
+    free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+    goto out;
+  }
+  if (!dp_profile_save_path(src, "sonic-advance", save1, DP_PROFILE_PATH_MAX + 64u) ||
+      !dp_profile_save_path(src, "ghosts-n-goblins", save2, DP_PROFILE_PATH_MAX + 64u)) {
+    free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+    goto out;
+  }
   const uint8_t sv1[] = { 0x53, 0x41, 0x56, 0x31, 0xAA, 0xBB };
   const uint8_t sv2[] = { 0x47, 0x4E, 0x47, 0x32 };
-  if (!write_bytes(save1, sv1, sizeof sv1) || !write_bytes(save2, sv2, sizeof sv2)) goto out;
+  if (!write_bytes(save1, sv1, sizeof sv1) || !write_bytes(save2, sv2, sizeof sv2)) {
+    free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+    goto out;
+  }
 
   /* Sensitive / non-portable files that MUST NEVER appear in exported bytes */
   const char *secret_copies = "/home/alice/secret-rom.gba\tsonic\tsha1\n";
   const char *secret_bak = "OLD_BACKUP_SECRET";
   const char *secret_tmp = "TEMP_SECRET_DATA";
   const char *secret_tok = "AUTH_SECRET_TOKEN_XYZ";
-  char bak_p[DP_PROFILE_PATH_MAX + 64u], tmp_p[DP_PROFILE_PATH_MAX + 64u], tok_p[DP_PROFILE_PATH_MAX + 64u];
-  snprintf(bak_p, sizeof bak_p, "%s/sonic-advance.sav.bak", src->saves_dir);
-  snprintf(tmp_p, sizeof tmp_p, "%s.tmp", src->settings_path);
-  snprintf(tok_p, sizeof tok_p, "%s/token.txt", src->dir);
-  if (!write_bytes(src->copies_path, secret_copies, strlen(secret_copies)) ||
-      !write_bytes(bak_p, secret_bak, strlen(secret_bak)) ||
-      !write_bytes(tmp_p, secret_tmp, strlen(secret_tmp)) ||
-      !write_bytes(tok_p, secret_tok, strlen(secret_tok))) goto out;
+  snprintf(bak_p, DP_PROFILE_PATH_MAX + 64u, "%s/sonic-advance.sav.bak", src->saves_dir);
+  snprintf(tmp_p, DP_PROFILE_PATH_MAX + 64u, "%s.tmp", src->settings_path);
+  snprintf(tok_p, DP_PROFILE_PATH_MAX + 64u, "%s/token.txt", src->dir);
+  int wrote_secrets = write_bytes(src->copies_path, secret_copies, strlen(secret_copies)) &&
+                      write_bytes(bak_p, secret_bak, strlen(secret_bak)) &&
+                      write_bytes(tmp_p, secret_tmp, strlen(secret_tmp)) &&
+                      write_bytes(tok_p, secret_tok, strlen(secret_tok));
+  free(save1); free(save2); free(bak_p); free(tmp_p); free(tok_p);
+  if (!wrote_secrets) goto out;
 
 #ifndef _WIN32
-  char outside_p[1024], symlink_save[DP_PROFILE_PATH_MAX + 64u];
+  char outside_p[1024];
+  char *symlink_save = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  if (!symlink_save) goto out;
   snprintf(outside_p, sizeof outside_p, "%s/outside.bin", root);
-  snprintf(symlink_save, sizeof symlink_save, "%s/sym-escape.sav", src->saves_dir);
-  if (!write_bytes(outside_p, "OUTSIDE_SYMLINK_SECRET", 22u) || symlink(outside_p, symlink_save) != 0) goto out;
+  snprintf(symlink_save, DP_PROFILE_PATH_MAX + 64u, "%s/sym-escape.sav", src->saves_dir);
+  int sym_ok = write_bytes(outside_p, "OUTSIDE_SYMLINK_SECRET", 22u) && symlink(outside_p, symlink_save) == 0;
+  free(symlink_save);
+  if (!sym_ok) goto out;
 #endif
 
   uint32_t st_saves = 0u, st_ach = 0u;
@@ -331,8 +353,8 @@ static int test_non_destructive_merge(const char *root) {
   const char *local_copies = "/home/bob/bob.gba\tsonic\tabcd\n";
   if (!write_bytes(mp->copies_path, local_copies, strlen(local_copies))) goto out;
 
-  char s1[DP_PROFILE_PATH_MAX + 64u], s2[DP_PROFILE_PATH_MAX + 64u], s3[DP_PROFILE_PATH_MAX + 64u];
-  char s1_bak[DP_PROFILE_PATH_MAX + 80u], s2_bak[DP_PROFILE_PATH_MAX + 80u];
+  char s1[1024], s2[1024], s3[1024];
+  char s1_bak[1040], s2_bak[1040];
   if (!dp_profile_save_path(mp, "sonic-advance", s1, sizeof s1) ||
       !dp_profile_save_path(mp, "ghosts-n-goblins", s2, sizeof s2) ||
       !dp_profile_save_path(mp, "local-only", s3, sizeof s3)) goto out;
@@ -411,6 +433,76 @@ static int check_sentinel_untouched(const char *set_p, const char *sav_p) {
         "sentinel save untouched");
   free(buf);
   return 0;
+}
+
+static int test_repeat_backups_and_local_settings(const char *root) {
+  int rc = 1;
+  char arch[1024], prof_dir[1024], err[256];
+  snprintf(arch, sizeof arch, "%s/out1.dpprofile", root);
+  snprintf(prof_dir, sizeof prof_dir, "%s/repeat_prof", root);
+
+  dp_profile *p = (dp_profile *)calloc(1u, sizeof *p);
+  uint8_t *buf = NULL;
+  if (!p) goto out;
+  if (!dp_profile_init(p, prof_dir, 1, err, sizeof err)) goto out;
+
+  /* Machine-local display and server keys should survive importing settings.tsv over an existing profile. */
+  p->settings.window_scale = 4;
+  p->settings.integer_scale = 0;
+  p->settings.display_scale = DP_DISPLAY_SCALE_FIT;
+  snprintf(p->settings.theme, sizeof p->settings.theme, "light");
+  snprintf(p->settings.server_url, sizeof p->settings.server_url, "https://local-sync.example");
+  snprintf(p->settings.releases_url, sizeof p->settings.releases_url, "https://local-rel.example/dist");
+  if (!dp_profile_save_settings(p, err, sizeof err)) goto out;
+
+  char sav1[1024];
+  char bak0[1040];
+  char bak1[1040];
+  char set_bak[DP_PROFILE_PATH_MAX + 16u];
+  if (!dp_profile_save_path(p, "sonic-advance", sav1, sizeof sav1)) goto out;
+  snprintf(bak0, sizeof bak0, "%s.bak", sav1);
+  snprintf(bak1, sizeof bak1, "%s.bak.1", sav1);
+  snprintf(set_bak, sizeof set_bak, "%s.bak", p->settings_path);
+
+  const uint8_t local_a[] = { 0x11, 0x22, 0x33 };
+  const uint8_t local_b[] = { 0x44, 0x55, 0x66, 0x77 };
+  if (!write_bytes(sav1, local_a, sizeof local_a)) goto out;
+
+  dp_profile_archive_summary sum1;
+  if (!dp_profile_import(p, arch, &sum1, err, sizeof err)) goto out;
+  if (sum1.backup_count != 1u) goto out;
+
+  /* Verify settings.tsv.bak was written and machine-local keys were preserved while portable theme updated. */
+  size_t blen = 0u;
+  if (!read_bytes(set_bak, &buf, &blen) || !buf_contains_ascii(buf, blen, "local-sync.example")) goto out;
+  free(buf); buf = NULL;
+
+  if (!dp_profile_load_settings(p, err, sizeof err)) goto out;
+  if (p->settings.window_scale != 4 || p->settings.integer_scale != 0 ||
+      p->settings.display_scale != DP_DISPLAY_SCALE_FIT ||
+      strcmp(p->settings.server_url, "https://local-sync.example") != 0 ||
+      strcmp(p->settings.releases_url, "https://local-rel.example/dist") != 0 ||
+      strcmp(p->settings.theme, "dark") != 0) {
+    goto out;
+  }
+
+  /* Modify local save again and re-import: first .sav.bak must stay intact and second goes to .sav.bak.1. */
+  if (!write_bytes(sav1, local_b, sizeof local_b)) goto out;
+  dp_profile_archive_summary sum2;
+  if (!dp_profile_import(p, arch, &sum2, err, sizeof err)) goto out;
+  if (sum2.backup_count != 1u) goto out;
+
+  if (!read_bytes(bak0, &buf, &blen) || blen != sizeof local_a || memcmp(buf, local_a, blen) != 0) goto out;
+  free(buf); buf = NULL;
+  if (!read_bytes(bak1, &buf, &blen) || blen != sizeof local_b || memcmp(buf, local_b, blen) != 0) goto out;
+  free(buf); buf = NULL;
+
+  rc = 0;
+out:
+  free(buf);
+  free(p);
+  if (rc != 0) fprintf(stderr, "FAIL in test_repeat_backups_and_local_settings\n");
+  return rc;
 }
 
 static int test_adversarial_validation(const char *root) {
@@ -559,6 +651,23 @@ static int test_settings_ui(void) {
   CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_VOLUME_UP, "vol up");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move mute row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "mute toggle");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move full screen row");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE, "full screen toggle");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE, "full screen sideways");
+  /* where the launcher always fills the screen, there's no such row: up and down go past it, and the box is shorter */
+  int with_row = dp_settings_ui_scroll_pixels(ui, 100000) ? ui->scroll_px : 0;
+  dp_settings_ui_set_can_fullscreen(ui, 0);
+  (void)dp_settings_ui_scroll_pixels(ui, 100000);
+  CHECK(with_row - ui->scroll_px >= 40, "the page is a row shorter without it");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "up from there is mute");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_SCALE_TOGGLE, "and down from it is past it");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_MUTE_TOGGLE, "back up past it too");
+  dp_settings_ui_set_can_fullscreen(ui, 1);
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_FULLSCREEN_TOGGLE, "and here it's back");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move scale row");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_SCALE_TOGGLE, "scale toggle");
   CHECK(dp_settings_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE, "move button opacity row");
@@ -577,6 +686,133 @@ static int test_settings_ui(void) {
   return 0;
 }
 
+static int test_history_archive_and_png_roundtrip(const char *root) {
+  char err[256];
+  char p1_dir[1024], p2_dir[1024], arch_a[1024], arch_b[1024], png_p[1024], bad_arch[1024];
+  snprintf(p1_dir, sizeof p1_dir, "%s/hist_p1", root);
+  snprintf(p2_dir, sizeof p2_dir, "%s/hist_p2", root);
+  snprintf(arch_a, sizeof arch_a, "%s/hist_a.dpprofile", root);
+  snprintf(arch_b, sizeof arch_b, "%s/hist_b.dpprofile", root);
+  snprintf(png_p, sizeof png_p, "%s/roundtrip.png", root);
+  snprintf(bad_arch, sizeof bad_arch, "%s/bad_hist.dpprofile", root);
+
+  dp_profile *p1 = (dp_profile *)calloc(1u, sizeof *p1);
+  dp_profile *p2 = (dp_profile *)calloc(1u, sizeof *p2);
+  CHECK(p1 && p2, "alloc profiles for history test");
+  CHECK(dp_profile_init(p1, p1_dir, 1, err, sizeof err), "init p1");
+  CHECK(dp_profile_init(p2, p2_dir, 1, err, sizeof err), "init p2");
+
+  CHECK(dp_profile_record_play(p1, "sonic-advance", 300u, 1700000100000ULL), "record sonic play p1");
+  CHECK(dp_profile_set_favorite(p1, "sonic-advance", 1), "fav sonic p1");
+  CHECK(dp_profile_record_play(p1, "advance-wars", 60u, 1700000050000ULL), "record aw play p1");
+
+  /* Export p1 -> arch_a, import into empty p2, export -> arch_b: deterministic byte-identical! */
+  CHECK(dp_profile_export(p1, arch_a, NULL, err, sizeof err), "export p1 with history");
+  CHECK(dp_profile_import(p2, arch_a, NULL, err, sizeof err), "import into p2");
+  CHECK(dp_profile_export(p2, arch_b, NULL, err, sizeof err), "re-export p2");
+  uint8_t *ba = NULL, *bb = NULL;
+  size_t la = 0u, lb = 0u;
+  CHECK(read_bytes(arch_a, &ba, &la) && read_bytes(arch_b, &bb, &lb), "read archives");
+  CHECK(la == lb && memcmp(ba, bb, la) == 0, "history archive round-trip is deterministic");
+  free(ba);
+  free(bb);
+
+  /* Non-destructive merge: p2 adds local play time & a new game, re-import arch_a keeps max & union */
+  CHECK(dp_profile_record_play(p2, "sonic-advance", 200u, 1700000200000ULL), "extra play on p2");
+  CHECK(dp_profile_record_play(p2, "local-game", 90u, 1700000300000ULL), "local game on p2");
+  CHECK(dp_profile_import(p2, arch_a, NULL, err, sizeof err), "re-import arch_a into p2");
+  dp_history_store hs;
+  dp_history_store_init(&hs);
+  CHECK(dp_profile_load_history(p2, &hs, err, sizeof err), "load merged history");
+  const dp_history_entry *es = dp_profile_get_history(&hs, "sonic-advance");
+  const dp_history_entry *el = dp_profile_get_history(&hs, "local-game");
+  CHECK(es && es->play_time_sec == 500u && es->launches == 2u && es->last_played_ms == 1700000200000ULL && es->favorite == 1,
+        "history merge keeps max stats and favorite");
+  CHECK(el && el->play_time_sec == 90u && el->launches == 1u, "history merge preserves local-only game");
+  dp_history_store_free(&hs);
+
+  /* Corrupt history.tsv in archive fails pre-flight validation */
+  const char *bad_h = "dp-history-v1\nsonic-advance\tnot-a-number\t1\t1\t0\n";
+  raw_entry_spec bh = { (const uint8_t *)"history.tsv", 11u, (const uint8_t *)bad_h, strlen(bad_h), 0u };
+  CHECK(write_synthetic_archive(bad_arch, DP_PROFILE_ARCHIVE_MAGIC, 1u, 1u, &bh, 1u, 0), "write bad hist archive");
+  CHECK(!dp_profile_import(p2, bad_arch, NULL, err, sizeof err), "corrupt history.tsv rejected pre-flight");
+
+  /* PNG writer round-trip with dp_media_load_png_file: small strided image + >65535B multi-block image */
+  {
+    const int w = 7, h = 5, stride = 11;
+    uint32_t src_px[5 * 11];
+    memset(src_px, 0xCC, sizeof src_px);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        uint8_t r = (uint8_t)(x * 37);
+        uint8_t g = (uint8_t)(y * 51);
+        uint8_t b = (uint8_t)((x + y) * 23);
+        uint8_t a = (uint8_t)((x == 0) ? 0u : ((y == 2) ? 128u : 255u));
+        src_px[y * stride + x] = ((uint32_t)a << 24) | ((uint32_t)b << 16) | ((uint32_t)g << 8) | r;
+      }
+    }
+    CHECK(dp_media_write_png(png_p, src_px, w, h, stride, err, sizeof err), "dp_media_write_png small strided");
+    dp_media_frame dec;
+    CHECK(dp_media_load_png_file(png_p, &dec, err, sizeof err), "dp_media_load_png_file small strided");
+    CHECK(dec.width == w && dec.height == h && dec.pixels != NULL, "decoded small dimensions");
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        CHECK(dec.pixels[y * w + x] == src_px[y * stride + x], "small PNG pixel exact match");
+      }
+    }
+    dp_media_frame_free(&dec);
+  }
+  {
+    /* 160x120 = 76,920 raw scanline bytes (> 65535 stored-block boundary, exercises 2 deflate blocks) */
+    const int w = 160, h = 120;
+    uint32_t *big = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+    CHECK(big != NULL, "alloc big PNG buffer");
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        uint8_t r = (uint8_t)((x * 3 + y) & 0xFF);
+        uint8_t g = (uint8_t)((y * 5 + 17) & 0xFF);
+        uint8_t b = (uint8_t)(((x ^ y) * 7) & 0xFF);
+        big[y * w + x] = 0xFF000000u | ((uint32_t)b << 16) | ((uint32_t)g << 8) | r;
+      }
+    }
+    CHECK(dp_media_write_png(png_p, big, w, h, w, err, sizeof err), "dp_media_write_png multi-block");
+    dp_media_frame dec;
+    CHECK(dp_media_load_png_file(png_p, &dec, err, sizeof err), "dp_media_load_png_file multi-block");
+    CHECK(dec.width == w && dec.height == h &&
+          memcmp(dec.pixels, big, (size_t)w * (size_t)h * sizeof(uint32_t)) == 0,
+          "multi-block PNG exact pixel round-trip");
+    dp_media_frame_free(&dec);
+
+    /* Screenshot + Save-State thumbnail PNGs written by profile.c decode bit-for-bit via dp_media_load_png_file */
+    char shot_path[1024];
+    CHECK(dp_profile_save_screenshot(p1, "sonic-advance", big, w, h, w, shot_path, sizeof shot_path, err, sizeof err),
+          "save screenshot");
+    CHECK(dp_media_load_png_file(shot_path, &dec, err, sizeof err), "decode saved screenshot PNG");
+    CHECK(dec.width == w && dec.height == h &&
+          memcmp(dec.pixels, big, (size_t)w * (size_t)h * sizeof(uint32_t)) == 0,
+          "saved screenshot PNG pixel exact match");
+    dp_media_frame_free(&dec);
+
+    const uint8_t sblob[4] = { 1, 2, 3, 4 };
+    CHECK(dp_profile_save_state(p1, "sonic-advance", 0, sblob, sizeof sblob, big, w, h, w, 12345ULL, err, sizeof err),
+          "save state with thumb");
+    dp_state_slot_info *slots = (dp_state_slot_info *)calloc(DP_STATE_SLOT_COUNT, sizeof *slots);
+    CHECK(slots != NULL && dp_profile_list_states(p1, "sonic-advance", slots) && slots[0].thumb_path[0],
+          "list saved state thumb");
+    CHECK(dp_media_load_png_file(slots[0].thumb_path, &dec, err, sizeof err), "decode state thumb PNG");
+    CHECK(dec.width == w && dec.height == h &&
+          memcmp(dec.pixels, big, (size_t)w * (size_t)h * sizeof(uint32_t)) == 0,
+          "state thumbnail PNG pixel exact match");
+    dp_media_frame_free(&dec);
+    free(slots);
+    free(big);
+  }
+
+  free(p2);
+  free(p1);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   if (test_path_allowlist() != 0) return 1;
   if (test_settings_ui() != 0) return 1;
@@ -585,7 +821,9 @@ int main(int argc, char **argv) {
     (void)mk_dir(argv[2]);
     if (test_round_trip_and_privacy(argv[2]) != 0) return 1;
     if (test_non_destructive_merge(argv[2]) != 0) return 1;
+    if (test_repeat_backups_and_local_settings(argv[2]) != 0) return 1;
     if (test_adversarial_validation(argv[2]) != 0) return 1;
+    if (test_history_archive_and_png_roundtrip(argv[2]) != 0) return 1;
   }
 
   printf("profile archive tests passed\n");

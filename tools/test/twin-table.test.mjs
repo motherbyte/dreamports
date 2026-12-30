@@ -9,6 +9,7 @@ import { strict as assert } from 'node:assert';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildWasm, twinsHeader } from '../lib/c.mjs';
+import { asTheGameReads, TABLE, twinTable, WRITES_TABLE } from '../lib/twin-table.mjs';
 import { wasm2c } from '../lib/wasm2c.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 
@@ -71,6 +72,87 @@ test('a call through an address with no twin stops the game naming the address',
 });
 
 after(() => rmSync(work, { recursive: true, force: true }));
+
+test('C as the game reads it has none of the lines only the original\'s compiler does', () => {
+  const read = asTheGameReads(['#ifdef MATCHING', 'a', '#if X', 'b', '#endif', '#else', 'c', '#endif', '#ifndef MATCHING', 'd', '#else // MATCHING', 'e', '#endif', '#if !defined(MATCHING)', 'f', '#endif', '#if defined(X)', 'g', '#else', 'h', '#endif'].join('\n'));
+  assert.deepEqual(read.split('\n').filter(line => line && !line.startsWith('#')), ['c', 'd', 'f', 'g', 'h']);
+});
+
+// a made-up game's files, with a twin declared each way one can be: by a header, two of them on one line, by none, with a
+// struct or a type its file names for itself, written twice, for each compiler, and for the original's compiler alone
+const FILES = {
+  'console.h': '#ifndef CONSOLE_H\n#define CONSOLE_H\n#include "twins.h"\ntypedef int s32;\n#endif\n',
+  // a header that names a struct another defines, and comes before it
+  'a.h': '#ifndef A_H\n#define A_H\ns32 First(struct Thing *thing), Second(void);\n#ifdef MATCHING\nint Third(char nothing);\n#endif\n#endif\n',
+  'thing.h': '#ifndef THING_H\n#define THING_H\nstruct Thing { s32 number; };\ns32 Sixth(const struct Thing *thing);\n#endif\n',
+  'unasked.h': '#error a header that declares no twin is not included\n',
+  'a.c': '#include "console.h"\n#include "thing.h"\n#include "a.h"\n/** First, 0x08000100 */\ns32 First(struct Thing *thing) { return thing->number; }\n/** 0x08000140 */\ns32 Second(void) { return 2; }\n',
+  'b.c': `#include "console.h"
+#include "thing.h"
+struct Own { s32 number; };
+typedef s32 (*Reader)(struct Own *own, long long far);
+/** 0x08000180 */
+#ifdef MATCHING
+asm("Third:");
+s32 Third(void) { return 0; }
+#else
+s32 Third(Reader reader, struct Own *own,
+          long long far) {
+  return reader(own, far);
+}
+#endif
+/** 0x080001C0 */
+extern inline void Fourth(void) {}
+/** 0x08000200 */
+static s32 Fifth(void) { return 5; }
+/** 0x08000240 */
+s32 Sixth(const struct Thing *thing) { return thing->number + Fifth(); }
+#ifdef MATCHING
+/** 0x08000280 */
+void *Seventh(void *to, unsigned long size) { return to; }
+#endif
+`,
+};
+const LISTED = ['First', 'Second', 'Third', 'Fourth', 'Sixth', 'Seventh'];
+const some = end => new Map(Object.entries(FILES).filter(([name]) => name.endsWith(end)).map(([name, text]) => [`/game/src/${name}`, text]));
+
+test('the table\'s file takes in the headers that declare a twin, and copies the rest from where they are defined', () => {
+  const text = twinTable(LISTED, some('.c'), some('.h'));
+  assert.deepEqual([...text.matchAll(/^#include "(.*)"$/gm)].map(([, name]) => name), ['twins.h', 'console.h', 'a.h', 'thing.h']);
+  assert.match(text, /^typedef s32 \(\*Reader\)\(struct Own \*own, long long far\);$/m);
+  assert.match(text, /^s32 Third\(Reader reader, struct Own \*own, long long far\);\nvoid Fourth\(void\);\nvoid \*Seventh\(void \*to, unsigned long size\);$/m);
+  assert.ok(text.indexOf('struct Thing;') < text.indexOf('#include "a.h"') && text.includes('struct Own;'), 'a struct is named before any header that needs it');
+  assert.doesNotMatch(text, /Fifth|char nothing|s32 First/, 'a file\'s own function is in no table, and nothing is declared twice');
+  assert.match(text, WRITES_TABLE);
+  assert.equal(twinTable(LISTED, new Map([...some('.c')].reverse()), new Map([...some('.h')].reverse())), text, 'whatever order the files are read in');
+});
+
+test('and it builds, with every twin called through its address', async () => {
+  const folder = join(work, 'written');
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(folder, { recursive: true });
+  for (const [name, text] of Object.entries(FILES)) writeFileSync(join(folder, name), text);
+  const twins = LISTED.map((name, i) => ({ name, address: 0x08000100 + i * 0x40, own: false }));
+  writeFileSync(join(folder, 'twins.h'), twinsHeader(twins, new Map(), () => null));
+  writeFileSync(join(folder, TABLE), twinTable(LISTED, some('.c'), some('.h')));
+  writeFileSync(join(folder, 'main.c'), `#include "console.h"
+// what the kit has in place of a function only the original's compiler builds
+void *Seventh(void *to, unsigned long size) { return (char *)to + size; }
+static s32 far_too(void *own, long long far) { return *(s32 *)own + (s32)(far >> 32); }
+__attribute__((export_name("third"))) s32 third(uint32_t address) {
+  s32 number = 40;
+  s32 (*f)(s32 (*)(void *, long long), void *, long long) = (s32 (*)(s32 (*)(void *, long long), void *, long long))(uintptr_t)address;
+  return f(far_too, &number, 2ll << 32);
+}
+__attribute__((export_name("second"))) s32 second(uint32_t address) { return ((s32 (*)(void))(uintptr_t)address)(); }
+`);
+  const codes = new Map(twins.map(twin => [twin.name, twin.address | 1])), out = join(folder, 'game.wasm');
+  await buildWasm(['main.c', TABLE, 'a.c', 'b.c'].map(name => join(folder, name)), out, { folders: [folder], flags: ['-O2', '-Wl,--fatal-warnings', '-Wl,--export-if-defined=kit_twin'], addressOf: () => null, codeOf: each => codes.get(each) ?? null });
+  const { instance } = await WebAssembly.instantiate(readFileSync(out), { env: { kit_no_twin: at => { throw new Error(`none at ${hex8(at >>> 0)}`); } } });
+  assert.equal(instance.exports.second(0x08000141), 2);
+  assert.equal(instance.exports.third(0x08000181), 42);
+  assert.throws(() => instance.exports.second(0x08000F01), /none at 08000F01/, 'and one with no twin stops as ever');
+});
 
 test('and with the twins wherever they are', async () => {
   const { call, twins } = await built('uneven', i => 0x08000100 + i * i * 0x34 + (i % 3) * 0x10);

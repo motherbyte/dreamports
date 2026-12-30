@@ -25,6 +25,7 @@ import { fetchChecked } from '../../tools/lib/download.mjs';
 import { buildJobs } from '../../tools/lib/jobs.mjs';
 import { LOCAL, REPO } from '../../tools/lib/paths.mjs';
 import { renderIconPng } from '../packaging/icons.mjs';
+import { MODULE_WAY } from '../build.mjs';
 import { SDL3_SOURCE_SHA256, SDL3_SOURCE_URL, SDL3_VERSION } from '../sdl3.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -497,6 +498,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'main.c',
     'gpu.c',
     'loader.c',
+    'apart.c',
     'ed25519.c',
     'verify.c',
     'downloads.c',
@@ -510,16 +512,19 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'sync.c',
     'report.c',
     'report_ui.c',
+    'rewind.c',
     'controls.c',
     'controls_ui.c',
     'catalog.c',
     'catalog_ui.c',
+    'osk_ui.c',
     'video.c',
     'h264.c',
     'media.c',
     'mark.c',
     'font.c',
     'ui_draw.c',
+    'canvas.c',
     'labels_bg.c',
     'label_scenes.c',
     'setup_ui.c',
@@ -534,6 +539,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     join('host', 'gles2.c'),
     join('host', 'sdl3_gpu.c'),
     join('host', 'sdl3.c'),
+    join('host', 'sdl3_canvas.c'),
   ].map(name => join(LAUNCHER_DIR, name));
 
   mkdirSync(dirname(outSo), { recursive: true });
@@ -665,7 +671,7 @@ export async function buildAndroidApk({
     const prevCc = process.env.CC;
     process.env.CC = tools.clang;
     try {
-      await buildGameModule(gameDir, modOut, { target: 'android' });
+      await buildGameModule(gameDir, modOut, { way: MODULE_WAY, target: 'android' });
     } finally {
       if (prevCc === undefined) delete process.env.CC;
       else process.env.CC = prevCc;

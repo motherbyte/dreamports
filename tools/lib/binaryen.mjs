@@ -6,11 +6,13 @@
 // which never goes in a commit. `npm run dp -- setup` gets it beforehand.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { LOCAL } from './paths.mjs';
+import { install } from './shared.mjs';
 
 /** Binaryen's version, the same on every computer so the same C comes out as the same WebAssembly everywhere. */
 export const BINARYEN_VERSION = '132.0.0';
@@ -58,30 +60,46 @@ export async function ensureBinaryen(log = console.log) {
   }
   if (createHash('sha512').update(packed).digest('base64') !== SHA512) throw new Error(`What ${PACKAGE} gave isn't Binaryen ${BINARYEN_VERSION} as the tools know it, so it isn't used.`);
   const files = filesIn(gunzipSync(packed));
-  // written beside, then moved, so a build stopped halfway leaves nothing that looks whole
-  const making = `${FOLDER}.making-${process.pid}`;
-  rmSync(making, { recursive: true, force: true });
-  mkdirSync(making, { recursive: true });
-  for (const name of KEPT) {
-    const bytes = files.get(`package/${name}`);
-    if (!bytes) throw new Error(`Binaryen's package has no ${name}.`);
-    writeFileSync(join(making, name), bytes);
-  }
-  rmSync(FOLDER, { recursive: true, force: true });
-  try {
-    renameSync(making, FOLDER);
-  } catch (error) {
-    // another build got it at the same moment
-    rmSync(making, { recursive: true, force: true });
-    if (!hasBinaryen()) throw error;
-  }
+  install(FOLDER, hasBinaryen, making => {
+    for (const name of KEPT) {
+      const bytes = files.get(`package/${name}`);
+      if (!bytes) throw new Error(`Binaryen's package has no ${name}.`);
+      writeFileSync(join(making, name), bytes);
+    }
+  });
+}
+
+// Every call the library makes that an exception can end goes out to its JavaScript, which looks the function called up
+// in a table it fills as it goes. The table starts empty and fills in no order, so JavaScript keeps it as a dictionary
+// and each look costs a search: a fifth of the time the pass takes. Made with room for all of them, a look is one read,
+// and what comes out is the same, byte for byte (#2666). As the library's text is only changed when this is in it
+// exactly once, another version of it runs as it comes.
+const LOOKED_UP = ['JA=[],l=r=>{var G=JA[r];return G||(JA[r]=G=K6.get(r)),G}', 'JA=new Array(32768).fill(null),l=r=>{var G=JA[r];return G||(JA[r]=G=K6.get(r)),G}'];
+/** The library's text with its table made with room, or as it is when that isn't there exactly once. */
+export function withRoom(source) {
+  const [from, to] = LOOKED_UP, at = source.indexOf(from);
+  return at < 0 || source.indexOf(from, at + 1) >= 0 ? source : source.slice(0, at) + to + source.slice(at + from.length);
 }
 
 let loaded = null;
 /** Binaryen itself, got first if it isn't here. */
 export async function binaryen(log) {
   await ensureBinaryen(log);
-  loaded ??= (await import(pathToFileURL(join(FOLDER, 'index.js')).href)).default;
+  loaded ??= (async () => {
+    const library = pathToFileURL(join(FOLDER, 'index.js')).href;
+    // only while it loads, and only in this thread, as a hook is a thread's own
+    const hook = registerHooks({
+      load(url, context, next) {
+        const read = next(url, context);
+        return url === library && read.source ? { ...read, source: withRoom(Buffer.from(read.source).toString('utf8')) } : read;
+      },
+    });
+    try {
+      return (await import(library)).default;
+    } finally {
+      hook.deregister();
+    }
+  })();
   return loaded;
 }
 

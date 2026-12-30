@@ -8,7 +8,9 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
+import { loadClang } from '../lib/clang.mjs';
 import { LOCAL } from '../lib/paths.mjs';
+import { inOrder } from '../lib/stretches.mjs';
 import { namesOf } from '../portmap.mjs';
 import { snesTwinsIn } from '../snes/contracts.mjs';
 import { assemble } from './thumb.mjs';
@@ -45,12 +47,9 @@ export function readCompiler(original, where) {
       throw new Error(`${where} needs each of the compiler's "stretches" as { "from", "to", "name", "flags" }, its first and last address as eight capital hexadecimal digits.`);
     }
     return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf(stretch, where, ` for ${stretch.from} to ${stretch.to}`) };
-  }).sort((a, b) => a.from - b.from);
+  });
   if (!Array.isArray(compiler.stretches ?? [])) throw new Error(`${where} needs the compiler's "stretches" as a list.`);
-  for (let i = 1; i < stretches.length; i++) {
-    if (stretches[i].from <= stretches[i - 1].to) throw new Error(`${where} has two of the compiler's "stretches" that overlap.`);
-  }
-  return { ...compilerOf(compiler, where, ''), stretches };
+  return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
 
 /** The compiler that built the original's code at `address`, { name, flags }: a stretch's, or the game's own. */
@@ -86,13 +85,15 @@ export function keyIn(text) {
 
 /** The last function of a run a twin's comment names, as in `0x08001AA4 to 0x0800258E`, or null: a twin of one
  *  routine the code map holds as several functions, each running on into the next, is a twin of each of them, from the
- *  first address to the second, and its bytes are compared with all of theirs together. */
-export function throughIn(text, shifts = [], console = 'gba') {
+ *  first address to the second, and its bytes are compared with all of theirs together. A run starts at the twin's own
+ *  function, `own` when it's given, and any other two addresses are words: two values, or some other function's (#2910). */
+export function throughIn(text, shifts = [], console = 'gba', own = null) {
   const found = [...text.matchAll(namesOf(console).pattern)];
   for (let i = 0; i + 1 < found.length; i++) {
     const [first, second] = [found[i], found[i + 1]];
     if (!/^\s+to\s+$/.test(text.slice(first.index + first[0].length, second.index))) continue;
     const from = addressIn(first[0], shifts, console), to = addressIn(second[0], shifts, console);
+    if (own !== null && from !== own) continue;
     return from !== null && to !== null && to > from ? to : null;
   }
   return null;
@@ -143,7 +144,7 @@ export function runIn(functions, from, through) {
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0?[238][0-9A-Fa-f]{6}$/;
 
 /** What finds the address of a name a file uses and doesn't define, as its code keeps it, or null. `named` is a Map of
- *  the names a game gives addresses (its proof/addresses.json), which come first; `twins` a Map of each twin's name in
+ *  the names a game gives addresses (its proof/addresses/), which come first; `twins` a Map of each twin's name in
  *  the version's other files to the Set of addresses it's given, used when it's one; and a name that is a label says
  *  its own. A twin is Thumb code, whose address is kept odd, and so is a label where `startsFunction` says a function
  *  of the cartridge starts. Any other label keeps the address it's written with, odd for a table of bytes at an odd
@@ -260,11 +261,12 @@ export function piecesIn(text, shifts = [], given = null, console = 'gba') {
         if (!comment.text.startsWith('//')) break;
         at = comment.from;
       }
-      const name = m[1], through = given ? null : throughIn(above.join('\n'), shifts, console);
+      const name = m[1];
       // on the PlayStation 2 a comment can name a function of another program of the disc, or a vector unit's, by its
       // key, and on the Nintendo DS one of the ARM7's program or of an overlay
       const keyed = !given && (console === 'ps2' || console === 'nds') ? keyIn(above.join('\n')) : null;
       const address = given ? given.get(name) ?? null : keyed ? null : addressIn(above.join('\n'), shifts, console) ?? addressIn(name, shifts, console) ?? namedBase(above.join('\n'), name, console);
+      const through = given || address === null ? null : throughIn(above.join('\n'), shifts, console, address);
       // dp:unaligned in the comment: a twin of code that reads or writes where no halfword or word starts, on purpose,
       // whose calls the function check compares as the processor ran them (twin.mjs)
       const unaligned = /\bdp:unaligned\b/.test(above.join('\n'));
@@ -275,7 +277,7 @@ export function piecesIn(text, shifts = [], given = null, console = 'gba') {
       // which the code map may hold as several functions, as a shared library's twin, which names no address, says it
       // (throughOf)
       const runBytes = Number(/\bdp:run\s+(\d+)\b/.exec(above.join('\n'))?.[1] ?? 0);
-      twins.push({ name, address, ...(keyed ? { keyed } : {}), ...(through === null || keyed ? {} : { through }), ...(runBytes ? { runBytes } : {}), ...(unaligned ? { unaligned } : {}), ...(registers ? { registers } : {}), line: text.slice(0, start + m.index).split('\n').length, own: /\bstatic\b/.test(code.slice(start, start + m.index)), code: '' });
+      twins.push({ name, address, ...(keyed ? { keyed } : {}), ...(through === null ? {} : { through }), ...(runBytes ? { runBytes } : {}), ...(unaligned ? { unaligned } : {}), ...(registers ? { registers } : {}), line: text.slice(0, start + m.index).split('\n').length, own: /\bstatic\b/.test(code.slice(start, start + m.index)), code: '' });
       open = { twin: twins.at(-1), from: first };
       piece(from, first);
       from = first;
@@ -296,27 +298,19 @@ export function filesIn(folder) {
   return files;
 }
 
-let clang;
 // The file as the compiler reads it, with every #include and #define done. The console's compiler has no preprocessor
 // of its own, and the one a computer has isn't the same everywhere, so this is the one `npm ci` brings, clang's, told
 // to define nothing of its own. With `lines`, it keeps the markers saying which file and line each line comes from, so
 // the compiler's debugging lines are the source's own (stack.mjs).
 export async function preprocess(file, root, includes, { lines = false, files = null } = {}) {
-  if (!clang) {
-    try {
-      clang = await import('@yowasp/clang');
-    } catch {
-      throw new Error('The C preprocessor isn\'t here: run npm ci in the repository\'s folder first.');
-    }
-    await clang.runLLVM(null, {}, { fetchProgress: () => {} });
-  }
+  const { runClang } = await loadClang();
   const inRoot = path => relative(root, path).split(sep).join('/') || '.';
   let said = '';
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString('utf8'); };
   const args = ['clang', '-E', ...(lines ? [] : ['-P']), '-undef', '-nostdinc', '-w', `-D${DEFINE}`, ...includes.flatMap(folder => ['-I', inRoot(folder)]), '-o', 'out.i', inRoot(file)];
   let made;
   try {
-    made = await clang.runClang(args, files ?? filesIn(root), { stdout: stderr, stderr });
+    made = await runClang(args, files ?? filesIn(root), { stdout: stderr, stderr });
   } catch (error) {
     throw new Error(said.trim() || String(error.message ?? error).trim());
   }

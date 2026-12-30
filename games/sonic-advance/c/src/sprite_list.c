@@ -94,7 +94,7 @@ void DisplaySprite(struct Sprite *sprite) {
       }
     } else {
 #ifndef MATCHING
-      TIME(0x080041E4, 0x080041EC, (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) ? 0x080041ED : 0x08004201);
+      TIME(0x080041E4, 0x080041EC, (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) ? 0x080041EF : 0x08004201);
       if (sprite->frameFlags & SPRITE_FLAG_MASK_Y_FLIP) TIME(0x080041EE, 0x080041FE, 0x0800420D, dimsAt);
       else TIME(0x08004200, 0x0800420A, 0x0800420D, dimsAt);
       TIME(0x0800420C, 0x08004216, (sprite->frameFlags & SPRITE_FLAG_MASK_X_FLIP) ? 0x08004219 : 0x0800422B, spAt);

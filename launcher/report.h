@@ -44,7 +44,9 @@ typedef enum dp_report_send_status {
   DP_REPORT_SEND_CLOSED = 2,
   DP_REPORT_SEND_NEEDS_BROWSER = 3,
   DP_REPORT_SEND_RATE_LIMITED = 4,
-  DP_REPORT_SEND_ERROR = 5
+  DP_REPORT_SEND_ERROR = 5,
+  /* the player's browser was opened to send it (dp_report_hand_over) */
+  DP_REPORT_SEND_IN_BROWSER = 6
 } dp_report_send_status;
 
 typedef struct dp_report_change {
@@ -72,6 +74,11 @@ typedef struct dp_report_session {
   uint32_t prev_mask;
   int has_prev_mask;
   uint64_t frames;
+
+  /* 1 only when initial_save bytes exist and fit within both the 128 KiB and 24000-char packed limits. */
+  int save_attached;
+  /* Original byte size when a pre-existing save was too large to attach (> 128 KiB or > 24000 packed chars). */
+  uint64_t omitted_save_bytes;
 } dp_report_session;
 
 typedef struct dp_report_send_result {
@@ -112,6 +119,12 @@ int dp_report_session_snapshot_save(dp_report_session *session, const char *save
 
 /** Records one simulated frame's raw module button mask (`input.buttons`). */
 int dp_report_session_record_frame(dp_report_session *session, uint32_t raw_buttons);
+
+/**
+ * Forgets every frame recorded from frame `frames` on, for a visit that went back to that frame (rewind.h): what is
+ * recorded from then on follows the frames before it, as if those after had never been played.
+ */
+void dp_report_session_truncate(dp_report_session *session, uint64_t frames);
 
 /** Deep-copies `src` into `dst`. Returns 1 on success. */
 int dp_report_session_clone(dp_report_session *dst, const dp_report_session *src);
@@ -186,13 +199,32 @@ int dp_report_save_to_profile(
 /**
  * Explicitly sends a report to `<server_url>/api/reports` ONLY when called by player action.
  * Saves a local copy into `reports_dir` (when non-NULL) before making any network call.
+ *
+ * The site first checks that a person sends it. `app_token`, the player's sign-in to that same server, or NULL, stands
+ * in for the check. Without one, or when the site no longer takes it, the status is DP_REPORT_SEND_NEEDS_BROWSER where
+ * the check is on, and dp_report_hand_over() has the player's browser send it.
  */
 int dp_report_send(
   const dp_report_session *session,
   dp_report_reason reason,
   const char *server_url,
+  const char *app_token,
   const char *reports_dir,
   dp_report_send_result *out_res
+);
+
+/**
+ * Makes the page that hands the report over to `<server_url>/report/`, which has it checked and sends it, and serves
+ * it (dp_net_serve_page) at `out_url`, for the player's browser to be opened there. Returns 1 on success.
+ */
+int dp_report_hand_over(
+  const dp_report_session *session,
+  dp_report_reason reason,
+  const char *server_url,
+  char *out_url,
+  size_t out_url_size,
+  char *err,
+  size_t err_size
 );
 
 #ifdef __cplusplus

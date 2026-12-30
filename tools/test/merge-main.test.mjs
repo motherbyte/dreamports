@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from 'node:test';
 import { optionsOf } from '../update.mjs';
 import { shownOf, table, withRowOf } from '../readme.mjs';
 import { formatProofs, parseProofs } from '../lib/proofs.mjs';
+import { resultText } from '../lib/results.mjs';
 import { builtOn, finishMerge, holding, isHolding, keepMainsTable, merging, newGames, provedOnBothSides, startMerge } from '../lib/merge-main.mjs';
 
 const START = '<!-- The proof tools write this table from each Dreamport\'s entry: npm run dp -- readme. -->';
@@ -17,6 +18,10 @@ const progress = recordings => `${JSON.stringify({ original: 'x', proven: Object
 const MAP = 'docs/progress/one.svg';
 const PORT = 'games/one/proof/port-map.json';
 const PROGRESS = 'games/one/proof/progress.json';
+const result = name => `games/one/proof/results/${name}.json`;
+// a recording's results in its own file, and what its row says
+const found = (matched, played = null) => resultText({ original: 'x', row: { matched }, played });
+const matched = name => (existsSync(join(cwd, result(name))) ? JSON.parse(read(result(name))).matched : null);
 
 let cwd;
 const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -34,9 +39,11 @@ beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), 'dp-merge-'));
   git('init', '-q', '-b', 'main');
   git('config', 'user.name', 'Test');
-  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.email', '1+test@users.noreply.github.com');
   // the same files on every computer, whatever its own git turns line endings into (#2004)
   git('config', 'core.autocrlf', 'false');
+  git('config', 'core.hooksPath', '.git/hooks');
+  git('config', 'commit.gpgsign', 'false');
   put({ 'docs/STATUS.md': readme('table 0'), [MAP]: 'map 0', [PORT]: 'port 0', [PROGRESS]: progress({ a: { matched: 5 } }), 'games/one/code.js': 'a\nb\nc\n' });
   git('switch', '-qc', 'work');
 });
@@ -108,12 +115,87 @@ test('a proof the branch left as it was is main\'s when main made it again, and 
   assert.equal(read(PROOFS), formatProofs(merged), 'and the file is as the tools write it');
 });
 
+test('a function either side says it removed loses the line the other left as it was, and keeps one proven since', () => {
+  const PROOFS = 'games/one/c/proof/proofs.json', mark = letter => letter.repeat(16);
+  const bytes = letter => ({ kind: 'bytes', twin: mark(letter), original: mark('0') });
+  const file = (functions, removed = []) => formatProofs({ original: 'x', functions: new Map(functions), removed: new Set(removed) });
+  const [one, two, three, four] = ['08000100', '08000200', '08000300', '08000400'];
+  put({ [PROOFS]: file([[one, bytes('a')], [two, bytes('b')], [three, bytes('c')], [four, bytes('d')]]) });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+  // the branch takes out the first two, and main the third, and proves the second again
+  both({ [PROOFS]: file([[three, bytes('c')], [four, bytes('1')]], [one, two]) }, { [PROOFS]: file([[one, bytes('a')], [two, bytes('2')], [four, bytes('3')]], [three]) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  const merged = parseProofs(JSON.parse(read(PROOFS)));
+  assert.deepEqual([[...merged.functions], [...merged.removed]], [[[two, bytes('2')], [four, bytes('1')]], [one, three]]);
+  assert.equal(read(PROOFS), formatProofs(merged), 'and the file is as the tools write it');
+});
+
 test('with no proofs where the two parted, the branch\'s own line stays where both have one', () => {
   const PROOFS = 'games/one/c/proof/proofs.json';
   const proofs = lines => `{\n  "original": "x",\n  "from": "the tools",\n  "functions": [\n${lines.map(line => `    ${JSON.stringify(line)}`).join(',\n')}\n  ]\n}\n`;
   both({ [PROOFS]: proofs([['08000100', 'bytes', 'mine', 'b'], ['08000200', 'bytes', 'c', 'd']]) }, { [PROOFS]: proofs([['08000100', 'bytes', 'main', 'b'], ['08000300', 'bytes', 'e', 'f']]) });
   assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
   assert.deepEqual(JSON.parse(read(PROOFS)).functions, [['08000100', 'bytes', 'mine', 'b'], ['08000200', 'bytes', 'c', 'd'], ['08000300', 'bytes', 'e', 'f']]);
+});
+
+// a version's proofs or names in a file for each file of C (tools/lib/proof-pieces.mjs)
+const HOME = 'games/one/c/proof', line = (key, letter) => [key, 'bytes', letter.repeat(16), '0'.repeat(16)];
+const head = (functions = []) => formatProofs(parseProofs({ original: 'x', functions }));
+const piece = (...functions) => `${JSON.stringify({ functions }, null, 2)}\n`, names = addresses => `${JSON.stringify({ addresses }, null, 2)}\n`;
+const start = files => {
+  put(files);
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+};
+const kept = name => JSON.parse(read(`${HOME}/${name}`));
+
+test('two steps that prove twins of different files, and name values, merge with nothing to settle', () => {
+  start({ [`${HOME}/proofs.json`]: head(), [`${HOME}/proofs/one.json`]: piece(line('08000100', 'a')) });
+  both({ [`${HOME}/proofs/two.json`]: piece(line('08000200', 'b')), [`${HOME}/addresses/two.json`]: names({ gOne: '03000000' }) },
+    { [`${HOME}/proofs/three.json`]: piece(line('08000210', 'c')), [`${HOME}/addresses/three.json`]: names({ gTwo: '03000004' }) });
+  git('merge', '-q', '--no-edit', 'main');
+  assert.deepEqual(['one', 'two', 'three'].map(each => kept(`proofs/${each}.json`).functions.length), [1, 1, 1]);
+});
+
+test('two steps on the same file keep both sides\' proofs and names in it', () => {
+  start({ [`${HOME}/proofs.json`]: head(), [`${HOME}/proofs/one.json`]: piece(line('08000100', 'a')), [`${HOME}/addresses/one.json`]: names({ gOne: '03000000', gOld: '03000010' }) });
+  both({ [`${HOME}/proofs/one.json`]: piece(line('08000100', 'a'), line('08000200', 'b')), [`${HOME}/addresses/one.json`]: names({ gOne: '03000000', gTwo: '03000004' }) },
+    { [`${HOME}/proofs/one.json`]: piece(line('08000100', 'd'), line('08000210', 'c')), [`${HOME}/addresses/one.json`]: names({ gOne: '03000008', gOld: '03000010', gThree: '0300000C' }) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(kept('proofs/one.json').functions, [line('08000100', 'd'), line('08000210', 'c'), line('08000200', 'b')], 'main\'s first, then what only the branch has');
+  assert.deepEqual(kept('addresses/one.json').addresses, { gOne: '03000008', gThree: '0300000C', gTwo: '03000004' }, 'main\'s where main changed it, and none the branch took out');
+  assert.equal(git('ls-files', '--unmerged'), '');
+});
+
+test('a name both sides gave another address is for someone who reads both', () => {
+  start({ [`${HOME}/addresses/one.json`]: names({ gOne: '03000000' }) });
+  both({ [`${HOME}/addresses/one.json`]: names({ gOne: '03000004' }) }, { [`${HOME}/addresses/one.json`]: names({ gOne: '03000008' }) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, [`${HOME}/addresses/one.json`]);
+});
+
+test('a branch from before each file of C had its own brings its proofs and names in, and loses none of main\'s', () => {
+  const [one, two, three] = [line('08000100', 'a'), line('08000200', 'b'), line('08000300', 'c')];
+  start({ [`${HOME}/proofs.json`]: head([one, two, three]), [`${HOME}/addresses.json`]: names({ gOne: '03000000', gTwo: '03000004' }) });
+  // the branch proves a function again and a new one, and names a value; main has everything in pieces by now, and a
+  // new proof and name of its own
+  both({ [`${HOME}/proofs.json`]: head([one, line('08000200', '1'), three, line('08000400', '2')]), [`${HOME}/addresses.json`]: names({ gOne: '03000000', gTwo: '03000004', gMine: '03000008' }) },
+    { [`${HOME}/proofs.json`]: head(), [`${HOME}/proofs/a.json`]: piece(one, two), [`${HOME}/proofs/b.json`]: piece(line('08000300', '3'), line('08000310', '4')),
+      [`${HOME}/addresses.json`]: names({ gTwo: '03000004' }), [`${HOME}/addresses/a.json`]: names({ gOne: '03000000', gMain: '0300000C' }) });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(kept('proofs/a.json').functions, [one, line('08000200', '1')]);
+  assert.deepEqual(kept('proofs/b.json').functions, [line('08000300', '3'), line('08000310', '4')]);
+  assert.deepEqual(kept('proofs.json').functions, [line('08000400', '2')], 'what only the branch has waits for proofs --place');
+  assert.deepEqual([kept('addresses/a.json').addresses, kept('addresses.json').addresses], [{ gOne: '03000000', gMain: '0300000C' }, { gTwo: '03000004', gMine: '03000008' }]);
+  // which update runs, and what it makes goes in the merge
+  mkdirSync(join(cwd, HOME, 'proofs'), { recursive: true });
+  writeFileSync(join(cwd, HOME, 'proofs/c.json'), piece(line('08000400', '2')));
+  writeFileSync(join(cwd, HOME, 'proofs.json'), head());
+  finishMerge(cwd, [], 'Merge main');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.ok(git('ls-files').includes(`${HOME}/proofs/c.json`));
 });
 
 test('a branch with main in it has nothing to do', () => {
@@ -131,7 +213,7 @@ test('refuses with changes not committed, and touches nothing', () => {
   assert.equal(read('games/one/code.js'), 'changed\n');
 });
 
-test('conflicts in every file the tools write settle by themselves', () => {
+test('conflicts in every file the tools write settle by themselves, and results get a file for each recording', () => {
   both({ 'docs/STATUS.md': readme('table mine'), [MAP]: 'map mine', [PORT]: 'port mine', [PROGRESS]: progress({ a: { matched: 5 }, b: { matched: 7 } }) },
     { 'docs/STATUS.md': readme('table main'), [MAP]: 'map main', [PORT]: 'port main', [PROGRESS]: progress({ a: { matched: 9 }, c: { matched: 3 } }) });
   assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
@@ -139,7 +221,7 @@ test('conflicts in every file the tools write settle by themselves', () => {
   assert.equal(read('docs/STATUS.md'), readme('table main'));
   assert.equal(read(MAP), 'map main');
   assert.equal(read(PORT), 'port main');
-  assert.deepEqual(JSON.parse(read(PROGRESS)).recordings, { a: { matched: 9 }, b: { matched: 7 }, c: { matched: 3 } });
+  assert.deepEqual(['a', 'b', 'c'].map(matched), [9, 7, 3]);
   assert.deepEqual(provedOnBothSides(cwd), ['one']);
 });
 
@@ -173,6 +255,65 @@ test('code is for a person, and the rest still settles, and a second run goes on
   assert.equal(git('status', '--porcelain'), '');
 });
 
+// main and the branch with each recording's results in its own file, from the same start
+function inFiles(files) {
+  git('rm', '-q', PROGRESS);
+  put({ [PROGRESS]: 'main\'s own 0', ...files });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+}
+
+test('two that each proved another recording have nothing to settle, and one both proved is the better (#2781)', () => {
+  inFiles({ [result('a')]: found(5), [result('b')]: found(5), [result('d')]: found(5) });
+  both({ [result('a')]: found(6), [result('c')]: found(2), [result('d')]: found(9) }, { [result('b')]: found(7), [result('d')]: found(8), [PROGRESS]: 'main\'s own 1' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(matched), [6, 7, 2, 9]);
+  assert.equal(read(PROGRESS), 'main\'s own 1');
+  assert.deepEqual(provedOnBothSides(cwd), ['one']);
+  keepMainsTable(cwd);
+  finishMerge(cwd, ['one'], 'Merge main');
+  assert.equal(git('status', '--porcelain'), '');
+});
+
+test('what main adds up by itself is no proof of the game, and the branch takes main\'s', () => {
+  inFiles({ [result('a')]: found(5) });
+  both({ [result('a')]: found(6), [PROGRESS]: 'the branch\'s' }, { [PROGRESS]: 'main\'s own 1' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.equal(read(PROGRESS), 'main\'s own 1');
+  assert.deepEqual(provedOnBothSides(cwd), []);
+});
+
+test('a branch from before each recording had its file brings what it proved, and main\'s stay', () => {
+  const PLAYED = 'games/one/proof/played.json';
+  const played = sets => JSON.stringify({ original: 'x', places: 4, code: 'code', recordings: sets, content: {} });
+  const was = { a: { matched: 5 }, b: { matched: 5 }, d: { matched: 5 }, e: { matched: 5 } };
+  put({ [PROGRESS]: progress(was), [PLAYED]: played({ a: 'a0', b: 'b0' }) });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+  // the branch proves a further, plays b otherwise with as much matched, adds c and takes e out
+  put({ [PROGRESS]: progress({ a: { matched: 8 }, b: { matched: 5 }, c: { matched: 2 }, d: { matched: 5 } }), [PLAYED]: played({ a: 'a1', b: 'b1', c: 'c1' }) });
+  git('switch', '-q', 'main');
+  git('rm', '-q', PLAYED);
+  put({ [PROGRESS]: 'main\'s own', [result('a')]: found(6, { places: 4, ran: 'a2', code: '' }), [result('b')]: found(5, { places: 4, ran: 'b0', code: '' }), [result('d')]: found(9), [result('e')]: found(5) });
+  git('switch', '-q', 'work');
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(matched), [8, 5, 2, 9, null]);
+  // what it played comes too, for `results --place` to follow
+  assert.deepEqual(['a', 'b', 'c'].map(name => JSON.parse(read(result(name))).played), ['a1', 'b1', 'c1'].map(ran => ({ places: 4, ran })));
+  assert.equal(read(PROGRESS), 'main\'s own');
+  assert.equal(existsSync(join(cwd, PLAYED)), false);
+  assert.deepEqual(provedOnBothSides(cwd), ['one']);
+  // one that proved nothing of the game takes main's as they are
+  git('merge', '--abort');
+  git('switch', '-qc', 'other', 'HEAD~1');
+  put({ 'other.txt': 'x' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  assert.deepEqual(['a', 'b', 'c', 'd', 'e'].map(matched), [6, 5, null, 9, 5]);
+  assert.deepEqual(provedOnBothSides(cwd), []);
+});
+
 test('a progress.json that isn\'t JSON is for a person', () => {
   both({ [PROGRESS]: 'not json mine' }, { [PROGRESS]: 'not json main' });
   assert.deepEqual(startMerge(cwd, 'main').conflicts, [PROGRESS]);
@@ -184,6 +325,23 @@ test('with no conflict, the table and maps still end up as main\'s, so the branc
   keepMainsTable(cwd);
   finishMerge(cwd, [], 'Merge main');
   assert.equal(git('diff', '--name-only', 'main', 'HEAD'), '');
+});
+
+test('main\'s port map comes in too, and a version main doesn\'t have keeps its own (#2774)', () => {
+  const NEW = 'games/one/c/proof/port-map.json', GONE = 'games/gone/proof/port-map.json';
+  put({ [GONE]: 'port gone' });
+  git('switch', '-q', 'main');
+  git('merge', '-q', 'work');
+  git('switch', '-q', 'work');
+  git('rm', '-q', GONE);
+  git('commit', '-qm', 'a game taken off');
+  both({ [PORT]: 'port mine', [NEW]: 'port new' }, { 'other.txt': 'x' });
+  assert.deepEqual(startMerge(cwd, 'main').conflicts, []);
+  keepMainsTable(cwd);
+  finishMerge(cwd, [], 'Merge main');
+  assert.equal(git('diff', '--name-only', 'main', 'HEAD', '--', PORT), '');
+  assert.equal(read(NEW), 'port new');
+  assert.equal(existsSync(join(cwd, GONE)), false);
 });
 
 test('main having removed a map takes it off the branch, as a conflict', () => {

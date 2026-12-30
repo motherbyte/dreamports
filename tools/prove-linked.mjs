@@ -26,13 +26,15 @@ const KEYS = { A: 1, B: 2, SELECT: 4, START: 8, RIGHT: 16, LEFT: 32, UP: 64, DOW
 export const heldOf = recording => [recording.held, ...(recording.others ?? [])];
 
 /** Plays a recording with players. Resolves like prove's: { frames, matched, differs, functions, ... }. */
-export async function proveLinked({ page, game, recording, copy, server, main = null, quick, asked = [], codeMap = null, log = console.log, say = () => {} }) {
+export async function proveLinked({ page, game, recording, copy, server, main = null, quick, asked = [], codeMap = null, keysLate = false, log = console.log, say = () => {} }) {
   const { name, frames, players } = recording;
   const out = resultFolder(game, name);
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const lists = heldOf(recording).map(list => expand(list, frames));
   const bits = lists.map(frames => frames.map(list => list.reduce((mask, b) => mask | (KEYS[b] ?? 0), 0)));
+  // a game that reads its buttons just after the V-blank gets each frame's a frame later in the original (prove.mjs)
+  if (keysLate) for (const own of bits) own.unshift(0);
   const unknown = [...new Set(lists.flat(2))].filter(b => !(b in KEYS));
   if (unknown.length) throw new Error(`${name}: holds ${unknown.join(', ')}, which the Game Boy Advance doesn't have.`);
 
@@ -187,5 +189,8 @@ export async function proveLinked({ page, game, recording, copy, server, main = 
     // matched: the part's functions, for a version whose tasks are its parts (lib/part-functions.mjs)
     partsRan = partsRanIn(readParts(game).filter(p => p.recording === name && Array.isArray(p.frames) && p.frames.length === 2 && p.frames.every(Number.isInteger)), frames, codeMap, first.played.records, find);
   }
-  return { frames, matched: quick ? matched : matched, differs: stretches, soundDiffers: [], neverInPlay: [], ...(played ? { played } : {}), changed: !!changed, ...(partsRan.length ? { partsRan } : {}), functions: played ? startedIn(played.set, codeMap) : [] };
+  // what a kept result is judged by when it's asked again, as prove's is (lib/follow.mjs): what this step changed is
+  // said only of one that played to its end, by the frames that differ alone
+  const seen = quick ? null : { hashes, stopped: stopped && { frame: stopped.frame, error: stopped.threw }, change: clipFile ? { ran: null, differs: stretches, sound: null, picture: null } : null, clip: clipAt.length ? [clipAt[0], clipAt.at(-1)] : null };
+  return { frames, matched, differs: stretches, soundDiffers: [], neverInPlay: [], ...(played ? { played } : {}), changed: !!changed, ...(partsRan.length ? { partsRan } : {}), functions: played ? startedIn(played.set, codeMap) : [], seen };
 }

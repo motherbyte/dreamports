@@ -65,7 +65,7 @@ function writtenAgain(game, language, bytes) {
   }
   const version = language === 'js' ? game : `${game}/${language}`;
   const { GITHUB_TOKEN, GH_TOKEN, ...env } = process.env;
-  execFileSync('node', ['tools/dp.mjs', 'portmap', version], { cwd: REPO, env, stdio: 'inherit' });
+  execFileSync('node', ['tools/dp.mjs', 'portmap', version, '--write'], { cwd: REPO, env, stdio: 'inherit' });
   execFileSync('node', ['tools/dp.mjs', 'readme'], { cwd: REPO, env, stdio: 'inherit' });
   return {
     portMap: readFileSync(join(REPO, portMap)), map: readFileSync(join(REPO, map)), mapAt: map, portMapAt: portMap,

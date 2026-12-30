@@ -43,7 +43,9 @@ typedef enum dp_downloads_action {
   DP_DOWNLOADS_ACT_SOURCE_MOVE_UP = 11,
   DP_DOWNLOADS_ACT_SOURCE_MOVE_DOWN = 12,
   DP_DOWNLOADS_ACT_SOURCE_REMOVE = 13,
-  DP_DOWNLOADS_ACT_SOURCE_RESET = 14
+  DP_DOWNLOADS_ACT_SOURCE_RESET = 14,
+  DP_DOWNLOADS_ACT_CANCEL = 15,
+  DP_DOWNLOADS_ACT_RELAUNCH = 16
 } dp_downloads_action;
 
 typedef struct dp_downloads_ui {
@@ -56,14 +58,36 @@ typedef struct dp_downloads_ui {
   dp_downloads_view view_mode;
   int selected;
   int scroll;
+  double scroll_vis;
+  int scroll_last_top;
+  int animate_scroll;
+  int saved_selected;
+  int saved_scroll;
   int max_scroll;
+  int focus_zone; /* 0 = list row, 1 = Sources, 2 = Refresh, 3 = Back */
   int focus_back;
   int focus_refresh;
   int focus_sources;
   int loading;
+  int busy;
+  char busy_label[64];
+  int progress_pct; /* 0..100 or -1 indeterminate */
+  uint64_t progress_done;
+  uint64_t progress_total;
+  uint64_t progress_bps;
+  char progress_phase[64];
+  char failed_id[80];
+  char failed_reason[192];
+  char active_source[512];
+  int drag_hover;
+  uint32_t anim_ms;
   int keyed;
   int hover_x;
   int hover_y;
+  int prev_mouse_x;
+  int prev_mouse_y;
+  int mouse_seen;
+  int last_sound; /* pending dp_ui_sound_kind or -1 */
   char note[256];
   int note_is_error;
   char sources[DP_DOWNLOADS_MAX_SOURCES][512];
@@ -83,6 +107,7 @@ typedef struct dp_downloads_ui {
   int mouse_down;
   dp_ui_view_anim view_anim;
   dp_ui_fade_buf fade_buf;
+  int restart_ready; /* 1 after launcher binary self-update: row 0 shows "Restart to update" */
 } dp_downloads_ui;
 
 /** Initializes Get Games screen state cleanly. */
@@ -93,6 +118,9 @@ void dp_downloads_ui_free(dp_downloads_ui *ui);
 
 /** Sets the native viewport size (in pixels) used for subsequent renders and hit-testing. */
 void dp_downloads_ui_set_viewport(dp_downloads_ui *ui, int w, int h);
+
+/** Moves the rows by `dy` pixels, down to what is below when positive, as a finger that pulls them does. */
+int dp_downloads_ui_scroll_pixels(dp_downloads_ui *ui, const dp_download_list *list, int dy);
 
 /** Scrolls visible download rows by mouse wheel delta (`wheel_y > 0` scrolls up). */
 int dp_downloads_ui_scroll_wheel(dp_downloads_ui *ui, const dp_download_list *list, int wheel_y);
@@ -117,6 +145,46 @@ void dp_downloads_ui_set_note(dp_downloads_ui *ui, const char *note, int is_erro
 
 /** Sets whether the release manifest is currently being fetched in the background. */
 void dp_downloads_ui_set_loading(dp_downloads_ui *ui, int loading);
+
+/** Sets async install/update busy state and status label shown on screen. */
+void dp_downloads_ui_set_busy(dp_downloads_ui *ui, int busy, const char *label);
+
+/**
+ * Updates inline download/install progress shown in the busy banner with speed, ETA,
+ * and an explicit Cancel button (`DP_DOWNLOADS_ACT_CANCEL`). Pass `pct = -1` for indeterminate.
+ */
+void dp_downloads_ui_set_progress(
+  dp_downloads_ui *ui,
+  int pct,
+  uint64_t done,
+  uint64_t total,
+  uint64_t bps,
+  const char *phase
+);
+
+/**
+ * Marks a failed install/update row (`game_id`, or `"launcher"` for the launcher row)
+ * so its action button displays "Retry". Pass NULL or empty string to clear.
+ */
+void dp_downloads_ui_set_failed(dp_downloads_ui *ui, const char *failed_id, const char *reason);
+
+/** Records the raw configured source (e.g. `rad:...`, URL, or folder) that served the active list. */
+void dp_downloads_ui_set_active_source(dp_downloads_ui *ui, const char *raw_source);
+
+/** Switches the launcher row button to one-click "Restart to update" (`DP_DOWNLOADS_ACT_RELAUNCH`). */
+void dp_downloads_ui_set_restart_ready(dp_downloads_ui *ui, int ready);
+
+/** Returns 1 while a view transition, smooth scroll, busy/loading dots, or editing caret animates. */
+int dp_downloads_ui_is_animating(const dp_downloads_ui *ui);
+
+/** Sets whether a drag-and-drop file/folder is currently hovering over the window. */
+void dp_downloads_ui_set_drag_hover(dp_downloads_ui *ui, int hover);
+
+/** Sets whether keyboard/controller focus rings are initially shown (init defaults to 0). */
+void dp_downloads_ui_set_keyed(dp_downloads_ui *ui, int keyed);
+
+/** Returns and clears the most recent pending UI sound cue (`dp_ui_sound_kind`), or -1 if none. */
+int dp_downloads_ui_take_sound(dp_downloads_ui *ui);
 
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_downloads_ui_set_mouse_down(dp_downloads_ui *ui, int mouse_down);

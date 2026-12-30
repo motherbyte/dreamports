@@ -3,7 +3,7 @@
 // language, such as games/<game>/c/, played at /play/<game>/c/. A new game starts in C, with no JavaScript version,
 // and one can be added later. It shares the game's proof/ (the copy, the
 // code map, the parts and the recordings, which are the original's and the same in every language), and keeps only
-// its own numbers, in its own proof/ (progress.json and port-map.json). The tools name a version by its folder, as in
+// its own numbers, in its own proof/ (results/, and the progress.json and port-map.json main writes). The tools name a version by its folder, as in
 // `npm run dp -- prove sonic-battle/c`, and a task for it ends with the language's name, as in "Task: Title screen in
 // C" (pieces.mjs). games/README.md explains it for people.
 //

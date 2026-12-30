@@ -33,6 +33,7 @@ typedef struct dp_copy_slot_state {
   char path[DP_COPIES_PATH_MAX];
   char sha1[41];
   uint64_t size_bytes;
+  char mark[DP_IMAGE_MARK_SIZE];
   char version_name[256];
   char status[256];
   int status_is_error;
@@ -76,7 +77,26 @@ int dp_copies_verify_slot(
   size_t err_size
 );
 
-/** Loads and re-verifies remembered paths for `st->info->game_id` from `st->store_path`. Returns 1 if file opened or absent, 0 on read/parse error. */
+/**
+ * Verifies `path` against `slot` reusing an already-computed `precomputed_hash`
+ * when non-NULL to avoid re-reading large disc images.
+ */
+int dp_copies_verify_slot_with_hash(
+  const dp_copy_slot *slot,
+  const char *path,
+  const dp_hash_result *precomputed_hash,
+  dp_hash_result *out_hash,
+  char *out_version,
+  size_t ver_size,
+  char *err,
+  size_t err_size
+);
+
+/**
+ * Loads and checks the remembered paths for `st->info->game_id` from `st->store_path`. A copy is read whole only when its
+ * size or date isn't what the store last kept (dp_image_mark()), and what was read is kept for next time.
+ * Returns 1 if file opened or absent, 0 on read/parse error.
+ */
 int dp_copies_load_remembered(dp_copies_state *st, char *err, size_t err_size);
 
 /** Saves all ready slots (when st->remember is set) atomically into `st->store_path`, preserving other games' entries. */
@@ -94,6 +114,23 @@ int dp_copies_add_files(
   int count,
   const char *preferred_slot_id,
   int persist,
+  char *note_buf,
+  size_t note_size
+);
+
+/**
+ * Like `dp_copies_add_files`, with cooperative cancellation and streaming byte progress
+ * reporting so hashing large disc images can run on a background worker thread.
+ */
+int dp_copies_add_files_ex(
+  dp_copies_state *st,
+  const char *const *paths,
+  int count,
+  const char *preferred_slot_id,
+  int persist,
+  volatile int *cancel_flag,
+  dp_hash_progress_fn on_progress,
+  void *progress_userdata,
   char *note_buf,
   size_t note_size
 );

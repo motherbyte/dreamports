@@ -3,6 +3,8 @@
 //   Phase 1 (parallel): astro check --minimumSeverity warning, tsc -p worker, in-process dp --check validations
 //   Phase 2 (sequential): unit tests (tools/test/unit.mjs)
 // Passing `--skip=notes,portmap` skips specific dp checks already verified by `ready.mjs` in the same run.
+// Passing `--joined` runs the dp checks alone, or with `--only=readme` that one of them, which read what two games' files share: `ready --joined` does for a merge
+// of two sides that each passed all of it (lib/both-passed.mjs).
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -32,6 +34,7 @@ function runProcess(name, command, args) {
 
 const DP_CHECKS = [
   ['portmap', './portmap.mjs'],
+  ['results', './results.mjs'],
   ['proofs', './proofs.mjs'],
   ['libraries', './libraries.mjs'],
   ['readme', './readme.mjs'],
@@ -40,13 +43,13 @@ const DP_CHECKS = [
   ['kit', './kit.mjs'],
 ];
 
-async function runDpChecks(skip) {
+async function runDpChecks(skip, only) {
   const lines = [];
   const origLog = console.log;
   const origErr = console.error;
   let failed = null;
   for (const [name, modPath] of DP_CHECKS) {
-    if (skip.has(name)) continue;
+    if (skip.has(name) || (only && only !== name)) continue;
     const captured = [];
     console.log = (...parts) => captured.push(parts.map(String).join(' '));
     console.error = (...parts) => captured.push(parts.map(String).join(' '));
@@ -86,16 +89,25 @@ function tscBin() {
 export async function runCheck(args = process.argv.slice(2)) {
   const skipArg = args.find(a => a.startsWith('--skip='));
   const skip = new Set((skipArg ? skipArg.slice(7).split(',') : []).filter(Boolean));
+  const joined = args.includes('--joined'), only = args.find(a => a.startsWith('--only='))?.slice(7) ?? null;
+  if (only && !DP_CHECKS.some(([name]) => name === only)) throw new Error(`No check goes by "${only}".`);
+  const unitArgs = [];
+  for (const arg of args) {
+    if (arg.startsWith('--exclude=')) unitArgs.push(arg);
+    else if (arg.startsWith('--exclude-test=')) unitArgs.push(`--exclude=${arg.slice(15)}`);
+  }
   const [astroCmd, astroPrefix] = astroBin();
   const [tscCmd, tscPrefix] = tscBin();
 
   const results = await Promise.all([
-    runProcess('astro check', astroCmd, [...astroPrefix, 'check', '--minimumSeverity', 'warning']),
-    runProcess('tsc -p worker', tscCmd, [...tscPrefix, '-p', 'worker']),
-    runDpChecks(skip),
+    ...(joined ? [] : [
+      runProcess('astro check', astroCmd, [...astroPrefix, 'check', '--minimumSeverity', 'warning']),
+      runProcess('tsc -p worker', tscCmd, [...tscPrefix, '-p', 'worker']),
+    ]),
+    runDpChecks(skip, only),
   ]);
-  if (results.every(res => res.status === 0)) {
-    results.push(await runProcess('unit tests', process.execPath, [join(ROOT, 'tools', 'test', 'unit.mjs')]));
+  if (!joined && results.every(res => res.status === 0)) {
+    results.push(await runProcess('unit tests', process.execPath, [join(ROOT, 'tools', 'test', 'unit.mjs'), ...unitArgs]));
   }
 
   let exit = 0;

@@ -24,6 +24,9 @@ static uint8_t ciram[0x800];          // the console's 2 KB of name tables
 static uint8_t *tables[4];            // the four name tables the PPU sees, as the cartridge wires them
 static uint8_t *patterns[8];          // the pattern tables, a KB at a time
 static uint8_t palette[32];
+static uint8_t out_palette[32];       // palette with the grey mask applied, for drawing
+static uint32_t rgba_lut[64];         // colours as RGBA words, for nes_ppu_draw
+static uint16_t plane_expand[256];    // a byte's bits as 2-bit colour slots, pixel 0 first
 static uint8_t oam[256];
 static uint8_t ctrl, mask, status, oam_addr, fine_x, latch_w, buffer;
 static uint16_t v, t;
@@ -40,12 +43,20 @@ static int line_from;
 // the sprites on the line being drawn, found at the end of the one before: each pixel's colour 1 to 3, or 0, with its
 // palette in bits 2-3, 0x10 when it's behind the background and 0x20 when it's sprite 0's
 static uint8_t sprites[256];
+static int line_has_sprites;          // whether sprites[] holds any pixels for this line
+static int sprites_min_x, sprites_max_x;
 static int sprite_zero_line;          // whether sprite 0 is on the line being drawn
 static int hit_at;                    // the dot sprite 0 hit at this frame, or -1
+static int stop_on_hit;               // nes_wait_sprite0 is drawing until the hit
 
 const int nes_frame_dots = 89342;
 
 static int rendering(void) { return (mask & 0x18) != 0; }
+
+static void update_out_palette(void) {
+  uint8_t grey = (mask & 0x01) ? 0x30 : 0x3F;
+  for (int i = 0; i < 32; i++) out_palette[i] = palette[i] & grey;
+}
 
 void nes_mirroring(int mirroring) {
   for (int i = 0; i < 4; i++) {
@@ -78,54 +89,129 @@ static void vram_write(uint16_t address, uint8_t value) {
   if (address < 0x2000) {
     if (nes_chr_writable) patterns[(address >> 10) & 7][address & 0x3FF] = value;
   } else if (address < 0x3F00) tables[(address >> 10) & 3][address & 0x3FF] = value;
-  else palette[palette_index(address)] = value & 0x3F;
+  else {
+    int i = palette_index(address);
+    palette[i] = value & 0x3F;
+    out_palette[i] = palette[i] & ((mask & 0x01) ? 0x30 : 0x3F);
+  }
 }
 
-// the background's colour at pixel x of the line, 0 to 3 with its palette in bits 2-3, or 0 where it shows nothing
-static int background_at(int x) {
-  if (!(mask & 0x08) || (x < 8 && !(mask & 0x02))) return 0;
-  // from line_v's tile on, counted from where the line took it
-  int along = x + fine_x;
-  int tile = (along >> 3) - ((line_from + fine_x) >> 3), bit = 7 - (along & 7);
-  int coarse = (line_v & 0x1F) + tile, table = (line_v >> 10) & 3;
-  if (coarse >= 32) { coarse -= 32; table ^= 1; }
-  int row = (line_v >> 5) & 0x1F, fine_y = (line_v >> 12) & 7;
-  const uint8_t *names = tables[table];
-  uint16_t at = (uint16_t)(((ctrl & 0x10) << 8) + names[row * 32 + coarse] * 16 + fine_y);
-  int colour = (pattern_byte(at) >> bit & 1) | (pattern_byte(at + 8) >> bit & 1) << 1;
-  if (!colour) return 0;
-  int attribute = names[0x3C0 + (row >> 2) * 8 + (coarse >> 2)], shift = ((row & 2) << 1) | (coarse & 2);
-  return colour | ((attribute >> shift) & 3) << 2;
-}
-
-// draws the line's pixels up to `upto`
+// draws the line's pixels up to `upto`, a tile of background at a time, with sprites only where a line has some
 static void draw_pixels(int upto) {
+  int x0 = pixels_drawn, x1 = upto;
+  if (x1 <= x0) { pixels_drawn = upto; return; }
   uint8_t *out = picture + line_drawn * 256;
-  for (int x = pixels_drawn; x < upto; x++) {
-    int colour;
-    if (!rendering()) colour = palette[0];
-    else {
-      int back = background_at(x), sprite = (mask & 0x10) && (x >= 8 || (mask & 0x04)) ? sprites[x] : 0;
-      if ((sprite & 0x20) && (sprite & 3) && (back & 3) && x < 255 && hit_at < 0 && !(status & 0x40))
-        hit_at = LINE0_AT + line_drawn * LINE + x + 1;
-      if ((sprite & 3) && (!(sprite & 0x10) || !(back & 3))) colour = palette[0x10 | (sprite & 0x0F)];
-      else colour = (back & 3) ? palette[back & 0x0F] : palette[0];
+  if (!rendering()) {
+    __builtin_memset(out + x0, out_palette[0], (size_t)(x1 - x0));
+    pixels_drawn = upto;
+    return;
+  }
+  int bg_enabled = (mask & 0x08) != 0, bg_left = (mask & 0x02) != 0;
+  int spr_enabled = (mask & 0x10) != 0, spr_left = (mask & 0x04) != 0;
+  int active_sprites = line_has_sprites && spr_enabled && sprites_min_x <= sprites_max_x;
+  int sp_min = sprites_min_x, sp_max = sprites_max_x;
+  int row = (line_v >> 5) & 0x1F, fine_y = (line_v >> 12) & 7;
+  int base_table = (line_v >> 10) & 3, coarse_base = line_v & 0x1F;
+  int table_base = (ctrl & 0x10) ? 0x1000 : 0;
+  int tile_base = (line_from + fine_x) >> 3;
+  int x = x0;
+  while (x < x1) {
+    int bg_on = bg_enabled && (x >= 8 || bg_left);
+    int seg_end;
+    int attr_bits = 0, p0 = 0;
+    uint16_t packed = 0;
+    uint8_t bc[4];
+    if (bg_on) {
+      int along = x + fine_x;
+      int tile = (along >> 3) - tile_base;
+      int coarse = coarse_base + tile, table = base_table;
+      if (coarse >= 32) { coarse -= 32; table ^= 1; }
+      const uint8_t *names = tables[table];
+      uint16_t at = (uint16_t)(table_base + names[row * 32 + coarse] * 16 + fine_y);
+      int low = pattern_byte(at), high = pattern_byte(at + 8);
+      packed = (uint16_t)(plane_expand[low] | (uint16_t)(plane_expand[high] << 1));
+      p0 = along & 7;
+      int attribute = names[0x3C0 + (row >> 2) * 8 + (coarse >> 2)];
+      int shift = ((row & 2) << 1) | (coarse & 2);
+      attr_bits = ((attribute >> shift) & 3) << 2;
+      seg_end = (((along >> 3) + 1) << 3) - fine_x;
+      if (seg_end > x1) seg_end = x1;
+      bc[0] = out_palette[0];
+      bc[1] = out_palette[attr_bits | 1];
+      bc[2] = out_palette[attr_bits | 2];
+      bc[3] = out_palette[attr_bits | 3];
+    } else {
+      seg_end = x1;
+      if (bg_enabled && x < 8 && seg_end > 8) seg_end = 8;
     }
-    out[x] = (mask & 0x01) ? colour & 0x30 : colour;
+    int sx0 = x, sx1 = seg_end;
+    if (active_sprites) {
+      if (!spr_left && sx0 < 8) sx0 = 8;
+      if (sx0 < sp_min) sx0 = sp_min;
+      if (sx1 > sp_max + 1) sx1 = sp_max + 1;
+      if (sx0 >= sx1) sx0 = sx1 = 0;
+    }
+    int has_sprites = active_sprites && sx0 < sx1;
+    uint16_t pck = bg_on ? (uint16_t)(packed >> (2 * p0)) : 0;
+    if (!has_sprites) {
+      if (!bg_on) {
+        __builtin_memset(out + x, out_palette[0], (size_t)(seg_end - x));
+      } else if (p0 == 0 && seg_end - x == 8) {
+        out[x] = bc[pck & 3]; pck >>= 2;
+        out[x + 1] = bc[pck & 3]; pck >>= 2;
+        out[x + 2] = bc[pck & 3]; pck >>= 2;
+        out[x + 3] = bc[pck & 3]; pck >>= 2;
+        out[x + 4] = bc[pck & 3]; pck >>= 2;
+        out[x + 5] = bc[pck & 3]; pck >>= 2;
+        out[x + 6] = bc[pck & 3]; pck >>= 2;
+        out[x + 7] = bc[pck & 3];
+      } else {
+        for (int k = x; k < seg_end; k++, pck >>= 2) out[k] = bc[pck & 3];
+      }
+    } else {
+      for (int k = x; k < seg_end; k++, pck >>= 2) {
+        int col = bg_on ? (pck & 3) : 0, back = 0;
+        if (col) back = col | attr_bits;
+        int sprite = (k >= sx0 && k < sx1) ? sprites[k] : 0;
+        if (sprite) {
+          if ((sprite & 0x20) && (sprite & 3) && (back & 3) && k < 255 && hit_at < 0 && !(status & 0x40)) {
+            hit_at = LINE0_AT + line_drawn * LINE + k + 1;
+            if (stop_on_hit) {
+              int colour;
+              if ((sprite & 3) && (!(sprite & 0x10) || !(back & 3))) colour = out_palette[0x10 | (sprite & 0x0F)];
+              else colour = (back & 3) ? out_palette[back & 0x0F] : out_palette[0];
+              out[k] = (uint8_t)colour;
+              pixels_drawn = k + 1;
+              return;
+            }
+          }
+          int colour;
+          if ((sprite & 3) && (!(sprite & 0x10) || !(back & 3))) colour = out_palette[0x10 | (sprite & 0x0F)];
+          else colour = (back & 3) ? out_palette[back & 0x0F] : out_palette[0];
+          out[k] = (uint8_t)colour;
+        } else {
+          out[k] = (uint8_t)(bg_on ? bc[col] : out_palette[0]);
+        }
+      }
+    }
+    x = seg_end;
   }
   pixels_drawn = upto;
 }
 
 // the sprites on the line after `line`, as the PPU finds them while it draws `line`
 static void find_sprites(int line) {
-  for (int x = 0; x < 256; x++) sprites[x] = 0;
+  line_has_sprites = 0;
+  sprites_min_x = 256;
+  sprites_max_x = 0;
   sprite_zero_line = 0;
-  int height = (ctrl & 0x20) ? 16 : 8, found = 0;
+  int height = (ctrl & 0x20) ? 16 : 8, found = 0, cleared = 0;
   for (int i = 0; i < 64; i++) {
     int y = oam[i * 4], row = line - y;
     if (row < 0 || row >= height) continue;
     if (found == 8) { status |= 0x20; break; }
     found++;
+    if (!cleared) { __builtin_memset(sprites, 0, sizeof sprites); cleared = 1; }
     int tile = oam[i * 4 + 1], attributes = oam[i * 4 + 2], left = oam[i * 4 + 3];
     if (attributes & 0x80) row = height - 1 - row;
     uint16_t at;
@@ -139,6 +225,9 @@ static void find_sprites(int line) {
       int colour = (low >> bit & 1) | (high >> bit & 1) << 1;
       if (!colour || (sprites[x] & 3)) continue;
       sprites[x] = (uint8_t)(colour | (attributes & 3) << 2 | ((attributes & 0x20) ? 0x10 : 0) | (i == 0 ? 0x20 : 0));
+      line_has_sprites = 1;
+      if (x < sprites_min_x) sprites_min_x = x;
+      if (x > sprites_max_x) sprites_max_x = x;
       if (i == 0) sprite_zero_line = 1;
     }
   }
@@ -187,7 +276,9 @@ static void run_to(int upto) {
       pixels_drawn = 0;
       line_v = v;
       line_from = 0;
-      for (int x = 0; x < 256; x++) sprites[x] = 0;
+      line_has_sprites = 0;
+      sprites_min_x = 256;
+      sprites_max_x = 0;
       sprite_zero_line = 0;
       continue;
     }
@@ -198,7 +289,8 @@ static void run_to(int upto) {
     if (done < start + 256) {
       int to = upto < start + 256 ? upto : start + 256;
       draw_pixels(to - start);
-      done = to;
+      done = start + pixels_drawn;
+      if (stop_on_hit && hit_at >= 0) return;
       continue;
     }
     if (done < start + 262) {
@@ -208,7 +300,9 @@ static void run_to(int upto) {
         next_row();
         find_sprites(line_drawn);
       } else {
-        for (int x = 0; x < 256; x++) sprites[x] = 0;
+        line_has_sprites = 0;
+        sprites_min_x = 256;
+        sprites_max_x = 0;
         sprite_zero_line = 0;
       }
       if (rendering()) v = (uint16_t)((v & ~0x041F) | (t & 0x041F));
@@ -238,6 +332,22 @@ void nes_ppu_power(void) {
   for (int i = 0; i < 256; i++) oam[i] = 0;
   ctrl = mask = status = oam_addr = fine_x = latch_w = buffer = 0;
   v = t = 0;
+  update_out_palette();
+  for (int i = 0; i < 64; i++) {
+    uint16_t c = COLOURS[i];
+    uint32_t r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
+    rgba_lut[i] = 0xFF000000u | (b << 3 | b >> 2) << 16 | (g << 3 | g >> 2) << 8 | (r << 3 | r >> 2);
+  }
+  for (int b = 0; b < 256; b++) {
+    uint16_t v = 0;
+    for (int i = 0; i < 8; i++) if (b & (1 << (7 - i))) v |= (uint16_t)(1u << (2 * i));
+    plane_expand[b] = v;
+  }
+  line_has_sprites = 0;
+  sprites_min_x = 256;
+  sprites_max_x = 0;
+  sprite_zero_line = 0;
+  stop_on_hit = 0;
   for (int i = 0; i < 256 * 240; i++) picture[i] = 0;
 }
 
@@ -273,7 +383,7 @@ void nes_ppu_write(uint16_t address, uint8_t value) {
       ctrl = value;
       t = (uint16_t)((t & 0xF3FF) | (value & 3) << 10);
       break;
-    case 1: mask = value; break;
+    case 1: mask = value; update_out_palette(); break;
     case 3: oam_addr = value; break;
     case 4: oam[oam_addr++] = value; break;
     case 5:
@@ -344,10 +454,22 @@ void nes_wait_line(int line) {
 
 int nes_wait_sprite0(void) {
   if (dead) { now = frame_length; return 0; }
-  // the PPU draws on until sprite 0 hits, or the picture ends
-  while (hit_at < 0 && done < LINE0_AT + 240 * LINE) run_to(done < LINE0_AT ? LINE0_AT : done + 1);
+  int end = LINE0_AT + 240 * LINE;
+  stop_on_hit = 1;
+  while (hit_at < 0 && done < end) {
+    if (done < LINE0_AT) run_to(LINE0_AT < end ? LINE0_AT : end);
+    else {
+      if (line_drawn >= 240) break;
+      int start = LINE0_AT + line_drawn * LINE;
+      int next = start + LINE;
+      if (next > end) next = end;
+      run_to(next);
+      if (hit_at >= 0 || done >= frame_length) break;
+    }
+  }
+  stop_on_hit = 0;
   if (hit_at < 0) {
-    if (now < LINE0_AT + 240 * LINE) now = LINE0_AT + 240 * LINE;
+    if (now < end) now = end;
     return 0;
   }
   if (now < hit_at) now = hit_at;
@@ -359,11 +481,18 @@ int nes_now(void) { return now; }
 int nes_ppu_dot(void) { return now; }
 
 void nes_ppu_draw(uint32_t *out) {
-  for (int i = 0; i < 256 * 240; i++) {
-    uint16_t c = COLOURS[picture[i] & 63];
-    uint32_t r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
-    out[i] = 0xFF000000u | (b << 3 | b >> 2) << 16 | (g << 3 | g >> 2) << 8 | (r << 3 | r >> 2);
+  const uint8_t *pic = picture;
+  const uint32_t *lut = rgba_lut;
+  int i = 0;
+  for (; i + 8 <= 256 * 240; i += 8) {
+    uint32_t a0 = lut[pic[i + 0] & 63], a1 = lut[pic[i + 1] & 63];
+    uint32_t a2 = lut[pic[i + 2] & 63], a3 = lut[pic[i + 3] & 63];
+    uint32_t a4 = lut[pic[i + 4] & 63], a5 = lut[pic[i + 5] & 63];
+    uint32_t a6 = lut[pic[i + 6] & 63], a7 = lut[pic[i + 7] & 63];
+    out[i + 0] = a0; out[i + 1] = a1; out[i + 2] = a2; out[i + 3] = a3;
+    out[i + 4] = a4; out[i + 5] = a5; out[i + 6] = a6; out[i + 7] = a7;
   }
+  for (; i < 256 * 240; i++) out[i] = lut[pic[i] & 63];
 }
 
 void nes_ppu_wiring(void) {

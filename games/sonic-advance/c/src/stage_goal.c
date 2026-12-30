@@ -9,7 +9,7 @@
 void TaskDestructor_EntityShared(struct Task *t);
 void *CreateRoomEvent(void);
 void CreateMultiplayerFinishResult(u8 sioId, u8 count);
-void StageMultiplayerTimeOver(void);
+void CreateMultiplayerFinishHandler(void);
 u32 CreateStageResults(u32 rings, u32 time);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 void PlayerLand(struct StagePlayer *p);
@@ -302,7 +302,7 @@ void Task_StageGoal(void) {
     TaskDestroy(gCurTask);
     return;
   } else if ((s8)me->d[0] != 0) {
-    TIME(0x0801F630, 0x0801F63C, 0x08004159u, EW);
+    TIME(0x0801F630, 0x0801F63E, 0x08004159u, EW);
     DisplaySprite(s);
   }
 #ifndef MATCHING
@@ -640,7 +640,7 @@ void Task_StageGoal4(void) {
 
         goal->frames = 0;
         gCurTask->main = CODE(Task_StageGoal6);
-        StageMultiplayerTimeOver();
+        CreateMultiplayerFinishHandler();
       } else {
         gCurTask->main = CODE(Task_StageGoal5);
       }

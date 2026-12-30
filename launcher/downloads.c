@@ -23,23 +23,91 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <direct.h>
+#include <io.h>
+#include <process.h>
 #include <windows.h>
+#include <winhttp.h>
+#ifndef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+#define WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY 4
+#endif
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 0x00000800
+#endif
+#ifndef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
+#define WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3 0x00002000
+#endif
 #else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #ifdef __APPLE__
+#include <curl/curl.h>
 #include <mach-o/dyld.h>
+#elif defined(__linux__) && !defined(__ANDROID__)
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 #endif
 #endif
+
+static atomic_uint s_stage_seq = 0;
+
+static void make_stage_tag(char *out, size_t out_sz) {
+  unsigned seq = atomic_fetch_add(&s_stage_seq, 1u) + 1u;
+#ifdef _WIN32
+  unsigned long pid = (unsigned long)_getpid();
+#else
+  unsigned long pid = (unsigned long)getpid();
+#endif
+  snprintf(out, out_sz, "%lu-%u", pid, seq);
+}
+
+static void fsync_parent_dir(const char *path) {
+#ifdef _WIN32
+  (void)path;
+#else
+  if (!path || !path[0]) return;
+  const char *slash = strrchr(path, '/');
+  char dir[2048];
+  if (!slash) {
+    snprintf(dir, sizeof dir, ".");
+  } else if (slash == path) {
+    snprintf(dir, sizeof dir, "/");
+  } else {
+    size_t dlen = (size_t)(slash - path);
+    if (dlen >= sizeof dir) return;
+    memcpy(dir, path, dlen);
+    dir[dlen] = '\0';
+  }
+  int flags = O_RDONLY;
+#ifdef O_DIRECTORY
+  flags |= O_DIRECTORY;
+#endif
+  int fd = open(dir, flags);
+  if (fd >= 0) {
+    (void)fsync(fd);
+    close(fd);
+  }
+#endif
+}
 
 static void set_err(char *buf, size_t sz, const char *msg) {
   if (!buf || sz == 0u) return;
@@ -58,9 +126,22 @@ static int ensure_dir_private(const char *path) {
 
 static int atomic_move_file(const char *src, const char *dst) {
 #ifdef _WIN32
-  return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING) ? 1 : 0;
+  return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 1 : 0;
 #else
-  return rename(src, dst) == 0 ? 1 : 0;
+  if (rename(src, dst) != 0) return 0;
+  fsync_parent_dir(dst);
+  return 1;
+#endif
+}
+
+static int file_exists_regular(const char *path) {
+  if (!path || !path[0]) return 0;
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(path);
+  return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+#else
+  struct stat st;
+  return (stat(path, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0;
 #endif
 }
 
@@ -859,14 +940,39 @@ static int parse_manifest_json(
   return 1;
 }
 
+typedef struct dl_xfer_ctx {
+  volatile int *cancel_flag;
+  dp_downloads_progress_fn on_progress;
+  void *progress_userdata;
+  const char *phase;
+  uint64_t expected_size;
+} dl_xfer_ctx;
+
+static int dl_canceled(const dl_xfer_ctx *xfer) {
+  return (xfer && xfer->cancel_flag && *xfer->cancel_flag != 0) ? 1 : 0;
+}
+
+static void dl_http_progress_bridge(uint64_t done, uint64_t total, void *userdata) {
+  const dl_xfer_ctx *xfer = (const dl_xfer_ctx *)userdata;
+  if (!xfer || !xfer->on_progress) return;
+  uint64_t eff_total = total > 0u ? total : xfer->expected_size;
+  xfer->on_progress(done, eff_total, xfer->phase ? xfer->phase : "Downloading", xfer->progress_userdata);
+}
+
 static int fetch_url_bytes(
   const char *full_url,
   const char *accept,
   size_t max_bytes,
+  int is_large,
+  const dl_xfer_ctx *xfer,
   dp_http_res *out,
   char *err,
   size_t err_size
 ) {
+  if (dl_canceled(xfer)) {
+    set_err(err, err_size, "Download cancelled.");
+    return 0;
+  }
   char orig[256];
   char *path_q = (char *)malloc(1024u);
   if (!path_q) {
@@ -886,7 +992,20 @@ static int fetch_url_bytes(
   req.max_redirects = DP_NET_MAX_REDIRECTS;
   req.max_response_bytes = max_bytes;
   req.accept = accept;
-  req.timeout_ms = 20000;
+  if (is_large) {
+    req.timeout_ms = 600000;
+    req.idle_timeout_ms = 30000;
+  } else {
+    req.timeout_ms = 20000;
+    req.idle_timeout_ms = 0;
+  }
+  if (xfer) {
+    req.cancel_flag = xfer->cancel_flag;
+    if (xfer->on_progress) {
+      req.on_progress = dl_http_progress_bridge;
+      req.progress_userdata = (void *)xfer;
+    }
+  }
   int ok = dp_http_request(&req, out, err, err_size);
   free(path_q);
   return ok;
@@ -896,12 +1015,29 @@ static int fetch_url_bytes(
  * A file of a source that is a folder, read as a web answer is: 200 with its bytes, or 404 when it is not
  * there. A file over `max_bytes` is refused, as an answer that long is.
  */
-static int read_local_file(const char *path, size_t max_bytes, dp_http_res *out, char *err, size_t err_size) {
+static int read_local_file(
+  const char *path,
+  size_t max_bytes,
+  const dl_xfer_ctx *xfer,
+  dp_http_res *out,
+  char *err,
+  size_t err_size
+) {
   memset(out, 0, sizeof *out);
+  if (dl_canceled(xfer)) {
+    set_err(err, err_size, "Download cancelled.");
+    return 0;
+  }
   FILE *f = fopen(path, "rb");
   if (!f) {
     out->status_code = 404;
     return 1;
+  }
+  uint64_t total_hint = xfer ? xfer->expected_size : 0u;
+  if (total_hint == 0u && fseek(f, 0, SEEK_END) == 0) {
+    long fsz = ftell(f);
+    if (fsz > 0) total_hint = (uint64_t)fsz;
+    (void)fseek(f, 0, SEEK_SET);
   }
   size_t cap = max_bytes > 0u ? max_bytes : DP_NET_MAX_RESPONSE_BYTES;
   size_t have = 0u;
@@ -913,13 +1049,24 @@ static int read_local_file(const char *path, size_t max_bytes, dp_http_res *out,
     return 0;
   }
   for (;;) {
-    size_t got = fread(buf + have, 1u, room - have, f);
+    if (dl_canceled(xfer)) {
+      free(buf);
+      fclose(f);
+      set_err(err, err_size, "Download cancelled.");
+      return 0;
+    }
+    size_t chunk = room - have;
+    if (chunk > 65536u) chunk = 65536u;
+    size_t got = fread(buf + have, 1u, chunk, f);
     have += got;
     if (have > cap) {
       free(buf);
       fclose(f);
       set_err(err, err_size, "A release file in that folder is larger than a release file may be.");
       return 0;
+    }
+    if (got > 0u && xfer && xfer->on_progress) {
+      xfer->on_progress((uint64_t)have, total_hint, xfer->phase ? xfer->phase : "Reading", xfer->progress_userdata);
     }
     if (got == 0u) break;
     if (have == room) {
@@ -954,12 +1101,14 @@ static int fetch_location(
   const char *location,
   const char *accept,
   size_t max_bytes,
+  int is_large,
+  const dl_xfer_ctx *xfer,
   dp_http_res *out,
   char *err,
   size_t err_size
 ) {
-  if (dp_profile_source_is_web(location)) return fetch_url_bytes(location, accept, max_bytes, out, err, err_size);
-  return read_local_file(location, max_bytes, out, err, err_size);
+  if (dp_profile_source_is_web(location)) return fetch_url_bytes(location, accept, max_bytes, is_large, xfer, out, err, err_size);
+  return read_local_file(location, max_bytes, xfer, out, err, err_size);
 }
 
 /* --- Strict Minimal JSON Scanner for radicle-httpd v1 APIs ------------------------------- */
@@ -1200,11 +1349,12 @@ static int format_radicle_raw_base(
   return (n > 0 && (size_t)n < out_base_url_size) ? 1 : 0;
 }
 
-int dp_downloads_resolve_radicle_base(
+static int resolve_radicle_base_internal(
   const char *seed_origin,
   const char *rid,
   const char *ref_opt,
   const char *subpath_opt,
+  volatile int *cancel_flag,
   char *out_base_url,
   size_t out_base_url_size,
   char *out_commit_sha,
@@ -1214,6 +1364,10 @@ int dp_downloads_resolve_radicle_base(
 ) {
   if (out_base_url && out_base_url_size > 0u) out_base_url[0] = '\0';
   if (out_commit_sha && out_commit_sha_size > 0u) out_commit_sha[0] = '\0';
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Download cancelled.");
+    return 0;
+  }
   if (!seed_origin || !rid || !out_base_url || out_base_url_size == 0u) {
     set_err(err, err_size, "Invalid Radicle seed or repository identifier.");
     return 0;
@@ -1261,6 +1415,7 @@ int dp_downloads_resolve_radicle_base(
   req.max_response_bytes = DP_NET_MAX_RESPONSE_BYTES;
   req.accept = "application/json";
   req.timeout_ms = 15000;
+  req.cancel_flag = cancel_flag;
   if (!dp_http_request(&req, &res, err, err_size)) return 0;
   if (res.status_code != 200) {
     if (err && err_size > 0u) {
@@ -1281,6 +1436,10 @@ int dp_downloads_resolve_radicle_base(
   }
 
   for (int i = 0; i < n_nids && !ref_sha[0]; i++) {
+    if (cancel_flag && *cancel_flag) {
+      set_err(err, err_size, "Download cancelled.");
+      return 0;
+    }
     char rem_path[256];
     snprintf(rem_path, sizeof rem_path, "/api/v1/repos/%.80s/remotes/%.80s", rid, nids[i]);
     memset(&req, 0, sizeof req);
@@ -1292,6 +1451,7 @@ int dp_downloads_resolve_radicle_base(
     req.max_response_bytes = DP_NET_MAX_RESPONSE_BYTES;
     req.accept = "application/json";
     req.timeout_ms = 15000;
+    req.cancel_flag = cancel_flag;
     if (dp_http_request(&req, &res, NULL, 0u)) {
       if (res.status_code == 200) (void)parse_radicle_remote_json(res.body, res.body_len, want_ref, ref_sha);
       dp_http_res_free(&res);
@@ -1318,6 +1478,24 @@ int dp_downloads_resolve_radicle_base(
     return 0;
   }
   return 1;
+}
+
+int dp_downloads_resolve_radicle_base(
+  const char *seed_origin,
+  const char *rid,
+  const char *ref_opt,
+  const char *subpath_opt,
+  char *out_base_url,
+  size_t out_base_url_size,
+  char *out_commit_sha,
+  size_t out_commit_sha_size,
+  char *err,
+  size_t err_size
+) {
+  return resolve_radicle_base_internal(
+    seed_origin, rid, ref_opt, subpath_opt, NULL,
+    out_base_url, out_base_url_size, out_commit_sha, out_commit_sha_size, err, err_size
+  );
 }
 
 static void rewrite_asset_url(
@@ -1357,6 +1535,7 @@ static void rewrite_release_urls(
 static int try_fetch_from_base(
   const char *base_url,
   const dp_verify_policy *pol,
+  const dl_xfer_ctx *xfer,
   dp_download_list *out,
   int *out_sig_failed,
   int *out_missing,
@@ -1365,6 +1544,10 @@ static int try_fetch_from_base(
 ) {
   if (out_sig_failed) *out_sig_failed = 0;
   if (out_missing) *out_missing = 0;
+  if (dl_canceled(xfer)) {
+    set_err(err, err_size, "Download cancelled.");
+    return 0;
+  }
   char *man_url = (char *)malloc(512u);
   char *sig_url = (char *)malloc(512u);
   if (!man_url || !sig_url) {
@@ -1380,7 +1563,7 @@ static int try_fetch_from_base(
   memset(&sig_res, 0, sizeof sig_res);
 
   int web = dp_profile_source_is_web(base_url);
-  if (!fetch_location(man_url, "application/json", DP_NET_MAX_RESPONSE_BYTES, &man_res, err, err_size)) {
+  if (!fetch_location(man_url, "application/json", DP_NET_MAX_RESPONSE_BYTES, 0, xfer, &man_res, err, err_size)) {
     free(man_url); free(sig_url);
     return 0;
   }
@@ -1396,7 +1579,7 @@ static int try_fetch_from_base(
     return 0;
   }
 
-  if (!fetch_location(sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, &sig_res, err, err_size)) {
+  if (!fetch_location(sig_url, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, 0, xfer, &sig_res, err, err_size)) {
     dp_http_res_free(&man_res);
     free(man_url); free(sig_url);
     return 0;
@@ -1458,6 +1641,7 @@ static int try_fetch_from_base(
 static int try_fetch_from_radicle(
   const char *rad_source,
   const dp_verify_policy *pol,
+  const dl_xfer_ctx *xfer,
   dp_download_list *out,
   int *out_sig_failed,
   int *out_missing,
@@ -1466,6 +1650,10 @@ static int try_fetch_from_radicle(
 ) {
   if (out_sig_failed) *out_sig_failed = 0;
   if (out_missing) *out_missing = 0;
+  if (dl_canceled(xfer)) {
+    set_err(err, err_size, "Download cancelled.");
+    return 0;
+  }
   char seed_origin[256], rid[80], ref_opt[80], subpath[256];
   if (!dp_profile_parse_radicle_source(rad_source, seed_origin, sizeof seed_origin,
                                        rid, sizeof rid, ref_opt, sizeof ref_opt,
@@ -1494,12 +1682,18 @@ static int try_fetch_from_radicle(
   int any_missing = 0;
   int any_transport_fail = 0;
   for (int i = 0; i < n_seeds; i++) {
+    if (dl_canceled(xfer)) {
+      set_err(err, err_size, "Download cancelled.");
+      return 0;
+    }
     char raw_base[512];
-    if (!dp_downloads_resolve_radicle_base(seeds[i], rid,
-                                           ref_opt[0] ? ref_opt : NULL,
-                                           subpath[0] ? subpath : NULL,
-                                           raw_base, sizeof raw_base, NULL, 0u,
-                                           err, err_size)) {
+    if (!resolve_radicle_base_internal(seeds[i], rid,
+                                       ref_opt[0] ? ref_opt : NULL,
+                                       subpath[0] ? subpath : NULL,
+                                       xfer ? xfer->cancel_flag : NULL,
+                                       raw_base, sizeof raw_base, NULL, 0u,
+                                       err, err_size)) {
+      if (dl_canceled(xfer)) return 0;
       if (err && (strstr(err, "HTTP 404") || strstr(err, "HTTP 500") || strstr(err, "no ref named"))) {
         any_missing = 1;
       } else {
@@ -1511,9 +1705,10 @@ static int try_fetch_from_radicle(
     int seed_missing = 0;
     out->count = 0u;
     memset(&out->launcher, 0, sizeof out->launcher);
-    if (try_fetch_from_base(raw_base, pol, out, &sig_fail, &seed_missing, err, err_size)) {
+    if (try_fetch_from_base(raw_base, pol, xfer, out, &sig_fail, &seed_missing, err, err_size)) {
       return 1;
     }
+    if (dl_canceled(xfer)) return 0;
     if (sig_fail && out_sig_failed) *out_sig_failed = 1;
     if (seed_missing) any_missing = 1;
     else if (!sig_fail) any_transport_fail = 1;
@@ -1522,15 +1717,22 @@ static int try_fetch_from_radicle(
   return 0;
 }
 
-int dp_downloads_fetch_manifest(
+int dp_downloads_fetch_manifest_ex(
   const char *sources_opt,
   const dp_verify_policy *policy,
   dp_download_list *out,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
   char *err,
   size_t err_size
 ) {
   if (!out) return 0;
   memset(out, 0, sizeof *out);
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Download cancelled.");
+    return 0;
+  }
   const dp_verify_policy *pol = policy ? policy : dp_verify_global_policy();
 
   /* The sources to try, in order: the player's, or the built-in ones when there are none. */
@@ -1580,6 +1782,11 @@ int dp_downloads_fetch_manifest(
     return 0;
   }
 
+  dl_xfer_ctx xfer;
+  memset(&xfer, 0, sizeof xfer);
+  xfer.cancel_flag = cancel_flag;
+  xfer.phase = "Checking sources";
+
   char sig_err[256];
   char warning[sizeof out->warning];
   sig_err[0] = '\0';
@@ -1589,13 +1796,31 @@ int dp_downloads_fetch_manifest(
   int any_missing = 0;
   int any_transport_fail = 0;
   for (int i = 0; i < n_cands; i++) {
+    if (cancel_flag && *cancel_flag) {
+      free(cand);
+      free(cands);
+      free(best);
+      set_err(err, err_size, "Download cancelled.");
+      return 0;
+    }
+    if (on_progress) {
+      on_progress((uint64_t)i, (uint64_t)n_cands, "Checking sources", progress_userdata);
+    }
     int sig_fail = 0;
     int cand_missing = 0;
     memset(cand, 0, sizeof *cand);
     int ok = dp_profile_source_is_radicle(cands[i])
-      ? try_fetch_from_radicle(cands[i], pol, cand, &sig_fail, &cand_missing, err, err_size)
-      : try_fetch_from_base(cands[i], pol, cand, &sig_fail, &cand_missing, err, err_size);
+      ? try_fetch_from_radicle(cands[i], pol, &xfer, cand, &sig_fail, &cand_missing, err, err_size)
+      : try_fetch_from_base(cands[i], pol, &xfer, cand, &sig_fail, &cand_missing, err, err_size);
+    if (cancel_flag && *cancel_flag) {
+      free(cand);
+      free(cands);
+      free(best);
+      set_err(err, err_size, "Download cancelled.");
+      return 0;
+    }
     if (ok) {
+      snprintf(cand->configured_source, sizeof cand->configured_source, "%s", cands[i]);
       if (!have_best) {
         *best = *cand;
         have_best = 1;
@@ -1610,7 +1835,7 @@ int dp_downloads_fetch_manifest(
       }
     } else if (sig_fail && !warning[0]) {
       snprintf(sig_err, sizeof sig_err, "%s", (err && err[0]) ? err : "Its list is not signed by the release key.");
-      snprintf(warning, sizeof warning, "Passed over %.150s: its list of games is not signed by the release key.",
+      snprintf(warning, sizeof warning, "Passed over %.900s: its list of games is not signed by the release key.",
                cands[i]);
     } else if (!sig_fail) {
       if (cand_missing) any_missing = 1;
@@ -1624,6 +1849,7 @@ int dp_downloads_fetch_manifest(
     free(best);
     out->skipped_older_sources = skipped_older;
     snprintf(out->warning, sizeof out->warning, "%s", warning);
+    if (on_progress) on_progress((uint64_t)n_cands, (uint64_t)n_cands, "Checking sources", progress_userdata);
     return 1;
   }
   free(best);
@@ -1634,6 +1860,16 @@ int dp_downloads_fetch_manifest(
     set_err(err, err_size, "No signed Dreamports are published online yet.");
   }
   return 0;
+}
+
+int dp_downloads_fetch_manifest(
+  const char *sources_opt,
+  const dp_verify_policy *policy,
+  dp_download_list *out,
+  char *err,
+  size_t err_size
+) {
+  return dp_downloads_fetch_manifest_ex(sources_opt, policy, out, NULL, NULL, NULL, err, err_size);
 }
 
 static int file_sha256_hex(const char *path, char out[65]) {
@@ -1700,9 +1936,67 @@ static int write_exact_file(const char *path, const void *data, size_t len) {
   if (!f) return 0;
   size_t w = len > 0u ? fwrite(data, 1u, len, f) : 0u;
   int ok = (w == len) && (fflush(f) == 0);
-  if (fclose(f) != 0) ok = 0;
-  if (!ok) remove(path);
-  return ok;
+#ifdef _WIN32
+  if (ok && _commit(_fileno(f)) != 0) ok = 0;
+#else
+  if (ok && fsync(fileno(f)) != 0) ok = 0;
+#endif
+  int saved_errno = errno;
+  if (fclose(f) != 0) {
+    if (ok) saved_errno = errno;
+    ok = 0;
+  }
+  if (!ok) {
+    remove(path);
+    errno = saved_errno;
+    return 0;
+  }
+  fsync_parent_dir(path);
+  return 1;
+}
+
+static int copy_file_durable(const char *src_path, const char *dst_path) {
+  FILE *src = fopen(src_path, "rb");
+  if (!src) return 0;
+  FILE *dst = fopen(dst_path, "wb");
+  if (!dst) {
+    fclose(src);
+    return 0;
+  }
+  uint8_t *buf = (uint8_t *)malloc(65536u);
+  if (!buf) {
+    fclose(src);
+    fclose(dst);
+    remove(dst_path);
+    return 0;
+  }
+  int ok = 1;
+  for (;;) {
+    size_t got = fread(buf, 1u, 65536u, src);
+    if (got > 0u && fwrite(buf, 1u, got, dst) != got) {
+      ok = 0;
+      break;
+    }
+    if (got < 65536u) {
+      if (ferror(src)) ok = 0;
+      break;
+    }
+  }
+  free(buf);
+  fclose(src);
+  if (ok && fflush(dst) != 0) ok = 0;
+#ifdef _WIN32
+  if (ok && _commit(_fileno(dst)) != 0) ok = 0;
+#else
+  if (ok && fsync(fileno(dst)) != 0) ok = 0;
+#endif
+  if (fclose(dst) != 0) ok = 0;
+  if (!ok) {
+    remove(dst_path);
+    return 0;
+  }
+  fsync_parent_dir(dst_path);
+  return 1;
 }
 
 /* A release file from one place, kept only when its size and SHA-256 match the signed list. */
@@ -1712,12 +2006,22 @@ static int fetch_asset_checked(
   uint64_t expected_size,
   const char *expected_sha256,
   size_t max_bytes,
+  int is_large,
   const char *location,
+  const dl_xfer_ctx *xfer,
   dp_http_res *res,
   char *err,
   size_t err_size
 ) {
-  if (!fetch_location(location, "application/octet-stream", max_bytes, res, err, err_size)) {
+  dl_xfer_ctx ax;
+  if (xfer) {
+    ax = *xfer;
+    ax.expected_size = expected_size;
+  } else {
+    memset(&ax, 0, sizeof ax);
+    ax.expected_size = expected_size;
+  }
+  if (!fetch_location(location, "application/octet-stream", max_bytes, is_large, &ax, res, err, err_size)) {
     return 0;
   }
   if (res->status_code != 200) {
@@ -1759,22 +2063,26 @@ static int fetch_verified_asset_and_sig(
   const char *sig_url,
   const char *alt_url,
   const char *alt_sig_url,
+  const dl_xfer_ctx *xfer,
   dp_http_res *bin_res,
   dp_http_res *sig_res,
   char *err,
   size_t err_size
 ) {
   const char *sig_from = sig_url;
-  int got = fetch_asset_checked(label, filename, expected_size, expected_sha256, max_bytes, url, bin_res, err, err_size);
-  if (!got && alt_url && alt_url[0] && dp_profile_source_is_web(url) && strcmp(alt_url, url) != 0) {
+  int got = fetch_asset_checked(label, filename, expected_size, expected_sha256, max_bytes, 1, url, xfer, bin_res, err, err_size);
+  if (!got && !dl_canceled(xfer) && alt_url && alt_url[0] && dp_profile_source_is_web(url) && strcmp(alt_url, url) != 0) {
     dp_http_res_free(bin_res);
     memset(bin_res, 0, sizeof *bin_res);
-    got = fetch_asset_checked(label, filename, expected_size, expected_sha256, max_bytes, alt_url, bin_res, err, err_size);
+    got = fetch_asset_checked(label, filename, expected_size, expected_sha256, max_bytes, 1, alt_url, xfer, bin_res, err, err_size);
     if (got && alt_sig_url && alt_sig_url[0]) sig_from = alt_sig_url;
   }
   if (!got) return 0;
 
-  if (!fetch_location(sig_from, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, sig_res, err, err_size)) {
+  dl_xfer_ctx sig_xfer;
+  memset(&sig_xfer, 0, sizeof sig_xfer);
+  if (xfer) sig_xfer.cancel_flag = xfer->cancel_flag;
+  if (!fetch_location(sig_from, "text/plain", DP_VERIFY_MAX_SIG_FILE_BYTES, 0, &sig_xfer, sig_res, err, err_size)) {
     return 0;
   }
   if (sig_res->status_code != 200) {
@@ -1794,31 +2102,40 @@ static int fetch_verified_companion(
   const char *label,
   const dp_download_asset *asset,
   size_t max_bytes,
+  const dl_xfer_ctx *xfer,
   dp_http_res *out_res,
   char *err,
   size_t err_size
 ) {
+  int is_large = max_bytes > DP_NET_MAX_RESPONSE_BYTES ? 1 : 0;
   int got = fetch_asset_checked(label, asset->filename, asset->size_bytes, asset->sha256,
-                                max_bytes, asset->url, out_res, err, err_size);
-  if (!got && asset->alt_url[0] && dp_profile_source_is_web(asset->url) &&
+                                max_bytes, is_large, asset->url, xfer, out_res, err, err_size);
+  if (!got && !dl_canceled(xfer) && asset->alt_url[0] && dp_profile_source_is_web(asset->url) &&
       strcmp(asset->alt_url, asset->url) != 0) {
     dp_http_res_free(out_res);
     memset(out_res, 0, sizeof *out_res);
     got = fetch_asset_checked(label, asset->filename, asset->size_bytes, asset->sha256,
-                              max_bytes, asset->alt_url, out_res, err, err_size);
+                              max_bytes, is_large, asset->alt_url, xfer, out_res, err, err_size);
   }
   return got;
 }
 
-int dp_downloads_install_game(
+int dp_downloads_install_game_ex(
   const dp_download_item *item,
   const char *modules_dir,
   const dp_verify_policy *policy,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
   char *err,
   size_t err_size
 ) {
   if (!item || !modules_dir || !modules_dir[0]) {
     set_err(err, err_size, "Download target or modules directory missing.");
+    return 0;
+  }
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Download cancelled.");
     return 0;
   }
   if (!dp_downloads_valid_game_id(item->game_id) || !dp_downloads_valid_filename(item->filename)) {
@@ -1830,28 +2147,36 @@ int dp_downloads_install_game(
     return 0;
   }
 
+  char *staging_root = (char *)malloc(2048u);
   char *staging_dir = (char *)malloc(2048u);
   char *st_bin = (char *)malloc(2048u);
   char *st_sig = (char *)malloc(2048u);
   char *st_ent = (char *)malloc(2048u);
   char *st_prev = (char *)malloc(2048u);
   char *st_proof = (char *)malloc(2048u);
+  char *bak_bin = (char *)malloc(2048u);
+  char *bak_sig = (char *)malloc(2048u);
   char *dst_bin = (char *)malloc(2048u);
   char *dst_sig = (char *)malloc(2048u);
   char *dst_ent = (char *)malloc(2048u);
   char *dst_prev = (char *)malloc(2048u);
   char *dst_proof = (char *)malloc(2048u);
-  if (!staging_dir || !st_bin || !st_sig || !st_ent || !st_prev || !st_proof ||
-      !dst_bin || !dst_sig || !dst_ent || !dst_prev || !dst_proof) {
-    free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+  if (!staging_root || !staging_dir || !st_bin || !st_sig || !st_ent || !st_prev || !st_proof ||
+      !bak_bin || !bak_sig || !dst_bin || !dst_sig || !dst_ent || !dst_prev || !dst_proof) {
+    free(staging_root); free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+    free(bak_bin); free(bak_sig);
     free(dst_bin); free(dst_sig); free(dst_ent); free(dst_prev); free(dst_proof);
     set_err(err, err_size, "Out of memory preparing module install.");
     return 0;
   }
 
-  snprintf(staging_dir, 2048u, "%s/.staging", modules_dir);
-  if (!ensure_dir_private(modules_dir) || !ensure_dir_private(staging_dir)) {
-    free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+  char tag[64];
+  make_stage_tag(tag, sizeof tag);
+  snprintf(staging_root, 2048u, "%s/.staging", modules_dir);
+  snprintf(staging_dir, 2048u, "%s/%s", staging_root, tag);
+  if (!ensure_dir_private(modules_dir) || !ensure_dir_private(staging_root) || !ensure_dir_private(staging_dir)) {
+    free(staging_root); free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+    free(bak_bin); free(bak_sig);
     free(dst_bin); free(dst_sig); free(dst_ent); free(dst_prev); free(dst_proof);
     set_err(err, err_size, "Could not create modules staging folder.");
     return 0;
@@ -1860,6 +2185,8 @@ int dp_downloads_install_game(
   snprintf(st_bin, 2048u, "%s/%s", staging_dir, item->filename);
   snprintf(st_sig, 2048u, "%s/%s.sig", staging_dir, item->filename);
   snprintf(st_ent, 2048u, "%s/%s.entry.md", staging_dir, item->game_id);
+  snprintf(bak_bin, 2048u, "%s/old.%s", staging_dir, item->filename);
+  snprintf(bak_sig, 2048u, "%s/old.%s.sig", staging_dir, item->filename);
   snprintf(dst_bin, 2048u, "%s/%s", modules_dir, item->filename);
   snprintf(dst_sig, 2048u, "%s/%s.sig", modules_dir, item->filename);
   snprintf(dst_ent, 2048u, "%s/%s.entry.md", modules_dir, item->game_id);
@@ -1878,6 +2205,8 @@ int dp_downloads_install_game(
   remove(st_bin);
   remove(st_sig);
   remove(st_ent);
+  remove(bak_bin);
+  remove(bak_sig);
 
   dp_http_res bin_res, sig_res, ent_res, prev_res, proof_res;
   memset(&bin_res, 0, sizeof bin_res);
@@ -1887,12 +2216,25 @@ int dp_downloads_install_game(
   memset(&proof_res, 0, sizeof proof_res);
   int ok = 0;
 
+  dl_xfer_ctx xfer;
+  memset(&xfer, 0, sizeof xfer);
+  xfer.cancel_flag = cancel_flag;
+  xfer.on_progress = on_progress;
+  xfer.progress_userdata = progress_userdata;
+  xfer.phase = "Downloading module";
+
   if (!fetch_verified_asset_and_sig(
         "module", item->filename, item->size_bytes, item->sha256, DP_VERIFY_MAX_MODULE_BYTES,
         item->url, item->sig_url, item->alt_url, item->alt_sig_url,
-        &bin_res, &sig_res, err, err_size)) {
+        &xfer, &bin_res, &sig_res, err, err_size)) {
     goto cleanup;
   }
+
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Download cancelled.");
+    goto cleanup;
+  }
+  if (on_progress) on_progress(item->size_bytes, item->size_bytes, "Verifying signature", progress_userdata);
 
   if (!write_exact_file(st_bin, bin_res.body, bin_res.body_len) ||
       !write_exact_file(st_sig, sig_res.body, sig_res.body_len)) {
@@ -1905,10 +2247,15 @@ int dp_downloads_install_game(
     goto cleanup;
   }
 
+  dl_xfer_ctx comp_xfer;
+  memset(&comp_xfer, 0, sizeof comp_xfer);
+  comp_xfer.cancel_flag = cancel_flag;
+  comp_xfer.phase = "Downloading extras";
+
   int have_entry = 0;
   if (item->entry_asset.present) {
     if (!fetch_verified_companion("entry", &item->entry_asset, DP_VERIFY_MAX_ENTRY_BYTES,
-                                  &ent_res, err, err_size)) {
+                                  &comp_xfer, &ent_res, err, err_size)) {
       goto cleanup;
     }
     if (!write_exact_file(st_ent, ent_res.body, ent_res.body_len)) {
@@ -1917,24 +2264,28 @@ int dp_downloads_install_game(
     }
     have_entry = 1;
   } else if (item->title[0] || item->platform[0] || item->glow[0]) {
-    FILE *ef = fopen(st_ent, "wb");
-    if (ef) {
-      fputs("---\n", ef);
-      if (item->title[0]) fprintf(ef, "title: %s\n", item->title);
-      if (item->platform[0]) fprintf(ef, "platform: %s\n", item->platform);
-      if (item->year[0]) fprintf(ef, "year: %s\n", item->year);
-      if (item->developer[0]) fprintf(ef, "developer: %s\n", item->developer);
-      if (item->summary[0]) fprintf(ef, "summary: %s\n", item->summary);
-      if (item->glow[0]) fprintf(ef, "glow: \"%s\"\n", item->glow);
-      fputs("---\n", ef);
-      fclose(ef);
-      have_entry = 1;
+    char *ebuf = (char *)malloc(2048u);
+    if (ebuf) {
+      int elen = snprintf(
+        ebuf, 2048u,
+        "---\n%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s---\n",
+        item->title[0] ? "title: " : "", item->title, item->title[0] ? "\n" : "",
+        item->platform[0] ? "platform: " : "", item->platform, item->platform[0] ? "\n" : "",
+        item->year[0] ? "year: " : "", item->year, item->year[0] ? "\n" : "",
+        item->developer[0] ? "developer: " : "", item->developer, item->developer[0] ? "\n" : "",
+        item->summary[0] ? "summary: " : "", item->summary, item->summary[0] ? "\n" : "",
+        item->glow[0] ? "glow: \"" : "", item->glow, item->glow[0] ? "\"\n" : ""
+      );
+      if (elen > 0 && (size_t)elen < 2048u && write_exact_file(st_ent, ebuf, (size_t)elen)) {
+        have_entry = 1;
+      }
+      free(ebuf);
     }
   }
 
   if (item->preview_asset.present) {
     if (!fetch_verified_companion("preview", &item->preview_asset, DP_VERIFY_MAX_PREVIEW_BYTES,
-                                  &prev_res, err, err_size)) {
+                                  &comp_xfer, &prev_res, err, err_size)) {
       goto cleanup;
     }
     if (!write_exact_file(st_prev, prev_res.body, prev_res.body_len)) {
@@ -1945,7 +2296,7 @@ int dp_downloads_install_game(
 
   if (item->proof_asset.present) {
     if (!fetch_verified_companion("proof", &item->proof_asset, DP_VERIFY_MAX_PROOF_BYTES,
-                                  &proof_res, err, err_size)) {
+                                  &comp_xfer, &proof_res, err, err_size)) {
       goto cleanup;
     }
     if (!write_exact_file(st_proof, proof_res.body, proof_res.body_len)) {
@@ -1954,8 +2305,35 @@ int dp_downloads_install_game(
     }
   }
 
-  if (!atomic_move_file(st_sig, dst_sig) || !atomic_move_file(st_bin, dst_bin)) {
-    set_err(err, err_size, "Failed moving verified module into modules directory.");
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Download cancelled.");
+    goto cleanup;
+  }
+  if (on_progress) on_progress(item->size_bytes, item->size_bytes, "Installing", progress_userdata);
+
+  /*
+   * Safe paired swap: back up existing binary and .sig first, move the new binary BEFORE the new .sig,
+   * and roll back both on any failure so an old binary is never left paired with a new .sig (or vice versa).
+   */
+  int had_old_bin = file_exists_regular(dst_bin);
+  int had_old_sig = file_exists_regular(dst_sig);
+  if (had_old_bin && !copy_file_durable(dst_bin, bak_bin)) {
+    set_err(err, err_size, "Failed backing up existing module binary before update.");
+    goto cleanup;
+  }
+  if (had_old_sig && !copy_file_durable(dst_sig, bak_sig)) {
+    set_err(err, err_size, "Failed backing up existing module signature before update.");
+    goto cleanup;
+  }
+  if (!atomic_move_file(st_bin, dst_bin)) {
+    set_err(err, err_size, "Failed moving verified module binary into modules directory.");
+    goto cleanup;
+  }
+  if (!atomic_move_file(st_sig, dst_sig)) {
+    if (had_old_bin) (void)atomic_move_file(bak_bin, dst_bin);
+    else (void)remove(dst_bin);
+    if (had_old_sig) (void)atomic_move_file(bak_sig, dst_sig);
+    set_err(err, err_size, "Failed moving verified module signature into modules directory.");
     goto cleanup;
   }
   if (have_entry) {
@@ -1983,21 +2361,36 @@ cleanup:
   remove(st_bin);
   remove(st_sig);
   remove(st_ent);
+  remove(bak_bin);
+  remove(bak_sig);
   if (st_prev[0]) remove(st_prev);
   if (st_proof[0]) remove(st_proof);
 #ifdef _WIN32
   _rmdir(staging_dir);
+  _rmdir(staging_root);
 #else
   rmdir(staging_dir);
+  rmdir(staging_root);
 #endif
   dp_http_res_free(&bin_res);
   dp_http_res_free(&sig_res);
   dp_http_res_free(&ent_res);
   dp_http_res_free(&prev_res);
   dp_http_res_free(&proof_res);
-  free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+  free(staging_root); free(staging_dir); free(st_bin); free(st_sig); free(st_ent); free(st_prev); free(st_proof);
+  free(bak_bin); free(bak_sig);
   free(dst_bin); free(dst_sig); free(dst_ent); free(dst_prev); free(dst_proof);
   return ok;
+}
+
+int dp_downloads_install_game(
+  const dp_download_item *item,
+  const char *modules_dir,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+) {
+  return dp_downloads_install_game_ex(item, modules_dir, policy, NULL, NULL, NULL, err, err_size);
 }
 
 int dp_downloads_current_exe_path(const char *argv0, char *out_path, size_t out_size) {
@@ -2077,16 +2470,23 @@ void dp_downloads_compare_launcher(
   list->launcher.state = (cmp > 0) ? DP_DL_STATE_UPDATE : DP_DL_STATE_INSTALLED;
 }
 
-int dp_downloads_update_launcher(
+int dp_downloads_update_launcher_ex(
   const dp_launcher_release *rel,
   const char *target_exe_path,
   const char *current_version,
   const dp_verify_policy *policy,
+  volatile int *cancel_flag,
+  dp_downloads_progress_fn on_progress,
+  void *progress_userdata,
   char *err,
   size_t err_size
 ) {
   if (!rel || !rel->present || !target_exe_path || !target_exe_path[0]) {
     set_err(err, err_size, "Launcher update target or executable path missing.");
+    return 0;
+  }
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Update cancelled.");
     return 0;
   }
   if (!dp_downloads_valid_version(rel->version) || !dp_downloads_valid_launcher_filename(rel->filename)) {
@@ -2133,8 +2533,10 @@ int dp_downloads_update_launcher(
     snprintf(exe_dir, 2048u, ".");
   }
 
-  if (snprintf(st_bin, 2048u, "%s/.dreamports-update.tmp", exe_dir) >= 2048 ||
-      snprintf(st_sig, 2048u, "%s/.dreamports-update.tmp.sig", exe_dir) >= 2048 ||
+  char tag[64];
+  make_stage_tag(tag, sizeof tag);
+  if (snprintf(st_bin, 2048u, "%s/.dreamports-update-%s.tmp", exe_dir, tag) >= 2048 ||
+      snprintf(st_sig, 2048u, "%s/.dreamports-update-%s.tmp.sig", exe_dir, tag) >= 2048 ||
       snprintf(old_bin, 2048u, "%s.old", target_exe_path) >= 2048) {
     free(exe_dir); free(st_bin); free(st_sig); free(old_bin);
     set_err(err, err_size, "Launcher update path too long.");
@@ -2148,12 +2550,25 @@ int dp_downloads_update_launcher(
   memset(&sig_res, 0, sizeof sig_res);
   int ok = 0;
 
+  dl_xfer_ctx xfer;
+  memset(&xfer, 0, sizeof xfer);
+  xfer.cancel_flag = cancel_flag;
+  xfer.on_progress = on_progress;
+  xfer.progress_userdata = progress_userdata;
+  xfer.phase = "Downloading update";
+
   if (!fetch_verified_asset_and_sig(
         "launcher", rel->filename, rel->size_bytes, rel->sha256, DP_VERIFY_MAX_LAUNCHER_BYTES,
         rel->url, rel->sig_url, rel->alt_url, rel->alt_sig_url,
-        &bin_res, &sig_res, err, err_size)) {
+        &xfer, &bin_res, &sig_res, err, err_size)) {
     goto cleanup;
   }
+
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Update cancelled.");
+    goto cleanup;
+  }
+  if (on_progress) on_progress(rel->size_bytes, rel->size_bytes, "Verifying signature", progress_userdata);
 
   errno = 0;
   if (!write_exact_file(st_bin, bin_res.body, bin_res.body_len)) {
@@ -2174,9 +2589,15 @@ int dp_downloads_update_launcher(
   }
   remove(st_sig);
 
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Update cancelled.");
+    goto cleanup;
+  }
+  if (on_progress) on_progress(rel->size_bytes, rel->size_bytes, "Installing", progress_userdata);
+
 #ifdef _WIN32
   int had_existing = (GetFileAttributesA(target_exe_path) != INVALID_FILE_ATTRIBUTES) ? 1 : 0;
-  if (had_existing && !MoveFileExA(target_exe_path, old_bin, MOVEFILE_REPLACE_EXISTING)) {
+  if (had_existing && !MoveFileExA(target_exe_path, old_bin, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     DWORD gle = GetLastError();
     set_err(err, err_size,
             (gle == ERROR_ACCESS_DENIED || gle == ERROR_WRITE_PROTECT)
@@ -2184,8 +2605,8 @@ int dp_downloads_update_launcher(
               : "Could not move current launcher binary aside before updating.");
     goto cleanup;
   }
-  if (!MoveFileExA(st_bin, target_exe_path, MOVEFILE_REPLACE_EXISTING)) {
-    if (had_existing) (void)MoveFileExA(old_bin, target_exe_path, MOVEFILE_REPLACE_EXISTING);
+  if (!MoveFileExA(st_bin, target_exe_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    if (had_existing) (void)MoveFileExA(old_bin, target_exe_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     set_err(err, err_size, "Failed replacing launcher binary.");
     goto cleanup;
   }
@@ -2207,6 +2628,7 @@ int dp_downloads_update_launcher(
               : "Failed replacing launcher binary.");
     goto cleanup;
   }
+  fsync_parent_dir(target_exe_path);
 #endif
   ok = 1;
 
@@ -2219,6 +2641,17 @@ cleanup:
   return ok;
 }
 
+int dp_downloads_update_launcher(
+  const dp_launcher_release *rel,
+  const char *target_exe_path,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  char *err,
+  size_t err_size
+) {
+  return dp_downloads_update_launcher_ex(rel, target_exe_path, current_version, policy, NULL, NULL, NULL, err, err_size);
+}
+
 void dp_downloads_cleanup_old_launcher(const char *exe_path) {
   if (!exe_path || !exe_path[0]) return;
   size_t len = strlen(exe_path) + 8u;
@@ -2227,4 +2660,979 @@ void dp_downloads_cleanup_old_launcher(const char *exe_path) {
   snprintf(old_path, len, "%s.old", exe_path);
   (void)remove(old_path);
   free(old_path);
+}
+
+/* --- Cached Auto-Update Check (<profile>/update-cache.tsv) & Self-Relaunch --------------- */
+
+static uint64_t dl_now_utc_ms(void) {
+#ifdef _WIN32
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  uint64_t v = ((uint64_t)ft.dwHighDateTime << 32) | (uint64_t)ft.dwLowDateTime;
+  const uint64_t epoch_diff = 116444736000000000ULL;
+  return v >= epoch_diff ? (v - epoch_diff) / 10000ULL : 0ULL;
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return (uint64_t)time(NULL) * 1000ULL;
+  return ts.tv_sec >= 0 ? ((uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L)) : 0ULL;
+#endif
+}
+
+static int dl_parse_u64(const char *s, uint64_t *out) {
+  if (!s || !s[0] || !isdigit((unsigned char)s[0])) return 0;
+  uint64_t v = 0u;
+  for (const char *p = s; *p; p++) {
+    if (!isdigit((unsigned char)*p)) return 0;
+    uint64_t d = (uint64_t)(*p - '0');
+    if (v > (UINT64_MAX - d) / 10u) return 0;
+    v = v * 10u + d;
+  }
+  *out = v;
+  return 1;
+}
+
+static void dl_sanitize_tsv_value(char *s) {
+  if (!s) return;
+  for (size_t i = 0u; s[i]; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x20u || c == 0x7Fu) s[i] = ' ';
+  }
+}
+
+static int dl_update_cache_path(const char *profile_dir, char *out, size_t out_sz) {
+  if (!profile_dir || !profile_dir[0] || !out || out_sz < 24u) return 0;
+  size_t blen = strlen(profile_dir);
+  while (blen > 1u && (profile_dir[blen - 1u] == '/' || profile_dir[blen - 1u] == '\\')) blen--;
+#ifdef _WIN32
+  char sep = '\\';
+#else
+  char sep = '/';
+#endif
+  int n = snprintf(out, out_sz, "%.*s%cupdate-cache.tsv", (int)blen, profile_dir, sep);
+  return n > 0 && (size_t)n < out_sz;
+}
+
+int dp_downloads_load_update_cache(
+  const char *profile_dir,
+  dp_update_check_result *out
+) {
+  if (!out) return 0;
+  memset(out, 0, sizeof *out);
+  if (!profile_dir || !profile_dir[0]) return 0;
+
+  char *path = (char *)malloc(DP_PROFILE_PATH_MAX);
+  if (!path) return 0;
+  if (!dl_update_cache_path(profile_dir, path, DP_PROFILE_PATH_MAX)) {
+    free(path);
+    return 0;
+  }
+  FILE *f = fopen(path, "r");
+  free(path);
+  if (!f) return 0;
+
+  char line[1024];
+  int saw_header = 0;
+  while (fgets(line, sizeof line, f)) {
+    size_t len = strlen(line);
+    while (len > 0u && (line[len - 1u] == '\n' || line[len - 1u] == '\r')) line[--len] = '\0';
+    if (len == 0u || line[0] == '#') continue;
+    if (!saw_header) {
+      if (strcmp(line, "dp-update-cache-v1") != 0) {
+        fclose(f);
+        memset(out, 0, sizeof *out);
+        return 0;
+      }
+      saw_header = 1;
+      continue;
+    }
+    char *tab = strchr(line, '\t');
+    if (!tab) continue;
+    *tab = '\0';
+    const char *key = line;
+    const char *val = tab + 1;
+    if (strcmp(key, "checked_at_ms") == 0) {
+      (void)dl_parse_u64(val, &out->checked_at_ms);
+    } else if (strcmp(key, "manifest_serial") == 0) {
+      (void)dl_parse_u64(val, &out->manifest_serial);
+    } else if (strcmp(key, "generated_at") == 0) {
+      snprintf(out->generated_at, sizeof out->generated_at, "%s", val);
+    } else if (strcmp(key, "source_url") == 0) {
+      snprintf(out->source_url, sizeof out->source_url, "%s", val);
+    } else if (strcmp(key, "sources_hash") == 0) {
+      snprintf(out->sources_hash, sizeof out->sources_hash, "%s", val);
+    } else if (strcmp(key, "etag") == 0) {
+      snprintf(out->etag, sizeof out->etag, "%s", val);
+    } else if (strcmp(key, "last_modified") == 0) {
+      snprintf(out->last_modified, sizeof out->last_modified, "%s", val);
+    } else if (strcmp(key, "launcher_update_available") == 0) {
+      out->launcher_update_available = atoi(val) ? 1 : 0;
+    } else if (strcmp(key, "launcher_version") == 0) {
+      snprintf(out->launcher_version, sizeof out->launcher_version, "%s", val);
+    } else if (strcmp(key, "outdated_game") == 0) {
+      if (dp_downloads_valid_game_id(val) && out->outdated_count < DP_UPDATES_MAX_OUTDATED) {
+        snprintf(out->outdated_game_ids[out->outdated_count++], 80u, "%s", val);
+      }
+    }
+  }
+  fclose(f);
+  if (!saw_header || out->checked_at_ms == 0u) {
+    memset(out, 0, sizeof *out);
+    return 0;
+  }
+  return 1;
+}
+
+int dp_downloads_save_update_cache(
+  const char *profile_dir,
+  const dp_update_check_result *cache,
+  char *err,
+  size_t err_size
+) {
+  if (err && err_size > 0u) err[0] = '\0';
+  if (!profile_dir || !profile_dir[0] || !cache) {
+    set_err(err, err_size, "Missing profile folder or update cache.");
+    return 0;
+  }
+  if (!ensure_dir_private(profile_dir)) {
+    set_err(err, err_size, "Could not create profile folder for update cache.");
+    return 0;
+  }
+  char *path = (char *)malloc(DP_PROFILE_PATH_MAX);
+  char *tmp = (char *)malloc(DP_PROFILE_PATH_MAX + 64u);
+  if (!path || !tmp) {
+    free(tmp); free(path);
+    set_err(err, err_size, "Out of memory saving update cache.");
+    return 0;
+  }
+  char tag[64];
+  make_stage_tag(tag, sizeof tag);
+  if (!dl_update_cache_path(profile_dir, path, DP_PROFILE_PATH_MAX) ||
+      snprintf(tmp, DP_PROFILE_PATH_MAX + 64u, "%s.tmp.%s", path, tag) >= (int)(DP_PROFILE_PATH_MAX + 64u)) {
+    free(tmp); free(path);
+    set_err(err, err_size, "Update cache path too long.");
+    return 0;
+  }
+
+  FILE *f = fopen(tmp, "wb");
+  if (!f) {
+    free(tmp); free(path);
+    set_err(err, err_size, "Can't create temporary update cache file.");
+    return 0;
+  }
+  fprintf(f, "dp-update-cache-v1\n");
+  fprintf(f, "checked_at_ms\t%llu\n", (unsigned long long)cache->checked_at_ms);
+  fprintf(f, "manifest_serial\t%llu\n", (unsigned long long)cache->manifest_serial);
+  fprintf(f, "generated_at\t%s\n", cache->generated_at);
+  fprintf(f, "source_url\t%s\n", cache->source_url);
+  fprintf(f, "sources_hash\t%s\n", cache->sources_hash);
+  fprintf(f, "etag\t%s\n", cache->etag);
+  fprintf(f, "last_modified\t%s\n", cache->last_modified);
+  fprintf(f, "launcher_update_available\t%d\n", cache->launcher_update_available ? 1 : 0);
+  fprintf(f, "launcher_version\t%s\n", cache->launcher_version);
+  for (uint32_t i = 0u; i < cache->outdated_count && i < DP_UPDATES_MAX_OUTDATED; i++) {
+    if (dp_downloads_valid_game_id(cache->outdated_game_ids[i])) {
+      fprintf(f, "outdated_game\t%s\n", cache->outdated_game_ids[i]);
+    }
+  }
+
+  int ok = !ferror(f) && fflush(f) == 0;
+#ifdef _WIN32
+  if (ok && _commit(_fileno(f)) != 0) ok = 0;
+#else
+  if (ok && fsync(fileno(f)) != 0) ok = 0;
+#endif
+  if (fclose(f) != 0) ok = 0;
+  if (ok && !atomic_move_file(tmp, path)) ok = 0;
+  if (!ok) {
+    remove(tmp);
+    free(tmp); free(path);
+    set_err(err, err_size, "Failed saving update cache.");
+    return 0;
+  }
+  free(tmp);
+  free(path);
+  return 1;
+}
+
+/* --- Lightweight Conditional HEAD Probe (ETag / If-Modified-Since / HTTP 304) ------------ */
+
+typedef struct dl_head_res {
+  int status_code;
+  char etag[128];
+  char last_modified[64];
+  char location[512];
+} dl_head_res;
+
+static const char *dl_find_nocase(const char *hay, size_t hay_len, const char *needle) {
+  size_t nlen = strlen(needle);
+  if (nlen == 0u || hay_len < nlen) return NULL;
+  for (size_t i = 0u; i + nlen <= hay_len; i++) {
+    size_t j = 0u;
+    while (j < nlen && tolower((unsigned char)hay[i + j]) == tolower((unsigned char)needle[j])) j++;
+    if (j == nlen) return hay + i;
+  }
+  return NULL;
+}
+
+static void dl_extract_hdr(const char *hdr, size_t hdr_len, const char *name_colon, char *out, size_t out_sz) {
+  if (!out || out_sz == 0u) return;
+  out[0] = '\0';
+  const char *p = dl_find_nocase(hdr, hdr_len, name_colon);
+  if (!p) return;
+  p += strlen(name_colon);
+  const char *end = hdr + hdr_len;
+  const char *eol = (const char *)memchr(p, '\r', (size_t)(end - p));
+  if (!eol) eol = (const char *)memchr(p, '\n', (size_t)(end - p));
+  if (!eol) eol = end;
+  while (p < eol && (*p == ' ' || *p == '\t')) p++;
+  while (eol > p && (eol[-1] == ' ' || eol[-1] == '\t')) eol--;
+  size_t len = (size_t)(eol - p);
+  if (len > 0u && len < out_sz) {
+    memcpy(out, p, len);
+    out[len] = '\0';
+    dl_sanitize_tsv_value(out);
+  }
+}
+
+static int dl_parse_head_response(const char *raw, size_t raw_len, dl_head_res *out) {
+  memset(out, 0, sizeof *out);
+  if (!raw || raw_len < 12u || strncmp(raw, "HTTP/1.", 7) != 0) return 0;
+  const char *sp = (const char *)memchr(raw, ' ', raw_len);
+  if (!sp || !isdigit((unsigned char)sp[1])) return 0;
+  out->status_code = atoi(sp + 1);
+  dl_extract_hdr(raw, raw_len, "\r\netag:", out->etag, sizeof out->etag);
+  dl_extract_hdr(raw, raw_len, "\r\nlast-modified:", out->last_modified, sizeof out->last_modified);
+  dl_extract_hdr(raw, raw_len, "\r\nlocation:", out->location, sizeof out->location);
+  return 1;
+}
+
+static int dl_split_origin_host_port(const char *norm_origin, int *out_https, char *out_host, size_t host_sz, int *out_port) {
+  const char *rest = NULL;
+  if (strncmp(norm_origin, "https://", 8) == 0) {
+    *out_https = 1;
+    rest = norm_origin + 8;
+    *out_port = 443;
+  } else if (strncmp(norm_origin, "http://", 7) == 0) {
+    *out_https = 0;
+    rest = norm_origin + 7;
+    *out_port = 80;
+  } else {
+    return 0;
+  }
+  const char *colon = strchr(rest, ':');
+  size_t hlen = colon ? (size_t)(colon - rest) : strlen(rest);
+  if (hlen == 0u || hlen >= host_sz) return 0;
+  memcpy(out_host, rest, hlen);
+  out_host[hlen] = '\0';
+  if (colon) *out_port = atoi(colon + 1);
+  return *out_port > 0 && *out_port <= 65535;
+}
+
+static int dl_head_once_http_plain(
+  const char *host,
+  int port,
+  const char *path_q,
+  const char *etag_opt,
+  const char *ims_opt,
+  volatile int *cancel_flag,
+  dl_head_res *out
+) {
+  if (cancel_flag && *cancel_flag) return 0;
+#ifdef _WIN32
+  WSADATA wsa;
+  (void)WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+  char port_str[16];
+  snprintf(port_str, sizeof port_str, "%d", port);
+  struct addrinfo hints;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *ai_res = NULL;
+  if (getaddrinfo(host, port_str, &hints, &ai_res) != 0 || !ai_res) return 0;
+
+#ifdef _WIN32
+  SOCKET sock = INVALID_SOCKET;
+#else
+  int sock = -1;
+#endif
+  for (struct addrinfo *ai = ai_res; ai; ai = ai->ai_next) {
+#ifdef _WIN32
+    SOCKET s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (s == INVALID_SOCKET) continue;
+    DWORD tv = 5000;
+    (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&tv, sizeof tv);
+    (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv, sizeof tv);
+    if (connect(s, ai->ai_addr, (int)ai->ai_addrlen) == 0) { sock = s; break; }
+    closesocket(s);
+#else
+    int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (s < 0) continue;
+    struct timeval tv = { 5, 0 };
+    (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (connect(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) == 0) { sock = s; break; }
+    close(s);
+#endif
+  }
+  freeaddrinfo(ai_res);
+#ifdef _WIN32
+  if (sock == INVALID_SOCKET) return 0;
+#else
+  if (sock < 0) return 0;
+#endif
+
+  char *req_buf = (char *)malloc(2048u);
+  char *resp_buf = (char *)malloc(8192u);
+  if (!req_buf || !resp_buf) {
+    free(resp_buf); free(req_buf);
+#ifdef _WIN32
+    closesocket(sock);
+#else
+    close(sock);
+#endif
+    return 0;
+  }
+
+  char host_hdr[240];
+  if (port == 80) snprintf(host_hdr, sizeof host_hdr, "%s", host);
+  else snprintf(host_hdr, sizeof host_hdr, "%s:%d", host, port);
+
+  int rlen = snprintf(
+    req_buf, 2048u,
+    "HEAD %s HTTP/1.1\r\n"
+    "Host: %s\r\n"
+    "User-Agent: DreamportsLauncher/1\r\n"
+    "Accept: application/json\r\n"
+    "%s%s%s"
+    "%s%s%s"
+    "Connection: close\r\n\r\n",
+    path_q, host_hdr,
+    (etag_opt && etag_opt[0]) ? "If-None-Match: " : "",
+    (etag_opt && etag_opt[0]) ? etag_opt : "",
+    (etag_opt && etag_opt[0]) ? "\r\n" : "",
+    (ims_opt && ims_opt[0]) ? "If-Modified-Since: " : "",
+    (ims_opt && ims_opt[0]) ? ims_opt : "",
+    (ims_opt && ims_opt[0]) ? "\r\n" : ""
+  );
+  int ok = 0;
+  if (rlen > 0 && (size_t)rlen < 2048u) {
+    size_t sent = 0u;
+    int send_ok = 1;
+    while (sent < (size_t)rlen) {
+      if (cancel_flag && *cancel_flag) { send_ok = 0; break; }
+#ifdef _WIN32
+      int n = send(sock, req_buf + sent, (int)((size_t)rlen - sent), 0);
+#else
+      int flags = 0;
+#ifdef MSG_NOSIGNAL
+      flags = MSG_NOSIGNAL;
+#endif
+      ssize_t n = send(sock, req_buf + sent, (size_t)rlen - sent, flags);
+#endif
+      if (n <= 0) { send_ok = 0; break; }
+      sent += (size_t)n;
+    }
+    if (send_ok) {
+      size_t got_total = 0u;
+      while (got_total < 8191u) {
+        if (cancel_flag && *cancel_flag) break;
+#ifdef _WIN32
+        int n = recv(sock, resp_buf + got_total, (int)(8191u - got_total), 0);
+#else
+        ssize_t n = recv(sock, resp_buf + got_total, 8191u - got_total, 0);
+#endif
+        if (n <= 0) break;
+        got_total += (size_t)n;
+        resp_buf[got_total] = '\0';
+        if (strstr(resp_buf, "\r\n\r\n") != NULL) break;
+      }
+      if (got_total >= 12u) ok = dl_parse_head_response(resp_buf, got_total, out);
+    }
+  }
+#ifdef _WIN32
+  closesocket(sock);
+#else
+  close(sock);
+#endif
+  free(resp_buf);
+  free(req_buf);
+  return ok;
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+static int dl_head_once_https_openssl(
+  const char *host,
+  int port,
+  const char *path_q,
+  const char *etag_opt,
+  const char *ims_opt,
+  volatile int *cancel_flag,
+  dl_head_res *out
+) {
+  if (cancel_flag && *cancel_flag) return 0;
+  char port_str[16];
+  snprintf(port_str, sizeof port_str, "%d", port);
+  struct addrinfo hints;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  struct addrinfo *ai_res = NULL;
+  if (getaddrinfo(host, port_str, &hints, &ai_res) != 0 || !ai_res) return 0;
+
+  int sock = -1;
+  for (struct addrinfo *ai = ai_res; ai; ai = ai->ai_next) {
+    int s = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (s < 0) continue;
+    struct timeval tv = { 5, 0 };
+    (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    if (connect(s, ai->ai_addr, (socklen_t)ai->ai_addrlen) == 0) { sock = s; break; }
+    close(s);
+  }
+  freeaddrinfo(ai_res);
+  if (sock < 0) return 0;
+
+  SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
+  if (!ctx) { close(sock); return 0; }
+  SSL_CTX_set_min_proto_version(ctx, TLS1_2_VERSION);
+  if (!SSL_CTX_set_default_verify_paths(ctx)) { SSL_CTX_free(ctx); close(sock); return 0; }
+  SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+
+  SSL *ssl = SSL_new(ctx);
+  if (!ssl) { SSL_CTX_free(ctx); close(sock); return 0; }
+  SSL_set_fd(ssl, sock);
+  (void)SSL_set_tlsext_host_name(ssl, host);
+  X509_VERIFY_PARAM *vp = SSL_get0_param(ssl);
+  if (!vp || X509_VERIFY_PARAM_set1_host(vp, host, 0) != 1 || SSL_connect(ssl) != 1) {
+    SSL_free(ssl);
+    SSL_CTX_free(ctx);
+    close(sock);
+    return 0;
+  }
+
+  char *req_buf = (char *)malloc(2048u);
+  char *resp_buf = (char *)malloc(8192u);
+  int ok = 0;
+  if (req_buf && resp_buf) {
+    char host_hdr[240];
+    if (port == 443) snprintf(host_hdr, sizeof host_hdr, "%s", host);
+    else snprintf(host_hdr, sizeof host_hdr, "%s:%d", host, port);
+    int rlen = snprintf(
+      req_buf, 2048u,
+      "HEAD %s HTTP/1.1\r\n"
+      "Host: %s\r\n"
+      "User-Agent: DreamportsLauncher/1\r\n"
+      "Accept: application/json\r\n"
+      "%s%s%s"
+      "%s%s%s"
+      "Connection: close\r\n\r\n",
+      path_q, host_hdr,
+      (etag_opt && etag_opt[0]) ? "If-None-Match: " : "",
+      (etag_opt && etag_opt[0]) ? etag_opt : "",
+      (etag_opt && etag_opt[0]) ? "\r\n" : "",
+      (ims_opt && ims_opt[0]) ? "If-Modified-Since: " : "",
+      (ims_opt && ims_opt[0]) ? ims_opt : "",
+      (ims_opt && ims_opt[0]) ? "\r\n" : ""
+    );
+    if (rlen > 0 && (size_t)rlen < 2048u && SSL_write(ssl, req_buf, rlen) == rlen) {
+      size_t got_total = 0u;
+      while (got_total < 8191u) {
+        if (cancel_flag && *cancel_flag) break;
+        int n = SSL_read(ssl, resp_buf + got_total, (int)(8191u - got_total));
+        if (n <= 0) break;
+        got_total += (size_t)n;
+        resp_buf[got_total] = '\0';
+        if (strstr(resp_buf, "\r\n\r\n") != NULL) break;
+      }
+      if (got_total >= 12u) ok = dl_parse_head_response(resp_buf, got_total, out);
+    }
+  }
+  free(resp_buf);
+  free(req_buf);
+  SSL_shutdown(ssl);
+  SSL_free(ssl);
+  SSL_CTX_free(ctx);
+  close(sock);
+  return ok;
+}
+#elif defined(_WIN32)
+static int dl_head_once_https_winhttp(
+  const char *host,
+  int port,
+  const char *path_q,
+  const char *etag_opt,
+  const char *ims_opt,
+  dl_head_res *out
+) {
+  memset(out, 0, sizeof *out);
+  wchar_t whost[256];
+  wchar_t *wpath = (wchar_t *)malloc(1024u * sizeof(wchar_t));
+  if (!wpath) return 0;
+  if (MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 256) <= 0 ||
+      MultiByteToWideChar(CP_UTF8, 0, path_q, -1, wpath, 1024) <= 0) {
+    free(wpath);
+    return 0;
+  }
+  HINTERNET sess = WinHttpOpen(L"DreamportsLauncher/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                               WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!sess) { free(wpath); return 0; }
+  DWORD protos = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
+  (void)WinHttpSetOption(sess, WINHTTP_OPTION_SECURE_PROTOCOLS, &protos, sizeof protos);
+  (void)WinHttpSetTimeouts(sess, 5000, 5000, 5000, 5000);
+  HINTERNET conn = WinHttpConnect(sess, whost, (INTERNET_PORT)port, 0);
+  HINTERNET req = conn ? WinHttpOpenRequest(conn, L"HEAD", wpath, NULL, WINHTTP_NO_REFERER,
+                                            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : NULL;
+  free(wpath);
+  int ok = 0;
+  if (req) {
+    DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    (void)WinHttpSetOption(req, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof redir);
+    wchar_t hdr_w[320];
+    if (etag_opt && etag_opt[0]) {
+      char h[200];
+      snprintf(h, sizeof h, "If-None-Match: %s\r\n", etag_opt);
+      if (MultiByteToWideChar(CP_UTF8, 0, h, -1, hdr_w, 320) > 0) {
+        (void)WinHttpAddRequestHeaders(req, hdr_w, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
+      }
+    }
+    if (ims_opt && ims_opt[0]) {
+      char h[160];
+      snprintf(h, sizeof h, "If-Modified-Since: %s\r\n", ims_opt);
+      if (MultiByteToWideChar(CP_UTF8, 0, h, -1, hdr_w, 320) > 0) {
+        (void)WinHttpAddRequestHeaders(req, hdr_w, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD);
+      }
+    }
+    if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        WinHttpReceiveResponse(req, NULL)) {
+      DWORD sc = 0, sc_sz = sizeof sc;
+      if (WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                              WINHTTP_HEADER_NAME_BY_INDEX, &sc, &sc_sz, WINHTTP_NO_HEADER_INDEX)) {
+        out->status_code = (int)sc;
+        ok = 1;
+        wchar_t val_w[512];
+        DWORD vsz = sizeof val_w;
+        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_ETAG, WINHTTP_HEADER_NAME_BY_INDEX,
+                                val_w, &vsz, WINHTTP_NO_HEADER_INDEX)) {
+          (void)WideCharToMultiByte(CP_UTF8, 0, val_w, -1, out->etag, (int)sizeof out->etag, NULL, NULL);
+          dl_sanitize_tsv_value(out->etag);
+        }
+        vsz = sizeof val_w;
+        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_LAST_MODIFIED, WINHTTP_HEADER_NAME_BY_INDEX,
+                                val_w, &vsz, WINHTTP_NO_HEADER_INDEX)) {
+          (void)WideCharToMultiByte(CP_UTF8, 0, val_w, -1, out->last_modified, (int)sizeof out->last_modified, NULL, NULL);
+          dl_sanitize_tsv_value(out->last_modified);
+        }
+        vsz = sizeof val_w;
+        if (WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                val_w, &vsz, WINHTTP_NO_HEADER_INDEX)) {
+          (void)WideCharToMultiByte(CP_UTF8, 0, val_w, -1, out->location, (int)sizeof out->location, NULL, NULL);
+          dl_sanitize_tsv_value(out->location);
+        }
+      }
+    }
+    WinHttpCloseHandle(req);
+  }
+  if (conn) WinHttpCloseHandle(conn);
+  WinHttpCloseHandle(sess);
+  return ok;
+}
+#elif defined(__APPLE__)
+static size_t dl_curl_hdr_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+  size_t total = size * nmemb;
+  dl_head_res *res = (dl_head_res *)userdata;
+  if (!res || total == 0u) return total;
+  char line[600];
+  size_t n = total < sizeof line - 1u ? total : sizeof line - 1u;
+  memcpy(line, ptr, n);
+  line[n] = '\0';
+  while (n > 0u && (line[n - 1u] == '\r' || line[n - 1u] == '\n')) line[--n] = '\0';
+  if (eq_nocase_prefix(line, "etag:")) {
+    const char *v = line + 5;
+    while (*v == ' ' || *v == '\t') v++;
+    snprintf(res->etag, sizeof res->etag, "%s", v);
+    dl_sanitize_tsv_value(res->etag);
+  } else if (eq_nocase_prefix(line, "last-modified:")) {
+    const char *v = line + 14;
+    while (*v == ' ' || *v == '\t') v++;
+    snprintf(res->last_modified, sizeof res->last_modified, "%s", v);
+    dl_sanitize_tsv_value(res->last_modified);
+  } else if (eq_nocase_prefix(line, "location:")) {
+    const char *v = line + 9;
+    while (*v == ' ' || *v == '\t') v++;
+    snprintf(res->location, sizeof res->location, "%s", v);
+    dl_sanitize_tsv_value(res->location);
+  }
+  return total;
+}
+
+static int dl_head_once_https_curl(
+  const char *full_url,
+  const char *etag_opt,
+  const char *ims_opt,
+  dl_head_res *out
+) {
+  memset(out, 0, sizeof *out);
+  CURL *curl = curl_easy_init();
+  if (!curl) return 0;
+  struct curl_slist *hdrs = NULL;
+  if (etag_opt && etag_opt[0]) {
+    char h[200];
+    snprintf(h, sizeof h, "If-None-Match: %s", etag_opt);
+    hdrs = curl_slist_append(hdrs, h);
+  }
+  if (ims_opt && ims_opt[0]) {
+    char h[160];
+    snprintf(h, sizeof h, "If-Modified-Since: %s", ims_opt);
+    hdrs = curl_slist_append(hdrs, h);
+  }
+  curl_easy_setopt(curl, CURLOPT_URL, full_url);
+  curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
+  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 5L);
+  curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, dl_curl_hdr_cb);
+  curl_easy_setopt(curl, CURLOPT_HEADERDATA, out);
+  if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+  CURLcode rc = curl_easy_perform(curl);
+  long code = 0;
+  if (rc == CURLE_OK) {
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    out->status_code = (int)code;
+  }
+  if (hdrs) curl_slist_free_all(hdrs);
+  curl_easy_cleanup(curl);
+  return rc == CURLE_OK && out->status_code > 0;
+}
+#endif
+
+static int dl_conditional_head_probe(
+  const char *manifest_url,
+  const char *etag_opt,
+  const char *ims_opt,
+  volatile int *cancel_flag,
+  dl_head_res *out
+) {
+  memset(out, 0, sizeof *out);
+  if (!manifest_url || !dp_profile_source_is_web(manifest_url)) return 0;
+
+  char *cur_orig = (char *)malloc(256u);
+  char *cur_path = (char *)malloc(1024u);
+  char *next_orig = (char *)malloc(256u);
+  char *next_path = (char *)malloc(1024u);
+  if (!cur_orig || !cur_path || !next_orig || !next_path) {
+    free(next_path); free(next_orig); free(cur_path); free(cur_orig);
+    return 0;
+  }
+  if (!split_url_checked(manifest_url, manifest_url, cur_orig, 256u, cur_path, 1024u)) {
+    free(next_path); free(next_orig); free(cur_path); free(cur_orig);
+    return 0;
+  }
+
+  int ok = 0;
+  for (int hop = 0; hop <= DP_NET_MAX_REDIRECTS; hop++) {
+    if (cancel_flag && *cancel_flag) break;
+    int is_https = 0, port = 80;
+    char host[224];
+    if (!dl_split_origin_host_port(cur_orig, &is_https, host, sizeof host, &port)) break;
+
+    dl_head_res step;
+    memset(&step, 0, sizeof step);
+    int step_ok = 0;
+    if (!is_https) {
+      step_ok = dl_head_once_http_plain(host, port, cur_path, etag_opt, ims_opt, cancel_flag, &step);
+    } else {
+#if defined(__linux__) && !defined(__ANDROID__)
+      step_ok = dl_head_once_https_openssl(host, port, cur_path, etag_opt, ims_opt, cancel_flag, &step);
+#elif defined(_WIN32)
+      step_ok = dl_head_once_https_winhttp(host, port, cur_path, etag_opt, ims_opt, &step);
+#elif defined(__APPLE__)
+      char *full = (char *)malloc(1400u);
+      if (full) {
+        snprintf(full, 1400u, "%s%s", cur_orig, cur_path);
+        step_ok = dl_head_once_https_curl(full, etag_opt, ims_opt, &step);
+        free(full);
+      }
+#endif
+    }
+    if (!step_ok) break;
+
+    int is_redir = (step.status_code == 301 || step.status_code == 302 ||
+                    step.status_code == 303 || step.status_code == 307 || step.status_code == 308);
+    if (is_redir && step.location[0] && hop < DP_NET_MAX_REDIRECTS) {
+      char rerr[128];
+      if (!dp_net_resolve_redirect(cur_orig, cur_path, step.location,
+                                   next_orig, 256u, next_path, 1024u, rerr, sizeof rerr)) {
+        break;
+      }
+      snprintf(cur_orig, 256u, "%s", next_orig);
+      snprintf(cur_path, 1024u, "%s", next_path);
+      continue;
+    }
+    *out = step;
+    ok = 1;
+    break;
+  }
+
+  free(next_path);
+  free(next_orig);
+  free(cur_path);
+  free(cur_orig);
+  return ok;
+}
+
+int dp_downloads_check_updates_cached(
+  const char *profile_dir,
+  const char *sources_opt,
+  const char *modules_dir,
+  const char *current_version,
+  const dp_verify_policy *policy,
+  uint64_t now_ms,
+  int force_refresh,
+  volatile int *cancel_flag,
+  dp_update_check_result *out,
+  dp_download_list *out_list,
+  char *err,
+  size_t err_size
+) {
+  if (err && err_size > 0u) err[0] = '\0';
+  if (!out) {
+    set_err(err, err_size, "Missing update check output struct.");
+    return 0;
+  }
+  memset(out, 0, sizeof *out);
+  if (cancel_flag && *cancel_flag) {
+    set_err(err, err_size, "Update check cancelled.");
+    return 0;
+  }
+
+  uint64_t cur_ms = now_ms ? now_ms : dl_now_utc_ms();
+  const char *cur_ver = (current_version && current_version[0]) ? current_version : DP_LAUNCHER_VERSION;
+  int using_defaults = !(sources_opt && sources_opt[0] && strcmp(sources_opt, DP_PROFILE_DEFAULT_RELEASES) != 0);
+  const char *spec = using_defaults ? DP_DOWNLOADS_DEFAULT_SOURCES : sources_opt;
+
+  uint8_t sdigest[32];
+  char sources_hash[65];
+  dp_net_sha256(spec, strlen(spec), sdigest);
+  dp_ed25519_bytes_to_hex(sdigest, sizeof sdigest, sources_hash);
+
+  dp_update_check_result *cached = (dp_update_check_result *)calloc(1u, sizeof *cached);
+  if (!cached) {
+    set_err(err, err_size, "Out of memory checking updates.");
+    return 0;
+  }
+  int have_cache = (profile_dir && profile_dir[0]) ? dp_downloads_load_update_cache(profile_dir, cached) : 0;
+  int same_sources = have_cache && strcmp(cached->sources_hash, sources_hash) == 0;
+
+  /* 1. Fresh 12-hour TTL cache hit (when caller does not need a fresh full download list). */
+  if (!force_refresh && !out_list && same_sources &&
+      cached->checked_at_ms > 0u && cur_ms >= cached->checked_at_ms &&
+      (cur_ms - cached->checked_at_ms) < DP_UPDATES_TTL_MS) {
+    cached->from_cache = 1;
+    cached->not_modified = 0;
+    cached->launcher_update_available =
+      (cached->launcher_version[0] && dp_downloads_compare_versions(cached->launcher_version, cur_ver) > 0) ? 1 : 0;
+    *out = *cached;
+    free(cached);
+    return 1;
+  }
+
+  /* 2. Conditional ETag / If-Modified-Since revalidation on HTTP/HTTPS sources. */
+  char probed_etag[128];
+  char probed_lm[64];
+  probed_etag[0] = '\0';
+  probed_lm[0] = '\0';
+  if (!out_list && same_sources && cached->source_url[0] &&
+      dp_profile_source_is_web(cached->source_url) &&
+      (cached->etag[0] || cached->last_modified[0])) {
+    char *man_url = (char *)malloc(600u);
+    if (man_url) {
+      snprintf(man_url, 600u, "%s/modules-manifest.json", cached->source_url);
+      dl_head_res hres;
+      if (dl_conditional_head_probe(man_url, cached->etag, cached->last_modified, cancel_flag, &hres)) {
+        if (hres.status_code == 304) {
+          free(man_url);
+          cached->checked_at_ms = cur_ms;
+          cached->from_cache = 1;
+          cached->not_modified = 1;
+          if (hres.etag[0]) snprintf(cached->etag, sizeof cached->etag, "%s", hres.etag);
+          if (hres.last_modified[0]) snprintf(cached->last_modified, sizeof cached->last_modified, "%s", hres.last_modified);
+          cached->launcher_update_available =
+            (cached->launcher_version[0] && dp_downloads_compare_versions(cached->launcher_version, cur_ver) > 0) ? 1 : 0;
+          if (profile_dir && profile_dir[0]) {
+            (void)dp_downloads_save_update_cache(profile_dir, cached, NULL, 0u);
+          }
+          *out = *cached;
+          free(cached);
+          return 1;
+        }
+        if (hres.status_code == 200) {
+          snprintf(probed_etag, sizeof probed_etag, "%s", hres.etag);
+          snprintf(probed_lm, sizeof probed_lm, "%s", hres.last_modified);
+        }
+      }
+      free(man_url);
+    }
+  }
+  free(cached);
+
+  /* 3. Full signed manifest fetch + Ed25519 verification + installed comparison. */
+  dp_download_list *list = (dp_download_list *)calloc(1u, sizeof *list);
+  if (!list) {
+    set_err(err, err_size, "Out of memory fetching manifest for update check.");
+    return 0;
+  }
+  if (!dp_downloads_fetch_manifest_ex(sources_opt, policy, list, cancel_flag, NULL, NULL, err, err_size)) {
+    free(list);
+    return 0;
+  }
+  dp_downloads_compare_installed(list, modules_dir);
+  dp_downloads_compare_launcher(list, cur_ver, NULL);
+
+  /* Capture ETag / Last-Modified validators for web sources when not already probed. */
+  if (!probed_etag[0] && !probed_lm[0] && list->source_url[0] && dp_profile_source_is_web(list->source_url)) {
+    char *man_url = (char *)malloc(600u);
+    if (man_url) {
+      snprintf(man_url, 600u, "%s/modules-manifest.json", list->source_url);
+      dl_head_res hres;
+      if (dl_conditional_head_probe(man_url, NULL, NULL, cancel_flag, &hres) && hres.status_code == 200) {
+        snprintf(probed_etag, sizeof probed_etag, "%s", hres.etag);
+        snprintf(probed_lm, sizeof probed_lm, "%s", hres.last_modified);
+      }
+      free(man_url);
+    }
+  }
+
+  out->from_cache = 0;
+  out->not_modified = 0;
+  out->launcher_update_available = (list->launcher.present && list->launcher.state == DP_DL_STATE_UPDATE) ? 1 : 0;
+  if (list->launcher.present) {
+    snprintf(out->launcher_version, sizeof out->launcher_version, "%s", list->launcher.version);
+  }
+  out->outdated_count = 0u;
+  for (uint32_t i = 0u; i < list->count && out->outdated_count < DP_UPDATES_MAX_OUTDATED; i++) {
+    if (list->items[i].state == DP_DL_STATE_UPDATE) {
+      snprintf(out->outdated_game_ids[out->outdated_count++], 80u, "%s", list->items[i].game_id);
+    }
+  }
+  out->checked_at_ms = cur_ms;
+  out->manifest_serial = list->manifest_serial;
+  snprintf(out->generated_at, sizeof out->generated_at, "%s", list->generated_at);
+  snprintf(out->source_url, sizeof out->source_url, "%s", list->source_url);
+  snprintf(out->sources_hash, sizeof out->sources_hash, "%s", sources_hash);
+  snprintf(out->etag, sizeof out->etag, "%s", probed_etag);
+  snprintf(out->last_modified, sizeof out->last_modified, "%s", probed_lm);
+
+  if (profile_dir && profile_dir[0]) {
+    (void)dp_downloads_save_update_cache(profile_dir, out, NULL, 0u);
+  }
+  if (out_list) *out_list = *list;
+  free(list);
+  return 1;
+}
+
+#ifdef _WIN32
+static int append_win_arg_quoted(wchar_t **io_buf, size_t *io_len, size_t *io_cap, const wchar_t *arg) {
+  size_t alen = wcslen(arg);
+  size_t need = *io_len + alen * 2u + 8u;
+  if (need > *io_cap) {
+    size_t ncap = *io_cap ? *io_cap * 2u : 512u;
+    while (ncap < need) ncap *= 2u;
+    wchar_t *grown = (wchar_t *)realloc(*io_buf, ncap * sizeof(wchar_t));
+    if (!grown) return 0;
+    *io_buf = grown;
+    *io_cap = ncap;
+  }
+  wchar_t *b = *io_buf;
+  if (*io_len > 0u) b[(*io_len)++] = L' ';
+  b[(*io_len)++] = L'"';
+  size_t bs = 0u;
+  for (size_t i = 0u; i < alen; i++) {
+    if (arg[i] == L'\\') {
+      bs++;
+    } else if (arg[i] == L'"') {
+      for (size_t k = 0u; k < bs * 2u + 1u; k++) b[(*io_len)++] = L'\\';
+      b[(*io_len)++] = L'"';
+      bs = 0u;
+    } else {
+      for (size_t k = 0u; k < bs; k++) b[(*io_len)++] = L'\\';
+      b[(*io_len)++] = arg[i];
+      bs = 0u;
+    }
+  }
+  for (size_t k = 0u; k < bs * 2u; k++) b[(*io_len)++] = L'\\';
+  b[(*io_len)++] = L'"';
+  b[*io_len] = L'\0';
+  return 1;
+}
+#endif
+
+int dp_downloads_relaunch_self(int argc, char **argv) {
+#ifdef _WIN32
+  wchar_t *exe_w = (wchar_t *)malloc(4096u * sizeof(wchar_t));
+  if (!exe_w) return 0;
+  DWORD n = GetModuleFileNameW(NULL, exe_w, 4096u);
+  if (n == 0u || n >= 4096u) {
+    free(exe_w);
+    return 0;
+  }
+  wchar_t *cmd = NULL;
+  size_t cmd_len = 0u, cmd_cap = 0u;
+  int ok = append_win_arg_quoted(&cmd, &cmd_len, &cmd_cap, exe_w);
+  for (int i = 1; ok && argv && i < argc; i++) {
+    const char *a = argv[i] ? argv[i] : "";
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, a, -1, NULL, 0);
+    if (wlen <= 0) { ok = 0; break; }
+    wchar_t *wa = (wchar_t *)malloc((size_t)wlen * sizeof(wchar_t));
+    if (!wa) { ok = 0; break; }
+    if (MultiByteToWideChar(CP_UTF8, 0, a, -1, wa, wlen) > 0) {
+      ok = append_win_arg_quoted(&cmd, &cmd_len, &cmd_cap, wa);
+    } else {
+      ok = 0;
+    }
+    free(wa);
+  }
+  if (!ok || !cmd) {
+    free(cmd);
+    free(exe_w);
+    return 0;
+  }
+  fflush(NULL);
+  STARTUPINFOW si;
+  PROCESS_INFORMATION pi;
+  memset(&si, 0, sizeof si);
+  memset(&pi, 0, sizeof pi);
+  si.cb = sizeof si;
+  BOOL launched = CreateProcessW(exe_w, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+  if (launched) {
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+  }
+  free(cmd);
+  free(exe_w);
+  return launched ? 1 : 0;
+#else
+  char *exe_path = (char *)malloc(DP_PROFILE_PATH_MAX);
+  if (!exe_path) return 0;
+  const char *arg0 = (argc > 0 && argv && argv[0]) ? argv[0] : NULL;
+  if (!dp_downloads_current_exe_path(arg0, exe_path, DP_PROFILE_PATH_MAX) || !exe_path[0]) {
+    free(exe_path);
+    return 0;
+  }
+  int out_argc = (argc > 0 && argv) ? argc : 1;
+  char **exec_argv = (char **)calloc((size_t)out_argc + 1u, sizeof(char *));
+  if (!exec_argv) {
+    free(exe_path);
+    return 0;
+  }
+  exec_argv[0] = exe_path;
+  for (int i = 1; i < out_argc; i++) {
+    exec_argv[i] = argv[i];
+  }
+  exec_argv[out_argc] = NULL;
+  fflush(NULL);
+  (void)execv(exe_path, exec_argv);
+  free(exec_argv);
+  free(exe_path);
+  return 0;
+#endif
 }

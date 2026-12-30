@@ -19,6 +19,8 @@
 // function's proof, not by a part's recording: its tasks are groups of functions, one whose functions are all proven
 // in this folder isn't offered, as it's done and waits only to be closed, what's missing is a group with a function
 // not proven and no task, and it says how many functions have each proof.
+// In a big game a part's functions are in tasks of their own (lib/part-functions.mjs), which are handed out in its
+// place, and naming the part with --piece gives the next of them.
 
 import { UPSTREAM, pagesOf, signedInAs } from './lib/github.mjs';
 import { whatToTake } from './lib/take.mjs';
@@ -36,7 +38,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO } from './lib/paths.mjs';
 import { asksForProofs, countsOf, groupNamed, KINDS, stateOf } from './lib/proofs.mjs';
-import { leftOf, tasksOf } from './lib/part-functions.mjs';
+import { atHand, leftOf, tasksOf, waitsFor, waitsOnTasks } from './lib/part-functions.mjs';
 import { readProof } from './readme.mjs';
 import { functionTasks } from './tasks.mjs';
 import { readCodeMap } from './lib/proof-files.mjs';
@@ -178,7 +180,11 @@ function list(here, claims) {
 /**
  * How a version made a function at a time stands, or null for one made a part at a time: its `groups`, its
  * functions' `states` by key, and `groupOf(piece)`, the group a task is for, by its title. Its groups are its game's
- * parts where the game keeps what each runs (lib/part-functions.mjs), and `played` names those it has proven.
+ * parts where the game keeps what each runs (lib/part-functions.mjs), and `played` names those it has proven. In a big
+ * game a part's functions are in tasks of their own: `divided(pieces)` gives, by number, each open task of a part that
+ * waits on them, with those of them that are open, and `inOrder(pieces)` the pieces as its groups come, so a part's
+ * functions come before the next part's recording. `can(piece)` says whether a task can be finished with what's proven
+ * now, where the game keeps what calls what (#2807), and `needs(piece)` what one that can't waits for, in a few words.
  */
 function functionsOf(version) {
   if (!asksForProofs(version)) return null;
@@ -186,7 +192,29 @@ function functionsOf(version) {
   if (!codeMap) return null;
   const groups = tasksOf(version, codeMap), states = new Map(stateOf(version, { codeMap }).map(state => [state.key, state]));
   const played = new Set((readProof(version)?.gameplay?.parts ?? []).filter(part => part.proven).map(part => part.name));
-  return { groups, states, played, groupOf: piece => groupNamed(groups, pieceOf(piece).name) };
+  const groupOf = piece => groupNamed(groups, pieceOf(piece).name), big = groups.some(group => group.divided);
+  const divided = pieces => {
+    const open = big ? pieces.filter(piece => piece.state === 'open').map(piece => ({ piece, group: groupOf(piece) })) : [];
+    return new Map(open.filter(({ group }) => waitsOnTasks(group, states)).map(({ piece, group: part }) => [piece.number, open.filter(({ group }) => group?.of === part.name).map(each => each.piece)]));
+  };
+  const inOrder = pieces => {
+    const at = big ? new Map(pieces.map(piece => [piece, groups.indexOf(groupOf(piece))])) : null;
+    const place = piece => (at.get(piece) < 0 ? Infinity : at.get(piece));
+    return big ? [...pieces].sort((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b))) : pieces;
+  };
+  const at = atHand(groups, states), can = piece => at(groupOf(piece));
+  const needs = piece => {
+    const waits = waitsFor(groupOf(piece), states), some = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    return [waits.calls.length && `${some(waits.calls.length, 'function')} it calls to be proven`, waits.whys.size && `${some(waits.whys.size, 'function')} no proof reaches yet`].filter(Boolean).join(' and ');
+  };
+  return { groups, states, played, groupOf, divided, inOrder, can, needs };
+}
+
+// the open tasks that can't be finished with what's proven now, as `waiting` lists what waits, and those of `free` that
+// can: `madeOf(language)` is how the version in it stands, as functionsOf gives it, or null
+function notYet(pieces, divided, madeOf) {
+  const held = pieces.filter(piece => piece.state === 'open' && !divided.has(piece.number)).map(piece => ({ piece, made: madeOf(pieceOf(piece).language) })).filter(({ piece, made }) => made && !made.can(piece));
+  return held.map(({ piece, made }) => ({ piece, on: [{ name: made.needs(piece) }] }));
 }
 
 // a task of functions whose functions all have their proof here: done, and waiting only to be closed
@@ -210,7 +238,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   const pieces = claims.piecesOf(game, entry), main = mainOf(local, pieces);
   const build = lead && teamBuildOf(lead, game, team, { claims });
   const all = startable(game, claims, entry, build ? gatheredIn(build) : new Set(), local);
-  const { waiting, buildsOn } = all;
+  const { buildsOn } = all;
   const reviewing = claims.reviewing();
   // a version as the tools name it: the game for its JavaScript, and its folder for another language, such as sonic-battle/c
   const version = wanted => (wanted === 'js' ? game : `${game}/${LANGUAGES[wanted].folder}`);
@@ -221,11 +249,19 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
     if (!made.has(wanted)) made.set(wanted, has(wanted) ? functionsOf(version(wanted)) : null);
     return made.get(wanted);
   };
-  const free = all.free.filter(piece => !provenHere(piece, madeOf(pieceOf(piece).language)));
+  // in each language, in its own order, as the languages come in theirs
+  const languages = [...new Set(pieces.map(piece => pieceOf(piece).language))], inLanguage = (list, wanted) => list.filter(piece => pieceOf(piece).language === wanted);
+  const divided = new Map(languages.flatMap(wanted => [...madeOf(wanted)?.divided(inLanguage(pieces, wanted)) ?? []]));
+  const later = notYet(pieces, divided, madeOf), waiting = [...all.waiting, ...later];
+  const free = [...new Set(all.free.map(piece => pieceOf(piece).language))].flatMap(wanted => {
+    const theirs = inLanguage(all.free, wanted).filter(piece => !provenHere(piece, madeOf(wanted)) && !later.some(wait => wait.piece === piece));
+    return madeOf(wanted)?.inOrder(theirs) ?? theirs;
+  });
   const missing = wanted => {
     if (madeOf(wanted)) {
-      const { wanted: groups, waiting: more } = functionTasks(madeOf(wanted).groups, madeOf(wanted).states, pieces, wanted, undefined, madeOf(wanted).played);
-      return groups.length + more;
+      const { wanted: groups, waiting: more } = functionTasks(madeOf(wanted).groups, madeOf(wanted).states, pieces, wanted, undefined, madeOf(wanted).played, reviewing);
+      // none, while tasks would open none, or it would be said to run it again and again (#2758)
+      return groups.length ? groups.length + more : 0;
     }
     const proven = new Set((versions.find(v => v.language === wanted)?.proof?.gameplay?.parts ?? []).filter(part => part.proven).map(part => nameKey(part.name)));
     return has(wanted) ? missingParts(planOf(readPartsFile(game)), pieces, wanted, proven, main).length : 0;
@@ -245,7 +281,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   // the tasks made in another folder of this computer, by where git has their branches (lib/branches.mjs): a note
   // can be lost, or stop counting while its session still works, and this holds without one (#2440)
   const elsewhere = new Map();
-  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set(elsewhere.keys()) });
+  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set(elsewhere.keys()), divided });
   const handed = handOut({ ask, nearby, repository: claims.repository, busy, branchOf, elsewhere });
   if (handed.inUse !== null) return inUse() ? 0 : 1;
   const { found, at } = handed;
@@ -300,7 +336,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   } else if (group) {
     const states = madeOf(pieceOf(found.piece).language).states, left = group.functions.filter(f => !states.get(f.key)?.kind).length;
     const its = version(pieceOf(found.piece).language);
-    console.log(`  It's ${group.functions.length} function${group.functions.length === 1 ? '' : 's'} of the original, ${left} still to prove: npm run dp -- proofs ${its} ${group.first} lists them.`);
+    console.log(`  It's ${group.functions.length} function${group.functions.length === 1 ? '' : 's'} of the original${group.of ? `, of the part ${group.of}` : ''}, ${left} still to prove: npm run dp -- proofs ${its} ${group.first} lists them.`);
     console.log(`  It's done when npm run dp -- ready ${its} --task ${group.first} says each has its proof.`);
   }
   if (found.piece) {
@@ -335,10 +371,12 @@ function show(game, local, claims, team, all) {
     row(`Gameplay proven in ${called}`, theirs?.gameplay ? gameplayText(theirs.gameplay) : 'not measured yet');
   }
   // a version made a function at a time: how many of its functions have each proof
+  const byFunction = new Map();
   for (const name of [local?.name, ...versions.map(v => v.name)].filter(Boolean)) {
     const made = functionsOf(name);
     if (!made) continue;
     const counts = countsOf([...made.states.values()]), language = versionOf(name).language;
+    byFunction.set(language, made);
     row(`Functions proven${inName(language)}`, `${counts.bytes + counts.memory} of ${counts.functions}, ${counts.bytes} by ${KINDS.bytes} and ${counts.memory} by ${KINDS.memory}: npm run dp -- proofs ${name} lists them`);
   }
   const fromStart = (proof?.gameplay?.parts ?? []).filter(part => part.proven && part.fromStart);
@@ -359,7 +397,11 @@ function show(game, local, claims, team, all) {
     const name = t => `#${t.number} ${pieceName(t)}`;
     const taken = pieces.filter(t => t.state === 'open' && t.assignees.length);
     const gathered = build ? gatheredIn(build) : new Set();
-    const { free, waiting, buildsOn, needing, isFoundation } = startable(game, claims, entry, gathered, local);
+    const known = startable(game, claims, entry, gathered, local), { buildsOn, needing, isFoundation } = known;
+    // a part's own task waits on its functions' and isn't listed, and one that can't be finished yet waits as others do
+    const parts = new Map([...byFunction].flatMap(([language, made]) => [...made.divided(pieces.filter(t => pieceOf(t).language === language))]));
+    const later = notYet(pieces, parts, language => byFunction.get(language)), waiting = [...known.waiting, ...later];
+    const free = known.free.filter(t => !later.some(wait => wait.piece === t));
     const reviewing = claims.reviewing();
     // a free piece on top of pull requests in review, which its branch starts from
     const onTop = t => (buildsOn(t).length ? `, on top of ${buildsOn(t).map(b => `#${b.pull}, which has #${b.number} ${b.name} in review`).join(' and ')}` : '');
@@ -378,12 +420,13 @@ function show(game, local, claims, team, all) {
     const languages = playOrder([...(main === 'js' || pieces.some(t => pieceOf(t).language === 'js') ? ['js'] : []), ...inOthers]);
     const apart = languages.length > 1 || languages[0] !== 'js';
     for (const language of languages) {
-      const theirs = free.filter(t => pieceOf(t).language === language);
+      const made = byFunction.get(language), listed = free.filter(t => pieceOf(t).language === language);
+      const theirs = made ? made.inOrder(listed.filter(t => !parts.has(t.number))) : listed;
       const version = language === 'js' ? game : `${game}/${LANGUAGES[language].folder}`;
       const has = language === main || versions.some(v => v.language === language);
       row(`Free${apart ? ` in ${LANGUAGES[language].name}` : ''} (${theirs.length})`, theirs.length ? firstFew(theirs.map(t => `${name(t)}${foundation(t)}${onTop(t)}`), all, game)
         : !has ? `nothing: it has no version in ${LANGUAGES[language].name} yet, which npm run dp -- new ${version} starts, and npm run dp -- tasks ${version} then opens its tasks`
-          : waiting.some(w => pieceOf(w.piece).language === language) ? 'nothing until what the waiting pieces need is finished'
+          : known.waiting.some(w => pieceOf(w.piece).language === language) ? 'nothing until what the waiting pieces need is finished'
             : `nothing: npm run dp -- tasks ${version} opens one for each part that has none, and the Task form suggests a new one`);
     }
     if (waiting.length) row(`Waiting (${waiting.length})`, firstFew(waiting.map(({ piece, on }) => `${name(piece)}: needs ${on.map(need => `${need.number ? `#${need.number} ${need.name}` : need.name}${need.pull ? ` (in review in #${need.pull})` : ''}`).join(' and ')}`), all, game));

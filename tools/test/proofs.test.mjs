@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { twinsIn } from '../gba/match.mjs';
+import { codeOf, twinsIn } from '../gba/match.mjs';
 import { parseCodeMap } from '../lib/proof-files.mjs';
 import { beyondProof, countsOf, formatProofs, groupNamed, groupsOf, markOf, marksIn, parseProofs, stateOf, stateText, withProofs } from '../lib/proofs.mjs';
 import { functionTaskText, functionTasks } from '../tasks.mjs';
@@ -44,10 +44,10 @@ function version(program = PROGRAM, header = HEADER) {
   const files = [join(folder, 'src', 'game.c')];
   return { folder, files, twinsOf: new Map(files.map(file => [file, twinsIn(readFileSync(file, 'utf8'))])) };
 }
-const marksOf = (program, header) => {
+const marksOf = (program, header, map = codeMap) => {
   const made = version(program, header);
   try {
-    return marksIn(codeMap, made);
+    return marksIn(map, made);
   } finally {
     rmSync(made.folder, { recursive: true, force: true });
   }
@@ -57,10 +57,27 @@ const mark = (bytes = ORIGINAL) => f => markOf(bytes.get(f.key));
 const proven = (marks = marksOf()) => withProofs(new Map(), { kind: 'bytes', proven: [{ key: '08000200' }, { key: '08000240' }], functions: codeMap.functions, marks, stopped: new Set(), mark: mark() }).functions;
 const states = options => new Map(stateOf('made-up/c', { codeMap, stopped: new Set(), mark: mark(), marks: marksOf(), ...options }).map(state => [state.key, state]));
 
+// the same functions, each starting where the one before ends, as those of one routine do
+const together = { ...codeMap, functions: codeMap.functions.map(f => ({ ...f, size: { '08000200': 64, '08000240': 32 }[f.key] ?? f.size })) };
+
 test('a twin of a run is the twin of each function of it, with one mark', () => {
-  const marks = marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', '/** Fall, 0x08000200 to 0x08000260: the ball a frame further down, as one routine. */').replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''));
+  const marks = marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', '/** Fall, 0x08000200 to 0x08000260: the ball a frame further down, as one routine. */').replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''), undefined, together);
   assert.deepEqual([...marks.keys()], ['08000200', '08000240', '08000260']);
   assert.ok([...marks.values()].every(each => each.name === 'Fall' && each.mark === marks.get('08000200').mark));
+});
+
+test('two addresses in a comment that are no run of the twin\'s own take no other function\'s proof', () => {
+  const said = words => marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', `/** Fall, 0x08000200${words}. */`), undefined, together);
+  const names = marks => [...marks].map(([key, { name }]) => [key, name]);
+  const each = [['08000200', 'Fall'], ['08000240', 'Step'], ['08000260', 'Skip']];
+  assert.deepEqual(names(said(': the ball a frame further down')), each);
+  // two values past them all, as the comment that moved 25 files of proofs had (#2910)
+  assert.deepEqual(said(': what 0x08000400 to 0x08000410 hold, copied'), said(': the ball a frame further down'));
+  // a run from its own function to where none starts, or over a gap, is one neither check compares
+  assert.deepEqual(names(said(' to 0x08000270: all of it')), each);
+  assert.deepEqual(names(said(' to 0x08000300: all of it')), each);
+  // and a run that is one still is
+  assert.deepEqual(names(said(' to 0x08000240: both')), [['08000200', 'Fall'], ['08000240', 'Fall'], ['08000260', 'Skip']]);
 });
 
 test('how a hand-written routine takes and gives in registers is part of its twin\'s mark, as the rest of its comment isn\'t', () => {
@@ -72,9 +89,9 @@ test('how a hand-written routine takes and gives in registers is part of its twi
 });
 
 test('a twin that gives its routine\'s length is the twin of each function of the run it covers, and of its first alone when the length ends in a function', () => {
-  const run = length => marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', `/** Fall, 0x08000200, dp:run ${length}: the ball a frame further down, as one routine. */`).replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''));
+  const run = length => marksOf(PROGRAM.replace('/** Fall, 0x08000200: the ball a frame further down. */', `/** Fall, 0x08000200, dp:run ${length}: the ball a frame further down, as one routine. */`).replace(/\/\*\* Step[^\n]*\n[^\n]*\n\n\/\*\* Skip[^\n]*\n[^\n]*\n/, ''), undefined, together);
   assert.deepEqual([...run(0x6C).keys()], ['08000200', '08000240', '08000260']);
-  assert.deepEqual([...run(0x4C).keys()], ['08000200', '08000240']);
+  assert.deepEqual([...run(0x60).keys()], ['08000200', '08000240']);
   assert.deepEqual([...run(0x50).keys()], ['08000200']);
 });
 
@@ -95,6 +112,64 @@ test('a twin is marked by its code and its file\'s own headers, and not by its c
   assert.notEqual(header.get('08000200').mark, marks.get('08000200').mark);
   assert.notEqual(header.get('08000240').mark, marks.get('08000240').mark);
   assert.equal(marksOf(PROGRAM, `${HEADER}// a note\n`).get('08000200').mark, marks.get('08000200').mark);
+});
+
+test('a twin is marked by the helpers it relies on too, wherever they are, and by no other function (#2760)', () => {
+  const FILES = {
+    'src/game.h': `${HEADER}#define LAND(y) settle(y)\nint settle(int y);\nvoid draw(int y);\nstruct ball { int bounce; };\n`,
+    'src/game.c': [
+      '#include "game.h"',
+      'static int clip(int y) { return y > FLOOR ? FLOOR : y; }',
+      'static int soft(int y) { return clip(y) + 1; }',
+      'static int bounce(int y) { return -y; }',
+      'enum { LOW = 1, deep = 2 };',
+      'static int (*const ways[])(int) = { bounce };',
+      'static int first = LOW, (*second)(int) = low;',
+      'static int low(int y) { return y - LOW; }',
+      '/** Fall, 0x08000200 */',
+      'void Fall(void) { gY = soft(gY); }',
+      '/** Step, 0x08000240 */',
+      'void Step(void) { LAND(gY); }',
+      '/** Skip, 0x08000260 */',
+      'void Skip(void) { struct ball b; Fall(); b.bounce = 1; }',
+      '/** Turn, 0x08000300 */',
+      'void Turn(void) { gY = ways[0](second(gY)); }',
+      '',
+    ].join('\n'),
+    'src/more.c': '#include "game.h"\n#define DEEP 3\nstatic int clip(int y) { return y - DEEP; }\nint settle(int y) { return clip(y); }\nvoid draw(int y) { gY = y; }\n',
+  };
+  const marks = (changes = {}) => {
+    const files = Object.fromEntries(Object.entries(FILES).map(([path, text]) => [join('/v', path), text]));
+    for (const [path, [from, to]] of Object.entries(changes)) {
+      assert.ok(FILES[path].includes(from), from);
+      files[join('/v', path)] = FILES[path].replace(from, to);
+    }
+    const read = path => files[path] ?? null, sources = Object.keys(files).filter(path => path.endsWith('.c'));
+    const found = marksIn(codeMap, { folder: '/v', files: sources, twinsOf: new Map(sources.map(file => [file, twinsIn(files[file])])), read });
+    return Object.fromEntries([...found.values()].map(twin => [twin.name, twin.mark]));
+  };
+  const before = marks();
+  const changed = changes => Object.entries(marks(changes)).filter(([name, mark]) => mark !== before[name]).map(([name]) => name);
+  assert.deepEqual(changed(), []);
+  assert.deepEqual(changed({ 'src/game.c': ['clip(y) + 1', 'clip(y) + 2'] }), ['Fall'], 'a helper it calls');
+  assert.deepEqual(changed({ 'src/game.c': ['y > FLOOR ?', 'y >= FLOOR ?'] }), ['Fall'], 'and one that helper calls, not the other file\'s own of the same name');
+  assert.deepEqual(changed({ 'src/game.c': ['return -y', 'return ~y'] }), ['Turn'], 'one a table points to, and not a struct\'s member of its name');
+  assert.deepEqual(changed({ 'src/game.c': ['y - LOW', 'y + LOW'] }), ['Turn'], 'one the second name of a line points to');
+  assert.deepEqual(changed({ 'src/more.c': ['y - DEEP', 'y + DEEP'] }), ['Step'], 'one in another file, through a macro of a header');
+  assert.deepEqual(changed({ 'src/more.c': ['DEEP 3', 'DEEP 4'] }), ['Step'], 'with what that file builds it with');
+  assert.deepEqual(changed({ 'src/more.c': ['gY = y;', 'gY = y + 1;'] }), [], 'a helper no twin reaches is no proof\'s');
+  // a twin another calls has a proof of its own, and its helpers are its own to answer for
+  assert.deepEqual(changed({ 'src/game.c': ['gY = soft(gY)', 'gY = soft(gY + 1)'] }), ['Fall']);
+  assert.deepEqual(changed({ 'src/game.c': ['return clip(y) + 1; }', 'return clip(y) + 1; } // a note'] }), [], 'a helper\'s comments can change');
+  // one that names a function the code map has none of is that one's twin, not a helper
+  const missing = (body, code) => [FILES['src/game.c'], FILES['src/game.c'].replace('static int clip', `/** Missed, 0x08000900 */\nint Missed(void) { return ${body}; }\nstatic int clip`).replace('gY = soft(gY)', code)];
+  assert.equal(marks({ 'src/game.c': missing('1', 'gY = Missed()') }).Fall, marks({ 'src/game.c': missing('2', 'gY = Missed()') }).Fall);
+  // a function an #if closes in two places is cut at the first, and what's left of it still counts as the file's code
+  const cutText = FILES['src/game.c'].replace('{ gY = soft(gY); }', '{ if (gY) {\n#ifdef A\n gY = 1; }\n#else\n gY = 2; }\n#endif\n gY = soft(gY); }'), softer = cutText.replace('clip(y) + 1', 'clip(y) + 2');
+  assert.notEqual(marks({ 'src/game.c': [FILES['src/game.c'], cutText] }).Fall, marks({ 'src/game.c': [FILES['src/game.c'], softer] }).Fall);
+  // one that reaches no helper keeps the mark it had before helpers counted
+  const rest = ['#include "game.h"', 'enum { LOW = 1, deep = 2 };', 'static int (*const ways[])(int) = { bounce };', 'static int first = LOW, (*second)(int) = low;'].join('\n');
+  assert.equal(before.Skip, markOf(`void Skip(void) { struct ball b; Fall(); b.bounce = 1; }\n${rest}\n${codeOf(FILES['src/game.h'])}`));
 });
 
 test('each function says whether it has a twin and a proof, and which', () => {
@@ -255,7 +330,7 @@ test('a version\'s tasks are the code map\'s functions in groups that sit togeth
   assert.deepEqual(nes.map(group => group.functions.length), [2, 1]);
 });
 
-test('tasks opens a task for each group with something to prove and none open, so many at once', () => {
+test('tasks opens a task for each group with something to prove and none open, so many free at once', () => {
   const groups = groupsOf(long), none = new Map();
   const title = group => `Task: ${group.name} in C`;
   assert.deepEqual(functionTasks(groups, none, []).wanted.map(group => group.first), ['08000200', '080006B0', '08000B60', '08010000', '08010BB8']);
@@ -271,6 +346,13 @@ test('tasks opens a task for each group with something to prove and none open, s
   // no more open at once than asked, the first in the map's order, and the rest wait
   const few = functionTasks(groups, none, pieces, 'c', 3);
   assert.deepEqual([few.wanted.map(group => group.first), few.waiting], [['080006B0', '08000B60'], 2]);
+  // one somebody has, one in review and one with nothing left to prove leave their place to another (#2758)
+  const task = (index, assignees = []) => ({ number: 10 + index, title: title(groups[index]), state: 'open', assignees });
+  const wanted = (states, open, reviewing) => functionTasks(groups, states, open, 'c', 2, null, reviewing).wanted.map(group => group.first);
+  assert.deepEqual(wanted(none, [task(0), task(1)]), []);
+  assert.deepEqual(wanted(none, [task(0, [{ login: 'sam' }]), task(1)]), ['08000B60']);
+  assert.deepEqual(wanted(none, [task(0, [{ login: 'sam' }]), task(1)], new Map([[11, 40]])), ['08000B60', '08010000']);
+  assert.deepEqual(wanted(allProven, [task(0), task(1)]), ['08000B60']);
 });
 
 test('a task says of every function whether it\'s named, has a twin, and is proven and how', () => {

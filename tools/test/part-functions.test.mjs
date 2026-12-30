@@ -2,11 +2,11 @@
 
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { formatPartFunctions, leftOf, parsePartFunctions, partGroups, partsRanIn } from '../lib/part-functions.mjs';
+import { BIGGEST_PART, formatPartFunctions, leftOf, parsePartFunctions, partGroups, partsRanIn, waitsOnTasks } from '../lib/part-functions.mjs';
 import { finderOf } from '../lib/played.mjs';
 import { aloneLines } from '../proofs.mjs';
-import { groupNamed } from '../lib/proofs.mjs';
-import { functionTasks, homesOf, PART_LISTS, partTaskText } from '../tasks.mjs';
+import { groupNamed, LEAST_IN_TASK, MOST_IN_TASK, smallGroups } from '../lib/proofs.mjs';
+import { functionTasks, functionTaskText, homesOf, PART_LISTS, partTaskText } from '../tasks.mjs';
 import { field } from '../lib/claims.mjs';
 
 const SHA1 = 'a'.repeat(40);
@@ -165,4 +165,88 @@ test('tasks says where each kind of task goes: a part\'s under the version\'s is
   assert.equal(homesOf([part], '#900', 'the stretches'), '#900');
   assert.equal(homesOf([group], '#900', 'the stretches'), 'the stretches');
   assert.equal(homesOf([part, group], '#900', 'the stretches'), '#900 for the game\'s parts, and the stretches for the groups of functions');
+});
+
+// a made-up PlayStation 2 disc of a big game (#2784): 600 functions of the program it boots, then two of its modules
+const big = (() => {
+  const of = (count, size, program) => Array.from({ length: count }, (_, i) => ({ key: `${hex(0x1000 + i * 0x100)}${program ? `@${program}` : ''}`, address: 0x1000 + i * 0x100, size, ...(program ? { program } : {}) }));
+  return { console: 'ps2', functions: [...of(600, 32), ...of(34, 32, 'PAD.IRX'), ...of(4, 32, 'SOUND.IRX')] };
+})();
+const inBig = keys => new Map(big.functions.map(f => [f.key, { key: f.key, kind: keys.includes(f.key) ? 'memory' : null }]));
+const keysOf = groups => groups.flatMap(group => group.functions.map(f => f.key));
+
+test('a long list of functions is cut into tasks of 10 to 20, in the code map\'s order and always the same', () => {
+  for (const count of [1, 9, 10, 20, 21, 29, 30, 41, 599, 600, 612, 638]) {
+    const list = big.functions.slice(0, count), groups = smallGroups(big, list);
+    assert.deepEqual(keysOf(groups), list.map(f => f.key), 'every function once, in order');
+    assert.ok(groups.every(group => group.functions.length <= MOST_IN_TASK && (count < LEAST_IN_TASK || group.functions.length >= LEAST_IN_TASK)), `${count}: ${groups.map(group => group.functions.length)}`);
+    // whatever order the list is in
+    assert.deepEqual(smallGroups(big, [...list].reverse()), groups);
+  }
+  // one with enough functions ends at two kilobytes, and where its program does
+  const heavy = { console: 'gba', functions: Array.from({ length: 40 }, (_, i) => ({ key: hex(0x08000000 + i * 256), address: 0x08000000 + i * 256, size: 256 })) };
+  assert.deepEqual(smallGroups(heavy, heavy.functions).map(group => group.functions.length), [10, 10, 10, 10]);
+  assert.deepEqual(smallGroups(big, big.functions.slice(585, 634)).map(group => group.functions.length), [15, 20, 14]);
+  assert.deepEqual(smallGroups(big, []), []);
+});
+
+test('a big game\'s parts come in small tasks that name them, each before its part\'s own, and nothing waits for a recording', () => {
+  const all = big.functions.map(f => f.key), ran = new Map([['The logos', all.slice(0, 300)], ['The main menu', [...all.slice(200, 315), ...all.slice(600, 610)]]]);
+  const groups = partGroups(parts, ran, big);
+  const of = name => groups.filter(group => group.of === name);
+  const at = name => groups.findIndex(group => group.part && group.name === name);
+  assert.deepEqual(keysOf(of('The logos')), all.slice(0, 300));
+  assert.deepEqual(keysOf(of('The main menu')), [...all.slice(300, 315), ...all.slice(600, 610)], 'what the part before has isn\'t in it');
+  assert.ok(of('The logos').every(group => groups.indexOf(group) < at('The logos')) && at('The logos') < groups.indexOf(of('The main menu')[0]) && at('The main menu') < at('A level in C'));
+  // what no recorded part runs is there already, though the level has no recording, and every function is in one task
+  const rest = groups.slice(at('A level in C') + 1);
+  assert.ok(rest.length && rest.every(group => !group.part && !group.of));
+  assert.deepEqual(keysOf(groups.filter(group => !group.part)).sort(), [...all].sort());
+  // a part with a task's worth or less keeps its functions in its own
+  const few = partGroups(parts, new Map([['The logos', all.slice(0, 300)], ['The main menu', all.slice(300, 320)]]), big).find(group => group.name === 'The main menu');
+  assert.deepEqual([few.divided, few.functions.length], [undefined, 20]);
+  // and a game with no part so big has them as before
+  const small = partGroups(parts, new Map([['The logos', all.slice(0, BIGGEST_PART)], ['The main menu', all.slice(300, 400)]]), big);
+  assert.deepEqual(small.map(group => [group.name, group.functions.length]), [['The logos', BIGGEST_PART], ['The main menu', 100], ['A level in C', 0]]);
+});
+
+test('a big part\'s own task waits for its functions\' and takes none of their places', () => {
+  const all = big.functions.map(f => f.key), groups = partGroups(parts, new Map([['The logos', all.slice(0, 300)]]), big);
+  const logos = groups.find(group => group.name === 'The logos'), wanted = (states, open, most = 3) => functionTasks(groups, states, open, 'c', most, new Set()).wanted;
+  const task = (group, number, assignees = []) => ({ number, title: `Task: ${group.name} in C`, state: 'open', assignees });
+  assert.equal(waitsOnTasks(logos, inBig([])), true);
+  assert.deepEqual(wanted(inBig([]), []).map(group => group.of), ['The logos', 'The logos', 'The logos']);
+  // the open tasks of parts, free or not, leave room for as many of functions
+  const own = groups.filter(group => group.part).map((group, i) => task(group, i + 1));
+  assert.equal(wanted(inBig([]), own).length, 3);
+  assert.equal(wanted(inBig([]), [...own, task(groups[0], 9)]).length, 2);
+  assert.equal(wanted(inBig([]), [...own, task(groups[0], 9, [{ login: 'sam' }])]).length, 3);
+  // with each function proven, what's left is the part's frames
+  const done = inBig(all.slice(0, 300));
+  assert.equal(waitsOnTasks(logos, done), false);
+  assert.equal(wanted(done, [])[0], logos);
+});
+
+test('a small task is found by its name, by any of its functions, and by a module\'s', () => {
+  const all = big.functions.map(f => f.key), groups = partGroups(parts, new Map([['The logos', all.slice(0, 634)]]), big);
+  const pad = groups.find(group => group.first.endsWith('@PAD.IRX'));
+  assert.equal(groupNamed(groups, `Task: ${pad.name} in C`), pad);
+  assert.equal(groupNamed(groups, pad.first), pad, 'as ready --task and proofs are given it');
+  assert.equal(groupNamed(groups, pad.functions[3].key.toLowerCase()), pad);
+  // its end moved since its task was opened, and the boot program's function at the same address isn't it
+  assert.equal(groupNamed(groups, `Task: Functions ${pad.first} to 00009900@PAD.IRX in C`), pad);
+  assert.equal(groupNamed(groups, `0x${all[3]}`), groups[0], 'the task and not the whole part');
+  assert.equal(groupNamed(groups, '00001000@GONE.IRX'), null);
+  assert.equal(groupNamed(groups, 'The logos').part, true);
+});
+
+test('a small task names its part, and the part\'s own says its functions are in tasks of their own', () => {
+  const all = big.functions.map(f => f.key), groups = partGroups(parts, new Map([['The logos', all.slice(0, 300)]]), big), states = inBig([all[0]]);
+  const what = field(functionTaskText('made-up/c', groups[0], states), 'What it is');
+  assert.match(what, /: 20 functions the original runs in \*The logos\*, a part of the game, and in no part before it, in the order of the game's code map\./);
+  assert.match(field(functionTaskText('made-up/c', groups.at(-1), states), 'What it is'), /functions of the original that sit together in its code, from the game's code map\./);
+  const own = partTaskText('made-up/c', groups.find(group => group.divided), states);
+  assert.match(field(own, 'What it is'), /runs 300 functions in it .* 299 have no proof yet\. They come in tasks of their own, of 10 to 20 functions each/);
+  assert.doesNotMatch(own, /^- `0/m, 'it lists none of them');
+  assert.match(field(own, 'Done when'), /--task "The logos"/);
 });

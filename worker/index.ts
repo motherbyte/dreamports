@@ -1,6 +1,7 @@
 // The site's Worker. Cloudflare serves the built site's files by themselves, the games under /play/
-// included; this runs only for the addresses wrangler.jsonc sends it: the accounts API under /api/ and
-// players' public profiles under /players/. docs/ACCOUNTS.md describes it.
+// included; this runs only for the addresses wrangler.jsonc sends it: the accounts API under /api/,
+// players' public profiles under /players/ (docs/ACCOUNTS.md), and /report/, which sends a launcher's
+// report (docs/REPORTS.md).
 
 import { ACHIEVEMENT_PATTERN, GAME_PATTERN, MINIMUM_AGE, NAME_PATTERN, achievementsDataOf, isWay, type Way } from '../src/lib/players';
 import { Cancelled, WayError, accountOf, b64url, signInPage, type Flight, type WayEnv } from './ways';
@@ -59,6 +60,7 @@ export default {
     if (url.pathname.startsWith('/api/oauth/')) return oauth(request, env, url);
     if (url.pathname.startsWith('/api/')) return api(request, env, url);
     if (url.pathname.startsWith('/players/')) return playerPage(request, env, url);
+    if (url.pathname === '/report/' && request.method === 'POST') return reportPage(request, env, url);
     return env.ASSETS.fetch(request);
   },
 } satisfies ExportedHandler<Env>;
@@ -1083,11 +1085,13 @@ async function reports(request: Request, env: Env, db: D1Database, url: URL): Pr
       const report = readReport(sent.report);
       if (typeof report === 'string') throw new Problem(400, report);
       const address = request.headers.get('CF-Connecting-IP') ?? '';
+      // a player signed in to the launcher, which has no browser to run Turnstile in, is someone the site knows already
+      const app = await signedInApp(db, request);
       // check Turnstile before inflating gzip saves so unauthenticated traffic cannot spend decompression CPU/memory
-      if (!(await passes(env, sent.token, address, url.hostname))) throw new Problem(403, 'That couldn’t be checked. Try again.');
+      if (!app && !(await passes(env, sent.token, address, url.hostname))) throw new Problem(403, 'That couldn’t be checked. Try again.');
       if (!(await savesUnpack(report))) throw new Problem(400, 'Its save isn’t a save.');
-      // who sent it, for a day: never the address itself
-      const sender = await hashOf(`${address} ${Math.floor(now / DAY)} ${env.TURNSTILE_SECRET ?? ''}`);
+      // who sent it, for a day: never the address itself, nor the player
+      const sender = await hashOf(`${app ? `player ${app.player}` : address} ${Math.floor(now / DAY)} ${env.TURNSTILE_SECRET ?? ''}`);
       const hash = await hashOf(JSON.stringify(report));
       const cutoff = now - KEPT_DAYS * DAY;
       const counts = await db.batch<{ n: number }>([
@@ -1143,4 +1147,43 @@ async function playerPage(request: Request, env: Env, url: URL) {
   if (!match![2]) return Response.redirect(new URL(`/players/${name}/${url.search}`, url).href, 308);
   const page = await env.ASSETS.fetch(new Request(new URL('/players/', url), request));
   return new Response(page.body, { status: page.ok ? 200 : page.status, headers: page.headers });
+}
+
+// The page of a launcher nobody is signed in to, which it opens in the player's browser (launcher/report.c)
+const LAUNCHERS_PAGE = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
+// a form's letters take three times their room at most
+const REPORT_FORM_MAX = 3 * (MOST_PACKED + MOST_SAVES_PACKED + 4096);
+
+// /report/ sends a launcher's report, as Turnstile's check only runs in a browser. The launcher's page posts the report
+// here, and it comes back inside the built page, whose script has it checked and sends it (src/scripts/report.ts).
+// Nothing is kept until then. It's taken from the player's own computer alone: another site's page could have everyone
+// who opens it send one of its making.
+async function reportPage(request: Request, env: Env, url: URL): Promise<Response> {
+  let status = 200;
+  let handed: { report: unknown } | { error: string };
+  try {
+    if (!LAUNCHERS_PAGE.test(request.headers.get('Origin') ?? '')) throw new Problem(403, 'That didn’t come from the launcher.');
+    const form = new URLSearchParams(await readTextLimited(request, REPORT_FORM_MAX, 'That’s too long to send.'));
+    let sent: unknown = null;
+    try {
+      sent = JSON.parse(form.get('report') ?? '');
+    } catch {
+      // not a report, as readReport says
+    }
+    const report = readReport(sent);
+    if (typeof report === 'string') throw new Problem(400, report);
+    handed = { report };
+  } catch (error) {
+    if (!(error instanceof Problem)) throw error;
+    status = error.status;
+    handed = { error: error.message };
+  }
+  const page = await env.ASSETS.fetch(new Request(new URL('/report/', url)));
+  if (!page.ok) return new Response('This copy of the site has no page for reports.', { status: 503 });
+  const data = `<script type="application/json" id="dp-report">${JSON.stringify(handed).replace(/</g, '\\u003c')}</script>`;
+  const headers = new Headers(page.headers);
+  headers.delete('Content-Length');
+  headers.delete('ETag');
+  headers.set('Cache-Control', 'no-store');
+  return new Response((await page.text()).replace('</body>', () => `${data}</body>`), { status, headers });
 }

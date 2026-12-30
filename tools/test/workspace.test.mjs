@@ -4,11 +4,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
 import { chainOf, sessionId, sessions } from '../lib/taking.mjs';
 import { currentBranch, isLinkedWorktree, mainRepoOf, prepareWorktree } from '../lib/workspace.mjs';
+import { install } from '../lib/shared.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
 import { claimOnForge } from '../claim.mjs';
 
@@ -32,7 +33,6 @@ function makeTempRepo() {
   mkdirSync(join(repo, '.dreamports', 'gba'), { recursive: true });
   mkdirSync(join(repo, '.dreamports', 'binaryen'), { recursive: true });
   writeFileSync(join(repo, '.dreamports', 'copies.json'), '{"abc":{"path":"/roms/test.gba"}}\n');
-  writeFileSync(join(repo, '.dreamports', 'gba', 'agbcc'), 'bin');
   writeFileSync(join(repo, '.dreamports', 'gba', 'original'), 'orig');
   writeFileSync(join(repo, '.dreamports', 'binaryen', 'wasm-opt'), 'opt');
   return { root, repo: realpathSync(repo) };
@@ -128,7 +128,6 @@ test('prepareWorktree isolates main checkout, reuses per-session worktrees, hand
     assert.equal(currentBranch(repo), 'main');
     assert.ok(existsSync(join(res1.folder, 'node_modules', 'pkg', 'index.js')));
     assert.equal(readFileSync(join(res1.folder, '.dreamports', 'copies.json'), 'utf8'), '{"abc":{"path":"/roms/test.gba"}}\n');
-    assert.ok(existsSync(join(res1.folder, '.dreamports', 'gba', 'agbcc')));
     assert.ok(existsSync(join(res1.folder, '.dreamports', 'gba', 'original')));
     assert.ok(existsSync(join(res1.folder, '.dreamports', 'binaryen', 'wasm-opt')));
 
@@ -252,4 +251,95 @@ test('cross-user /unclaim frees a natively-assigned open issue and claim race di
   const bobRace = claimOnForge(forgeFor('bob'), '10');
   assert.equal(bobRace.state, 'taken');
   assert.match(bobRace.message, /find <game> --take/);
+});
+
+test('prepareWorktree links content-addressed caches and seeds mutable per-game caches without symlinking', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const mainLocal = join(repo, '.dreamports');
+    mkdirSync(join(mainLocal, 'c', 'objects'), { recursive: true });
+    mkdirSync(join(mainLocal, 'reference'), { recursive: true });
+    mkdirSync(join(mainLocal, 'c', 'stack', 'demo'), { recursive: true });
+    mkdirSync(join(mainLocal, 'twin', 'demo'), { recursive: true });
+    writeFileSync(join(mainLocal, 'c', 'objects', 'sample.o'), 'obj');
+    writeFileSync(join(mainLocal, 'reference', 'ref.bin'), 'ref');
+    writeFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'stacked-main');
+    writeFileSync(join(mainLocal, 'twin', 'demo', 'memories.json'), '{"key":"k1"}');
+    // a Game Boy Advance version's memories of play as they were kept before #2666, and a PlayStation version's
+    for (const kept of [join('demo', 'c'), join('demo', 'c', 'ps1')]) {
+      mkdirSync(join(mainLocal, 'twin', kept), { recursive: true });
+      for (const name of ['memories.json', 'memories.bin']) writeFileSync(join(mainLocal, 'twin', kept, name), '{}');
+    }
+
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+    const res = prepareWorktree({ repo, noFetch: true, session: 'DREAMPORTS_SESSION:cache-hydrate', dir: notesDir });
+    assert.equal(res.isolated, true);
+    const wtLocal = join(res.folder, '.dreamports');
+
+    // Content-addressed caches must be linked/shared with main repo.
+    for (const rel of [join('c', 'modules'), join('c', 'objects'), join('match', 'cache'), 'reference', join('proofs', 'recording-cache'), join('twin', 'proven-cache'), join('twin', 'ps2-caller'), join('ps1', 'gcc'), join('ps2', 'ee-gcc'), join('ps2', 'sn-gcc'), 'ido', 'memories']) {
+      const dst = join(wtLocal, rel);
+      assert.ok(existsSync(dst), `${rel} should exist in worktree`);
+      assert.equal(realpathSync(dst), realpathSync(join(mainLocal, rel)), `${rel} should point to main repo cache`);
+    }
+    assert.equal(readFileSync(join(wtLocal, 'c', 'objects', 'sample.o'), 'utf8'), 'obj');
+    assert.equal(readFileSync(join(wtLocal, 'reference', 'ref.bin'), 'utf8'), 'ref');
+
+    // Mutable per-game caches must be seeded as independent copies (never symlinked to main).
+    const wtStack = join(wtLocal, 'c', 'stack');
+    const wtTwinDemo = join(wtLocal, 'twin', 'demo');
+    assert.equal(lstatSync(wtStack).isSymbolicLink(), false);
+    assert.equal(lstatSync(wtTwinDemo).isSymbolicLink(), false);
+    assert.equal(readFileSync(join(wtStack, 'demo', 'file.c'), 'utf8'), 'stacked-main');
+    assert.equal(readFileSync(join(wtTwinDemo, 'memories.json'), 'utf8'), '{"key":"k1"}');
+    // the first are read from the shared folder now, so hundreds of megabytes of them aren't copied
+    assert.equal(existsSync(join(wtTwinDemo, 'c', 'memories.bin')), false);
+    assert.equal(existsSync(join(wtTwinDemo, 'c', 'ps1', 'memories.bin')), true);
+    writeFileSync(join(wtStack, 'demo', 'file.c'), 'stacked-wt');
+    assert.equal(readFileSync(join(mainLocal, 'c', 'stack', 'demo', 'file.c'), 'utf8'), 'stacked-main');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a tool installed in one worktree is there for the main checkout and every other worktree (#2770)', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    rmSync(join(repo, '.dreamports', 'binaryen'), { recursive: true });
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+    const local = session => join(prepareWorktree({ repo, noFetch: true, session: `DREAMPORTS_SESSION:${session}`, dir: notesDir }).folder, '.dreamports');
+    const one = local('tools-1'), two = local('tools-2');
+    assert.notEqual(one, two);
+    for (const tool of ['agbcc', 'binaryen', 'wasm2c', join('twin', 'ps2-caller'), join('ps1', 'gcc'), join('ps2', 'ee-gcc'), join('ps2', 'sn-gcc'), 'ido']) {
+      const version = join(one, tool, '1.0'), file = folder => join(folder, tool, '1.0', 'program');
+      install(version, () => existsSync(file(one)), making => writeFileSync(join(making, 'program'), tool));
+      for (const folder of [two, join(repo, '.dreamports'), local(`tools-after-${tool.replace(/\W/g, '-')}`)]) assert.equal(readFileSync(file(folder), 'utf8'), tool);
+      assert.equal(lstatSync(join(one, tool)).isSymbolicLink(), true, 'and the link stays one');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('prepareWorktree hydrates externally created linked worktrees without moving them (#2631)', () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const mainLocal = join(repo, '.dreamports');
+    mkdirSync(join(mainLocal, 'c', 'objects'), { recursive: true });
+    mkdirSync(join(mainLocal, 'reference'), { recursive: true });
+    writeFileSync(join(mainLocal, 'c', 'objects', 'ext.o'), 'ext-obj');
+    writeFileSync(join(mainLocal, 'reference', 'ext.bin'), 'ext-ref');
+
+    const extWt = join(root, 'external-wt');
+    git(repo, 'worktree', 'add', '-b', 'feat/1-ext', extWt, 'main');
+    const notesDir = join(repo, '.git', 'dreamports-taking');
+
+    const res = prepareWorktree({ repo: extWt, noFetch: true, session: 'CLAUDE_SESSION_ID:ext-1', dir: notesDir });
+    assert.deepEqual(res, { isolated: false, folder: realpathSync(extWt) });
+    assert.equal(readFileSync(join(extWt, '.dreamports', 'c', 'objects', 'ext.o'), 'utf8'), 'ext-obj');
+    assert.equal(readFileSync(join(extWt, '.dreamports', 'reference', 'ext.bin'), 'utf8'), 'ext-ref');
+    assert.equal(realpathSync(join(extWt, '.dreamports', 'c', 'objects')), realpathSync(join(mainLocal, 'c', 'objects')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

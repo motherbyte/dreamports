@@ -8,7 +8,11 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { leftToDo, proofOf } from '../src/lib/entries.mjs';
+import { filesIn } from '../tools/lib/files.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
+import { progressOf } from '../tools/lib/progress.mjs';
+import { keptProofs } from '../tools/lib/proof-pieces.mjs';
+import { currentPortMap } from '../tools/portmap.mjs';
 
 const VALID_TARGETS = new Set([
   'linux-x64',
@@ -244,21 +248,27 @@ function buildProofSnapshot(gameDir, gameId) {
   }
 
   const cDir = join(gameDir, 'c', 'proof');
-  const hasC = existsSync(join(cDir, 'progress.json')) || existsSync(join(cDir, 'port-map.json'));
-  const hasJs = existsSync(join(sharedProofDir, 'progress.json')) || existsSync(join(sharedProofDir, 'port-map.json'));
+  // a game of this repository's has its port maps made from its code, as the ones it keeps can be behind it
+  const ours = resolve(gameDir) === join(REPO, 'games', gameId);
+  const portMapOf = (version, dir) => (ours ? currentPortMap(version) : readJsonOptional(join(dir, 'port-map.json')));
+  const cPortMap = portMapOf(`${gameId}/c`, cDir), jsPortMap = portMapOf(gameId, sharedProofDir);
+  // what its recordings come to, added up from each one's results, as the ones it keeps can be behind them too
+  const files = filesIn(gameDir), [cProgress, jsProgress] = ['c/proof', 'proof'].map(own => progressOf(files, { own, shared: 'proof' }));
+  const hasC = Boolean(cProgress || cPortMap);
+  const hasJs = Boolean(jsProgress || jsPortMap);
 
   const evalList = [];
   if (hasC || !hasJs) {
-    const portMap = readJsonOptional(join(cDir, 'port-map.json'));
-    const progress = readJsonOptional(join(cDir, 'progress.json'));
-    const proofs = readJsonOptional(join(cDir, 'proofs.json'));
+    const portMap = cPortMap;
+    const progress = cProgress;
+    const proofs = keptProofs(files, 'c/proof') ?? undefined;
     const proof = proofOf(`${gameId}/c`, { original, map, progress, portMap, parts, proofs, recordings });
     evalList.push({ language: 'c', label: 'C', portMap, parts, proof });
   }
   if (hasJs) {
-    const portMap = readJsonOptional(join(sharedProofDir, 'port-map.json'));
-    const progress = readJsonOptional(join(sharedProofDir, 'progress.json'));
-    const proofs = readJsonOptional(join(sharedProofDir, 'proofs.json'));
+    const portMap = jsPortMap;
+    const progress = jsProgress;
+    const proofs = keptProofs(files, 'proof') ?? undefined;
     const proof = proofOf(gameId, { original, map, progress, portMap, parts, proofs, recordings });
     evalList.push({ language: 'js', label: 'JavaScript', portMap, parts, proof });
   }

@@ -4,5 +4,10 @@
   "title": "The Sims (USA)",
   "code": "SLUS_205.73",
   "sha1": "7251a79a2ccc32cf4b647f7fa07d64bb07b0e684",
-  "keysAfterVBlank": true
+  "keysAfterVBlank": true,
+  "compiler": {
+    "name": "sn-gcc",
+    "version": "2.95.2-273a",
+    "flags": ["-O2", "-G0"]
+  }
 }

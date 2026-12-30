@@ -976,35 +976,133 @@ static void settle(void) {
   waiting_count = 0;
 }
 
+// What the emulator's multiply by `r` takes over its first cycle, by how many of its top bytes are all 0 or all 1
+// (mGBA's _mulWait, in its BIOS's sums).
+static uint32_t bios_mul_wait(int32_t r) {
+  uint32_t u = (uint32_t)r;
+  if ((u & 0xFFFFFF00u) == 0xFFFFFF00u || !(u & 0xFFFFFF00u)) return 1;
+  if ((u & 0xFFFF0000u) == 0xFFFF0000u || !(u & 0xFFFF0000u)) return 2;
+  if ((u & 0xFF000000u) == 0xFF000000u || !(u & 0xFF000000u)) return 3;
+  return 4;
+}
+
+// `a * b` as the console's 32-bit multiply gives it, the bits above dropped.
+static int32_t bios_mul(int32_t a, int32_t b) { return (int32_t)((uint32_t)a * (uint32_t)b); }
+
+// `a / b` rounded toward 0, as the emulator's own division gives it, the one that doesn't fit giving itself.
+static int32_t bios_quotient(int32_t a, int32_t b) { return b == -1 && a == INT32_MIN ? a : a / b; }
+
+// The cycles of the BIOS's ArcTan of `i`, as the emulator counts them: 37, and the waits of the eight multiplies of
+// its series (mGBA's _ArcTan).
+static uint32_t bios_arctan_cycles(int32_t i) {
+  uint32_t cycles = 37 + bios_mul_wait(bios_mul(i, i));
+  int32_t a = -(bios_mul(i, i) >> 14), b;
+  cycles += bios_mul_wait(bios_mul(0xA9, a));
+  b = (bios_mul(0xA9, a) >> 14) + 0x390;
+  static const int32_t adds[] = { 0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9 };
+  for (int n = 0; n < 6; n++) {
+    cycles += bios_mul_wait(bios_mul(b, a));
+    b = (bios_mul(b, a) >> 14) + adds[n];
+  }
+  return cycles;
+}
+
+// The cycles of the BIOS's ArcTan2 of the point (`x`, `y`): 11 on an axis, and otherwise its ArcTan of the smaller
+// of the two over the larger, a quarter of a turn's 1 << 14 to 1, by the way the emulator picks (mGBA's _ArcTan2).
+static uint32_t bios_arctan2_cycles(int32_t x, int32_t y) {
+  if (!y || !x) return 11;
+  int32_t y_over_x = bios_quotient((int32_t)((uint32_t)y << 14), x);
+  int32_t x_over_y = bios_quotient((int32_t)((uint32_t)x << 14), y);
+  // -x and -y as the emulator's 32-bit sums have them, the lowest number its own negative
+  int32_t minus_x = (int32_t)(0u - (uint32_t)x), minus_y = (int32_t)(0u - (uint32_t)y);
+  if (y >= 0) {
+    if (x >= 0 ? x >= y : minus_x >= y) return bios_arctan_cycles(y_over_x);
+    return bios_arctan_cycles(x_over_y);
+  }
+  if (x <= 0 ? minus_x > minus_y : x >= minus_y) return bios_arctan_cycles(y_over_x);
+  return bios_arctan_cycles(x_over_y);
+}
+
+// The cycles of the BIOS's Sqrt of `x`, as the emulator counts its steps toward the root (mGBA's _Sqrt).
+static uint32_t bios_sqrt_cycles(uint32_t x) {
+  if (!x) return 53;
+  uint32_t cycles = 15, upper = x, bound = 1, lower;
+  while (bound < upper) {
+    upper >>= 1;
+    bound <<= 1;
+    cycles += 6;
+  }
+  for (;;) {
+    cycles += 6;
+    upper = x;
+    uint32_t accum = 0;
+    lower = bound;
+    for (;;) {
+      cycles += 5;
+      uint32_t old = lower;
+      if (lower <= upper >> 1) lower <<= 1;
+      if (old >= upper >> 1) break;
+    }
+    for (;;) {
+      cycles += 8;
+      accum <<= 1;
+      if (upper >= lower) {
+        ++accum;
+        upper -= lower;
+      }
+      if (lower == bound) break;
+      lower >>= 1;
+    }
+    uint32_t old = bound;
+    bound += accum;
+    bound >>= 1;
+    if (bound >= old) break;
+  }
+  return cycles;
+}
+
+// The cycles of the BIOS's division of `num` by `denom`: 4, 13 a bit the quotient can have and 7 (mGBA's _Div).
+static uint32_t bios_div_cycles(int32_t num, int32_t denom) {
+  int loops = (denom ? __builtin_clz((uint32_t)denom) : 32) - (num ? __builtin_clz((uint32_t)num) : 32);
+  if (loops < 1) loops = 1;
+  return 4 + 13u * (uint32_t)loops + 7;
+}
+
 // CpuSet copies or fills a halfword or a word at a time, and `unit` does the game's work of each, as its store runs,
 // `index` from 0. Halt, IntrWait and VBlankIntrWait wait for an interrupt, the game's handler run from inside them.
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index)) {
   // the calls the emulator does at once, with none of the BIOS's code run: the affine sets, BitUnPack, the Huffman
   // and run-length decompressions and the unfilters
   int at_once = number == 0x0E || number == 0x0F || number == 0x10 || (number >= 0x13 && number <= 0x18);
-  if ((number != 0x0B && number != 0x02 && number != 0x04 && number != 0x05 && number != 0x06 && !at_once) || !running)
+  // and those it works out at once and then stalls for as long as the console's BIOS would take: Div, DivArm (its
+  // two numbers the other way round), Sqrt, ArcTan and ArcTan2
+  int stalls = number >= 0x06 && number <= 0x0A;
+  if ((number != 0x0B && number != 0x02 && number != 0x04 && number != 0x05 && !stalls && !at_once) || !running)
     return -1;
   settle();
-  if (at_once) {
+  uint32_t stall = number == 0x06 ? bios_div_cycles((int32_t)r0, (int32_t)r1)
+                   : number == 0x07 ? bios_div_cycles((int32_t)r1, (int32_t)r0)
+                   : number == 0x08 ? bios_sqrt_cycles(r0)
+                   : number == 0x09 ? bios_arctan_cycles((int32_t)r0)
+                   : number == 0x0A ? bios_arctan2_cycles((int32_t)r0, (int32_t)r1)
+                   : 0;
+  if (at_once || (stalls && stall < 18)) {
     // the swi, then what the emulator adds for it: 45 cycles, the first-access wait of the swi's number read, and
-    // the way back's first and sequential waits (mGBA's GBASwi16)
+    // the way back's first and sequential waits (mGBA's GBASwi16), after a stall too short for its loop, which it
+    // adds as it stands
     begin(pc, 1);
     wait.region = (pc >> 24) & 15;
-    end(1 + wait.s16[wait.region] + 45 + 2 * wait.n16[wait.region] + wait.s16[wait.region]);
+    end(1 + wait.s16[wait.region] + stall + 45 + 2 * wait.n16[wait.region] + wait.s16[wait.region]);
     wait_if_ended();
     if (swi_back) swi_back();
     return 0;
   }
   int off = irq.off;
-  if (number == 0x06) {
-    // Div: the emulator works the division out at once and stalls for as long as the console's BIOS would take, 4
-    // cycles, 13 a bit the quotient can have and 7: 18 of them in its way in and out, what's over 18 by a multiple of
-    // 4 with the swi itself, and the rest in its StallCall loop, which takes 4 off r11 a step, the dispatcher having
-    // loaded the stall into r11 with an swi of the emulator's own, as long as any other of its instructions
-    int32_t num = (int32_t)r0, denom = (int32_t)r1;
-    int loops = (denom ? __builtin_clz((uint32_t)denom) : 32) - (num ? __builtin_clz((uint32_t)num) : 32);
-    if (loops < 1) loops = 1;
-    uint32_t stall = 4 + 13u * (uint32_t)loops + 7 - 18;
+  if (stalls) {
+    // 18 of the stall's cycles in its way in and out, what's over 18 by a multiple of 4 with the swi itself, and the
+    // rest in its StallCall loop, which takes 4 off r11 a step, the dispatcher having loaded the stall into r11 with
+    // an swi of the emulator's own, as long as any other of its instructions
+    stall -= 18;
     swi_enter(pc, off, (int)(stall & 3));
     stall &= ~3u;
     // subs r11, #4 and bhi back to it, taken while r11 is over 0, then bx lr
@@ -1364,6 +1462,8 @@ uint16_t gba_clock_vcount(void) {
   run_events();
   return (uint16_t)video.line;
 }
+
+uint16_t gba_clock_dma_control(int n) { return dma[n & 3].control; }
 
 int gba_clock_hblank(void) {
   // the display's events due before the next instruction, followed without running them: each H-blank starts HBLANK

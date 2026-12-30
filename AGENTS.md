@@ -4,7 +4,7 @@
 
 Dreamports is the source code for dreamports.net, a home for enhanced fan ports of classic games. A Dreamport is "the port fans always dreamed of: the game you remember, with the extras you wished it had"; use that wording rather than "dream means fan". Every Dreamport keeps the rules in `docs/STANDARD.md`, whoever makes it, and every game made here lives in `games/`, on its console's kit in `kit/`.
 
-This file is read on every request, so it stays short. Why things are as they are is in `docs/HISTORY.md`, one line per decision: before changing how something behaves, search it for a word, and don't read all of it. `npm run dp -- help <words>` prints one section of the long documents, such as `tools/README.md`, which take thousands of tokens to read whole.
+This file is read on every request, so it stays short. Why things are as they are is in `docs/history/`, a file per decision, and up to #2770 in `docs/HISTORY.md`, a line each: before changing how something behaves, search both with `npm run dp -- help --history <words>`, and don't read all of it. A new decision goes in `docs/history/<issue>.md`, one short paragraph that starts `Since #<issue>`, never in `docs/HISTORY.md`. `npm run dp -- help <words>` prints one section of the long documents, such as `tools/README.md`, which take thousands of tokens to read whole.
 
 Never describe something as working or complete unless a recorded check establishes it. A build is not a browser check.
 

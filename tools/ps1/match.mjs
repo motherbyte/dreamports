@@ -9,7 +9,7 @@
 // halves a lui and the instruction after it give, or a word a table holds, and then the values there have to be the
 // file's own, byte for byte, with the addresses in them filled in, or the function isn't the same. A value the program
 // doesn't hold, as a static variable that starts at zero, is the same when the original's is zeros too, or outside the
-// program's file, where the program clears its own memory. A name the version gives an address (proof/addresses.json,
+// program's file, where the program clears its own memory. A name the version gives an address (proof/addresses/,
 // a twin, a label) is where it says, and is compared the same way.
 //
 // Nothing here knows where a game's files are or how the original is read: match gives it the file, the names'
@@ -24,7 +24,9 @@ import { hex, inBootProgram, readCodeMap } from '../lib/proof-files.mjs';
 import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { versionTwins } from '../lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText, wroteItself } from '../lib/proofs.mjs';
+import { matchTries } from '../lib/match-tries.mjs';
+import { inOrder } from '../lib/stretches.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { addressIn, runIn, twinsIn } from '../gba/match.mjs';
 import { GCC } from './gcc.mjs';
@@ -78,9 +80,8 @@ export function readCompiler(original, where) {
       throw new Error(`${where} needs each of the compiler's "stretches" with its first and last address, "from" and "to", as eight capital hexadecimal digits.`);
     }
     return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
-  }).sort((a, b) => a.from - b.from);
-  for (let i = 1; i < stretches.length; i++) if (stretches[i].from <= stretches[i - 1].to) throw new Error(`${where} has two of the compiler's "stretches" that overlap.`);
-  return { ...compilerOf(compiler, where, ''), stretches };
+  });
+  return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
 
 /** The way the original's code at `address` was built: a stretch's, or the game's own. */
@@ -420,7 +421,11 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
   const { program, gp } = await on.programOf(copy.path, original.sha1);
 
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
-  const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
+  // the different forms of each twin that have differed, for the advice to use twin after several (#2958)
+  const advice = matchTries({ version: game, console: on.console, was, addresses: Boolean(more) });
+  const { folder, shifts, files, twinsOf, twinsFrom, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
   // the shared library each of the version's files from the kit is of (../lib/libraries.mjs)
   const libraryOf = new Map(libraries.flatMap(library => library.files.map(file => [file, library.library])));
   // a name the version gives an address: its own, a twin's in another file, or a label's
@@ -461,13 +466,14 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     return 0;
   }
 
-  let same = 0, all = 0, sameBytes = 0, bytes = 0;
+  let same = 0, all = 0, sameBytes = 0, bytes = 0, outside = 0;
   const kept = [], keptSet = new Set();
   const failed = [], unknown = new Set(), proven = [], differing = [];
   for (const file of chosen) {
     const library = libraryOf.get(file) ?? null;
     const inside = library !== null || (!relative(folder, file).startsWith('..') && !isAbsolute(relative(folder, file)));
     const where = inside ? inRepo(file) : file;
+    if (!inside) outside++;
     // a shared library's file is built as its library.json says it was, whichever game it's in, from its folder alone
     let built = null;
     if (library) {
@@ -479,7 +485,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
       built = on.wayAt(on.readCompiler({ compiler: given }, inRepo(join(library.folder, 'library.json'))), -1);
     }
     // a file is built the way the original's code its twins are of was built: the game's, or a stretch's
-    const ways = new Map(library ? [] : twinsOf.get(file).filter(twin => twin.address !== null).map(twin => on.wayAt(compiler, twin.address)).map(way => [on.wayText(way), way]));
+    const ways = new Map(library ? [] : twinsFrom(file).filter(twin => twin.address !== null).map(twin => on.wayAt(compiler, twin.address)).map(way => [on.wayText(way), way]));
     if (ways.size > 1) {
       log(`${where}\n  Not compared: its twins are of code the original built two ways, ${[...ways.keys()].join(' and ')}, as original.json's compiler says, and a file is built one way. Put each way's twins in a file of its own.`);
       failed.push(`${where}: its twins are of code built two ways`);
@@ -489,8 +495,11 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     const root = library ? library.folder : inside ? folder : dirname(file);
     const includes = library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])];
     const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', basename(file, '.c')));
+    let fileText = null;
+    if (!inside) try { fileText = readFileSync(file, 'utf8'); } catch {}
     const result = await on.matchFile({
       file, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
+      stretches: library ? [] : compiler.stretches ?? [],
       root, includes, work,
       sizeOf: address => sizes.get(address) ?? null,
       runOf: (address, through) => runIn(codeMap.functions.filter(inBootProgram), address, through),
@@ -507,6 +516,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     if (!shown.length) continue;
     log(where);
     let currentSource = permute && !library ? readFileSync(file, 'utf8') : null;
+    const compared = [];
     for (const f of shown) {
       const at = f.address === null ? null : `0x${hex(f.address)}`;
       if (at === null) {
@@ -526,14 +536,18 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
       bytes += f.bytes;
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
       const targetKeys = f.run ? f.run.map(each => hex(each.address)) : [hex(f.address)];
-      let matched = f.same;
+      // `found` when --permute has the original's bytes in a file of its own, to put in with --write
+      let matched = f.same, found = false;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
       const values = f.data.length ? `, with its ${count(f.data.length)} value${f.data.length === 1 ? '' : 's'} of the file's own` : '';
       if (matched) {
         same++;
         sameBytes += f.bytes;
-        if (inside && f.mapped) for (const key of targetKeys) proven.push({ key });
-        log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${values}${unmapped}`);
+        // one whose bytes don't say what a Dreamport does, as the PlayStation 2's says of a plain float sum, is no proof
+        if (inside && f.mapped && !f.plain) for (const key of targetKeys) proven.push({ key });
+        log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${values}${unmapped}${f.plain ? '. Not kept as proven: its C does a float sum, a comparison or a conversion plainly, which a Dreamport works out another way than the console. Write it with ee_add and its kin (kit/ps2/c/README.md)' : ''}`);
+        advice.same(targetKeys[0]);
+        compared.push({ key: targetKeys[0], name: f.name, at, same: true, found: false, mapped: f.mapped, missing: false, gpSame: false });
       } else {
         const length = f.longer > 0 ? `${f.longer} bytes longer` : f.longer < 0 ? `${-f.longer} bytes shorter` : 'the same length';
         const first = f.first < 0 ? '' : `, first at 0x${hex(f.address + f.first)}`;
@@ -541,21 +555,35 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
         const named = missing.length ? `, with no address for ${missing.join(', ')}` : '';
         const wrong = f.data.filter(value => !value.same).map(value => `${value.name} ${value.why}`);
         log(`  Differs   ${at} ${f.name}${run}: ${count(f.differing)} of ${count(f.words)} words, ${length}${first}${named}${wrong.length ? `; its value ${wrong.join('; ')}` : ''}${unmapped}`);
+        if (f.gp) {
+          if (f.gp.same) {
+            const flags = `[${f.gp.flags.map(flag => `"${flag}"`).join(', ')}]`, stretch = `0x${hex(f.gp.from)} to 0x${hex(f.gp.to)}`;
+            const how = f.gp.covered
+              ? `${f.gp.file ?? `games/${base}/proof/original.json`} has it in the stretch from ${stretch}: give that one "flags": ${flags}, or, when other functions in it are the same as it is, end it before this one and give this one a stretch of its own`
+              : `Write games/${base}/proof/stretches/${hex(f.address)}.json with { "from": "${hex(f.gp.from)}", "to": "${hex(f.gp.to)}", "name": "${f.gp.name}", "version": "${f.gp.version}", "flags": ${flags} }`;
+            log(`  $gp differs  ${at} ${f.name}: with ${f.gp.flag} it matches the original's bytes. ${how}, then run npm run dp -- match ${game}.`);
+          } else {
+            log(`  $gp differs  ${at} ${f.name}: ${f.gp.flag} didn't settle it.`);
+          }
+        }
         if (permute && currentSource !== null && f.mapped && !missing.length && !wrong.length) {
           const tmpDir = join(LOCAL, 'tmp');
           mkdirSync(tmpDir, { recursive: true });
-          const scratch = join(tmpDir, `permute-${process.pid}-${f.name}.c`);
+          const scratches = [];
           try {
             const outcome = await permuteFunction({
               sourceText: currentSource,
               functionName: f.name,
               baselineScore: scoreMatch(f),
               maxTries: tries,
-              evaluate: async candidateText => {
+              evaluate: async (candidateText, evalId = 0) => {
+                const scratch = join(tmpDir, `permute-${process.pid}-${f.name}-${evalId}.c`);
+                const candWork = `${work}-permute-${evalId}`;
+                scratches.push(scratch, candWork);
                 writeFileSync(scratch, candidateText);
                 const trial = await on.matchFile({
                   file: scratch, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
-                  root: dirname(scratch), includes, work: `${work}-permute`,
+                  root: dirname(scratch), includes, work: candWork,
                   sizeOf: address => sizes.get(address) ?? null,
                   runOf: (address, through) => runIn(codeMap.functions.filter(inBootProgram), address, through),
                   log: () => {},
@@ -569,12 +597,15 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
               if (write) {
                 currentSource = outcome.sourceText;
                 writeFileSync(file, currentSource);
+                wroteItself(game, was, targetKeys);
                 matched = true;
                 same++;
                 sameBytes += f.bytes;
                 if (inside && f.mapped) for (const key of targetKeys) proven.push({ key });
                 log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (written to ${where})`);
+                advice.same(targetKeys[0]);
               } else {
+                found = true;
                 mkdirSync(dirname(outFile), { recursive: true });
                 writeFileSync(outFile, outcome.sourceText);
                 log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (${inRepo(outFile)}; add --write to apply)`);
@@ -586,10 +617,18 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
               log(`  Permuted  ${at} ${f.name}: reduced to ${count(outcome.best.differing)} of ${count(outcome.best.words)} words in ${outcome.triesUsed} tries (${inRepo(outFile)})`);
             }
           } finally {
-            rmSync(scratch, { force: true });
+            for (const p of scratches) rmSync(p, { recursive: true, force: true });
           }
         }
         if (!matched && inside && f.mapped) for (const key of targetKeys) differing.push({ key });
+        if (!matched && !found) {
+          const adviceLine = advice.differs({
+            key: targetKeys[0], name: f.name, at, mark: was?.marks.get(targetKeys[0])?.mark,
+            inside, mapped: f.mapped, missing: missing.length > 0, gpSame: Boolean(f.gp?.same),
+          });
+          if (adviceLine) log(adviceLine);
+        }
+        compared.push({ key: targetKeys[0], name: f.name, at, same: matched, found, mapped: f.mapped, missing: missing.length > 0, gpSame: Boolean(f.gp?.same) });
       }
       for (const name of f.missing.filter(name => result.unknown.includes(name))) unknown.add(name);
       if (explicit.has(f.address)) {
@@ -600,8 +639,9 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
         }
       }
     }
+    if (!inside && fileText !== null) for (const line of advice.outside({ text: fileText, functions: compared })) log(line);
   }
-  if (unknown.size) log(`No address for ${[...unknown].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as ${on.labelExample} (tools/README.md, Matching the original's bytes).`);
+  if (unknown.size) log(`No address for ${[...unknown].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as ${on.labelExample} (tools/README.md, Matching the original's bytes).`);
   if (failed.length && chosen.length > 1) {
     log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build with the original's compiler, which builds only C written for it. The first is ${failed[0]}. Name a file to see all the compiler said of it.`);
   }
@@ -609,7 +649,8 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
   if (!asksForProofs(game)) {
     // a version made a part at a time keeps no proofs, and nothing is said of them
   } else if (more) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
-  else for (const line of keptText(game, keepProofs(game, { kind: 'bytes', proven, failed: differing.map(f => f.key) }), 'bytes')) log(line);
+  else if (outside === chosen.length) log('Nothing was kept as proven: a proof is only of a twin in the version\'s own files.');
+  else for (const line of keptText(game, keepProofs(game, was, { kind: 'bytes', proven, failed: differing.map(f => f.key) }), 'bytes')) log(line);
   if (kept.length === 1) log(`Each of the original's instructions is beside the twin's in ${kept[0]}. It comes from your copy of the game: never put it in a commit, an issue or a pull request. A coding agent that reads it sends it to the company that runs the agent's model.`);
   else if (kept.length > 1) log(`The differing functions' instructions are beside their twins' in:\n${kept.map(path => `  ${path}`).join('\n')}\nThey come from your copy of the game: never put them in a commit, an issue or a pull request. A coding agent that reads them sends them to the company that runs the agent's model.`);
   return 0;

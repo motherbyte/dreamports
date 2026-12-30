@@ -22,6 +22,7 @@ import { libretroReference } from '../libretro/reference.mjs';
 import { readNdsHeader } from '../nds/header.mjs';
 import { readCodeMap } from '../lib/proof-files.mjs';
 import { ARM7, ARM9, PITCH, SHARED, TIMER, madeUpNds } from './made-up-nds.mjs';
+import { provenNow } from './proven.mjs';
 
 const WORK = join(LOCAL, 'test-real-nds');
 const GAME = 'test-real-nds', C_GAME = `${GAME}/c`;
@@ -198,7 +199,7 @@ async function main() {
   const same = report('buttons');
   check(run.status === 0 && same.matched === FRAMES && same.sound.heard, `its two programs written again on the kit match the emulator on every frame of both screens and the sound, buttons and touches from the recording: ${same.matched} of ${same.frames}, ${JSON.stringify(same.firstDifference)}, ${JSON.stringify(same.sound.firstDifference)}`);
   if (run.status) console.log(run.out);
-  const ran = JSON.parse(readFileSync(join(proofFolder(C_GAME), 'progress.json'), 'utf8')).recordings.buttons?.functions ?? [];
+  const ran = provenNow(C_GAME).recordings.buttons?.functions ?? [];
   check(ran.length === mapped.length && ran.includes('02000000') && ran.filter(key => key.endsWith('@ARM7')).length === 4, `prove says which functions ran in matching play, on both processors, the one that asks the touch screen's chip among them: ${ran.join(', ')}`);
   writeGameInC({ moved: 8 });
   run = dp('prove', C_GAME, 'buttons');

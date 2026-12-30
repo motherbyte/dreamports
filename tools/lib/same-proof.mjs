@@ -9,14 +9,17 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { versionOf } from '../../src/lib/languages.mjs';
+import { filesAt } from './files.mjs';
 import { LOCAL, REPO } from './paths.mjs';
+import { currentProgress, progressText } from './progress.mjs';
+import { RESULTS, foldersOf } from './results.mjs';
 
 const sha1 = text => createHash('sha1').update(text).digest('hex');
 const git = (args, env = {}) => {
   const run = spawnSync('git', args, { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 28, env: { ...process.env, ...env } });
   return run.status === 0 ? run.stdout : null;
 };
-const proofOf = version => `games/${version}/proof/progress.json`;
+const proofOf = version => `${foldersOf(version).own}/${RESULTS}/`;
 const gameOf = version => versionOf(version).game;
 
 /** How a record's address ends on the previews site, which tells it from a clip's measures beside it. */
@@ -57,13 +60,20 @@ export function treesNow(version) {
   }
 }
 
+/** Whether a path is a file of a game's that `main` writes by itself from the others (.github/workflows/readme.yml):
+ *  its port maps, what its recordings come to together and its READMEs' table of numbers, none of which is ever played
+ *  (#2774, #2781). */
+export const writtenOnMain = path => /^games\/[^/]+\/(?:[^/]+\/)?(?:proof\/(?:port-map|progress)\.json|README\.md)$/.test(path);
+
 /**
  * The game's folder as a tree without its notes, in an index of the tools' own that holds it: a note is never played,
- * so one written after a whole proof leaves the proof standing (#2053). Every other file of the game still counts.
+ * so one written after a whole proof leaves the proof standing (#2053), and so does what `main` writes from the game's
+ * other files (writtenOnMain), which comes in with every update. Every other file of the game still counts.
  */
 function withoutNotes(version, own) {
   const game = `games/${gameOf(version)}`;
-  if (git(['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', `${game}/notes`], own) === null) return null;
+  const written = (git(['ls-files', '--', game], own) ?? '').split('\n').filter(writtenOnMain);
+  if (git(['rm', '--cached', '-r', '-q', '--ignore-unmatch', '--', `${game}/notes`, ...written], own) === null) return null;
   return git(['write-tree', `--prefix=${game}/`], own)?.trim() ?? null;
 }
 
@@ -80,7 +90,7 @@ function playedAt(version, commit) {
 }
 
 /**
- * A progress.json's text without what each recording's saves came to, which no frame shows: a step that only changes
+ * What a version's recordings come to, as progressText has it, without what each recording's saves came to, which no frame shows: a step that only changes
  * how a game saves changes no frame, and its proof still stands in for a clip. Nor do the instructions and branch ways
  * there are to play, `played.total`, and what share of them was, which the ways the game's unreachable.json rules out
  * take out of: what was played in matching frames, `played.played`, stays, as a frame that changes changes it (#2160).
@@ -120,12 +130,20 @@ function outsideOf(from, to, stretches) {
 }
 
 /**
- * What a commit holds of a version, to hold a record to: the game's folder and the kits' as trees, its progress.json
- * and main's, each as a SHA-1 or null when there's none, whole and without their saves (`shown`, `mainsShown`), and how many recordings the game has. `main` is the commit
+ * What a commit holds of a version, to hold a record to: the game's folder and the kits' as trees, what its
+ * recordings come to together (lib/progress.mjs) and what main's do, each as a SHA-1 or null when there's none, whole and without their saves (`shown`, `mainsShown`), and how many recordings the game has. `main` is the commit
  * of main it's compared with.
  */
 export function stateAt(version, commit, main) {
-  const textOf = at => (at ? git(['show', `${at}:${proofOf(version)}`]) : null);
+  const { own, shared } = foldersOf(version);
+  const textOf = at => {
+    try {
+      const progress = at ? currentProgress(version, filesAt(at, [...new Set([own, shared])])) : null;
+      return progress ? progressText(progress) : null;
+    } catch {
+      return null;
+    }
+  };
   const commitText = textOf(commit), mainText = textOf(main);
   const hashOf = text => (text === null ? null : sha1(text));
   const shownOf = text => (text === null ? null : sha1(framesOf(text)));
@@ -135,8 +153,8 @@ export function stateAt(version, commit, main) {
 }
 
 /**
- * The record of a whole proof that just ended: the version, how many recordings it played, the progress.json it wrote
- * and whether that is main's own (`mains`, its text, or null), and the files it was a proof of.
+ * The record of a whole proof that just ended: the version, how many recordings it played, what they came to together
+ * and whether that is what main's do (`mains`, its text, or null), and the files it was a proof of.
  */
 export function recordOf(version, { recordings, progress, mains }) {
   return { proof: 'dreamports', version, recordings, progress: sha1(progress), same: mains !== null && progress === mains, trees: treesNow(version) };
@@ -160,8 +178,8 @@ export function readRecord(version) {
 
 /**
  * Why a record can't stand in for a clip of a version, as sentences, or none when it can: `state` is what the commit
- * holds (stateAt). It stands when the commit's proof is main's own file, and the record is a whole proof of the very
- * files the commit holds that wrote that file.
+ * holds (stateAt). It stands when the commit's results are main's own, and the record is a whole proof of the very
+ * files the commit holds that came to them.
  * @returns {string[]}
  */
 export function recordProblems(record, version, state) {

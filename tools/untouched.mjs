@@ -1,5 +1,5 @@
 // npm run dp -- untouched <version> [--all]: what gameplay proven still leaves untouched in a version, from its
-// proof/played.json (lib/played.mjs), so the next thing to port or to record comes from the original and not from
+// recordings' results (lib/played.mjs), so the next thing to port or to record comes from the original and not from
 // anyone's memory (docs/STANDARD.md#how-progress-is-measured): the functions of the code map that never ran in a frame
 // that matched, those that ran with branches gone only one way, each with the address of the branch and the way nobody
 // has played, and the stretches of the cartridge's data never used. It prints the biggest of each; --all prints every
@@ -10,7 +10,7 @@
 // decides, worked out from the cartridge alone (lib/decided.mjs), one way of which can't happen, and with --write
 // puts them in the game's unreachable.json, or with `--write <address>...` only those. With --check it works them out
 // again and fails when the list has one in its words that it doesn't find the same, word for word, and names those in
-// other words, which a person reads before they go in (lib/decided-list.mjs). `npm run dp -- untouched <version>
+// other words, which a person reads before they go in (lib/decided-list.mjs). It needs no recording. `npm run dp -- untouched <version>
 // --never-written <address>` says whether the branch there never goes one way in this game because nothing in it ever
 // writes another value where it reads (lib/never-written.mjs), or why the check can't say, and with --write puts a
 // way it decides in the same list. `npm run dp -- untouched <version> --why <address> [--in <recording>]` says what the branch at an address went
@@ -61,7 +61,6 @@ export async function run(args) {
     if (!copy) throw new Error(`It reads ${original.name}, SHA-1 ${original.sha1}. Show the tools your copy first: npm run dp -- rom <file>.`);
     return neverWritten(game, { original, codeMap, copy, address: flagged('--never-written'), allocators: flagged('--allocators'), write: args.includes('--write') });
   }
-  if (!readPlayed(game).places) throw new Error(`games/${game}/proof/played.json isn't there yet: npm run dp -- prove ${game} writes it.`);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`It reads ${original.name}, SHA-1 ${original.sha1}. Show the tools your copy first: npm run dp -- rom <file>.`);
   await prepareCopy(copy.path, original.console);
@@ -70,6 +69,8 @@ export async function run(args) {
     if (wrong.length) throw new Error(`--write takes the branches' addresses, as 08087A42, and ${wrong.join(' ')} isn't one.`);
     return decided(game, { original, codeMap, copy, write: args.includes('--write'), check: args.includes('--check'), addresses: named.map(address => address.replace(/^0x/i, '').toUpperCase()) });
   }
+  // what the code itself decides needs nothing played, and a game made a function at a time has none at first (#2811)
+  if (!readPlayed(game).places) throw new Error(`games/${game}/proof/results/ says nothing of what was played yet: npm run dp -- prove ${game} writes it.`);
   if (args.includes('--sort')) return sort(game, { original, codeMap, copy, all, atOnce: Number(flagged('--at-once') ?? 0) });
   if (flagged('--why') !== null) return why(game, { original, codeMap, copy, address: flagged('--why'), asked: flagged('--in') });
   const untouched = untouchedOf(game, codeMap, cartridgeOf(copy.path, original.console)), { functions, content } = untouched;

@@ -1,5 +1,5 @@
 // The Dreamport's own side of the small program: what the kit calls, and the one function that isn't the cartridge's
-// C. The program itself, cart.c, is the cartridge's C unchanged, its start and its waits included.
+// C. The table from an address kept in memory to the twin to call is the build's to write. The program itself, cart.c, is the cartridge's C unchanged, its start and its waits included.
 #include "cart.h"
 
 u16 cart_keys;
@@ -21,6 +21,3 @@ void game_step(uint16_t keys) {
   cart_keys = gba_vblank_keys();
   kit_run(AgbMain);
 }
-
-// from an address kept in memory to the twin to call
-TWIN_TABLE

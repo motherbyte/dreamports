@@ -29,7 +29,7 @@
 // the memories is in a file the repository tracks.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
@@ -42,7 +42,7 @@ import { asWritten as keptAsWritten } from '../gba/twin-bytes.mjs';
 import { typesOfFile } from '../gba/twin-shapes.mjs';
 import { IMAGE, inImage } from '../gba/twin-memory.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
-import { memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
+import { hasMemories, memoriesKey, openMemories, takeMemories } from '../gba/twin-memories.mjs';
 import { AIMED, BIOS, cartridge, CHAIN, compiler, DIVIDES, FUNCTIONS, GIVES, INSIDE, KEPT, LINKED, LINKED_LENGTH, NAMED, PEEK, PEEK_LENGTH, PLAYED, REGISTER, SETTLED, SPILL_LENGTH, STACK_ARGS, TABLE, THROUGH, TURN, TURN_LENGTH, TWICE, TWICE_PIECES, VIA, VIDEO, withAimed, withChain, withDivision, withGives, withInside, withKept, withLinked, withPeek, withPlay, withRegister, withSettled, withStackArgs, withTable, withThrough, withTurn, withTwice, withVideo, withWrapped, WRAPPED, withStamped, STAMPED, withAnswered, ANSWERED, withShown, SHOWN, withMultiplied, MULTIPLIED, withStepped, STEPPED, withCaught, CAUGHT, withLooped, LOOPED, withFar, FAR } from './twin/cartridge.mjs';
 
 const HERE = fileURLToPath(new URL('./twin/', import.meta.url));
@@ -321,6 +321,29 @@ try {
   }
   const asWritten = await checking(join(HERE, 'video.c'), { changes: false }, { start: pointed(0x06000021), only: VIDEO.Mark, build: openBuild({ root: HERE, bytes: false }) });
   check(asWritten.by.Mark?.kind === 'differs' && /at 0x0600002[01], in the video memory/.test(asWritten.by.Mark.line), `which a twin built to write it as written doesn't: ${asWritten.by.Mark?.line ?? asWritten.error}`);
+
+  console.log('A shared library, its copies made as they are asked for:');
+  // a file of a game that calls one of a library in a folder of its own, which includes a header beside it, each built
+  // from a copy in a third folder, as a check of some of a version's files makes them (#2742)
+  const parts = join(work, 'library'), [ofGame, ofLibrary, ofCopies] = ['game', 'library', 'copies'].map(name => join(parts, name));
+  for (const folder of [ofGame, ofLibrary, ofCopies]) mkdirSync(folder, { recursive: true });
+  const caller = join(ofGame, 'caller.c'), callee = join(ofLibrary, 'callee.c');
+  writeFileSync(caller, '#include "gba.h"\n\nunsigned callee(unsigned n);\n\n/** Caller, 0x08000200: one more than the library gives. */\nunsigned Caller(unsigned n) {\n  return callee(n) + 1;\n}\n');
+  writeFileSync(join(ofLibrary, 'beside.h'), '#define BESIDE 7\n');
+  writeFileSync(callee, '#include "gba.h"\n#include "beside.h"\n\n/** callee, 0x08000240: seven more. */\nunsigned callee(unsigned n) {\n  return n + BESIDE;\n}\n');
+  const copied = new Map(), copies = {
+    get: file => copied.get(file), has: file => copied.has(file), keys: () => copied.keys(),
+    ensure: async file => {
+      if (!copied.has(file)) copied.set(file, join(ofCopies, basename(file)));
+      cpSync(file, copied.get(file));
+      return copied.get(file);
+    },
+  };
+  const libraried = openBuild({ root: ofGame, files: [caller, callee], definedIn: new Map([['Caller', new Set([caller])], ['callee', new Set([callee])]]), stacked: copies });
+  const ofTheLibrary = await libraried.unit(callee), together = await libraried.link({ file: caller, addressOf: () => null });
+  check(!ofTheLibrary.error, `the library's file builds with the header beside it${ofTheLibrary.error ? `: ${ofTheLibrary.error}` : ''}`);
+  const unmade = JSON.stringify(together.imports ?? []).includes('"callee"');
+  check(!together.error && !unmade, `and the game's file is linked with it${together.error ? `: ${together.error}` : unmade ? ', though it was left as a function nothing built defines' : ''}`);
 
   console.log('A register of the hardware, changed:');
   const shifted = await checking(join(HERE, 'register.c'));
@@ -873,10 +896,16 @@ writeFileSync(played, withPlay(readFileSync(copy), readFileSync(join(work, 'buil
 const held = frame => (frame >= 20 && frame < 30 ? 1 : 0) | (frame >= 60 && frame < 90 ? 2 : 0);
 const plays = [{ name: 'made-up-play', buttons: Array.from({ length: 150 }, (_, frame) => held(frame)), sets: [] }];
 const addresses = [...Object.values(FUNCTIONS), PLAYED.Shine, PLAYED.Glow, PLAYED.Spare, PLAYED.Meet];
-const taking = async name => {
-  const folder = join(work, name);
-  const taken = await takeMemories({ open: () => openCaller(played), addresses, plays, folder, key: memoriesKey({ sha1: 'made up', addresses, plays }) });
-  return { folder, taken, memories: openMemories(folder) };
+// each from nothing, unless given a store another one learnt, and how many plays of the original each made
+const taking = async (name, { store = join(work, `${name}-played`), of = addresses, from = plays, others = [] } = {}) => {
+  const folder = join(work, name), key = memoriesKey({ sha1: 'made up', addresses: of, plays: from });
+  let opened = 0;
+  const open = () => {
+    opened++;
+    return openCaller(played);
+  };
+  const taken = await takeMemories({ open, sha1: 'made up', addresses: of, others, plays: from, folder, store, key });
+  return { folder, store, key, taken, opened, list: readFileSync(join(folder, 'memories.json'), 'utf8'), memories: openMemories(folder, store) };
 };
 const kept = await taking('memories');
 const own = kept.memories.of(PLAYED.Shine);
@@ -944,8 +973,37 @@ try {
   check(relit.by.Shine?.kind === 'same', `and with the twin as it should be, leaves the same memory: ${relit.by.Shine?.line ?? relit.error}`);
 
   const retaken = await taking('memories-again');
-  const same = name => readFileSync(join(kept.folder, name)).equals(readFileSync(join(retaken.folder, name)));
-  check(same('memories.bin') && same('memories.json'), 'the same recording gives the same memories again');
+  const everyImage = ({ memories }) => addresses.flatMap(address => memories.of(address).map(memory => memory.image()));
+  const sameImages = (one, other) => everyImage(one).every((image, i) => image.equals(everyImage(other)[i]));
+  check(retaken.list === kept.list && sameImages(retaken, kept), 'the same recording gives the same memories again');
+
+  // what a play showed is kept for the next check of the game that asks, whoever does (#2666): nothing is played twice,
+  // and what comes out is what playing everything again gives
+  const known = await taking('memories-known', { store: kept.store });
+  check(known.opened === 0 && known.list === kept.list, 'and the next check of the game has them with nothing played');
+  check(hasMemories(known.folder, known.key, kept.store) && !hasMemories(known.folder, `${known.key}0`, kept.store), 'which says whose they are');
+  const two = [...plays, { name: 'made-up-longer', buttons: [...plays[0].buttons, ...Array.from({ length: 60 }, (_, i) => (i % 20 < 10 ? 2 : 0))], sets: [] }];
+  const both = await taking('memories-both', { from: two }), added = await taking('memories-added', { store: kept.store, from: two });
+  check(both.list !== kept.list && added.list === both.list && sameImages(added, both), 'a recording more gives the memories both give from nothing');
+  check(both.opened === 2 && added.opened === 1, `with that recording alone played: ${added.opened} play, where from nothing it's ${both.opened}`);
+  const [, ...later] = addresses, fewer = await taking('memories-fewer', { of: later, others: addresses }), written = await taking('memories-written', { store: fewer.store });
+  check(fewer.list !== kept.list && written.opened === 0 && written.list === kept.list, 'a function written after the plays were made has its memories, with nothing played');
+  const back = await taking('memories-back', { store: kept.store });
+  check(back.opened === 0 && back.list === kept.list, 'and a recording that goes leaves the memories there were before it');
+  // a memory that went, what's known of the play cut short, and what's known of it that isn't so
+  const { store, key } = written, digest = JSON.parse(kept.list).memories[0].at(-1), [known1] = readdirSync(join(store, 'plays')), playedIn = join(store, 'plays', known1);
+  check(hasMemories(written.folder, key, store), 'every memory it names is there');
+  rmSync(join(store, 'images', digest.slice(0, 2), digest));
+  check(!hasMemories(written.folder, key, store), 'and one that isn\'t any more is missed');
+  const again = await taking('memories-gone', { store });
+  check(again.opened === 1 && again.list === kept.list && sameImages(again, kept), 'then taken again, the same');
+  writeFileSync(playedIn, readFileSync(playedIn).subarray(0, 40));
+  const short = await taking('memories-short', { store });
+  check(short.opened === 1 && short.list === kept.list, 'what\'s known of a play is learnt again when its file was cut short');
+  const untrue = JSON.parse(readFileSync(playedIn, 'utf8'));
+  writeFileSync(playedIn, JSON.stringify({ ...untrue, starts: untrue.starts.map((n, i) => (i % 3 === 1 && n > 40 && n < 140 ? n - 1 : n)), looked: [] }));
+  const put = await taking('memories-untrue', { store });
+  check(put.opened === 2 && put.list === kept.list && sameImages(put, kept), 'and so it is when it says what the play doesn\'t show');
   const recaught = await shining(wrong, {}, retaken.memories);
   check(recaught.by.Shine?.line === caught.by.Shine?.line, 'and the same seed the same calls, so the difference is found at the same one');
   const elsewhere = await shining(wrong, { seed: 7 }, kept.memories);

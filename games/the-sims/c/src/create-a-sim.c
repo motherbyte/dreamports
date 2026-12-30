@@ -202,30 +202,6 @@ u32 entry_0024D538(const u32 *object, int number) {
   return ((const u32 *)first)[number - 1];
 }
 
-/** 0x00299290: an entry put first in an object's list at 8 */
-void put_first_00299290(u32 *object, u32 *entry) {
-  entry[0] = object[2];
-  object[2] = (u32)entry;
-}
-
-/** 0x002988C0: whether an entry's word at 12 or 8 is set, or the entry is the one at an object's 76 */
-int in_list_002988C0(const u32 *object, const u32 *entry) {
-  if (entry[3] != 0) return 1;
-  if (entry[2] != 0) return 1;
-  if ((u32)entry == object[19]) return 1;
-  return 0;
-}
-
-/** 0x00298838: the first entry of an object's list at 72 whose word at 16 is a value, or 0 */
-u32 *find_at_16_00298838(const u32 *object, u32 value) {
-  u32 *entry = (u32 *)object[18];
-  while (entry != 0) {
-    if (entry[4] == value) break;
-    entry = (u32 *)entry[1];
-  }
-  return entry;
-}
-
 /** 0x0031E3C8: an object's words at 4108, 4100 and 4104 cleared, and the object given back */
 u32 *start_0031E3C8(u32 *object) {
   object[1027] = 0;
@@ -289,15 +265,6 @@ void take_out_002C3F80(u32 *object, u32 *entry) {
   else ((u32 *)entry[72])[71] = entry[71];
   if (object[6] == (u32)entry) object[6] = entry[72];
   else ((u32 *)entry[71])[72] = entry[72];
-}
-
-/** 0x002E7118: 64 bits put in an object at 48 past the cache, and read back from there through it */
-u32 *set_past_cache_002E7118(u32 *object, const u64 *value) {
-  u64 *at = (u64 *)(object + 12);
-  volatile u64 *past = (volatile u64 *)((u32)at | 0x20000000);
-  *past = *value;
-  *at = *past;
-  return object;
 }
 
 /** 0x00156F30: the five numbers of one of the twelve signs' rows at 0x0035F180, counted from 1, as hundredths rounded */

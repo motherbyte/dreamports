@@ -14,10 +14,11 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { arch } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { buildJobs } from '../lib/jobs.mjs';
+import { makeOnce } from '../lib/shared.mjs';
 import { consoleOf } from '../consoles.mjs';
 import { fetchSource } from '../libretro/build.mjs';
 import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
@@ -75,7 +76,7 @@ export const REGISTERS = ['zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', 't0'
   's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 't8', 't9', 'k0', 'k1', 'gp', 'sp', 'fp', 'ra'];
 
 /** How a call ended, in words. */
-export const CAME_BACK = 0, OUT_OF_STEPS = 1, EXCEPTION = 2, ELSEWHERE = 3, KERNEL = 4, MISALIGNED = 5, VU = 6, SYSCALL = 7;
+export const CAME_BACK = 0, OUT_OF_STEPS = 1, EXCEPTION = 2, ELSEWHERE = 3, KERNEL = 4, MISALIGNED = 5, VU = 6, SYSCALL = 7, REWROTE = 8;
 const EXCEPTIONS = { 4: 'a return from an exception', 5: 'a breakpoint', 6: 'the TLB' };
 
 export const hex = n => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
@@ -90,6 +91,7 @@ export function endText({ end, detail, pc }) {
   if (end === SYSCALL) return `called the console's kernel (syscall ${detail | 0})`;
   if (end === MISALIGNED) return `read or wrote 0x${hex(detail)}, where none of its size starts, which the console stops at`;
   if (end === VU) return `started a microprogram of vector unit 0, at 0x${hex(detail)}`;
+  if (end === REWROTE) return `ran code it had written itself, at 0x${hex(detail)}`;
   return `ended in a way the tools don't know (${end})`;
 }
 
@@ -139,7 +141,8 @@ function sourcesOf(source) {
   ];
 }
 
-// the program, built once for this commit of the emulator and this call.cpp, in a folder of the tools' own
+// the program, built once for this commit of the emulator and this call.cpp, in a folder of the tools' own that every
+// folder of work on this computer shares (../lib/workspace.mjs)
 const FOLDER = join(LOCAL, 'twin', 'ps2-caller');
 
 // runs a compiler, answering what it said when it failed
@@ -165,16 +168,25 @@ function sourceIsAt(source, commit) {
   return found.status === 0 && found.stdout.trim() === commit;
 }
 
-/** Builds the program that calls the original's functions, if this computer hasn't yet: its file. */
+/** Builds the program that calls the original's functions, if this computer hasn't yet: its file. Of several folders of
+ *  work that need it at once, one builds it and the others wait for it. */
 export async function buildCaller(log = console.log) {
   const { core } = consoleOf('ps2');
-  // built once for this commit of the emulator, the tools' patch of it and these flags, and call.cpp again whenever it
-  // changes: the patch gives Play!'s processors the console's own rules (../libretro/play.patch), so another patch is
-  // another program
+  // the emulator's files are built once for this commit of it, the tools' patch of it and these flags: the patch gives
+  // Play!'s processors the console's own rules (../libretro/play.patch), so another patch is another program. Each
+  // call.cpp has a program of its own, as two folders of work can have two, and one in use is never replaced
   const patch = core.patch ? createHash('sha1').update(readFileSync(join(REPO, core.patch))).digest('hex').slice(0, 12) : '';
-  const folder = join(FOLDER, `${core.commit.slice(0, 12)}-${createHash('sha1').update(`${FLAGS.join(' ')} ${patch}`).digest('hex').slice(0, 8)}`);
-  const program = join(folder, `call${process.platform === 'win32' ? '.exe' : ''}`), stamp = `${program}.source`, text = readFileSync(CALL, 'utf8');
-  if (existsSync(program) && existsSync(stamp) && readFileSync(stamp, 'utf8') === text) return program;
+  const text = readFileSync(CALL, 'utf8');
+  const emulator = join(FOLDER, `${core.commit.slice(0, 12)}-${createHash('sha1').update(`${FLAGS.join(' ')} ${patch}`).digest('hex').slice(0, 8)}`);
+  const folder = `${emulator}-${createHash('sha1').update(text).digest('hex').slice(0, 8)}`;
+  const program = join(folder, `call${process.platform === 'win32' ? '.exe' : ''}`), stamp = `${program}.source`;
+  const whole = () => existsSync(program) && existsSync(stamp) && readFileSync(stamp, 'utf8') === text;
+  return makeOnce(FOLDER, () => (whole() ? program : null), () => build({ core, patch, text, objects: join(emulator, 'objects'), folder, program, stamp, log }),
+    { doing: 'building the PlayStation 2\'s processors' });
+}
+
+async function build({ core, patch, text, objects, folder, program, stamp, log }) {
+  mkdirSync(folder, { recursive: true });
   // On Windows, where most computers have no compiler, with the one the tools fetch for a build, in its folder with
   // a plain name, which goes once the program is made (../gba/windows.mjs): the emulator's source is fetched there,
   // and every file is built there again. $CXX names a compiler the person has instead.
@@ -188,14 +200,13 @@ export async function buildCaller(log = console.log) {
       // call.cpp from there too, as the compiler can't read a path with some languages' letters in it
       copyFileSync(CALL, join(work, 'call.cpp'));
       const made = await compileCaller({ source, call: join(work, 'call.cpp'), objects: join(work, 'objects'), program: join(work, 'call.exe'), compiler: tools.gxx, env: tools.env, linked: ['-static'], log });
-      mkdirSync(folder, { recursive: true });
       rmSync(program, { force: true });
       copyFileSync(made, program);
     } finally {
       try { rmSync(WINDOWS_BUILD, { recursive: true, force: true }); } catch {}
     }
     writeFileSync(stamp, text);
-    return program;
+    return;
   }
   let source = join(LOCAL, 'libretro', `${core.built}-source`);
   // the source as this patch leaves it, which the stamp beside it says: what builds the emulator patches it too, and
@@ -207,9 +218,8 @@ export async function buildCaller(log = console.log) {
     writeFileSync(stamped, patch);
   }
   rmSync(program, { force: true });
-  await compileCaller({ source, call: CALL, objects: join(folder, 'objects'), program, compiler: process.env.CXX || 'c++', linked: process.platform === 'linux' ? ['-lpthread'] : [], log });
+  await compileCaller({ source, call: CALL, objects, program, compiler: process.env.CXX || 'c++', linked: process.platform === 'linux' ? ['-lpthread'] : [], log });
   writeFileSync(stamp, text);
-  return program;
 }
 
 // compiles the emulator's files in `source` that aren't built yet into `objects`, and `call` with them into `program`
@@ -219,7 +229,8 @@ async function compileCaller({ source, call, objects, program, compiler, env, li
   // the last is the filesystem header Play! takes on a Mac, where it doesn't use the compiler's own: it comes with its source
   const flags = [...FLAGS, ...['Source', 'Source/app_shared', 'deps/Framework/include', 'deps/CodeGen/include', 'deps/Dependencies/xxHash', 'deps/Dependencies/ghc_filesystem/include'].flatMap(folder => ['-I', join(source, folder)])];
   const objectOf = file => join(objects, `${basename(file, '.cpp')}.o`);
-  const waiting = [...files.filter(file => !existsSync(objectOf(file))).map(file => [file, objectOf(file)]), [call, join(objects, '..', 'call.o')]];
+  const callObject = join(dirname(program), 'call.o');
+  const waiting = [...files.filter(file => !existsSync(objectOf(file))).map(file => [file, objectOf(file)]), [call, callObject]];
   if (waiting.length > 1) log('Building the PlayStation 2\'s processors from Play!\'s source, once…');
   const failed = [];
   await Promise.all(Array.from({ length: buildJobs() }, async () => {
@@ -231,7 +242,7 @@ async function compileCaller({ source, call, objects, program, compiler, env, li
     }
   }));
   if (failed.length) throw new Error(`The program that calls the PlayStation 2's functions didn't build:\n${failed[0]}`);
-  const said = await compileOne(compiler, ['-o', program, join(objects, '..', 'call.o'), ...files.map(objectOf), ...linked], env);
+  const said = await compileOne(compiler, ['-o', program, callObject, ...files.map(objectOf), ...linked], env);
   if (said) throw new Error(`The program that calls the PlayStation 2's functions didn't link:\n${said}`);
   return program;
 }

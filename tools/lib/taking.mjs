@@ -11,6 +11,8 @@
 // run writes the session's processes into it again, and no other folder is handed it. Where the processes can't be
 // listed, no note counts and the tools answer as they did before.
 //
+// Who has a task is read and written by one session at a time (#2762), so of any number that ask at once one gets it.
+//
 // A note is one of three things that keep two sessions apart. `find --take` also looks at git itself, where a task's
 // branch is checked out (lib/branches.mjs), and prove, ready and update take a folder's version one at a time
 // (lib/lock.mjs).
@@ -21,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { uptime } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { LOCAL, REPO } from './paths.mjs';
+import { oneAtATime } from './shared.mjs';
 
 /** How long a note counts with no tool run in its folder, in milliseconds. */
 export const QUIET = 60 * 60 * 1000;
@@ -153,7 +156,6 @@ function notesFolder() {
 
 const sameFolder = folder => (process.platform === 'win32' ? resolve(folder).toLowerCase() : resolve(folder));
 const folderFile = (dir, folder) => join(dir, `folder-${createHash('sha1').update(sameFolder(folder)).digest('hex').slice(0, 16)}.json`);
-const taskFile = (dir, repository, number) => join(dir, `task-${repository.replace(/[^\w.-]+/g, '-')}-${number}.json`);
 const read = file => {
   try {
     return { ...JSON.parse(readFileSync(file, 'utf8')), at: statSync(file).mtimeMs };
@@ -161,15 +163,10 @@ const read = file => {
     return null;
   }
 };
-// written only if no file is there, so of two that write at once one is told
-const writeNew = (file, value) => {
-  try {
-    writeFileSync(file, JSON.stringify(value), { flag: 'wx' });
-    return true;
-  } catch (error) {
-    if (error.code === 'EEXIST') return false;
-    throw error;
-  }
+// whole or not at all, as another session may be reading it
+const write = (file, note) => {
+  writeFileSync(`${file}.${process.pid}`, JSON.stringify(note));
+  renameSync(`${file}.${process.pid}`, file);
 };
 
 /**
@@ -182,10 +179,13 @@ const writeNew = (file, value) => {
  */
 export function sessions({ dir = notesFolder(), folder = REPO, all, mine, session, now, over } = {}) {
   // Resolve the process list lazily so `here()` and `busy()` never spawn `ps` / PowerShell when there are no notes.
-  let resolvedAll = all, resolvedMine = mine;
+  let resolvedAll = all, resolvedMine = mine, listed = 0;
   const resolvedSession = session === undefined ? sessionId() : session;
   const how = () => {
-    resolvedAll ??= processes();
+    if (!resolvedAll) {
+      listed = Date.now();
+      resolvedAll = processes();
+    }
     resolvedMine ??= above(resolvedAll);
     return { all: resolvedAll, mine: resolvedMine, folder, session: resolvedSession, now, over };
   };
@@ -209,21 +209,15 @@ export function sessions({ dir = notesFolder(), folder = REPO, all, mine, sessio
       // without the session's process or session id a note would count for nobody, so none is left
       if (!ctx.mine.length && !ctx.session) return true;
       mkdirSync(dir, { recursive: true });
-      // the task first: of two sessions handed it at once, one writes its file
-      const file = taskFile(dir, repository, number), holder = read(file);
-      const theirs = holder && others().find(note => sameFolder(note.folder) === sameFolder(holder.folder) && note.repository === repository && note.number === number);
-      if (theirs && sameFolder(theirs.folder) !== sameFolder(folder)) return false;
-      if (holder) rmSync(file, { force: true });
-      if (!writeNew(file, { folder })) return false;
-      // then the folder, which holds one session at a time
-      if (inFolder()) return false;
-      rmSync(own, { force: true });
-      const record = { folder, repository, number, chain: ctx.mine, ...(ctx.session ? { session: ctx.session } : {}), listed: Date.now() };
-      if (!writeNew(own, record)) return false;
-      // task files nobody's note names any more
-      const named = new Set(notes().map(note => taskFile(dir, note.repository, note.number)));
-      for (const name of readdirSync(dir)) if (name.startsWith('task-') && !named.has(join(dir, name))) rmSync(join(dir, name), { force: true });
-      return true;
+      return oneAtATime(dir, () => {
+        // a note left since the processes were listed may be of a session that wasn't running yet
+        if (!all && notes().some(note => note.at > listed - 1000)) resolvedAll = null;
+        if (others().some(note => note.repository === repository && note.number === number)) return false;
+        // a folder holds one session at a time
+        if (inFolder()) return false;
+        write(own, { folder, repository, number, chain: ctx.mine, ...(ctx.session ? { session: ctx.session } : {}), listed: Date.now() });
+        return true;
+      });
     },
   };
 }
@@ -239,19 +233,22 @@ export function stillHere({ dir, folder = REPO, all, mine, session, now = Date.n
   try {
     const file = folderFile(dir ?? notesFolder(), folder), note = read(file);
     if (!note) return;
-    if (!all && note.listed > booted && now - note.listed < LISTED) return utimesSync(file, new Date(), new Date());
-    all ??= processes();
-    mine ??= above(all);
     const resolvedSession = session === undefined ? sessionId() : session;
-    // asked as at the note's own time: how quiet it has been isn't what decides whose it is
-    if ((!mine.length && !resolvedSession) || whose(note, { all, mine, folder, session: resolvedSession, now: note.at }) === 'other') utimesSync(file, new Date(), new Date());
-    else {
-      // whole or not at all, as another session may be reading it
-      const nextSession = resolvedSession || note.session;
-      const record = { folder: note.folder, repository: note.repository, number: note.number, chain: mine, ...(nextSession ? { session: nextSession } : {}), listed: now };
-      writeFileSync(`${file}.${process.pid}`, JSON.stringify(record));
-      renameSync(`${file}.${process.pid}`, file);
+    if (!all && now - note.at <= QUIET && (note.session ?? null) === (resolvedSession ?? null) && note.listed > booted && now - note.listed < LISTED) {
+      return utimesSync(file, new Date(), new Date());
     }
+    // read again in its turn, as another session may have left its own here since
+    oneAtATime(dir ?? notesFolder(), () => {
+      const note = read(file);
+      if (!note) return;
+      all ??= processes();
+      mine ??= above(all);
+      const owner = whose(note, { all, mine, folder, session: resolvedSession, now });
+      if (owner === 'gone') return rmSync(file, { force: true });
+      if (owner === 'other' || (!mine.length && !resolvedSession)) return;
+      const nextSession = resolvedSession || note.session;
+      write(file, { folder: note.folder, repository: note.repository, number: note.number, chain: mine, ...(nextSession ? { session: nextSession } : {}), listed: now });
+    });
   } catch {
     // nothing to mark
   }

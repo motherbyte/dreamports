@@ -11,7 +11,7 @@
 // 0x0012A0B0, 0x70000010 or 0x12000070, keeps pointers to them in memory and follows them, and each lands where the
 // original's image has that memory. A twin names the function of the original it's the twin of in the comment just above
 // it, as /** 0x00123450: */ or func_00123450, and a value the C names and doesn't define is the game's, at the address
-// its proof/addresses.json gives, or the one in its label, as D_00123450.
+// its proof/addresses/ gives, or the one in its label, as D_00123450.
 //
 // A call is made as Sony's compiler for the EE makes one: integer arguments in a0 to a3 and then t0 to t3, floats in f12
 // to f19, any past those on the stack from where sp points, eight bytes apart, a 32-bit value spread to 64 bits by its
@@ -30,12 +30,15 @@
 // (twin-vu.mjs), each checked in a build of its own, as its addresses are its own. And the EE's code works on vector unit 0 in macro mode, so every call gives the twin the
 // unit's registers through the kit and compares what each side left in them.
 //
-// What a function is given decides which of its paths run, so the check learns as it goes: the original says what each
-// call read, and later calls change a few of those values, mostly to numbers at the edges of what a value holds, and give
-// pointers it read as arguments, but never a word that points back into the function's own code, which is a switch's
-// table. The same memory is a proof of the paths the calls took, and of no other, so the original also says which of its
-// instructions ran and which way each branch went, and a function counts as proven only when every instruction ran and
-// each branch went both ways (../lib/played.mjs).
+// What a function is given decides which of its paths run, so the check learns as it goes: the original says what
+// each call read, and later calls change a few of those values, mostly to numbers at the edges of what a value holds,
+// and give pointers it read as arguments, but never a word that points back into the function's own code, which is a
+// switch's table. About half of the calls go on from one before them, kept for each way through the function any
+// took, with a little of it changed (../lib/call-variations.mjs), to the numbers the function's own code has in it
+// and to values the call read elsewhere among others, and the rest are made up from nothing. The same memory is a
+// proof of the paths the calls took, and of no other, so the original also says which of its instructions ran and
+// which way each branch went, and a function counts as proven only when every instruction ran and each branch went
+// both ways (../lib/played.mjs).
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -47,20 +50,22 @@ import { copyWith } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { twinsFolder } from '../lib/c.mjs';
 import { versionTwins } from '../lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { FLOAT_EDGES, likely, numbersIn as sharedNumbersIn, ownNumber, variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { openBuild } from '../gba/twin.mjs';
 import { keyIn } from '../gba/match.mjs';
 import { findFunctions, findModuleFunctions, programOf as discProgram, ps2Program } from './functions.mjs';
+import { leadsOf, reachedIn } from './reached.mjs';
 import { keepPiece, keepProgram, programReader } from './original-program.mjs';
 import { iopMachine, LOAD, loadModule } from './twin-iop.mjs';
 import { checkProgram, KICKS_CODE, statusOf, unitRegister } from './twin-vu.mjs';
 import { vuInstructionsOf } from './ledger.mjs';
 import { hasMemories, memoriesKey, openMemories, startsIn, takeMemories } from './twin-memories.mjs';
 import { memoriesOfPlay as sharedMemoriesOfPlay } from '../lib/memories-of-play.mjs';
-import { addressAt, buildCaller, CAME_BACK, EE_REGISTERS, ELSEWHERE, endText, EXCEPTION, inImage, KERNEL, KINDS, MISALIGNED, Original, OUT_OF_STEPS, REGISTERS, SYSCALL, VU, VU_REGISTERS } from './original.mjs';
+import { addressAt, buildCaller, CAME_BACK, EE_REGISTERS, ELSEWHERE, endText, EXCEPTION, inImage, KERNEL, KINDS, MISALIGNED, Original, OUT_OF_STEPS, REGISTERS, REWROTE, SYSCALL, VU, VU_REGISTERS } from './original.mjs';
 
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
 // what openBuild names the function a call through a pointer meets when nothing built is the twin of its address
@@ -116,9 +121,6 @@ const STACK = 0x01FFFF00, BACK = 0x00001000, SAVES = 0x10000;
 const KEPT = [16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30], KEPT_FLOATS = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
 // the numbers that sit at the edges of what a value can hold
 const EDGES = [0, 1, 2, 3, 4, 7, 8, 0xF, 0x10, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF];
-// floats at the edges of what the EE's FPU holds, as their bits: zeros, ones, the smallest and largest ordinary ones,
-// one tinier than those, and ones whose exponent is all ones, which the FPU takes as its largest
-const FLOAT_EDGES = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x3F000000, 0x40000000, 0x00800000, 0x80800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x00000001, 0x7F800000, 0xFF800000, 0x7FC00000];
 
 const count = n => n.toLocaleString('en-US');
 const inRepo = path => relative(REPO, path).split(sep).join('/');
@@ -167,7 +169,17 @@ export function chooser(seed, free = null) {
       const value = bytes === 4 && below(4) === 0 ? place(pointers) : number();
       return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
     },
+    /** A value of so many bytes a function is likely to tell from others: one of `numbers`, those of its own code,
+     *  or of `seen`, what a call read, or one beside it, or a float; or any, as `sized` gives. */
+    likely(bytes, pointers, numbers, seen) {
+      return likely(this, FLOAT_EDGES, bytes, pointers, numbers, seen);
+    },
   };
+}
+
+/** The numbers a function's own code has in it, to compare or work with, as 32 bits (../lib/call-variations.mjs). */
+export function numbersIn(wordAt, f, points = inMemory) {
+  return sharedNumbersIn(wordAt, f, points);
 }
 
 /** A call's arguments, one for each of its parameters, each pointer made up knowing those before it. */
@@ -306,16 +318,40 @@ export function isConditional(word) {
 /** Each instruction of a function and, of those, the conditional branches, as offsets in it, for waysLeft. */
 export const instructionsOf = (elf, f) => instructionsIn(programOf(elf).wordAt, f);
 
-/** The same, of a program whose words `wordAt(address)` gives, or null where it has none. */
-export function instructionsIn(wordAt, f) {
+/** The same, of a program whose words `wordAt(address)` gives, or null where it has none, and of those only the ones in
+ *  `reached`, the offsets that count (reached.mjs), when it's given. */
+export function instructionsIn(wordAt, f, reached = null) {
   const instructions = new Set(), branches = new Set();
   for (let offset = 0; offset < f.size; offset += 4) {
     const word = wordAt(f.address + offset);
-    if (word === null) continue;
+    if (word === null || (reached && !reached.has(offset))) continue;
     instructions.add(offset);
     if (isConditional(word)) branches.add(offset);
   }
   return { instructions, branches };
+}
+
+// where a program's words lead, found once for each, as it takes reading all of it
+const leads = new WeakMap();
+function leadsIn(elf) {
+  if (!leads.has(elf)) {
+    leads.set(elf, leadsOf(programOf(elf).segments.map(s => {
+      const words = new Uint32Array(s.file >>> 2);
+      for (let n = 0; n < words.length; n++) words[n] = elf.readUInt32LE(s.offset + n * 4);
+      return { address: s.address, words };
+    })));
+  }
+  return leads.get(elf);
+}
+
+/**
+ * The offsets of a function of a program for the EE that count, all but code nothing leads to that does nothing, or
+ * null to count them all: when where its code goes can't be told, or when the calls ran one of those it would leave
+ * out, `ran` the addresses that did.
+ */
+export function reachedOf(elf, f, ran = new Map()) {
+  const reached = reachedIn(programOf(elf).wordAt, f, leadsIn(elf));
+  return reached && [...ran.keys()].every(address => reached.has(address - f.address)) ? reached : null;
 }
 
 /** The image every call starts from: the program where it loads, its zeros past its file, and nothing else. */
@@ -474,11 +510,11 @@ export const EE = {
 
 /**
  * Calls one function of the original and its twin until `options.calls` calls were compared, each from the image with
- * a few values changed, on `machine`, the EE unless said. `f` is { name, address, size, params, returns, call }. Answers what the check came to:
- * { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
+ * a few values changed, on `machine`, the EE unless said. `f` is { name, address, size, params, returns, call }, and
+ * `numbers`, those of its own code (numbersIn). Answers what the check came to: { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
  */
 export async function checkFunction({ f, original, runner, gp, options, choose, image, memories = [], machine = EE }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {}, numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const { places, room } = machine.places(f.params), placed = address => inImage(address, machine.kind);
   // Where the calls start from: the function's own memories of play, a share of the calls from each, one after
   // another, or the program as the console loads it for a function with none. A memory's first call is the one play
@@ -493,6 +529,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       source = turn;
       from = sources[source];
       made = 0;
+      before.clear();
       // the image only when it's another than the last call started from
       if (runner.image !== (from?.image ?? image)) {
         await original.image(from?.image ?? image);
@@ -508,15 +545,24 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     const read = address => placed(address) >= 0 && !(address >= sp - SAVES && address < sp + room) && !(address >= f.code.from && address < f.code.to);
     const registers = from ? [...from.registers] : Array.from({ length: machine.words }, () => choose.next());
     // what play gave the function, read back from where a caller puts it
-    const args = asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
-    const changes = [];
-    if (!asPlayed && pool.size && choose.below(2)) {
-      const places = [...pool];
+    const earlier = asPlayed ? null : before.next();
+    const varied = earlier && before.vary(earlier, {
+      argument: (k, given) => {
+        const type = f.params[k];
+        return !type.pointer && !type.boolean && choose.below(2) ? ownNumber(type, numbers, choose) : choose.value(type, pointers, given.filter((_, n) => n < k && f.params[n].pointer));
+      },
+      value: (bytes, { reads }) => choose.likely(bytes, pointers, numbers, reads.map(([, , value]) => value)),
+    });
+    const args = varied ? varied.args : asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
+    const changes = varied ? varied.changes : [];
+    if (!asPlayed && !varied && pool.length && choose.below(2)) {
       for (let k = 1 + choose.below(3); k; k--) {
-        const [address, bytes] = places[choose.below(places.length)];
+        const [address, bytes] = pool[choose.below(pool.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    // what was put in memory for it, before what a caller puts on the stack
+    const put = [...changes], reads = [];
     if (!from) machine.start(registers, gp);
     // the arguments, as the caller puts them
     if (!asPlayed) f.params.forEach((type, k) => machine.give(registers, changes, sp, places[k], type, args[k]));
@@ -524,12 +570,16 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     for (const { address, bytes, value } of answer.reads) {
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || (bytes === 4 && value >= f.code.from && value < f.code.to)) continue;
-      pool.set(address, bytes);
+      reads.push([address, bytes, value]);
+      if (!pooled.has(address)) {
+        pooled.add(address);
+        pool.push([address, bytes]);
+      }
       if (bytes === 4 && machine.inMemory(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
     }
     const reason = answer.end === CAME_BACK ? null
       : answer.end === KERNEL || answer.end === SYSCALL ? 'kernel' : answer.end === ELSEWHERE ? 'elsewhere' : answer.end === EXCEPTION ? 'exception'
-        : answer.end === OUT_OF_STEPS ? 'steps' : answer.end === MISALIGNED ? 'misaligned' : answer.end === VU ? 'vu' : 'other';
+        : answer.end === OUT_OF_STEPS ? 'steps' : answer.end === MISALIGNED ? 'misaligned' : answer.end === VU ? 'vu' : answer.end === REWROTE ? 'code' : 'other';
     if (reason) {
       aside[reason] = (aside[reason] ?? 0) + 1;
       aside[`${reason}Text`] ??= machine.endText?.(answer) ?? endText(answer);
@@ -569,6 +619,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { ...addressAt(twin.differs.at, machine.kind), ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   from?.drop();
   return { compared, aside, ran, result: null };
@@ -632,7 +683,7 @@ export function openPs2Build({ root, files, shifts, givenOf, includes, placed, o
  * `build`, as openPs2Build gives one, `only` the address of the one function to check or null, `addressOf(name)` where the console keeps a
  * value, `sizeOf(address)` how long the original's function there is, and `memories`, of play, for the calls to start
  * from, as twin-memories.mjs's openMemories gives them, or none. Answers { error }, { missing }, or { functions }, each
- * { name, address, kind, line, compared, whole, left }.
+ * { name, address, kind, line, compared, whole, left, dead }, `dead` the addresses of its code nothing leads to, which isn't counted.
  */
 export async function checkFile({ elf = null, program = { image: imageOf(elf), gp: gpOf(elf), wordAt: programOf(elf).wordAt }, machine = EE, build, file, only = null, addressOf, sizeOf, original, options = {}, memories = null, ruledOut = new Map(), log = () => {} }) {
   const all = { ...DEFAULTS, ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) };
@@ -666,10 +717,14 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
         continue;
       }
       const f = { ...call, params: types.slice(0, call.params.length), returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
+      f.numbers = numbersIn(program.wordAt, f, machine.inMemory);
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose, image, memories: memories?.of(f.address) ?? [], machine });
       const { kind, line } = outcome(f, checked, all);
-      const { total, left } = waysLeft(instructionsIn(program.wordAt, f), f.address, checked.ran, ruledOut);
-      functions.push({ name: f.name, address: f.address, kind, line, compared: checked.compared, whole: kind === 'same' && !left.length, left, total });
+      // jumps and nops nothing leads to never run, so no call is asked to (#2824): a module's for the IOP all count
+      const every = instructionsIn(program.wordAt, f), counted = elf ? instructionsIn(program.wordAt, f, reachedOf(elf, f, checked.ran)) : every;
+      const { total, left } = waysLeft(counted, f.address, checked.ran, ruledOut);
+      const dead = [...every.instructions].filter(offset => !counted.instructions.has(offset)).map(offset => f.address + offset);
+      functions.push({ name: f.name, address: f.address, kind, line, compared: checked.compared, whole: kind === 'same' && !left.length, left, total, dead });
       log(f.name);
     }
   } finally {
@@ -704,8 +759,10 @@ export async function twin(asked, options = {}, log = console.log) {
   // kept for the proofs, which read the original's functions as they go
   keepProgram(original.sha1, elf);
 
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
   const { folder, shifts, files, twinsOf, twins, named, givenOf } = versionTwins(game, all.addresses ?? null);
-  // a value is the game's, at the address its proof/addresses.json gives, a twin's, or the one in its label
+  // a value is the game's, at the address its proof/addresses/ gives, a twin's, or the one in its label
   const label = /^[A-Za-z][A-Za-z0-9]*_(0[01][0-9A-Fa-f]{6})$/;
   const addressOf = name => named.get(name) ?? (twins.get(name)?.size === 1 ? [...twins.get(name)][0] : null) ?? (label.test(name) ? parseInt(name.slice(-8), 16) : null);
   // the twins of functions outside the program the disc boots, each named by its code map's key: a module's for the
@@ -782,6 +839,7 @@ export async function twin(asked, options = {}, log = console.log) {
       else if (['differs', 'never', 'stopped'].includes(f.kind)) differing.push(key);
       log(`  ${LABELS[f.kind]}  ${text} ${f.name}${f.kind === 'same' ? ', ' : ': '}${f.line}`);
       if (f.kind === 'same' && f.left.length) log(`    Its calls left out ${count(f.left.length)} of its ${count(f.total)} instructions and branch ways, such as ${f.left.slice(0, 3).map(([address, how]) => `${keyOf(address).text.replace(/@.*$/, '')} ${how}`).join(', ')}: it isn't proven until calls take those too.`);
+      if (f.dead?.length) log(`    ${count(f.dead.length)} of its instructions ${f.dead.length === 1 ? "isn't" : "aren't"} counted, as nothing in the program leads there and they do nothing: ${f.dead.slice(0, 3).map(address => keyOf(address).text.replace(/@.*$/, '')).join(', ')}${f.dead.length > 3 ? ' and on' : ''}.`);
     }
   };
   const program = await buildCaller(log);
@@ -913,7 +971,7 @@ export async function twin(asked, options = {}, log = console.log) {
       caller.close();
     }
   }
-  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as D_00123450.`);
+  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as D_00123450.`);
   if (failed.length && chosen.length + groups.length + units.length > 1) log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build as twins. The first is ${failed[0]}. Name a function of a file to see all the compiler said of it.`);
   const checked = Object.values(totals).reduce((sum, n) => sum + n, 0);
   log(`${count(totals.same)} of ${count(checked)} function${checked === 1 ? '' : 's'} left the same memory as the original's and gave back the same, over ${count(all.calls)} calls each, ${memories ? `from ${count(memories.count)} memories of play, which ${count(memories.functions)} of the version's functions have their own of, and the program as the console loads it for the rest` : 'from the program as the console loads it'} (seed ${all.seed}).`);
@@ -922,7 +980,7 @@ export async function twin(asked, options = {}, log = console.log) {
   if (asksForProofs(game)) {
     if (all.addresses) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
     else if (all.calls < KEPT_FROM) log(`Nothing was kept as proven: a proof by the same memory is over ${count(KEPT_FROM)} calls or more.`);
-    else for (const line of keptText(game, keepProofs(game, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
+    else for (const line of keptText(game, keepProofs(game, was, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
   }
   return totals.differs || totals.never || totals.stopped ? 3 : 0;
 }

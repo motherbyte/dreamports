@@ -4,10 +4,17 @@
 #include "sprite.h"
 #include "stage_init.h"
 #include "x_zone_common.h"
+#include "time.h"
+// (for the console's time: a division by the BIOS's stub at 0x080997E4, its swi and its way back)
 #ifdef MATCHING
 u16 Sqrt(u32 n) __attribute__((naked));
+#define DIV_TIME(num, denom)
 #else
 #include "stack.h"
+#define DIV_TIME(num, denom)                                                                                      \
+  do {                                                                                                            \
+    if (gba_clock_swi(0x080997E4, 6, (u32)(num), (u32)(denom), 0, NULL) == 0) TIME(0x080997E6, 0x080997E6, BACK); \
+  } while (0)
 #endif
 
 void m4aSongNumStart(u16 n);
@@ -90,8 +97,13 @@ void StageBgUpdate_Zone7(s32 x, s32 y) {
 
   col = gRefCollision;
 
+  TIME(0x0803F774, 0x0803F7A0, 0x080997E5, IW, IW, IW, (u32)col);
+  DIV_TIME((x << 6) - (x << 3), col->pxWidth - 240);
   gBgScrollRegs[3][0] = cam->unk28 = Div((x << 6) - (x << 3), col->pxWidth - 240);
+  TIME(0x0803F7A2, 0x0803F7B6, 0x080997E5, IW, IW, (u32)col);
+  DIV_TIME((y << 4) + (y << 3), col->pxHeight - 160);
   gBgScrollRegs[3][1] = cam->unk2A = Div((y << 4) + (y << 3), col->pxHeight - 160);
+  TIME(0x0803F7B8, 0x0803F7C4, BACK, IW, IW);
 }
 
 /** CreateStageBg_Zone7, 0x0803F7D4: clears background 2's tiles and tilemap in video memory and sets its control

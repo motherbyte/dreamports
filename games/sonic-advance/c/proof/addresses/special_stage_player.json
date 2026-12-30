@@ -1,0 +1,22 @@
+{
+  "addresses": {
+    "gStageMPlayTable": "086D767C",
+    "gStageSongTable": "086D76AC",
+    "SpStagePlayerCheckHits": "08029F00",
+    "SpStagePlayerCheckTrick": "08029F74",
+    "SpStagePlayerSteer": "0802A038",
+    "SpStagePlayerAnimate": "0802A104",
+    "SpStagePlayerMove": "0802A218",
+    "SpStagePlayerPlace": "0802A494",
+    "SpStagePlayerDash": "0802A658",
+    "SpStagePlayerHit": "0802A958",
+    "SpStagePlayerTrick": "0802AB70",
+    "SpStagePlayerBumperTrick": "0802ACC0",
+    "Task_SpStagePlayerGlide": "0802AE11",
+    "SpStagePlayerArea": "0802D2C4",
+    "CreateSpStageTrickSoundTask": "08025950",
+    "Task_SpStagePlayerFall": "0802AFD9",
+    "Task_SpStagePlayerUnk_802B04C": "0802B04D",
+    "Task_SpStagePlayerUnk_802B15C": "0802B15D"
+  }
+}

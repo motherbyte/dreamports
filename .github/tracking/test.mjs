@@ -117,3 +117,16 @@ test('a pull request inherits its issue\'s portable milestone label and clears n
   assert.deepEqual([of(2).milestone, of(2).waits], ['milestone:one-dreamport', false]);
   assert.deepEqual([of(3).milestone, of(3).waits], ['milestone:m8', false]);
 });
+
+test('a train is left alone, as each pull request it carries is tracked by itself', async () => {
+  const of = await run([
+    { number: 1, title: 'feat: one', body: 'Milestone: M8\n' },
+    { number: 2, title: 'feat: two', body: 'Milestone: M9\n' },
+    { number: 3, title: 'ops: train of 2 pull requests', body: 'Train of 2 pull requests, each joined at the commit that passed its checks.\n\nBuilds on #4\nBuilds on #5\n', pull_request: {}, labels: ['needs-tracking'] },
+    { number: 4, title: 'feat: one (#1)', body: 'Closes #1\n', pull_request: {} },
+    { number: 5, title: 'feat: two (#2)', body: 'A train of 2 pull requests.\n', pull_request: {} },
+  ]);
+  assert.deepEqual([of(3).milestone, of(3).waits], [null, false]);
+  assert.deepEqual([of(4).milestone, of(4).waits], ['milestone:m8', false]);
+  assert.equal(of(5).waits, true);
+});

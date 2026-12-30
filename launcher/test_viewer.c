@@ -345,6 +345,337 @@ static void test_iso_tim_vag(const char *dir) {
   free(doc);
 }
 
+/* A finger on a phone's viewer pulls what it landed on: the parts at `y` 170, or what is shown of the picked one at 300,
+   whichever part it is. */
+static int pull(dp_viewer_ui *ui, const dp_viewer_doc *doc, int y, int dx, int dy) {
+  return dp_viewer_ui_pull(ui, doc, 1, 190, y, 0, 0) && dp_viewer_ui_pull(ui, doc, 0, 190, y, dx, dy);
+}
+
+static void test_finger(const dp_viewer_doc *from) {
+  dp_viewer_doc *doc = (dp_viewer_doc *)malloc(sizeof *doc);
+  dp_viewer_ui *ui = (dp_viewer_ui *)malloc(sizeof *ui);
+  CHECK(doc != NULL && ui != NULL, "alloc a viewer for a finger");
+  *doc = *from; /* its pictures and sounds, never freed here */
+  dp_viewer_sound beep = doc->sounds[0];
+  while (doc->sound_count < 12u) doc->sounds[doc->sound_count++] = beep;
+  dp_frame f;
+  dp_viewer_ui_init(ui, doc);
+  dp_viewer_ui_set_viewport(ui, 384, 480);
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(!dp_viewer_ui_pull(ui, doc, 1, 190, 60, 0, 0) && !dp_viewer_ui_pull(ui, doc, 0, 190, 60, 0, 200), "the title isn't a list");
+
+  /* four parts, two of them seen: a finger moves them by whole ones of 34 pixels, and keeps what is left over */
+  CHECK(ui->part_idx == 0 && ui->part_scroll == 0, "the first part is picked");
+  CHECK(pull(ui, doc, 170, 0, 30) && ui->part_scroll == 0, "not a whole part yet");
+  CHECK(dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, 4) && ui->part_scroll == 1, "then one");
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->part_scroll == 1 && ui->part_idx == 0, "which stays so, with the picked one out of sight");
+  CHECK(!dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, 500) && ui->part_scroll == 2, "up to the last");
+  CHECK(!pull(ui, doc, 170, 0, 40) && ui->part_scroll == 2, "and no further");
+  CHECK(!dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, 30), "the same finger still going on");
+  CHECK(dp_viewer_ui_pull(ui, doc, 0, 190, 170, 0, -34) && ui->part_scroll == 1, "its way back starts at once");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0) == DP_VIEWER_ACT_NONE && ui->part_idx == 1, "a key picks the next part");
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_PREV_PART, 0, 0, 0, 0);
+  CHECK(ui->part_idx == 0 && ui->part_scroll == 0, "and brings the picked one back in sight");
+
+  /* the facts, a whole one at a time, each as high as its words */
+  CHECK(pull(ui, doc, 300, 0, 10) && ui->fact_scroll == 0 && ui->part_scroll == 0, "not a whole fact yet");
+  CHECK(dp_viewer_ui_pull(ui, doc, 0, 190, 300, 0, 90) && ui->fact_scroll >= 1, "then some");
+  CHECK(!dp_viewer_ui_pull(ui, doc, 0, 190, 300, 0, 9000), "up to the last");
+  int most = ui->fact_scroll;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->fact_scroll == most && most > 1 && most < (int)doc->fact_count, "that fills the panel");
+  CHECK(!pull(ui, doc, 300, 0, -9000) && ui->fact_scroll == 0, "and back to the first");
+
+  /* a picture, both ways, as far as its edges */
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0);
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0);
+  ui->zoom = 4;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->part_idx == 2 && ui->pic_scroll_x == 0 && ui->pic_scroll_y == 0, "on a picture larger than its place");
+  CHECK(pull(ui, doc, 330, 13, 21) && ui->pic_scroll_x == 13 && ui->pic_scroll_y == 21, "which goes as the finger does");
+  CHECK(pull(ui, doc, 330, 9000, 9000), "up to its far corner");
+  const int far_x = ui->pic_scroll_x, far_y = ui->pic_scroll_y;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(far_x > 13 && far_y > 21 && ui->pic_scroll_x == far_x && ui->pic_scroll_y == far_y, "where it is drawn");
+  CHECK(!pull(ui, doc, 330, 5, 5) && ui->pic_scroll_x == far_x && ui->pic_scroll_y == far_y, "and no further");
+
+  /* and the sounds, with the one that plays still picked */
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PART, 0, 0, 0, 0);
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->part_idx == 3 && ui->sound_scroll == 0, "on the sounds");
+  CHECK(!pull(ui, doc, 330, 0, 9000) && ui->sound_scroll > 0 && ui->sound_idx == 0, "they go up to the last, the first still picked");
+  most = ui->sound_scroll;
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(ui->sound_scroll == most, "and stay there");
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_DOWN, 0, 0, 0, 0);
+  CHECK(ui->sound_idx == 1 && ui->sound_scroll <= 1, "until a key goes on from it");
+  free(ui);
+  free(doc);
+}
+
+static void test_viewer_ux_polish(const dp_viewer_doc *from) {
+  dp_viewer_doc *doc = (dp_viewer_doc *)malloc(sizeof *doc);
+  dp_viewer_ui *ui = (dp_viewer_ui *)malloc(sizeof *ui);
+  CHECK(doc != NULL && ui != NULL, "alloc ux polish viewer");
+  *doc = *from;
+  dp_viewer_sound beep = doc->sounds[0];
+  while (doc->sound_count < 8u) doc->sounds[doc->sound_count++] = beep;
+
+  dp_frame f;
+  dp_viewer_ui_init(ui, doc);
+  CHECK(ui->keyed == 0, "init defaults keyed to 0");
+  CHECK(ui->focus_pane == DP_VIEWER_PANE_DETAIL_CONTENT, "init focuses detail content");
+  CHECK(dp_viewer_ui_take_sound(ui) == -1, "init has no pending sound");
+
+  /* set_keyed toggles focus ring visibly */
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_unkeyed = checksum_pixels(f.pixels, f.width, f.height);
+  dp_viewer_ui_set_keyed(ui, 1);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_keyed = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_unkeyed != h_keyed, "set_keyed(1) renders focus ring");
+
+  /* Split-pane focus cycling on Facts: DETAIL_CONTENT -> BACK -> PARTS -> DETAIL_CONTENT */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PANE, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "tab to back");
+  CHECK(ui->focus_pane == DP_VIEWER_PANE_BACK, "focused BACK pane");
+  CHECK(dp_viewer_ui_take_sound(ui) == DP_UI_SND_MOVE, "pane cycle emits MOVE");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_BACK, "activate BACK returns BACK");
+  CHECK(dp_viewer_ui_take_sound(ui) == DP_UI_SND_CLOSE, "activate BACK emits CLOSE");
+
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PANE, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "tab to parts");
+  CHECK(ui->focus_pane == DP_VIEWER_PANE_PARTS, "focused PARTS pane");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_UP, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "up at part 0");
+  CHECK(dp_viewer_ui_take_sound(ui) == DP_UI_SND_EDGE, "up at part 0 emits EDGE");
+
+  /* Navigate Parts with End / Home / Down to built-in sheet (part 2) */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_END, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "parts end");
+  CHECK(ui->part_idx == (int)doc->part_count - 1, "parts end jumps to last");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_HOME, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "parts home");
+  CHECK(ui->part_idx == 0, "parts home jumps to 0");
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_DOWN, -1, -1, 0, 0);
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_DOWN, -1, -1, 0, 0);
+  CHECK(ui->part_idx == 2, "moved to built-in tile sheet in Parts pane");
+
+  /* Controller reachability across all 5 tile sheet toolbar controls (Zoom, Palette, BPP, Prev, Next) */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_NEXT_PANE, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "tab from PARTS to TOOLBAR on picture");
+  CHECK(ui->focus_pane == DP_VIEWER_PANE_DETAIL_TOOLBAR, "focused DETAIL_TOOLBAR");
+  CHECK(ui->toolbar_focus == DP_VIEWER_TB_ZOOM, "starts on ZOOM");
+  dp_viewer_ui_set_input_mode(ui, DP_UI_INPUT_PAD);
+  dp_viewer_ui_render(ui, doc, &f);
+
+  int z0 = ui->zoom;
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "activate zoom");
+  CHECK(ui->zoom != z0, "zoom changed via toolbar activate");
+  CHECK(dp_viewer_ui_take_sound(ui) == DP_UI_SND_TICK, "zoom emits TICK");
+
+  int pal0 = ui->palette_idx;
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_RIGHT, -1, -1, 0, 0);
+  CHECK(ui->toolbar_focus == DP_VIEWER_TB_PALETTE, "moved to PALETTE");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_UPDATE_SHEET, "activate palette updates sheet");
+  CHECK(ui->palette_idx != pal0, "palette cycled via toolbar");
+
+  int bpp0 = ui->bpp_mode;
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_RIGHT, -1, -1, 0, 0);
+  CHECK(ui->toolbar_focus == DP_VIEWER_TB_BPP, "moved to BPP");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_UPDATE_SHEET, "activate BPP updates sheet");
+  CHECK(ui->bpp_mode != bpp0, "BPP toggled via toolbar");
+
+  uint32_t pg0 = ui->offset_page;
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_RIGHT, -1, -1, 0, 0);
+  CHECK(ui->toolbar_focus == DP_VIEWER_TB_PAGE_PREV, "moved to PAGE_PREV");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_UPDATE_SHEET, "activate PAGE_PREV updates sheet");
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_RIGHT, -1, -1, 0, 0);
+  CHECK(ui->toolbar_focus == DP_VIEWER_TB_PAGE_NEXT, "moved to PAGE_NEXT");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_UPDATE_SHEET, "activate PAGE_NEXT returns to pg0");
+  CHECK(ui->offset_page == pg0, "prev then next wraps cleanly back to pg0");
+
+  /* Mouse click-drag panning on zoomed picture canvas */
+  dp_viewer_ui_set_input_mode(ui, DP_UI_INPUT_KEYS);
+  ui->zoom = 4;
+  ui->pic_scroll_x = 0;
+  ui->pic_scroll_y = 0;
+  ui->focus_pane = DP_VIEWER_PANE_DETAIL_CONTENT;
+  dp_viewer_ui_set_viewport(ui, 640, 400);
+  dp_viewer_ui_render(ui, doc, &f);
+  dp_viewer_ui_set_mouse_down(ui, 1);
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 360, 260, 0, 0);
+  CHECK(ui->pic_dragging == 1, "mouse down inside canvas starts picture drag");
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 320, 230, 0, 0);
+  CHECK(ui->pic_scroll_x == 40 && ui->pic_scroll_y == 30, "mouse drag pans picture 1:1");
+  dp_viewer_ui_set_mouse_down(ui, 0);
+  CHECK(ui->pic_dragging == 0, "mouse up stops picture drag");
+
+  /* Smooth scroll glides on Full motion */
+  dp_viewer_ui_begin_open(ui, NULL, 640, 400, DP_MOTION_FULL);
+  dp_viewer_ui_tick(ui, 1000u);
+  ui->pic_scroll_x = 0;
+  ui->pic_scroll_y = 0;
+  dp_viewer_ui_render(ui, doc, &f);
+  (void)dp_viewer_ui_step_input(ui, doc, DP_UI_DOWN, -1, -1, 0, 0);
+  CHECK(ui->pic_scroll_y == 24 && ui->pic_vis_y < 1.0, "smooth scroll defers visual pan");
+  dp_viewer_ui_tick(ui, 40u);
+  CHECK(ui->pic_vis_y > 1.0 && ui->pic_vis_y < 24.0, "smooth scroll glides halfway");
+  dp_viewer_ui_tick(ui, 600u);
+  CHECK(ui->pic_vis_y == 24.0, "smooth scroll settles at target");
+
+  /* Mouse wheel routed to Parts rail when hovering rail on phone stacked layout */
+  dp_viewer_ui_set_viewport(ui, 384, 480);
+  ui->part_idx = 0;
+  ui->part_scroll = 0;
+  ui->fact_scroll = 0;
+  dp_viewer_ui_render(ui, doc, &f);
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 190, 170, 0, -1);
+  CHECK(ui->part_scroll == 1 && ui->fact_scroll == 0, "wheel over Parts rail scrolls parts without touching facts");
+
+  /* Playback progress + narrow det_w < 340 hides waveform + drag hover scrim + wrapped note */
+  ui->part_idx = 3;
+  ui->lists_free = 0;
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  dp_viewer_ui_set_playback(ui, 0, 0.0f, 1.5f);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_play0 = checksum_pixels(f.pixels, f.width, f.height);
+  dp_viewer_ui_set_playback(ui, 0, 0.6f, 1.5f);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_play6 = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_play0 != h_play6, "playback phase animates waveform playhead and elapsed time");
+
+  dp_viewer_ui_set_drag_hover(ui, 1);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_drag = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_drag != h_play6, "drag_hover renders drop scrim and dashed border");
+  dp_viewer_ui_set_drag_hover(ui, 0);
+
+  dp_viewer_ui_set_note(ui, "This is a long informational note that should wrap cleanly across multiple lines without clipping.", 0);
+  dp_viewer_ui_set_viewport(ui, 340, 480);
+  dp_viewer_ui_set_input_mode(ui, DP_UI_INPUT_TOUCH);
+  dp_viewer_ui_render(ui, doc, &f);
+  CHECK(f.width == 340 && f.height == 480, "narrow touch layout with wrapped note and hidden waveform renders cleanly");
+
+  /* Closing guard blocks input during close transition */
+  dp_viewer_ui_set_playback(ui, -1, 0.0f, 0.0f);
+  CHECK(dp_viewer_ui_is_animating(ui) == 0, "idle viewer reports is_animating == 0");
+  dp_viewer_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_viewer_ui_is_animating(ui) == 1, "closing viewer reports is_animating == 1");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "closing guard ignores BACK");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "closing guard ignores ACTIVATE");
+  dp_viewer_ui_tick(ui, 1000u);
+  CHECK(dp_viewer_ui_close_done(ui) == 1, "close animation finishes cleanly");
+
+  /* Waveform click/drag seeking and passive-hover focus preservation on Sounds */
+  dp_viewer_ui_init(ui, doc);
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  ui->part_idx = 3;
+  ui->sound_idx = 0;
+  dp_viewer_ui_render(ui, doc, &f);
+  /* Passive mouse hover over row 1 must NOT overwrite ui->sound_idx */
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 450, 290, 0, 0);
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 460, 295, 0, 0);
+  CHECK(ui->sound_idx == 0, "passive mouse hover over sounds does not overwrite keyboard sound_idx");
+  /* Click inside row 0 waveform box (right side of row 0, left of Play button) triggers DP_VIEWER_ACT_SEEK */
+  /* At 960x640: col_x=24, col_w=912, rail_w=244, det_x=290, det_w=644, sx=306, sw=612, pbx=826, wx=736..814, wy=239..261 */
+  int seek_act = dp_viewer_ui_step_input(ui, doc, 0u, 775, 250, 1, 0);
+  CHECK(seek_act == DP_VIEWER_ACT_SEEK, "clicking waveform triggers DP_VIEWER_ACT_SEEK");
+  CHECK(ui->seek_phase > 0.3f && ui->seek_phase < 0.7f, "waveform click seek_phase is near middle");
+  /* Dragging waveform updates seek_phase smoothly */
+  dp_viewer_ui_set_mouse_down(ui, 1);
+  (void)dp_viewer_ui_step_input(ui, doc, 0u, 745, 250, 0, 0);
+  CHECK(ui->wave_dragging == 1, "mouse down on waveform starts scrubbing drag");
+  int drag_act = dp_viewer_ui_step_input(ui, doc, 0u, 805, 250, 0, 0);
+  CHECK(drag_act == DP_VIEWER_ACT_SEEK && ui->seek_phase > 0.85f, "waveform drag seeks near end");
+  dp_viewer_ui_set_mouse_down(ui, 0);
+  CHECK(ui->wave_dragging == 0, "mouse up ends waveform drag");
+
+  /* Copy-free module assets (has_copy == 0, part_count > 0) show split-pane viewer with inline Choose copy */
+  dp_viewer_doc *cf_doc = (dp_viewer_doc *)calloc(1u, sizeof *cf_doc);
+  CHECK(cf_doc != NULL, "alloc copy-free doc");
+  char cf_err[256] = "";
+  CHECK(dp_viewer_load_file(cf_doc, "nes", "Copy-Free NES", "NES Cart", NULL, NULL, NULL, 0, test_module_assets, cf_err, sizeof cf_err) == 1,
+        "load copy-free module assets");
+  CHECK(cf_doc->has_copy == 0 && cf_doc->part_count >= 2u, "copy-free doc has module parts");
+  dp_viewer_ui_init(ui, cf_doc);
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  dp_viewer_ui_render(ui, cf_doc, &f);
+  CHECK(dp_viewer_ui_step_input(ui, cf_doc, DP_UI_NEXT_PART, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE && ui->part_idx == 1,
+        "copy-free viewer switches between module parts");
+  /* Tab cycles through DP_VIEWER_PANE_PICK and Activate opens file picker */
+  int reached_pick = 0;
+  for (int i = 0; i < 6; i++) {
+    (void)dp_viewer_ui_step_input(ui, cf_doc, DP_UI_NEXT_PANE, -1, -1, 0, 0);
+    if (ui->focus_pane == DP_VIEWER_PANE_PICK) {
+      reached_pick = 1;
+      break;
+    }
+  }
+  CHECK(reached_pick == 1, "copy-free viewer reaches inline Choose copy focus pane");
+  CHECK(dp_viewer_ui_step_input(ui, cf_doc, DP_UI_ACTIVATE, -1, -1, 0, 0) == DP_VIEWER_ACT_PICK_FILE,
+        "activating inline Choose copy returns DP_VIEWER_ACT_PICK_FILE");
+  dp_viewer_free(cf_doc);
+  free(cf_doc);
+
+  /* Sounds Preview Volume slider (click, drag, speaker mute toggle, keyboard step) */
+  dp_viewer_ui_init(ui, doc);
+  CHECK(dp_viewer_ui_volume(ui) == 100 && ui->preview_volume_pct == 100, "preview volume defaults to 100");
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  ui->part_idx = 3; /* Sounds */
+  dp_viewer_ui_render(ui, doc, &f);
+  /* Sounds header right: det_x=290, det_w=644, pad_x=16 -> vol_x=808, vol_w=110, vol_y=167..199, track_x=828..882 */
+  int vol_act = dp_viewer_ui_step_input(ui, doc, 0u, 855, 180, 1, 0);
+  CHECK(vol_act == DP_VIEWER_ACT_VOLUME, "clicking volume slider emits DP_VIEWER_ACT_VOLUME");
+  CHECK(dp_viewer_ui_volume(ui) >= 40 && dp_viewer_ui_volume(ui) <= 60, "mid-track click sets ~50% volume");
+  /* Clicking speaker icon mutes to 0% and restores previous non-zero volume */
+  int prev_vol = dp_viewer_ui_volume(ui);
+  CHECK(dp_viewer_ui_step_input(ui, doc, 0u, 814, 180, 1, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == 0,
+        "speaker click mutes preview volume to 0");
+  CHECK(dp_viewer_ui_step_input(ui, doc, 0u, 814, 180, 1, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == prev_vol,
+        "speaker click restores previous preview volume");
+  /* Page prev/next steps preview volume by 5% */
+  dp_viewer_ui_set_volume(ui, 75);
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_PAGE_PREV, -1, -1, 0, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == 70,
+        "PAGE_PREV decreases sounds preview volume by 5%");
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_PAGE_NEXT, -1, -1, 0, 0) == DP_VIEWER_ACT_VOLUME && dp_viewer_ui_volume(ui) == 75,
+        "PAGE_NEXT increases sounds preview volume by 5%");
+
+  /* Built-in tile-sheet 24px telemetry strip: 16-color palette swatches + hex ROM offset */
+  ui->part_idx = 2; /* Built-in sheet */
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_telem0 = checksum_pixels(f.pixels, f.width, f.height);
+  uint32_t custom_pal[16];
+  for (int i = 0; i < 16; i++) custom_pal[i] = 0xFF000000u | ((uint32_t)(i * 15) << 16) | ((uint32_t)(255 - i * 15) << 8) | 0x40u;
+  dp_viewer_ui_set_sheet_meta(ui, custom_pal, 16, 0x00004000u);
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_telem1 = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_telem0 != h_telem1, "set_sheet_meta updates 16-color palette swatches and hex offset strip");
+
+  /* Hidden-until-'/' live Search filter: stays hidden until DP_UI_SEARCH, filters live, Esc clears then closes */
+  dp_viewer_ui_init(ui, doc);
+  dp_viewer_ui_set_viewport(ui, 960, 640);
+  CHECK(dp_viewer_ui_wants_text_input(ui) == 0 && ui->search_active == 0, "search starts hidden");
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_nosearch = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_SEARCH, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "DP_UI_SEARCH opens search");
+  CHECK(dp_viewer_ui_wants_text_input(ui) == 1 && ui->search_active == 1, "search bar active and wants text input");
+  dp_viewer_ui_text_input(ui, "Chime", 0);
+  CHECK(strcmp(ui->search_query, "Chime") == 0, "search query updated");
+  dp_viewer_ui_render(ui, doc, &f);
+  uint32_t h_search = checksum_pixels(f.pixels, f.width, f.height);
+  CHECK(h_search != h_nosearch, "search bar renders visibly and filters parts");
+  CHECK(ui->part_idx == 3, "searching 'Chime' snaps part_idx to matching Sounds part");
+  /* First Back clears non-empty query without closing search or exiting viewer */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "first Back clears query");
+  CHECK(ui->search_active == 1 && ui->search_query[0] == '\0', "query cleared while search remains open");
+  /* Second Back closes search without exiting viewer */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_NONE, "second Back closes search");
+  CHECK(ui->search_active == 0 && dp_viewer_ui_wants_text_input(ui) == 0, "search closed cleanly");
+  /* Third Back exits viewer normally */
+  CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_BACK, -1, -1, 0, 0) == DP_VIEWER_ACT_BACK, "third Back exits viewer");
+
+  dp_viewer_ui_free(ui);
+  free(ui);
+  free(doc);
+}
+
 static void test_corrupt_and_ui(const char *dir) {
   char bad_path[512];
   snprintf(bad_path, sizeof bad_path, "%s/empty.gba", dir);
@@ -394,6 +725,9 @@ static void test_corrupt_and_ui(const char *dir) {
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_PLAY, 0, 0, 0, 0) == DP_VIEWER_ACT_TOGGLE_PLAY, "play toggles audio");
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_ACTIVATE, 0, 0, 0, 0) == DP_VIEWER_ACT_TOGGLE_PLAY, "activate toggles audio");
   CHECK(dp_viewer_ui_step_input(ui, doc, DP_UI_SECONDARY, 0, 0, 0, 0) == DP_VIEWER_ACT_STOP_AUDIO, "secondary stops audio");
+
+  test_finger(doc);
+  test_viewer_ux_polish(doc);
 
   dp_viewer_free(doc);
   free(ui);

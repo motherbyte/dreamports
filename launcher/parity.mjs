@@ -9,24 +9,42 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { CONSOLES } from '../kit/consoles.js';
 import { parseAchievementsList } from '../src/lib/achievements-parse.mjs';
-import { buildLauncher, sdl3Flags, sharedLibExt } from '../tools/lib/c.mjs';
+import { buildLauncher, sdl3Flags, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
 import { findChrome, go, openChrome, until } from '../tools/lib/chrome.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 import { serveRepository } from '../tools/lib/server.mjs';
+import { currentProgress } from '../tools/lib/progress.mjs';
+import { currentPortMap } from '../tools/portmap.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const PARITY_WIDTH = 1280;
 export const PARITY_HEIGHT = 760;
 
 /**
+ * The games both launchers show while they're compared, whatever others games/ has. The presses in STEPS are counted
+ * and placed for these rows, and one more game moves them (#2703). A game joins this list only along with the presses
+ * its place changes.
+ */
+export const GAMES = [
+  'crash-bandicoot-purple',
+  'ghosts-n-goblins',
+  'mega-man',
+  'sonic-advance',
+  'sonic-advance-2',
+  'sonic-advance-3',
+  'sonic-battle',
+  'the-sims',
+];
+
+/**
  * Single shared press sequence exercised identically on both the native C launcher and the web launcher.
- * Coordinates assume a 1280x760 viewport (the launcher's own desktop reference size).
+ * Coordinates assume a 1280x760 viewport (the launcher's own desktop reference size) and the rows of GAMES.
  */
 export const STEPS = [
   // Dreamports row, with the games half ported or more (PORTED_ENOUGH) -> Make tab systems navigation -> back
@@ -190,28 +208,25 @@ DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_
 `;
 }
 
-/** Compiles tiny stub modules matching games/<game>/entry.md so native sees the same catalog as dist/. */
-export function buildRepoStubModules(work) {
+/**
+ * Compiles a tiny stub module for each of GAMES from its entry.md in gamesDir. The native launcher lists the games it
+ * has a module of, so it shows these and no others.
+ */
+export function buildRepoStubModules(work, gamesDir = join(REPO, 'games')) {
   const modulesDir = join(work, 'modules');
   mkdirSync(modulesDir, { recursive: true });
-  const gamesDir = join(REPO, 'games');
   const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const shared = process.platform === 'win32'
-    ? ['-shared']
-    : process.platform === 'darwin'
-      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-      : ['-shared', '-fPIC', '-fvisibility=hidden'];
-  for (const dirent of readdirSync(gamesDir, { withFileTypes: true })) {
-    if (!dirent.isDirectory()) continue;
-    const entryPath = join(gamesDir, dirent.name, 'entry.md');
-    if (!existsSync(entryPath)) continue;
+  const shared = sharedLibFlags();
+  for (const id of GAMES) {
+    const entryPath = join(gamesDir, id, 'entry.md');
+    if (!existsSync(entryPath)) throw new Error(`${entryPath} does not exist: GAMES and STEPS in launcher/parity.mjs are for the games compared`);
     const meta = readFrontmatter(entryPath);
-    const achPath = join(gamesDir, dirent.name, 'src', 'achievements', 'list.js');
+    const achPath = join(gamesDir, id, 'src', 'achievements', 'list.js');
     const trophies = existsSync(achPath) ? parseAchievementsList(readFileSync(achPath, 'utf8'), achPath) : [];
-    const src = join(work, `stub-${dirent.name}.c`);
+    const src = join(work, `stub-${id}.c`);
     writeFileSync(src, stubModuleSource({
-      id: dirent.name,
-      title: meta.title ?? dirent.name,
+      id,
+      title: meta.title ?? id,
       platform: meta.platform ?? 'Game Boy Advance',
       consoleId: consoleIdForPlatform(meta.platform),
       extras: Array.isArray(meta.extras) ? meta.extras : [],
@@ -219,10 +234,10 @@ export function buildRepoStubModules(work) {
     }));
     const res = spawnSync(cc, [
       '-std=c11', '-O2', ...shared, '-I', HERE, '-DDP_MODULE_BUILDING', src,
-      '-o', join(modulesDir, `${dirent.name}${sharedLibExt()}`),
+      '-o', join(modulesDir, `${id}${sharedLibExt()}`),
     ], { encoding: 'utf8', maxBuffer: 1 << 24 });
     if (res.status !== 0) {
-      throw new Error(`stub module ${dirent.name} failed:\n${res.stderr || res.stdout}`);
+      throw new Error(`stub module ${id} failed:\n${res.stderr || res.stdout}`);
     }
   }
   return modulesDir;
@@ -238,8 +253,53 @@ function serializeScript(steps) {
   }).join('\n')}\n`;
 }
 
+/**
+ * gamesDir, or when a port map kept in it is behind the game's code, or a progress.json behind its recordings' results,
+ * as `main` writes those some hours after (tools/portmap.mjs, tools/results.mjs), a copy of it with them made again: the
+ * website's numbers are the code's and the results' own, and the launcher reads its from the files. `made` gives a
+ * version's of each, as it is now.
+ */
+export function gamesAsTheyAre(gamesDir, work, made = { 'port-map.json': currentPortMap, 'progress.json': currentProgress }) {
+  const behind = new Map();
+  for (const game of readdirSync(gamesDir)) {
+    for (const version of [game, `${game}/c`]) {
+      for (const [name, make] of Object.entries(made)) {
+        const kept = join(gamesDir, version, 'proof', name), now = make(version);
+        if (now && (!existsSync(kept) || JSON.stringify(JSON.parse(readFileSync(kept, 'utf8'))) !== JSON.stringify(now))) behind.set(version, { ...behind.get(version), [name]: now });
+      }
+    }
+  }
+  if (!behind.size) return gamesDir;
+  const folder = join(work, 'games-now');
+  mkdirSync(folder, { recursive: true });
+  // a folder's files copied and the folders in it linked, but the ones this changes something under
+  const lay = (from, to, own) => {
+    mkdirSync(to, { recursive: true });
+    for (const entry of readdirSync(from, { withFileTypes: true })) {
+      if (own.includes(entry.name)) continue;
+      if (entry.isFile()) cpSync(join(from, entry.name), join(to, entry.name));
+      else symlinkSync(join(from, entry.name), join(to, entry.name), 'junction');
+    }
+  };
+  const games = new Set([...behind.keys()].map(version => version.split('/')[0]));
+  lay(gamesDir, folder, [...games]);
+  for (const game of games) {
+    lay(join(gamesDir, game), join(folder, game), ['proof', 'c']);
+    if (existsSync(join(gamesDir, game, 'c'))) lay(join(gamesDir, game, 'c'), join(folder, game, 'c'), ['proof']);
+    for (const version of [game, `${game}/c`]) {
+      const proof = join(gamesDir, version, 'proof');
+      if (existsSync(proof)) lay(proof, join(folder, version, 'proof'), []);
+      if (behind.has(version)) {
+        mkdirSync(join(folder, version, 'proof'), { recursive: true });
+        for (const [name, now] of Object.entries(behind.get(version))) writeFileSync(join(folder, version, 'proof', name), JSON.stringify(now));
+      }
+    }
+  }
+  return folder;
+}
+
 /** Runs the shared press sequence against the native C launcher and returns parsed trace objects. */
-export function runNativeTrace(launcher, modulesDir, work, steps = STEPS) {
+export function runNativeTrace(launcher, modulesDir, work, steps = STEPS, gamesDir = join(REPO, 'games')) {
   const scriptPath = join(work, 'ui-script.txt');
   const tracePath = join(work, 'native-trace.jsonl');
   const profileDir = join(work, 'native-profile');
@@ -250,7 +310,7 @@ export function runNativeTrace(launcher, modulesDir, work, steps = STEPS) {
     '--ui-size', `${PARITY_WIDTH}x${PARITY_HEIGHT}`,
     '--system-theme', 'light',
     '--modules-dir', modulesDir,
-    '--entries-dir', join(REPO, 'games'),
+    '--entries-dir', gamesDir,
     '--media-dir', join(work, 'no-media'),
     '--profile', profileDir,
     '--ui-script', scriptPath,
@@ -306,6 +366,20 @@ const WEB_PAD_INIT = `
     window.__pad.timestamp = performance.now();
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   };
+`;
+
+// Leaves only GAMES in the website's rows, and the systems they're for, once the page is read and before the
+// launcher's own script reads them: a module runs after the document turns interactive.
+const WEB_ONLY_GAMES = `
+  document.addEventListener('readystatechange', () => {
+    if (document.readyState !== 'interactive') return;
+    const kept = new Set(${JSON.stringify(GAMES.map(id => `${id}-dreamport`))});
+    for (const row of [document, ...[...document.querySelectorAll('template')].map(template => template.content)]) {
+      for (const slot of row.querySelectorAll('.slot[data-game]')) if (!kept.has(slot.dataset.game)) slot.remove();
+      const systems = new Set([...row.querySelectorAll('.slot[data-of]')].map(slot => slot.dataset.of));
+      for (const slot of row.querySelectorAll('.slot[data-system]')) if (!systems.has(slot.dataset.system)) slot.remove();
+    }
+  });
 `;
 
 const PAD_INDEX = {
@@ -486,6 +560,7 @@ export async function runWebTrace(distDir, work, steps = STEPS) {
       ],
     });
     await page.send('Page.addScriptToEvaluateOnNewDocument', { source: WEB_PAD_INIT });
+    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: WEB_ONLY_GAMES });
     await go(page, `${server.url}/`);
     await until(page, `document.getElementById('launcher')?.classList.contains('is-laid')`, 'launcher layout', 10_000);
     await settleWeb(page);
@@ -526,6 +601,7 @@ export async function runWebTrace(distDir, work, steps = STEPS) {
 export async function checkParity({
   launcher = null,
   distDir = join(REPO, 'dist'),
+  gamesDir = join(REPO, 'games'),
   work = join(LOCAL, 'tmp', 'launcher-parity'),
   steps = STEPS,
 } = {}) {
@@ -533,8 +609,9 @@ export async function checkParity({
   mkdirSync(work, { recursive: true });
   try {
     const program = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
-    const modulesDir = buildRepoStubModules(work);
-    const nativeStates = runNativeTrace(program, modulesDir, work, steps);
+    const games = gamesAsTheyAre(gamesDir, work);
+    const modulesDir = buildRepoStubModules(work, games);
+    const nativeStates = runNativeTrace(program, modulesDir, work, steps, games);
     const webStates = await runWebTrace(distDir, work, steps);
     assert.equal(nativeStates.length, steps.length + 1, `native trace count (${nativeStates.length}) != ${steps.length + 1}`);
     assert.equal(webStates.length, steps.length + 1, `web trace count (${webStates.length}) != ${steps.length + 1}`);

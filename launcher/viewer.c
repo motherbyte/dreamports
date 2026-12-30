@@ -199,6 +199,18 @@ const char *dp_viewer_palette_name(int palette_idx) {
   }
 }
 
+const char *dp_viewer_bpp_label(const dp_viewer_doc *doc, int bpp_mode) {
+  int alt = bpp_mode ? 1 : 0;
+  const char *cid = (doc && doc->console_id[0]) ? doc->console_id : "";
+  if (strcmp(cid, "nes") == 0 || strcmp(cid, "gb") == 0 || strcmp(cid, "gbc") == 0) {
+    return alt ? "1bpp" : "2bpp";
+  }
+  if (strcmp(cid, "snes") == 0) {
+    return alt ? "2bpp" : "4bpp";
+  }
+  return alt ? "8bpp" : "4bpp";
+}
+
 static void scan_bgr555_palettes(dp_viewer_doc *doc, size_t start_off) {
   doc->scanned_palette_count = 0u;
   if (!doc->raw_data || doc->raw_size < start_off + 32u) return;
@@ -585,9 +597,12 @@ static void render_builtin_tile_sheet(dp_viewer_doc *doc, dp_viewer_picture *pic
     uint32_t chr_bytes = (uint32_t)src[5] * 8192u;
     if (chr_bytes > 0u && 16u + (size_t)prg_bytes < len) base_off = 16u + prg_bytes;
     else base_off = 16u;
-    doc->is_2bpp_sheet = 1;
+    doc->is_2bpp_sheet = (doc->bpp_mode == 0);
+  } else if (strcmp(doc->console_id, "nes") == 0) {
+    base_off = 0u;
+    doc->is_2bpp_sheet = (doc->bpp_mode == 0);
   } else if (strcmp(doc->console_id, "gb") == 0 || strcmp(doc->console_id, "gbc") == 0) {
-    doc->is_2bpp_sheet = 1;
+    doc->is_2bpp_sheet = (doc->bpp_mode == 0);
     base_off = (len > 0x4200u) ? 0x4000u : 0u;
   } else if (strcmp(doc->console_id, "snes") == 0) {
     size_t smc = (len >= 512u && (len % 1024u) == 512u) ? 512u : 0u;
@@ -616,51 +631,101 @@ static void render_builtin_tile_sheet(dp_viewer_doc *doc, dp_viewer_picture *pic
   size_t rem = len - off;
 
   if (strcmp(doc->console_id, "nes") == 0) {
-    /* 2bpp planar 8x8 tiles (16 bytes/tile). */
-    for (int t = 0; t < 256 && (size_t)(t * 16 + 16) <= rem; t++) {
-      int tx = (t % 16) * 8;
-      int ty = (t / 16) * 8;
-      const uint8_t *tile = td + (size_t)t * 16u;
-      for (int y = 0; y < 8; y++) {
-        uint8_t p0 = tile[y];
-        uint8_t p1 = tile[y + 8];
-        for (int x = 0; x < 8; x++) {
-          int bit = 7 - x;
-          uint8_t c = (uint8_t)(((p0 >> bit) & 1u) | (((p1 >> bit) & 1u) << 1));
-          pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+    if (doc->bpp_mode == 1) {
+      /* 1bpp 8x8 tiles (8 bytes/tile). */
+      for (int t = 0; t < 256 && (size_t)(t * 8 + 8) <= rem; t++) {
+        int tx = (t % 16) * 8;
+        int ty = (t / 16) * 8;
+        const uint8_t *tile = td + (size_t)t * 8u;
+        for (int y = 0; y < 8; y++) {
+          uint8_t row = tile[y];
+          for (int x = 0; x < 8; x++) {
+            int bit = 7 - x;
+            pic->pixels[(ty + y) * W + (tx + x)] = ((row >> bit) & 1u) ? pal[3] : pal[0];
+          }
+        }
+      }
+    } else {
+      /* 2bpp planar 8x8 tiles (16 bytes/tile). */
+      for (int t = 0; t < 256 && (size_t)(t * 16 + 16) <= rem; t++) {
+        int tx = (t % 16) * 8;
+        int ty = (t / 16) * 8;
+        const uint8_t *tile = td + (size_t)t * 16u;
+        for (int y = 0; y < 8; y++) {
+          uint8_t p0 = tile[y];
+          uint8_t p1 = tile[y + 8];
+          for (int x = 0; x < 8; x++) {
+            int bit = 7 - x;
+            uint8_t c = (uint8_t)(((p0 >> bit) & 1u) | (((p1 >> bit) & 1u) << 1));
+            pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+          }
         }
       }
     }
   } else if (strcmp(doc->console_id, "gb") == 0 || strcmp(doc->console_id, "gbc") == 0) {
-    /* 2bpp row-interleaved 8x8 tiles (16 bytes/tile). */
-    for (int t = 0; t < 256 && (size_t)(t * 16 + 16) <= rem; t++) {
-      int tx = (t % 16) * 8;
-      int ty = (t / 16) * 8;
-      const uint8_t *tile = td + (size_t)t * 16u;
-      for (int y = 0; y < 8; y++) {
-        uint8_t lo = tile[y * 2];
-        uint8_t hi = tile[y * 2 + 1];
-        for (int x = 0; x < 8; x++) {
-          int bit = 7 - x;
-          uint8_t c = (uint8_t)(((lo >> bit) & 1u) | (((hi >> bit) & 1u) << 1));
-          pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+    if (doc->bpp_mode == 1) {
+      /* 1bpp 8x8 tiles (8 bytes/tile). */
+      for (int t = 0; t < 256 && (size_t)(t * 8 + 8) <= rem; t++) {
+        int tx = (t % 16) * 8;
+        int ty = (t / 16) * 8;
+        const uint8_t *tile = td + (size_t)t * 8u;
+        for (int y = 0; y < 8; y++) {
+          uint8_t row = tile[y];
+          for (int x = 0; x < 8; x++) {
+            int bit = 7 - x;
+            pic->pixels[(ty + y) * W + (tx + x)] = ((row >> bit) & 1u) ? pal[3] : pal[0];
+          }
+        }
+      }
+    } else {
+      /* 2bpp row-interleaved 8x8 tiles (16 bytes/tile). */
+      for (int t = 0; t < 256 && (size_t)(t * 16 + 16) <= rem; t++) {
+        int tx = (t % 16) * 8;
+        int ty = (t / 16) * 8;
+        const uint8_t *tile = td + (size_t)t * 16u;
+        for (int y = 0; y < 8; y++) {
+          uint8_t lo = tile[y * 2];
+          uint8_t hi = tile[y * 2 + 1];
+          for (int x = 0; x < 8; x++) {
+            int bit = 7 - x;
+            uint8_t c = (uint8_t)(((lo >> bit) & 1u) | (((hi >> bit) & 1u) << 1));
+            pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+          }
         }
       }
     }
-  } else if (strcmp(doc->console_id, "snes") == 0 && doc->bpp_mode == 0) {
-    /* SNES 4bpp planar 8x8 tiles (32 bytes/tile). */
-    for (int t = 0; t < 256 && (size_t)(t * 32 + 32) <= rem; t++) {
-      int tx = (t % 16) * 8;
-      int ty = (t / 16) * 8;
-      const uint8_t *tile = td + (size_t)t * 32u;
-      for (int y = 0; y < 8; y++) {
-        uint8_t b0 = tile[y * 2], b1 = tile[y * 2 + 1];
-        uint8_t b2 = tile[16 + y * 2], b3 = tile[16 + y * 2 + 1];
-        for (int x = 0; x < 8; x++) {
-          int bit = 7 - x;
-          uint8_t c = (uint8_t)(((b0 >> bit) & 1u) | (((b1 >> bit) & 1u) << 1) |
-                                (((b2 >> bit) & 1u) << 2) | (((b3 >> bit) & 1u) << 3));
-          pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+  } else if (strcmp(doc->console_id, "snes") == 0) {
+    if (doc->bpp_mode == 1) {
+      /* SNES 2bpp planar 8x8 tiles (16 bytes/tile, row-interleaved bitplanes 0 and 1). */
+      for (int t = 0; t < 256 && (size_t)(t * 16 + 16) <= rem; t++) {
+        int tx = (t % 16) * 8;
+        int ty = (t / 16) * 8;
+        const uint8_t *tile = td + (size_t)t * 16u;
+        for (int y = 0; y < 8; y++) {
+          uint8_t b0 = tile[y * 2];
+          uint8_t b1 = tile[y * 2 + 1];
+          for (int x = 0; x < 8; x++) {
+            int bit = 7 - x;
+            uint8_t c = (uint8_t)(((b0 >> bit) & 1u) | (((b1 >> bit) & 1u) << 1));
+            pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+          }
+        }
+      }
+    } else {
+      /* SNES 4bpp planar 8x8 tiles (32 bytes/tile). */
+      for (int t = 0; t < 256 && (size_t)(t * 32 + 32) <= rem; t++) {
+        int tx = (t % 16) * 8;
+        int ty = (t / 16) * 8;
+        const uint8_t *tile = td + (size_t)t * 32u;
+        for (int y = 0; y < 8; y++) {
+          uint8_t b0 = tile[y * 2], b1 = tile[y * 2 + 1];
+          uint8_t b2 = tile[16 + y * 2], b3 = tile[16 + y * 2 + 1];
+          for (int x = 0; x < 8; x++) {
+            int bit = 7 - x;
+            uint8_t c = (uint8_t)(((b0 >> bit) & 1u) | (((b1 >> bit) & 1u) << 1) |
+                                  (((b2 >> bit) & 1u) << 2) | (((b3 >> bit) & 1u) << 3));
+            pic->pixels[(ty + y) * W + (tx + x)] = pal[c];
+          }
         }
       }
     }

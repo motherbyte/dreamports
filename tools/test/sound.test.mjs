@@ -21,19 +21,30 @@ function sound(tones, frames = FRAMES) {
   });
 }
 
-// the frames whose sound differs, and those let through as dips, with `theirs` as the original's and `ours` as the Dreamport's
-function compared(theirs, ours) {
-  const compare = soundOf({ lengths: new Uint32Array(theirs.length).fill(SAMPLES), read: frame => theirs[frame] });
-  const filter = makeFilter(RATE), heard = [], differs = [], originalOf = Array.from(ours, (_, f) => f);
-  for (let f = 0; f < ours.length; f++) {
-    const energies = new Float64Array(16);
-    filter(ours[f], energies);
-    heard.push({ energies, samples: SAMPLES });
+// what a comparison says of every frame, with `theirs` as the original's sound and `ours` as the Dreamport's, a batch of
+// frames at a time as prove plays them, and with the original's gone through ahead of each when `ahead` says so
+function said(theirs, ours, { batch = 1, ahead = 0 } = {}) {
+  const compare = soundOf({ lengths: new Uint32Array(theirs.length).fill(SAMPLES), read: frame => theirs[frame] }, undefined, { ahead });
+  const filter = makeFilter(RATE), heard = [], found = [], originalOf = Array.from(ours, (_, f) => f);
+  while (heard.length < ours.length) {
+    const last = Math.min(ours.length, heard.length + batch) - 1;
+    if (ahead) compare.ahead(originalOf, found.length, last);
+    while (heard.length <= last) {
+      const energies = new Float64Array(16);
+      filter(ours[heard.length], energies);
+      heard.push({ energies, samples: SAMPLES });
+    }
     // a frame is measured with the one after it, so it's compared once that one is in
-    if (f > 0 && compare(heard, originalOf, f - 1)) differs.push(f - 1);
+    while (found.length < last || (last === ours.length - 1 && found.length <= last)) found.push(compare(heard, originalOf, found.length));
   }
-  if (compare(heard, originalOf, ours.length - 1)) differs.push(ours.length - 1);
-  return { differs, dips: compare.dips };
+  return { found, dips: compare.dips };
+}
+
+// the frames whose sound differs, and those let through as dips, which going through the original's ahead never changes
+function compared(theirs, ours) {
+  const alone = said(theirs, ours);
+  assert.deepEqual(said(theirs, ours, { batch: 32, ahead: 32 }), alone, 'the same with the original\'s sound gone through ahead (#2666)');
+  return { differs: alone.found.flatMap((found, f) => (found ? [f] : [])), dips: alone.dips };
 }
 
 const music = quiet => frame => [[500, quiet(frame) ? 100 * dB(-13) : 100], [2000, 60]];

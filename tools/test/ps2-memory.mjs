@@ -28,6 +28,7 @@ import { cardBytes, cardEntries } from '../../kit/ps2/card.js';
 import { consoleOf } from '../consoles.mjs';
 import { libretroReference } from '../libretro/reference.mjs';
 import { BACKGROUND, BACKGROUND_3D, COS, CORNERS, CORNER_DEPTH, DEPTH_ACROSS, FRAME_PACKET, LOAD_AT, MIDDLE, MOVING_AT, MOVING_Y, RADIUS, SIN, SQUARE, SQUARE_SIZE, SQUARE_Y, STEP, STILL, TURNING, UPLOAD, VU1_PROGRAM, VU1_TAG, madeUpPs2, madeUpPs2OnVu1 } from './made-up-ps2.mjs';
+import { provenNow } from './proven.mjs';
 
 const FRAMES = 90, LOOKED_AT = 60;
 const WORK = join(LOCAL, 'test-ps2-memory');
@@ -165,7 +166,7 @@ async function main() {
     let proven = prove(copy, elf, [{ address: '0010F000', bytes: 0x100 }]);
     check(proven.status === 0 && proven.report.matched === FRAMES, `prove compares a stretch neither writes after every frame, and every frame matches: ${proven.report.matched} of ${proven.report.frames}`);
     if (proven.status) console.log(proven.out);
-    const progress = JSON.parse(readFileSync(join(proofFolder(IN_C), 'progress.json'), 'utf8'));
+    const progress = provenNow(IN_C);
     check(progress.played?.played > 0 && progress.content === undefined, `a program given alone, with no disc, has no content to count, so its gameplay proven is its code's: ${JSON.stringify(progress.played)}`);
     proven = prove(copy, elf, [{ address: '00100000', bytes: 0x100 }]);
     const said = proven.out.match(/The console's memory first differs after frame (\d+): [^\n]*/)?.[0] ?? '';

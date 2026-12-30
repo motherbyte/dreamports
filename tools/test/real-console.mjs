@@ -17,6 +17,7 @@ import { hex, readCodeMap } from '../lib/proof-files.mjs';
 import { consoleOf } from '../consoles.mjs';
 import { readProof } from '../readme.mjs';
 import { libretroReference } from '../libretro/reference.mjs';
+import { playedNow, provenNow } from './proven.mjs';
 
 const GAME = 'test-real-nes';
 const WORK = join(LOCAL, 'test-real-console');
@@ -26,7 +27,7 @@ const COPIES = join(LOCAL, 'copies.json');
 const STATUS = join(REPO, 'docs', 'STATUS.md');
 const MAP = join(REPO, 'docs', 'progress', `${GAME}.svg`);
 const MEDIA = join(REPO, 'public', 'media');
-const PROGRESS = join(proofFolder(GAME), 'progress.json');
+const BUTTONS_RESULTS = join(proofFolder(GAME), 'results', 'buttons.json');
 
 // the emulator's colours for those the program uses, in the console's numbers, as the tools read them: red in the low bits
 const SHOWN = { 0x00: 0x39CE, 0x04: 0x3811, 0x0A: 0x0140, 0x0F: 0x0000, 0x12: 0x74E4, 0x14: 0x5C17, 0x16: 0x00BB, 0x18: 0x01D1, 0x1A: 0x02A0, 0x21: 0x7EE7, 0x22: 0x7E4B, 0x24: 0x7DFE, 0x27: 0x1E7F, 0x2A: 0x2769, 0x30: 0x7FFF, 0x32: 0x7F58 };
@@ -219,9 +220,9 @@ async function main() {
   const same = report('buttons');
   check(run.status === 0 && same.matched === 240 && same.sound.heard, `every frame of the picture and the sound matches: ${same.matched} of ${same.frames}, ${JSON.stringify(same.firstDifference)}, ${JSON.stringify(same.sound.firstDifference)}`);
   if (run.status) console.log(run.out);
-  const said = meaning('buttons'), progress = readFileSync(PROGRESS);
+  const said = meaning('buttons'), results = readFileSync(BUTTONS_RESULTS);
   run = dp('prove', GAME, 'buttons');
-  check(run.status === 0 && meaning('buttons') === said && progress.equals(readFileSync(PROGRESS)), 'the same recording gives the same result again, in its report and in progress.json');
+  check(run.status === 0 && meaning('buttons') === said && results.equals(readFileSync(BUTTONS_RESULTS)), 'the same recording gives the same result again, in its report and in its file');
 
   run = dp('prove', GAME, 'later');
   check(run.status === 0 && report('later').matched === 60, `a start point writes to the console's work memory, and matches from there: ${report('later').matched} of ${report('later').frames}`);
@@ -307,7 +308,7 @@ async function main() {
   const calls = madeUpNes({ calls: true }), withCalls = join(WORK, 'calls.nes'), { at } = calls;
   writeFileSync(withCalls, calls.rom);
   writeFileSync(join(proofFolder(GAME), 'original.json'), `${JSON.stringify({ ...original, sha1: calls.sha1 }, null, 2)}\n`);
-  for (const file of ['progress.json', 'played.json']) rmSync(join(proofFolder(GAME), file), { force: true });
+  for (const file of ['results', 'followed.json']) rmSync(join(proofFolder(GAME), file), { recursive: true, force: true });
   dp('rom', withCalls);
   run = dp('codemap', GAME);
   const starts = () => (readCodeMap(GAME)?.functions ?? []).map(f => f.address);
@@ -330,7 +331,7 @@ async function main() {
     `and says where play sent the processor: a call, a jump through a pointer, and a call from there`);
 
   run = dp('prove', GAME, 'buttons');
-  const proven = () => JSON.parse(readFileSync(PROGRESS, 'utf8'));
+  const proven = () => provenNow(GAME);
   const ran = () => proven().recordings.buttons.functions.map(key => parseInt(key, 16));
   check(run.status === 0 && has(ran(), 'reset', 'nmi', 'helper') && !ran().includes(at.never), `prove says which functions ran in matching play, and the one no recording reaches isn't one: ${ran().map(hex).join(', ')}`);
   if (run.status) console.log(run.out);
@@ -346,8 +347,8 @@ async function main() {
   check(run.status === 0 && has(ran(), 'reset', 'nmi', 'helper', 'hidden', 'deeper') && !ran().includes(at.never) && !run.out.includes('ran outside every function'),
     `and then it ran in matching play too, with nothing outside the code map: ${ran().map(hex).join(', ')}`);
   if (run.status) console.log(run.out);
-  const { units } = JSON.parse(readFileSync(join(proofFolder(GAME), 'played.json'), 'utf8'));
-  check(units?.played > 0 && units.played < units.total, `played.json counts its instructions and branch ways: ${units?.played} of ${units?.total}`);
+  const { units } = playedNow(GAME);
+  check(units?.played > 0 && units.played < units.total, `its results say which of its instructions and branch ways ran: ${units?.played} of ${units?.total}`);
   // the cartridge's data isn't followed on the NES, so what ran doesn't become the game's gameplay proven
   const shown = readProof(GAME)?.gameplay, gameplayLine = run.out.split('\n').find(line => line.includes('Gameplay proven'));
   check(proven().played === undefined && proven().content === undefined && shown && shown.units === undefined && shown.proven === 1 && shown.total === 2 && shown.percent === 50 && / parts\./.test(gameplayLine ?? '') && !/instructions/.test(gameplayLine ?? ''),

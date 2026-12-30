@@ -18,7 +18,7 @@ void Task_MoonSparkle(void);
 void CreateMoonBossIntroText(s32 qX, s32 qY);
 void Task_MoonBossIntroText(void);
 void TaskDestructor_MoonSparkle(struct Task *t);
-void CreateMoonSuperSonicAura(void);
+void CreateMoonSuperSonicAura(struct StagePlayer *p);
 void Task_MoonIceProjectileSpawn(void);
 void Task_MoonIceProjectileHome(void);
 void Task_MoonIceTrapGrab(void);

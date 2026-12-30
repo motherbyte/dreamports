@@ -2,31 +2,45 @@
 // (docs/STANDARD.md#how-progress-is-measured): every instruction of the code map's functions counts once it has run
 // in a frame that matched, and every conditional branch twice, once for each of its two ways, taken and not. The
 // program that plays the original says what ran and in which frames (gba/original.c, DP_PLAYED); prove keeps, for each
-// recording, what ran in its matching frames, in games/<version>/proof/played.json:
+// recording, what ran in its matching frames, in its own file, games/<version>/proof/results/<name>.json
+// (lib/results.mjs), as its "played":
+//
+// {
+//   "places": how many places the code map's functions have, as below: with another code map, none of this counts,
+//   "ran": what ran in the recording's matching frames,
+//   "code": the instructions and branches found by following the code from what ran there, that "code" below lacks,
+//   "used": the cartridge's data used in the recording's matching frames
+// }
+//
+// What following the original finds with nothing played is the same for every version and every recording, so it's in a
+// file of the game's, games/<game>/proof/followed.json, which only another code map changes:
 //
 // {
 //   "original": the copy's SHA-1,
-//   "percent", "units": { "total", "played" }: gameplay proven, and what it's made of,
+//   "places": as above,
 //   "code": which places in the code map's functions hold an instruction, and which of those a conditional branch,
-//   "recordings": { name: what ran in the recording's matching frames },
-//   "content": { name: the cartridge's data used in the recording's matching frames }
+//   "cells": which cells of the cartridge's data count
 // }
+//
+// What code there is to play is "code" with every recording's together, as following it from two places finds what
+// following it from each does, and the totals are added up from all of it when they're read (totalsOf), so two steps that
+// prove different recordings never write in the same file (#2781).
 //
 // The cartridge's data counts the same way: in cells of 32 bytes, each once the game has used something of it in a
 // frame that matched (DP_CONTENT: read it and done anything with it but copy it into the work RAM, where it's followed).
 // The cells that count are those with a byte outside every function of the code map, but those whose 32 bytes are
 // all the same, which hold nothing.
 //
-// "code" and each recording's are sets of numbers, deflated and written in base64. A place is two bytes of a function,
-// numbered through the code map's functions in order, and takes three numbers: in a recording's, that it ran, that its
+// All of them are sets of numbers, deflated and written in base64. A place is two bytes of a function,
+// numbered through the code map's functions in order, and takes three numbers: in "ran", that it ran, that its
 // branch was taken, and that it wasn't; in "code", that it's an instruction, and that it's a conditional branch. They say
 // where the original's instructions are and nothing of what they are, as the code map does.
 //
 // On the NES a place is one byte, as its instructions are one to three bytes long, and an address is where the
 // instruction is in the cartridge's program, as in its code map (libretro/ran.h, nes/functions.mjs). Where its
 // instructions are comes from the function finder, which knows the tables its code jumps with from its code. Its
-// data isn't followed yet, so an NES game's file has no "cells" and no "content", and its gameplay proven stays its
-// parts' share: prove keeps this file's total out of its progress.json until the data is followed (prove.mjs).
+// data isn't followed yet, so an NES game's files have no "cells" and no "used", and its gameplay proven stays its
+// parts' share: its totals leave out what was played until the data is followed (lib/progress.mjs).
 //
 // On the PlayStation 2 a place is four bytes, an instruction of the EE or the IOP, or half a pair of a vector unit's.
 // Play! says what ran a block at a time (libretro/ran-ps2.h), each record with its processor in the second byte of its
@@ -41,9 +55,8 @@
 // it in a frame that matched, and a game's unreachable.json names sectors, not addresses, under "content".
 
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { proofFolder, sharedProofFolder } from './paths.mjs';
+import { HERE } from './files.mjs';
+import { foldersOf, keptResults, parsed } from './results.mjs';
 import { looksLikeArm } from '../gba/functions.mjs';
 import { INSTRUCTIONS } from '../nes/6502.mjs';
 import { findFunctions as findNesFunctions, nesProgram } from '../nes/functions.mjs';
@@ -59,10 +72,14 @@ export const CELL = 32;
 const INSTRUCTION = 0, BRANCH = 1;
 const CARTRIDGE = 0x08000000;
 
+/** What following a game's code finds with nothing played, the same for all its versions, in its proof/ folder. */
+export const FOLLOWED = 'followed.json';
+
 const has = (set, n) => (set[n >> 3] >> (n & 7) & 1) === 1;
 const put = (set, n) => { set[n >> 3] |= 1 << (n & 7); };
-const pack = set => deflateRawSync(set, { level: 9 }).toString('base64');
-const unpack = (text, bytes) => {
+/** A set as the files have it, and back, as `bytes` bytes. */
+export const pack = set => deflateRawSync(set, { level: 9 }).toString('base64');
+export const unpack = (text, bytes) => {
   const set = new Uint8Array(bytes);
   if (text) set.set(inflateRawSync(Buffer.from(text, 'base64')).subarray(0, bytes));
   return set;
@@ -414,10 +431,11 @@ export function contentCells(codeMap, rom) {
  * which ready works out again (decided-list.mjs). Returns { code, content }, each a
  * list of [from, to] as numbers, and `ways`, a Map from a branch's address to TAKEN or NOT_TAKEN.
  */
-export function readUnreachable(game) {
-  const file = join(sharedProofFolder(game), 'unreachable.json');
-  if (!existsSync(file)) return { code: [], content: [], ways: new Map() };
-  const listed = JSON.parse(readFileSync(file, 'utf8'));
+export const readUnreachable = (game, files = HERE) => unreachableIn(files, foldersOf(game).shared);
+/** The same from a proof/ folder, `shared`, of `files`, those here or a commit's (lib/files.mjs). */
+export function unreachableIn(files, shared) {
+  const file = `${shared}/unreachable.json`, listed = parsed(files, file);
+  if (!listed) return { code: [], content: [], ways: new Map() };
   const stretches = (list, word) => (list ?? []).map(([from, to, why]) => {
     const stretch = [parseInt(from, 16), parseInt(to, 16)];
     if (!/^[0-9A-F]{8}$/.test(from) || !/^[0-9A-F]{8}$/.test(to) || stretch[0] > stretch[1] || typeof why !== 'string' || !why.trim()) {
@@ -484,7 +502,7 @@ export function unplayedUnits(game, codeMap) {
 }
 
 /**
- * What a version's played.json leaves untouched, for people and for tasks: { functions, content }. `functions` has, for
+ * What a version's results leave untouched, for people and for tasks: { functions, content }. `functions` has, for
  * each function of the code map with something unplayed, { key, address, size, total, played, never, ways }: its
  * instructions and branch ways, how many were played, whether it never ran at all, and `ways`, the addresses of the
  * branches played only one way, with the way never gone ('taken' or 'not taken'). `content` is the stretches of the
@@ -538,9 +556,9 @@ export function untouchedOf(game, codeMap, cartridge = null) {
 }
 
 /**
- * Whether a version used something of each cell of its cartridge's data in a frame that matched, as its played.json
- * says, for the bytes accounted for (lib/rebuild.mjs): `used(cell)`, a cell numbered from the copy's start, of `bytes`,
- * the copy's length. Nothing is used of a version with no played.json, or one of another code map.
+ * Whether a version used something of each cell of its cartridge's data in a frame that matched, as its results
+ * say, for the bytes accounted for (lib/rebuild.mjs): `used(cell)`, a cell numbered from the copy's start, of `bytes`,
+ * the copy's length. Nothing is used of a version with no results, or with those of another code map.
  */
 export function usedCells(game, codeMap, bytes) {
   const played = readPlayed(game), size = Math.ceil(Math.ceil(Math.min(bytes, 0x02000000) / CELL) / 8);
@@ -557,7 +575,7 @@ export function usedCells(game, codeMap, bytes) {
 /**
  * What's left of a version as pieces someone can take, once its parts are all played through (tools/tasks.mjs):
  * `functions` from untouchedOf, `parts` the game's, in a player's order, each { name, recording }, and `ran` each
- * recording's functions that ran in matching frames, by its name (progress.json). A function played in part goes with
+ * recording's functions that ran in matching frames, by its name (lib/results.mjs). A function played in part goes with
  * the first part whose recording ran it, as "What's left of <part>"; one no part's recording ran, and those never
  * played, go by where they are in the original, as "Code never played around <address>", a stretch of 0x10000 each,
  * and one that most parts' recordings ran, as "What's left of the code the parts share around <address>".
@@ -591,7 +609,6 @@ export function leftoverPieces(functions, parts, ran) {
 }
 const hex8 = address => address.toString(16).toUpperCase().padStart(8, '0');
 
-/** A version's played.json, or a new one. */
 /**
  * The recordings in whose matching frames the instruction at `address` ran, with what it did there: each as
  * { name, taken, notTaken }, or none when the address is in no function of the code map or nothing has run it.
@@ -643,98 +660,147 @@ export function ranBy(game, codeMap, addresses) {
   return by;
 }
 
-export function readPlayed(game) {
-  const file = join(proofFolder(game), 'played.json');
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { recordings: {} };
-}
+/** What a version's recordings played, all of them together, as playedOf gives it. */
+export const readPlayed = (game, files = HERE) => playedOf(files, foldersOf(game));
 
 /**
- * Works out a version's played.json again and writes it: `sets` holds what ran in the matching frames of the
- * recordings just proven (name → set), the others stay as the file has them, and those not in `all` go. `made` holds the
- * bytes of the functions the game made in memory in those runs (place in the code map → bytes), and `cartridge` reads
- * the copy. Where each function's instructions and branches are comes from its bytes, followed from its start and from
- * what ran; a function made in memory that didn't run now keeps what the file knew of it. `used` holds the cartridge's
- * data those recordings used (name → set of cells). Returns { percent, total, played, content: { total, read, percent } },
- * `content` being null on a console whose data the tools don't follow, where `cartridge.copy()` gives the whole copy.
+ * What a version's recordings played, from its proof/ folder, `own`, and its game's, `shared`, in `files`: { original,
+ * places, code, cells, recordings, content }, `recordings` what ran in each one's matching frames and `content` the
+ * data it used there, by its name, or { recordings: {} } when nothing says what ran. What was played with another code
+ * map or another copy isn't in it, until it's proven again.
  */
-export function writePlayed(game, { original, codeMap, cartridge, sets, used, made, all }) {
-  const layout = layoutOf(codeMap), before = readPlayed(game), unreachable = readUnreachable(game);
-  const sameMap = before.original === original && before.places === layout.places;
-  const recordings = {};
-  for (const name of [...all].sort()) {
-    if (sets.has(name)) recordings[name] = pack(sets.get(name));
-    else if (sameMap && before.recordings?.[name]) recordings[name] = before.recordings[name];
+export function playedOf(files, { own, shared }) {
+  const kept = keptResults(files, own);
+  if (!kept) return { recordings: {} };
+  if (kept.old) {
+    const { cells, units, percent, ...played } = kept.old;
+    return played.places ? played : { recordings: {} };
   }
-  // everything that ran in some recording's matching frames
-  const ran = new Uint8Array(layout.bytes);
-  for (const text of Object.values(recordings)) {
-    const set = unpack(text, layout.bytes);
-    for (let i = 0; i < set.length; i++) ran[i] |= set[i];
-  }
-  const known = unpack(sameMap ? before.code : null, layout.bytes), code = new Uint8Array(layout.bytes);
-  let total = 0, played = 0;
-  const unit = layout.unit, nesCode = isNes(codeMap) ? nesInstructionsOf(codeMap, cartridge.copy()) : isGb(codeMap) ? gbInstructionsOf(codeMap, cartridge.copy()) : isSnes(codeMap) ? snesInstructionsIn(codeMap.functions, cartridge.copy()) : null, ps2 = isPs2(codeMap);
-  codeMap.functions.forEach((f, index) => {
-    const first = layout.first[index], places = layout.first[index + 1] - first;
-    // a PlayStation 2 function's bytes are its own program's, a module's or a vector unit's among them (ps2/ledger.mjs)
-    const own = ps2 ? cartridge.code(f) : null;
-    const bytes = own ? own.bytes : f.bytes ? made.get(index) : cartridge(f.address, f.size);
-    if (bytes) {
-      const seeds = [];
-      for (let place = 0; place < places; place++) if (has(ran, (first + place) * 3 + RAN)) seeds.push(place * unit);
-      const { instructions, branches } = nesCode ? nesCode(f) : own?.kind === 'vu' ? vuInstructionsOf(bytes, seeds) : own ? mipsInstructionsOf(bytes, seeds, new Map(), f.address) : instructionsOf(bytes, seeds);
-      for (const at of instructions) put(code, (first + Math.floor(at / unit)) * 3 + INSTRUCTION);
-      for (const at of branches) put(code, (first + Math.floor(at / unit)) * 3 + BRANCH);
-    } else {
-      for (let place = 0; place < places; place++) {
-        for (const what of [INSTRUCTION, BRANCH]) if (has(known, (first + place) * 3 + what)) put(code, (first + place) * 3 + what);
-      }
+  const followed = parsed(files, `${shared}/${FOLLOWED}`);
+  if (!followed) return { recordings: {} };
+  const found = unpackWhole(followed.code), code = new Uint8Array(Math.ceil(followed.places * 3 / 8)), recordings = {}, content = {};
+  code.set(found);
+  for (const [name, { original, played }] of kept) {
+    if (!played || original !== followed.original || played.places !== followed.places) continue;
+    recordings[name] = played.ran;
+    if (played.used !== undefined) content[name] = played.used;
+    if (played.code) join(code, unpack(played.code, code.length));
+    // what ran is an instruction, and what went a way a branch, whatever following the code found
+    const ran = unpack(played.ran, code.length);
+    for (let place = 0; place < followed.places; place++) {
+      if (has(ran, place * 3 + RAN)) put(code, place * 3 + INSTRUCTION);
+      if (has(ran, place * 3 + TAKEN) || has(ran, place * 3 + NOT_TAKEN)) put(code, place * 3 + BRANCH);
     }
-    for (let place = first; place < first + places; place++) {
+  }
+  return { original: followed.original, places: followed.places, code: pack(code), ...(followed.cells === undefined ? {} : { cells: followed.cells }), recordings, content };
+}
+const unpackWhole = text => (text ? new Uint8Array(inflateRawSync(Buffer.from(text, 'base64'))) : new Uint8Array(0));
+const join = (into, set) => { for (let i = 0; i < set.length; i++) into[i] |= set[i]; };
+const together = (sets, bytes) => {
+  const all = new Uint8Array(bytes);
+  for (const text of Object.values(sets ?? {})) join(all, unpack(text, bytes));
+  return all;
+};
+/** Whether two sets, as the files have them, hold the same, whichever program deflated each. */
+export const sameSet = (a, b) => a === b || (typeof a === 'string' && typeof b === 'string' && Buffer.from(unpackWhole(a)).equals(Buffer.from(unpackWhole(b))));
+
+/**
+ * What it all comes to: { percent, total, played, content: { total, read, percent } }, from `played`, as playedOf gives
+ * it with this code map, and what the game's unreachable.json rules out (readUnreachable). `content` is null on a console
+ * whose data the tools don't follow.
+ */
+export function totalsOf(codeMap, played, unreachable) {
+  const layout = layoutOf(codeMap), { unit } = layout;
+  const ran = together(played.recordings, layout.bytes), code = unpack(played.code, layout.bytes);
+  let total = 0, done = 0;
+  codeMap.functions.forEach((f, index) => {
+    const first = layout.first[index];
+    for (let place = first; place < layout.first[index + 1]; place++) {
       const went = [has(ran, place * 3 + RAN), has(ran, place * 3 + TAKEN), has(ran, place * 3 + NOT_TAKEN)];
-      // what ran is an instruction, and what went a way a branch, whatever following the code found
-      if (went[RAN]) put(code, place * 3 + INSTRUCTION);
-      if (went[TAKEN] || went[NOT_TAKEN]) put(code, place * 3 + BRANCH);
+      if (!has(code, place * 3 + INSTRUCTION) && !has(code, place * 3 + BRANCH)) continue;
       // what the game's list says nothing can reach doesn't count while it stays unplayed
       const out = !f.bytes && within(unreachable.code, f.address + (place - first) * unit);
       if (has(code, place * 3 + INSTRUCTION) && (went[RAN] || !out)) total++;
       // a branch's two ways count, but one the game's list says can't happen, while nothing has gone that way
       const ruledOut = f.bytes ? undefined : unreachable.ways.get(f.address + (place - first) * unit);
       if (has(code, place * 3 + BRANCH)) total += out ? went.slice(1).filter(Boolean).length : [TAKEN, NOT_TAKEN].filter(way => went[way] || way !== ruledOut).length;
-      played += went.filter(Boolean).length;
+      done += went.filter(Boolean).length;
     }
   });
-  const percent = playedPercent(played, total);
-  const start = `{\n  "original": ${JSON.stringify(original)},\n  "percent": ${percent},\n  "units": ${JSON.stringify({ total, played })},\n  "places": ${layout.places},\n`
-    + `  "code": ${JSON.stringify(pack(code))},\n  "recordings": {\n${Object.entries(recordings).map(([name, set]) => `    ${JSON.stringify(name)}: ${JSON.stringify(set)}`).join(',\n')}\n  }`;
-  // a version whose proof has nothing yet has no folder for it
-  mkdirSync(proofFolder(game), { recursive: true });
-  if (!followsContent(codeMap)) {
-    writeFileSync(join(proofFolder(game), 'played.json'), `${start}\n}\n`);
-    return { percent, total, played, content: null };
-  }
+  const percent = playedPercent(done, total);
+  if (!followsContent(codeMap)) return { percent, total, played: done, content: null };
   // the cartridge's data: the cells that count, and those some recording used in its matching frames
-  const { holds } = cellsHeld(codeMap, cartridge), cellBytes = holds.length;
-  const content = {};
-  for (const name of [...all].sort()) {
-    if (used.has(name)) content[name] = pack(used.get(name));
-    else if (sameMap && before.content?.[name]) content[name] = before.content[name];
-  }
-  let cellsTotal = 0, cellsRead = 0;
-  const read = new Uint8Array(cellBytes);
-  for (const text of Object.values(content)) {
-    const set = unpack(text, cellBytes);
-    for (let i = 0; i < cellBytes; i++) read[i] |= set[i];
-  }
-  for (let cell = 0; cell < cellBytes * 8; cell++) {
+  const holds = unpackWhole(played.cells), used = together(played.content, holds.length);
+  let cells = 0, read = 0;
+  for (let cell = 0; cell < holds.length * 8; cell++) {
     if (!has(holds, cell)) continue;
-    if (!has(read, cell) && within(unreachable.content, cellAddress(codeMap, cell))) continue;
-    cellsTotal++;
-    if (has(read, cell)) cellsRead++;
+    if (!has(used, cell) && within(unreachable.content, cellAddress(codeMap, cell))) continue;
+    cells++;
+    if (has(used, cell)) read++;
   }
-  const ofContent = { total: cellsTotal, read: cellsRead, percent: playedPercent(cellsRead, cellsTotal) };
-  const text = `${start},\n`
-    + `  "cells": ${JSON.stringify(ofContent)},\n  "content": {\n${Object.entries(content).map(([name, set]) => `    ${JSON.stringify(name)}: ${JSON.stringify(set)}`).join(',\n')}\n  }\n}\n`;
-  writeFileSync(join(proofFolder(game), 'played.json'), text);
-  return { percent, total, played, content: ofContent };
+  return { percent, total, played: done, content: { total: cells, read, percent: playedPercent(read, cells) } };
 }
+
+/**
+ * How a code map's functions are followed, from the copy that `cartridge` reads: `from(index, seeds)` gives a function's
+ * { instructions, branches } from its start and from `seeds`, the offsets known to have run, or null for one the game
+ * makes in memory whose bytes `made` doesn't have (place in the code map → bytes).
+ */
+function followerOf(codeMap, cartridge, made) {
+  const walked = isNes(codeMap) ? nesInstructionsOf(codeMap, cartridge.copy()) : isGb(codeMap) ? gbInstructionsOf(codeMap, cartridge.copy()) : isSnes(codeMap) ? snesInstructionsIn(codeMap.functions, cartridge.copy()) : null;
+  return (index, seeds = []) => {
+    const f = codeMap.functions[index];
+    // a PlayStation 2 function's bytes are its own program's, a module's or a vector unit's among them (ps2/ledger.mjs)
+    const own = isPs2(codeMap) ? cartridge.code(f) : null;
+    const bytes = own ? own.bytes : f.bytes ? made.get(index) : cartridge(f.address, f.size);
+    if (!bytes) return null;
+    return walked ? walked(f) : own?.kind === 'vu' ? vuInstructionsOf(bytes, seeds) : own ? mipsInstructionsOf(bytes, seeds, new Map(), f.address) : instructionsOf(bytes, seeds);
+  };
+}
+
+/**
+ * Works out what following a game's code finds with nothing played, and gives { followed, codeOf }: `followed` is what
+ * followed.json holds, and `codeOf(ran)` what following the code from what ran in one recording, a set, adds to it, as
+ * the files have it. `made` holds the bytes of the functions the game made in memory in the recordings just played
+ * (place in the code map → bytes); one that nothing made now keeps what any of `before` had of it, each a
+ * followed.json, or a played.json from before each recording had its file. `cartridge` reads the copy.
+ */
+export function follow({ original, codeMap, cartridge, made = new Map(), before = [] }) {
+  const layout = layoutOf(codeMap), { unit } = layout, from = followerOf(codeMap, cartridge, made);
+  const known = together(before.filter(each => each?.original === original && each.places === layout.places).map(each => each.code), layout.bytes);
+  const mark = (set, index, { instructions, branches }, besides = null) => {
+    for (const [what, offsets] of [[INSTRUCTION, instructions], [BRANCH, branches]]) {
+      for (const at of offsets) {
+        const place = (layout.first[index] + Math.floor(at / unit)) * 3 + what;
+        if (!besides || !has(besides, place)) put(set, place);
+      }
+    }
+  };
+  const code = new Uint8Array(layout.bytes);
+  codeMap.functions.forEach((f, index) => {
+    const found = from(index);
+    if (found) mark(code, index, found);
+    else for (let at = layout.first[index] * 3; at < layout.first[index + 1] * 3; at++) if (has(known, at)) put(code, at);
+  });
+  const codeOf = ran => {
+    const more = new Uint8Array(layout.bytes);
+    codeMap.functions.forEach((f, index) => {
+      const seeds = [];
+      let news = false;
+      for (let place = layout.first[index]; place < layout.first[index + 1]; place++) {
+        if (!has(ran, place * 3 + RAN)) continue;
+        seeds.push((place - layout.first[index]) * unit);
+        news ||= !has(code, place * 3 + INSTRUCTION);
+      }
+      // from a place following the start already found, there's nothing more to find
+      const found = news ? from(index, seeds) : null;
+      if (found) mark(more, index, found, code);
+    });
+    return more.some(Boolean) ? pack(more) : '';
+  };
+  const cells = followsContent(codeMap) ? { cells: pack(cellsHeld(codeMap, cartridge).holds) } : {};
+  return { followed: { original, places: layout.places, code: pack(code), ...cells }, codeOf };
+}
+
+/** followed.json's text, a field to a line. */
+export const followedText = followed => `{\n${Object.entries(followed).map(([key, value]) => `  ${JSON.stringify(key)}: ${JSON.stringify(value)}`).join(',\n')}\n}\n`;

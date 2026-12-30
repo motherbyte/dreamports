@@ -26,6 +26,9 @@ extern "C" {
 #define DP_NET_MAX_REDIRECTS 5
 #define DP_NET_DEFAULT_TIMEOUT_MS 10000
 
+/** Optional byte-progress callback for HTTP responses (`total` is 0 when Content-Length is unknown). */
+typedef void (*dp_http_progress_fn)(uint64_t done, uint64_t total, void *userdata);
+
 typedef struct dp_http_req {
   const char *method;        /* "GET" or "POST" */
   const char *server_url;    /* Normalized/validated origin ("https://..." or loopback "http://...") */
@@ -37,6 +40,10 @@ typedef struct dp_http_req {
   int max_redirects;         /* 0 = never follow redirects; >0 allowed ONLY for unauthenticated GET */
   size_t max_response_bytes; /* 0 = DP_NET_MAX_RESPONSE_BYTES; max DP_NET_MAX_DOWNLOAD_BYTES */
   const char *accept;        /* Optional Accept header (defaults to "application/json") */
+  volatile int *cancel_flag; /* Optional cooperative cancel pointer (non-zero cancels transfer) */
+  dp_http_progress_fn on_progress; /* Optional transfer progress callback */
+  void *progress_userdata;   /* Optional opaque pointer passed to on_progress */
+  int idle_timeout_ms;       /* > 0 enables per-stall timeout for large downloads alongside timeout_ms cap */
 } dp_http_req;
 
 typedef struct dp_http_res {
@@ -116,6 +123,26 @@ int dp_loopback_poll(
 
 /** Closes and frees `srv` cleanly (safe with NULL). */
 void dp_loopback_close(dp_loopback_server *srv);
+
+/**
+ * Serves `page`, `len` bytes of HTML copied here, to the browser that's about to be opened at `out_url`: an address of
+ * 127.0.0.1 with a word in it nobody can guess. A thread of its own answers for two minutes at most, as a browser
+ * takes seconds to start and a phone stops the rest of the app once the browser is in front. One page at a time:
+ * another takes its place. Returns 1 on success.
+ */
+int dp_net_serve_page(const char *page, size_t len, char *out_url, size_t out_url_size, char *err, size_t err_size);
+
+/**
+ * Stops serving the page, once a browser has it or `wait_ms` have passed. Returns 1 when a browser has it, or when
+ * there was none to serve. Call it before the program ends.
+ */
+int dp_net_serve_end(int wait_ms);
+
+/** Milliseconds on a clock that only goes forward, for measuring a wait: a nap can last much longer than was asked. */
+uint64_t dp_net_clock_ms(void);
+
+/** Rests for `ms` milliseconds, or for as long as the system makes of them. */
+void dp_net_rest_ms(int ms);
 
 /**
  * Platform HTTPS transport callback (used on Android via JNI HttpsURLConnection

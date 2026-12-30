@@ -3,6 +3,7 @@
 # the launcher makes the sound a game plays as Play is pressed, so the game's sound code compiles under this policy.
 # Community game pages under /play/* allow same-origin framing by the Dreamports launcher and restrict outbound connections to this origin, Turnstile and
 # the analytics script Cloudflare adds to every page at its edge, which no local run shows.
+# /report/ sends a launcher's report (docs/REPORTS.md): it runs Turnstile, as the games' pages do, and can't be framed.
 
 /*
   X-Content-Type-Options: nosniff
@@ -10,6 +11,10 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://github.com https://avatars.githubusercontent.com; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://cloudflareinsights.com; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self' https:
+
+/report/*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://challenges.cloudflare.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://challenges.cloudflare.com https://cloudflareinsights.com; frame-src https://challenges.cloudflare.com; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'
 
 /play/*
   ! X-Frame-Options

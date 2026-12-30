@@ -23,12 +23,15 @@ on:
       - 'tools/consoles.mjs'
       - 'tools/gba/on-windows.h'
       - 'tools/gba/windows.mjs'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/download.mjs'
       - 'tools/lib/explore.h'
       - 'tools/lib/jobs.mjs'
       - 'tools/lib/paths.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/wasm2c.mjs'
       - 'tools/libretro/build.mjs'
@@ -57,9 +60,10 @@ on:
 permissions:
   contents: read
 
+# a build that runs on main ends, and only the newest waits meanwhile; elsewhere a new push cancels the older (#2764)
 concurrency:
   group: launcher-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # fails a pull request that one above it in a stack carries, so none of the jobs after it starts (.github/stack/stack.mjs)
@@ -85,6 +89,10 @@ jobs:
     needs: stack
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('launcher-linux-{0}-{1}', matrix.arch, github.run_id) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -144,21 +152,24 @@ jobs:
           key: appimage-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/package.mjs') }}
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
-      - run: node --test tools/test/launcher-module.test.mjs
+      - run: node tools/test/unit.mjs --only=launcher-module
       - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-look-linux-${{ matrix.arch }}
-          path: .dreamports/tmp/launcher-look-test/*.png
+          path: .dreamports/tmp/launcher-look*-test/*.png
           if-no-files-found: ignore
           retention-days: 7
+      # it opens the launcher's pages and plays nothing, so no game is built for the web, which took most of the job
       - name: Check native and website launcher parity
         if: matrix.arch == 'x64'
+        env:
+          DP_READY_GAME: none
         run: |
           npm run build
-          node launcher/parity.mjs
+          node --test tools/test/launcher-parity.test.mjs
       - run: node --test tools/test/launcher-handhelds.test.mjs
       - run: node --test tools/test/launcher-package.test.mjs
       - run: node launcher/package.mjs --out .dreamports/packages --verify
@@ -186,6 +197,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-mac-3' || format('launcher-mac-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -232,14 +247,14 @@ jobs:
           key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/sdl3.mjs') }}
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
-      - run: node --test tools/test/launcher-module.test.mjs
+      - run: node tools/test/unit.mjs --only=launcher-module
       - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-look-mac-arm64
-          path: .dreamports/tmp/launcher-look-test/*.png
+          path: .dreamports/tmp/launcher-look*-test/*.png
           if-no-files-found: ignore
           retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
@@ -264,6 +279,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 30
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-windows-4' || format('launcher-windows-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -302,14 +321,14 @@ jobs:
           key: sdl3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('launcher/sdl3.mjs') }}
       - run: node launcher/build.mjs
       - run: node launcher/build.mjs --module ghosts-n-goblins
-      - run: node --test tools/test/launcher-module.test.mjs
+      - run: node tools/test/unit.mjs --only=launcher-module
       - run: node --test tools/test/launcher-label-scenes.test.mjs
       # a screen that differs from its reference picture is kept, beside a picture of where
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-look-windows-x64
-          path: .dreamports/tmp/launcher-look-test/*.png
+          path: .dreamports/tmp/launcher-look*-test/*.png
           if-no-files-found: ignore
           retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
@@ -338,6 +357,10 @@ jobs:
     needs: stack
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('launcher-android-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -382,6 +405,10 @@ jobs:
     needs: stack
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('launcher-handhelds-{0}-{1}', matrix.target, github.run_id) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -404,6 +431,12 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-handheld-${{ matrix.target }}-sonic-battle
+          path: .dreamports/packages/handhelds/
+          retention-days: 7
+      - run: node launcher/handhelds/build.mjs --target ${{ matrix.target }} --game mega-man --out .dreamports/packages/handhelds --docker --verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-handheld-${{ matrix.target }}-mega-man
           path: .dreamports/packages/handhelds/
           retention-days: 7
 

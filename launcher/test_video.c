@@ -7,12 +7,34 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 #include "video.h"
+
+static void tiny_sleep_ms(int ms) {
+#if defined(_WIN32)
+  Sleep((DWORD)ms);
+#else
+  struct timespec ts;
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  nanosleep(&ts, NULL);
+#endif
+}
 
 static uint32_t crc_table[256];
 
@@ -144,6 +166,104 @@ int main(int argc, char **argv) {
   static const uint8_t junk[64] = { 0, 0, 0, 16, 'f', 't', 'y', 'p' };
   assert(!dp_video_open_memory(junk, sizeof junk, err, sizeof err));
   assert(!dp_video_open("no/such/file.h264.mp4", err, sizeof err));
+
+  /* async background decoder: non-blocking open, exact frame-0/forward/loop-wrap parity, clean join & errors */
+  {
+    dp_video_async *bad = dp_video_async_open("no/such/file.h264.mp4", err, sizeof err);
+    assert(bad != NULL);
+    dp_video_async_frame af;
+    int st = 0;
+    for (int tries = 0; tries < 500; tries++) {
+      st = dp_video_async_poll_frame(bad, &af);
+      if (st != 0) break;
+      tiny_sleep_ms(2);
+    }
+    assert(st == -1);
+    assert(dp_video_async_error(bad)[0] != '\0');
+    dp_video_async_close(bad);
+
+    /* Find one real recording to verify bit-exact async RGBA handoff & loop wrap */
+    for (size_t i = 0; i < sizeof CLIPS / sizeof CLIPS[0]; i++) {
+      const clip_case *c = &CLIPS[i];
+      snprintf(path, sizeof path, "%s/%s.h264.mp4", media, c->name);
+      if (!exists(path)) continue;
+
+      /* Rapid open/close cancellation test (must never deadlock or leak) */
+      for (int r = 0; r < 4; r++) {
+        dp_video_async *quick = dp_video_async_open(path, err, sizeof err);
+        assert(quick != NULL);
+        dp_video_async_close(quick);
+      }
+
+      dp_video *sync_v = dp_video_open(path, err, sizeof err);
+      assert(sync_v != NULL);
+      size_t rgba_bytes = (size_t)c->width * (size_t)c->height * sizeof(uint32_t);
+      uint32_t *sync_f0_rgba = (uint32_t *)malloc(rgba_bytes);
+      assert(sync_f0_rgba != NULL);
+      dp_video_to_rgba(sync_v, sync_f0_rgba, c->width);
+      uint32_t *sync_rgba = (uint32_t *)malloc(rgba_bytes);
+      assert(sync_rgba != NULL);
+      dp_video_to_rgba(sync_v, sync_rgba, c->width);
+
+      dp_video_async *a = dp_video_async_open(path, err, sizeof err);
+      assert(a != NULL);
+      int got = 0;
+      for (int tries = 0; tries < 2000; tries++) {
+        got = dp_video_async_poll_frame(a, &af);
+        if (got != 0) break;
+        tiny_sleep_ms(2);
+      }
+      assert(got == 1);
+      assert(af.frame_index == 0);
+      assert(af.width == c->width && af.height == c->height);
+      assert(dp_video_async_width(a) == c->width && dp_video_async_height(a) == c->height);
+      assert(dp_video_async_frame_count(a) == c->frames);
+      assert(dp_video_async_duration_ms(a) == dp_video_duration_ms(sync_v));
+      assert(memcmp(af.rgba, sync_f0_rgba, rgba_bytes) == 0);
+      assert(memcmp(af.rgba, sync_rgba, rgba_bytes) == 0);
+
+      /* Advance forward to frame 5 */
+      uint32_t t5 = dp_video_frame_start_ms(sync_v, 5u);
+      dp_video_async_advance(a, (uint64_t)t5);
+      for (int tries = 0; tries < 2000; tries++) {
+        got = dp_video_async_poll_frame(a, &af);
+        assert(got == 1);
+        if (af.frame_index == 5) break;
+        tiny_sleep_ms(2);
+      }
+      assert(af.frame_index == 5);
+      assert(dp_video_seek(sync_v, 5u, 10) == 1);
+      dp_video_to_rgba(sync_v, sync_rgba, c->width);
+      assert(memcmp(af.rgba, sync_rgba, rgba_bytes) == 0);
+
+      /* Loop wrap past duration_ms returns pre-cached frame 0 instantaneously with exact pixels */
+      uint32_t dur = dp_video_duration_ms(sync_v);
+      dp_video_async_advance(a, (uint64_t)dur);
+      assert(dp_video_async_poll_frame(a, &af) == 1);
+      assert(af.frame_index == 0);
+      assert(memcmp(af.rgba, sync_f0_rgba, rgba_bytes) == 0);
+
+      /* Continue past loop wrap to frame 2 */
+      uint32_t t2 = dp_video_frame_start_ms(sync_v, 2u);
+      dp_video_async_advance(a, (uint64_t)dur + (uint64_t)t2);
+      for (int tries = 0; tries < 2000; tries++) {
+        got = dp_video_async_poll_frame(a, &af);
+        assert(got == 1);
+        if (af.frame_index == 2) break;
+        tiny_sleep_ms(2);
+      }
+      assert(af.frame_index == 2);
+      assert(dp_video_seek(sync_v, 2u, (int)c->frames + 5) == 1);
+      dp_video_to_rgba(sync_v, sync_rgba, c->width);
+      assert(memcmp(af.rgba, sync_rgba, rgba_bytes) == 0);
+
+      dp_video_async_close(a);
+      dp_video_close(sync_v);
+      free(sync_f0_rgba);
+      free(sync_rgba);
+      break;
+    }
+  }
 
   printf("video tests passed (%d recordings checked against ffmpeg)\n", checked);
   return 0;

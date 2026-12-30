@@ -13,6 +13,9 @@
 #endif
 
 #include "disc_hash.h"
+#include "sha1_arm.h"
+#include "sha1_plain.h"
+#include "sha1_x86.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -20,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 static void set_err(char *buf, size_t size, const char *msg) {
   if (!buf || !size) return;
@@ -98,51 +102,43 @@ static int read_exact_at(FILE *f, uint64_t off, uint8_t *buf, size_t len) {
 
 /* --- Streaming FIPS 180-4 SHA-1 ------------------------------------------------------------ */
 
-static uint32_t rol32(uint32_t v, int bits) { return (v << bits) | (v >> (32 - bits)); }
-
-static void sha1_transform(uint32_t state[5], const uint8_t block[64]) {
-  uint32_t w[80];
-  for (int i = 0; i < 16; i++) w[i] = u32be(block + i * 4);
-  for (int i = 16; i < 80; i++) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-
-  uint32_t a = state[0], b = state[1], c = state[2], d = state[3], e = state[4];
-  for (int i = 0; i < 80; i++) {
-    uint32_t f = 0, k = 0;
-    if (i < 20) {
-      f = (b & c) | ((~b) & d);
-      k = 0x5A827999u;
-    } else if (i < 40) {
-      f = b ^ c ^ d;
-      k = 0x6ED9EBA1u;
-    } else if (i < 60) {
-      f = (b & c) | (b & d) | (c & d);
-      k = 0x8F1BBCDCu;
-    } else {
-      f = b ^ c ^ d;
-      k = 0xCA62C1D6u;
-    }
-    uint32_t temp = rol32(a, 5) + f + e + k + w[i];
-    e = d;
-    d = c;
-    c = rol32(b, 30);
-    b = a;
-    a = temp;
+static dp_sha1_blocks_fn sha1_pick(const char **way) {
+#if defined(DP_SHA1_X86)
+  if (sha1_x86_here()) {
+    *way = "x86";
+    return sha1_x86_blocks;
   }
-
-  state[0] += a;
-  state[1] += b;
-  state[2] += c;
-  state[3] += d;
-  state[4] += e;
+#endif
+#if defined(DP_SHA1_ARM)
+  if (sha1_arm_here()) {
+    *way = "arm";
+    return sha1_arm_blocks;
+  }
+#endif
+  *way = "plain";
+  return sha1_plain_blocks;
 }
 
-void dp_sha1_init(dp_sha1_ctx *ctx) {
+const char *dp_sha1_way(void) {
+  const char *way;
+  (void)sha1_pick(&way);
+  return way;
+}
+
+void dp_sha1_init_plain(dp_sha1_ctx *ctx) {
   ctx->state[0] = 0x67452301u;
   ctx->state[1] = 0xEFCDAB89u;
   ctx->state[2] = 0x98BADCFEu;
   ctx->state[3] = 0x10325476u;
   ctx->state[4] = 0xC3D2E1F0u;
   ctx->count = 0;
+  ctx->blocks = sha1_plain_blocks;
+}
+
+void dp_sha1_init(dp_sha1_ctx *ctx) {
+  const char *way;
+  dp_sha1_init_plain(ctx);
+  ctx->blocks = sha1_pick(&way);
 }
 
 void dp_sha1_update(dp_sha1_ctx *ctx, const uint8_t *data, size_t len) {
@@ -155,11 +151,12 @@ void dp_sha1_update(dp_sha1_ctx *ctx, const uint8_t *data, size_t len) {
     if (len < take) take = len;
     memcpy(ctx->buffer + fill, data, take);
     at += take;
-    if (fill + take == 64u) sha1_transform(ctx->state, ctx->buffer);
+    if (fill + take == 64u) ctx->blocks(ctx->state, ctx->buffer, 1u);
   }
-  while (at + 64u <= len) {
-    sha1_transform(ctx->state, data + at);
-    at += 64u;
+  size_t whole = (len - at) / 64u;
+  if (whole) {
+    ctx->blocks(ctx->state, data + at, whole);
+    at += whole * 64u;
   }
   if (at < len) memcpy(ctx->buffer, data + at, len - at);
 }
@@ -1248,8 +1245,32 @@ flac_fail:
 
 /* --- Streaming raw file --------------------------------------------------------------------- */
 
-static int stream_file_into_sha1(FILE *f, uint64_t size, dp_sha1_ctx *sha, char *err, size_t err_sz) {
-  uint8_t *buf = (uint8_t *)malloc(65536u);
+typedef struct hash_xfer_ctx {
+  volatile int *cancel_flag;
+  dp_hash_progress_fn on_progress;
+  void *progress_userdata;
+  uint64_t done_base;
+  uint64_t total_bytes;
+} hash_xfer_ctx;
+
+static int hash_canceled(const hash_xfer_ctx *xfer) {
+  return (xfer && xfer->cancel_flag && *xfer->cancel_flag != 0) ? 1 : 0;
+}
+
+static int stream_file_into_sha1(
+  FILE *f,
+  uint64_t size,
+  dp_sha1_ctx *sha,
+  const hash_xfer_ctx *xfer,
+  char *err,
+  size_t err_sz
+) {
+  size_t buf_sz = 1024u * 1024u;
+  uint8_t *buf = (uint8_t *)malloc(buf_sz);
+  if (!buf) {
+    buf_sz = 65536u;
+    buf = (uint8_t *)malloc(buf_sz);
+  }
   if (!buf) {
     set_err(err, err_sz, "Out of memory while hashing file.");
     return 0;
@@ -1260,16 +1281,28 @@ static int stream_file_into_sha1(FILE *f, uint64_t size, dp_sha1_ctx *sha, char 
     return 0;
   }
   uint64_t rem = size;
-  while (rem > 0) {
-    size_t want = rem > 65536u ? 65536u : (size_t)rem;
+  uint64_t read_so_far = 0u;
+  uint64_t total = (xfer && xfer->total_bytes > 0u) ? xfer->total_bytes : size;
+  uint64_t base = xfer ? xfer->done_base : 0u;
+  while (rem > 0u) {
+    if (hash_canceled(xfer)) {
+      free(buf);
+      set_err(err, err_sz, "Cancelled.");
+      return 0;
+    }
+    size_t want = rem > buf_sz ? buf_sz : (size_t)rem;
     size_t got = fread(buf, 1, want, f);
-    if (got == 0) {
+    if (got == 0u) {
       free(buf);
       set_err(err, err_sz, "Unexpected end of copy file.");
       return 0;
     }
     dp_sha1_update(sha, buf, got);
     rem -= got;
+    read_so_far += got;
+    if (xfer && xfer->on_progress) {
+      xfer->on_progress(base + read_so_far, total, xfer->progress_userdata);
+    }
   }
   free(buf);
   return 1;
@@ -1481,7 +1514,16 @@ int dp_cue_list_tracks(const char *cue_path, char paths_out[][4096], int max_tra
   return ok;
 }
 
-static int hash_cue_files(const char *cue_path, FILE *cue_file, uint64_t cue_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
+static int hash_cue_files(
+  const char *cue_path,
+  FILE *cue_file,
+  uint64_t cue_size,
+  uint64_t max_bytes,
+  const hash_xfer_ctx *xfer,
+  dp_hash_result *out,
+  char *err,
+  size_t err_sz
+) {
   char (*tracks)[4096] = calloc(99, sizeof *tracks);
   if (!tracks) {
     set_err(err, err_sz, "Out of memory.");
@@ -1523,9 +1565,21 @@ static int hash_cue_files(const char *cue_path, FILE *cue_file, uint64_t cue_siz
 
   dp_sha1_ctx sha;
   dp_sha1_init(&sha);
+  hash_xfer_ctx track_xfer;
+  if (xfer) track_xfer = *xfer;
+  else memset(&track_xfer, 0, sizeof track_xfer);
+  track_xfer.total_bytes = total;
+  uint64_t done = 0u;
   for (int i = 0; i < ntracks; i++) {
+    if (hash_canceled(&track_xfer)) {
+      free(sizes);
+      free(tracks);
+      set_err(err, err_sz, "Cancelled.");
+      return 0;
+    }
+    track_xfer.done_base = done;
     FILE *tf = fopen(tracks[i], "rb");
-    if (!tf || !stream_file_into_sha1(tf, sizes[i], &sha, err, err_sz)) {
+    if (!tf || !stream_file_into_sha1(tf, sizes[i], &sha, &track_xfer, err, err_sz)) {
       if (tf) fclose(tf);
       free(sizes);
       free(tracks);
@@ -1533,6 +1587,7 @@ static int hash_cue_files(const char *cue_path, FILE *cue_file, uint64_t cue_siz
       return 0;
     }
     fclose(tf);
+    done += sizes[i];
   }
   dp_sha1_final_hex(&sha, out->sha1);
   out->size_bytes = total;
@@ -1699,13 +1754,29 @@ static int cso_read_block(
   return 1;
 }
 
-static int hash_cso(FILE *f, const uint8_t head[24], uint64_t file_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
+static int hash_cso(
+  FILE *f,
+  const uint8_t head[24],
+  uint64_t file_size,
+  uint64_t max_bytes,
+  const hash_xfer_ctx *xfer,
+  dp_hash_result *out,
+  char *err,
+  size_t err_sz
+) {
   cso_state cs;
   if (!cso_open_state(f, head, file_size, max_bytes, &cs, err, err_sz)) return 0;
 
   dp_sha1_ctx sha;
   dp_sha1_init(&sha);
+  uint64_t done_bytes = 0u;
+  uint64_t next_report = 262144u;
   for (size_t n = 0; n < cs.blocks; n++) {
+    if (hash_canceled(xfer)) {
+      cso_free_state(&cs);
+      set_err(err, err_sz, "Cancelled.");
+      return 0;
+    }
     const uint8_t *blk_out = NULL;
     size_t want = 0;
     if (!cso_read_block(&cs, n, &blk_out, &want, err, err_sz)) {
@@ -1713,6 +1784,11 @@ static int hash_cso(FILE *f, const uint8_t head[24], uint64_t file_size, uint64_
       return 0;
     }
     dp_sha1_update(&sha, blk_out, want);
+    done_bytes += want;
+    if (xfer && xfer->on_progress && (done_bytes >= next_report || n + 1u == cs.blocks)) {
+      xfer->on_progress(done_bytes, cs.total_size, xfer->progress_userdata);
+      next_report = done_bytes + 262144u;
+    }
   }
 
   dp_sha1_final_hex(&sha, out->sha1);
@@ -2352,7 +2428,16 @@ static int chd_open_all(
   return 1;
 }
 
-static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64_t max_bytes, dp_hash_result *out, char *err, size_t err_sz) {
+static int hash_chd(
+  FILE *f,
+  const uint8_t head[124],
+  uint64_t file_size,
+  uint64_t max_bytes,
+  const hash_xfer_ctx *xfer,
+  dp_hash_result *out,
+  char *err,
+  size_t err_sz
+) {
   chd_state st;
   chd_track *cd_tracks = (chd_track *)calloc(99, sizeof *cd_tracks);
   if (!cd_tracks) {
@@ -2368,9 +2453,12 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
 
   dp_sha1_ctx sha;
   dp_sha1_init(&sha);
+  uint64_t done_bytes = 0u;
+  uint64_t next_report = 524288u;
 
   if (ntracks > 0) {
     if ((st.hunk_bytes % CHD_FRAME) != 0) {
+      free(cd_tracks);
       chd_free_state(&st);
       set_err(err, err_sz, "CD CHD hunk size does not align to CD frames.");
       return 0;
@@ -2378,6 +2466,7 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
     uint32_t frames_per_hunk = st.hunk_bytes / CHD_FRAME;
     uint8_t *swap_buf = (uint8_t *)malloc(2352u);
     if (!swap_buf) {
+      free(cd_tracks);
       chd_free_state(&st);
       set_err(err, err_sz, "Out of memory.");
       return 0;
@@ -2386,6 +2475,13 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
     for (int ti = 0; ti < ntracks; ti++) {
       const chd_track *t = &cd_tracks[ti];
       for (uint32_t i = 0; i < t->frames; i++) {
+        if ((i & 31u) == 0u && hash_canceled(xfer)) {
+          free(swap_buf);
+          free(cd_tracks);
+          chd_free_state(&st);
+          set_err(err, err_sz, "Cancelled.");
+          return 0;
+        }
         uint64_t abs_frame = chd_frame + i;
         uint32_t hunk_n = (uint32_t)(abs_frame / frames_per_hunk);
         uint32_t within = (uint32_t)(abs_frame % frames_per_hunk);
@@ -2406,6 +2502,11 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
         } else {
           dp_sha1_update(&sha, sec, t->data_size);
         }
+        done_bytes += t->data_size;
+        if (xfer && xfer->on_progress && done_bytes >= next_report) {
+          xfer->on_progress(done_bytes, total_image_bytes, xfer->progress_userdata);
+          next_report = done_bytes + 524288u;
+        }
       }
       chd_frame += ((uint64_t)t->frames + 3u) & ~UINT64_C(3);
     }
@@ -2413,6 +2514,12 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
   } else {
     uint64_t rem = st.logical_bytes;
     for (uint32_t n = 0; n < st.hunks && rem > 0; n++) {
+      if (hash_canceled(xfer)) {
+        free(cd_tracks);
+        chd_free_state(&st);
+        set_err(err, err_sz, "Cancelled.");
+        return 0;
+      }
       const uint8_t *hdata = chd_get_hunk(&st, n, 0, err, err_sz);
       if (!hdata) {
         free(cd_tracks);
@@ -2422,7 +2529,15 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
       size_t take = rem < st.hunk_bytes ? (size_t)rem : st.hunk_bytes;
       dp_sha1_update(&sha, hdata, take);
       rem -= take;
+      done_bytes += take;
+      if (xfer && xfer->on_progress && (done_bytes >= next_report || rem == 0u)) {
+        xfer->on_progress(done_bytes, total_image_bytes, xfer->progress_userdata);
+        next_report = done_bytes + 524288u;
+      }
     }
+  }
+  if (xfer && xfer->on_progress) {
+    xfer->on_progress(total_image_bytes, total_image_bytes, xfer->progress_userdata);
   }
 
   free(cd_tracks);
@@ -2436,14 +2551,70 @@ static int hash_chd(FILE *f, const uint8_t head[124], uint64_t file_size, uint64
   return 1;
 }
 
+/* --- A file's mark, so it is read once ------------------------------------------------------ */
+
+/* How long a file has to have been left alone for its mark to count. FAT keeps the time of a writing in steps of two seconds. */
+#define DP_MARK_SETTLED_S 3
+
+static int mark_one_file(dp_sha1_ctx *sha, const char *path, int64_t now) {
+  uint64_t size = 0;
+  int64_t written = 0;
+#ifdef _WIN32
+  struct _stat64 st;
+  if (_stat64(path, &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG) return 0;
+#else
+  struct stat st;
+  if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return 0;
+#endif
+  size = st.st_size >= 0 ? (uint64_t)st.st_size : 0u;
+  written = (int64_t)st.st_mtime;
+  if (now - written < DP_MARK_SETTLED_S && written - now < DP_MARK_SETTLED_S) return 0;
+  uint8_t bytes[16];
+  for (int i = 0; i < 8; i++) {
+    bytes[i] = (uint8_t)(size >> (8 * i));
+    bytes[8 + i] = (uint8_t)((uint64_t)written >> (8 * i));
+  }
+  dp_sha1_update(sha, bytes, sizeof bytes);
+  return 1;
+}
+
+int dp_image_mark(const char *path, int is_disc, char out[DP_IMAGE_MARK_SIZE]) {
+  if (!out) return 0;
+  out[0] = '\0';
+  if (!path || !path[0]) return 0;
+  int64_t now = (int64_t)time(NULL);
+  dp_sha1_ctx sha;
+  dp_sha1_init(&sha);
+  if (!mark_one_file(&sha, path, now)) return 0;
+  if (is_disc) {
+    char (*tracks)[4096] = calloc(99, sizeof *tracks);
+    if (!tracks) return 0;
+    int count = 0, ok = 1;
+    if (dp_cue_list_tracks(path, tracks, 99, &count, NULL, 0u)) {
+      for (int i = 0; ok && i < count; i++) ok = mark_one_file(&sha, tracks[i], now);
+    }
+    free(tracks);
+    if (!ok) return 0;
+  }
+  dp_sha1_final_hex(&sha, out);
+  return 1;
+}
+
 /* --- Public image hashing entrypoint -------------------------------------------------------- */
 
-int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_hash_result *out, char *error_buf, size_t error_size) {
-  if (!out) {
-    set_err(error_buf, error_size, "Internal error: NULL hash output.");
+static int hash_image(
+  const char *path,
+  int is_disc,
+  uint64_t max_bytes,
+  const hash_xfer_ctx *xfer,
+  dp_hash_result *out,
+  char *error_buf,
+  size_t error_size
+) {
+  if (hash_canceled(xfer)) {
+    set_err(error_buf, error_size, "Cancelled.");
     return 0;
   }
-  memset(out, 0, sizeof *out);
 
   uint64_t fsize = 0;
   if (!file_stat_regular(path, &fsize, error_buf, error_size)) return 0;
@@ -2470,7 +2641,7 @@ int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_has
         set_err(error_buf, error_size, "Truncated CHD file header.");
         return 0;
       }
-      int ok = hash_chd(f, head, fsize, max_bytes, out, error_buf, error_size);
+      int ok = hash_chd(f, head, fsize, max_bytes, xfer, out, error_buf, error_size);
       fclose(f);
       return ok;
     }
@@ -2480,12 +2651,12 @@ int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_has
         set_err(error_buf, error_size, "Truncated CSO header.");
         return 0;
       }
-      int ok = hash_cso(f, head, fsize, max_bytes, out, error_buf, error_size);
+      int ok = hash_cso(f, head, fsize, max_bytes, xfer, out, error_buf, error_size);
       fclose(f);
       return ok;
     }
     if (looks_like_cue_bytes(head, hlen)) {
-      int ok = hash_cue_files(path, f, fsize, max_bytes, out, error_buf, error_size);
+      int ok = hash_cue_files(path, f, fsize, max_bytes, xfer, out, error_buf, error_size);
       fclose(f);
       return ok;
     }
@@ -2499,7 +2670,12 @@ int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_has
 
   dp_sha1_ctx sha;
   dp_sha1_init(&sha);
-  int ok = stream_file_into_sha1(f, fsize, &sha, error_buf, error_size);
+  hash_xfer_ctx raw_xfer;
+  if (xfer) raw_xfer = *xfer;
+  else memset(&raw_xfer, 0, sizeof raw_xfer);
+  raw_xfer.done_base = 0u;
+  raw_xfer.total_bytes = fsize;
+  int ok = stream_file_into_sha1(f, fsize, &sha, &raw_xfer, error_buf, error_size);
   fclose(f);
   if (!ok) return 0;
 
@@ -2509,6 +2685,41 @@ int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_has
   snprintf(out->format, sizeof out->format, "%s", is_disc ? "disc" : "rom");
   out->detail[0] = '\0';
   return 1;
+}
+
+int dp_hash_file_image_ex(
+  const char *path,
+  int is_disc,
+  uint64_t max_bytes,
+  volatile int *cancel_flag,
+  dp_hash_progress_fn on_progress,
+  void *progress_userdata,
+  dp_hash_result *out,
+  char *error_buf,
+  size_t error_size
+) {
+  if (!out) {
+    set_err(error_buf, error_size, "Internal error: NULL hash output.");
+    return 0;
+  }
+  memset(out, 0, sizeof *out);
+  hash_xfer_ctx xfer;
+  memset(&xfer, 0, sizeof xfer);
+  xfer.cancel_flag = cancel_flag;
+  xfer.on_progress = on_progress;
+  xfer.progress_userdata = progress_userdata;
+  char before[DP_IMAGE_MARK_SIZE], after[DP_IMAGE_MARK_SIZE];
+  int marked = dp_image_mark(path, is_disc, before);
+  if (!hash_image(path, is_disc, max_bytes, &xfer, out, error_buf, error_size)) return 0;
+  /* a file written while it was being read has no mark, so it is read again next time */
+  if (marked && dp_image_mark(path, is_disc, after) && strcmp(before, after) == 0) {
+    memcpy(out->mark, before, sizeof before);
+  }
+  return 1;
+}
+
+int dp_hash_file_image(const char *path, int is_disc, uint64_t max_bytes, dp_hash_result *out, char *error_buf, size_t error_size) {
+  return dp_hash_file_image_ex(path, is_disc, max_bytes, NULL, NULL, NULL, out, error_buf, error_size);
 }
 
 /* --- Bounded In-Memory Window & CD Audio Preview Readers ------------------------------------ */

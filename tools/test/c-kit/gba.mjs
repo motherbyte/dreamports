@@ -22,14 +22,9 @@ const step = sample => {
 /** Each button as KEYINPUT has it (kit/gba/input.js KEY, a page's file that can't be read outside one). */
 export const KEY = { A: 0x1, B: 0x2, SELECT: 0x4, START: 0x8, RIGHT: 0x10, LEFT: 0x20, UP: 0x40, DOWN: 0x80, R: 0x100, L: 0x200 };
 
-/**
- * The module in the file `module` as the program for a computer plays it, in Node: the copy `rom` and the start point's
- * `words` given, the sound mixed as the proof tools hear it, then each frame with `keys[f]` held, the buttons the next
- * frame's V-blank finds held said first, then its sound, its picture, and with `memory` the work memory. A call into the
- * page for a function with no C, or for an address with no twin, stops it, naming it as the page does (kit/c/game.js).
- * Gives each frame's SHA-1s and where it stopped, if it did.
- */
-export function playPage(module, rom, keys, { words = '', memory = false } = {}) {
+/** The module in the file `module` opened in Node with the copy `rom` and the start point's `words`, not started yet: its
+ *  exports, and its memory's `bytes(at, n)`. */
+export function openPage(module, rom, words = '') {
   const { exports: game } = new WebAssembly.Instance(new WebAssembly.Module(readFileSync(module)), {
     env: new Proxy({}, {
       get: (_, name) => (name === 'kit_no_twin'
@@ -42,6 +37,18 @@ export function playPage(module, rom, keys, { words = '', memory = false } = {})
   bytes(game.dp_rom(rom.length), rom.length).set(rom);
   const text = new TextEncoder().encode(words);
   bytes(game.dp_start_point(text.length), text.length).set(text);
+  return { game, bytes };
+}
+
+/**
+ * The module in the file `module` as the program for a computer plays it, in Node: the copy `rom` and the start point's
+ * `words` given, the sound mixed as the proof tools hear it, then each frame with `keys[f]` held, the buttons the next
+ * frame's V-blank finds held said first, then its sound, its picture, and with `memory` the work memory. A call into the
+ * page for a function with no C, or for an address with no twin, stops it, naming it as the page does (kit/c/game.js).
+ * Gives each frame's SHA-1s and where it stopped, if it did.
+ */
+export function playPage(module, rom, keys, { words = '', memory = false } = {}) {
+  const { game, bytes } = openPage(module, rom, words);
   game.dp_sound_output(65536, 1);
   game.dp_start();
   const hashes = { picture: [], sound: [], memory: [] };

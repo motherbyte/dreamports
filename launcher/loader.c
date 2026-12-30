@@ -7,6 +7,7 @@
 #include "loader.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(_WIN32)
@@ -14,6 +15,35 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#ifndef LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+#define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x00000100u
+#endif
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800u
+#endif
+
+static HMODULE load_library_safe_win32(const char *path) {
+  int wlen = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+  if (wlen <= 0) return NULL;
+  WCHAR *wpath = (WCHAR *)malloc((size_t)wlen * sizeof(WCHAR));
+  if (!wpath) return NULL;
+  HMODULE dll = NULL;
+  if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, wlen) > 0) {
+    DWORD need = GetFullPathNameW(wpath, 0u, NULL, NULL);
+    if (need > 0u) {
+      WCHAR *wfull = (WCHAR *)malloc((size_t)need * sizeof(WCHAR));
+      if (wfull) {
+        DWORD flen = GetFullPathNameW(wpath, need, wfull, NULL);
+        if (flen > 0u && flen < need) {
+          dll = LoadLibraryExW(wfull, NULL, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+        }
+        free(wfull);
+      }
+    }
+  }
+  free(wpath);
+  return dll;
+}
 #else
 #include <dlfcn.h>
 #endif
@@ -65,7 +95,7 @@ int dp_loader_open_with_policy(
   void *handle = NULL;
   dp_module_describe_fn describe = NULL;
 #if defined(_WIN32)
-  HMODULE dll = LoadLibraryA(path);
+  HMODULE dll = load_library_safe_win32(path);
   if (!dll) {
     if (error_buf && error_size) {
       snprintf(error_buf, error_size, "can't open module %s (Windows error %lu)", path, (unsigned long)GetLastError());
@@ -129,6 +159,9 @@ int dp_loader_open_with_policy(
     dp_module_draw_list_fn draw_list_fn = NULL;
     dp_module_set_view_fn set_view_fn = NULL;
     dp_module_extras_supported_fn extras_supported_fn = NULL;
+    dp_module_rumble_fn rumble_fn = NULL;
+    dp_module_state_fn state_fn = NULL;
+    dp_module_state_restored_fn state_restored_fn = NULL;
 #if defined(_WIN32)
     FARPROC asym = GetProcAddress((HMODULE)handle, DP_MODULE_ASSETS_SYMBOL);
     if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
@@ -138,6 +171,12 @@ int dp_loader_open_with_policy(
     if (vsym) memcpy(&set_view_fn, &vsym, sizeof set_view_fn);
     FARPROC esym = GetProcAddress((HMODULE)handle, DP_MODULE_EXTRAS_SUPPORT_SYMBOL);
     if (esym) memcpy(&extras_supported_fn, &esym, sizeof extras_supported_fn);
+    FARPROC msym = GetProcAddress((HMODULE)handle, DP_MODULE_RUMBLE_SYMBOL);
+    if (msym) memcpy(&rumble_fn, &msym, sizeof rumble_fn);
+    FARPROC ssym = GetProcAddress((HMODULE)handle, DP_MODULE_STATE_SYMBOL);
+    if (ssym) memcpy(&state_fn, &ssym, sizeof state_fn);
+    FARPROC rsym = GetProcAddress((HMODULE)handle, DP_MODULE_STATE_RESTORED_SYMBOL);
+    if (rsym) memcpy(&state_restored_fn, &rsym, sizeof state_restored_fn);
 #else
     void *asym = dlsym(handle, DP_MODULE_ASSETS_SYMBOL);
     if (asym) memcpy(&assets_fn, &asym, sizeof assets_fn);
@@ -147,11 +186,21 @@ int dp_loader_open_with_policy(
     if (vsym) memcpy(&set_view_fn, &vsym, sizeof set_view_fn);
     void *esym = dlsym(handle, DP_MODULE_EXTRAS_SUPPORT_SYMBOL);
     if (esym) memcpy(&extras_supported_fn, &esym, sizeof extras_supported_fn);
+    void *msym = dlsym(handle, DP_MODULE_RUMBLE_SYMBOL);
+    if (msym) memcpy(&rumble_fn, &msym, sizeof rumble_fn);
+    void *ssym = dlsym(handle, DP_MODULE_STATE_SYMBOL);
+    if (ssym) memcpy(&state_fn, &ssym, sizeof state_fn);
+    void *rsym = dlsym(handle, DP_MODULE_STATE_RESTORED_SYMBOL);
+    if (rsym) memcpy(&state_restored_fn, &rsym, sizeof state_restored_fn);
 #endif
     out->assets_fn = assets_fn;
     out->draw_list_fn = draw_list_fn;
     out->set_view_fn = set_view_fn;
     out->extras_supported_fn = extras_supported_fn;
+    out->rumble_fn = rumble_fn;
+    /* a module with only one of the two can't be put back, so it has neither */
+    out->state_fn = (state_fn && state_restored_fn) ? state_fn : NULL;
+    out->state_restored_fn = (state_fn && state_restored_fn) ? state_restored_fn : NULL;
   }
   return 1;
 }

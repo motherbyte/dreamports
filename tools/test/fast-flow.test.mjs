@@ -5,17 +5,28 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { LOCAL } from '../lib/paths.mjs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { loadClang } from '../lib/clang.mjs';
+import { LOCAL, REPO } from '../lib/paths.mjs';
 import { draftC } from '../lib/draft-c.mjs';
 import { candidateMutations, extractFunctionSpan, permuteFunction, scoreMatch } from '../lib/permute-c.mjs';
 import { callsInBytes, planCallWaves } from '../lib/call-waves.mjs';
 import { findReusableTwins } from '../lib/reuse-twins.mjs';
 import { runReference } from '../lib/run-reference.mjs';
-import { computeProveContext, saveReusableRecording, tryReuseRecording } from '../lib/recording-cache.mjs';
+import { computeBaselineProveContext, computeProveContext, saveReusableRecording, tryReuseRecording } from '../lib/recording-cache.mjs';
+import { hardwareJobs } from '../lib/at-once.mjs';
+import { wasmReachableHash } from '../lib/wasm-addresses.mjs';
 import { shortHash } from '../gba/libraries.mjs';
+import { isTwinsHeaderPath, scopedTwinsHeader } from '../lib/twins.mjs';
+import { isOnlyThisGame } from '../ready.mjs';
+import { openBuild } from '../gba/twin.mjs';
+import { hasWasm2c, wasm2c } from '../lib/wasm2c.mjs';
+import { buildsQuickly } from '../lib/c.mjs';
+import { playsQuickly } from '../lib/dreamport.mjs';
 
 test('draftC lifts GBA Thumb, MIPS delay slots, PowerPC, and NES 6502 into structured C', () => {
   // GBA Thumb with literal pool, I/O register, loop, and unmapped data pointer.
@@ -314,6 +325,58 @@ test('runReference caches validated runs and honors cache:false and DP_NO_REF_CA
   }
 });
 
+test('a kept play of the original is found from another folder, by what its programs hold, and by no name a run alone has', async () => {
+  const root = join(LOCAL, 'tmp', `ref-shared-test-${process.pid}`), outside = mkdtempSync(join(tmpdir(), 'dreamports-copy-'));
+  rmSync(root, { recursive: true, force: true });
+  const counter = join(root, 'runs.txt'), copy = join(outside, 'game.gba');
+  // a program of the tools' own, as each folder has its own copy of, a folder of its files, and a person's copy of a game
+  const folderWith = (name, core, system) => {
+    const folder = join(root, name);
+    mkdirSync(join(folder, 'system'), { recursive: true });
+    writeFileSync(join(folder, 'core.cjs'), core);
+    writeFileSync(join(folder, 'system', 'bios.bin'), system);
+    const when = new Date(Date.now() - 1000 * (1 + readdirSync(root).length));
+    utimesSync(join(folder, 'core.cjs'), when, when);
+    return folder;
+  };
+  const core = `const fs = require('node:fs'), counter = ${JSON.stringify(counter)};
+    fs.appendFileSync(counter, 'x');
+    const head = Buffer.alloc(12);
+    head.writeUInt32LE(0x1234, 0);
+    head.writeInt32LE(-1, 4);
+    process.stdout.write(head, () => process.stderr.write('{"rate":1,"fps":1,"sizes":[]}\\n'));`;
+  const runs = () => readFileSync(counter, 'utf8').length;
+  let run = 0;
+  const play = (folder, extra = {}) => {
+    const link = `copy-${++run}.gba`, saves = join(root, 'saves', String(run));
+    return runReference({
+      program: process.execPath, args: () => [join(folder, 'core.cjs'), link], env: { DP_SYSTEM: join(folder, 'system'), DP_SAVE_FOLDER: saves, ...extra },
+      stands: { [link]: copy, [saves]: 'saves' }, width: 4, height: 2, frames: 1, buttons: [0],
+    });
+  };
+  try {
+    mkdirSync(root, { recursive: true });
+    writeFileSync(copy, 'one copy');
+    const first = folderWith('first', core, 'bios'), second = folderWith('second', core, 'bios');
+    assert.deepEqual([...(await play(first)).hashes], [0x1234]);
+    assert.deepEqual([...(await play(second)).hashes], [0x1234]);
+    assert.equal(runs(), 1, 'the same programs in another folder, by another run, play nothing again');
+    await play(folderWith('newer', `${core}\n// built again`, 'bios'));
+    assert.equal(runs(), 2, 'a program that holds something else plays again');
+    await play(folderWith('other-system', core, 'another bios'));
+    assert.equal(runs(), 3, 'so does one whose own files hold something else');
+    writeFileSync(copy, 'another copy');
+    await play(first);
+    assert.equal(runs(), 4, 'and another copy of the game');
+    await play(first, { DP_STARTS: join(root, 'starts.bin') });
+    await play(first, { DP_STARTS: join(root, 'starts.bin') });
+    assert.equal(runs(), 6, 'a run that writes a file of its own is never taken from a kept one');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test('recording-cache reuses unaffected recordings and invalidates on executed or transitive twin edits', () => {
   const game = `_fast-flow-cache-${process.pid}/c`;
   const baseGame = `_fast-flow-cache-${process.pid}`;
@@ -384,5 +447,445 @@ test('recording-cache reuses unaffected recordings and invalidates on executed o
   } finally {
     rmSync(gRoot, { recursive: true, force: true });
     rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('scopedTwinsHeader keeps only referenced macros and falls back for TWIN_TABLE or multi-part pastes (#2652)', () => {
+  assert.equal(isTwinsHeaderPath('twins.h'), true);
+  assert.equal(isTwinsHeaderPath('.dreamports/c/twins/sonic-advance/c/twins.h'), true);
+  assert.equal(isTwinsHeaderPath('games/one/c/src/other.h'), false);
+
+  const makeHeader = extra => [
+    '#ifndef DREAMPORTS_TWINS_H',
+    '#define DREAMPORTS_TWINS_H',
+    '#define ADDRESS_UsedFn 0x08001001u',
+    '#define ADDRESS_UnusedFn 0x08002001u',
+    extra,
+    '#define TWINS(TWIN_OF) TWIN_OF(UsedFn) TWIN_OF(UnusedFn)',
+    '#define TWIN_CODE(CODE_OF) CODE_OF(UsedFn, 0x08001000u, 16u)',
+    '#endif',
+  ].filter(Boolean).join('\n');
+
+  const h1 = makeHeader('');
+  const h2 = makeHeader('#define ADDRESS_NewUnrelated 0x08003001u');
+  const unitCode = Buffer.from('void f(void) { g = CODE(UsedFn); }\n');
+  const s1 = scopedTwinsHeader(Buffer.from(h1), [unitCode]).toString('utf8');
+  const s2 = scopedTwinsHeader(Buffer.from(h2), [unitCode]).toString('utf8');
+  assert.equal(s1, s2, 'unrelated ADDRESS_* addition must not change scoped cache slice');
+  assert.match(s1, /#define ADDRESS_UsedFn 0x08001001u/);
+  assert.doesNotMatch(s1, /ADDRESS_UnusedFn/);
+  assert.doesNotMatch(s1, /#define TWINS\(/);
+  assert.doesNotMatch(s1, /#define TWIN_CODE\(/);
+
+  const hChanged = makeHeader('').replace('0x08001001u', '0x08001011u');
+  const sChanged = scopedTwinsHeader(Buffer.from(hChanged), [unitCode]).toString('utf8');
+  assert.notEqual(sChanged, s1, 'changing a referenced ADDRESS_* macro must invalidate the slice');
+
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('TWIN_TABLE\n')]).toString('utf8'), h2);
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('#define X(a,b) ADDRESS_##a##b\n')]).toString('utf8'), h2);
+});
+
+test('isOnlyThisGame ignores staged merge entries from main and detects outside branch edits (#2652)', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dp-only-game-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const put = (path, text) => {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), text);
+    };
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', '1+test@users.noreply.github.com');
+    git('config', 'core.autocrlf', 'false');
+    git('config', 'core.hooksPath', '.git/hooks');
+    git('config', 'commit.gpgsign', 'false');
+    put('docs/STATUS.md', 'base\n');
+    put('games/one/c/src/a.c', 'int a(void) { return 0; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+
+    git('switch', '-qc', 'work');
+    put('games/one/c/src/a.c', 'int a(void) { return 1; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'branch game change');
+
+    git('switch', '-q', 'main');
+    put('docs/STATUS.md', 'updated on main\n');
+    git('add', '.');
+    git('commit', '-qm', 'main docs update');
+    const mainSha = git('rev-parse', 'HEAD');
+
+    git('switch', '-q', 'work');
+    git('merge', '-q', '--no-commit', 'main');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), true);
+
+    put('docs/extra.md', 'outside game\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+    rmSync(join(cwd, 'docs/extra.md'));
+
+    put('games/two/c/src/b.c', 'int b(void) { return 0; }\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('openBuild skips full-game sequential fallback when definedIn metadata is provided (#2652)', async () => {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const root = mkdtempSync(join(LOCAL, 'tmp', 'twin-link-'));
+  try {
+    const aPath = join(root, 'a.c');
+    const badPath = join(root, 'bad.c');
+    writeFileSync(aPath, 'void MissingHelper(void);\n/** Foo, 0x08001000: sample. */\nvoid Foo(void) { MissingHelper(); }\n');
+    writeFileSync(badPath, 'THIS IS INVALID C SYNTAX {{{\n');
+    const build = openBuild({
+      root,
+      files: [aPath, badPath],
+      definedIn: new Map([['Foo', new Set([aPath])]]),
+      restWordsOf: new Map(),
+      macroDefFiles: new Set(),
+      console: 'gba',
+      bytes: false,
+    });
+    const linked = await build.link({ file: aPath, addressOf: () => null });
+    assert.equal(linked.error, undefined, `must not compile unrelated bad.c: ${linked.error}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('hardwareJobs adapts cleanly from low-end laptops to multi-core machines', () => {
+  const GB = 1e9;
+  assert.equal(hardwareJobs({ cores: 2, load: 0.5, free: 1.2 * GB, total: 4 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
+  assert.equal(hardwareJobs({ cores: 8, load: 0, free: 0.4 * GB, total: 4 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
+  assert.equal(hardwareJobs({ cores: 1, load: 0, free: 8 * GB, total: 8 * GB, max: 6, wanted: 10, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 1);
+  assert.equal(hardwareJobs({ cores: 16, load: 1, free: 24 * GB, total: 32 * GB, max: 6, wanted: 20, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 6);
+  assert.equal(hardwareJobs({ cores: 16, load: 1, free: 24 * GB, total: 32 * GB, max: 6, wanted: 3, asked: undefined, envVar: 'DP_TEST_UNSET_JOBS' }), 3);
+  assert.equal(hardwareJobs({ cores: 16, load: 1, free: 24 * GB, total: 32 * GB, max: 6, wanted: 20, asked: 2, envVar: 'DP_TEST_UNSET_JOBS' }), 2);
+});
+
+test('wasmReachableHash ignores unrelated sibling edits and detects callee, data, address, and indirect-table changes', async () => {
+  const { runClang } = await loadClang();
+  const linkWasm = async src => {
+    const built = await runClang(
+      ['clang', '--target=wasm32-unknown-unknown', '-O2', '-nostdlib', '-Wl,--no-entry', '-Wl,--allow-undefined', '-Wl,--emit-relocs', '-Wl,--export=fnA', '-Wl,--export=fnB', '-Wl,--export=fnIndirect', '-o', 'out.wasm', 'mod.c'],
+      { 'mod.c': Buffer.from(src, 'utf8') },
+      { stdout: () => {}, stderr: () => {} },
+    );
+    return built['out.wasm'];
+  };
+  const addrMap = name => (name === 'extVal' ? 0x03000100 : null);
+  const codeMap = name => (name === 'tblTarget' ? 0x08001001 : name === 'tblOther' ? 0x08001021 : null);
+  const baseSrc = `
+    extern int extVal;
+    int table[2] = { 1, 2 };
+    int helper(int x) { return x + 3; }
+    int tblTarget(void) { return 7; }
+    int tblOther(void) { return 9; }
+    int fnB(int y) { return y * 2; }
+    int fnA(int x) { return helper(x) + extVal + table[0]; }
+    int fnIndirect(int (*fp)(void)) { return fp(); }
+  `;
+  const modBase = await linkWasm(baseSrc);
+  const hashBaseA = wasmReachableHash(modBase, 'fnA', { addressOf: addrMap, codeOf: codeMap });
+
+  // Editing unrelated sibling fnB and inserting fnD before fnA shifts function indices, yet fnA's hash stays identical.
+  const siblingSrc = `
+    extern int extVal;
+    int table[2] = { 1, 2 };
+    int fnD(int z) { return z ^ 0x55; }
+    int helper(int x) { return x + 3; }
+    int tblTarget(void) { return 7; }
+    int tblOther(void) { return 9; }
+    int fnB(int y) { return y * 9 + fnD(y); }
+    int fnA(int x) { return helper(x) + extVal + table[0]; }
+    int fnIndirect(int (*fp)(void)) { return fp(); }
+  `;
+  const modSibling = await linkWasm(siblingSrc);
+  assert.equal(wasmReachableHash(modSibling, 'fnA', { addressOf: addrMap, codeOf: codeMap }), hashBaseA);
+
+  // Editing callee helper must invalidate fnA.
+  const modHelper = await linkWasm(baseSrc.replace('x + 3', 'x + 4'));
+  assert.notEqual(wasmReachableHash(modHelper, 'fnA', { addressOf: addrMap, codeOf: codeMap }), hashBaseA);
+
+  // Changing resolved external address must invalidate fnA.
+  assert.notEqual(wasmReachableHash(modBase, 'fnA', { addressOf: name => (name === 'extVal' ? 0x03000200 : null), codeOf: codeMap }), hashBaseA);
+
+  // Changing referenced global data must invalidate fnA.
+  const modData = await linkWasm(baseSrc.replace('{ 1, 2 }', '{ 1, 9 }'));
+  assert.notEqual(wasmReachableHash(modData, 'fnA', { addressOf: addrMap, codeOf: codeMap }), hashBaseA);
+
+  // Changing a table-referenced function must invalidate fnIndirect (which uses call_indirect).
+  const tblExtra = '\nint (*const gTable[2])(void) = { tblTarget, tblOther };\n__attribute__((used)) int keepTable(int i) { return gTable[i](); }\n';
+  const modTableBase = await linkWasm(baseSrc + tblExtra);
+  const modTableEdit = await linkWasm(baseSrc.replace('return 7;', 'return 8;') + tblExtra);
+  assert.notEqual(
+    wasmReachableHash(modTableEdit, 'fnIndirect', { addressOf: addrMap, codeOf: codeMap }),
+    wasmReachableHash(modTableBase, 'fnIndirect', { addressOf: addrMap, codeOf: codeMap }),
+  );
+});
+
+test('permuteFunction handles typedef locals, nested switch blocks, plateau expansion, and parallel unique evalIds', async () => {
+  const src = [
+    'typedef struct { int a, b; } EggSnake;',
+    'typedef struct { int x; } Sprite;',
+    'int handle(int state, EggSnake *in, Sprite *sp) {',
+    '    switch (state) {',
+    '        case 0: {',
+    '            EggSnake *boss = in;',
+    '            Sprite *s = sp;',
+    '            return (u8)(boss->a + s->x);',
+    '        }',
+    '        default:',
+    '            return 0;',
+    '    }',
+    '}',
+  ].join('\n');
+  const muts = candidateMutations(extractFunctionSpan(src, 'handle').text, 'int');
+  assert.ok(muts.some(m => m.indexOf('Sprite *s = sp;') < m.indexOf('EggSnake *boss = in;')), 'should swap typedef pointer locals inside nested switch block');
+  assert.ok(muts.some(m => m.includes('((boss->a + s->x) & 0xFF)')), 'should rewrite (u8) cast to mask');
+
+  const seenIds = new Set();
+  const outcome = await permuteFunction({
+    sourceText: src,
+    functionName: 'handle',
+    baselineScore: 20000,
+    maxTries: 64,
+    concurrency: 4,
+    evaluate: async (candidate, evalId) => {
+      assert.equal(seenIds.has(evalId), false, 'each parallel evaluation must get a unique evalId');
+      seenIds.add(evalId);
+      const swapped = candidate.indexOf('Sprite *s = sp;') < candidate.indexOf('EggSnake *boss = in;');
+      const masked = candidate.includes('((boss->a + s->x) & 0xFF)');
+      if (swapped && masked) return { same: true, differing: 0, longer: 0, first: -1 };
+      // Step 1 ties baselineScore (plateau) so step 2 requires plateau expansion.
+      if (swapped) return { same: false, differing: 2, longer: 0, first: 0 };
+      return { same: false, differing: 3, longer: 0, first: 0 };
+    },
+  });
+  assert.equal(outcome.matched, true);
+  assert.ok(seenIds.size >= 2);
+});
+
+test('recording-cache reuses unchanged partial recordings across new pure-twin files and invalidates when missing or pre-existing twins change', () => {
+  const game = `_fast-flow-partial-${process.pid}/c`;
+  const baseGame = `_fast-flow-partial-${process.pid}`;
+  const gRoot = join(LOCAL, '..', 'games', baseGame);
+  const cSrc = join(gRoot, 'c', 'src');
+  const proofDir = join(gRoot, 'proof');
+  const cProofDir = join(gRoot, 'c', 'proof');
+  rmSync(gRoot, { recursive: true, force: true });
+  mkdirSync(cSrc, { recursive: true });
+  mkdirSync(proofDir, { recursive: true });
+  mkdirSync(cProofDir, { recursive: true });
+
+  const sha = createHash('sha1').update('fake-partial-rom').digest('hex');
+  const original = { console: 'gba', name: 'PartialTest', sha1: sha };
+  const codeMap = {
+    console: 'gba',
+    original: sha,
+    functions: [
+      { key: '08001000', address: 0x08001000, size: 8, name: 'Entry' },
+      { key: '08001200', address: 0x08001200, size: 8, name: 'Unrelated' },
+      { key: '08001300', address: 0x08001300, size: 8, name: 'MissingZone' },
+      { key: '08001400', address: 0x08001400, size: 8, name: 'OtherZone' },
+    ],
+  };
+  const ref = { seesFunctions: true, seesInstructions: true };
+  writeFileSync(join(proofDir, 'original.json'), JSON.stringify(original));
+  writeFileSync(join(proofDir, 'code-map.json'), JSON.stringify(codeMap));
+  writeFileSync(join(cSrc, 'main.c'), 'void Entry(void);\nvoid game_step(unsigned int b) { (void)b; Entry(); }\nTWIN_TABLE\n');
+  writeFileSync(join(cSrc, 'twins.c'), '/** Entry, 0x08001000: entry. */\nvoid Entry(void) {}\n/** Unrelated, 0x08001200: other. */\nvoid Unrelated(void) {}\n');
+
+  const progress = { original: sha, recordings: { partial: { frames: 20, matched: 12, differs: [[12, 19]], functions: ['08001000'] } } };
+  const playedJson = { original: sha, recordings: { partial: 'abc' }, content: { partial: 'def' } };
+  const cacheDir = join(LOCAL, 'proofs', 'recording-cache', ...game.split('/'));
+  const reportText = JSON.stringify({ errors: ['The game called 0x08001301, which has no code in it yet.'] });
+
+  try {
+    const ctx1 = computeProveContext(game, original, codeMap, ref);
+    assert.ok(ctx1);
+    const saved = saveReusableRecording({
+      game,
+      mode: 'browser',
+      name: 'partial',
+      recordingSha1: 'prec1',
+      mainBase: 'pbase1',
+      ctx: ctx1,
+      allRanKeys: ['08001000'],
+      result: { frames: 20, matched: 12, differs: [[12, 19]], soundDiffers: [], neverInPlay: [], wrong: 0, unreached: [], changed: false, outsideCodeMap: { cartridge: 0, memory: 0 }, functions: ['08001000'] },
+      reportText,
+    });
+    assert.equal(saved, true);
+
+    // Adding a brand-new pure-twin file for OtherZone (08001400) must still reuse partial recording.
+    writeFileSync(join(cSrc, 'new_zone.c'), '/** OtherZone, 0x08001400: unrelated new zone. */\nvoid OtherZone(void) {}\n');
+    const ctx2 = computeProveContext(game, original, codeMap, ref);
+    assert.equal(ctx2.baseHash, ctx1.baseHash);
+    assert.ok(tryReuseRecording({ game, mode: 'browser', name: 'partial', recordingSha1: 'prec1', mainBase: 'pbase1', ctx: ctx2, progress, playedJson, followsData: true }));
+
+    // Implementing the missing twin (08001300) must invalidate partial recording.
+    writeFileSync(join(cSrc, 'missing_zone.c'), '/** MissingZone, 0x08001300: now ported. */\nvoid MissingZone(void) {}\n');
+    const ctx3 = computeProveContext(game, original, codeMap, ref);
+    assert.equal(tryReuseRecording({ game, mode: 'browser', name: 'partial', recordingSha1: 'prec1', mainBase: 'pbase1', ctx: ctx3, progress, playedJson, followsData: true }), null);
+
+    // Editing a pre-existing twin (Unrelated 08001200) must also invalidate partial recording.
+    rmSync(join(cSrc, 'missing_zone.c'), { force: true });
+    writeFileSync(join(cSrc, 'twins.c'), '/** Entry, 0x08001000: entry. */\nvoid Entry(void) {}\n/** Unrelated, 0x08001200: other. */\nvoid Unrelated(void) { int v = 1; (void)v; }\n');
+    const ctx4 = computeProveContext(game, original, codeMap, ref);
+    assert.equal(tryReuseRecording({ game, mode: 'browser', name: 'partial', recordingSha1: 'prec1', mainBase: 'pbase1', ctx: ctx4, progress, playedJson, followsData: true }), null);
+    assert.equal(typeof computeBaselineProveContext, 'function');
+  } finally {
+    rmSync(gRoot, { recursive: true, force: true });
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('scopedTwinsHeader keeps only referenced macros and falls back for TWIN_TABLE or multi-part pastes (#2652)', () => {
+  assert.equal(isTwinsHeaderPath('twins.h'), true);
+  assert.equal(isTwinsHeaderPath('.dreamports/c/twins/sonic-advance/c/twins.h'), true);
+  assert.equal(isTwinsHeaderPath('games/one/c/src/other.h'), false);
+
+  const makeHeader = extra => [
+    '#ifndef DREAMPORTS_TWINS_H',
+    '#define DREAMPORTS_TWINS_H',
+    '#define ADDRESS_UsedFn 0x08001001u',
+    '#define ADDRESS_UnusedFn 0x08002001u',
+    extra,
+    '#define TWINS(TWIN_OF) TWIN_OF(UsedFn) TWIN_OF(UnusedFn)',
+    '#define TWIN_CODE(CODE_OF) CODE_OF(UsedFn, 0x08001000u, 16u)',
+    '#endif',
+  ].filter(Boolean).join('\n');
+
+  const h1 = makeHeader('');
+  const h2 = makeHeader('#define ADDRESS_NewUnrelated 0x08003001u');
+  const unitCode = Buffer.from('void f(void) { g = CODE(UsedFn); }\n');
+  const s1 = scopedTwinsHeader(Buffer.from(h1), [unitCode]).toString('utf8');
+  const s2 = scopedTwinsHeader(Buffer.from(h2), [unitCode]).toString('utf8');
+  assert.equal(s1, s2, 'unrelated ADDRESS_* addition must not change scoped cache slice');
+  assert.match(s1, /#define ADDRESS_UsedFn 0x08001001u/);
+  assert.doesNotMatch(s1, /ADDRESS_UnusedFn/);
+  assert.doesNotMatch(s1, /#define TWINS\(/);
+  assert.doesNotMatch(s1, /#define TWIN_CODE\(/);
+
+  const hChanged = makeHeader('').replace('0x08001001u', '0x08001011u');
+  const sChanged = scopedTwinsHeader(Buffer.from(hChanged), [unitCode]).toString('utf8');
+  assert.notEqual(sChanged, s1, 'changing a referenced ADDRESS_* macro must invalidate the slice');
+
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('TWIN_TABLE\n')]).toString('utf8'), h2);
+  assert.equal(scopedTwinsHeader(Buffer.from(h2), [Buffer.from('#define X(a,b) ADDRESS_##a##b\n')]).toString('utf8'), h2);
+});
+
+test('isOnlyThisGame ignores staged merge entries from main and detects outside branch edits (#2652)', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dp-only-game-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const put = (path, text) => {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true });
+      writeFileSync(join(cwd, path), text);
+    };
+    git('init', '-q', '-b', 'main');
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', '1+test@users.noreply.github.com');
+    git('config', 'core.autocrlf', 'false');
+    git('config', 'core.hooksPath', '.git/hooks');
+    git('config', 'commit.gpgsign', 'false');
+    put('docs/STATUS.md', 'base\n');
+    put('games/one/c/src/a.c', 'int a(void) { return 0; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'base');
+
+    git('switch', '-qc', 'work');
+    put('games/one/c/src/a.c', 'int a(void) { return 1; }\n');
+    git('add', '.');
+    git('commit', '-qm', 'branch game change');
+
+    git('switch', '-q', 'main');
+    put('docs/STATUS.md', 'updated on main\n');
+    git('add', '.');
+    git('commit', '-qm', 'main docs update');
+    const mainSha = git('rev-parse', 'HEAD');
+
+    git('switch', '-q', 'work');
+    git('merge', '-q', '--no-commit', 'main');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), true);
+
+    put('docs/extra.md', 'outside game\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+    rmSync(join(cwd, 'docs/extra.md'));
+
+    put('games/two/c/src/b.c', 'int b(void) { return 0; }\n');
+    assert.equal(isOnlyThisGame(cwd, 'one/c', mainSha), false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('openBuild skips full-game sequential fallback when definedIn metadata is provided (#2652)', async () => {
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const root = mkdtempSync(join(LOCAL, 'tmp', 'twin-link-'));
+  try {
+    const aPath = join(root, 'a.c');
+    const badPath = join(root, 'bad.c');
+    writeFileSync(aPath, 'void MissingHelper(void);\n/** Foo, 0x08001000: sample. */\nvoid Foo(void) { MissingHelper(); }\n');
+    writeFileSync(badPath, 'THIS IS INVALID C SYNTAX {{{\n');
+    const build = openBuild({
+      root,
+      files: [aPath, badPath],
+      definedIn: new Map([['Foo', new Set([aPath])]]),
+      restWordsOf: new Map(),
+      macroDefFiles: new Set(),
+      console: 'gba',
+      bytes: false,
+    });
+    const linked = await build.link({ file: aPath, addressOf: () => null });
+    assert.equal(linked.error, undefined, `must not compile unrelated bad.c: ${linked.error}`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a quick round plays a recording on its own page only when that page plays it as the game\'s does (#2666)', () => {
+  const game = 'test-quick-round', folder = join(REPO, 'games', game, 'c', 'src'), main = join(folder, 'main.c'), page = join(folder, 'main.js');
+  rmSync(join(REPO, 'games', game), { recursive: true, force: true });
+  try {
+    mkdirSync(folder, { recursive: true });
+    const version = `${game}/c`, waits = 'void game_step(uint16_t keys) { kit_run(AgbMain); }\n';
+    writeFileSync(page, "const params = new URLSearchParams(location.search);\nconst fixes = params.has('fixes');\nconst LAYOUT = { buttons: ['select', 'start'] };\n");
+    mkdirSync(join(REPO, 'games', game, 'proof'));
+    writeFileSync(join(REPO, 'games', game, 'proof', 'original.json'), '{ "console": "gba" }\n');
+    // only a game that waits from inside its own functions, with nothing beside it, is built with no pass for its waits
+    for (const [code, quickly] of [[waits, true], ['void game_step(uint16_t keys) { Step(); }\n', false], [`${waits}void beside(void) { kit_run_beside(Sound); }\n`, false], [`${waits}void other(void) { kit_pause(); }\n`, false]]) {
+      writeFileSync(main, code);
+      assert.equal(buildsQuickly(join(REPO, 'games', game, 'c')), quickly, code);
+    }
+    // one console's, from nothing saved, with no word of its start read by the game's page rather than its C
+    assert.equal(playsQuickly(version, {}), true);
+    assert.equal(playsQuickly(version, { start: 'unlocked=8&select=1' }), true);
+    assert.equal(playsQuickly(version, { start: 'unlocked=8&fixes=1' }), false);
+    assert.equal(playsQuickly(version, { saves: { 'game.save': 'report.sav' } }), false);
+    assert.equal(playsQuickly(version, { players: 2, others: [[]] }), false);
+    writeFileSync(page, "dreamportsProof.neverInPlay = 'the countdown';\n");
+    assert.equal(playsQuickly(version, {}), false);
+  } finally {
+    rmSync(join(REPO, 'games', game), { recursive: true, force: true });
+  }
+});
+
+test('wasm2c splits output with numOutputs (#2664)', async t => {
+  if (!hasWasm2c()) return t.skip('wasm2c not installed');
+  mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
+  const dir = mkdtempSync(join(LOCAL, 'tmp', 'w2c-split-'));
+  try {
+    const mod = join(dir, 'm.wasm');
+    writeFileSync(mod, Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x05, 0x03, 0x01, 0x00, 0x01, 0x07, 0x0a, 0x01, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00]));
+    await wasm2c(mod, join(dir, 'game.c'), undefined, { numOutputs: 2 });
+    const files = readdirSync(dir).sort();
+    assert.ok(files.includes('game.h'), files);
+    assert.ok(files.includes('game-impl.h'), files);
+    assert.ok(files.includes('game_0.c'), files);
+    assert.ok(files.includes('game_1.c'), files);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

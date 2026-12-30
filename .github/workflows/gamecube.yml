@@ -55,17 +55,22 @@ on:
       - 'tools/find.mjs'
       - 'tools/gamecube/**'
       - 'tools/gba/**'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/binaryen.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
+      - 'tools/lib/files.mjs'
       - 'tools/lib/jobs.mjs'
       - 'tools/lib/lock.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/paths.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/proof-pieces.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/run-reference.mjs'
       - 'tools/lib/taking.mjs'
@@ -87,6 +92,7 @@ on:
       - 'tools/prove.mjs'
       - 'tools/read.mjs'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/setup.mjs'
       - 'tools/start.mjs'
@@ -98,6 +104,7 @@ on:
       - 'tools/test/gamecube-parts/**'
       - 'tools/test/gamecube-twin.mjs'
       - 'tools/test/gamecube-twin/**'
+      - 'tools/test/kept-lines.mjs'
       - 'tools/test/made-up-gamecube-rel.mjs'
       - 'tools/test/made-up-gamecube.mjs'
       - 'tools/test/parts-flow.mjs'
@@ -118,9 +125,10 @@ on:
 permissions:
   contents: read
 
+# a build that runs on main ends, and only the newest waits meanwhile; elsewhere a new push cancels the older (#2764)
 concurrency:
   group: gamecube-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # fails a pull request that one above it in a stack carries, so none of the jobs after it starts (.github/stack/stack.mjs)
@@ -146,13 +154,17 @@ jobs:
     needs: stack
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && format('main-{0}', matrix.lane) || format('gamecube-tests-{0}-{1}', matrix.system, github.run_id) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, runner: ubuntu-24.04, system: linux }
-          - { name: Mac, runner: macos-latest, system: mac }
-          - { name: Windows, runner: windows-latest, system: windows }
+          - { name: Linux, runner: ubuntu-24.04, system: linux, lane: linux-1 }
+          - { name: Mac, runner: macos-latest, system: mac, lane: mac-3 }
+          - { name: Windows, runner: windows-latest, system: windows, lane: windows-3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

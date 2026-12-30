@@ -84,6 +84,14 @@ void sub_8052E40(const u8 *text, struct GameOverB *box) {
 #endif
 }
 
+#ifndef MATCHING
+// (for the console's time: the memory a text is in, the cartridge's 8 MB, or the work memory, where the console's
+// stack is too. This build's own stack comes after the cartridge's 8 MB, so a text on it counts as the work memory's)
+static u32 text_memory(const void *text) {
+  return (uintptr_t)text >= ROM && (uintptr_t)text < ROM + 0x00800000u ? ROM : IW;
+}
+#endif
+
 /** 0x08052F44, sub_8052F78: draws a row or grid of UI tiles as semi-transparent OAM sprites, stepping horizontally by
  *  the slot's tile width and vertically by its height. */
 void sub_8052F78(const char *text, struct GameOverB *box) {
@@ -108,10 +116,18 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
   base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
   base[2] = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
 
+  TIME(0x08052F44, 0x08052FAC, box->unk16 != 0 ? 0x08052FAFu : 0x08053009u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW, IW, IW);
   if (box->unk16 != 0) {
+    TIME(0x08052FAE, 0x08052FB2, 0x08052FE3u);
     for (col = 0; col < box->unkE; col++) {
+      TIME(0x08052FE2, 0x08052FF4, 0x080047FDu, IW, IW);
       oam = OamMalloc(box->unk8 >> 3);
-      if (iwram_end == oam) break;
+      TIME(0x08052FF6, 0x08052FFE, iwram_end == oam ? 0x08053001u : 0x08052FC1u, IW);
+      if (iwram_end == oam) {
+        TIME(0x08053000, 0x08053000, 0x08053085u);
+        break;
+      }
 #ifndef MATCHING
       WideSpriteAt(box->qUnkA + stepX * col, box->unkC);
 #endif
@@ -120,12 +136,22 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
       oam->attr1 = base[1];
       base[1] += stepX;
       oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
+      TIME(0x08052FC0, 0x08052FE0, 0x08052FE3u, IW, IW, IW, IW, IW, IW, text_memory(text), IW,
+           (u32)((u8)text[col] - 0x20), IW, IW);
+    }
+    if (col >= box->unkE) {
+      TIME(0x08052FE2, 0x08052FE8, 0x08053085u, IW);
     }
   } else {
+    TIME(0x08053008, 0x0805300E, box->unk14 <= 0 ? 0x08053085u : 0x08053011u, IW);
+    if (box->unk14 > 0) TIME(0x08053010, 0x08053012, 0x08053015u);
     for (row = 0; row < box->unk14; row++) {
       base[1] = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      TIME(0x08053014, 0x08053030, 0x08053055u, IW, IW, IW, IW);
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
+        TIME(0x08053054, 0x08053068, 0x080047FDu, IW, IW);
         oam = OamMalloc(box->unk8 >> 3);
+        TIME(0x0805306A, 0x08053074, iwram_end == oam ? 0x08053077u : 0x08053033u, IW);
         if (iwram_end == oam) break;
 #ifndef MATCHING
         WideSpriteAt(box->qUnkA + stepX * (col - (((-box->qUnkA) & 0x1FF) >> 7)), box->unkC + stepY * row);
@@ -135,13 +161,20 @@ void sub_8052F78(const char *text, struct GameOverB *box) {
         oam->attr1 = base[1];
         base[1] += stepX;
         oam->attr2 = ((u8)text[col] - 0x20) * slot->unk4 + base[2];
+        TIME(0x08053032, 0x08053052, 0x08053055u, IW, IW, IW, IW, IW, IW, text_memory(text), IW,
+             (u32)((u8)text[col] - 0x20), IW, IW);
+      }
+      if (col >= box->unkE) {
+        TIME(0x08053054, 0x0805305A, 0x08053077u, IW);
       }
       {
         s32 attr0 = base[0];
         base[0] = stepY + attr0;
       }
+      TIME(0x08053076, 0x08053082, row + 1 < box->unk14 ? 0x08053015u : 0x08053085u, IW, IW, IW);
     }
   }
+  TIME(0x08053084, 0x08053092, BACK);
 #ifndef MATCHING
   gWideSprites.ui_now = 0;
 #endif
@@ -158,7 +191,7 @@ void UiDrawTextFade(const char *text, struct GameOverB *box) {
   s32 col;
   s32 row;
 #ifndef MATCHING
-  u32 textAt = (u32)text;
+  u32 textAt = text_memory(text);
   u32 boxAt = IW;
 #endif
 
@@ -264,10 +297,18 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
   base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
   base.attr2 = (box->unk12 << 12) | (slot->unk0 & 0x3FF);
 
+  TIME(0x080531E8, 0x0805324A, box->unk16 != 0 ? 0x0805324Du : 0x080532A9u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW, IW, IW);
   if (box->unk16 != 0) {
+    TIME(0x0805324C, 0x08053250, 0x08053283u);
     for (col = 0; col < box->unkE; col++) {
+      TIME(0x08053282, 0x08053296, 0x080047FDu, IW, IW);
       oam = OamMalloc((box->unk8 + col) >> 3);
-      if (iwram_end == oam) break;
+      TIME(0x08053298, 0x080532A0, iwram_end == oam ? 0x080532A3u : 0x08053261u, IW);
+      if (iwram_end == oam) {
+        TIME(0x080532A2, 0x080532A2, 0x08053327u);
+        break;
+      }
 #ifndef MATCHING
       WideSpriteAt(box->qUnkA + stepX * col, box->unkC);
 #endif
@@ -276,12 +317,22 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
       oam->attr1 = base.attr1;
       base.attr1 += stepX;
       oam->attr2 = (text[col] - 0x20) * slot->unk4 + base.attr2;
+      TIME(0x08053260, 0x08053280, 0x08053283u, IW, IW, IW, IW, IW, IW, text_memory(text), IW, (u32)(text[col] - 0x20),
+           IW, IW);
+    }
+    if (col >= box->unkE) {
+      TIME(0x08053282, 0x08053288, 0x08053327u, IW);
     }
   } else {
+    TIME(0x080532A8, 0x080532AE, box->unk14 <= 0 ? 0x08053327u : 0x080532B1u, IW);
+    if (box->unk14 > 0) TIME(0x080532B0, 0x080532B2, 0x080532B5u);
     for (row = 0; row < box->unk14; row++) {
       base.attr1 = (slot->unk8 << 14) + (box->qUnkA & 0x1FF);
+      TIME(0x080532B4, 0x080532D0, 0x080532F5u, IW, IW, IW, IW);
       for (col = ((-box->qUnkA) & 0x1FF) >> 7; col < box->unkE; col++) {
+        TIME(0x080532F4, 0x0805330A, 0x080047FDu, IW, IW);
         oam = OamMalloc((box->unk8 + col) >> 3);
+        TIME(0x0805330C, 0x08053316, iwram_end == oam ? 0x08053319u : 0x080532D3u, IW);
         if (iwram_end == oam) break;
 #ifndef MATCHING
         WideSpriteAt(box->qUnkA + stepX * (col - (((-box->qUnkA) & 0x1FF) >> 7)), box->unkC + stepY * row);
@@ -291,10 +342,17 @@ void sub_805321C(const u8 *text, struct GameOverB *box) {
         oam->attr1 = base.attr1;
         base.attr1 += stepX;
         oam->attr2 = (text[col] - 0x20) * slot->unk4 + base.attr2;
+        TIME(0x080532D2, 0x080532F2, 0x080532F5u, IW, IW, IW, IW, IW, IW, text_memory(text), IW,
+             (u32)(text[col] - 0x20), IW, IW);
+      }
+      if (col >= box->unkE) {
+        TIME(0x080532F4, 0x080532FA, 0x08053319u, IW);
       }
       base.attr0 += stepY;
+      TIME(0x08053318, 0x08053324, row + 1 < box->unk14 ? 0x080532B5u : 0x08053327u, IW, IW, IW);
     }
   }
+  TIME(0x08053326, 0x08053334, BACK);
 #ifndef MATCHING
   gWideSprites.ui_now = 0;
 #endif

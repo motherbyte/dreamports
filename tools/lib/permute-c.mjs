@@ -1,8 +1,12 @@
 // Local semantics-preserving C permuter for `npm run dp -- match --permute`.
 // Generates small compiler-sensitive source variations of a differing twin function
-// (declaration swaps, commutative flips, relational/if-else inversions, compound
+// (declaration swaps/splits/merges including typedef locals at any block depth,
+// commutative flips, relational/if-else/boolean inversions, masks, compound
 // assignment toggles, subscript/pointer rewrites, and return temporaries) and
-// hill-climbs toward an exact byte match. Only a match confirmed by `match` counts.
+// searches in bounded hardware-adaptive parallel batches toward an exact byte match.
+// Only a match confirmed by `match` counts.
+
+import { hardwareJobs } from './at-once.mjs';
 
 // Lex `text` replacing comments and string/char literals with same-length spaces
 // while keeping exact character indices aligned with `text`.
@@ -173,23 +177,34 @@ export function candidateMutations(funcText, returnType = '') {
   if (bodyOpen < 0 || bodyClose < 0) return out;
   const bodyStart = bodyOpen + 1;
 
-  // 1. Swap adjacent top-of-block local declarations and split `Type x = expr;`.
-  const declRe = /^([ \t]*)((?:const\s+|volatile\s+|unsigned\s+|signed\s+|struct\s+\w+\s+|union\s+\w+\s+|enum\s+\w+\s+)?(?:u8|u16|u32|s8|s16|s32|int|char|short|long|float|double|unsigned|signed|uint8_t|uint16_t|uint32_t|int8_t|int16_t|int32_t|bool|size_t)\b[\s*]*?)([A-Za-z_]\w*)\s*(=\s*([^;]+))?;[ \t]*$/gm;
+  // 1. Local declarations (built-in and custom typedef types) at any brace depth:
+  //    adjacent swaps, independent moves to start/end of a consecutive declaration run,
+  //    split `Type x = expr;` -> `Type x; x = expr;`, and merge `Type x; x = expr;` -> `Type x = expr;`.
+  const NON_TYPE_KEYWORDS = new Set(['return', 'goto', 'case', 'else', 'sizeof', 'typeof', 'switch', 'while', 'for', 'if', 'do', 'break', 'continue', 'default']);
+  const declRe = /^([ \t]*)((?:const\s+|volatile\s+|register\s+|unsigned\s+|signed\s+|struct\s+\w+\s+|union\s+\w+\s+|enum\s+\w+\s+)*[A-Za-z_]\w*(?:\s+(?:unsigned|signed|short|long|int|char|const|volatile))*\s*\*?\s*\*?\s*)([A-Za-z_]\w*)\s*(=\s*([^;]+))?;[ \t]*$/gm;
   const declMatches = [];
   let dm;
   const bodySlice = funcText.slice(bodyStart, bodyClose);
   while ((dm = declRe.exec(bodySlice)) !== null) {
-    // Only consider declarations at top brace depth inside the function body.
+    const rawType = dm[2].trim();
+    const firstWord = rawType.split(/\s+/)[0].replace(/\*+$/, '');
+    if (NON_TYPE_KEYWORDS.has(firstWord) || NON_TYPE_KEYWORDS.has(dm[3])) continue;
+    // Reject plain assignments or labels misread as declarations: require either `*`, a struct/union/enum/const/volatile/register/unsigned/signed prefix,
+    // a built-in scalar type, or a type token followed by whitespace (not `=`).
+    if (!/\s|\*/.test(dm[2])) continue;
     const prefix = maskCode(bodySlice.slice(0, dm.index));
     let depth = 0;
     for (const ch of prefix) {
       if (ch === '{') depth++;
       else if (ch === '}') depth--;
     }
-    if (depth !== 0) continue;
     const lineStart = bodyStart + dm.index;
     const lineEnd = lineStart + dm[0].length;
+    if (masked.slice(lineStart, lineEnd).trim().length === 0) continue;
+    // Skip lines that look like `foo bar` macro calls only if preceded by `case` / `label:` on same line.
+    if (/^\s*case\b/.test(dm[0])) continue;
     declMatches.push({
+      depth,
       start: lineStart,
       end: lineEnd,
       indent: dm[1],
@@ -201,17 +216,56 @@ export function candidateMutations(funcText, returnType = '') {
     if (dm[5]) {
       const splitText = `${dm[1]}${dm[2]}${dm[3]};\n${dm[1]}${dm[3]} = ${dm[5].trim()};`;
       push(funcText.slice(0, lineStart) + splitText + funcText.slice(lineEnd));
+    } else {
+      // Try merging `Type x;\n x = expr;` -> `Type x = expr;`.
+      const after = funcText.slice(lineEnd);
+      const mergeRe = new RegExp(`^([ \\t]*\\r?\\n[ \\t]*)${dm[3].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=\\s*([^;]+);`);
+      const mm = mergeRe.exec(after);
+      if (mm) {
+        const merged = `${dm[1]}${dm[2]}${dm[3]} = ${mm[2].trim()};`;
+        push(funcText.slice(0, lineStart) + merged + after.slice(mm[0].length));
+      }
     }
   }
-  for (let i = 0; i + 1 < declMatches.length; i++) {
-    const a = declMatches[i];
-    const b = declMatches[i + 1];
-    // Ensure nothing non-whitespace sits between the two declarations.
-    if (funcText.slice(a.end, b.start).trim().length !== 0) continue;
-    // Avoid swapping if b's initializer references a.name.
-    if (b.init && new RegExp(`\\b${a.name}\\b`).test(b.init)) continue;
-    const gap = funcText.slice(a.end, b.start);
-    push(funcText.slice(0, a.start) + b.raw + gap + a.raw + funcText.slice(b.end));
+  const refsName = (text, name) => new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(text);
+  const independent = (a, b) => !(b.init && refsName(b.init, a.name)) && !(a.init && refsName(a.init, b.name));
+  // Group contiguous declaration runs at the same brace depth.
+  for (let runStart = 0; runStart < declMatches.length;) {
+    let runEnd = runStart + 1;
+    while (
+      runEnd < declMatches.length &&
+      declMatches[runEnd].depth === declMatches[runStart].depth &&
+      funcText.slice(declMatches[runEnd - 1].end, declMatches[runEnd].start).trim().length === 0
+    ) {
+      runEnd++;
+    }
+    const run = declMatches.slice(runStart, runEnd);
+    for (let i = 0; i + 1 < run.length; i++) {
+      const a = run[i], b = run[i + 1];
+      if (!independent(a, b)) continue;
+      const gap = funcText.slice(a.end, b.start);
+      push(funcText.slice(0, a.start) + b.raw + gap + a.raw + funcText.slice(b.end));
+    }
+    if (run.length >= 3) {
+      const spanStart = run[0].start;
+      const spanEnd = run.at(-1).end;
+      const lines = run.map(d => d.raw);
+      for (let i = 1; i < run.length; i++) {
+        // Move run[i] to front if independent of all earlier items.
+        if (run.slice(0, i).every(prev => independent(prev, run[i]))) {
+          const moved = [lines[i], ...lines.slice(0, i), ...lines.slice(i + 1)].join('\n');
+          push(funcText.slice(0, spanStart) + moved + funcText.slice(spanEnd));
+        }
+      }
+      for (let i = 0; i < run.length - 1; i++) {
+        // Move run[i] to end if independent of all later items.
+        if (run.slice(i + 1).every(next => independent(run[i], next))) {
+          const moved = [...lines.slice(0, i), ...lines.slice(i + 1), lines[i]].join('\n');
+          push(funcText.slice(0, spanStart) + moved + funcText.slice(spanEnd));
+        }
+      }
+    }
+    runStart = runEnd;
   }
 
   // 2. Invert `if (cond) { A } else { B }` -> `if (!(cond)) { B } else { A }`.
@@ -324,6 +378,43 @@ export function candidateMutations(funcText, returnType = '') {
     }
   }
 
+  // 8. Boolean zero-check forms (`if (!x)` <-> `if (x == 0)`, `if (x)` <-> `if (x != 0)`).
+  const pureRef = '[A-Za-z_][\\w.>-]*';
+  for (const [re, to] of [
+    [new RegExp(`\\bif\\s*\\(\\s*!(${pureRef})\\s*\\)`, 'g'), m => `if (${m[1]} == 0)`],
+    [new RegExp(`\\bif\\s*\\(\\s*(${pureRef})\\s*==\\s*0\\s*\\)`, 'g'), m => `if (!${m[1]})`],
+    [new RegExp(`\\bif\\s*\\(\\s*(${pureRef})\\s*\\)`, 'g'), m => `if (${m[1]} != 0)`],
+    [new RegExp(`\\bif\\s*\\(\\s*(${pureRef})\\s*!=\\s*0\\s*\\)`, 'g'), m => `if (${m[1]})`],
+  ]) {
+    let bm;
+    while ((bm = re.exec(funcText)) !== null) {
+      if (bm.index < bodyStart || bm.index >= bodyClose) continue;
+      if (masked.slice(bm.index, bm.index + bm[0].length).trim().length === 0) continue;
+      push(funcText.slice(0, bm.index) + to(bm) + funcText.slice(bm.index + bm[0].length));
+    }
+  }
+
+  // 9. Narrow cast <-> bitmask (`(u8)(x)` <-> `((x) & 0xFF)`, `(u16)(x)` <-> `((x) & 0xFFFF)`).
+  const castToMask = /\(\s*(u8|u16|uint8_t|uint16_t)\s*\)\s*\(([^();]+)\)/g;
+  let km;
+  while ((km = castToMask.exec(funcText)) !== null) {
+    if (km.index < bodyStart || km.index >= bodyClose) continue;
+    if (masked.slice(km.index, km.index + km[0].length).trim().length === 0) continue;
+    const expr = km[2].trim();
+    if (!isPureSideEffectFree(expr)) continue;
+    const mask = /8/.test(km[1]) ? '0xFF' : '0xFFFF';
+    push(funcText.slice(0, km.index) + `((${expr}) & ${mask})` + funcText.slice(km.index + km[0].length));
+  }
+  const maskToCast = /\(\s*\(([^();]+)\)\s*&\s*(0x[fF]{2}|0x[fF]{4}|255|65535)\s*\)/g;
+  while ((km = maskToCast.exec(funcText)) !== null) {
+    if (km.index < bodyStart || km.index >= bodyClose) continue;
+    if (masked.slice(km.index, km.index + km[0].length).trim().length === 0) continue;
+    const expr = km[1].trim();
+    if (!isPureSideEffectFree(expr)) continue;
+    const cast = /f{4}|65535/i.test(km[2]) ? 'u16' : 'u8';
+    push(funcText.slice(0, km.index) + `(${cast})(${expr})` + funcText.slice(km.index + km[0].length));
+  }
+
   return out;
 }
 
@@ -337,15 +428,17 @@ export function scoreMatch(result) {
 }
 
 /**
- * Searches 1-step and greedy 2-step C variations of `functionName` inside `sourceText`
- * using `evaluate(candidateSourceText)` until an exact byte match is found or `maxTries`
- * candidates have been tested.
+ * Searches multi-step C variations of `functionName` inside `sourceText` using
+ * `evaluate(candidateSourceText, evalId)` in bounded hardware-adaptive parallel batches,
+ * allowing limited equal-score plateaus at depth 1 so two-step register swaps are found.
  */
 export async function permuteFunction({
   sourceText,
   functionName,
   baselineScore,
-  maxTries = 64,
+  maxTries = 96,
+  maxDepth = 4,
+  concurrency = null,
   evaluate,
 }) {
   const span = extractFunctionSpan(sourceText, functionName);
@@ -359,31 +452,55 @@ export async function permuteFunction({
   let bestScore = baselineScore;
   let bestResult = null;
   let triesUsed = 0;
+  let evalSeq = 0;
+  let plateauExpanded = 0;
 
   const firstWave = candidateMutations(span.text, span.returnType);
   const queue = firstWave.map(fn => ({ fn, depth: 1 }));
   for (const fn of firstWave) seen.add(fn);
 
   while (queue.length && triesUsed < maxTries) {
-    const item = queue.shift();
-    const candidateSource = replaceFn(item.fn);
-    const result = await evaluate(candidateSource);
-    triesUsed++;
-    const score = scoreMatch(result);
-    if (result?.same) {
-      return { matched: true, improved: true, sourceText: candidateSource, triesUsed, best: result };
+    const remaining = maxTries - triesUsed;
+    const batchSize = concurrency
+      ? Math.max(1, Math.min(concurrency, remaining, queue.length))
+      : hardwareJobs({ wanted: Math.min(queue.length, remaining), max: 6, bytesEach: 120 * 1024 * 1024 });
+    const batch = queue.splice(0, batchSize);
+    const evaluated = await Promise.all(batch.map(async item => {
+      const id = evalSeq++;
+      const candidateSource = replaceFn(item.fn);
+      const result = await evaluate(candidateSource, id);
+      return { item, candidateSource, result, score: scoreMatch(result) };
+    }));
+    triesUsed += evaluated.length;
+
+    const hit = evaluated.find(e => e.result?.same);
+    if (hit) {
+      return { matched: true, improved: true, sourceText: hit.candidateSource, triesUsed, best: hit.result };
     }
-    if (score < bestScore) {
-      bestScore = score;
-      bestFn = item.fn;
-      bestSource = candidateSource;
-      bestResult = result;
-      if (item.depth < 2) {
-        const nextWave = candidateMutations(bestFn, span.returnType);
+
+    for (const entry of evaluated) {
+      const { item, candidateSource, result, score } = entry;
+      if (score < bestScore) {
+        bestScore = score;
+        bestFn = item.fn;
+        bestSource = candidateSource;
+        bestResult = result;
+        if (item.depth < maxDepth) {
+          const nextWave = candidateMutations(bestFn, span.returnType);
+          for (const nextFn of nextWave.reverse()) {
+            if (!seen.has(nextFn)) {
+              seen.add(nextFn);
+              queue.unshift({ fn: nextFn, depth: item.depth + 1 });
+            }
+          }
+        }
+      } else if (item.depth === 1 && score === bestScore && Number.isFinite(score) && plateauExpanded < 4) {
+        plateauExpanded++;
+        const nextWave = candidateMutations(item.fn, span.returnType);
         for (const nextFn of nextWave) {
           if (!seen.has(nextFn)) {
             seen.add(nextFn);
-            queue.unshift({ fn: nextFn, depth: item.depth + 1 });
+            queue.push({ fn: nextFn, depth: item.depth + 1 });
           }
         }
       }

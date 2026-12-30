@@ -12,6 +12,7 @@ void m4aSongNumStart(u16 n);
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "x_zone_common.h"
+#include "time.h"
 
 #define SAVE_CHAOS_EMERALDS (gLoadedSaveGame.btnConfig)
 #define MOVESTATE_IN_AIR 0x02
@@ -987,6 +988,13 @@ void EggXSpawnDebris(s16 x, s16 y) {
 void Task_EggXOutro(void) {
   struct EggXOutro *outro = TASK_DATA(gCurTask);
 
+  // (the frame that saves says its time, as the save keeps DISPSTAT, whose H-blank bit the time decides)
+#ifndef MATCHING
+  if (outro->state == 8) {
+    TIME(0x08038524, 0x08038536, 0x0803853B, IW, IW, IW);
+    TIME(0x0803853A, 0x08038542, 0x080387F1, ROM);
+  }
+#endif
   switch (outro->state) {
     case 0:
       if (outro->timer != 0) {
@@ -1086,9 +1094,13 @@ void Task_EggXOutro(void) {
       break;
     case 8:
       if (++outro->timer > 128) {
+        TIME(0x080387F0, 0x08038806, 0x08001955, IW, IW);
         TasksDestroyInPriorityRange(0x2000, 0x2FFF);
+        TIME(0x08038808, 0x0803880E, 0x08001621, IW);
         TaskDestroy(gCurTask);
+        TIME(0x08038810, 0x08038812, 0x0803D6F1);
         GoToNextLevel();
+        TIME(0x08038814, 0x08038814, 0x08038829);
       } else {
         gBldRegs.bldY = outro->timer >> 3;
       }
@@ -2086,5 +2098,7 @@ void TaskDestructor_EggXTransformSpark(struct Task *t) {
 /** TaskDestructor_EggXPart, 0x0803A5D0: frees an Egg X arm, link, or outro moon object sprite from VRAM. */
 void TaskDestructor_EggXPart(struct Task *t) {
   struct EggXArm *part = TASK_DATA(t);
+  TIME(0x0803A5D0, 0x0803A5DE, 0x08006C35, (u32)t, (u32)part);
   VramFree(part->s.graphics.dest);
+  TIME(0x0803A5E0, 0x0803A5E2, BACK);
 }

@@ -35,7 +35,9 @@ name: Check
 # from what each test's script imports, so a change to the docs starts the light part alone and a game starts only
 # the light part and the site's build, with no synthetic console tests. The slowest parts, marked afterMerge there, never
 # run here: After merge runs them on main once a change lands, every week and by hand, so a pull request waits about 10
-# minutes at most (.github/workflows/after-merge.yml, #2447). The light part, npm run check, is in every pull request. The check main
+# minutes at most (.github/workflows/after-merge.yml, #2447). The light part, npm run check -- --exclude=launcher, is
+# in every pull request; the launcher part, npm run test:launcher, runs when a change can reach the native launcher
+# (#2846). The check main
 # requires, and the Readme workflow and the first-entry bot read, is the last job, Check, which passes only when every
 # part that started has. They start after Stack and Parts. Stack fails a pull request that one above it in a stack carries, and
 # Check then fails too, naming the one to merge it through, as only that one's tests decide anything
@@ -112,6 +114,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # the light part has the commit the pull request merges into too, the merge's first parent (#2719)
+          fetch-depth: ${{ matrix.part == 'light' && 2 || 1 }}
+      # named as the branch it is, which is where proofs --check looks for the proofs main has (tools/lib/clips.mjs, mainBase)
+      - if: matrix.part == 'light'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: git update-ref "refs/remotes/origin/$BASE" HEAD^1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
@@ -142,6 +151,12 @@ jobs:
           key: c-stack-${{ hashFiles('kit/c/**', 'kit/gba/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs') }}
           restore-keys: c-stack-
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: contains(matrix.run, 'npm run build') || contains(matrix.run, 'test:part-tasks') || contains(matrix.run, 'test:c-kit') || contains(matrix.run, 'test:snes-kit') || contains(matrix.run, 'test:n64-kit') || contains(matrix.run, 'test:ps1-kit') || contains(matrix.run, 'test:real-gb') || contains(matrix.run, 'test:same-memory')
+        with:
+          path: .dreamports/c/objects/
+          key: c-objects-${{ hashFiles('kit/c/**', 'kit/*/c/**', 'games/*/c/**', 'games/*/proof/**', 'tools/lib/c.mjs', 'tools/gba/stack.mjs', 'tools/gba/stack-map.mjs', 'package-lock.json') }}
+          restore-keys: c-objects-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.part == 'consoles' || matrix.part == 'functions' || matrix.part == 'tasks' || matrix.part == 'part tasks'
         with:
           path: |
@@ -160,14 +175,9 @@ jobs:
             .dreamports/gba/built-clock.json
           key: gba-mgba-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/build.mjs', 'tools/gba/original.c', 'tools/gba/read.c', 'tools/gba/linked.c', 'tools/gba/call.c', 'tools/gba/clock-check.c', 'tools/gba/on-windows.h', 'tools/gba/ran.h', 'tools/gba/used.h', 'tools/lib/explore.h', 'kit/gba/c/clock.c', 'kit/gba/c/clock.h', 'tools/gba/windows.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: matrix.part == 'functions' || matrix.part == 'tasks'
+        if: matrix.part == 'functions' || matrix.part == 'tasks' || matrix.part == 'proofs'
         with:
-          path: |
-            .dreamports/gba/agbcc
-            .dreamports/gba/agbcc.exe
-            .dreamports/gba/old_agbcc
-            .dreamports/gba/old_agbcc.exe
-            .dreamports/gba/agbcc.json
+          path: .dreamports/agbcc/
           key: gba-agbcc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/gba/agbcc.mjs', 'tools/gba/windows.mjs') }}
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: matrix.part == 'consoles' || matrix.part == 'part tasks nes'

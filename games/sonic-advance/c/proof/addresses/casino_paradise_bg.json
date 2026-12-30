@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "gRefCollision": "03005A0C",
+    "PlayerCreateEffect": "080403A8",
+    "TaskDestructor_PlayerEffect": "08040455"
+  }
+}

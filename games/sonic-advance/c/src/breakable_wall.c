@@ -6,6 +6,7 @@
 #include "sprite.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 
 // its tiles, in 8 by 8 blocks
 #define TILES_BREAKABLE_WALL 32
@@ -110,6 +111,7 @@ void Task_BreakableWall(void) {
   worldX = TO_WORLD_POS(wall->base.meX, wall->base.regionX);
   worldY = TO_WORLD_POS(me->y, wall->base.regionY);
 
+  TIME(0x08027A54, 0x08027AA4, 0x08027AC5u, IW, IW, IW, IW, IW, EW, IW);
   i = 0;
   do {
     if (gGameMode > 1 && (s8)me->x == MAP_ENTITY_SET_OFF_ELSEWHERE) {
@@ -122,51 +124,163 @@ void Task_BreakableWall(void) {
       wall->speedX = 0;
       gCurTask->main = CODE(Task_BreakableWall2);
       m4aSongNumStart(SE_CRUMBLING_PLATFORM);
-    } else if (Coll_Player_Gate(s, worldX, worldY, &PLAYER_AT(i), 1) & 8) {
-      m4aSongNumStart(SE_CRUMBLING_PLATFORM);
-      gCurTask->main = CODE(Task_BreakableWall2);
-      wall->timer = 0;
-      wall->speedX = PLAYER_AT(i).speedAirX >> 1;
-
-      if (wall->speedX == 0) {
-        wall->speedX = worldX < (PLAYER_AT(i).x >> 8) ? -256 : 256;
-      }
-
-      if ((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(i).unk28 == (u32)s) {
-        PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
-        PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
-      }
-
-      if ((s8)gUnknown_03005088 == 2) {
-        if ((gStagePartner.moveState & MOVESTATE_STOOD_ON_OBJ) && gStagePartner.unk28 == (u32)s) {
-          gStagePartner.moveState &= ~MOVESTATE_STOOD_ON_OBJ;
-          gStagePartner.moveState |= MOVESTATE_IN_AIR;
+    } else {
+      // (for the console's time: a game of one console, the character's call, the first's on from its own test)
+#ifndef MATCHING
+      if (gGameMode <= 1) {
+        TIME(0x08027AC4, 0x08027ACA, 0x08027B75u, IW);
+        if (i == 0) {
+          TIME(0x08027B74, 0x08027B88, 0x08027B8Du);
+          TIME(0x08027B8C, 0x08027B98, 0x0800AFDDu);
+        } else {
+          TIME(0x08027B74, 0x08027B98, 0x0800AFDDu);
         }
       }
+#endif
+      if (Coll_Player_Gate(s, worldX, worldY, &PLAYER_AT(i), 1) & 8) {
+        TIME(0x08027B9A, 0x08027BA0, 0x08027BA3u);
+        TIME(0x08027BA2, 0x08027BA6, 0x080977E5u);
+        m4aSongNumStart(SE_CRUMBLING_PLATFORM);
+        gCurTask->main = CODE(Task_BreakableWall2);
+        wall->timer = 0;
+        TIME(0x08027BA8, 0x08027BB6, i == 0 ? 0x08027BD1u : 0x08027BB9u, IW, IW, IW);
+        wall->speedX = PLAYER_AT(i).speedAirX >> 1;
+#ifndef MATCHING
+        if (i == 0) {
+          TIME(0x08027BD0, 0x08027BDC, wall->speedX != 0 ? 0x08027C07u : 0x08027BDFu, IW, IW);
+        } else {
+          TIME(0x08027BB8, 0x08027BBE, 0x08027BD5u, IW);
+          TIME(0x08027BD4, 0x08027BDC, wall->speedX != 0 ? 0x08027C07u : 0x08027BDFu, IW);
+        }
+        if (wall->speedX == 0) {
+          bool32 left = worldX < (PLAYER_AT(i).x >> 8);
+          if (i == 0) {
+            TIME(0x08027BDE, 0x08027BE4, 0x08027BF3u);
+            TIME(0x08027BF2, 0x08027BF8, left ? 0x08027BFBu : 0x08027C01u, IW);
+          } else {
+            TIME(0x08027BDE, 0x08027BEE, left ? 0x08027BFBu : 0x08027BF1u, IW);
+            if (!left) TIME(0x08027BF0, 0x08027BF0, 0x08027C01u);
+          }
+          if (left) {
+            TIME(0x08027BFA, 0x08027BFE, 0x08027C05u);
+            TIME(0x08027C04, 0x08027C08, i == 0 ? 0x08027C19u : 0x08027C0Bu, IW);
+          } else {
+            TIME(0x08027C00, 0x08027C08, i == 0 ? 0x08027C19u : 0x08027C0Bu, IW);
+          }
+        } else {
+          TIME(0x08027C06, 0x08027C08, i == 0 ? 0x08027C19u : 0x08027C0Bu);
+        }
+#endif
 
-      if (gGameMode > 1) {
-        struct RoomEventPlatform *roomEvent = CreateRoomEvent();
-        roomEvent->type = ROOMEVENT_PLATFORM_CHANGE;
-        roomEvent->x = wall->base.regionX;
-        roomEvent->y = wall->base.regionY;
-        roomEvent->id = wall->base.id;
-        roomEvent->action = 1;
+        if (wall->speedX == 0) {
+          wall->speedX = worldX < (PLAYER_AT(i).x >> 8) ? -256 : 256;
+        }
+
+#ifndef MATCHING
+        {
+          bool32 on = (PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) != 0;
+          bool32 onThis = on && PLAYER_AT(i).unk28 == (u32)s;
+          if (i == 0) {
+            TIME(0x08027C18, 0x08027C20, on ? 0x08027C23u : 0x08027C6Bu, IW);
+            if (on) {
+              TIME(0x08027C22, 0x08027C24, 0x08027C31u);
+              TIME(0x08027C30, 0x08027C34, onThis ? 0x08027C37u : 0x08027C6Bu, IW);
+            }
+            if (onThis) {
+              TIME(0x08027C36, 0x08027C38, 0x08027C49u);
+              TIME(0x08027C48, 0x08027C54, 0x08027C63u, IW, IW);
+              TIME(0x08027C62, 0x08027C68, 0x08027C6Bu, IW, IW);
+            }
+          } else {
+            TIME(0x08027C0A, 0x08027C14, on ? 0x08027C23u : 0x08027C17u, IW);
+            if (!on) TIME(0x08027C16, 0x08027C16, 0x08027C6Bu);
+            else {
+              TIME(0x08027C22, 0x08027C2C, onThis ? 0x08027C37u : 0x08027C2Fu, IW);
+              if (!onThis) TIME(0x08027C2E, 0x08027C2E, 0x08027C6Bu);
+            }
+            if (onThis) {
+              TIME(0x08027C36, 0x08027C46, 0x08027C53u, IW, IW);
+              TIME(0x08027C52, 0x08027C60, 0x08027C6Bu, IW, IW);
+            }
+          }
+        }
+#endif
+        if ((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(i).unk28 == (u32)s) {
+          PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+          PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+        }
+
+        TIME(0x08027C6A, 0x08027C72, (s8)gUnknown_03005088 == 2 ? 0x08027C75u : 0x08027C93u, IW);
+        if ((s8)gUnknown_03005088 == 2) {
+#ifndef MATCHING
+          {
+            bool32 on = (gStagePartner.moveState & MOVESTATE_STOOD_ON_OBJ) != 0;
+            TIME(0x08027C74, 0x08027C80, on ? 0x08027C83u : 0x08027C93u, IW);
+            if (on) TIME(0x08027C82, 0x08027C86, gStagePartner.unk28 == (u32)s ? 0x08027C89u : 0x08027C93u, IW);
+            if (on && gStagePartner.unk28 == (u32)s) TIME(0x08027C88, 0x08027C90, 0x08027C93u, IW);
+          }
+#endif
+          if ((gStagePartner.moveState & MOVESTATE_STOOD_ON_OBJ) && gStagePartner.unk28 == (u32)s) {
+            gStagePartner.moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+            gStagePartner.moveState |= MOVESTATE_IN_AIR;
+          }
+        }
+
+        TIME(0x08027C92, 0x08027C98, gGameMode > 1 ? 0x08027C9Bu : 0x08027CB1u, IW);
+        if (gGameMode > 1) {
+          struct RoomEventPlatform *roomEvent = CreateRoomEvent();
+          roomEvent->type = ROOMEVENT_PLATFORM_CHANGE;
+          roomEvent->x = wall->base.regionX;
+          roomEvent->y = wall->base.regionY;
+          roomEvent->id = wall->base.id;
+          roomEvent->action = 1;
+        }
+
+        break;
       }
-
-      break;
+#ifndef MATCHING
+      if (gGameMode <= 1) {
+        TIME(0x08027B9A, 0x08027BA0, 0x08027AB5u);
+        if (i + 1 < (s8)gUnknown_03005088) TIME(0x08027AB4, 0x08027AC0, 0x08027AC5u, IW);
+        else TIME(0x08027AB4, 0x08027AC2, 0x08027CB1u, IW);
+      }
+#endif
     }
   } while (++i < (s8)gUnknown_03005088);
 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME(0x08027CB0, 0x08027CD4, worldX > gStageCamera.x + 368 ? 0x08027CF5u : 0x08027CD7u, IW, IW, IW, IW, IW);
+#ifndef MATCHING
+  if (worldX <= gStageCamera.x + 368) {
+    TIME(0x08027CD6, 0x08027CDC, worldX < gStageCamera.x - 128 ? 0x08027CF5u : 0x08027CDFu);
+    if (worldX >= gStageCamera.x - 128) {
+      TIME(0x08027CDE, 0x08027CEA, worldY > gStageCamera.y + 288 ? 0x08027CF5u : 0x08027CEDu, IW);
+      if (worldY <= gStageCamera.y + 288)
+        TIME(0x08027CEC, 0x08027CF2, worldY >= gStageCamera.y - 128 ? 0x08027D41u : 0x08027CF5u);
+    }
+  }
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)) {
+    TIME(0x08027CF4, 0x08027D02, (u16)(s->x + 128) > 496 ? 0x08027D1Bu : 0x08027D05u, IW);
+    if ((u16)(s->x + 128) <= 496) {
+      TIME(0x08027D04, 0x08027D0C, s->y + 128 < 0 ? 0x08027D1Bu : 0x08027D0Fu, IW);
+      if (s->y + 128 >= 0) TIME(0x08027D0E, 0x08027D18, s->y <= 288 ? 0x08027D41u : 0x08027D1Bu, IW);
+    }
+  }
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, wall->base.meX);
+    TIME(0x08027D1A, 0x08027D26, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08027D28, 0x08027D28, 0x08027D47u);
+    TIME(0x08027D46, 0x08027D54, BACK);
     return;
   }
 
+  TIME(0x08027D40, 0x08027D44, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08027D46, 0x08027D54, BACK);
 }
 
 /** Task_BreakableWall2, 0x08027D58: the wall's tiles falling. Each tile, 4 across and 8 down, holds until

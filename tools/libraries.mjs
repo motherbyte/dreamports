@@ -36,6 +36,8 @@ import { basename, join, relative, sep } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from './lib/paths.mjs';
 import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { copyWith } from './lib/copies.mjs';
+import { HERE } from './lib/files.mjs';
+import { aboutNames, ADDRESSES, keptNames, nameFiles, pieceOf, writeKept } from './lib/proof-pieces.mjs';
 import { librariesFile, LIBRARY, libraryIds, namesOnly, readLibrary, versionLibraries } from './lib/libraries.mjs';
 import { asksForProofs, stateOf, stateText } from './lib/proofs.mjs';
 import { findReusableTwins } from './lib/reuse-twins.mjs';
@@ -110,7 +112,7 @@ export const STATES = ['bytes', 'memory', 'written', 'unwritten'];
  * copy's, which isn't here, so a proof counts by its twin's mark alone, as `proofs --check` counts it without one.
  */
 export function sharedCode(versions = keptVersions()) {
-  const libraries = libraryIds().map(readLibrary);
+  const libraries = libraryIds().map(id => readLibrary(id));
   const best = new Map(), takenBy = new Map();
   const keyOf = (id, library, f) => `${id}\n${library.id}\n${f.file ? inRepo(f.file) : ''}\n${f.name}`;
   for (const version of versions) {
@@ -250,7 +252,7 @@ async function findIn(version) {
   const kept = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { about: '', libraries: {} };
   const results = [];
   // a library of names alone, with no twin written yet, has nothing to find by
-  for (const library of libraryIds().map(readLibrary).filter(each => each.consoles.includes(original.console) && !namesOnly(each))) {
+  for (const library of libraryIds().map(id => readLibrary(id)).filter(each => each.consoles.includes(original.console) && !namesOnly(each))) {
     const found = await finder.find({ library, rom, codeMap, version });
     const written = library.functions.filter(f => f.file && (found.variant === null || library.variants.get(found.variant).includes(f.file))).length;
     console.log(`${library.id}${found.variant ? `, variant ${found.variant}` : ''}: ${count(found.functions.size)} of ${plural(written, 'function')} found`);
@@ -390,12 +392,10 @@ async function reuseTwins(fromVersion, toVersion, { write = false } = {}) {
     mkdirSync(join(gameFolder(toVersion), 'src'), { recursive: true });
     writeFileSync(targetFile, cText);
     if (Object.keys(found.discoveredAddresses).length) {
-      const addrFile = join(proofFolder(toVersion), 'addresses.json');
-      const existing = existsSync(addrFile) ? JSON.parse(readFileSync(addrFile, 'utf8')) : { about: `Names and addresses for ${toVersion}`, addresses: {} };
-      const merged = { ...(existing.addresses ?? {}) };
-      for (const [sym, val] of Object.entries(found.discoveredAddresses)) if (!Object.hasOwn(merged, sym)) merged[sym] = val;
-      mkdirSync(proofFolder(toVersion), { recursive: true });
-      writeFileSync(addrFile, `${JSON.stringify({ ...existing, addresses: merged }, null, 2)}\n`);
+      // the names go in the new file's own piece, but those the version gives an address already
+      const proof = `games/${toVersion}/proof`, names = keptNames(HERE, proof), piece = pieceOf(`src/reused_${fromGame}.c`);
+      for (const [name, address] of Object.entries(found.discoveredAddresses)) if (!names.has(name)) names.set(name, { address, piece });
+      writeKept(REPO, HERE, proof, ADDRESSES, nameFiles(proof, names, aboutNames(HERE, proof)));
     }
     console.log(`Applied to ${inRepo(targetFile)}. Next: run npm run dp -- match ${toVersion} ${inRepo(targetFile)} (or twin for unmatched functions).`);
   }

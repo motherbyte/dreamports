@@ -268,9 +268,26 @@ static int test_volume_and_mute(void) {
 
   dp_audio_set_muted(&audio, 1);
   ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  /* 5 ms (240 frames at 48 kHz) smooth gain ramp to 0.0f without hard step click. */
+  ASSERT_TRUE(out[0] > 0.15f && out[0] < 0.2f);
+  for (int i = 1; i < 240; i++) {
+    ASSERT_TRUE(out[i * 2] <= out[(i - 1) * 2] + 1e-6f);
+    ASSERT_TRUE(fabsf(out[i * 2] - out[(i - 1) * 2]) < 0.002f);
+  }
+  for (int i = 240; i < 256; i++) {
+    ASSERT_TRUE(out[i * 2] == 0.0f);
+    ASSERT_TRUE(out[i * 2 + 1] == 0.0f);
+  }
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
   for (int i = 0; i < 256 * 2; i++) ASSERT_TRUE(out[i] == 0.0f);
 
+  /* Unmute ramps smoothly back up to 0.2f over 5 ms without click. */
   dp_audio_set_muted(&audio, 0);
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  ASSERT_TRUE(out[0] > 0.0f && out[0] < 0.005f);
+  ASSERT_TRUE(fabsf(out[255 * 2] - 0.2f) < 1e-5f);
+  ASSERT_TRUE(fabsf(out[255 * 2 + 1] + 0.1f) < 1e-5f);
+
   dp_audio_set_volume(&audio, -3.0f);
   dp_audio_get_stats(&audio, &st);
   ASSERT_TRUE(st.volume == 0.0f);
@@ -278,6 +295,60 @@ static int test_volume_and_mute(void) {
   dp_audio_set_volume(&audio, 5.0f);
   dp_audio_get_stats(&audio, &st);
   ASSERT_TRUE(st.volume == 2.0f);
+
+  dp_audio_free(&audio);
+  return 0;
+}
+
+static int test_fade_clear_overrun_xfade_and_start_hold(void) {
+  dp_audio audio;
+  ASSERT_TRUE(dp_audio_init(&audio, 48000.0, 48000.0));
+  dp_audio_set_start_hold(&audio, 1);
+
+  /* Empty pulls under start hold produce silence with zero underruns. */
+  float out[512 * 2];
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  for (int i = 0; i < 256 * 2; i++) ASSERT_TRUE(out[i] == 0.0f);
+  dp_audio_stats st;
+  dp_audio_get_stats(&audio, &st);
+  ASSERT_TRUE(st.underruns == 0u);
+
+  /* Push less than target_frames/2 (1200): stays held on first pull. */
+  float l[2400], r[2400];
+  for (int i = 0; i < 2400; i++) { l[i] = 0.6f; r[i] = -0.6f; }
+  ASSERT_TRUE(dp_audio_push(&audio, l, r, 600));
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  ASSERT_TRUE(out[0] == 0.0f);
+  dp_audio_get_stats(&audio, &st);
+  ASSERT_TRUE(st.underruns == 0u && st.queued_frames == 600u);
+
+  /* Reaching target_frames/2 releases hold cleanly with zero underruns. */
+  ASSERT_TRUE(dp_audio_push(&audio, l, r, 800));
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  ASSERT_TRUE(fabsf(out[0] - 0.6f) < 1e-5f);
+  dp_audio_get_stats(&audio, &st);
+  ASSERT_TRUE(st.underruns == 0u);
+
+  /* Lock-free fade clear drops queued audio and fades smoothly to zero over 5 ms without underrun. */
+  dp_audio_fade_clear(&audio);
+  dp_audio_get_stats(&audio, &st);
+  ASSERT_TRUE(st.queued_frames == 0u);
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 300) == 300);
+  ASSERT_TRUE(out[0] > 0.5f && out[0] < 0.6f);
+  ASSERT_TRUE(out[299 * 2] == 0.0f);
+  dp_audio_get_stats(&audio, &st);
+  ASSERT_TRUE(st.underruns == 0u);
+
+  /* Active overrun crossfades smoothly from previous level (+0.6) to new level (-0.5). */
+  dp_audio_set_start_hold(&audio, 0);
+  ASSERT_TRUE(dp_audio_push(&audio, l, r, 2400));
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  for (int i = 0; i < 2400; i++) { l[i] = -0.5f; r[i] = 0.5f; }
+  for (int k = 0; k < 5; k++) ASSERT_TRUE(dp_audio_push(&audio, l, r, 2400));
+  ASSERT_TRUE(dp_audio_pull(&audio, out, 256) == 256);
+  /* First sample stays close to +0.6 (no hard step to -0.5), settling to -0.5 by frame 128. */
+  ASSERT_TRUE(out[0] > 0.4f && out[0] < 0.6f);
+  ASSERT_TRUE(fabsf(out[200 * 2] + 0.5f) < 1e-5f);
 
   dp_audio_free(&audio);
   return 0;
@@ -299,9 +370,10 @@ static int run_clock_skew_soak(double in_rate, double out_rate, double skew) {
   free(pre_l);
   free(pre_r);
 
-  float push_l[2048];
-  float push_r[2048];
-  float pull_out[2048 * 2];
+  float *push_l = (float *)malloc(2048u * sizeof(float));
+  float *push_r = (float *)malloc(2048u * sizeof(float));
+  float *pull_out = (float *)malloc(2048u * 2u * sizeof(float));
+  ASSERT_TRUE(push_l && push_r && pull_out);
   double in_acc = 0.0;
   double out_acc = 0.0;
   const double frame_hz = 60.0;
@@ -330,6 +402,10 @@ static int run_clock_skew_soak(double in_rate, double out_rate, double skew) {
     dp_audio_get_stats(&audio, &st);
     ASSERT_TRUE(fabs(st.rate_adjust) <= 0.005 + 1e-12);
   }
+
+  free(push_l);
+  free(push_r);
+  free(pull_out);
 
   dp_audio_get_stats(&audio, &st);
   ASSERT_TRUE(st.underruns == 0u);
@@ -460,6 +536,7 @@ int main(void) {
   if (test_underrun_and_recovery() != 0) return 1;
   if (test_overrun_cap() != 0) return 1;
   if (test_volume_and_mute() != 0) return 1;
+  if (test_fade_clear_overrun_xfade_and_start_hold() != 0) return 1;
   if (test_clock_skew_soak() != 0) return 1;
   if (test_pthread_spsc_concurrency() != 0) return 1;
   printf("audio tests passed\n");

@@ -59,7 +59,10 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
       while (*cmd < 0) {
 #ifndef MATCHING
         // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
-        if (gAnimCmdTable[~*cmd] == CODE(animCmd_GetTiles)) {
+        s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
+        AnimationCommandFunc timedCmd = gAnimCmdTable[~*cmd];
+        if (timedCmd == CODE(animCmd_GetTiles) || timedCmd == CODE(animCmd_GetPalette) || timedCmd == CODE(animCmd_JumpBack) ||
+            timedCmd == CODE(animCmd_End) || timedCmd == CODE(animCmd_AddHitbox)) {
           TIME(loopAt, 0x08003564, 0x0809984D, ROM);
           TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable[~*cmd]);
         } else {
@@ -151,14 +154,21 @@ s32 animCmd_GetTiles(void *cursor, struct Sprite *s) {
 /** 0x08004A84, animCmd_GetPalette: the command's colours go to the sprites' palette, unless the sprite keeps its own. */
 s32 animCmd_GetPalette(void *cursor, struct Sprite *s) {
   struct ACmd_GetPalette *cmd = cursor;
+#ifndef MATCHING
+  u32 sAt = (u32)s, cmdAt = (u32)cmd, tblAt = (u32)gRefSpriteTablesFull;
+#endif
 
   s->animCursor += 3;
+  TIME(0x08004A84, 0x08004A9A, (s->frameFlags & SPRITE_FLAG_MASK_18) ? 0x08004AD9u : 0x08004A9Du, sAt, sAt, sAt);
   if (!(s->frameFlags & SPRITE_FLAG_MASK_18)) {
     s32 paletteIndex = cmd->palId;
 
     DMA3_COPY32(&gRefSpriteTablesFull->palettes[paletteIndex * 16], &gObjPalette[s->palId * 16 + cmd->insertOffset], cmd->numColors * 2);
     gFlags |= 0x2;
+    TIME(0x08004A9C, 0x08004AD6, 0x08004AD9u, cmdAt, IW, tblAt, 0x040000D4u, sAt, cmdAt, 0x040000D8u, cmdAt, 0x040000DCu,
+         0x040000DCu, IW, IW);
   }
+  TIME(0x08004AD8, 0x08004ADE, BACK);
   return 1;
 }
 
@@ -174,9 +184,26 @@ struct ACmd_Hitbox {
 s32 animCmd_AddHitbox(void *cursor, struct Sprite *s) {
   struct ACmd_Hitbox *cmd = cursor;
   s32 index = cmd->hitbox.index & 0xF;
+#ifndef MATCHING
+  u32 sAt = (u32)s, cmdAt = (u32)cmd;
+#endif
 
   s->animCursor += 3;
   DMA3_COPY32(&cmd->hitbox, &s->hitboxes[index], 8);
+#ifndef MATCHING
+  {
+    int none = cmd->hitbox.left == 0 && cmd->hitbox.top == 0 && cmd->hitbox.right == 0 && cmd->hitbox.bottom == 0;
+    TIME(0x08003660, 0x0800368A, none ? 0x0800368Du : 0x080036A5u, cmdAt, sAt, sAt, DMA3, cmdAt);
+    if (none) TIME(0x0800368C, 0x08003698, 0x08003709u, sAt);
+    else {
+      TIME(0x080036A4, 0x080036AE, (s->frameFlags & 0x800) ? 0x080036B1u : 0x080036D9u, sAt);
+      if (s->frameFlags & 0x800) TIME(0x080036B0, 0x080036D6, 0x080036D9u, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt);
+      TIME(0x080036D8, 0x080036E2, (s->frameFlags & 0x400) ? 0x080036E5u : 0x08003709u, sAt);
+      if (s->frameFlags & 0x400) TIME(0x080036E4, 0x08003706, 0x08003709u, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt, sAt);
+    }
+    TIME(0x08003708, 0x0800370E, BACK);
+  }
+#endif
 
   if (cmd->hitbox.left == 0 && cmd->hitbox.top == 0 && cmd->hitbox.right == 0 && cmd->hitbox.bottom == 0) {
     s->hitboxes[index].index = -1;

@@ -372,9 +372,21 @@ void gba_sound_console_write(int reg, int value) {
   w->value = (uint8_t)value;
 }
 
-// the writes heard from the step at `at`: those in its 256 cycles or before
+static uint64_t chipAt;      // the console's time the chip has run to
+
+static void chip_until(uint64_t at) {
+  if (at > chipAt) { apu_run(&apu, (int)(at - chipAt)); chipAt = at; }
+}
+
+// the chip as the step at `at` samples it: run to the step, then each write in the step's 256 cycles or before taken at
+// its own cycle, as the emulator runs the chip up to a write before it takes it. A wave note's steps are counted from
+// the write that starts it, and the write that stops it decides whether a last one comes
 static void psg_until(uint64_t at) {
-  while (psgCount && psgWrites[psgFirst].when < at + APU_TICK) psg_take();
+  chip_until(at);
+  while (psgCount && psgWrites[psgFirst].when < at + APU_TICK) {
+    chip_until(psgWrites[psgFirst].when);
+    psg_take();
+  }
 }
 
 // With the console's time (gba_sound_console_fifo), each FIFO's samples from the kit's clock instead, each with the
@@ -410,7 +422,9 @@ void gba_sound_console_fifo(uint64_t from) {
   psgFirst = psgCount = 0;
   latchFirst[0] = latchFirst[1] = latchCount[0] = latchCount[1] = 0;
   fifoNow[0] = fifoNow[1] = 0;
-  stepAt = from & ~(uint64_t)(APU_TICK - 1);
+  stepAt = chipAt = from & ~(uint64_t)(APU_TICK - 1);
+  // the chip as the emulator has it, counted from power-on: a channel that stops holds its last level
+  apu_exact(&apu, (int)stepAt);
   gba_clock_on_fifo(fifo_latch);
 }
 
@@ -457,13 +471,15 @@ static void tick(void) {
   if (cycle >= nextFrame) { cycle -= nextFrame; nextFrame = FRAME_CYCLES; apu.late = cycle; frame(); }
   int n = console ? consoleSamples : engine.samples, i = n ? cycle / (FRAME_CYCLES / n) : 0;
   if (i >= n) i = n ? n - 1 : 0;
-  apu_run(&apu, APU_TICK);
   int out[2];
   if (console && fifoClock) {
     psg_until(stepAt);
     apu_mix(&apu, fifo_at(0, stepAt), fifo_at(1, stepAt), out);
     stepAt += APU_TICK;
-  } else apu_mix(&apu, n ? playing[i] : 0, n ? playing[n + i] : 0, out);
+  } else {
+    apu_run(&apu, APU_TICK);
+    apu_mix(&apu, n ? playing[i] : 0, n ? playing[n + i] : 0, out);
+  }
   curL = out[0]; curR = out[1];
   cycle += APU_TICK;
 }

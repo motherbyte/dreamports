@@ -153,14 +153,48 @@ static void test_settings_web_parity(const dp_theme_palette *light) {
   CHECK(dp_settings_ui_step_input(ui, 0u, 945, 280, 1) == DP_SETTINGS_ACT_MOTION_CALM, "click clears keyed");
   CHECK(ui->keyed == 0, "mouse click clears keyed");
 
-  /* 4-step 120 ms switch knob slide and 220 ms logo crossfade */
+  /* Directional switches (Left = OFF, Right = ON), slider bounds, Home/End, and inline Undo */
+  ui->focus = 0; /* Menu sounds is currently OFF */
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_SETTINGS_ACT_NONE &&
+        dp_settings_ui_last_sound(ui) == DP_UI_SND_EDGE, "Left on OFF switch emits EDGE");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE,
+        "Right on OFF switch turns ON");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_END, -1, -1, 0) == DP_SETTINGS_ACT_NONE && ui->focus == 15,
+        "End focuses Back");
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_HOME, -1, -1, 0) == DP_SETTINGS_ACT_NONE && ui->focus == 0,
+        "Home focuses Menu sounds");
+  dp_settings_ui_set_opened_by_key(ui, 1);
+  CHECK(ui->keyed == 1, "set_opened_by_key sets keyed");
+
+  /* Inline Undo link when choices were cleared */
+  dp_settings_ui_set_theme(ui, DP_THEME_SYSTEM, DP_THEME_MODE_LIGHT);
+  view.menu_sounds = 0;
+  view.touch_opacity = 60;
+  dp_settings_ui_set_undo_available(ui, 1);
+  dp_settings_ui_render(ui, &view, &f0);
+  ui->focus = 13;
+  CHECK(dp_settings_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_SETTINGS_ACT_UNDO_FORGET,
+        "Undo link fires DP_SETTINGS_ACT_UNDO_FORGET");
+  dp_settings_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
+
+  /* Memory note includes button opacity when != 60 */
+  view.touch_opacity = 80;
+  dp_settings_ui_render(ui, &view, &f0);
+  CHECK(strstr(ui->note_shown, "button opacity") != NULL, "memory note includes button opacity");
+  view.touch_opacity = 60;
+
+  /* 4-step 120 ms switch knob slide via shared dp_ui_draw_switch_ex */
+  dp_ui_motion_tick(16u, 0);
+  dp_settings_ui_render(ui, &view, &f0);
   view.menu_sounds = 1;
   dp_frame f_sw0, f_sw1, f_sw2;
   dp_settings_ui_render(ui, &view, &f_sw0);
   uint32_t h_sw0 = hash_frame(&f_sw0);
+  dp_ui_motion_tick(60u, 0);
   dp_settings_ui_tick(ui, 60u);
   dp_settings_ui_render(ui, &view, &f_sw1);
   uint32_t h_sw1 = hash_frame(&f_sw1);
+  dp_ui_motion_tick(80u, 0);
   dp_settings_ui_tick(ui, 80u);
   dp_settings_ui_render(ui, &view, &f_sw2);
   uint32_t h_sw2 = hash_frame(&f_sw2);
@@ -568,7 +602,7 @@ static void test_report_native(const dp_theme_palette *light, const dp_theme_pal
   CHECK(hash_frame(&f_dark) != h0, "report light vs dark differ");
 
   dp_report_ui_set_theme(ui, DP_THEME_LIGHT, DP_THEME_MODE_LIGHT);
-  dp_report_ui_step_input(ui, 0u, 640, 210, 0);
+  dp_report_ui_step_input(ui, 0u, 640, 325, 0);
   dp_report_ui_render(ui, NULL, &f_hov);
   CHECK(hash_frame(&f_hov) != h0, "report hover changes pixels");
 
@@ -613,6 +647,8 @@ static void test_catalog_inspect_viewbar_native(void) {
 
   /* Hover ViewBar [Esc <-] corner (42, 726) changes pixels cleanly */
   dp_catalog_ui_step_input(ui, cat, NULL, 0u, 42, 726, 0, &gidx);
+  dp_catalog_ui_render(ui, cat, &f1);
+  dp_ui_motion_tick(160u, 0);
   dp_catalog_ui_render(ui, cat, &f1);
   CHECK(hash_frame(&f1) != h0, "inspect ViewBar hover changes pixels");
 
@@ -821,6 +857,18 @@ static void test_catalog_game_page_details(void) {
       saw_lang_switch = 1;
       dp_frame f_lang;
       dp_catalog_ui_render(ui, cat, &f_lang);
+    } else if (!saw_lang_switch && saw_built_toggle) {
+      int before_r = ui->detail_item;
+      dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, &gidx);
+      if (ui->detail_item != before_r) {
+        int prev_l = ui->ins_lang_idx;
+        dp_catalog_ui_step_input(ui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, &gidx);
+        if (ui->ins_lang_idx != prev_l) {
+          saw_lang_switch = 1;
+          dp_frame f_lang;
+          dp_catalog_ui_render(ui, cat, &f_lang);
+        }
+      }
     }
   }
   CHECK(saw_article, "Article link fact opens external URL");
@@ -907,7 +955,13 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   dp_catalog_ui_render(cui, cat, &f_make);
   CHECK(f_make.width == 1280 && f_make.height == 760, "Make page renders at 1280x760");
 
-  /* Step from Play it as it is (0) to Copy prompt (1) and activate it */
+  /* Step from Play it as it is (0) through visual top-to-bottom Make stops:
+   * inline guide link (1), Copy prompt (2), Talk about it on GitHub (3) */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
+        "Inline guide link opens making guide URL");
+  CHECK(strstr(cui->open_url, "#make-a-dreamport") != NULL, "Inline guide link targets MAKE_GUIDE_URL");
+
   (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
   CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_COPY_TEXT,
         "Make copy button triggers DP_CATALOG_ACT_COPY_TEXT");
@@ -915,15 +969,10 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
         strstr(cui->copy_text, "Sonic Advance Dreamport") != NULL, "Make prompt text matches MakeCard.astro");
   CHECK(cui->ins_copied_ms > 0u, "Make copy button turns into copied checkmark");
 
-  /* Step to Talk about it on GitHub (2) and verify issue link, then inline coding agent guide (3) */
   (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
   CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
         "Talk about it on GitHub opens issue URL");
   CHECK(strstr(cui->open_url, "/issues/123") != NULL, "Talk link targets game issue #123");
-  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
-  CHECK(dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_OPEN_URL,
-        "Inline coding agent link opens making guide URL");
-  CHECK(strstr(cui->open_url, "#make-a-dreamport") != NULL, "Inline coding agent link targets MAKE_GUIDE_URL");
 
   /* Play it as it is (0) switches smoothly from Make page to Play page */
   cui->detail_item = 0;
@@ -952,7 +1001,30 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   CHECK(dp_about_ui_step_input(aui, DP_UI_ACTIVATE, -1, -1, 0) == DP_ABOUT_ACT_OPEN_URL,
         "About Enter activates focused inline link");
   CHECK(aui->open_url[0] != '\0', "About inline link populates open_url");
+  CHECK(dp_about_ui_step_input(aui, DP_UI_LEFT, -1, -1, 0) == DP_ABOUT_ACT_NONE && aui->focus_link == -1,
+        "About Left returns from prose link to nav");
+  CHECK(dp_about_ui_step_input(aui, DP_UI_THEME, -1, -1, 0) == DP_ABOUT_ACT_THEME,
+        "About Shift+M triggers theme toggle");
+  /* Right from nav focuses visible prose link in active section; End/scroll-spy highlights Contact */
+  dp_about_ui_jump_section(aui, DP_ABOUT_SEC_PRIVACY);
+  dp_about_ui_render(aui, &f_ad);
+  (void)dp_about_ui_step_input(aui, DP_UI_RIGHT, -1, -1, 0);
+  CHECK(aui->focus_link >= 0, "About Right enters visible prose link");
+  (void)dp_about_ui_step_input(aui, DP_UI_LEFT, -1, -1, 0);
+  CHECK(dp_about_ui_scroll_pixels(aui, 100000) == 1 && aui->active_sec == DP_ABOUT_SEC_CONTACT,
+        "About bottom scroll-spy highlights final section");
+  /* Narrow 400x700 renders compact horizontal section strip cleanly */
+  dp_about_ui_set_viewport(aui, 400, 700);
+  dp_about_ui_render(aui, &f_ad);
+  CHECK(f_ad.width == 400 && f_ad.height == 700, "About narrow renders compact strip");
+  dp_about_ui_set_viewport(aui, 1280, 760);
   CHECK(dp_about_ui_step_input(aui, DP_UI_BACK, -1, -1, 0) == DP_ABOUT_ACT_BACK, "About Back exits");
+  dp_about_ui_begin_close(aui, DP_MOTION_FULL);
+  dp_about_ui_tick(aui, 80u);
+  uint32_t mid_close_ms = aui->view_ms;
+  dp_about_ui_begin_close(aui, DP_MOTION_FULL);
+  CHECK(aui->view_ms == mid_close_ms, "About begin_close guards re-entry");
+  CHECK(dp_about_ui_step_input(aui, DP_UI_BACK, -1, -1, 0) == DP_ABOUT_ACT_NONE, "About ignores input while closing");
   dp_about_ui_free(aui);
   free(aui);
 
@@ -968,8 +1040,8 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   pv.catalog = cat;
   dp_frame f_pl, f_pd;
   dp_profile_ui_render(pui, &pv, NULL, &f_pl);
-  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count == 7,
-        "Signed-out Profile door renders 7 stops (browser, code, privacy, export, import, get, view)");
+  CHECK(f_pl.width == 1280 && f_pl.height == 760 && pui->stop_count == 8,
+        "Signed-out Profile door renders 8 stops (browser, code, privacy, saves, export, import, get, view)");
   uint32_t h_pl = hash_frame(&f_pl);
   int saw_export = 0, saw_import = 0, saw_get = 0, saw_priv = 0, saw_troph = 0;
   for (int i = 0; i < pui->stop_count; i++) {
@@ -980,14 +1052,32 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   }
   CHECK(saw_export && saw_import && saw_get && saw_priv,
         "Signed-out Profile door exposes Export, Import, Get games, and Your privacy");
-  /* Signed-in view (#pf-in) renders Sync switch, per-game Achievements, This device, and footer */
+  /* Signed-in view (#pf-in) renders Sync switch, per-game Achievements, This device, and inline Sign out confirm */
   pv.signed_in = 1;
   pv.player_name = "alice";
   dp_profile_ui_render(pui, &pv, NULL, &f_pd);
+  int signout_stop = -1;
   for (int i = 0; i < pui->stop_count; i++) {
     if (pui->stop_act[i] == DP_PROFILE_ACT_GAME_TROPHIES) saw_troph = 1;
+    if (pui->stop_act[i] == DP_PROFILE_ACT_SIGN_OUT) signout_stop = i;
   }
-  CHECK(saw_troph, "Signed-in Profile exposes game Trophies link");
+  CHECK(saw_troph && signout_stop >= 0, "Signed-in Profile exposes game Trophies and Sign out");
+  pui->focus = signout_stop;
+  CHECK(dp_profile_ui_step_input(pui, &pv, NULL, DP_UI_ACTIVATE, -1, -1, 0) == DP_PROFILE_ACT_NONE &&
+        pui->confirm_sign_out == 1, "Sign out opens inline confirmation");
+  CHECK(dp_profile_ui_step_input(pui, &pv, NULL, DP_UI_BACK, -1, -1, 0) == DP_PROFILE_ACT_NONE &&
+        pui->confirm_sign_out == 0, "Back cancels Sign out confirmation");
+  dp_profile_ui_render(pui, &pv, NULL, &f_pd);
+  pui->focus = signout_stop;
+  (void)dp_profile_ui_step_input(pui, &pv, NULL, DP_UI_ACTIVATE, -1, -1, 0);
+  (void)dp_profile_ui_step_input(pui, &pv, NULL, DP_UI_RIGHT, -1, -1, 0);
+  CHECK(dp_profile_ui_step_input(pui, &pv, NULL, DP_UI_ACTIVATE, -1, -1, 0) == DP_PROFILE_ACT_SIGN_OUT,
+        "Confirming Sign out returns DP_PROFILE_ACT_SIGN_OUT");
+  CHECK(dp_profile_ui_step_input(pui, &pv, NULL, DP_UI_THEME, -1, -1, 0) == DP_PROFILE_ACT_THEME,
+        "Profile Shift+M triggers theme toggle");
+  /* Save/restore focus and scroll across Player mode */
+  pui->focus = 2;
+  pui->scroll_px = 40;
   pv.signed_in = 0;
   dp_profile_ui_set_theme(pui, DP_THEME_DARK, DP_THEME_MODE_DARK);
   dp_profile_ui_render(pui, &pv, NULL, &f_pd);
@@ -1004,12 +1094,27 @@ static void test_make_about_profile_ui(const dp_theme_palette *light, const dp_t
   plv->games[0].earned_count = 1u;
   snprintf(plv->games[0].items[0].title, sizeof plv->games[0].items[0].title, "First Act");
   plv->games[0].items[0].earned_ms = 1765152000000LL;
+  pui->focus = 3;
   dp_profile_ui_set_player_mode(pui, 1);
   dp_profile_ui_render(pui, &pv, plv, &f_pd);
   CHECK(pui->stop_count == 1 && pui->stop_act[0] == DP_PROFILE_ACT_OPEN_URL, "Player screen renders web link");
   CHECK(dp_profile_ui_step_input(pui, &pv, plv, DP_UI_ACTIVATE, -1, -1, 0) == DP_PROFILE_ACT_OPEN_URL, "Player link activates");
   CHECK(strstr(pui->open_url, "/players/alice/") != NULL, "Player link opens public player URL");
   CHECK(dp_profile_ui_step_input(pui, &pv, plv, DP_UI_BACK, -1, -1, 0) == DP_PROFILE_ACT_BACK, "Player Back exits");
+  dp_profile_ui_set_player_mode(pui, 0);
+  CHECK(pui->focus == 3, "Leaving Player mode restores prior Profile focus");
+  /* Narrow 360x640 renders date stacked below description cleanly */
+  dp_profile_ui_set_viewport(pui, 360, 640);
+  dp_profile_ui_set_player_mode(pui, 1);
+  dp_profile_ui_render(pui, &pv, plv, &f_pd);
+  CHECK(f_pd.width == 360 && f_pd.height == 640, "Player narrow 360x640 renders cleanly");
+  dp_profile_ui_begin_close(pui, DP_MOTION_FULL);
+  dp_profile_ui_tick(pui, 80u);
+  uint32_t pf_mid_ms = pui->view_ms;
+  dp_profile_ui_begin_close(pui, DP_MOTION_FULL);
+  CHECK(pui->view_ms == pf_mid_ms, "Profile begin_close guards re-entry");
+  CHECK(dp_profile_ui_step_input(pui, &pv, plv, DP_UI_BACK, -1, -1, 0) == DP_PROFILE_ACT_NONE,
+        "Profile ignores input while closing");
   free(plv);
 
   dp_profile_ui_free(pui);
@@ -1125,9 +1230,9 @@ static void test_motion_fades_press_labels(const dp_theme_palette *light) {
   dp_catalog_ui_tick(cui, cat, 360u);
   CHECK(cui->nudge_ms == 0u, "checkbox nudge finishes cleanly");
 
-  /* Step from STOP_PLAY (1) -> STOP_EXTRA 0 (2) -> STOP_EXTRA 1 (3) -> starts 220 ms panel animation */
-  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
-  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_DOWN, -1, -1, 0, NULL);
+  /* Step from STOP_PLAY (left col) -> STOP_EXTRA 0 (right col) -> STOP_EXTRA 1 -> starts 220 ms panel animation */
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, NULL);
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_RIGHT, -1, -1, 0, NULL);
   CHECK(cui->extra_sel == 1 && cui->ex_anim_ms > 0u, "switching extra starts 220 ms rise/fade animation");
   dp_catalog_ui_tick(cui, cat, 100u);
   dp_catalog_ui_render(cui, cat, &f_nudge);
@@ -1148,17 +1253,24 @@ static void test_motion_fades_press_labels(const dp_theme_palette *light) {
   dp_catalog_ui_tick(cui, cat, 400u);
   CHECK(cui->mk_others_dir == 0, "Other languages close glide settles cleanly");
 
-  /* Empty row activation starts 300 ms horizontal card shake */
+  /* Empty catalog opens Get games; filtered empty row starts 300 ms horizontal card shake */
   dp_catalog *empty_cat = (dp_catalog *)calloc(1u, sizeof *empty_cat);
   CHECK(empty_cat != NULL, "alloc empty_cat");
   dp_catalog_ui_free(cui);
   dp_catalog_ui_init(cui, empty_cat);
   dp_catalog_ui_set_size(cui, 1280, 760);
-  (void)dp_catalog_ui_step_input(cui, empty_cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
+  CHECK(dp_catalog_ui_step_input(cui, empty_cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL) == DP_CATALOG_ACT_GET_GAMES,
+        "empty catalog activation opens Get games");
+  dp_catalog_ui_free(cui);
+  dp_catalog_ui_init(cui, cat);
+  dp_catalog_ui_set_size(cui, 1280, 760);
+  cui->search_active = 1;
+  snprintf(cui->search_query, sizeof cui->search_query, "zzzz-no-match");
+  (void)dp_catalog_ui_step_input(cui, cat, NULL, DP_UI_ACTIVATE, -1, -1, 0, NULL);
   CHECK(cui->shake_ms > 0u && cui->last_sound == DP_UI_SND_EMPTY, "empty row activation starts 300 ms shake");
-  dp_catalog_ui_tick(cui, empty_cat, 100u);
-  dp_catalog_ui_render(cui, empty_cat, &f_nudge);
-  dp_catalog_ui_tick(cui, empty_cat, 300u);
+  dp_catalog_ui_tick(cui, cat, 100u);
+  dp_catalog_ui_render(cui, cat, &f_nudge);
+  dp_catalog_ui_tick(cui, cat, 300u);
   CHECK(cui->shake_ms == 0u, "card shake settles cleanly");
   free(empty_cat);
 

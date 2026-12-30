@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import { clipLinks } from '../lib/clips.mjs';
-import { changesOf, recordLines, recordLinks, framesOf, recordProblems, stateAt, treesNow, versionIn } from '../lib/same-proof.mjs';
+import { changesOf, recordLines, recordLinks, framesOf, recordProblems, stateAt, treesNow, versionIn, writtenOnMain } from '../lib/same-proof.mjs';
 import { foreignLinks, keepClip, keepProof, missingLines, savedLines, stillGood } from '../share.mjs';
 import { checkClips } from '../clips-check.mjs';
 import { REPO } from '../lib/paths.mjs';
@@ -17,7 +17,7 @@ const LINK = 'https://someone.github.io/dreamports/clips/a-game/c/2026-11-10-abc
 const site = files => async url => files[url] ?? null;
 const published = each => Buffer.from(JSON.stringify(each));
 
-test('a whole proof of the commit\'s own files, whose progress.json is main\'s, stands in for a clip', () => {
+test('a whole proof of the commit\'s own files, whose results are main\'s, stands in for a clip', () => {
   assert.deepEqual(recordProblems(record(), V, state()), []);
 });
 
@@ -126,6 +126,11 @@ test('share keeps a record\'s line with the branch\'s clips, and lets it go once
   assert.deepEqual(stillGood(none, 'enh/1-a', 'c'.repeat(40), null, () => null, () => false).proofs, []);
 });
 
+test('what main writes in a game\'s folder from its other files is known from the rest (#2774, #2781)', () => {
+  for (const path of ['games/a-game/README.md', 'games/a-game/proof/port-map.json', 'games/a-game/c/proof/port-map.json', 'games/a-game/c/proof/progress.json']) assert.ok(writtenOnMain(path), path);
+  for (const path of ['games/a-game/entry.md', 'games/a-game/c/proof/results/progress.json', 'games/a-game/c/src/port-map.json', 'kit/gba/README.md', 'games/a-game/c/src/data/README.md']) assert.ok(!writtenOnMain(path), path);
+});
+
 test('the files as they are now are named as a commit of them would be', t => {
   const git = (...args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' }).trim();
   if (git('status', '--porcelain', '--', 'games/sonic-battle', 'kit')) return t.skip('games/sonic-battle or kit has changes not committed');
@@ -133,10 +138,13 @@ test('the files as they are now are named as a commit of them would be', t => {
   assert.deepEqual(treesNow('sonic-battle/c'), stateAt('sonic-battle/c', 'HEAD', 'HEAD').trees);
   // and reading them leaves the folder's own index alone
   assert.equal(git('status', '--porcelain'), before);
-  // the tree without its notes is one of its own, where the game has notes, and the same tree where it has none
-  const trees = treesNow('sonic-battle/c'), notes = git('ls-tree', '--name-only', 'HEAD:games/sonic-battle/').split('\n').includes('notes');
+  // the tree without its notes and what main writes is one of its own
+  const trees = treesNow('sonic-battle/c');
   assert.match(trees.played, /^[0-9a-f]{40}$/);
-  assert.equal(trees.played !== trees.game, notes);
+  assert.notEqual(trees.played, trees.game);
+  const played = git('ls-tree', '-r', '--name-only', trees.played).split('\n');
+  for (const kept of ['c/proof/results/amy-air.json', 'c/src/main.c', 'proof/code-map.json', 'entry.md']) assert.ok(played.includes(kept), kept);
+  assert.deepEqual(played.filter(path => /^notes\/|proof\/(?:port-map|progress)\.json$|README\.md$/.test(path)), []);
   const held = stateAt('sonic-battle/c', 'HEAD', 'HEAD');
   assert.equal(held.progress, held.mains);
   assert.ok(held.recordings > 0);

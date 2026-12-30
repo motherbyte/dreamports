@@ -771,6 +771,12 @@ void sa2__sub_8024F74(struct StagePlayer *p, struct PlayerSpriteInfo *inPsi) {
       TIME(0x08046B44, 0x08046B4E, asx != 0 ? 0x08046B55u : 0x08046B51u, IW, IW);
       if (asx == 0) TIME(0x08046B50, 0x08046B52, asy != 0 ? 0x08046B55u : 0x08046B65u);
       if (asx != 0 || asy != 0) {
+        // the BIOS's ArcTan2, from its stub's swi, and the stub's way back
+        TIME(0x08046B54, 0x08046B56, 0x080997D9u);
+#ifndef MATCHING
+        gba_clock_swi(0x080997D8, 0x0A, (u32)asx, (u32)asy, 0, NULL);
+#endif
+        TIME(0x080997DA, 0x080997DA, BACK);
         shift = (ArcTan2(asx, asy) >> 8) + 64;
         TIME(0x08046B58, 0x08046B62, 0x08046B71u);
       } else {

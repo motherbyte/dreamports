@@ -151,7 +151,7 @@ const env = makeEnv(db);
 await worker.fetch(new Request(`${ORIGIN}/api/me`), env);
 
 beforeEach(() => {
-  for (const table of ['achievements', 'app_tokens', 'app_grants', 'ways', 'sessions', 'newcomers', 'players']) {
+  for (const table of ['achievements', 'app_tokens', 'app_grants', 'ways', 'sessions', 'newcomers', 'players', 'reports']) {
     db.sqlite.exec(`DELETE FROM ${table}`);
   }
 });
@@ -530,4 +530,61 @@ test('POST /api/reports accepts desktop native requests without Origin while blo
     env,
   );
   assert.equal(badFetchSite.status, 403);
+});
+
+test('a signed-in launcher\'s report needs no Turnstile, and is counted by its player with nothing of who it was', async () => {
+  const player = await seedPlayer(db);
+  const token = `dpa_${'k'.repeat(43)}`, now = Date.now();
+  db.sqlite.prepare('INSERT INTO app_tokens (id, hash, player, label, created, used, expires) VALUES (?, ?, ?, ?, ?, NULL, ?)')
+    .run('t_alice', sha256B64(token), player.id, 'Test', now, now + 86_400_000);
+  db.sqlite.exec('DELETE FROM reports');
+  const live = { ...makeEnv(db), TURNSTILE_SITEKEY: 'a-site-key', TURNSTILE_SECRET: 'a-secret' };
+  let from = 0;
+  const send = (frames, bearer) => postApp(live, '/api/reports', { report: { game: 'mega-man/c', reason: 'looked', frames, buttons: ['A'], held: '0.0,1e.1' }, token: '' },
+    { 'CF-Connecting-IP': `192.0.2.${++from}`, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) });
+
+  assert.equal((await send(400)).status, 403, 'nobody signed in, and no word from Turnstile');
+  assert.equal((await send(400, `dpa_${'x'.repeat(43)}`)).status, 403, 'nor with a sign-in that isn\'t one');
+  for (let i = 0; i < 5; i++) assert.equal((await send(400 + i, token)).status, 201);
+  assert.equal((await send(500, token)).status, 429, 'the hour\'s limit is the player\'s, wherever they send from');
+  const kept = db.sqlite.prepare('SELECT * FROM reports').all();
+  assert.equal(kept.length, 5);
+  assert.equal(new Set(kept.map((row) => row.sender)).size, 1);
+  assert.ok(![player.id, player.name, token, '192.0.2.'].some((word) => JSON.stringify(kept).includes(word)));
+});
+
+test('/report/ gives a launcher\'s report back inside its own page, and only one posted from this computer', async () => {
+  const page = '<!doctype html><html><body><h1>Report a problem</h1></body></html>';
+  const paged = { ...makeEnv(db), ASSETS: { fetch: async (req) => (new URL(req.url).pathname === '/report/'
+    ? new Response(req.method === 'GET' ? page : null, { headers: { 'Content-Type': 'text/html', 'Content-Security-Policy': 'default-src \'self\'', ETag: '"built"', 'Content-Length': '999' } })
+    : new Response('Not found', { status: 404 })) } };
+  const report = { game: 'mega-man/c', reason: 'looked', start: 'a=1&b=2', keptSave: true, saves: [{ key: 'mega-man.save', packed: 'S0xKBgA=' }], frames: 400, buttons: ['A'], held: '0.0,1e.1' };
+  const post = (origin, body, headers = {}) => worker.fetch(new Request(`${ORIGIN}/report/`, { method: 'POST', headers: { ...(origin ? { Origin: origin } : {}), ...headers }, body }), paged);
+  const inside = async (answer) => JSON.parse(/<script type="application\/json" id="dp-report">(.*?)<\/script><\/body>/.exec(await answer.text())[1]);
+  const form = (value) => new URLSearchParams({ report: typeof value === 'string' ? value : JSON.stringify(value) });
+
+  const given = await post('http://127.0.0.1:41234', form(report));
+  assert.equal(given.status, 200);
+  assert.equal(given.headers.get('Cache-Control'), 'no-store');
+  assert.equal(given.headers.get('ETag'), null);
+  assert.equal(given.headers.get('Content-Length'), null);
+  assert.match(given.headers.get('Content-Security-Policy'), /default-src 'self'/);
+  assert.deepEqual(await inside(given), { report });
+
+  for (const origin of [null, 'null', 'https://evil.example', 'http://127.0.0.1.evil.example', 'http://127.0.0.1:41234.evil.example', 'https://127.0.0.1:41234', ORIGIN]) {
+    const refused = await post(origin, form(report));
+    assert.equal(refused.status, 403, String(origin));
+    assert.deepEqual(Object.keys(await inside(refused)), ['error'], String(origin));
+  }
+  for (const value of ['', 'null', '{', '</script><script>alert(1)</script>', { ...report, reason: '</script>' }, { ...report, game: '../x' }]) {
+    const wrong = await post('http://127.0.0.1:41234', form(value));
+    assert.equal(wrong.status, 400);
+    const text = await wrong.clone().text();
+    assert.equal(text.match(/<\/script>/g).length, 1, 'nothing sent can end the page\'s own script');
+    assert.deepEqual(Object.keys(await inside(wrong)), ['error']);
+  }
+  assert.equal((await post('http://127.0.0.1:41234', form('x'.repeat(300_000)))).status, 413);
+  const byHand = await worker.fetch(new Request(`${ORIGIN}/report/`), paged);
+  assert.equal(await byHand.text(), page, 'opened by hand it\'s the page as built');
+  assert.equal(db.sqlite.prepare('SELECT COUNT(*) AS n FROM reports').get().n, 0, 'and it keeps nothing');
 });

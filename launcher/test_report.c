@@ -9,6 +9,7 @@
 #include "report.h"
 #include "report_ui.h"
 #include "controls.h"
+#include "net.h"
 #include "profile.h"
 #include "profile_archive.h"
 #include "theme.h"
@@ -27,6 +28,57 @@ static int fail(const char *msg) {
 }
 
 #define CHECK(cond, msg) do { if (!(cond)) return fail(msg); } while (0)
+
+/** Asks the page server for `path` as a browser does, into `res`. Returns 1 when it answered. */
+static int ask_page(const char *url, const char *path, dp_http_res *res) {
+  char origin[64];
+  const char *slash = strchr(url + strlen("http://"), '/');
+  if (!slash || (size_t)(slash - url) >= sizeof origin) return 0;
+  memcpy(origin, url, (size_t)(slash - url));
+  origin[slash - url] = '\0';
+  dp_http_req req;
+  memset(&req, 0, sizeof req);
+  req.method = "GET";
+  req.server_url = origin;
+  req.path_query = path ? path : slash;
+  req.accept = "text/html";
+  req.timeout_ms = 3000;
+  char err[256];
+  memset(res, 0, sizeof *res);
+  return dp_http_request(&req, res, err, sizeof err);
+}
+
+static int test_hand_over(const dp_report_session *rec) {
+  char url[96], other[96], err[256];
+  dp_http_res res;
+  CHECK(dp_net_serve_end(0) == 1, "nothing is being served");
+  CHECK(dp_report_hand_over(rec, DP_REPORT_REASON_STOPPED, "https://dreamports.net/", url, sizeof url, err, sizeof err), "page served");
+  CHECK(strncmp(url, "http://127.0.0.1:", 17u) == 0 && strlen(strrchr(url, '/')) == 23u, "at this computer, by a word of 22 letters");
+  CHECK(ask_page(url, "/", &res) && res.status_code == 404 && !strstr(res.body, "report"), "nothing without the word");
+  dp_http_res_free(&res);
+  CHECK(ask_page(url, "/callback?code=1&state=2", &res) && res.status_code == 404, "nor at the sign-in's address");
+  dp_http_res_free(&res);
+  for (int i = 0; i < 2; i++) {
+    CHECK(ask_page(url, NULL, &res) && res.status_code == 200, "the page, as often as it's asked for");
+    CHECK(strstr(res.body, "<form method=\"post\" action=\"https://dreamports.net/report/\">") != NULL, "its form goes to the site");
+    CHECK(strstr(res.body, "&quot;reason&quot;:&quot;stopped&quot;") != NULL && !strstr(res.body, "\"reason\""), "with the report inside a field");
+    dp_http_res_free(&res);
+  }
+  /* another report takes the place of the one before */
+  CHECK(dp_report_hand_over(rec, DP_REPORT_REASON_LOOKED, "https://dreamports.net", other, sizeof other, err, sizeof err), "another page");
+  CHECK(strcmp(strrchr(url, '/'), strrchr(other, '/')) != 0, "at another address");
+  CHECK(!ask_page(url, NULL, &res) || res.status_code == 404, "the first is gone");
+  dp_http_res_free(&res);
+  CHECK(dp_net_serve_end(50) == 0, "no browser took it in the time given");
+  CHECK(!ask_page(other, NULL, &res), "and nobody answers any more");
+  CHECK(dp_report_hand_over(rec, DP_REPORT_REASON_LOOKED, "http://127.0.0.1:8787", other, sizeof other, err, sizeof err) &&
+          ask_page(other, NULL, &res) && res.status_code == 200, "a third");
+  dp_http_res_free(&res);
+  CHECK(dp_net_serve_end(5000) == 1, "taken, so there's nothing to wait for");
+  CHECK(!dp_report_hand_over(rec, DP_REPORT_REASON_LOOKED, "http://dreamports.net", other, sizeof other, err, sizeof err) && !other[0],
+        "never to a site that isn't secure");
+  return 0;
+}
 
 static int pack_save_cli(const char *path) {
   FILE *f = fopen(path, "rb");
@@ -240,7 +292,8 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(sf != NULL && fwrite("BEFORE_PLAY", 1u, 11u, sf) == 11u && fclose(sf) == 0, "write initial .sav");
 
   CHECK(dp_report_session_snapshot_save(rec, sav_path), "snapshot save");
-  CHECK(rec->kept_save == 1 && rec->initial_save_size == 11u, "captured 11 pre-session bytes");
+  CHECK(rec->kept_save == 1 && rec->save_attached == 1 && rec->omitted_save_bytes == 0u &&
+        rec->initial_save_size == 11u, "captured 11 pre-session bytes as attached");
   /* Overwrite save file on disk AFTER snapshot, as gameplay would. */
   sf = fopen(sav_path, "wb");
   CHECK(sf != NULL && fwrite("AFTER_GAMEPLAY", 1u, 14u, sf) == 14u && fclose(sf) == 0, "overwrite .sav");
@@ -281,7 +334,7 @@ static int run_self_tests(const char *tmp_dir) {
   free(prof_dir2);
   free(prof_dir1);
 
-  /* Over-128-KiB save snapshot degrades cleanly to kept_save=1, initial_save=NULL */
+  /* Over-128-KiB save snapshot degrades cleanly to kept_save=1, save_attached=0, omitted_save_bytes=size */
   memset(flash128, 0xAA, 0x20000u);
   sf = fopen(sav_path, "wb");
   CHECK(sf != NULL && fwrite(flash128, 1u, 0x20000u, sf) == 0x20000u && fwrite("X", 1u, 1u, sf) == 1u && fclose(sf) == 0,
@@ -289,9 +342,33 @@ static int run_self_tests(const char *tmp_dir) {
   dp_report_session *big_rec = (dp_report_session *)calloc(1u, sizeof *big_rec);
   CHECK(big_rec != NULL && dp_report_session_init(big_rec, &info, ""), "init big_rec");
   CHECK(dp_report_session_snapshot_save(big_rec, sav_path), "snapshot >128KiB save");
+  CHECK(big_rec->kept_save == 1 && big_rec->save_attached == 0 && big_rec->omitted_save_bytes == 0x20001u &&
+        big_rec->initial_save == NULL && big_rec->initial_save_size == 0u,
+        ">128KiB save sets omitted_save_bytes and save_attached=0 without payload");
+  for (uint32_t f = 0u; f < 300u; f++) CHECK(dp_report_session_record_frame(big_rec, 0u), "record big_rec frame");
+  char *big_json = NULL;
+  size_t big_json_len = 0u;
+  CHECK(dp_report_build_json(big_rec, DP_REPORT_REASON_LOOKED, 1, &big_json, &big_json_len, err, sizeof err),
+        "build json for >128KiB omitted save");
+  CHECK(strstr(big_json, "\"keptSave\":true") != NULL && strstr(big_json, "\"saves\":[]") != NULL,
+        ">128KiB json keeps wire keptSave:true with empty saves:[]");
+  free(big_json);
+
+  dp_report_session *cloned_big = (dp_report_session *)calloc(1u, sizeof *cloned_big);
+  CHECK(cloned_big != NULL && dp_report_session_clone(cloned_big, big_rec), "clone big_rec");
+  CHECK(cloned_big->save_attached == 0 && cloned_big->omitted_save_bytes == 0x20001u,
+        "clone preserves save_attached and omitted_save_bytes");
+  dp_report_session_free(cloned_big);
+  free(cloned_big);
+
+  /* Incompressible 32 KiB save (> 24000 packed base64 chars) sets save_attached=0 and omitted_save_bytes=32768 */
+  sf = fopen(sav_path, "wb");
+  CHECK(sf != NULL && fwrite(rand32, 1u, 32768u, sf) == 32768u && fclose(sf) == 0, "write incompressible 32KiB save");
+  CHECK(dp_report_session_snapshot_save(big_rec, sav_path), "snapshot incompressible 32KiB save");
+  CHECK(big_rec->kept_save == 1 && big_rec->save_attached == 0 && big_rec->omitted_save_bytes == 32768u &&
+        big_rec->initial_save != NULL && big_rec->initial_save_size == 32768u,
+        ">24000 b64 save marks save_attached=0 and omitted_save_bytes while keeping local copy");
   free(sav_path);
-  CHECK(big_rec->kept_save == 1 && big_rec->initial_save == NULL && big_rec->initial_save_size == 0u,
-        ">128KiB save sets kept_save without payload");
   dp_report_session_free(big_rec);
   free(big_rec);
   free(flash128);
@@ -313,14 +390,102 @@ static int run_self_tests(const char *tmp_dir) {
   CHECK(f_dark.pixels[0] != bg_light, "dark theme changes background pixels");
 
   CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "move focus down");
+  CHECK(dp_report_ui_take_sound(ui) == DP_UI_SND_MOVE, "focus down emits MOVE");
   CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE, "select reason 1");
+  CHECK(dp_report_ui_take_sound(ui) == DP_UI_SND_TICK, "selecting reason emits TICK");
   CHECK(ui->reason == DP_REPORT_REASON_SOUNDED, "reason updated to sounded");
-  /* at 640 wide the question over the reasons takes two lines, so the buttons are at 306 to 340 */
+  /* at 640 wide the question over the reasons takes two lines, so the buttons are at 308 to 342 */
   CHECK(dp_report_ui_step_input(ui, 0u, 120, 322, 1) == DP_REPORT_ACT_SAVE_FILE, "click Save as file");
   CHECK(dp_report_ui_step_input(ui, 0u, 380, 322, 1) == DP_REPORT_ACT_SEND, "click Send report");
   CHECK(dp_report_ui_step_input(ui, 0u, 595, 28, 1) == DP_REPORT_ACT_SOUND, "click top-right sound button");
   CHECK(dp_report_ui_step_input(ui, DP_UI_BACK, -1, -1, 0) == DP_REPORT_ACT_BACK, "back returns act_back");
+
+  /* 2D navigation: Reasons(0..3) <-> Action row (Save|Send via Left/Right) <-> Back without skipping */
+  dp_report_ui_init(ui, 1);
+  dp_report_ui_set_keyed(ui, 1);
+  CHECK(ui->keyed == 1, "set_keyed enables focus rings");
+  for (int i = 0; i < 4; i++) {
+    CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "down through reasons");
+  }
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT, "down past reason 3 lands on Save");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE, "right moves Save -> Send");
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT + 1, "focus on Send report");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE && dp_report_ui_take_sound(ui) == DP_UI_SND_EDGE,
+        "right past Send clamps with EDGE");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE, "down from Send reaches Back");
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT + 2, "focus on Back");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_REPORT_ACT_NONE, "up from Back returns to Send (preserved column)");
+  CHECK(ui->focus == (int)DP_REPORT_REASON_COUNT + 1, "preserved Send column");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_LEFT, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == (int)DP_REPORT_REASON_COUNT,
+        "left switches Send -> Save");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_HOME, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == 0, "Home jumps to reason 0");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_END, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == (int)DP_REPORT_REASON_COUNT + 2,
+        "End jumps to Back");
+
+  /* Disabled / in-flight / duplicate Send rejection */
+  ui->focus = (int)DP_REPORT_REASON_COUNT + 1; /* Send */
+  dp_report_ui_set_send_state(ui, 0, 0, 0);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EMPTY, "disabled send rejected with EMPTY");
+  dp_report_ui_set_send_state(ui, 1, 1, 0);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EMPTY, "in-flight sending rejected with EMPTY");
+  dp_report_ui_set_send_state(ui, 1, 0, 1);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EMPTY, "already-sent duplicate send rejected with EMPTY");
+  dp_report_ui_set_send_state(ui, 1, 0, 0);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_SEND, "valid send allowed");
+
+  /* Note kind differentiation and long path render */
+  dp_report_ui_set_note(ui, "Menu sounds: On", 0);
+  CHECK(ui->note_kind == 0, "info note uses dim kind 0");
+  dp_report_ui_set_note(ui, "Saved to /very/long/profile/directory/reports/sonic-advance-2026-12-29-report.json", 0);
+  CHECK(ui->note_kind == 1, "saved note uses ok kind 1");
+  dp_report_ui_render(ui, rec, &f_dark);
+  dp_report_ui_set_note(ui, "Could not save report.", 1);
+  CHECK(ui->note_kind == 2, "error note uses err kind 2");
+
+  /* Attachment card, "Include starting save" switch (focus = -1), and post-save "Open reports folder" */
+  dp_report_ui_init(ui, 1);
+  dp_report_ui_set_viewport(ui, 1280, 760);
+  dp_report_ui_sync_session(ui, rec);
+  CHECK(ui->can_toggle_save == 1 && dp_report_ui_include_save(ui) == 1, "attached save enables include_save by default");
+  CHECK(ui->last_input_count == rec->change_count && ui->est_payload_bytes > 0u, "attachment metadata synced");
+  uint32_t est_with_save = ui->est_payload_bytes;
+  /* Up from reason 0 moves to focus = -1 (Include starting save) when save is toggleable */
+  CHECK(dp_report_ui_step_input(ui, DP_UI_UP, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == -1,
+        "Up from Reason 0 focuses Include starting save switch");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_TOGGLE_SAVE,
+        "Activate toggles Include starting save");
+  CHECK(dp_report_ui_include_save(ui) == 0 && ui->est_payload_bytes < est_with_save,
+        "toggling save off updates include_save and shrinks payload estimate");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_DOWN, -1, -1, 0) == DP_REPORT_ACT_NONE && ui->focus == 0,
+        "Down from save switch returns to Reason 0");
+  dp_report_ui_render(ui, rec, &f_light);
+  CHECK(dp_report_ui_include_save(ui) == 0, "subsequent render preserves player's toggled-off include_save choice");
+  /* Post-save "Open reports folder" stays hidden until dp_report_ui_set_saved_folder() is called */
+  ui->focus = (int)DP_REPORT_REASON_COUNT + 1; /* Send */
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        dp_report_ui_take_sound(ui) == DP_UI_SND_EDGE, "Open reports folder hidden before set_saved_folder");
+  dp_report_ui_set_saved_folder(ui, "/tmp/demo/reports");
+  dp_report_ui_render(ui, rec, &f_light);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_RIGHT, -1, -1, 0) == DP_REPORT_ACT_NONE &&
+        ui->focus == (int)DP_REPORT_REASON_COUNT + 3, "Right from Send reaches revealed Open reports folder button");
+  CHECK(dp_report_ui_step_input(ui, DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_OPEN_FOLDER,
+        "activating Open reports folder emits DP_REPORT_ACT_OPEN_FOLDER");
+  /* Omitted >128 KiB save disables toggle cleanly */
+  dp_report_ui_set_save_omitted_bytes(ui, 0x20001u);
+  CHECK(ui->can_toggle_save == 0 && dp_report_ui_include_save(ui) == 0, "omitted save disables toggle");
+
+  /* Closing guard blocks input */
+  dp_report_ui_begin_close(ui, DP_MOTION_FULL);
+  CHECK(dp_report_ui_step_input(ui, DP_UI_BACK | DP_UI_ACTIVATE, -1, -1, 0) == DP_REPORT_ACT_NONE,
+        "input ignored while closing");
+  dp_report_ui_free(ui);
   free(ui);
+
+  /* 7. The page that hands a report to the player's browser, which nobody else can find */
+  if (test_hand_over(rec) != 0) return 1;
 
   dp_report_session_free(rec);
   free(rec);

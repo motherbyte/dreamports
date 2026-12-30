@@ -2594,6 +2594,16 @@ dialog.card[open] {
   font: 400 15px/24px var(--font);
 }
 
+/* the page a launcher's report is sent from: its words change in a place that doesn't, and the box of the check that
+   keeps robots out has a place only when it shows one */
+.lost--report p {
+  min-height: 48px;
+}
+
+.lost-check:empty {
+  display: none;
+}
+
 /* ---------- Phones ---------- */
 
 @media (max-width: 640px) {

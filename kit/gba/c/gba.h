@@ -347,6 +347,16 @@ void gba_sound_manager_call(int op, int a, int b, int c);
 void gba_sound_vsync_off(void);
 void gba_sound_vsync_on(void);
 
+// The link cable, for a game that drives the serial port itself in its multi-player mode (link.c, link.js).
+/** The game's own copy of the registers, by how far each is from 0x04000000, 0x400 bytes, and what runs its interrupt
+ *  function for the interrupts in `flags`, as IF has them, between two frames. */
+void gba_link_port(uint16_t *registers, void (*interrupt)(uint16_t flags));
+/** SIOCNT as the processor reads it, when the game's copy of it holds `kept`: `kept` itself with no cable. */
+uint16_t gba_link_control(uint16_t kept);
+/** Whether this console is on a cable, which then runs timer 3's interrupt as well as the port's: a game that tells the
+ *  clock what it writes (clock.h) leaves timer 3 out while it is. */
+int gba_linked(void);
+
 // what a game defines
 void game_start(void);
 void game_step(uint16_t keys);

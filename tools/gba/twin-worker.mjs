@@ -89,10 +89,12 @@ function give(image) {
   for (const { at, address, bytes } of REGIONS) memory.set(image.subarray(at, at + bytes), address);
 }
 
+const sharedImage = workerData.shared ? new Uint8Array(workerData.shared) : null;
+
 parentPort.on('message', message => {
   fresh();
-  if (message.set) {
-    give(message.set);
+  if (message.set || message.setShared) {
+    give(message.setShared ? sharedImage : message.set);
     parentPort.postMessage({ done: true });
     return;
   }
@@ -150,6 +152,11 @@ parentPort.on('message', message => {
   if (sp) stackPutBack(sp, saved);
   restoreArgs();
   fresh();
+  if (sharedImage) {
+    for (const { at, address, bytes } of REGIONS) sharedImage.set(memory.subarray(address, address + bytes), at);
+    parentPort.postMessage({ gave });
+    return;
+  }
   const image = new Uint8Array(IMAGE);
   for (const { at, address, bytes } of REGIONS) image.set(memory.subarray(address, address + bytes), at);
   parentPort.postMessage({ gave, image }, [image.buffer]);

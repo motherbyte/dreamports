@@ -951,44 +951,45 @@ static void shade_and_plot(
     sb = fb + (sb - fb) * f;
   }
 
-  uint32_t dst = color_buf[idx];
-  float dr = (float)(dst & 0xFFu) / 255.0f;
-  float dg = (float)((dst >> 8) & 0xFFu) / 255.0f;
-  float db = (float)((dst >> 16) & 0xFFu) / 255.0f;
-  float da = (float)((dst >> 24) & 0xFFu) / 255.0f;
-
   float or_ = sr, og = sg, ob = sb, oa = sa;
-  if (st->blend_mode == DP_GPU_BLEND_ALPHA) {
-    or_ = sr * sa + dr * (1.0f - sa);
-    og = sg * sa + dg * (1.0f - sa);
-    ob = sb * sa + db * (1.0f - sa);
-    oa = sa + da * (1.0f - sa);
-  } else if (st->blend_mode == DP_GPU_BLEND_ADDITIVE) {
-    or_ = sr * sa + dr;
-    og = sg * sa + dg;
-    ob = sb * sa + db;
-    oa = da;
-  } else if (st->blend_mode == DP_GPU_BLEND_SUBTRACTIVE) {
-    or_ = dr - sr * sa;
-    og = dg - sg * sa;
-    ob = db - sb * sa;
-    oa = da;
-  } else if (st->blend_mode == DP_GPU_BLEND_GENERAL) {
-    float scale = st->blend_scale > 0u ? (float)st->blend_scale / 255.0f : (128.0f / 255.0f);
-    float cf = st->blend_c == 0u ? (sa / scale) : st->blend_c == 1u ? (da / scale) : ((float)st->blend_fix / 128.0f);
-    float sc[3] = {sr, sg, sb};
-    float dc[3] = {dr, dg, db};
-    float oc[3] = {0.0f, 0.0f, 0.0f};
-    for (int ch = 0; ch < 3; ch++) {
-      float va = st->blend_a == 0u ? sc[ch] : st->blend_a == 1u ? dc[ch] : 0.0f;
-      float vb = st->blend_b == 0u ? sc[ch] : st->blend_b == 1u ? dc[ch] : 0.0f;
-      float vd = st->blend_d == 0u ? sc[ch] : st->blend_d == 1u ? dc[ch] : 0.0f;
-      oc[ch] = (va - vb) * cf + vd;
+  if (st->blend_mode != DP_GPU_BLEND_OPAQUE) {
+    uint32_t dst = color_buf[idx];
+    float dr = (float)(dst & 0xFFu) * (1.0f / 255.0f);
+    float dg = (float)((dst >> 8) & 0xFFu) * (1.0f / 255.0f);
+    float db = (float)((dst >> 16) & 0xFFu) * (1.0f / 255.0f);
+    float da = (float)((dst >> 24) & 0xFFu) * (1.0f / 255.0f);
+    if (st->blend_mode == DP_GPU_BLEND_ALPHA) {
+      or_ = sr * sa + dr * (1.0f - sa);
+      og = sg * sa + dg * (1.0f - sa);
+      ob = sb * sa + db * (1.0f - sa);
+      oa = sa + da * (1.0f - sa);
+    } else if (st->blend_mode == DP_GPU_BLEND_ADDITIVE) {
+      or_ = sr * sa + dr;
+      og = sg * sa + dg;
+      ob = sb * sa + db;
+      oa = da;
+    } else if (st->blend_mode == DP_GPU_BLEND_SUBTRACTIVE) {
+      or_ = dr - sr * sa;
+      og = dg - sg * sa;
+      ob = db - sb * sa;
+      oa = da;
+    } else if (st->blend_mode == DP_GPU_BLEND_GENERAL) {
+      float scale = st->blend_scale > 0u ? (float)st->blend_scale * (1.0f / 255.0f) : (128.0f / 255.0f);
+      float cf = st->blend_c == 0u ? (sa / scale) : st->blend_c == 1u ? (da / scale) : ((float)st->blend_fix * (1.0f / 128.0f));
+      float sc[3] = {sr, sg, sb};
+      float dc[3] = {dr, dg, db};
+      float oc[3] = {0.0f, 0.0f, 0.0f};
+      for (int ch = 0; ch < 3; ch++) {
+        float va = st->blend_a == 0u ? sc[ch] : st->blend_a == 1u ? dc[ch] : 0.0f;
+        float vb = st->blend_b == 0u ? sc[ch] : st->blend_b == 1u ? dc[ch] : 0.0f;
+        float vd = st->blend_d == 0u ? sc[ch] : st->blend_d == 1u ? dc[ch] : 0.0f;
+        oc[ch] = (va - vb) * cf + vd;
+      }
+      or_ = oc[0];
+      og = oc[1];
+      ob = oc[2];
+      oa = sa;
     }
-    or_ = oc[0];
-    og = oc[1];
-    ob = oc[2];
-    oa = sa;
   }
 
   color_buf[idx] = (uint32_t)float_to_u8(or_) |
@@ -1113,38 +1114,71 @@ static void raster_triangle(
   int tl2 = is_top_left(a->x, a->y, b->x, b->y);
 
   float inv_area = 1.0f / area;
+  float qa_inv = qa * inv_area;
+  float qb_inv = qb * inv_area;
+  float qc_inv = qc * inv_area;
+
+  /* Incremental edge stepping eliminates 3x edge_fn() evaluations per pixel. */
+  float dx0 = b->y - c->y, dy0 = c->x - b->x;
+  float dx1 = c->y - a->y, dy1 = a->x - c->x;
+  float dx2 = a->y - b->y, dy2 = b->x - a->x;
+  float px0 = (float)x0 + 0.5f;
+  float py0 = (float)y0 + 0.5f;
+  float row_e0 = edge_fn(b->x, b->y, c->x, c->y, px0, py0);
+  float row_e1 = edge_fn(c->x, c->y, a->x, a->y, px0, py0);
+  float row_e2 = edge_fn(a->x, a->y, b->x, b->y, px0, py0);
 
   for (int y = y0; y <= y1; y++) {
-    float py = (float)y + 0.5f;
+    float e0 = row_e0;
+    float e1 = row_e1;
+    float e2 = row_e2;
     for (int x = x0; x <= x1; x++) {
-      float px = (float)x + 0.5f;
-      float e0 = edge_fn(b->x, b->y, c->x, c->y, px, py);
-      float e1 = edge_fn(c->x, c->y, a->x, a->y, px, py);
-      float e2 = edge_fn(a->x, a->y, b->x, b->y, px, py);
-      if ((tl0 ? (e0 < 0.0f) : (e0 <= 0.0f)) ||
-          (tl1 ? (e1 < 0.0f) : (e1 <= 0.0f)) ||
-          (tl2 ? (e2 < 0.0f) : (e2 <= 0.0f))) {
-        continue;
+      if (!((tl0 ? (e0 < 0.0f) : (e0 <= 0.0f)) ||
+            (tl1 ? (e1 < 0.0f) : (e1 <= 0.0f)) ||
+            (tl2 ? (e2 < 0.0f) : (e2 <= 0.0f)))) {
+        float b0 = e0 * qa_inv;
+        float b1 = e1 * qb_inv;
+        float b2 = e2 * qc_inv;
+        float wp = b0 + b1 + b2;
+        if (wp > 1e-8f) {
+          float iw = 1.0f / wp;
+          shade_and_plot(
+            st, tex, x, y,
+            (a->z * b0 + b->z * b1 + c->z * b2) * iw,
+            (a->r * b0 + b->r * b1 + c->r * b2) * iw,
+            (a->g * b0 + b->g * b1 + c->g * b2) * iw,
+            (a->b * b0 + b->b * b1 + c->b * b2) * iw,
+            (a->a * b0 + b->a * b1 + c->a * b2) * iw,
+            (a->u * b0 + b->u * b1 + c->u * b2) * iw,
+            (a->v * b0 + b->v * b1 + c->v * b2) * iw,
+            (a->fog * b0 + b->fog * b1 + c->fog * b2) * iw,
+            fb_w, color_buf, depth_buf
+          );
+        }
       }
-      float b0 = (e0 * inv_area) * qa;
-      float b1 = (e1 * inv_area) * qb;
-      float b2 = (e2 * inv_area) * qc;
-      float wp = b0 + b1 + b2;
-      if (!(wp > 1e-8f)) continue;
-      float iw = 1.0f / wp;
-      shade_and_plot(
-        st, tex, x, y,
-        (a->z * b0 + b->z * b1 + c->z * b2) * iw,
-        (a->r * b0 + b->r * b1 + c->r * b2) * iw,
-        (a->g * b0 + b->g * b1 + c->g * b2) * iw,
-        (a->b * b0 + b->b * b1 + c->b * b2) * iw,
-        (a->a * b0 + b->a * b1 + c->a * b2) * iw,
-        (a->u * b0 + b->u * b1 + c->u * b2) * iw,
-        (a->v * b0 + b->v * b1 + c->v * b2) * iw,
-        (a->fog * b0 + b->fog * b1 + c->fog * b2) * iw,
-        fb_w, color_buf, depth_buf
-      );
+      e0 += dx0;
+      e1 += dx1;
+      e2 += dx2;
     }
+    row_e0 += dy0;
+    row_e1 += dy1;
+    row_e2 += dy2;
+  }
+}
+
+static uint32_t sw_expand_count(const dp_gpu_draw_call *draw, uint32_t src_vert_count) {
+  if (!draw || draw->first_vertex >= src_vert_count) return 0u;
+  uint32_t avail = src_vert_count - draw->first_vertex;
+  uint32_t count = draw->vertex_count < avail ? draw->vertex_count : avail;
+  switch (draw->state.topology) {
+    case DP_GPU_TOPOLOGY_LINES: return (count / 2u) * 2u;
+    case DP_GPU_TOPOLOGY_LINE_STRIP: return count >= 2u ? (count - 1u) * 2u : 0u;
+    case DP_GPU_TOPOLOGY_POINTS: return count * 6u;
+    case DP_GPU_TOPOLOGY_SPRITES: return (count / 2u) * 6u;
+    case DP_GPU_TOPOLOGY_TRIANGLES: return (count / 3u) * 3u;
+    case DP_GPU_TOPOLOGY_TRIANGLE_STRIP:
+    case DP_GPU_TOPOLOGY_TRIANGLE_FAN: return count >= 3u ? (count - 2u) * 3u : 0u;
+    default: return 0u;
   }
 }
 
@@ -1192,7 +1226,7 @@ static int sw_render(
   for (uint32_t di = 0u; di < frame->draw_count; di++) {
     const dp_gpu_draw_call *draw = &frame->draws[di];
     dp_gpu_topology topo = DP_GPU_TOPOLOGY_TRIANGLES;
-    uint32_t needed = dp_gpu_expand_draw(draw, frame->vertices, frame->vertex_count, NULL, 0u, &topo);
+    uint32_t needed = sw_expand_count(draw, frame->vertex_count);
     if (needed == 0u) continue;
     if (needed > sw->scratch_cap) {
       uint32_t cap = sw->scratch_cap ? sw->scratch_cap : 256u;

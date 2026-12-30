@@ -17,6 +17,7 @@ extern "C" {
 
 #define DP_CONTROLS_MAX_BUTTONS 32u
 #define DP_CONTROLS_MAX_OVERRIDES 512u
+#define DP_CONTROLS_MAX_PORTS 4
 
 /** Portable symbolic keyboard codes (mapped to host scancodes only inside launcher/host/). */
 typedef enum dp_key_code {
@@ -63,6 +64,8 @@ typedef struct dp_control_override {
   char button_name[64];
   int kind;
   char value_id[64];
+  char game_id[80]; /* empty for console-wide default */
+  int port;         /* 0..3 (0 = P1 default) */
 } dp_control_override;
 
 typedef struct dp_controls_store {
@@ -97,8 +100,18 @@ dp_key_code dp_key_from_id(const char *id);
 /** Canonical identifier stored in `<profile>/controls.tsv` for `pad`. */
 const char *dp_pad_id(dp_pad_code pad);
 
-/** Normal-capitalized display label for `pad` (e.g. `A`, `B`, `LB`, `LT`, `D-Pad Up`). */
+/** Normal-capitalized display label for `pad` in Xbox style (e.g. `A`, `B`, `LB`, `LT`, `D-Pad Up`). */
 const char *dp_pad_label(dp_pad_code pad);
+
+/**
+ * Controller-style-aware display label for `pad`.
+ * `pad_style`: 0 = Xbox, 1 = PlayStation (Cross/Circle/Square/Triangle/L1/R1/L2/R2/Create/Options),
+ * 2 = Nintendo (B/A/Y/X/L/R/ZL/ZR/-/+).
+ */
+const char *dp_pad_label_for(dp_pad_code pad, int pad_style);
+
+/** Alias of dp_pad_label_for() for style-aware controller button labels. */
+const char *dp_controls_pad_label_for(dp_pad_code pad, int pad_style);
 
 /** Parses `id` into `dp_pad_code`, returning DP_PAD_NONE if unknown. */
 dp_pad_code dp_pad_from_id(const char *id);
@@ -112,12 +125,27 @@ const char *const *dp_controls_console_buttons(const char *console_id, uint32_t 
 /** Looks up display name for built-in `console_id`, or returns `console_id` if unknown. */
 const char *dp_controls_console_name(const char *console_id);
 
+/** Returns the number of built-in consoles in the controls table. */
+uint32_t dp_controls_console_count(void);
+
+/** Returns the built-in console id at `index`, or NULL if out of range. */
+const char *dp_controls_console_id_at(uint32_t index);
+
 /**
  * Returns the bit index in `dp_input.buttons` for `button_name` on `console_id`.
  * Most consoles pack bits in `info->buttons` order (`fallback_index`); GBA modules
  * take hardware KEYINPUT bits (`kit/gba/c/gba.h`), which differ from UI button order.
  */
 uint32_t dp_controls_button_bit(const char *console_id, const char *button_name, uint32_t fallback_index);
+
+/** How many players `console_id`'s kit reads: 2 for the NES, 1 for every other console and when unknown. */
+int dp_controls_console_players(const char *console_id);
+
+/**
+ * Combines both players' button masks for one frame: on the NES player 2's eight bits go into
+ * bits 8 to 15 and player 1 keeps bits 0 to 7; every other console gets `player1_buttons` unchanged.
+ */
+uint32_t dp_controls_merge_player_buttons(const char *console_id, uint32_t player1_buttons, uint32_t player2_buttons);
 
 /** Initializes an empty controls store. */
 void dp_controls_store_init(dp_controls_store *store);
@@ -167,6 +195,44 @@ int dp_controls_rebind_pad(
   size_t note_size
 );
 
+/**
+ * Style-aware variant of dp_controls_rebind_pad() formatting confirmation notes with
+ * dp_pad_label_for(new_pad, pad_style) (`0` = Xbox, `1` = PlayStation, `2` = Nintendo).
+ */
+int dp_controls_rebind_pad_styled(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  int pad_style,
+  char *note,
+  size_t note_size
+);
+
+/** Unbinds `button_index`'s keyboard binding (sets to DP_KEY_NONE) and updates `store`. */
+int dp_controls_unbind_key(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Unbinds `button_index`'s controller binding (sets to DP_PAD_NONE) and updates `store`. */
+int dp_controls_unbind_pad(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Restores only `button_index`'s keyboard binding to its console default and updates `store`. */
+void dp_controls_reset_key(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);
+
+/** Restores only `button_index`'s controller binding to its console default and updates `store`. */
+void dp_controls_reset_pad(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);
+
 /** Restores one button's keyboard and controller bindings to console defaults and updates `store`. */
 void dp_controls_reset_button(dp_controls_store *store, dp_console_controls *cc, uint32_t button_index);
 
@@ -176,15 +242,167 @@ void dp_controls_reset_console(dp_controls_store *store, dp_console_controls *cc
 /** Clears all stored control overrides across every console. */
 void dp_controls_reset_all(dp_controls_store *store);
 
-/** Controller held-direction repeat timing matching src/scripts/launcher.ts (380 ms delay, 120 ms repeat). */
+/**
+ * Resolves bindings for `(console_id, game_id, port)` (`port` 0..3), checking per-game
+ * overrides first and falling back cleanly to console defaults for that port and then
+ * built-in defaults. Uses built-in console buttons for `console_id`.
+ */
+void dp_controls_resolve_for_game(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  dp_console_controls *out
+);
+
+/**
+ * Full variant of `dp_controls_resolve_for_game` accepting explicit `console_name` and
+ * module button list (`buttons[0..button_count-1]`).
+ */
+void dp_controls_resolve_ex(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *console_name,
+  const char *const *buttons,
+  uint32_t button_count,
+  const char *game_id,
+  int port,
+  dp_console_controls *out
+);
+
+/** Per-game / per-port variant of `dp_controls_rebind_key`. */
+int dp_controls_rebind_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_key_code new_key,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_rebind_pad`. */
+int dp_controls_rebind_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_rebind_pad_styled`. */
+int dp_controls_rebind_pad_styled_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  dp_pad_code new_pad,
+  int pad_style,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_unbind_key`. */
+int dp_controls_unbind_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Per-game / per-port variant of `dp_controls_unbind_pad`. */
+int dp_controls_unbind_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index,
+  char *note,
+  size_t note_size
+);
+
+/** Restores `button_index`'s keyboard binding for `(game_id, port)` back to inherited default. */
+void dp_controls_reset_key_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index
+);
+
+/** Restores `button_index`'s controller binding for `(game_id, port)` back to inherited default. */
+void dp_controls_reset_pad_for_game(
+  dp_controls_store *store,
+  dp_console_controls *cc,
+  const char *game_id,
+  int port,
+  uint32_t button_index
+);
+
+/** Clears all stored overrides for `(console_id, game_id, port)` and re-resolves `cc` if non-NULL. */
+void dp_controls_reset_game(
+  dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port,
+  dp_console_controls *cc
+);
+
+/** Returns 1 if `store` holds any explicit overrides for `(console_id, game_id, port)`. */
+int dp_controls_has_game_overrides(
+  const dp_controls_store *store,
+  const char *console_id,
+  const char *game_id,
+  int port
+);
+
+/**
+ * Controller held-direction repeat timing: 380 ms initial delay, 110 ms initial repeat step,
+ * accelerating to 60 ms (~16.6 steps/s) after 6 consecutive repeats.
+ */
 #define DP_PAD_REPEAT_DELAY_MS 380u
-#define DP_PAD_REPEAT_STEP_MS 120u
+#define DP_PAD_REPEAT_STEP_MS 110u
+#define DP_PAD_REPEAT_FAST_MS 60u
+#define DP_PAD_REPEAT_ACCEL_COUNT 6u
 
 /**
  * Advances held controller direction repeat: fires immediately when `cur_dir` changes, then after
- * DP_PAD_REPEAT_DELAY_MS and every DP_PAD_REPEAT_STEP_MS while held. Returns the direction bit to emit or 0.
+ * DP_PAD_REPEAT_DELAY_MS, repeating every DP_PAD_REPEAT_STEP_MS and accelerating to DP_PAD_REPEAT_FAST_MS
+ * after DP_PAD_REPEAT_ACCEL_COUNT consecutive repeats. Returns the direction bit to emit or 0.
+ * Note: the upper 8 bits of `*next_ms` store internal repeat state; initialize `*next_ms` to 0 or a timestamp.
  */
 uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_dir, uint64_t *next_ms);
+
+/** How often the launcher repeats a rumble request while a motor is on, in milliseconds. */
+#define DP_RUMBLE_REFRESH_MS 100u
+/** How long each rumble request lasts, in milliseconds, so a missed stop ends by itself. */
+#define DP_RUMBLE_DURATION_MS 250u
+
+/**
+ * Decides whether the launcher sends the game's motors to the controller now. `was_small` (0 or 1) and `was_large`
+ * (0 to 255) are what the game asked for last, `small` and `large` what it asks for now, and `since_ms` how long ago
+ * the last request was sent. Sends at once when either changes, again every DP_RUMBLE_REFRESH_MS while a motor is on,
+ * and a stop once when both go to 0. Returns 1 and fills the SDL3 frequencies and duration to send, or 0 to send
+ * nothing. SDL3's low frequency is the large motor and its high frequency the small one.
+ */
+int dp_rumble_decide(
+  uint8_t was_small,
+  uint8_t was_large,
+  uint8_t small,
+  uint8_t large,
+  uint64_t since_ms,
+  uint16_t *out_low_frequency,
+  uint16_t *out_high_frequency,
+  uint32_t *out_duration_ms
+);
 
 #ifdef __cplusplus
 }

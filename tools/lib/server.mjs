@@ -15,14 +15,43 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8',
 };
 
+// where a page's files are, the folder itself and what the site keeps in public/, each as it's written and as it really is
+const rootsOf = root => Promise.all([root, join(root, 'public')].map(async dir => ({ dir, real: await realpath(dir).catch(() => dir) })));
+
+/** The file that answers what a page asks for at `path`, or null: nothing outside the repository, and none of its hidden
+ *  folders, such as .git or .dreamports. */
+export async function fileServed(path, roots = null) {
+  const parts = normalize(path).split(/[\\/]/).filter(Boolean);
+  if (parts.some(p => p.startsWith('.'))) return null;
+  for (const { dir: root, real: realRoot } of roots ?? await rootsOf(REPO)) {
+    let file = join(root, ...parts);
+    if (!file.startsWith(root.endsWith(sep) ? root : root + sep) && file !== root) continue;
+    try {
+      let info = await stat(file);
+      if (info.isDirectory()) {
+        file = join(file, 'index.html');
+        info = await stat(file);
+      }
+      if (!info.isFile()) continue;
+      // verify resolved path stays inside root and doesn't reach a dotfile or hidden folder via symlink
+      const resolved = await realpath(file);
+      const rel = relative(realRoot, resolved);
+      if (!rel || rel.startsWith('..') || rel.split(/[\\/]/).some(p => p.startsWith('.'))) continue;
+      return resolved;
+    } catch {
+      // not in this root
+    }
+  }
+  return null;
+}
+
 /**
  * Starts the server on a free port of 127.0.0.1: { url, serve(path, bytes), close() }. A tool that talks to its page
  * gives `answer`, which sees each request first, as (request, response, path), and resolves to true if it answered,
  * and `serve` holds bytes for the page to fetch, until it's given null for them.
  */
 export async function serveRepository({ answer, root = REPO } = {}) {
-  const held = new Map();
-  const roots = await Promise.all([root, join(root, 'public')].map(async dir => ({ dir, real: await realpath(dir).catch(() => dir) })));
+  const held = new Map(), roots = await rootsOf(root);
   let listenPort = 0;
   const server = createServer(async (request, response) => {
     const host = (request.headers.host ?? '').toLowerCase();
@@ -45,36 +74,15 @@ export async function serveRepository({ answer, root = REPO } = {}) {
       return;
     }
     if (await answer?.(request, response, path)) return;
-    // nothing outside the repository, and none of its hidden folders, such as .git or .dreamports
-    const parts = normalize(path).split(/[\\/]/).filter(Boolean);
-    if (parts.some(p => p.startsWith('.'))) return notFound(response);
-    for (const { dir: root, real: realRoot } of roots) {
-      let file = join(root, ...parts);
-      if (!file.startsWith(root.endsWith(sep) ? root : root + sep) && file !== root) continue;
-      try {
-        let info = await stat(file);
-        if (info.isDirectory()) {
-          file = join(file, 'index.html');
-          info = await stat(file);
-        }
-        if (!info.isFile()) continue;
-        // verify resolved path stays inside root and doesn't reach a dotfile or hidden folder via symlink
-        const resolved = await realpath(file);
-        const rel = relative(realRoot, resolved);
-        if (!rel || rel.startsWith('..') || rel.split(/[\\/]/).some(p => p.startsWith('.'))) continue;
-        response.writeHead(200, {
-          'content-type': TYPES[extname(resolved)] ?? 'application/octet-stream',
-          'cache-control': 'no-store',
-          'x-content-type-options': 'nosniff',
-          'cross-origin-resource-policy': 'same-origin',
-        });
-        createReadStream(resolved).pipe(response);
-        return;
-      } catch {
-        // not in this root
-      }
-    }
-    notFound(response);
+    const file = await fileServed(path, roots);
+    if (!file) return notFound(response);
+    response.writeHead(200, {
+      'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'cross-origin-resource-policy': 'same-origin',
+    });
+    createReadStream(file).pipe(response);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();

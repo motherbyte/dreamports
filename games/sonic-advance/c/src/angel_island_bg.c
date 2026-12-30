@@ -54,7 +54,20 @@ void CreateStageBg_Zone5(void) {
   gBgCntRegs[0] = BG0CNT_CLOUDS;
 
   *bg = gUnknown_084A6A60[3];
+#ifndef MATCHING
+  // (for the console's time: the copy is memcpy's, at 0x0809B2C4: 64 bytes on whole words from the cartridge to the
+  // fast work memory, four rounds of four words, and no byte left over)
+  TIME(0x0803F73C, 0x0803F750, 0x0809B2C5u, IW);
+  TIME(0x0809B2C4, 0x0809B2F2, 0x0809B2DFu, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
+  TIME(0x0809B2DE, 0x0809B2F2, 0x0809B2DFu, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
+  TIME(0x0809B2DE, 0x0809B2F2, 0x0809B2DFu, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
+  TIME(0x0809B2DE, 0x0809B2F6, 0x0809B303u, ROM, IW, ROM, IW, ROM, IW, ROM, IW);
+  TIME(0x0809B302, 0x0809B30C, 0x0809B31Fu);
+  TIME(0x0809B31E, 0x0809B320, BACK);
+#endif
   bg->tilemapId = TILEMAP_CLOUDS;
 
+  TIME(0x0803F752, 0x0803F75A, 0x080019C1u, IW);
   DrawBackground(bg);
+  TIME(0x0803F75C, 0x0803F760, BACK);
 }

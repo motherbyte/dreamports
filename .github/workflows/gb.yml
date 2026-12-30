@@ -53,17 +53,23 @@ on:
       - 'tools/gba/on-windows.h'
       - 'tools/gba/windows.mjs'
       - 'tools/gbc/**'
+      - 'tools/lib/at-once.mjs'
       - 'tools/lib/c.mjs'
       - 'tools/lib/chrome.mjs'
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
+      - 'tools/lib/files.mjs'
       - 'tools/lib/new-game.mjs'
       - 'tools/lib/no-windows.mjs'
       - 'tools/lib/part-functions.mjs'
       - 'tools/lib/paths.mjs'
       - 'tools/lib/played.mjs'
+      - 'tools/lib/progress.mjs'
       - 'tools/lib/proof-files.mjs'
+      - 'tools/lib/proof-pieces.mjs'
       - 'tools/lib/proofs.mjs'
+      - 'tools/lib/quick-page.html'
+      - 'tools/lib/quick-waits.c'
       - 'tools/lib/read-copy.mjs'
       - 'tools/lib/taking.mjs'
       - 'tools/lib/workspace.mjs'
@@ -82,15 +88,18 @@ on:
       - 'tools/proofs.mjs'
       - 'tools/prove.mjs'
       - 'tools/ready.mjs'
+      - 'tools/results.mjs'
       - 'tools/rom.mjs'
       - 'tools/start.mjs'
       - 'tools/tasks.mjs'
       - 'tools/test/gb-twin.mjs'
       - 'tools/test/gb-twin/**'
+      - 'tools/test/kept-lines.mjs'
       - 'tools/test/made-up-gb.c'
       - 'tools/test/made-up-gb.mjs'
       - 'tools/test/part-tasks.mjs'
       - 'tools/test/part-tasks/**'
+      - 'tools/test/proven.mjs'
       - 'tools/test/real-gb.mjs'
       - 'tools/test/stand-in/**'
       - 'tools/twin.mjs'
@@ -108,9 +117,10 @@ on:
 permissions:
   contents: read
 
+# a build that runs on main ends, and only the newest waits meanwhile; elsewhere a new push cancels the older (#2764)
 concurrency:
   group: gb-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   # fails a pull request that one above it in a stack carries, so none of the jobs after it starts (.github/stack/stack.mjs)
@@ -136,6 +146,10 @@ jobs:
     needs: stack
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('gb-linux-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -176,6 +190,10 @@ jobs:
     needs: stack
     runs-on: macos-latest
     timeout-minutes: 75
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-mac-4' || format('gb-mac-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -228,6 +246,10 @@ jobs:
     needs: stack
     runs-on: windows-latest
     timeout-minutes: 75
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-windows-4' || format('gb-windows-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

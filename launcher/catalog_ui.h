@@ -14,6 +14,7 @@
 #include "catalog.h"
 #include "labels_bg.h"
 #include "mark.h"
+#include "osk_ui.h"
 #include "setup_ui.h"
 #include "theme.h"
 #include "ui_draw.h"
@@ -41,6 +42,8 @@ typedef struct dp_catalog_thumb_slot {
   int dst_h;
   int corner_radius;
   uint32_t last_used;
+  uint64_t canvas_key; /* the graphics card's name for it, and how often it was filled (canvas.h) */
+  uint32_t canvas_gen;
   uint32_t pixels[DP_CATALOG_THUMB_MAX_W * DP_CATALOG_THUMB_MAX_H];
 } dp_catalog_thumb_slot;
 
@@ -68,8 +71,36 @@ typedef enum dp_catalog_action {
   DP_CATALOG_ACT_OPEN_URL = 13,
   DP_CATALOG_ACT_ABOUT = 14,
   DP_CATALOG_ACT_PROFILE = 15,
-  DP_CATALOG_ACT_COPY_TEXT = 16
+  DP_CATALOG_ACT_COPY_TEXT = 16,
+  DP_CATALOG_ACT_TOGGLE_FAVORITE = 17,
+  DP_CATALOG_ACT_QUICK_PLAY = 18
 } dp_catalog_action;
+
+#define DP_CATALOG_UI_FAVORITE_BIT (1u << 28)
+
+typedef enum dp_catalog_shelf {
+  DP_CATALOG_SHELF_SYSTEMS = 0,
+  DP_CATALOG_SHELF_CONTINUE = 1,
+  DP_CATALOG_SHELF_ALL = 2,
+  DP_CATALOG_SHELF_FAVORITES = 3
+} dp_catalog_shelf;
+
+typedef enum dp_catalog_sort {
+  DP_CATALOG_SORT_ALPHA = 0,
+  DP_CATALOG_SORT_RECENT = 1,
+  DP_CATALOG_SORT_PLAYTIME = 2,
+  DP_CATALOG_SORT_READY = 3
+} dp_catalog_sort;
+
+typedef struct dp_catalog_game_meta {
+  char game_id[64];
+  uint64_t last_played_ms;
+  uint64_t play_time_sec;
+  uint32_t launches;
+  int favorite;
+  int has_save;
+  int update_available;
+} dp_catalog_game_meta;
 
 typedef enum dp_catalog_view_mode {
   DP_CATALOG_VIEW_ROW = 0,
@@ -86,12 +117,17 @@ typedef struct {
 
 /* A recording playing on a game's screen, over its still (play() in src/scripts/launcher.ts). */
 typedef struct dp_ui_clip {
-  dp_video *video;     /* NULL when the slot is free */
+  dp_video *video;     /* NULL when the slot is free (sync mode) */
+  dp_video_async *async_video; /* non-NULL when async background H.264 decoding is active */
+  int async_ready;     /* 1 once async_video has delivered frame >= 0 */
+  int async_w;
+  int async_h;
   int game;            /* the game's index in the catalog */
   int page;            /* on the game's page rather than its card in the row */
   char name[96];       /* the recording, as dp_catalog_game.clip */
   uint32_t *rgba;      /* the frame on show, as pixels */
   int rgba_frame;      /* which frame those pixels are, -1 none yet */
+  uint32_t rgba_gen;   /* a number for those pixels no other frame of any recording has */
   uint64_t t_ms;       /* how long it has played */
   float level;         /* how much of it shows over the still, 0 to 1 */
   uint32_t fade_ms;    /* how long a fade takes, in or out */
@@ -119,6 +155,9 @@ typedef struct dp_catalog_ui {
   int detail_item;  /* on a game's page: which of what a key or a controller's button can land on has focus */
   int extra_sel;    /* on a game's page: the extra whose words show under the squares */
   int ins_scroll;   /* on a game's page: how far its words (a phone's whole page) have moved up, in pixels */
+  double ins_scroll_vis; /* smoothly eased vertical scroll offset drawn on Inspect/Make pages */
+  uint32_t ins_scroll_thumb_ms; /* countdown in ms for subtle right-edge Inspect scroll thumb */
+  int ins_reveal_scroll; /* deferred target scroll while mk_others expands smoothly, or -1 */
   int ins_parts_open; /* on a game's page: whether Gameplay proven's parts list is expanded */
   int ins_built_open; /* on a game's page: whether Built with is expanded */
   int ins_lang_idx;   /* on a game's page: active language version index in g->versions[] */
@@ -175,6 +214,8 @@ typedef struct dp_catalog_ui {
   uint64_t drag_last_ms;
   uint64_t wheel_last_ms;
   int wheel_has_last;
+  float wheel_x_accum;
+  uint64_t wheel_x_last_ms;
   uint32_t cache_tick;
   dp_catalog_thumb_slot thumb_cache[DP_CATALOG_THUMB_SLOTS];
   dp_catalog_glow_slot glow_cache[DP_CATALOG_GLOW_SLOTS];
@@ -216,6 +257,7 @@ typedef struct dp_catalog_ui {
   /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */
   float cam_from, cam_to, cam_last; /* the row's glide from one place to the next, 420 ms */
   uint32_t cam_ms;
+  uint32_t cam_dur;                 /* duration of the current row glide (420 ms, or 160..260 ms on drag snap-back) */
   int move_key, move_row;           /* what was chosen and in which row when last looked at */
   uint32_t grab_ms;                 /* the cursor's corners pinching in, 380 ms; 0 when at rest */
   uint32_t glow_ms;                 /* how long the chosen card has had its light: 80 ms dark, then 450 ms fading in */
@@ -274,6 +316,51 @@ typedef struct dp_catalog_ui {
   int clip_still_game;                /* the game whose page that still is for */
   char clip_page_name[96];            /* the recording the open page's picture is set to (its data-clip) */
   int clip_page_extra;                /* the extra that set it, -1 the game itself */
+  const dp_catalog *cat;              /* last bound catalog pointer for horizontal wheel and reclamp */
+  char selected_game_id[128];         /* selected game_id preserved across catalog rescans */
+  int interactive_quit_confirm;       /* when non-zero, top-level Back opens Exit Dreamports? card */
+  int quit_confirm_open;              /* 1 while the top-level exit confirmation card is shown */
+  int quit_confirm_focus;             /* 0 = Keep browsing (default), 1 = Exit */
+  /* Persistent scratch fade buffers (eliminates per-frame malloc/free in Inspect & nameplate glide) */
+  dp_ui_fade_buf ins_fade_buf;
+  dp_ui_fade_buf np_fade_buf;
+  /* 2D spatial Inspect/Make column memory */
+  int ins_last_left_stop;
+  int ins_last_right_stop;
+  /* Pre-search catalog row state restored when closing an empty/unmatched search */
+  int pre_search_in_sys;
+  int pre_search_sys_sel;
+  int pre_search_selected;
+  char pre_search_filter[24];
+  int swap_was_search;
+  /* Smooth labels fade-out level tracked when opening Inspect/Make */
+  double ins_labels_from;
+  /* Short countdown after hover/pointer-press changes so corner/switch fades finish before idle sleep */
+  uint32_t hover_anim_ms;
+  /* Shelf/View strip, responsive grid, per-game play-time/favorite metadata, Get badge, and docked OSK */
+  dp_catalog_shelf shelf;
+  int shelf_user_picked;
+  int shelf_focused;
+  int shelf_focus_idx;
+  dp_catalog_sort sort_mode;
+  int sort_user_picked;
+  int grid_mode;          /* 0 = carousel row, 1 = responsive grid */
+  int grid_scroll;
+  double grid_scroll_vis;
+  int grid_cols;
+  uint32_t grid_scroll_thumb_ms;
+  int grid_drag_start_scroll;
+  int updates_available;  /* badge count for Get corner button */
+  uint64_t now_ms;        /* wall-clock ms for "Today"/"Yesterday" formatting */
+  int async_loading;      /* 1 while background startup catalog scan is still loading */
+  int async_loaded_count;
+  dp_catalog_game_meta *game_meta;
+  int game_meta_count;
+  int game_meta_cap;
+  dp_osk_ui osk;
+  int osk_manual_toggle;
+  int osk_had_input;
+  int async_video_enabled; /* 1 enables off-thread H.264 clip decoding via dp_video_async_* */
 } dp_catalog_ui;
 
 /** Initializes catalog UI selection, row camera, and default look state cleanly. */
@@ -319,11 +406,17 @@ int dp_catalog_ui_render_bare(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t
  */
 void dp_catalog_ui_labels_back(dp_catalog_ui *ui, dp_motion_pref motion, double from, uint32_t ms);
 
+/** Returns 1 when any animation, glide, clip, fade, or timer is active (0 allows idle-sleep). */
+int dp_catalog_ui_is_animating(const dp_catalog_ui *ui);
+
 /** Advances silent clip playback timing, wake scanline, and smooth camera glide by `dt_ms`. */
 void dp_catalog_ui_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms);
 
 /** Scrolls the horizontal card row (paced to 130 ms) or inspect page using wheel deltas. Returns 1 when changed. */
 int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int wheel_y);
+
+/** Accumulates horizontal trackpad/wheel pixel deltas for smooth catalog row navigation. */
+void dp_catalog_ui_scroll_wheel_x(dp_catalog_ui *ui, float wheel_x_px);
 
 /** Scrolls the open game page vertically by `dy` pixels (for controller right stick). Returns 1 when changed. */
 int dp_catalog_ui_scroll_pixels(dp_catalog_ui *ui, const dp_catalog *cat, int dy);
@@ -341,13 +434,46 @@ int dp_catalog_ui_drag(
 /** Sets a status notification pill shown cleanly on the catalog screen. */
 void dp_catalog_ui_set_note(dp_catalog_ui *ui, const char *note, int is_error);
 
-/** Processes live text input and backspace when search is open (safe no-op otherwise). */
+/** Processes live text input and backspace when search is open and the search input has focus. */
 void dp_catalog_ui_handle_text(
   dp_catalog_ui *ui,
   const dp_catalog *cat,
   const char *text_utf8,
   int backspace
 );
+
+/** Returns 1 when the search input box owns keyboard text entry (`dp_host_set_text_input` gate). */
+int dp_catalog_ui_wants_text_input(const dp_catalog_ui *ui);
+
+/** Enables or disables the interactive top-level "Exit Dreamports?" confirmation card (default 0). */
+void dp_catalog_ui_set_quit_confirm(dp_catalog_ui *ui, int enabled);
+
+/** Supplies per-game play history, favorites, save, and update metadata decoupled from `dp_catalog`. */
+void dp_catalog_ui_set_game_meta(dp_catalog_ui *ui, const dp_catalog_game_meta *items, int count);
+
+/** Sets the count of available Dreamport updates shown as a warning badge dot on the Get corner button. */
+void dp_catalog_ui_set_updates_badge(dp_catalog_ui *ui, int count);
+
+/** Alias for `dp_catalog_ui_set_updates_badge` matching the Frontier UI contract. */
+void dp_catalog_ui_set_updates_available(dp_catalog_ui *ui, int count);
+
+/** Updates async startup catalog scan status (`loading != 0` shows a calm loading prompt when empty). */
+void dp_catalog_ui_set_async_loading(dp_catalog_ui *ui, int loading, int loaded_count);
+
+/** Sets current wall-clock UTC milliseconds for relative "Today"/"Yesterday"/"3d ago" formatting. */
+void dp_catalog_ui_set_wall_time_ms(dp_catalog_ui *ui, uint64_t now_ms);
+
+/** Enables (`1`) or disables (`0`) the responsive multi-column Grid View on game shelves. */
+void dp_catalog_ui_set_grid_mode(dp_catalog_ui *ui, int enabled);
+
+/** Explicitly selects a Dreamports shelf (`Systems`, `Continue`, `All`, or `Favorites`). */
+void dp_catalog_ui_set_shelf(dp_catalog_ui *ui, dp_catalog_shelf shelf);
+
+/** Enables (`1`) or disables (`0`) background asynchronous H.264 clip decoding (default 0 for deterministic tests). */
+void dp_catalog_ui_set_async_video(dp_catalog_ui *ui, int enabled);
+
+/** Ensures `ui->labels_bg` is created before startup community labels loading. */
+void dp_catalog_ui_ensure_labels_bg(dp_catalog_ui *ui);
 
 /** Renders the native-resolution catalog row, systems row, nameplate, or Game Inspect Card. */
 void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *out_frame);
@@ -368,7 +494,11 @@ int dp_catalog_ui_step_input(
   int *out_game_index
 );
 
-/** Clamps `ui` selection and system level against `cat` after look/early settings change. */
+/**
+ * Updates `ui->cat` and clamps selection, system level, and inspect stops cleanly after catalog
+ * rescans or look/early settings changes, preserving allocated caches, animation clock, theme,
+ * active tab, and matching `game_id`.
+ */
 void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat);
 
 /**

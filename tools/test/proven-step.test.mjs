@@ -61,7 +61,7 @@ test('a proof line written by hand is refused', () => {
   typed.functions.set('08000240', { kind: 'bytes', twin: '0123456789abcdef', original: 'fedcba9876543210' });
   const step = stepOf(STEPS, typed);
   assert.equal(step.problems.length, 1);
-  assert.match(step.problems[0], /^Step, in src\/twins\.c, has a line in proofs\.json that is of other code: .* or the line wasn't written by match or twin/);
+  assert.match(step.problems[0], /^Step, in src\/twins\.c, has a line in proof\/proofs\/ that is of other code: .* or the line wasn't written by match or twin/);
   assert.deepEqual(step.functions, []);
   // and a file that isn't shaped as the tools write it isn't read at all
   assert.throws(() => parseProofs({ original: 'abc', functions: [['08000240', 'bytes', 'proven']] }), /only they write a function's proof/);
@@ -76,19 +76,19 @@ test('a twin changed after its proof is refused, and so is one whose file or hea
   const changed = text => files({ ...Object.fromEntries(STEPS), 'src/twins.c': text });
   const body = stepOf(changed(STEPS.get('src/twins.c').replace('gY += 3', 'gY += 4')), proofs);
   assert.equal(body.problems.length, 1);
-  assert.match(body.problems[0], /^Step, in src\/twins\.c, has a line in proofs\.json that is of other code: it changed after its proof/);
+  assert.match(body.problems[0], /^Step, in src\/twins\.c, has a line in proof\/proofs\/ that is of other code: it changed after its proof/);
   // what the file holds outside its functions is what they're built with, so both proofs are of other code now
   const around = stepOf(changed(STEPS.get('src/twins.c').replace('#include "game.h"', '#include "game.h"\n#define FLOOR 90')), proofs);
   assert.deepEqual(around.problems.map(problem => problem.split(',')[0]).sort(), ['Fall', 'Step']);
   const header = stepOf(files({ ...Object.fromEntries(STEPS), 'src/game.h': STEPS.get('src/game.h').replace('100', '90') }), proofs);
-  assert.ok(header.problems.some(problem => /^Fall, in src\/twins\.c, has a line in proofs\.json that is of other code/.test(problem)));
+  assert.ok(header.problems.some(problem => /^Fall, in src\/twins\.c, has a line in proof\/proofs\/ that is of other code/.test(problem)));
   // a comment changes nothing a proof is of
   assert.deepEqual(stepOf(changed(STEPS.get('src/twins.c').replace('a step on', 'one step on')), proofs).problems, []);
 });
 
 test('a function added or changed with no line is refused, twin or not', () => {
   const unproven = stepOf(STEPS, provenBy(STEPS, ['08000200']));
-  assert.deepEqual(unproven.problems, ['Step, in src/twins.c, has no line in proofs.json: npm run dp -- match or npm run dp -- twin proves it.']);
+  assert.deepEqual(unproven.problems, ['Step, in src/twins.c, has no line in proof/proofs/: npm run dp -- match or npm run dp -- twin proves it.']);
   // the game's own side, such as its main.c, is no twin: no proof is of it, so a clip shows it
   const glue = files({ ...Object.fromEntries(STEPS), 'src/main.c': MAIN.replace('Fall();', 'Fall(); Step();') });
   assert.deepEqual(stepOf(glue, provenBy(glue, ['08000200', '08000240'])).problems, ['game_step, in src/main.c, isn\'t a twin, so no proof is of it.']);
@@ -178,7 +178,7 @@ test('a game with recordings still shows them: a step that changes frames has a 
   const withRecord = `Clips:\n\n${recordLines('A Game in C', record(), LINK)}\n\n${lines}`;
   const fetched = async url => (url === LINK ? Buffer.from(JSON.stringify(record({ progress: 'p2' }))) : null);
   const changed = await checkClips(withRecord, { fetched, games: ['a-game'], stepOf: checked(step, { main: 7, now: 7 }, state({ progress: 'p2', mains: 'p1', recordings: 7 })) });
-  assert.match(changed[0], /progress\.json isn't main's, so the step changes what the proof shows, and a clip shows that\. a-game has recordings/);
+  assert.match(changed[0], /results\/ isn't main's, so the step changes what the proof shows, and a clip shows that\. a-game has recordings/);
   // recordings that all still come out as main has them: the record of that whole proof stands, as for any game
   const same = async url => (url === LINK ? Buffer.from(JSON.stringify(record())) : null);
   const unread = () => ({ recordings: false, versions: [{ version: V, state: state({ progress: 'p1', mains: 'p1', recordings: 7 }), proofs: () => assert.fail('the record stands, so the proofs aren\'t asked') }] });
@@ -212,5 +212,5 @@ test('a PlayStation 2 game\'s twins are read as its console writes them, in the 
   assert.deepEqual(step.functions.map(f => [f.key, f.name, f.file, f.kind]), [['00001E70@LIBSD.IRX', 'sd_pause', 'src/libsd.c', 'memory'], ['00100B30', 'boot_nothing', 'src/boot.c', 'memory']]);
   // a twin with no proof yet is still found, and refused as unproven rather than as no twin
   const more = files({ ...Object.fromEntries(after), 'src/boot.c': `${BOOT}\n/** 0x00100820: the first of two */\nint boot_pick(void) {\n  return 1;\n}\n` });
-  assert.match(provenStep({ codeMap: ps2, before, after: more, proofs }).problems.join('\n'), /^boot_pick, in src\/boot\.c, has no line in proofs\.json/);
+  assert.match(provenStep({ codeMap: ps2, before, after: more, proofs }).problems.join('\n'), /^boot_pick, in src\/boot\.c, has no line in proof\/proofs\//);
 });

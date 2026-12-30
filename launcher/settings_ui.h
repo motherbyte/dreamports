@@ -69,12 +69,45 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_COLOUR_DEEP = 41,
   DP_SETTINGS_ACT_COLOUR_SOFT = 42,
   DP_SETTINGS_ACT_COLOUR_LAGOON = 43,
-  DP_SETTINGS_ACT_PRIVACY = 44
+  DP_SETTINGS_ACT_PRIVACY = 44,
+  DP_SETTINGS_ACT_FULLSCREEN_TOGGLE = 45,
+  DP_SETTINGS_ACT_UNDO_FORGET = 46,
+  DP_SETTINGS_ACT_MENU_VOL_DOWN = 47,
+  DP_SETTINGS_ACT_MENU_VOL_UP = 48,
+  DP_SETTINGS_ACT_FILTER_SET = 49,
+  DP_SETTINGS_ACT_PERF_HUD_SET = 50,
+  DP_SETTINGS_ACT_PAD_STYLE_SET = 51,
+  DP_SETTINGS_ACT_DEADZONE_DOWN = 52,
+  DP_SETTINGS_ACT_DEADZONE_UP = 53,
+  DP_SETTINGS_ACT_RUMBLE_SET = 54,
+  DP_SETTINGS_ACT_TOUCH_MODE_SET = 55,
+  DP_SETTINGS_ACT_TOUCH_HAPTICS_SET = 56,
+  DP_SETTINGS_ACT_AUTO_UPDATE_TOGGLE = 57,
+  DP_SETTINGS_ACT_RELEASE_SOURCES = 58,
+  DP_SETTINGS_ACT_EDIT_TOUCH_LAYOUT = 59,
+  DP_SETTINGS_ACT_VOLUME_SET = 60,
+  DP_SETTINGS_ACT_MENU_VOL_SET = 61,
+  DP_SETTINGS_ACT_TOUCH_OPACITY_SET = 62,
+  DP_SETTINGS_ACT_DEADZONE_SET = 63,
+  DP_SETTINGS_ACT_CHECK_UPDATES = 64
 } dp_settings_action;
+
+/** Optional callback that refreshes the Catalog underlay (and optional bare underlay without labels) after look changes. */
+typedef void (*dp_settings_underlay_refresh_fn)(
+  void *ctx,
+  uint32_t *out_underlay,
+  uint32_t *out_bare,
+  int w,
+  int h
+);
+
+/* the switches there are, for the slide of their knobs */
+#define DP_SETTINGS_SWITCHES 6
 
 typedef struct dp_settings_view {
   float volume;
   int muted;
+  int fullscreen;
   int integer_scale;
   int menu_sounds;
   dp_motion_pref motion;
@@ -96,6 +129,18 @@ typedef struct dp_settings_view {
   /* whether a controller is connected, for its icon beside the sound's in the top corner */
   int pad_connected;
   dp_ui_input_mode input_mode;
+  /* Extended Frontier settings (zero-initialized defaults remain safe) */
+  int menu_sound_volume;  /* 0..100, default 100 (0 treated as 100 unless menu_vol_explicit) */
+  int menu_vol_explicit;  /* 1 when menu_sound_volume is explicitly populated */
+  int display_filter;     /* 0=Sharp, 1=LCD, 2=CRT */
+  int perf_hud;           /* 0=Off, 1=FPS, 2=Detailed */
+  int pad_style_override; /* 0=Auto, 1=Xbox, 2=PlayStation, 3=Nintendo */
+  int stick_deadzone;     /* 5..40 (0 defaults to 22) */
+  int rumble_level;       /* 0=Off, 1=Low, 2=High */
+  int touch_mode;         /* 0=Auto, 1=On, 2=Off */
+  int touch_haptics;      /* 0=Off, 1=Light, 2=Strong */
+  int can_touch_haptic;   /* 1 where touch buttons can vibrate this device */
+  int auto_check_updates; /* 0/1 */
 } dp_settings_view;
 
 typedef struct dp_settings_ui {
@@ -106,10 +151,17 @@ typedef struct dp_settings_ui {
   int dyn_cap;
   dp_ui_bg_cache bg_cache;
   int focus;
+  int no_fullscreen; /* no Full screen row, where the launcher always fills the screen */
+  int can_touch_haptic; /* show Touch haptics only where the device can vibrate */
   /* how far the page has moved up, in pixels: the title, the box and the note move as one, as the site's do */
   int scroll_px;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
   /* whether a key or a controller's button has been pressed here: as on the site, focus shows only after one */
   int keyed;
+  int last_sound;
+  int undo_available;
   /* whether the last view drawn had a controller connected, for where the top corner's buttons go */
   int last_pad;
   dp_ui_input_mode input_mode;
@@ -125,20 +177,23 @@ typedef struct dp_settings_ui {
   int note_is_error;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
-  /* last rendered radio selections, so clicking an already-picked option is a no-op like <input type="radio"> */
+  /* last rendered radio & switch selections, so clicking an already-picked option is a no-op like <input type="radio"> */
   int view_synced;
   int has_choices; /* 1 when any remembered choice differs from default (#forget-wrap[hidden]) */
   dp_motion_pref last_motion;
   dp_transition_kind last_transition;
   dp_logo_pose last_pose;
   dp_logo_colour last_colour;
-  /* 4-step 120 ms knob slide state for the 5 switches (global.css .switch-knob) */
-  uint8_t sw_init[5];
-  uint8_t sw_from[5];
-  uint8_t sw_to[5];
-  uint32_t sw_ms[5];
+  int last_menu_sounds;
+  int last_early;
+  int last_muted;
+  int last_fullscreen;
+  int last_scale;
+  int last_vol_pct;
+  int last_touch_opacity;
   /* 760 ms shape morph / 150 ms calm fade / 500 ms colour flow for the 96px Settings logo */
   dp_mark_morph *mark_morph;
+  dp_ui_fade_buf fade_buf;
   /* site-matching view open/close animation (0 settled, 1 opening, 2 closing, 3 closed) */
   int view_phase;
   uint32_t view_ms;
@@ -153,6 +208,25 @@ typedef struct dp_settings_ui {
   double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  dp_ui_underlay_pics under_pics; /* the menu under the screen, for the graphics card */
+  dp_settings_underlay_refresh_fn underlay_refresh_fn;
+  void *underlay_refresh_ctx;
+  int confirm_forget;
+  int confirm_forget_choice;
+  int confirm_forget_on_key;
+  uint32_t switch_anim_ms;
+  int active_tab;         /* 0=General, 1=Audio&Display, 2=Controls&Touch, 3=Updates */
+  int out_value;          /* payload value for *_SET actions */
+  int drag_slider_row;    /* -1 or active dragged slider row */
+  int last_menu_vol_pct;
+  int last_display_filter;
+  int last_perf_hud;
+  int last_pad_style;
+  int last_stick_deadzone;
+  int last_rumble_level;
+  int last_touch_mode;
+  int last_touch_haptics;
+  int last_auto_updates;
 } dp_settings_ui;
 
 /** Initializes Settings screen state cleanly. */
@@ -167,6 +241,9 @@ void dp_settings_ui_set_viewport(dp_settings_ui *ui, int w, int h);
 /** Sets whether the primary mouse button is currently held down (for 2px :active press feel). */
 void dp_settings_ui_set_mouse_down(dp_settings_ui *ui, int mouse_down);
 
+/** Sets whether the launcher's window can go into full screen; with none, Settings has no row for it. */
+void dp_settings_ui_set_can_fullscreen(dp_settings_ui *ui, int can);
+
 /** Starts the site-matching open transition from an optional `w x h` menu underlay snapshot. */
 void dp_settings_ui_begin_open(
   dp_settings_ui *ui,
@@ -178,6 +255,28 @@ void dp_settings_ui_begin_open(
 
 /** Starts the site-matching close transition (leaving from any in-progress open position). */
 void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion);
+
+/** Sets whether the Settings screen was opened via keyboard/gamepad (shows focus ring immediately). */
+void dp_settings_ui_set_opened_by_key(dp_settings_ui *ui, int keyed);
+
+/** Alias of dp_settings_ui_set_opened_by_key() for uniform screen entry wiring. */
+void dp_settings_ui_set_keyed(dp_settings_ui *ui, int keyed);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_settings_ui_last_sound(const dp_settings_ui *ui);
+
+/** Enables or clears the inline "Undo" link after "Forget my choices" clears remembered settings. */
+void dp_settings_ui_set_undo_available(dp_settings_ui *ui, int available);
+
+/** Replaces the cached menu underlay in place without restarting open/close animations. */
+void dp_settings_ui_set_underlay(dp_settings_ui *ui, const uint32_t *underlay, int w, int h);
+
+/** Registers an optional callback to refresh the Catalog underlay when closing after look changes. */
+void dp_settings_ui_set_underlay_refresh(
+  dp_settings_ui *ui,
+  dp_settings_underlay_refresh_fn fn,
+  void *ctx
+);
 
 /** Drops the cached menu underlay (used when theme changed so closing does not flash the old theme). */
 void dp_settings_ui_drop_underlay(dp_settings_ui *ui);
@@ -191,6 +290,15 @@ void dp_settings_ui_tick(dp_settings_ui *ui, uint32_t dt_ms);
 
 /** Returns 1 once a closing animation started by `dp_settings_ui_begin_close` has completed. */
 int dp_settings_ui_close_done(const dp_settings_ui *ui);
+
+/** Returns 1 while a view transition, logo morph, switch slide, or smooth scroll is active. */
+int dp_settings_ui_is_animating(const dp_settings_ui *ui);
+
+/**
+ * Enables inline confirmation when activating "Forget my choices" via keyboard/gamepad
+ * (pointer clicks always show the inline confirmation bar). Defaults to 0 for scripted parity.
+ */
+void dp_settings_ui_set_confirm_forget(dp_settings_ui *ui, int enable);
 
 /** Moves the page by a mouse wheel's notches (`wheel_y > 0` moves it down, to what is above). */
 int dp_settings_ui_scroll_wheel(dp_settings_ui *ui, int wheel_y);

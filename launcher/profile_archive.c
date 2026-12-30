@@ -79,6 +79,7 @@ int dp_profile_archive_path_valid(const char *path) {
   if (strcmp(path, "settings.tsv") == 0) return 1;
   if (strcmp(path, "controls.tsv") == 0) return 1;
   if (strcmp(path, "achievements.jsonl") == 0) return 1;
+  if (strcmp(path, "history.tsv") == 0) return 1;
 
   if (strncmp(path, "saves/", 6) != 0) return 0;
   const char *rest = path + 6;
@@ -290,13 +291,40 @@ static int flush_fd_close(FILE *f) {
   return ok;
 }
 
+#ifndef _WIN32
+static void fsync_parent_dir(const char *path) {
+  if (!path || !path[0]) return;
+  const char *slash = strrchr(path, '/');
+  char dir[DP_PROFILE_PATH_MAX];
+  if (!slash) {
+    snprintf(dir, sizeof dir, ".");
+  } else if (slash == path) {
+    snprintf(dir, sizeof dir, "/");
+  } else {
+    size_t len = (size_t)(slash - path);
+    if (len >= sizeof dir) return;
+    memcpy(dir, path, len);
+    dir[len] = '\0';
+  }
+  int dfd = open(dir, O_RDONLY);
+  if (dfd >= 0) {
+    (void)fsync(dfd);
+    close(dfd);
+  }
+}
+#endif
+
 static int replace_atomic(const char *tmp_path, const char *target_path) {
 #ifdef _WIN32
   return MoveFileExA(tmp_path, target_path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-  return rename(tmp_path, target_path) == 0;
+  if (rename(tmp_path, target_path) != 0) return 0;
+  fsync_parent_dir(target_path);
+  return 1;
 #endif
 }
+
+static unsigned s_atomic_seq = 0u;
 
 static int write_file_atomic_mode0600(
   const char *target_path,
@@ -307,8 +335,14 @@ static int write_file_atomic_mode0600(
 ) {
   if (!target_file_safe_for_write(target_path, err, err_size)) return 0;
 
-  char tmp[DP_PROFILE_PATH_MAX + 16u];
-  if (snprintf(tmp, sizeof tmp, "%s.tmp", target_path) >= (int)sizeof tmp) {
+  char tmp[DP_PROFILE_PATH_MAX + 48u];
+#ifdef _WIN32
+  unsigned long pid = (unsigned long)GetCurrentProcessId();
+#else
+  unsigned long pid = (unsigned long)getpid();
+#endif
+  unsigned seq = ++s_atomic_seq;
+  if (snprintf(tmp, sizeof tmp, "%s.tmp.%lu.%u", target_path, pid, seq) >= (int)sizeof tmp) {
     set_err(err, err_size, "Destination path is too long.");
     return 0;
   }
@@ -321,11 +355,15 @@ static int write_file_atomic_mode0600(
     return 0;
   }
 #else
-  int flags = O_WRONLY | O_CREAT | O_TRUNC;
+  int flags = O_WRONLY | O_CREAT | O_EXCL;
 #ifdef O_NOFOLLOW
   flags |= O_NOFOLLOW;
 #endif
   int fd = open(tmp, flags, 0600);
+  if (fd < 0 && errno == EEXIST) {
+    flags = (flags & ~O_EXCL) | O_TRUNC;
+    fd = open(tmp, flags, 0600);
+  }
   if (fd < 0) {
     set_err(err, err_size, "Can't create temporary output file.");
     return 0;
@@ -637,6 +675,29 @@ int dp_profile_export(
       dp_achievements_free(&ast);
     }
   }
+  {
+    char *hpath = (char *)malloc(DP_PROFILE_PATH_MAX + 24u);
+    if (!hpath) {
+      free_entries(entries, count);
+      set_err(err, err_size, "Out of memory preparing history export.");
+      return 0;
+    }
+    if (profile->history_path[0]) {
+      snprintf(hpath, DP_PROFILE_PATH_MAX + 24u, "%s", profile->history_path);
+    } else {
+#ifdef _WIN32
+      snprintf(hpath, DP_PROFILE_PATH_MAX + 24u, "%s\\history.tsv", profile->dir);
+#else
+      snprintf(hpath, DP_PROFILE_PATH_MAX + 24u, "%s/history.tsv", profile->dir);
+#endif
+    }
+    int hok = add_export_file(entries, &count, "history.tsv", hpath, err, err_size);
+    free(hpath);
+    if (!hok) {
+      free_entries(entries, count);
+      return 0;
+    }
+  }
 
   if (profile->saves_dir[0] && !path_is_symlink(profile->saves_dir)) {
     char (*names)[128] = (char (*)[128])calloc(DP_PROFILE_ARCHIVE_MAX_ENTRIES, sizeof *names);
@@ -810,6 +871,36 @@ static int files_equal_bytes(const char *path, const uint8_t *data, size_t len, 
   }
 }
 
+static int path_exists_any(const char *path) {
+  if (!path || !path[0]) return 0;
+#ifdef _WIN32
+  return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+#else
+  struct stat st;
+  return lstat(path, &st) == 0;
+#endif
+}
+
+/* Picks <base>.bak first, then <base>.bak.1, .2, ... so repeat imports never overwrite an earlier backup. */
+static int choose_backup_path(const char *base_path, char *out, size_t out_sz, char *err, size_t err_size) {
+  if (snprintf(out, out_sz, "%s.bak", base_path) >= (int)out_sz) {
+    set_err(err, err_size, "Destination backup path is too long.");
+    return 0;
+  }
+  if (!target_file_safe_for_write(out, err, err_size)) return 0;
+  if (!path_exists_any(out)) return 1;
+  for (unsigned n = 1u; n <= 999u; n++) {
+    if (snprintf(out, out_sz, "%s.bak.%u", base_path, n) >= (int)out_sz) {
+      set_err(err, err_size, "Destination backup path is too long.");
+      return 0;
+    }
+    if (!target_file_safe_for_write(out, err, err_size)) return 0;
+    if (!path_exists_any(out)) return 1;
+  }
+  set_err(err, err_size, "Too many existing backup files.");
+  return 0;
+}
+
 static int backup_existing_file(const char *src_path, const char *bak_path, char *err, size_t err_size) {
   int exists = 0;
   uint8_t *data = NULL;
@@ -818,7 +909,7 @@ static int backup_existing_file(const char *src_path, const char *bak_path, char
     return 0;
   }
   if (!exists) {
-    set_err(err, err_size, "Can't back up displaced local save.");
+    set_err(err, err_size, "Can't back up displaced local file.");
     return 0;
   }
   int ok = write_file_atomic_mode0600(bak_path, data, len, err, err_size);
@@ -850,6 +941,11 @@ int dp_profile_import(
   dp_profile *tmp_prof = NULL;
   dp_achievements_store local_ach;
   int local_ach_init = 0;
+  dp_history_store parsed_hist;
+  dp_history_store local_hist;
+  dp_history_store_init(&parsed_hist);
+  dp_history_store_init(&local_hist);
+  char *hist_dst_path = NULL;
 
   if (!read_entire_archive(archive_path, &buf, &total_len, err, err_size)) goto cleanup;
 
@@ -898,6 +994,7 @@ int dp_profile_import(
   const archive_entry *settings_entry = NULL;
   const archive_entry *controls_entry = NULL;
   const archive_entry *ach_entry = NULL;
+  const archive_entry *hist_entry = NULL;
 
   for (uint32_t i = 0u; i < entry_count; i++) {
     if (payload_end - pos < 6u) {
@@ -942,6 +1039,7 @@ int dp_profile_import(
     if (strcmp(e->path, "settings.tsv") == 0) settings_entry = e;
     else if (strcmp(e->path, "controls.tsv") == 0) controls_entry = e;
     else if (strcmp(e->path, "achievements.jsonl") == 0) ach_entry = e;
+    else if (strcmp(e->path, "history.tsv") == 0) hist_entry = e;
   }
 
   if (pos != payload_end) {
@@ -971,6 +1069,26 @@ int dp_profile_import(
       goto cleanup;
     }
   }
+  if (hist_entry) {
+    if (!dp_profile_parse_history_text(&parsed_hist, (const char *)hist_entry->view_data, hist_entry->data_len)) {
+      set_err(err, err_size, "Imported history.tsv payload is invalid.");
+      goto cleanup;
+    }
+    hist_dst_path = (char *)malloc(DP_PROFILE_PATH_MAX + 24u);
+    if (!hist_dst_path) {
+      set_err(err, err_size, "Out of memory validating history path.");
+      goto cleanup;
+    }
+    if (profile->history_path[0]) {
+      snprintf(hist_dst_path, DP_PROFILE_PATH_MAX + 24u, "%s", profile->history_path);
+    } else {
+#ifdef _WIN32
+      snprintf(hist_dst_path, DP_PROFILE_PATH_MAX + 24u, "%s\\history.tsv", profile->dir);
+#else
+      snprintf(hist_dst_path, DP_PROFILE_PATH_MAX + 24u, "%s/history.tsv", profile->dir);
+#endif
+    }
+  }
 
   dp_profile_archive_summary sum;
   memset(&sum, 0, sizeof sum);
@@ -988,7 +1106,8 @@ int dp_profile_import(
       !dir_safe_existing(profile->saves_dir, err, err_size) ||
       (settings_entry && !target_file_safe_for_write(profile->settings_path, err, err_size)) ||
       (controls_entry && !target_file_safe_for_write(profile->controls_path, err, err_size)) ||
-      (ach_entry && !target_file_safe_for_write(profile->achievements_path, err, err_size))) {
+      (ach_entry && !target_file_safe_for_write(profile->achievements_path, err, err_size)) ||
+      (hist_entry && !target_file_safe_for_write(hist_dst_path, err, err_size))) {
     goto cleanup;
   }
 
@@ -996,19 +1115,24 @@ int dp_profile_import(
     const archive_entry *e = &entries[i];
     if (strncmp(e->path, "saves/", 6) != 0) continue;
     char dst[DP_PROFILE_PATH_MAX];
-    char bak[DP_PROFILE_PATH_MAX + 16u];
+    char bak[DP_PROFILE_PATH_MAX + 24u];
 #ifdef _WIN32
     char sep = '\\';
 #else
     char sep = '/';
 #endif
-    if (snprintf(dst, sizeof dst, "%s%c%s", profile->saves_dir, sep, e->path + 6) >= (int)sizeof dst ||
-        snprintf(bak, sizeof bak, "%s.bak", dst) >= (int)sizeof bak) {
+    if (snprintf(dst, sizeof dst, "%s%c%s", profile->saves_dir, sep, e->path + 6) >= (int)sizeof dst) {
       set_err(err, err_size, "Destination save path is too long.");
       goto cleanup;
     }
     if (!target_file_safe_for_write(dst, err, err_size) ||
-        !target_file_safe_for_write(bak, err, err_size)) {
+        !choose_backup_path(dst, bak, sizeof bak, err, err_size)) {
+      goto cleanup;
+    }
+  }
+  if (settings_entry && path_exists_any(profile->settings_path)) {
+    char sbak[DP_PROFILE_PATH_MAX + 24u];
+    if (!choose_backup_path(profile->settings_path, sbak, sizeof sbak, err, err_size)) {
       goto cleanup;
     }
   }
@@ -1020,14 +1144,13 @@ int dp_profile_import(
     const archive_entry *e = &entries[i];
     if (strncmp(e->path, "saves/", 6) != 0) continue;
     char dst[DP_PROFILE_PATH_MAX];
-    char bak[DP_PROFILE_PATH_MAX + 16u];
+    char bak[DP_PROFILE_PATH_MAX + 24u];
 #ifdef _WIN32
     char sep = '\\';
 #else
     char sep = '/';
 #endif
-    if (snprintf(dst, sizeof dst, "%s%c%s", profile->saves_dir, sep, e->path + 6) >= (int)sizeof dst ||
-        snprintf(bak, sizeof bak, "%s.bak", dst) >= (int)sizeof bak) {
+    if (snprintf(dst, sizeof dst, "%s%c%s", profile->saves_dir, sep, e->path + 6) >= (int)sizeof dst) {
       set_err(err, err_size, "Destination save path is too long.");
       goto cleanup;
     }
@@ -1039,6 +1162,7 @@ int dp_profile_import(
       goto cleanup;
     }
     if (exists && !equal) {
+      if (!choose_backup_path(dst, bak, sizeof bak, err, err_size)) goto cleanup;
       if (!backup_existing_file(dst, bak, err, err_size)) goto cleanup;
       sum.backup_count++;
     }
@@ -1077,12 +1201,40 @@ int dp_profile_import(
   }
 
   if (settings_entry && parsed_settings) {
-    tmp_prof = (dp_profile *)malloc(sizeof *tmp_prof);
+    tmp_prof = (dp_profile *)calloc(1u, sizeof *tmp_prof);
     if (!tmp_prof) {
       set_err(err, err_size, "Out of memory saving settings.");
       goto cleanup;
     }
     *tmp_prof = *profile;
+
+    /* Back up existing settings.tsv and preserve machine-local display/server keys on import. */
+    int set_exists = 0;
+    int set_equal = 0;
+    if (!files_equal_bytes(profile->settings_path, settings_entry->view_data, settings_entry->data_len,
+                           &set_exists, &set_equal)) {
+      set_err(err, err_size, "Can't inspect existing local settings.tsv.");
+      goto cleanup;
+    }
+    if (set_exists) {
+      if (!set_equal) {
+        char set_bak[DP_PROFILE_PATH_MAX + 24u];
+        if (!choose_backup_path(profile->settings_path, set_bak, sizeof set_bak, err, err_size) ||
+            !backup_existing_file(profile->settings_path, set_bak, err, err_size)) {
+          goto cleanup;
+        }
+      }
+      if (dp_profile_load_settings(tmp_prof, err, err_size)) {
+        parsed_settings->window_scale = tmp_prof->settings.window_scale;
+        parsed_settings->integer_scale = tmp_prof->settings.integer_scale;
+        parsed_settings->display_scale = tmp_prof->settings.display_scale;
+        snprintf(parsed_settings->server_url, sizeof parsed_settings->server_url, "%s",
+                 tmp_prof->settings.server_url);
+        snprintf(parsed_settings->releases_url, sizeof parsed_settings->releases_url, "%s",
+                 tmp_prof->settings.releases_url);
+      }
+    }
+
     tmp_prof->settings = *parsed_settings;
     if (!dp_profile_save_settings(tmp_prof, err, err_size)) goto cleanup;
     chmod_0600_if_posix(profile->settings_path);
@@ -1095,11 +1247,24 @@ int dp_profile_import(
     sum.has_controls = 1;
   }
 
+  if (hist_entry) {
+    if (!dp_profile_load_history(profile, &local_hist, err, err_size)) goto cleanup;
+    if (!dp_history_store_merge(&local_hist, &parsed_hist)) {
+      set_err(err, err_size, "Out of memory merging play history.");
+      goto cleanup;
+    }
+    if (!dp_profile_save_history(profile, &local_hist, err, err_size)) goto cleanup;
+    chmod_0600_if_posix(hist_dst_path);
+  }
+
   if (out_summary) *out_summary = sum;
   ok = 1;
 
 cleanup:
   if (local_ach_init) dp_achievements_free(&local_ach);
+  dp_history_store_free(&local_hist);
+  dp_history_store_free(&parsed_hist);
+  free(hist_dst_path);
   free(tmp_prof);
   free(parsed_controls);
   free(parsed_settings);

@@ -42,7 +42,7 @@ static uint32_t console_address(uint32_t pointer) {
 // as the console keeps them, by how far each is from 0x04000000.
 enum {
   IO_DISPSTAT = 0x004, IO_VCOUNT = 0x006, IO_SOUNDBIAS = 0x088, IO_KEYINPUT = 0x130, IO_RCNT = 0x134, IO_IE = 0x200,
-  IO_IF = 0x202, IO_IME = 0x208,
+  IO_IF = 0x202, IO_IME = 0x208, IO_SIOCNT = 0x128, IO_TM3CNT = 0x10C,
   STAT_VBLANK = 0x0001, STAT_HBLANK = 0x0002, STAT_VCOUNT = 0x0004, STAT_VBLANK_IRQ = 0x0008, STAT_HBLANK_IRQ = 0x0010,
   STAT_VCOUNT_IRQ = 0x0020, IRQ_VBLANK = 0x0001, IRQ_HBLANK = 0x0002, IRQ_VCOUNT = 0x0004, LINES = 228,
 };
@@ -104,9 +104,11 @@ u16 console_read16(u32 at) {
     if (!console_handling) console_in_vblank = 0;
     return (gba_io[IO_DISPSTAT >> 1] & ~7) | status;
   }
-  // with no clock going, as in the function check, the line the call started on, as console_vcount_at gives it
-  if (at == IO_VCOUNT) return console_blank_timed ? gba_clock_vcount() : !gba_clock_running() ? console_io[IO_VCOUNT >> 1] : (u16)console_line;
+  // with no clock going, as in the function check, the line the call started on, as console_vcount_at gives it; with
+  // one, the line the console's time is on, which in a line's H-blank is still that line, as its interrupt reads it
+  if (at == IO_VCOUNT) return gba_clock_running() ? gba_clock_vcount() : console_io[IO_VCOUNT >> 1];
   if (at == IO_KEYINPUT) return ~console_keys & 0x3FF;
+  if (at == IO_SIOCNT) return gba_link_control(console_io[IO_SIOCNT >> 1]);
   if (at < sizeof gba_io) return gba_io[at >> 1];
   return at < sizeof console_io ? console_io[at >> 1] : 0;
 }
@@ -114,7 +116,9 @@ u16 console_read16(u32 at) {
 void console_write16(u32 at, u16 value) {
   // the console's time takes what decides it: the DMA channels', the timers', the sound's and WAITCNT
   // and the interrupts' and the display's status, which decide when it takes one
-  if ((at >= 0x80 && at < 0x88) || (at >= 0xB0 && at < 0xE0) || (at >= 0x100 && at < 0x110) || at == 0x204 || at == IO_DISPSTAT
+  // but timer 3's while the console is on a cable, whose transfers it paces (kit/gba/c/link.c)
+  if (gba_linked() && (at & ~2u) == IO_TM3CNT) console_io[at >> 1] = value;
+  else if ((at >= 0x80 && at < 0x88) || (at >= 0xB0 && at < 0xE0) || (at >= 0x100 && at < 0x110) || at == 0x204 || at == IO_DISPSTAT
       || at == IO_IE || at == IO_IF || at == IO_IME)
     gba_clock_written(0x04000000u + at, value);
   // the display's status is the kit's, which the clock reads too
@@ -331,7 +335,14 @@ void console_dma_stop(u32 n) {
 // the channels waiting for this moment: 1 the V-blank, 2 a line's H-blank
 static void dma_at(u32 timing) {
   u32 n;
-  for (n = 0; n < 4; n++) if ((dma[n].control & 0x8000) && (dma[n].control >> 12 & 3) == timing) dma_run(&dma[n]);
+  for (n = 0; n < 4; n++) {
+    if (!(dma[n].control & 0x8000) || (dma[n].control >> 12 & 3) != timing) continue;
+    // with the console's time going, a line's H-blank starts a channel only once the processor's store has switched
+    // it on, which the clock takes at that instruction: the C asks for it as it does the run's work, before the clock
+    // has gone through the run, and an H-blank in between is one the console's channel misses
+    if (timing == 2 && gba_clock_running() && !(gba_clock_dma_control((int)n) & 0x8000)) continue;
+    dma_run(&dma[n]);
+  }
 }
 
 void console_vblank_dma3(void) { if ((dma[3].control & 0xB000) == 0x9000) dma_run(&dma[3]); }
@@ -382,6 +393,17 @@ static void console_intr_main(void) {
   console_handling++;
   gba_stack_interrupt(CONSOLE_IRQ_STACK, GBA_CLOCK_BIOS_BACK);
   TWIN(gIntrTable[i])();
+  gba_stack_interrupted();
+  console_handling--;
+}
+
+// The link cable's interrupts, the port's and timer 3's, which the kit's cable raises between two frames: the function
+// the cartridge's handler runs for them, the first in its order.
+static void console_link_interrupt(u16 flags) {
+  (void)flags;
+  console_handling++;
+  gba_stack_interrupt(CONSOLE_IRQ_STACK, GBA_CLOCK_BIOS_BACK);
+  TWIN(gIntrTable[0])();
   gba_stack_interrupted();
   console_handling--;
 }
@@ -554,7 +576,10 @@ static void console_cartridge(int reset) {
   AgbMain();
 }
 
-void console_start(void) { console_cartridge(0); }
+void console_start(void) {
+  gba_link_port(console_io, console_link_interrupt);
+  console_cartridge(0);
+}
 
 /** SoftReset, with the link cable's registers set as the console starts them first, as Sonic Advance asks: the top
  *  of the fast work memory cleared, as the BIOS clears its stacks and its flags there, and the cartridge from its

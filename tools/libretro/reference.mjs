@@ -59,7 +59,7 @@ export function libretroReference(machine) {
     // was started in: only a capture asks for it (capture.mjs, DP_QUICK)
     const exact = core.quick && { DP_QUICK: '0' };
     const env = { ...exact, DP_SYSTEM: system, DP_SAVE_FOLDER: saves, ...home, ...openGl, ...(machine.touch !== undefined && { DP_TOUCH: '1' }), ...(core.gameChoosesRate && { DP_SOUND_RATE: String(machine.sound) }), ...(core.leaves && { DP_LEAVE: '1' }) };
-    return { env, path: named.path, done: () => { named.done(); rmSync(saves, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } };
+    return { env, path: named.path, stands: { [named.path]: resolve(copy), [saves]: 'saves' }, done: () => { named.done(); rmSync(saves, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } };
   };
   return {
     KEY: machine.keys,
@@ -90,12 +90,14 @@ export function libretroReference(machine) {
     startsFromSave: core.holds === true,
     isSaveMemory: () => core.holds === true,
     ensureOriginal: log => buildReference(machine, log),
+    // what its plays come from: the program, the core, the files of the console's own the core reads, and how it's set
+    playedBy: () => [HOST, coreFile(core), coreSystem(core) ?? systemFolder(machine), ...options],
     async runOriginal({ copy, ...rest }) {
       const named = forRun(copy);
       let result;
       try {
         result = await runReference({
-          ...rest, program: HOST, env: { ...named.env, ...rest.env, ...(rest.startSave ? { DP_SAVE_START: resolve(rest.startSave) } : {}) }, width, height, buttonBytes: 4,
+          ...rest, stands: named.stands, program: HOST, env: { ...named.env, ...rest.env, ...(rest.startSave ? { DP_SAVE_START: resolve(rest.startSave) } : {}) }, width, height, buttonBytes: 4,
           args: names => [coreFile(core), named.path, String(rest.frames), names.buttons, core.ran ? names.functions : '-', names.pictures, names.sound, names.sets, '-', String(width), String(height), ...options],
         });
       } finally {

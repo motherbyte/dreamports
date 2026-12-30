@@ -22,7 +22,7 @@ It's done when `npm run check` passes with the tests of what you changed. Commit
 
 ## When something has to be decided
 
-A Dreamport is the original, one to one, and that answers every decision the work can meet. So none is ever left for the person, the game's lead or the project's owner, and none is a reason to stop. Where neither the code nor `docs/` says how the console or the project should behave, take the way closest to the real console: the one that compares more and leaves nothing out, even when it's the longer one. Check it against the reference emulator's source or the original's own instructions, and against a second reference where there is one. Then write what you chose and what shows it in the fix's issue and as a line in `docs/HISTORY.md`, and carry on.
+A Dreamport is the original, one to one, and that answers every decision the work can meet. So none is ever left for the person, the game's lead or the project's owner, and none is a reason to stop. Where neither the code nor `docs/` says how the console or the project should behave, take the way closest to the real console: the one that compares more and leaves nothing out, even when it's the longer one. Check it against the reference emulator's source or the original's own instructions, and against a second reference where there is one. Then write what you chose and what shows it in the fix's issue and in `docs/history/<issue>.md`, one short paragraph that starts `Since #<issue>`, and carry on.
 
 ## Really stuck
 

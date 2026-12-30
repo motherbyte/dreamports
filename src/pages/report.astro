@@ -1,0 +1,23 @@
+---
+// The page a launcher's report is sent from (docs/REPORTS.md): the launcher opens it in the player's browser with the
+// report inside (worker/index.ts, reportPage), and src/scripts/report.ts has it checked, sends it and says how it went.
+import Base from '../layouts/Base.astro';
+import Mark from '../components/Mark.astro';
+---
+
+<Base title="Report a problem" description="Sends a report from the Dreamports launcher." noindex>
+  <main class="lost lost--report">
+    <Mark />
+    <h1 data-report-head aria-live="polite">Report a problem</h1>
+    <p data-report-more aria-live="polite"></p>
+    <div class="lost-check" data-report-check></div>
+    <button type="button" class="btn" data-report-again hidden>Try again</button>
+    <a class="btn" href="/"><span aria-hidden="true">←</span> Menu</a>
+  </main>
+  <script>
+    import '../scripts/controls';
+    import '../scripts/report';
+    import { showLogoKept } from '../scripts/mark';
+    showLogoKept();
+  </script>
+</Base>

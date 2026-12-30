@@ -42,7 +42,8 @@ typedef enum dp_about_action {
   DP_ABOUT_ACT_BACK = 1,
   DP_ABOUT_ACT_TOGGLE_SOUND = 2,
   DP_ABOUT_ACT_OPEN_URL = 3,
-  DP_ABOUT_ACT_OPEN_PROFILE = 4
+  DP_ABOUT_ACT_OPEN_PROFILE = 4,
+  DP_ABOUT_ACT_THEME = 5
 } dp_about_action;
 
 typedef struct dp_about_ui {
@@ -55,8 +56,23 @@ typedef struct dp_about_ui {
   int active_sec;
   int scroll_px;
   int max_scroll;
+  double scroll_vis;
+  int last_scroll_target;
+  int scroll_ticked;
   int nav_scroll;
+  int strip_scroll;
+  uint32_t scroll_thumb_ms;
+  uint32_t hover_anim_ms;
+  int prev_hover_x;
+  int prev_hover_y;
+  uint32_t *strip_pixels;
+  int strip_cap;
+  int strip_dragging;
+  int strip_drag_moved;
+  int strip_drag_start_x;
+  int strip_drag_start_scroll;
   int focus_link;       /* -1 = nav rail focused, >= 0 = inline link index focused */
+  int focus_back;       /* 1 = bottom-left Back corner focused */
   int pending_jump_sec; /* >= 0 to scroll to that section on next layout */
   int keyed;
   int hover_x;
@@ -65,6 +81,7 @@ typedef struct dp_about_ui {
   int last_sound;
   dp_theme_pref theme_pref;
   dp_theme_mode theme_mode;
+  dp_motion_pref motion;
   dp_ui_input_mode input_mode;
   dp_logo_pose logo_pose;
   dp_logo_colour logo_colour;
@@ -86,6 +103,7 @@ typedef struct dp_about_ui {
   double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  dp_ui_underlay_pics under_pics; /* the menu under the screen, for the graphics card */
   /* the screen before any of its parts is laid, so each part comes in by itself */
   uint32_t *base_pixels;
   int base_cap;
@@ -115,6 +133,15 @@ void dp_about_ui_set_bar(
   int pad_connected
 );
 
+/** Sets whether keyboard/gamepad focus outlines should be shown on entry. */
+void dp_about_ui_set_keyed(dp_about_ui *ui, int keyed);
+
+/** Updates the active motion preference (Full vs Calm) for smooth scrolling. */
+void dp_about_ui_set_motion(dp_about_ui *ui, dp_motion_pref motion);
+
+/** Returns the last UI sound cue emitted by the screen (`dp_ui_sound_kind`), or -1 if none. */
+int dp_about_ui_last_sound(const dp_about_ui *ui);
+
 /** Jumps immediately to `sec` (`DP_ABOUT_SEC_*`), scrolling the prose column to it. */
 void dp_about_ui_jump_section(dp_about_ui *ui, dp_about_section sec);
 
@@ -143,8 +170,14 @@ void dp_about_ui_tick(dp_about_ui *ui, uint32_t dt_ms);
 /** Returns 1 once a closing animation started by `dp_about_ui_begin_close` has completed. */
 int dp_about_ui_close_done(const dp_about_ui *ui);
 
+/** Returns 1 while the About screen has active motion (view transition, smooth scroll, or scroll thumb fade). */
+int dp_about_ui_is_animating(const dp_about_ui *ui);
+
 /** Scrolls the prose column by mouse wheel notches (`wheel_y > 0` scrolls up). */
 int dp_about_ui_scroll_wheel(dp_about_ui *ui, int wheel_y);
+
+/** Scrolls the narrow horizontal section strip by `wheel_x_px` pixels (>0 scrolls right). Returns 1 when changed. */
+int dp_about_ui_scroll_wheel_x(dp_about_ui *ui, float wheel_x_px);
 
 /** Scrolls the prose column vertically by `dy` pixels. Returns 1 when changed. */
 int dp_about_ui_scroll_pixels(dp_about_ui *ui, int dy);

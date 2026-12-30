@@ -22,11 +22,11 @@ extern struct OamData *iwram_end;
 void UiDrawTextFade(const char *text, struct GameOverB *box);
 void TaskDestructor_StageIntroPart(struct Task *t);
 void TaskDestructor_StageIntroMain(struct Task *t);
-void StageSetupMultiplayerRings(void);
+void CreateChaoHuntHUD(void);
 void StageWaterPaletteInit(void);
 void StageWaterPaletteUpdate(void);
 void CreateStageHud(void);
-void StageMoonZoneIntro(s32 x, s32 y);
+void CreateMoonBossIntroText(s32 x, s32 y);
 
 struct StageUiGraphic {
   /* 0x00 */ const u8 *tiles;
@@ -603,11 +603,11 @@ void Task_StageIntroMain(void) {
     if (gGameMode <= 3) {
       CreateStageHud();
     } else {
-      StageSetupMultiplayerRings();
+      CreateChaoHuntHUD();
     }
 
     if (gCurrentLevel == 13) {
-      StageMoonZoneIntro(0x7800, 0x5000);
+      CreateMoonBossIntroText(0x7800, 0x5000);
     }
   } else if (gCurrentLevel == 6 || gCurrentLevel == 7) {
     StageWaterPaletteUpdate();

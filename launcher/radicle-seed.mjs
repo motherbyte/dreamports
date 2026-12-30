@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { COMPUTER_FLAGS, LAUNCHER_DIR, buildLauncher, launcherNetLibs, sdl3Flags, sharedLibExt } from '../tools/lib/c.mjs';
+import { COMPUTER_FLAGS, LAUNCHER_DIR, buildLauncher, launcherNetLibs, sdl3Flags, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 import { keygenOffline, signManifestDir, signModuleFile } from './sign.mjs';
 
@@ -42,6 +42,7 @@ export function verifyRealSeeds({ work = join(LOCAL, 'tmp', `radicle-seed-${proc
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'verify.c'),
       join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'net.c'),
@@ -116,11 +117,7 @@ DP_MODULE_API int dp_module_describe(uint32_t h, uint32_t *m, const dp_module_ap
       mkdirSync(assetsDir, { recursive: true });
       const filename = `signed-demo${sharedLibExt()}`;
       const modOut = join(assetsDir, filename);
-      const shared = process.platform === 'win32'
-        ? ['-shared']
-        : process.platform === 'darwin'
-          ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-          : ['-shared', '-fPIC', '-fvisibility=hidden'];
+      const shared = sharedLibFlags();
       const modComp = spawnSync(cc, [
         '-std=c11', '-O2', ...shared, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', modSrc, '-o', modOut,
       ], { encoding: 'utf8' });

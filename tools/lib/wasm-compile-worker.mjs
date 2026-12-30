@@ -1,8 +1,8 @@
 // Worker thread for parallel per-file @yowasp/clang object compilation (used by tools/lib/c.mjs on multi-file cache misses).
 import { parentPort } from 'node:worker_threads';
-import { runClang, runLLVM } from '@yowasp/clang';
+import { loadClang } from './clang.mjs';
 
-await runLLVM(null, {}, { fetchProgress: () => {} });
+const { runClang } = await loadClang();
 
 parentPort.on('message', async ({ index, ask, tree }) => {
   let unitSaid = '';

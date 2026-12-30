@@ -11,7 +11,10 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { parse } from 'yaml';
+import { HERE } from './lib/files.mjs';
 import { REPO } from './lib/paths.mjs';
+import { keptProofs } from './lib/proof-pieces.mjs';
+import { currentProgress } from './lib/progress.mjs';
 import { versionsOf } from './lib/proof-files.mjs';
 import { UPSTREAM } from './lib/github.mjs';
 import { issueUrlFor } from './lib/forge.mjs';
@@ -20,6 +23,7 @@ import { ENTRY, mapOf, percentText, proofOf } from '../src/lib/entries.mjs';
 import { progressMap } from '../src/lib/progress-map.mjs';
 import { sharedMap } from '../src/lib/shared-map.mjs';
 import { sharedCode } from './libraries.mjs';
+import { currentPortMap } from './portmap.mjs';
 
 export const STATUS = 'docs/STATUS.md';
 const STATUS_FILE = join(REPO, STATUS);
@@ -195,26 +199,26 @@ function readEntry(game) {
  *  as 'sonic-battle/c', that version's (src/lib/languages.mjs). */
 export const readProof = game => proofOf(game, readProofFiles(game));
 
-/** A game's or a version's proof files, as proofOf takes them: the version's own progress and port map, and the rest
- *  the game's. */
+/** A game's or a version's proof files, as proofOf takes them: what the version's own recordings come to, its port map, made from its
+ *  code as it is (portmap.mjs), and the rest the game's. */
 function readProofFiles(game) {
-  const folder = join(REPO, 'games', versionOf(game).game, 'proof'), own = join(REPO, 'games', game, 'proof');
+  const folder = join(REPO, 'games', versionOf(game).game, 'proof');
   const readFrom = (place, name) => {
     const file = join(place, name);
     return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : undefined;
   };
   const read = name => readFrom(folder, name);
-  const progress = readFrom(own, 'progress.json');
+  const progress = currentProgress(game);
   for (const name of Object.keys(progress?.recordings ?? {})) {
     if (!existsSync(join(folder, 'recordings', `${name}.json`))) {
-      throw new Error(`games/${game}/proof/progress.json counts the recording ${name}, which isn't in games/${versionOf(game).game}/proof/recordings/ any more: npm run dp -- prove ${game} measures it again.`);
+      throw new Error(`games/${game}/proof/results/${name}.json is of a recording that isn't in games/${versionOf(game).game}/proof/recordings/ any more: npm run dp -- prove ${game} measures it again.`);
     }
   }
   const recordings = existsSync(join(folder, 'recordings'))
     ? Object.fromEntries(readdirSync(join(folder, 'recordings')).filter(f => f.endsWith('.json')).map(f => [f.slice(0, -5), read(`recordings/${f}`)]))
     : {};
   return {
-    original: read('original.json'), map: read('code-map.json'), progress, portMap: readFrom(own, 'port-map.json'), parts: read('parts.json'), proofs: readFrom(own, 'proofs.json'), recordings,
+    original: read('original.json'), map: read('code-map.json'), progress, portMap: currentPortMap(game), parts: read('parts.json'), proofs: keptProofs(HERE, `games/${game}/proof`) ?? undefined, recordings,
   };
 }
 

@@ -1,5 +1,5 @@
 /*
- * Nintendo 3DS host backend for single-game Dreamports GBA builds.
+ * Nintendo 3DS host backend for single-game Dreamports GBA and NES builds.
  * Drives dual-screen GSP BGR8 framebuffers (400x240 top, 320x240 bottom touch
  * status/extras/scaling panel), Circle Pad + D-pad inputs, and 32768 Hz stereo
  * NDSP audio with silent fallback when DSP firmware is unavailable.
@@ -15,24 +15,35 @@
 
 #define CTR_AUDIO_RATE 32768
 #define CTR_AUDIO_GRAIN 546
+#define CTR_WAVE_BUFS 4
+#define CTR_AUDIO_TARGET (CTR_AUDIO_GRAIN * 2)
 
-static uint32_t map_3ds_gba_buttons(u32 k_held, const circlePosition *cpad) {
-  uint32_t g = 0u;
-  if (k_held & (KEY_A | KEY_X)) g |= 0x001u;
-  if (k_held & (KEY_B | KEY_Y)) g |= 0x002u;
-  if (k_held & KEY_SELECT) g |= 0x004u;
-  if (k_held & KEY_START) g |= 0x008u;
-  if (k_held & KEY_DRIGHT) g |= 0x010u;
-  if (k_held & KEY_DLEFT) g |= 0x020u;
-  if (k_held & KEY_DUP) g |= 0x040u;
-  if (k_held & KEY_DDOWN) g |= 0x080u;
-  if (k_held & KEY_R) g |= 0x100u;
-  if (k_held & KEY_L) g |= 0x200u;
-  if (cpad->dx > 40) g |= 0x010u;
-  if (cpad->dx < -40) g |= 0x020u;
-  if (cpad->dy > 40) g |= 0x040u;
-  if (cpad->dy < -40) g |= 0x080u;
-  return g;
+/* Bounded +-0.5% proportional rate control to match 3DS ~59.83 Hz LCD vblank to NDSP audio output. */
+static float ctr_drc_rate(int avail) {
+  float err = (float)(avail - CTR_AUDIO_TARGET) / (float)CTR_AUDIO_TARGET;
+  if (err > 1.0f) err = 1.0f;
+  if (err < -1.0f) err = -1.0f;
+  float skew = err * 0.005f;
+  return (float)CTR_AUDIO_RATE * (1.0f + skew);
+}
+
+static uint32_t map_3ds_buttons(u32 k_held, const circlePosition *cpad) {
+  uint32_t b = 0u;
+  if (k_held & (KEY_A | KEY_X)) b |= DP_HH_BTN_A;
+  if (k_held & (KEY_B | KEY_Y)) b |= DP_HH_BTN_B;
+  if (k_held & KEY_SELECT) b |= DP_HH_BTN_SELECT;
+  if (k_held & KEY_START) b |= DP_HH_BTN_START;
+  if (k_held & KEY_DRIGHT) b |= DP_HH_BTN_RIGHT;
+  if (k_held & KEY_DLEFT) b |= DP_HH_BTN_LEFT;
+  if (k_held & KEY_DUP) b |= DP_HH_BTN_UP;
+  if (k_held & KEY_DDOWN) b |= DP_HH_BTN_DOWN;
+  if (k_held & KEY_R) b |= DP_HH_BTN_R;
+  if (k_held & KEY_L) b |= DP_HH_BTN_L;
+  if (cpad->dx > 40) b |= DP_HH_BTN_RIGHT;
+  if (cpad->dx < -40) b |= DP_HH_BTN_LEFT;
+  if (cpad->dy > 40) b |= DP_HH_BTN_UP;
+  if (cpad->dy < -40) b |= DP_HH_BTN_DOWN;
+  return b;
 }
 
 int dp_handheld_main_3ds(const dp_module_info *info, void (*extra_set)(uint32_t, int32_t)) {
@@ -59,19 +70,20 @@ int dp_handheld_main_3ds(const dp_module_info *info, void (*extra_set)(uint32_t,
 
   bool has_dsp = (ndspInit() == 0);
   int16_t *audio_buf_mem = NULL;
-  ndspWaveBuf wave_buf[2];
+  ndspWaveBuf wave_buf[CTR_WAVE_BUFS];
   memset(wave_buf, 0, sizeof wave_buf);
+  float last_dsp_rate = (float)CTR_AUDIO_RATE;
   if (has_dsp) {
     ndspSetOutputMode(NDSP_OUTPUT_STEREO);
     ndspChnSetInterp(0, NDSP_INTERP_LINEAR);
-    ndspChnSetRate(0, (float)CTR_AUDIO_RATE);
+    ndspChnSetRate(0, last_dsp_rate);
     ndspChnSetFormat(0, NDSP_FORMAT_STEREO_PCM16);
-    audio_buf_mem = (int16_t *)linearAlloc((size_t)CTR_AUDIO_GRAIN * 2u * 2u * sizeof(int16_t));
+    audio_buf_mem = (int16_t *)linearAlloc((size_t)CTR_AUDIO_GRAIN * 2u * (size_t)CTR_WAVE_BUFS * sizeof(int16_t));
     if (!audio_buf_mem) {
       ndspExit();
       has_dsp = false;
     } else {
-      for (int i = 0; i < 2; i++) {
+      for (int i = 0; i < CTR_WAVE_BUFS; i++) {
         wave_buf[i].data_vaddr = audio_buf_mem + (size_t)i * (size_t)CTR_AUDIO_GRAIN * 2u;
         wave_buf[i].nsamples = CTR_AUDIO_GRAIN;
         wave_buf[i].status = NDSP_WBUF_DONE;
@@ -112,7 +124,7 @@ int dp_handheld_main_3ds(const dp_module_info *info, void (*extra_set)(uint32_t,
 
     dp_handheld_input hin;
     memset(&hin, 0, sizeof hin);
-    hin.gba_buttons = map_3ds_gba_buttons(k_held, &cpad);
+    hin.buttons = map_3ds_buttons(k_held, &cpad);
     const u32 chord = KEY_L | KEY_R | KEY_SELECT | KEY_START;
     hin.menu_chord = (k_held & chord) == chord;
     hin.ui_up = (k_held & KEY_DUP) != 0u;
@@ -136,14 +148,27 @@ int dp_handheld_main_3ds(const dp_module_info *info, void (*extra_set)(uint32_t,
     u8 *bot_fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
     dp_handheld_render_3ds_bottom_bgr8(hh, bot_fb);
 
-    if (has_dsp && wave_buf[wave_idx].status == NDSP_WBUF_DONE) {
-      int avail = dp_handheld_audio_available(hh);
-      if (avail >= CTR_AUDIO_GRAIN) {
+    if (has_dsp) {
+      int submitted = 0;
+      while (submitted < CTR_WAVE_BUFS &&
+             wave_buf[wave_idx].status == NDSP_WBUF_DONE &&
+             dp_handheld_audio_available(hh) >= CTR_AUDIO_GRAIN) {
         dp_handheld_sound_pcm16(hh, wave_buf[wave_idx].data_pcm16, CTR_AUDIO_GRAIN);
         DSP_FlushDataCache(wave_buf[wave_idx].data_vaddr, (u32)(CTR_AUDIO_GRAIN * 2u * sizeof(int16_t)));
         ndspChnWaveBufAdd(0, &wave_buf[wave_idx]);
-        wave_idx ^= 1;
+        wave_idx = (wave_idx + 1) % CTR_WAVE_BUFS;
+        submitted++;
       }
+      float want_rate = ctr_drc_rate(dp_handheld_audio_available(hh));
+#if !defined(DP_HANDHELD_MOCK)
+      if (want_rate - last_dsp_rate > 1.0f || last_dsp_rate - want_rate > 1.0f) {
+        ndspChnSetRate(0, want_rate);
+        last_dsp_rate = want_rate;
+      }
+#else
+      (void)want_rate;
+      (void)last_dsp_rate;
+#endif
     }
 
     gfxFlushBuffers();

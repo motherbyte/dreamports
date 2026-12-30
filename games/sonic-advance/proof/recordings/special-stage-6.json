@@ -1,6 +1,6 @@
 {
   "about": "From power-on with nothing saved: the menus, Sonic in the character select with Angel Island Zone act 2 open, the course select down to Angel Island Zone act 2 and A on it, and the act's title card, all played in both; then at frame 2494 Sonic is put in the air over the act's special spring with the camera on it, as the start point puts the Dreamport's: he lands on it and rises into special stage 6, left alone but for a turn to the right that misses a bomb, to its end and its results, after which Angel Island Zone act 2 comes back with its title card and Sonic by the spring, left alone.",
-  "start": "unlocked=9&select=1&put=2494&put-x=6800&put-y=110&put-camera-x=6680&put-camera-y=60",
+  "start": "unlocked=9&given=1710&select=1&put=2494&put-x=6800&put-y=110&put-camera-x=6680&put-camera-y=60",
   "frames": 8300,
   "clip": { "at": 2900, "frames": 300 },
   "held": [

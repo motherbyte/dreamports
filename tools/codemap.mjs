@@ -20,12 +20,16 @@
 // bytes are what an unpack put there, or are found in what one made, as code copied on from there is. One whose bytes
 // it can't find in the cartridge either way is listed by its address. --memory does only that, and leaves the rest of
 // the map as it is.
+// With --calls it leaves the map as it is and writes games/<game>/proof/calls.json, which functions each function calls,
+// by which a big game's tasks are cut (lib/calls.mjs, #2807), on a console whose calls the tools read, the PlayStation 2
+// so far. A game that has the file has it written again whenever its map is made or filled.
 // In an NES game, --fill plays the recordings in the original too, and adds the functions play sends the processor to
 // that following the code didn't find, as a jump through a table the tools couldn't read leads to (libretro/ran.h).
 
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { hex, readCodeMap, readOriginal, writeCodeMap } from './lib/proof-files.mjs';
+import { CALLS, readCalls, turnsOf, writeCalls } from './lib/calls.mjs';
 import { copyWith } from './lib/copies.mjs';
 import { readAnyCopy } from './lib/read-copy.mjs';
 import { readRecordings, bytesText } from './lib/proof-files.mjs';
@@ -39,6 +43,8 @@ import * as gbFunctions from './gbc/functions.mjs';
 import * as ps1Functions from './ps1/functions.mjs';
 import * as n64Functions from './n64/functions.mjs';
 import * as ps2Functions from './ps2/functions.mjs';
+import { programCalls } from './ps2/calls.mjs';
+import { programReader } from './ps2/original-program.mjs';
 import * as pspFunctions from './psp/functions.mjs';
 import * as snesFunctions from './snes/functions.mjs';
 import * as ndsFunctions from './nds/functions.mjs';
@@ -157,13 +163,18 @@ export async function run(args) {
   const game = args.find(a => !a.startsWith('--'));
   const fromAt = args.indexOf('--from');
   const list = fromAt >= 0 ? args[fromAt + 1] : null;
-  const memoryOnly = args.includes('--memory'), fill = args.includes('--fill') || memoryOnly;
-  if (!game || (fromAt >= 0 && !list) || (list && fill)) throw new Error('Usage: npm run dp -- codemap <game> [--from <list of functions> | --fill | --memory]');
+  const memoryOnly = args.includes('--memory'), fill = args.includes('--fill') || memoryOnly, callsOnly = args.includes('--calls');
+  if (!game || (fromAt >= 0 && !list) || (list && fill) || (callsOnly && (list || fill))) throw new Error('Usage: npm run dp -- codemap <game> [--from <list of functions> | --fill | --memory | --calls]');
   const original = readOriginal(game);
   const copy = copyWith(original.sha1);
   if (!copy) throw new Error(`The code map is of ${original.name}. Show the tools your copy first: npm run dp -- rom <file>.`);
   const read = await readAnyCopy(copy.path, original.console);
   if (read?.sha1 !== original.sha1) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
+  if (callsOnly) {
+    if (!CALLERS[original.console]) throw new Error(`The tools don't read which functions call which in ${original.console} code yet.`);
+    if (!readCodeMap(game)) throw new Error(`games/${game}/proof/ has no code map yet: npm run dp -- codemap ${game} makes one.`);
+    return keepCalls(game, original, copy.path);
+  }
   // the tools find functions only in some consoles' code, and take another console's from a disassembler's list
   const finder = FINDERS[original.console];
   if (!finder && !list && !fill) throw new Error(`The tools can't find the functions in ${original.console} code themselves: --from <list> takes them from a decompilation or a disassembler.`);
@@ -228,6 +239,7 @@ export async function run(args) {
   const bytes = functions.reduce((sum, f) => sum + f.size, 0), inRam = functions.filter(f => f.bytes);
   console.log(`games/${game}/proof/code-map.json: ${functions.length} functions, ${bytes.toLocaleString('en')} bytes of code`
     + (inRam.length || copies.length ? `, of which ${inRam.length} the game makes in its work RAM, and ${copies.filter(c => !c.packed).length} stretch${copies.filter(c => !c.packed).length === 1 ? '' : 'es'} of the cartridge it copies there to run.` : '.'));
+  if (readCalls(game) && CALLERS[original.console]) await keepCalls(game, original, copy.path);
   // a disc's other programs and its vector units' programs
   const others = functions.filter(f => f.program && !f.vu), vu = functions.filter(f => f.vu);
   if (others.length || vu.length) {
@@ -237,6 +249,20 @@ export async function run(args) {
       ? `Of those, ${sum(others)} bytes are in the ARM7's program and ${new Set(others.map(f => f.program)).size - (others.some(f => f.program === 'ARM7') ? 1 : 0)} overlays.`
       : original.console === 'ps2' ? `Of those, ${programs}, and ${sum(vu)} bytes in ${vu.length} vector unit programs.` : `Of those, ${programs}.`);
   }
+  return 0;
+}
+
+// what reads which functions of a code map call which from a copy, on each console the tools do it on
+const CALLERS = {
+  ps2: async (path, codeMap) => programCalls(codeMap, programReader(await ps2Functions.ps2Program(path))),
+};
+
+// writes a game's calls.json from the copy at `path`, by its code map as it is now (lib/calls.mjs)
+async function keepCalls(game, original, path) {
+  const functions = await CALLERS[original.console](path, readCodeMap(game));
+  const wrote = writeCalls(game, { original: original.sha1, functions }), whys = [...functions.values()].filter(f => f.why).length;
+  const count = n => n.toLocaleString('en');
+  console.log(`games/${game}/proof/${CALLS}: ${wrote ? '' : 'the same as before, '}what ${count(functions.size)} functions call. ${count(turnsOf(functions).size)} wait on nothing that's missing, ${count(whys)} can't be proven yet by themselves, and the rest stand on one of those or call each other.`);
   return 0;
 }
 

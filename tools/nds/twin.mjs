@@ -12,7 +12,7 @@
 // 4 MB up to 0x02FFFFFF, at the module's 0. A twin names the function of the original it's the twin of in the comment
 // just above it, as /** 0x02001234: */ or func_02001234, and one of another program than the ARM9's own by its key in
 // the code map, as /** 0x02380120@ARM7: */ or /** 0x021D0E40@OVERLAY9_0003: */. A value the C names and doesn't
-// define is the game's, at the address its proof/addresses.json gives, or the one in its label, as gUnknown_02104A30.
+// define is the game's, at the address its proof/addresses/ gives, or the one in its label, as gUnknown_02104A30.
 //
 // What the check covers of the console's memory is its main memory and nothing else yet. The ARM9's two fast
 // memories, the memory the two processors share at 0x03000000 and the ARM7's own beside it, the hardware's registers,
@@ -47,7 +47,7 @@ import { copyWith } from '../lib/copies.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { twinsFolder } from '../lib/c.mjs';
 import { versionTwins } from '../lib/twins.mjs';
-import { asksForProofs, keepProofs, keptText } from '../lib/proofs.mjs';
+import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
@@ -490,6 +490,8 @@ export async function twin(asked, options = {}, log = console.log) {
   if ((await readAnyCopy(copy.path, original.console))?.sha1 !== original.sha1) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
   const code = ndsCartridge(copy.path);
 
+  // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
+  const was = codeAsItIs(game);
   const { folder, shifts, files, twinsOf, twins, named, givenOf } = versionTwins(game, all.addresses ?? null);
   // each function by its program and address: the code map's, and where it has none, what the finder finds in the copy
   const places = new Map();
@@ -497,7 +499,7 @@ export async function twin(asked, options = {}, log = console.log) {
   for (const f of codeMap.functions.filter(f => !f.bytes)) places.set(`${f.program ?? ''}:${f.address}`, f);
   const functionOf = program => address => places.get(`${program ?? ''}:${address}`) ?? null;
   const thumbAt = program => address => functionOf(program)(address & ~1)?.mode === 'thumb';
-  // a value is the game's, at the address its proof/addresses.json gives, a twin's, kept odd for Thumb code, or the one in its label
+  // a value is the game's, at the address its proof/addresses/ gives, a twin's, kept odd for Thumb code, or the one in its label
   const addressOf = name => named.get(name) ?? (twins.get(name)?.size === 1 ? layoutFor(thumbAt(null)).code([...twins.get(name)][0]) : null) ?? (/^[A-Za-z][A-Za-z0-9]*_(02[0-9A-Fa-f]{6})$/.exec(name) ? parseInt(name.slice(-8), 16) : null);
   // every twin with the program it's of and its address there
   const every = files.flatMap(file => twinsOf.get(file).filter(t => t.address !== null || (t.keyed && !t.keyed.vu)).map(t => ({ file, name: t.name, program: t.keyed?.program ?? null, address: t.keyed?.address ?? t.address })));
@@ -565,7 +567,7 @@ export async function twin(asked, options = {}, log = console.log) {
   } finally {
     caller.close();
   }
-  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${base}/proof/addresses.json, or name it by its label, as gUnknown_02104A30.`);
+  if (unnamed.size) log(`No address for ${[...unnamed].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as gUnknown_02104A30.`);
   if (failed.length && chosen.length > 1 && !only) log(`${count(failed.length)} file${failed.length === 1 ? '' : 's'} didn't build as twins. The first is ${failed[0]}. Name a function of a file to see all the compiler said of it.`);
   const checked = Object.values(totals).reduce((sum, n) => sum + n, 0);
   log(`${count(totals.same)} of ${count(checked)} function${checked === 1 ? '' : 's'} left the same memory as the original's and gave back the same, over ${count(all.calls)} calls each, from the programs as the console loads them (seed ${all.seed}).`);
@@ -574,6 +576,6 @@ export async function twin(asked, options = {}, log = console.log) {
   if (!asksForProofs(game)) return totals.differs || totals.never || totals.stopped ? 3 : 0;
   if (all.addresses) log('Nothing was kept as proven: --addresses is for trying a file out, and a proof is found with the game\'s own names.');
   else if (all.calls < KEPT_FROM) log(`Nothing was kept as proven: a proof by the same memory is over ${count(KEPT_FROM)} calls or more.`);
-  else for (const line of keptText(game, keepProofs(game, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
+  else for (const line of keptText(game, keepProofs(game, was, { kind: 'memory', proven, failed: differing }), 'memory')) log(line);
   return totals.differs || totals.never || totals.stopped ? 3 : 0;
 }

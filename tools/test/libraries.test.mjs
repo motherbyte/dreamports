@@ -57,7 +57,7 @@ test('a library\'s twin is marked as the kit has it, the same in every version',
 });
 
 test('a library can be its functions\' names alone, before any is written, with nothing to build', () => {
-  const libraries = libraryIds().map(readLibrary);
+  const libraries = libraryIds().map(id => readLibrary(id));
   for (const library of libraries) {
     // a library with no C lists only functions nobody has written, and one with C isn't names alone
     if (!library.files.length) assert.ok(namesOnly(library), library.id);

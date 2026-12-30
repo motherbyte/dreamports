@@ -3,10 +3,12 @@
 // what it's built with; and what its page in the Make row shows, for the people making it. games/README.md describes
 // the entry.
 import { parseAchievementsList } from './achievements-parse.mjs';
-import { hasCode as codeIn, isBeingMade, numbersText, proofOf, shortPercent } from './entries.mjs';
+import { hasCode as codeIn, isBeingMade, joinProofs, numbersText, proofOf, shortPercent } from './entries.mjs';
 import { LANGUAGES, OTHER_LANGUAGES, mainLanguage, playOrder, versionName } from './languages.mjs';
 import { SOURCE_URL, makeUrl, type Game } from './site';
 import type { Making, Step } from './making';
+import PORT_MAPS from 'virtual:port-maps';
+import PROGRESS from 'virtual:progress';
 import { systemOf, type System } from './systems';
 
 export type Dreamport = Extract<Game['data'], { kind: 'dreamport' }>;
@@ -22,9 +24,11 @@ export interface Fact {
 }
 
 // Read as the site is built, so the page always shows what's in the folders.
-const PROOF = import.meta.glob<unknown>('/games/*/proof/{original,code-map,progress,port-map,parts,proofs}.json', { eager: true, import: 'default' });
-// what a version in another language keeps of its own, its numbers (src/lib/languages.mjs)
-const VERSIONS = import.meta.glob<unknown>('/games/*/*/proof/{progress,port-map,proofs}.json', { eager: true, import: 'default' });
+const PROOF = import.meta.glob<unknown>('/games/*/proof/{original,code-map,parts,proofs}.json', { eager: true, import: 'default' });
+// what a version in another language keeps of its own (src/lib/languages.mjs)
+const VERSIONS = import.meta.glob<unknown>('/games/*/*/proof/proofs.json', { eager: true, import: 'default' });
+// each function's proof, a file for each file of C beside a version's proofs.json (joinProofs)
+const PROOF_PIECES = import.meta.glob<unknown>(['/games/*/proof/proofs/**/*.json', '/games/*/*/proof/proofs/**/*.json'], { eager: true, import: 'default' });
 const RECORDINGS = import.meta.glob<unknown>('/games/*/proof/recordings/*.json', { eager: true, import: 'default' });
 const KITS = import.meta.glob<string>('/kit/*/README.md', { eager: true, query: '?raw', import: 'default' });
 const LISTS = import.meta.glob<string>('/games/*/src/achievements/list.js', { eager: true, query: '?raw', import: 'default' });
@@ -50,9 +54,9 @@ function proofFor(game: string, language = 'js'): Proof | null {
   return proofOf(version, {
     original: proofFile(game, 'original'),
     map: proofFile(game, 'code-map'),
-    progress: own(version, 'progress'),
-    portMap: own(version, 'port-map'),
-    proofs: own(version, 'proofs'),
+    progress: PROGRESS[version] as never,
+    portMap: PORT_MAPS[version] as never,
+    proofs: joinProofs(own(version, 'proofs'), Object.entries(PROOF_PIECES).filter(([path]) => path.startsWith(`/games/${version}/proof/proofs/`)).map(([, piece]) => piece)) as never,
     parts: proofFile(game, 'parts'),
     recordings: recordings as never,
   });
@@ -62,7 +66,7 @@ function proofFor(game: string, language = 'js'): Proof | null {
 // JavaScript when it has one, or the first other, as C in a game that started in C or has no numbers yet
 function languagesOf(game: string): (keyof typeof LANGUAGES)[] {
   const has = (['js', ...OTHER_LANGUAGES] as (keyof typeof LANGUAGES)[]).filter((language) =>
-    ['progress', 'port-map'].some((name) => (language === 'js' ? proofFile(game, name) : versionFile(versionName(game, language), name)) !== undefined));
+    PORT_MAPS[versionName(game, language)] !== undefined || PROGRESS[versionName(game, language)] !== undefined);
   const main = mainLanguage(has);
   return [main, ...has.filter((language) => language !== main)];
 }

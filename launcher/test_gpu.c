@@ -403,6 +403,8 @@ typedef struct mock_gl_state {
   int create_shader_calls;
   int compile_calls;
   int link_calls;
+  int buffer_data_calls;
+  int tex_image_calls;
   int draw_arrays_calls;
   int read_pixels_calls;
   int fail_next_compile;
@@ -450,7 +452,7 @@ static void m_uniform1i(dp_gl_int l, dp_gl_int v) { (void)l; (void)v; }
 static void m_uniform4f(dp_gl_int l, float a, float b, float c, float d) { (void)l; (void)a; (void)b; (void)c; (void)d; }
 static void m_gen_buffers(dp_gl_sizei n, dp_gl_uint *b) { for (dp_gl_sizei i = 0; i < n; i++) { b[i] = 200u + (dp_gl_uint)i; g_gl.live_buffers++; } }
 static void m_bind_buffer(dp_gl_enum t, dp_gl_uint b) { (void)t; (void)b; }
-static void m_buffer_data(dp_gl_enum t, ptrdiff_t sz, const void *d, dp_gl_enum u) { (void)t; (void)d; (void)u; g_gl.last_vbo_bytes = (size_t)sz; }
+static void m_buffer_data(dp_gl_enum t, ptrdiff_t sz, const void *d, dp_gl_enum u) { (void)t; (void)d; (void)u; g_gl.buffer_data_calls++; g_gl.last_vbo_bytes = (size_t)sz; }
 static void m_delete_buffers(dp_gl_sizei n, const dp_gl_uint *b) { for (dp_gl_sizei i = 0; i < n; i++) if (b[i]) g_gl.live_buffers--; }
 static void m_enable_attrib(dp_gl_uint idx) { (void)idx; }
 static void m_disable_attrib(dp_gl_uint idx) { (void)idx; }
@@ -462,6 +464,7 @@ static void m_bind_texture(dp_gl_enum t, dp_gl_uint tex) { (void)t; (void)tex; }
 static void m_active_texture(dp_gl_enum t) { (void)t; }
 static void m_tex_image2d(dp_gl_enum t, dp_gl_int l, dp_gl_int i, dp_gl_sizei w, dp_gl_sizei h, dp_gl_int b, dp_gl_enum f, dp_gl_enum ty, const void *d) {
   (void)t; (void)l; (void)i; (void)w; (void)h; (void)b; (void)f; (void)ty; (void)d;
+  g_gl.tex_image_calls++;
 }
 static void m_tex_param(dp_gl_enum t, dp_gl_enum p, dp_gl_int v) { (void)t; (void)p; (void)v; }
 static void m_pixel_store(dp_gl_enum p, dp_gl_int v) { (void)p; (void)v; }
@@ -590,6 +593,53 @@ static void test_gles2_backend(void) {
   assert(out[0] == rgba_pack(0u, 23u, 99u, 255u));
   assert(out[23 * 32 + 5] == rgba_pack(5u, 0u, 99u, 255u));
 
+  /* Multi-draw single-VBO batching + persistent texture cache reuse across frames */
+  uint32_t tex_a[4] = { 0xFF010203u, 0xFF040506u, 0xFF070809u, 0xFF0A0B0Cu };
+  dp_gpu_texture_desc tds[1] = {{ .id = 42u, .width = 2, .height = 2, .rgba = tex_a }};
+  dp_gpu_draw_call draws2[2];
+  memset(draws2, 0, sizeof draws2);
+  draws2[0] = d;
+  draws2[0].state.textured = 1;
+  draws2[0].state.texture_id = 42u;
+  draws2[1] = d;
+  draws2[1].state.textured = 1;
+  draws2[1].state.texture_id = 42u;
+  draws2[1].first_vertex = 2u;
+  draws2[1].vertex_count = 2u;
+  f.textures = tds;
+  f.texture_count = 1u;
+  f.vertex_count = 4u;
+  f.draws = draws2;
+  f.draw_count = 2u;
+
+  int bd_before = g_gl.buffer_data_calls;
+  int ti_before = g_gl.tex_image_calls;
+  assert(gl->render(gl, &f, out, 32, 24, err, sizeof err));
+  assert(g_gl.buffer_data_calls == bd_before + 1); /* 1 batched VBO upload for 2 draws */
+  assert(g_gl.tex_image_calls == ti_before + 1);   /* texture 42 uploaded once */
+
+  /* Render identical frame again: texture cache hits -> 0 glTexImage2D uploads */
+  assert(gl->render(gl, &f, out, 32, 24, err, sizeof err));
+  assert(g_gl.buffer_data_calls == bd_before + 2);
+  assert(g_gl.tex_image_calls == ti_before + 1);
+
+  /* Mutate texture pixels in place -> cache detects hash change and updates texture */
+  tex_a[0] ^= 0x00FFFFFFu;
+  assert(gl->render(gl, &f, out, 32, 24, err, sizeof err));
+  assert(g_gl.tex_image_calls == ti_before + 2);
+
+  /* Low-readback path (need_readback == 0): skips glReadPixels completely while rendering FBO */
+  int rp_before = g_gl.read_pixels_calls;
+  assert(dp_gpu_gles2_render_ex(gl, &f, 0, NULL, 32, 24, err, sizeof err));
+  assert(g_gl.read_pixels_calls == rp_before);
+  int cw = 0, ch = 0;
+  assert(dp_gpu_gles2_color_texture(gl, &cw, &ch) != 0u && cw == 32 && ch == 24);
+  memset(out, 0, 32u * 24u * sizeof(uint32_t));
+  assert(dp_gpu_gles2_readback(gl, out, 32, 24, err, sizeof err));
+  assert(g_gl.read_pixels_calls == rp_before + 1);
+  assert(out[0] == rgba_pack(0u, 23u, 99u, 255u));
+  assert(out[23 * 32 + 5] == rgba_pack(5u, 0u, 99u, 255u));
+
   free(out);
   dp_gpu_backend_destroy(gl);
   assert(g_gl.live_shaders == 0 && g_gl.live_programs == 0 &&
@@ -668,6 +718,60 @@ static void test_sdl3_gpu_backend(void) {
     for (int ch = 0; ch < 4; ch++) {
       int dg = (int)((gp >> (ch * 8)) & 0xFFu);
       int ds = (int)((sp >> (ch * 8)) & 0xFFu);
+      assert(abs(dg - ds) <= 4);
+    }
+  }
+
+  /* Second frame exercises persistent texture cache hit; third exercises in-place pixel update. */
+  assert(gpu->render(gpu, &f, gpu_out, W, H, err, sizeof err));
+  assert(memcmp(gpu_out, gpu_out, (size_t)W * (size_t)H * 4u) == 0);
+  tex_px[0] = rgba_pack(0, 255, 255, 255);
+  assert(gpu->render(gpu, &f, gpu_out, W, H, err, sizeof err));
+  assert(sw->render(sw, &f, sw_out, W, H, err, sizeof err));
+  {
+    uint32_t gp = gpu_out[16 * W + 20];
+    uint32_t sp = sw_out[16 * W + 20];
+    for (int ch = 0; ch < 4; ch++) {
+      int dg = (int)((gp >> (ch * 8)) & 0xFFu);
+      int ds = (int)((sp >> (ch * 8)) & 0xFFu);
+      assert(abs(dg - ds) <= 4);
+    }
+  }
+
+  /* Zero-readback path (need_readback == 0, out_rgba == NULL): zero downloads + on-demand readback parity */
+  {
+    uint64_t rb_before = dp_gpu_sdl3_readback_count(gpu);
+    tex_px[0] = rgba_pack(255, 128, 0, 255);
+    assert(dp_gpu_sdl3_render_ex(gpu, &f, 0, NULL, W, H, err, sizeof err));
+    assert(dp_gpu_sdl3_render_ex(gpu, &f, 0, NULL, W, H, err, sizeof err));
+    assert(dp_gpu_sdl3_readback_count(gpu) == rb_before);
+    int cw = 0, ch = 0;
+    assert(dp_gpu_sdl3_color_texture(gpu, &cw, &ch) != NULL && cw == W && ch == H);
+    memset(gpu_out, 0, (size_t)W * (size_t)H * sizeof(uint32_t));
+    assert(dp_gpu_sdl3_readback(gpu, gpu_out, W, H, err, sizeof err));
+    assert(dp_gpu_sdl3_readback_count(gpu) == rb_before + 1u);
+    assert(sw->render(sw, &f, sw_out, W, H, err, sizeof err));
+    uint32_t gp = gpu_out[16 * W + 20];
+    uint32_t sp = sw_out[16 * W + 20];
+    for (int c = 0; c < 4; c++) {
+      int dg = (int)((gp >> (c * 8)) & 0xFFu);
+      int ds = (int)((sp >> (c * 8)) & 0xFFu);
+      assert(abs(dg - ds) <= 4);
+    }
+
+    /* Pipelined double-buffered async download path (need_readback == 0, out_rgba != NULL) */
+    for (int k = 0; k < 3; k++) {
+      assert(dp_gpu_sdl3_render_ex(gpu, &f, 0, gpu_out, W, H, err, sizeof err));
+    }
+    /* Follow with exact synchronous readback (need_readback == 1) to ensure async fences drain cleanly */
+    tex_px[0] = rgba_pack(32, 220, 180, 255);
+    assert(dp_gpu_sdl3_render_ex(gpu, &f, 1, gpu_out, W, H, err, sizeof err));
+    assert(sw->render(sw, &f, sw_out, W, H, err, sizeof err));
+    gp = gpu_out[16 * W + 20];
+    sp = sw_out[16 * W + 20];
+    for (int c = 0; c < 4; c++) {
+      int dg = (int)((gp >> (c * 8)) & 0xFFu);
+      int ds = (int)((sp >> (c * 8)) & 0xFFu);
       assert(abs(dg - ds) <= 4);
     }
   }

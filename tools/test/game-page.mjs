@@ -123,13 +123,7 @@ async function tryGame(page, server, game, rom, machine = 'gba') {
     const paused = page.once('Fetch.requestPaused');
     await page.evaluate(press);
     const request = await Promise.race([paused, wait(5000).then(() => null)]);
-    if (request) {
-      // the answer is a page too, and it has loaded before the test goes on: go() would take its load, still on its
-      // way, for that of the page it opens next, and come back before that one is there
-      const loaded = page.once('Page.loadEventFired');
-      await page.send('Fetch.fulfillRequest', { requestId: request.requestId, responseCode: 200, body: '' });
-      await Promise.race([loaded, wait(5000)]);
-    }
+    if (request) await page.send('Fetch.fulfillRequest', { requestId: request.requestId, responseCode: 200, body: '' });
     await page.send('Fetch.disable');
     return request?.request.url === home;
   };

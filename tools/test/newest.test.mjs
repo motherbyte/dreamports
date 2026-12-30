@@ -13,7 +13,7 @@ const root = mkdtempSync(join(LOCAL, 'tmp', 'newest-'));
 after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
 
 const git = (cwd, ...args) => {
-  const ran = spawnSync('git', ['-c', 'user.name=Someone', '-c', 'user.email=someone@example.com', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
+  const ran = spawnSync('git', ['-c', 'user.name=Someone', '-c', 'user.email=1+someone@users.noreply.github.com', '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=.git/hooks', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' });
   assert.equal(ran.status, 0, `git ${args.join(' ')}: ${ran.stderr}`);
   return ran.stdout.trim();
 };

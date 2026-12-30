@@ -1,7 +1,7 @@
 // Builds the Game Boy Advance's compiler on the contributor's computer: agbcc, the GCC of the console's own
 // development kit, kept buildable by pret (github.com/pret/agbcc, under the GNU General Public License), from its
 // repository at a fixed commit. match builds a game's C with it, as the original was built, to compare the bytes that
-// come out with the original's. It lands in .dreamports/gba/, which never goes in a commit, and none of it is ever part
+// come out with the original's. It lands in .dreamports/agbcc/, which never goes in a commit, and none of it is ever part
 // of a Dreamport or of dreamports.net. It needs git and a C compiler, as the reference emulator does.
 //
 // agbcc's own build is a Makefile for a Unix shell. This does the same steps one at a time, with no make and no shell,
@@ -11,9 +11,10 @@
 // proof/original.json says which built it.
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL } from '../lib/paths.mjs';
+import { install } from '../lib/shared.mjs';
 import { WINDOWS_BUILD } from './windows.mjs';
 
 /** agbcc's commit, the same on every computer so the same C comes out as the same bytes everywhere. */
@@ -23,12 +24,14 @@ const AGBCC_REPOSITORY = 'https://github.com/pret/agbcc.git';
 /** The two compilers, by the name a game's proof/original.json gives one. */
 export const COMPILERS = { agbcc: [], old_agbcc: ['-DOLD_COMPILER'] };
 
-const FOLDER = join(LOCAL, 'gba');
-const WORK = process.platform === 'win32' ? WINDOWS_BUILD : FOLDER;
+// every folder of work on this computer has the compilers from here (../lib/workspace.mjs), so one is there whole or
+// not at all, and the folder's name says which commit they're from (#2770)
+const FOLDER = join(LOCAL, 'agbcc', AGBCC_COMMIT.slice(0, 12));
+const WORK = process.platform === 'win32' ? WINDOWS_BUILD : join(LOCAL, 'gba');
 // agbcc's source: a copy of its repository already on this computer ($AGBCC_SOURCE), or one the setup gets
 const SOURCE = process.env.AGBCC_SOURCE || join(WORK, 'agbcc-source');
-const BUILD = join(WORK, 'agbcc-build');
-const STAMP = join(FOLDER, 'agbcc.json');
+// of this process alone, as another may be building too
+const BUILD = join(WORK, `agbcc-build-${process.pid}`);
 const EXE = process.platform === 'win32' ? '.exe' : '';
 
 /** Where a compiler is once built. */
@@ -54,15 +57,8 @@ const SOURCES = ['toplev', 'version', 'tree', 'print-tree', 'stor-layout', 'fold
 // which of them the programs above write, so they're read from where they were built
 const WRITTEN = new Set(['genrtl', ...TABLES.map(([file]) => file.replace(/\.[ch]$/, ''))]);
 
-const built = () => {
-  try { return JSON.parse(readFileSync(STAMP, 'utf8')); } catch { return {}; }
-};
-
 /** Whether this compiler is built, from this commit of agbcc. */
-export function isCompilerBuilt(name = 'agbcc') {
-  const stamp = built();
-  return stamp.commit === AGBCC_COMMIT && stamp.compilers?.includes(name) && existsSync(compilerPath(name));
-}
+export const isCompilerBuilt = (name = 'agbcc') => existsSync(compilerPath(name));
 
 function run(command, args, what, { cwd, env, output } = {}) {
   const result = spawnSync(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 256 << 20 });
@@ -73,15 +69,16 @@ function run(command, args, what, { cwd, env, output } = {}) {
 
 // agbcc's source at the commit, got if it isn't here
 function source(log) {
-  if (!existsSync(join(SOURCE, 'gcc', 'thumb.md'))) {
+  const whole = () => existsSync(join(SOURCE, 'gcc', 'thumb.md'));
+  if (!whole()) {
     if (process.env.AGBCC_SOURCE) throw new Error(`AGBCC_SOURCE names ${SOURCE}, which has no copy of agbcc's source.`);
     log(`Getting agbcc, the Game Boy Advance's compiler, from ${AGBCC_REPOSITORY.replace(/^https:\/\/|\.git$/g, '')} at ${AGBCC_COMMIT.slice(0, 7)}, about 13 MB…`);
-    rmSync(SOURCE, { recursive: true, force: true });
-    mkdirSync(SOURCE, { recursive: true });
-    const git = (...args) => run('git', ['-C', SOURCE, ...args], 'Getting agbcc');
-    git('init', '--quiet');
-    git('fetch', '--quiet', '--depth', '1', AGBCC_REPOSITORY, AGBCC_COMMIT);
-    git('-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD');
+    install(SOURCE, whole, making => {
+      const git = (...args) => run('git', ['-C', making, ...args], 'Getting agbcc');
+      git('init', '--quiet');
+      git('fetch', '--quiet', '--depth', '1', AGBCC_REPOSITORY, AGBCC_COMMIT);
+      git('-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD');
+    });
   }
   // a copy that has git says which commit it is: another one would give other bytes
   const head = spawnSync('git', ['-C', SOURCE, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
@@ -97,34 +94,39 @@ export function buildCompilers(names, log, windows) {
   mkdirSync(FOLDER, { recursive: true });
   const gcc = source(log);
   const cc = windows?.gcc ?? (process.env.CC || 'cc');
-  for (const name of names) {
-    if (isCompilerBuilt(name)) continue;
-    log(`Building the Game Boy Advance's compiler, ${name} (under a minute)…`);
-    const folder = join(BUILD, name);
-    rmSync(folder, { recursive: true, force: true });
-    mkdirSync(folder, { recursive: true });
-    const what = `Building ${name}`, options = { cwd: folder, env: windows?.env };
-    const flags = [...FLAGS, ...COMPILERS[name], '-I', folder, '-I', gcc];
-    const compile = file => run(cc, [...flags, '-c', join(WRITTEN.has(file) ? folder : gcc, `${file}.c`), '-o', join(folder, `${file}.o`)], what, options);
-    const objects = files => files.map(file => join(folder, `${file}.o`));
-    const program = (file, needs) => {
-      compile(file);
-      run(cc, [...flags, '-o', join(folder, file + EXE), ...objects([file, ...needs])], what, options);
-      return join(folder, file + EXE);
-    };
-    // the two tables that come from the compiler's own lists, then what reads the description of Thumb, then the rest
-    run(program('gengenrtl', []), ['genrtl.h', 'genrtl.c'], what, options);
-    run(program('gencheck', []), [], what, { ...options, output: join(folder, 'tree-check.h') });
-    [...RTL, 'rtlanal'].forEach(compile);
-    for (const [table, generator, more = []] of TABLES) {
-      run(program(generator, [...RTL, ...more]), [join(gcc, 'thumb.md')], what, { ...options, output: join(folder, table) });
+  try {
+    for (const name of names) {
+      if (isCompilerBuilt(name)) continue;
+      log(`Building the Game Boy Advance's compiler, ${name} (under a minute)…`);
+      const folder = join(BUILD, name);
+      rmSync(folder, { recursive: true, force: true });
+      mkdirSync(folder, { recursive: true });
+      const what = `Building ${name}`, options = { cwd: folder, env: windows?.env };
+      // what's written here is named from here, as the compiler keeps some files' names: so one built again is the same
+      const flags = [...FLAGS, ...COMPILERS[name], '-I', '.', '-I', gcc];
+      const compile = file => run(cc, [...flags, '-c', WRITTEN.has(file) ? `${file}.c` : join(gcc, `${file}.c`), '-o', `${file}.o`], what, options);
+      const objects = files => files.map(file => `${file}.o`);
+      const program = (file, needs) => {
+        compile(file);
+        run(cc, [...flags, '-o', join(folder, file + EXE), ...objects([file, ...needs])], what, options);
+        return join(folder, file + EXE);
+      };
+      // the two tables that come from the compiler's own lists, then what reads the description of Thumb, then the rest
+      run(program('gengenrtl', []), ['genrtl.h', 'genrtl.c'], what, options);
+      run(program('gencheck', []), [], what, { ...options, output: join(folder, 'tree-check.h') });
+      [...RTL, 'rtlanal'].forEach(compile);
+      for (const [table, generator, more = []] of TABLES) {
+        run(program(generator, [...RTL, ...more]), [join(gcc, 'thumb.md')], what, { ...options, output: join(folder, table) });
+      }
+      SOURCES.forEach(compile);
+      run(cc, [...flags, '-o', join(folder, name + EXE), ...objects([...SOURCES, ...RTL, 'rtlanal']), ...(windows ? ['-static'] : [])], what, options);
+      // copied beside, then moved, so no other session ever runs half of it, and one it runs already stays as it is
+      const beside = `${compilerPath(name)}.${process.pid}.part`;
+      copyFileSync(join(folder, name + EXE), beside);
+      if (isCompilerBuilt(name)) rmSync(beside, { force: true });
+      else renameSync(beside, compilerPath(name));
     }
-    SOURCES.forEach(compile);
-    run(cc, [...flags, '-o', join(folder, name + EXE), ...objects([...SOURCES, ...RTL, 'rtlanal']), ...(windows ? ['-static'] : [])], what, options);
-    copyFileSync(join(folder, name + EXE), compilerPath(name));
-    rmSync(folder, { recursive: true, force: true });
-    const stamp = built();
-    writeFileSync(STAMP, JSON.stringify({ commit: AGBCC_COMMIT, compilers: [...new Set([...(stamp.commit === AGBCC_COMMIT ? stamp.compilers ?? [] : []), name])] }) + '\n');
+  } finally {
+    rmSync(BUILD, { recursive: true, force: true });
   }
-  rmSync(BUILD, { recursive: true, force: true });
 }

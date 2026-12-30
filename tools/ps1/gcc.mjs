@@ -28,10 +28,12 @@
 //     code makes such calls (fpcast-emu).
 
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { loadClang } from '../lib/clang.mjs';
 import { LOCAL } from '../lib/paths.mjs';
+import { makeOnce } from '../lib/shared.mjs';
 import { binaryen, filesIn } from '../lib/binaryen.mjs';
 import { fetchChecked } from '../lib/download.mjs';
 
@@ -54,8 +56,9 @@ export const GCC = {
     fixes: { 'varasm.c': [['\tbc_emit_labelref (name);', '\tbc_emit_labelref (name, 0);']] },
   },
 };
+// every folder of work on this computer has the compilers from here (../lib/workspace.mjs)
 const FOLDER = join(LOCAL, 'ps1', 'gcc');
-// what this file is, so a build made by another version of it is made again
+// what this file is, so a build made by another version of it is made again, beside it, as another folder may use that
 const RECIPE = createHash('sha1').update(readFileSync(new URL(import.meta.url))).digest('hex').slice(0, 12);
 
 // the computer GCC runs on: 32-bit and little-endian, as WebAssembly is
@@ -121,17 +124,8 @@ const FLAGS = ['--target=wasm32-wasip1', '-std=gnu89', '-O1', '-w', '-fno-strict
 // each file's own: toplev.c defines main and the varying error functions, and calls.c calls gen_call_value with five
 const OWN_FLAGS = { 'toplev.c': ['-Dmain=gcc_main', '-DDP_DEFINES_VARIADIC'], 'calls.c': ['-Dgen_call_value=dp_gen_call_value5'] };
 
-let clang = null;
-async function compiler() {
-  if (!clang) {
-    clang = await import('@yowasp/clang');
-    await clang.runLLVM(null, {}, { fetchProgress: () => {} });
-  }
-  return clang;
-}
-
 async function runClang(args, files, out) {
-  const { runClang: run } = await compiler();
+  const { runClang: run } = await loadClang();
   let said = '';
   const stderr = bytes => { if (bytes) said += Buffer.from(bytes).toString(); };
   try {
@@ -176,7 +170,11 @@ async function runWasi(module, args, { name = 'gcc', folders, stdin = null, stdo
   const outFd = stdout ? openSync(stdout, 'w') : 1, inFd = stdin ? openSync(stdin, 'r') : 0, errFd = stderr ? openSync(stderr, 'w') : 2;
   try {
     const wasi = new WASI({ version: 'preview1', args: [name, ...args], preopens: folders, stdin: inFd, stdout: outFd, stderr: errFd, returnOnExit: true });
-    const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi.wasiImport });
+    // each of WASI's calls goes through a function here, and not straight to Node.js's own, which V8 calls a faster way:
+    // its garbage collector can run in the middle of a write made that way and crash the whole program, as it did with
+    // wasm2c (#2235), and in three runs of four of this file's test once clang took less time (#2666)
+    const calls = Object.fromEntries(Object.entries(wasi.wasiImport).map(([each, call]) => [each, (...given) => call(...given)]));
+    const instance = new WebAssembly.Instance(module, { wasi_snapshot_preview1: calls });
     return wasi.start(instance);
   } finally {
     process.emitWarning = emit;
@@ -229,7 +227,10 @@ async function fetchSource(version, log) {
 export async function ensureGcc(version = '2.7.2', log = console.log) {
   if (!GCC[version]) throw new Error(`The tools build GCC ${Object.keys(GCC).join(', ')} for the PlayStation, and not ${version} yet.`);
   const folder = join(FOLDER, version), cc1 = join(folder, `cc1-${RECIPE}.wasm`);
-  if (existsSync(cc1)) return cc1;
+  return makeOnce(FOLDER, () => (existsSync(cc1) ? cc1 : null), () => build(version, folder, cc1, log), { doing: `building GCC ${version} for the PlayStation` });
+}
+
+async function build(version, folder, cc1, log) {
   const source = await fetchSource(version, log);
   log(`Building GCC ${version} for the PlayStation's processor, as WebAssembly, once, which takes a few minutes…`);
   const text = new Map([...source].map(([name, bytes]) => [name, bytes.toString('latin1')]));
@@ -306,13 +307,10 @@ export async function ensureGcc(version = '2.7.2', log = console.log) {
     module.runPasses(['fpcast-emu']);
     writeFileSync(join(work, 'cc1.wasm'), module.emitBinary());
     module.dispose();
-    // the older builds of this version, made by another version of this file, go
-    for (const name of readdirSync(folder)) if (/^cc1-.*\.wasm$/.test(name)) rmSync(join(folder, name), { force: true });
     renameSync(join(work, 'cc1.wasm'), cc1);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-  return cc1;
 }
 
 const modules = new Map();

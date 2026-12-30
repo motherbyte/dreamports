@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
+import { localPortMap } from '../portmap.mjs';
 import { startingEntry, startingFiles } from '../lib/new-game.mjs';
 import { DISC_FILES, madeUpGameCube, madeUpGameCubeDisc } from './made-up-gamecube.mjs';
 import { madeUpRel } from './made-up-gamecube-rel.mjs';
@@ -64,7 +65,7 @@ try {
   const source = join(gameFolder(VERSION), 'src', 'main.c');
   writeFileSync(source, `${readFileSync(source, 'utf8')}\n// fn_${hex(program.functions.fill.address)}: writes words in a loop\n// 0x${hex(program.functions.wait.address)} waits for a line of the field\n`);
   run = dp('portmap', VERSION);
-  const ported = existsSync(join(proofFolder(VERSION), 'port-map.json')) ? readFileSync(join(proofFolder(VERSION), 'port-map.json'), 'utf8') : '';
+  const ported = existsSync(localPortMap(VERSION)) ? readFileSync(localPortMap(VERSION), 'utf8') : '';
   check(run.status === 0 && ported.includes(hex(program.functions.fill.address)) && ported.includes(hex(program.functions.wait.address)) && !ported.includes(hex(program.functions.square.address)), `portmap reads the two functions the code names, as a label and as a number: ${run.out.trim().split('\n').at(-1)}`);
 
   console.log('read, on the console\'s processor:');

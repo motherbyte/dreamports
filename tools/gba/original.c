@@ -579,6 +579,18 @@ static int findRoute(const char* path, const char* spec) {
 	return exploreRoute(searchConsole(), searchConsole, spec, 2);
 }
 
+// The emulator's time as a count from power-on. Its own is 32 bits, a negative number past 2^31 cycles, about 7,600
+// frames in, and back past 2^32: each look at it carries the count on from the one before, and the loop looks once a
+// frame, far sooner than the low 32 bits come round.
+static uint64_t timeHigh;
+static uint32_t timeLast;
+static uint64_t timeNow(struct GBA* gba) {
+	uint32_t now = (uint32_t) mTimingCurrentTime(&gba->timing);
+	if (now < timeLast) timeHigh += (uint64_t) 1 << 32;
+	timeLast = now;
+	return timeHigh | now;
+}
+
 int main(int argc, char** argv) {
 	onWindows(&argv);
 	if (argc == 3 && !strcmp(argv[2], "live")) return playAlong(argv[1]);
@@ -692,6 +704,7 @@ int main(int argc, char** argv) {
 		}
 		uint32_t count = 0;
 		int32_t frameCounter = gba->video.frameCounter;
+		timeNow(gba);
 		// one instruction at a time, to see each function start. A run with none to see keeps to the same steps, as the
 		// emulator's own loop ends a frame an instruction sooner, and the game's frames then come out differently
 		while (gba->video.frameCounter == frameCounter) {
@@ -740,7 +753,7 @@ int main(int argc, char** argv) {
 			if (frame == timeFrame) {
 				int thumb = cpu->executionMode == MODE_THUMB;
 				uint32_t pc = cpu->gprs[ARM_PC] - (thumb ? WORD_SIZE_THUMB : WORD_SIZE_ARM);
-				uint64_t start = (uint64_t) mTimingCurrentTime(&gba->timing);
+				uint64_t start = timeNow(gba);
 				uint32_t record[3] = { pc | (uint32_t) thumb, (uint32_t) start, (uint32_t) (start >> 32) };
 				if (pc >= 0x02000000) fwrite(record, 4, 3, timeFile);
 			}

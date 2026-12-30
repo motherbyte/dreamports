@@ -18,13 +18,15 @@
 // (../ps1/match.mjs, matchGameOn): only the console's own is here.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { basename, dirname, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { hex } from '../lib/proof-files.mjs';
+import { REPO } from '../lib/paths.mjs';
+import { inOrder, STRETCH_FILE } from '../lib/stretches.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { matchGameOn } from '../ps1/match.mjs';
 import { EE_GCC, ensureEeGcc } from './gcc.mjs';
-import { SN_GCC, runSnGcc } from './sn.mjs';
+import { SN_GCC, asSn, runSnGcc } from './sn.mjs';
 import { decode } from './ee.mjs';
 import { ps2Program } from './functions.mjs';
 import { ps2Resolve } from './read.mjs';
@@ -36,10 +38,13 @@ import { keepProgram } from './original-program.mjs';
 const FLAG = /^-(?:[mfOW][\w=.,-]*|G\d+)$/;
 // the name the game's own headers can tell a build for match by, as on the other consoles
 const DEFINE = 'MATCHING';
+// the kit's header and what it needs, as a compiler of the time can read them, after the game's own folders
+const MATCHING = join(REPO, 'tools', 'ps2', 'matching');
 // a name that is a label and nothing else, as func_00123450 or D_003A1234
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0[01][0-9A-Fa-f]{6}$/;
-// the kinds of place a linker fills in, by their numbers in a MIPS object
-const KINDS = { 2: 'word32', 4: 'jump26', 5: 'hi16', 6: 'lo16', 7: 'gprel16' };
+// the kinds of place a linker fills in, by their numbers in a MIPS object: 7 is a 16-bit distance from $gp, and 8
+// (R_MIPS_LITERAL) is the same to a constant in .lit4 or .lit8
+const KINDS = { 2: 'word32', 4: 'jump26', 5: 'hi16', 6: 'lo16', 7: 'gprel16', 8: 'gprel16' };
 const signed16 = word => ((word & 0xFFFF) ^ 0x8000) - 0x8000;
 
 // the compilers a game can name: Sony's own EE-GCC, built from its source, and SN Systems' builds of GCC (sn.mjs)
@@ -70,10 +75,11 @@ export function readCompiler(original, where) {
     if (!address.test(stretch?.from) || !address.test(stretch?.to) || parseInt(stretch.from, 16) > parseInt(stretch.to, 16)) {
       throw new Error(`${where} needs each of the compiler's "stretches" with its first and last address, "from" and "to", as eight capital hexadecimal digits.`);
     }
-    return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
-  }).sort((a, b) => a.from - b.from);
-  for (let i = 1; i < stretches.length; i++) if (stretches[i].from <= stretches[i - 1].to) throw new Error(`${where} has two of the compiler's "stretches" that overlap.`);
-  return { ...compilerOf(compiler, where, ''), stretches };
+    const way = { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
+    if (stretch[STRETCH_FILE]) Object.defineProperty(way, STRETCH_FILE, { value: stretch[STRETCH_FILE] });
+    return way;
+  });
+  return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
 
 /** The way the original's code at `address` was built: a stretch's, or the game's own. */
@@ -172,9 +178,10 @@ export function objectOf(object) {
 
 /**
  * Builds `file` as match does, with Sony's driver: <work>.o, and <work>.s, the compiler's assembly, to read. Gives
- * { object }, the object's bytes, or { error }, what the compiler said.
+ * { object }, the object's bytes, or { error }, what the compiler said. `apart` leaves the kit's float sums as calls
+ * (matching/ps2.h).
  */
-export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, log = () => {} }) {
+export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, apart = false, log = () => {} }) {
   const sn = compiler.name === 'sn-gcc';
   const gcc = sn ? null : (await ensureEeGcc(compiler.version, log)).gcc;
   mkdirSync(dirname(work), { recursive: true });
@@ -182,7 +189,7 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
   mkdirSync(temporary, { recursive: true });
   try {
     const inRoot = path => relative(root, path).split(sep).join('/') || '.';
-    const common = [...compiler.flags, '-nostdinc', `-D${DEFINE}`, ...includes.flatMap(folder => ['-I', inRoot(folder)]), inRoot(file)];
+    const common = [...compiler.flags, '-nostdinc', `-D${DEFINE}`, ...(apart ? ['-DDREAMPORTS_FLOATS_APART'] : []), ...[...includes, MATCHING].flatMap(folder => ['-I', inRoot(folder)]), inRoot(file)];
     // SN's driver is a program for Windows, run through wibo, which takes the same words but writes inside its folder
     const run = async more => {
       if (!sn) {
@@ -195,6 +202,14 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
     const built = await run(['-c', '-o', `${work}.o`]);
     if (!built.ok || !existsSync(`${work}.o`)) return { error: built.said || 'the compiler made nothing' };
     await run(['-S', '-o', `${work}.s`]);
+    // the driver ran the GNU assembler, which writes some long constants another way than SN's own did
+    const assembly = sn && existsSync(`${work}.s`) ? readFileSync(`${work}.s`, 'latin1') : '', asWritten = asSn(assembly);
+    if (asWritten !== assembly) {
+      writeFileSync(`${work}.s`, asWritten, 'latin1');
+      rmSync(`${work}.o`);
+      const again = await runSnGcc(compiler.version, [...compiler.flags, '-c', inRoot(`${work}.s`), '-o', inRoot(`${work}.o`)], { cwd: root, temporary, log });
+      if (!again.ok || !existsSync(`${work}.o`)) return { error: again.said || 'the assembler made nothing' };
+    }
     return { object: readFileSync(`${work}.o`) };
   } finally {
     rmSync(temporary, { recursive: true, force: true });
@@ -390,11 +405,26 @@ export function matchObject(made, { twins, addressOf, sizeOf, runOf = () => null
   return { functions, unknown: [...unknown] };
 }
 
+// the other of -G0 and -G8 in a compiler's flags, keeping everything else as it is, or null when neither is there
+function otherFlags(flags) {
+  let changed = false;
+  const other = flags.map(flag => {
+    if (flag === '-G0') { changed = true; return '-G8'; }
+    if (flag === '-G8') { changed = true; return '-G0'; }
+    return flag;
+  });
+  return changed ? other : null;
+}
+
+// whether instructions reach memory through $gp, or take the address of a value there from it
+const reachesGp = instructions => instructions.some(each => /\(\$gp\)|^addiu\s+\$\w+, \$gp,/.test(each.text));
+
 /**
  * Builds `file` and compares each function it defines with the original's, as the PlayStation's matchFile does, with
- * the same arguments and the same answer, or { error } when the file didn't build.
+ * the same arguments and the same answer, or { error } when the file didn't build. `stretches` names the file a
+ * stretch came from when a function is already in one.
  */
-export async function matchFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, addressOf, sizeOf, runOf = () => null, program, gp = 0, shifts = [], given = null, log = () => {} }) {
+export async function matchFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, addressOf, sizeOf, runOf = () => null, program, gp = 0, shifts = [], given = null, stretches = [], log = () => {} }) {
   const built = await compileFile({ file, root, includes, compiler, work, log });
   if (built.error) return { error: built.error.replaceAll(`${relative(root, file).split(sep).join('/')}:`, `${basename(file)}:`) };
   let made;
@@ -404,7 +434,50 @@ export async function matchFile({ file, root = dirname(file), includes = [dirnam
     return { error: error.message };
   }
   const twins = new Map(twinsIn(readFileSync(file, 'utf8'), shifts, given, 'ps2').map(twin => [twin.name, twin]));
-  return matchObject(made, { twins, addressOf, sizeOf, runOf, program, gp });
+  const result = matchObject(made, { twins, addressOf, sizeOf, runOf, program, gp });
+  // a float sum written plainly is the same instruction as the kit's, and in a Dreamport another answer (#2829)
+  if (result.functions.some(f => f.same && floatSumsIn(f.made))) {
+    const again = await compileFile({ file, root, includes, compiler, work: `${work}.apart`, apart: true, log });
+    if (again.error) return { error: again.error };
+    const { sections, functions } = objectOf(again.object), code = sections.get('.text').bytes;
+    const plain = new Set(functions.filter(f => floatSumsIn(code.subarray(f.at, f.at + f.size))).map(f => f.name));
+    for (const f of result.functions) f.plain = f.same && plain.has(f.name);
+  }
+  // when only $gp tells the builds apart, try the other of -G0 and -G8 without writing or keeping anything from it
+  const candidates = result.functions.filter(f => f.address !== null && !f.elsewhere && !f.same && reachesGp(f.ours) !== reachesGp(f.theirs));
+  const other = candidates.length ? otherFlags(compiler.flags) : null;
+  if (other) {
+    const flag = other.find(each => each === '-G0' || each === '-G8');
+    const tried = await compileFile({ file, root, includes, compiler: { ...compiler, flags: other }, work: `${work}.${flag.slice(1).toLowerCase()}`, log });
+    let another = null;
+    if (!tried.error) {
+      try {
+        another = matchObject(objectOf(tried.object), { twins, addressOf, sizeOf, runOf, program, gp });
+      } catch {}
+    }
+    if (another) for (const f of candidates) {
+      const alt = another.functions.find(each => each.name === f.name && each.address === f.address);
+      if (!alt) continue;
+      const covering = stretches.find(each => f.address >= each.from && f.address <= each.to);
+      f.gp = {
+        flag, flags: other, name: compiler.name, version: compiler.version, same: alt.same,
+        from: covering?.from ?? f.address, to: covering?.to ?? f.address + f.bytes - 1,
+        file: covering?.[STRETCH_FILE] ?? covering?.file ?? null, covered: Boolean(covering),
+      };
+    }
+  }
+  return result;
+}
+
+/** Whether code for the EE does a float sum, a comparison or a conversion, which the console works out another way than a
+ *  computer: every operation of the FPU's but the ones that only move a float or change its sign. */
+export function floatSumsIn(code) {
+  for (let at = 0; at + 4 <= code.length; at += 4) {
+    const word = code.readUInt32LE(at), what = word & 63;
+    if (word >>> 26 !== 0x11 || !(word >>> 25 & 1)) continue;
+    if (![0x05, 0x06, 0x07].includes(what)) return true;
+  }
+  return false;
 }
 
 /** A program for the EE as it's loaded: { load, text }, its first address and the bytes its file holds from there. */

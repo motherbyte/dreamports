@@ -3,12 +3,13 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { LOCAL } from '../lib/paths.mjs';
 import { LISTED, QUIET, above, chainOf, processes, sessions, stillHere, whose } from '../lib/taking.mjs';
+import { oneAtATime } from '../lib/shared.mjs';
 import { whatToTake } from '../lib/take.mjs';
 
 const REPOSITORY = 'someone/dreamports';
@@ -76,7 +77,7 @@ test('a second session in another folder is handed the next task, and the first 
     assert.equal(again.here(), null);
     assert.deepEqual([...again.busy(REPOSITORY)], [8]);
     assert.equal(again.take(REPOSITORY, 7), true);
-    assert.equal(readdirSync(dir).filter(name => name.startsWith('task-')).length, 2);
+    assert.equal(readdirSync(dir).filter(name => name.startsWith('folder-')).length, 2);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -227,6 +228,64 @@ test('two real sessions on this computer, each a process of its own', async () =
   }
 });
 
+// sessions that each wait for the same moment and ask for task 7: how many of them get it
+const AT_ONCE = `
+import { sessions } from ${JSON.stringify(new URL('../lib/taking.mjs', import.meta.url).href)};
+const [dir, folder, session, at] = JSON.parse(process.argv[1]);
+const seen = sessions({ dir, folder, session });
+// asleep until just before, so the wait itself keeps no processor busy
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, at - Date.now() - 20));
+while (Date.now() < at);
+console.log(seen.take('${REPOSITORY}', 7));
+`;
+const askAtOnce = async (dir, folderOf, count = 6) => {
+  const at = Date.now() + 700;
+  const said = await Promise.all(Array.from({ length: count }, (_, i) => new Promise(done => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', AT_ONCE, JSON.stringify([dir, folderOf(i), `TEST:${i}`, at])], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let text = '';
+    for (const out of [child.stdout, child.stderr]) out.on('data', data => { text += data; });
+    child.once('close', () => done(text.trim()));
+  })));
+  assert.deepEqual(said.filter(text => !['true', 'false'].includes(text)), [], 'each is told yes or no, and nothing else is printed');
+  return said.filter(text => text === 'true').length;
+};
+
+test('of sessions that ask for a task at the same moment, one gets it (#2762)', async () => {
+  const { root, dir } = folders();
+  try {
+    for (let round = 0; round < 4; round++) {
+      assert.equal(await askAtOnce(join(dir, `folders-${round}`), i => join(root, `${i}`)), 1, 'each in a folder of its own');
+      assert.equal(await askAtOnce(join(dir, `folder-${round}`), () => join(root, 'one')), 1, 'all in one folder');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a session that ends halfway through taking a task holds nobody up (#2762)', async () => {
+  const { root, dir, one } = folders();
+  mkdirSync(dir, { recursive: true });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import { oneAtATime } from ${JSON.stringify(new URL('../lib/shared.mjs', import.meta.url).href)};
+    oneAtATime(process.argv[1], () => { console.log('in'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); });
+  `, dir], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const ended = new Promise(resolve => child.once('exit', resolve));
+  try {
+    await new Promise(resolve => child.stdout.once('data', resolve));
+    assert.throws(() => oneAtATime(dir, () => 'both', { wait: 100 }), /Run this again/);
+    child.kill('SIGKILL');
+    await ended;
+    assert.equal(seen(computer(), 22, dir, one).take(REPOSITORY, 7), true);
+    assert.equal(oneAtATime(dir, () => 'its turn', { wait: 100 }), 'its turn');
+    assert.throws(() => oneAtATime(dir, () => { throw new Error('its own'); }), /its own/);
+    assert.equal(oneAtATime(dir, () => 'and the next', { wait: 100 }), 'and the next');
+  } finally {
+    child.kill('SIGKILL');
+    await ended;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('where no process above a session can be told, nothing is kept and nothing counts', () => {
   const { root, dir, one, two } = folders();
   try {
@@ -250,4 +309,34 @@ test('a task another session makes is neither theirs nor free, whatever its clai
   const named = ask(new Set([7]), { named: '#7' });
   assert.deepEqual([named.do, named.piece], ['take', free]);
   assert.equal(ask(new Set([7, 8, 9])).do, 'stop');
+});
+
+test('stillHere removes expired dead-session notes instead of reviving them and leaves active other notes untouched (#2652)', () => {
+  const { root, dir, one } = folders();
+  try {
+    const all = computer();
+    assert.equal(seen(all, 22, dir, one).take(REPOSITORY, 7), true);
+    const notePath = join(dir, readdirSync(dir).find(name => name.startsWith('folder-')));
+    const now = Date.now();
+    const expired = new Date(now - QUIET - 60_000);
+    utimesSync(notePath, expired, expired);
+
+    // Dead processes + expired mtime: a new session with a session id deletes the stale note instead of reviving it.
+    const dead = later(all, [22, 21, 20], []);
+    stillHere({ dir, folder: one, all: dead, mine: chainOf(all, 32), session: 'CLAUDE_CODE_SESSION_ID:new-1', now });
+    assert.equal(readdirSync(dir).some(name => name.startsWith('folder-')), false);
+
+    // Active other session: stillHere must neither steal the note nor bump its mtime.
+    assert.equal(seen(all, 22, dir, one, { session: 'CLAUDE_CODE_SESSION_ID:owner-1' }).take(REPOSITORY, 8), true);
+    const ownerPath = join(dir, readdirSync(dir).find(name => name.startsWith('folder-')));
+    const older = new Date(now - 5_000);
+    utimesSync(ownerPath, older, older);
+    const before = readFileSync(ownerPath, 'utf8');
+    const beforeMtime = statSync(ownerPath).mtimeMs;
+    stillHere({ dir, folder: one, all, mine: chainOf(all, 32), session: 'CLAUDE_CODE_SESSION_ID:other-1', now });
+    assert.equal(readFileSync(ownerPath, 'utf8'), before);
+    assert.equal(statSync(ownerPath).mtimeMs, beforeMtime);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -20,9 +20,9 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { startingFiles } from '../lib/new-game.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { checkFile, gpOf, imageOf, openPs2Build } from '../ps2/twin.mjs';
-import { buildCaller, EE_REGISTERS, Original } from '../ps2/original.mjs';
+import { buildCaller, EE_REGISTERS, Original, REWROTE } from '../ps2/original.mjs';
 import { memoriesKey, openMemories, takeMemories } from '../ps2/twin-memories.mjs';
-import { madeUpElf } from './ps2-twin/program.mjs';
+import { MODE, madeUpElf } from './ps2-twin/program.mjs';
 
 const GAME = fileURLToPath(new URL('./ps2-twin/game.c', import.meta.url));
 const work = join(LOCAL, 'tmp', 'ps2-twin-test');
@@ -109,6 +109,8 @@ try {
   check(right.kernel?.kind === 'unchecked' && /called the console's kernel \(syscall 60\)/.test(right.kernel.line), `a function whose original calls the kernel isn't checked, and says so: ${right.kernel?.line}`);
   check(right.misaligned?.kind === 'unchecked' && /where none of its size starts/.test(right.misaligned.line), `nor one whose original reads where no word starts: ${right.misaligned?.line}`);
   check(right.vu0?.kind === 'same' && right.vu0.whole, `one that works on vector unit 0 in macro mode is compared, registers and all: ${right.vu0?.line}`);
+  check(right.first?.whole && right.first.dead.join() === [labels.firstLeft, labels.firstLeft + 4].join(), `the jump nothing leads to isn't waited for, and is named: ${right.first?.dead?.map(at => at.toString(16)).join(', ')}`);
+  check(same.every(name => name === 'first' || !right[name]?.dead?.length), 'and no other function has any');
   check(right.product?.address === null, 'a function of the C\'s own, with no address, is named as one');
 
   console.log('A line changed, a twin at a time:');
@@ -139,6 +141,26 @@ try {
   await wrong('run', [['return to;', 'return (unsigned *)from == to ? to + 1 : to;']], 'differs', 'a run copied onto itself said to end a word later');
   await wrong('twice', [['return sum(a, a);', 'extern int nowhere(int);\n  return nowhere(a);']], 'unchecked', 'a twin that calls what nothing built is the twin of', /nowhere, which nothing built is the twin of/);
 
+  console.log('A call that writes over the original\'s code:');
+  {
+    // run copies the two instructions it ends with over its own loop, so its second round runs those
+    const given = (from, end, to) => {
+      const registers = new Array(EE_REGISTERS.words).fill(0);
+      [[4, from], [5, end], [6, to], [28, gpOf(elf)], [29, 0x01FFFF00], [31, 0x1000]].forEach(([n, value]) => { registers[n * 4] = value; });
+      return registers;
+    };
+    const call = (...words) => original.call({ address: labels.run, span: sizes.get(labels.run), registers: given(...words) });
+    const copy = [labels.values, labels.values + 16, labels.buffer], own = [labels.runOut, labels.runOut + 8, labels.runLoop];
+    await original.image(imageOf(elf));
+    const first = await call(...copy), over = await call(...own), after = await call(...copy);
+    const said = answer => JSON.stringify([answer.end, answer.steps, answer.registers, [...answer.ran], answer.chunks.map(({ at, bytes }) => [at, [...bytes]])]);
+    check(over.end === REWROTE && over.detail === labels.runLoop && first.end === 0, 'it ends as it runs what it wrote, and says so');
+    check(first.registers[2 * 4] === labels.buffer + 16 && said(after) === said(first), `the same call before it and after it comes to the same (${first.steps} instructions and ${after.steps})`);
+    const memory = { play: 'made-up play', number: 1, registers: given(...own), image: imageOf(elf), drop() {} };
+    const run = (await tried([], {}, { of: address => (address === labels.run ? [memory] : []) })).run;
+    check(run?.kind === 'same' && run.whole && run.compared === CALLS, `and a twin isn't held to it: ${run?.kind} ${run?.line}`);
+  }
+
   console.log('From memories of play:');
   // The program's own play, in the check's processor: each function's start as play reaches it, its registers and the
   // memory then. On a real game those come from its recordings, played in the emulator.
@@ -154,10 +176,10 @@ try {
   const folder = join(work, 'memories');
   const taken = await takeMemories({ plays: [{ name: 'made-up play', starts: played.starts }], addresses, folder, key: memoriesKey({ sha1: 'made-up', addresses, plays: ['made-up play'] }) });
   const memories = openMemories(folder);
-  check(taken.memories === 11 && memories.of(labels.moded).length === 1 && new DataView(memories.of(labels.moded)[0].image.buffer).getUint32(labels.mode, true) === 0x1234ABCD, `a memory is kept of each, ${taken.memories} in ${taken.bytes} bytes, and moded's has the mode play set`);
+  check(taken.memories === 11 && memories.of(labels.moded).length === 1 && new DataView(memories.of(labels.moded)[0].image.buffer).getUint32(labels.mode, true) === MODE, `a memory is kept of each, ${taken.memories} in ${taken.bytes} bytes, and moded's has the mode play set`);
   const fromPlay = await tried([], {}, memories);
   check(same.every(name => fromPlay[name]?.kind === 'same' && fromPlay[name].whole), `from them every twin is the same over every path, moded too (${same.filter(name => !fromPlay[name]?.whole).map(name => `${name} ${fromPlay[name]?.kind} ${fromPlay[name]?.line}`).join('; ')})`);
-  const slip = [['return mode == 0x1234ABCD ? a + 1 : a;', 'return mode == 0x1234ABCD ? a + 2 : a;']];
+  const slip = [['return mode << 3 == 0x12350000 ? a + 1 : a;', 'return (uint32_t)mode << 3 == 0x12350000 ? a + 2 : a;']];
   const unseen = await tried(slip);
   check(unseen.moded?.kind === 'same' && !unseen.moded.whole, 'a slip on the way only play takes passes unseen from the program as it loads, with its path said to be left out');
   const seen = await tried(slip, {}, memories);
@@ -205,7 +227,7 @@ try {
     run = dp('twin', VERSION, 'sum', '--calls', '200');
     check(run.status === 0 && /Nothing was kept as proven: a proof by the same memory is over 1,000 calls/.test(run.out), 'a proof isn\'t kept over fewer than 1,000 calls');
     run = dp('twin', VERSION, 'sum', '--calls', '1000');
-    check(run.status === 0 && /1 function kept as proven by the same memory in games\/test-ps2-twin\/c\/proof\/proofs\.json/.test(run.out), `over 1,000 calls, a twin proven is kept: ${run.out.trim().split('\n').at(-1)}`);
+    check(run.status === 0 && /1 function kept as proven by the same memory in games\/test-ps2-twin\/c\/proof\/proofs\//.test(run.out), `over 1,000 calls, a twin proven is kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0, `and its proof holds, the original's side read from the program twin kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION);
