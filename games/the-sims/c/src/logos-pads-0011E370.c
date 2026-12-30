@@ -13,8 +13,9 @@ extern const u32 *const pads_00392580[8];
 // the twin in logos-steps-002D90E8.c that these call
 u32 down_002DAC88(const u32 *all, int mask);
 
-/** 0x0011E370: each pad's buttons read, and its two masks of sixteen buttons: a bit is moved from the second mask to
- *  the first when it is down and set in the first, and from the first to the second when it isn't */
+/** 0x0011E370: each pad's buttons read into its two masks of sixteen: a button that's up is set in the second and
+ *  cleared in the first, one that's down and set in the second moves to the first, and any other that's down is cleared
+ *  in the first, so the first has those pressed since the last time */
 void read_pads_0011E370(pad_masks *state) {
   int i, bit;
   for (i = 0; i < 8; i++) {
