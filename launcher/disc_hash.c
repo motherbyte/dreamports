@@ -13,6 +13,9 @@
 #endif
 
 #include "disc_hash.h"
+#include "sha1_arm.h"
+#include "sha1_plain.h"
+#include "sha1_x86.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -99,51 +102,43 @@ static int read_exact_at(FILE *f, uint64_t off, uint8_t *buf, size_t len) {
 
 /* --- Streaming FIPS 180-4 SHA-1 ------------------------------------------------------------ */
 
-static uint32_t rol32(uint32_t v, int bits) { return (v << bits) | (v >> (32 - bits)); }
-
-static void sha1_transform(uint32_t state[5], const uint8_t block[64]) {
-  uint32_t w[80];
-  for (int i = 0; i < 16; i++) w[i] = u32be(block + i * 4);
-  for (int i = 16; i < 80; i++) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-
-  uint32_t a = state[0], b = state[1], c = state[2], d = state[3], e = state[4];
-  for (int i = 0; i < 80; i++) {
-    uint32_t f = 0, k = 0;
-    if (i < 20) {
-      f = (b & c) | ((~b) & d);
-      k = 0x5A827999u;
-    } else if (i < 40) {
-      f = b ^ c ^ d;
-      k = 0x6ED9EBA1u;
-    } else if (i < 60) {
-      f = (b & c) | (b & d) | (c & d);
-      k = 0x8F1BBCDCu;
-    } else {
-      f = b ^ c ^ d;
-      k = 0xCA62C1D6u;
-    }
-    uint32_t temp = rol32(a, 5) + f + e + k + w[i];
-    e = d;
-    d = c;
-    c = rol32(b, 30);
-    b = a;
-    a = temp;
+static dp_sha1_blocks_fn sha1_pick(const char **way) {
+#if defined(DP_SHA1_X86)
+  if (sha1_x86_here()) {
+    *way = "x86";
+    return sha1_x86_blocks;
   }
-
-  state[0] += a;
-  state[1] += b;
-  state[2] += c;
-  state[3] += d;
-  state[4] += e;
+#endif
+#if defined(DP_SHA1_ARM)
+  if (sha1_arm_here()) {
+    *way = "arm";
+    return sha1_arm_blocks;
+  }
+#endif
+  *way = "plain";
+  return sha1_plain_blocks;
 }
 
-void dp_sha1_init(dp_sha1_ctx *ctx) {
+const char *dp_sha1_way(void) {
+  const char *way;
+  (void)sha1_pick(&way);
+  return way;
+}
+
+void dp_sha1_init_plain(dp_sha1_ctx *ctx) {
   ctx->state[0] = 0x67452301u;
   ctx->state[1] = 0xEFCDAB89u;
   ctx->state[2] = 0x98BADCFEu;
   ctx->state[3] = 0x10325476u;
   ctx->state[4] = 0xC3D2E1F0u;
   ctx->count = 0;
+  ctx->blocks = sha1_plain_blocks;
+}
+
+void dp_sha1_init(dp_sha1_ctx *ctx) {
+  const char *way;
+  dp_sha1_init_plain(ctx);
+  ctx->blocks = sha1_pick(&way);
 }
 
 void dp_sha1_update(dp_sha1_ctx *ctx, const uint8_t *data, size_t len) {
@@ -156,11 +151,12 @@ void dp_sha1_update(dp_sha1_ctx *ctx, const uint8_t *data, size_t len) {
     if (len < take) take = len;
     memcpy(ctx->buffer + fill, data, take);
     at += take;
-    if (fill + take == 64u) sha1_transform(ctx->state, ctx->buffer);
+    if (fill + take == 64u) ctx->blocks(ctx->state, ctx->buffer, 1u);
   }
-  while (at + 64u <= len) {
-    sha1_transform(ctx->state, data + at);
-    at += 64u;
+  size_t whole = (len - at) / 64u;
+  if (whole) {
+    ctx->blocks(ctx->state, data + at, whole);
+    at += whole * 64u;
   }
   if (at < len) memcpy(ctx->buffer, data + at, len - at);
 }
