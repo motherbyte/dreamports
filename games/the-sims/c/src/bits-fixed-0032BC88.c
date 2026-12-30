@@ -15,7 +15,7 @@ u32 put_bit_0032BC88(const u32 *object, u32 bit, u32 on) {
   return *word;
 }
 
-/** 0x0032C8A0: how many bits a positive number from 1 and below 1 needs for the most of 2 ^ (bits - 1) - 1 to hold it */
+/** 0x0032C8A0: the fewest bits, from 2 to 32, for 1 over the most a signed number of them holds to be no more than x */
 u32 fixed_bits_0032C8A0(float x) {
   u32 bits = 2;
   float one = 1.0f;
@@ -27,7 +27,7 @@ u32 fixed_bits_0032C8A0(float x) {
   }
 }
 
-/** 0x0032C908: how many bits a positive number from a third and below a third needs for the most of 2 ^ bits - 1 to hold it */
+/** 0x0032C908: the fewest bits, from 2 to 32, for 1 over the most an unsigned number of them holds to be no more than x */
 u32 fixed_bits_0032C908(float x) {
   u32 bits = 2;
   float one = 1.0f;
