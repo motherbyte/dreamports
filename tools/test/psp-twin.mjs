@@ -9,7 +9,8 @@
 // the functions that use the floating-point unit, the vector unit or the Allegrex's own instructions, each through what
 // the kit's psp.h has for it: one that rounds a half down where the original rounds it up, a float cast as C casts it
 // where the console gives the nearest whole number a word holds, a remainder for a quotient, a reciprocal as C divides
-// where the vector unit gives its own, and a cosine left out, which only the vector unit's registers show.
+// where the vector unit gives its own, a cosine left out, which only the vector unit's registers show, and a sum of the
+// unit's turned round, which shows only where both numbers are none (NaN) and the console keeps the first.
 // Last, the same program as a game of its own, through the tool everyone runs, npm run dp -- twin, which keeps the
 // proofs it finds once the version keeps proofs.
 
@@ -51,7 +52,8 @@ const named = new Map([['values', at.values]]);
 
 console.log('The twins name the program\'s functions:');
 {
-  const twins = twinsIn(game, [], null, 'psp');
+  // a function of game.c's own, which names no address, is nobody's twin
+  const twins = twinsIn(game, [], null, 'psp').filter(twin => twin.address !== null);
   const wrong = twins.filter(twin => at[twin.name === 'system_time' ? 'clock' : twin.name] !== twin.address);
   check(twins.length === NAMES.length - 1 && !wrong.length, `each of the ${NAMES.length - 1} names the address of its function in the made-up program${wrong.length ? `, but ${wrong.map(t => t.name).join(', ')}` : ''}`);
   check(NAMES.every(name => sizes.has(at[name])), 'and the code map\'s finder finds each of the program\'s functions');
@@ -59,7 +61,8 @@ console.log('The twins name the program\'s functions:');
 
 const original = new Original(copy);
 let tries = 0;
-async function tried(changes = [], options = {}) {
+// the twins with `changes` made, checked, or only the one named `only`: every result by name
+async function tried(changes = [], { only = null, ...options } = {}) {
   let text = game;
   for (const [from, to] of changes) {
     if (!text.includes(from)) throw new Error(`psp-twin/game.c has no "${from}" for the test to change.`);
@@ -70,7 +73,7 @@ async function tried(changes = [], options = {}) {
   const file = join(root, 'game.c');
   writeFileSync(file, text);
   const build = openPspBuild({ root, files: [file] });
-  const result = await checkFile({ elf, build, file, addressOf: name => named.get(name) ?? null, sizeOf: address => sizes.get(address) ?? null, original, options: { calls: CALLS, seconds: 1, ...options } });
+  const result = await checkFile({ elf, build, file, only: only && at[only], addressOf: name => named.get(name) ?? null, sizeOf: address => sizes.get(address) ?? null, original, options: { calls: CALLS, seconds: 1, ...options } });
   if (result.error) throw new Error(result.error);
   if (result.missing) throw new Error(`No address for ${result.missing.join(', ')}`);
   return Object.fromEntries(result.functions.map(f => [f.name, f]));
@@ -82,14 +85,14 @@ try {
   const same = ['sum', 'fill', 'lookup', 'twice', 'pick', 'bigger', 'middle', ...UNITS];
   check(same.every(name => right[name]?.kind === 'same' && right[name].compared === CALLS), `${same.join(', ')}: the same memory on all ${CALLS} calls (${same.filter(name => right[name]?.kind !== 'same').map(name => `${name} ${right[name]?.line}`).join('; ')})`);
   check(same.every(name => right[name]?.whole), `each over every instruction and both ways of each branch (${same.filter(name => !right[name]?.whole).map(name => `${name}: ${right[name]?.left?.map(([address, how]) => `${address.toString(16)} ${how}`).join(', ')}`).join('; ')})`);
+  const again = await tried([], { seed: 2 });
+  check(same.every(name => again[name]?.kind === 'same'), `and on ${CALLS} calls with other values (${same.filter(name => again[name]?.kind !== 'same').map(name => `${name} ${again[name]?.line}`).join('; ')})`);
   check(right.system_time?.kind === 'unchecked' && /called the system's functions/.test(right.system_time.line), `a function whose original calls the system isn't checked, and says so: ${right.system_time?.line}`);
 
   console.log('A line changed, a twin at a time:');
-  const callers = { sum: ['twice'] };
   const wrong = async (name, changes, kind, what, pattern = null, options = {}) => {
-    const run = await tried(changes, options);
-    const f = run[name], others = Object.values(run).filter(other => other.name !== name && same.includes(other.name) && !callers[name]?.includes(other.name));
-    check(f?.kind === kind && (!pattern || pattern.test(f.line)) && others.every(other => other.kind === 'same'), `${what}: ${f?.kind} ${f?.line}${others.some(other => other.kind !== 'same') ? `, and ${others.filter(other => other.kind !== 'same').map(other => other.name).join(', ')} with it` : ''}`);
+    const f = (await tried(changes, { ...options, only: name }))[name];
+    check(f?.kind === kind && (!pattern || pattern.test(f.line)), `${what}: ${f?.kind} ${f?.line}`);
   };
   await wrong('sum', [['return a + b;', 'return a - b;']], 'differs', 'a difference instead of a sum', /the twin gave back .* and the original/);
   await wrong('fill', [['while (count != 0) {', 'while (count-- >= 0) {\n    count++;']], 'differs', 'a byte too many', /in the console's memory, the twin left 0x/);
@@ -100,7 +103,7 @@ try {
   await wrong('twice', [['return sum(a, a);', 'extern int nowhere(int);\n  return nowhere(a);']], 'unchecked', 'a twin that calls what nothing built is the twin of', /nowhere, which nothing built is the twin of/);
   await wrong('whole', [['return psp_round_w_s(x);', 'return psp_cvt_w_s(x, PSP_FPU_NEAREST);']], 'differs', 'a half rounded to the even whole number, where round.w.s rounds it up', /as floats' bits|the twin gave back/);
   {
-    const run = await tried([['return psp_trunc_w_s(x);', 'return (int)x;']]);
+    const run = await tried([['return psp_trunc_w_s(x);', 'return (int)x;']], { only: 'cut' });
     check(['differs', 'stopped'].includes(run.cut?.kind), `a float cast as C casts it, where the console gives the nearest whole number a word holds: ${run.cut?.kind} ${run.cut?.line}`);
   }
   await wrong('quotient', [['return (int)psp_div(a, b).lo;', 'return (int)psp_div(a, b).hi;']], 'differs', 'the remainder for the quotient');
@@ -108,6 +111,7 @@ try {
   const rcpInC = '  float x;\n  __builtin_memcpy(&x, &psp_vfpu_state.v[0], 4);\n  x = 1.0f / x;\n  __builtin_memcpy(&psp_vfpu_state.v[4], &x, 4);\n';
   await wrong('reciprocal', [['  psp_vfpu(0xD0100001u);\n', rcpInC]], 'differs', 'a reciprocal as C divides, where the vector unit gives its own', /the twin gave back/);
   await wrong('spin', [['  psp_vfpu(0xD0130003u);\n', '']], 'differs', 'a cosine left out, which only the vector unit\'s registers show', /in the vector unit's S030/);
+  await wrong('sums_of_four', [['0x60048090u', '0x60008490u']], 'differs', 'a sum turned round, which only two that are no number show', /in the vector unit's S4/);
 } finally {
   original.close();
 }

@@ -179,6 +179,293 @@ index ba926a7..370d540 100644
  			}
  			break; //cvt.w.s
  		default:
+diff --git a/Core/MIPS/MIPSIntVFPU.cpp b/Core/MIPS/MIPSIntVFPU.cpp
+index f0ae68a..92ba4d6 100644
+--- a/Core/MIPS/MIPSIntVFPU.cpp
++++ b/Core/MIPS/MIPSIntVFPU.cpp
+@@ -76,6 +76,36 @@
+ static const bool USE_VFPU_DOT = false;
+ static const bool USE_VFPU_SQRT = false;
+ 
++// Dreamports: a float whose sums, differences, products and quotients keep the first of the two that is no number, made
++// quiet, as they're written here. C++ leaves which one to the compiler, which can turn a sum or a product round, so
++// builds for different computers gave different ones
++struct Ordered {
++	float f;
++	explicit Ordered(float value) : f(value) {}
++	operator float() const { return f; }
++};
++static inline Ordered KeepFirst(float a, float b, float made) {
++	u32 x, y;
++	memcpy(&x, &a, sizeof(x));
++	memcpy(&y, &b, sizeof(y));
++	if ((x & 0x7FFFFFFF) > 0x7F800000)
++		x |= 0x00400000;
++	else if ((y & 0x7FFFFFFF) > 0x7F800000)
++		x = y | 0x00400000;
++	else
++		return Ordered(made);
++	memcpy(&made, &x, sizeof(x));
++	return Ordered(made);
++}
++#define DREAMPORTS_ORDERED(op) \
++	static inline Ordered operator op(Ordered a, Ordered b) { return KeepFirst(a.f, b.f, a.f op b.f); } \
++	static inline Ordered operator op(Ordered a, float b) { return KeepFirst(a.f, b, a.f op b); }
++DREAMPORTS_ORDERED(+)
++DREAMPORTS_ORDERED(-)
++DREAMPORTS_ORDERED(*)
++DREAMPORTS_ORDERED(/)
++#undef DREAMPORTS_ORDERED
++
+ union FloatBits {
+ 	float f[4];
+ 	u32 u[4];
+@@ -497,11 +527,11 @@ namespace MIPSInt
+ 				} else {
+ 					if (a == n - 1 && b == n - 1) {
+ 						for (int c = 0; c < 4; c++) {
+-							sum.f += s[b * 4 + c] * t[a * 4 + c];
++							sum.f = Ordered(sum.f) + Ordered(s[b * 4 + c]) * t[a * 4 + c];
+ 						}
+ 					} else {
+ 						for (int c = 0; c < n; c++) {
+-							sum.f += s[b * 4 + c] * t[a * 4 + c];
++							sum.f = Ordered(sum.f) + Ordered(s[b * 4 + c]) * t[a * 4 + c];
+ 						}
+ 					}
+ 				}
+@@ -534,7 +564,7 @@ namespace MIPSInt
+ 
+ 		for (int a = 0; a < n - 1; a++) {
+ 			for (int b = 0; b < n; b++) {
+-				d[a * 4 + b] = s[a * 4 + b] * t[0];
++				d[a * 4 + b] = Ordered(s[a * 4 + b]) * t[0];
+ 			}
+ 		}
+ 
+@@ -549,7 +579,7 @@ namespace MIPSInt
+ 		ApplyPrefixST(t, VFPURewritePrefix(VFPU_CTRL_TPREFIX, tprefixRemove, tprefixAdd), V_Quad);
+ 
+ 		for (int b = 0; b < n; b++) {
+-			d[(n - 1) * 4 + b] = s[(n - 1) * 4 + b] * t[b];
++			d[(n - 1) * 4 + b] = Ordered(s[(n - 1) * 4 + b]) * t[b];
+ 		}
+ 
+ 		// The D prefix is applied to the last row.
+@@ -699,7 +729,7 @@ namespace MIPSInt
+ 
+ 		for (int i = 0; i < GetNumVectorElements(sz); i++) {
+ 			// Always positive NaN.  Note that s is always negated from the registers.
+-			d[i] = my_isnan(s[i]) ? fabsf(s[i]) : t[i] + s[i];
++			d[i] = my_isnan(s[i]) ? fabsf(s[i]) : (float)(Ordered(t[i]) + s[i]);
+ 		}
+ 		RetainInvalidSwizzleST(d, sz);
+ 		ApplyPrefixD(d, sz);
+@@ -731,11 +761,11 @@ namespace MIPSInt
+ 		ApplyPrefixST(t, VFPURewritePrefix(VFPU_CTRL_TPREFIX, tprefixRemove, tprefixAdd), outSize);
+ 
+ 		// Essentially D prefix saturation is forced.
+-		d[0] = nanclamp(t[0] + s[0], 0.0f, 1.0f);
+-		d[1] = nanclamp(t[1] + s[1], 0.0f, 1.0f);
++		d[0] = nanclamp(Ordered(t[0]) + s[0], 0.0f, 1.0f);
++		d[1] = nanclamp(Ordered(t[1]) + s[1], 0.0f, 1.0f);
+ 		if (outSize == V_Quad) {
+-			d[2] = nanclamp(t[2] + s[2], 0.0f, 1.0f);
+-			d[3] = nanclamp(t[3] + s[3], 0.0f, 1.0f);
++			d[2] = nanclamp(Ordered(t[2]) + s[2], 0.0f, 1.0f);
++			d[3] = nanclamp(Ordered(t[3]) + s[3], 0.0f, 1.0f);
+ 		}
+ 		ApplyPrefixD(d, sz, true);
+ 		WriteVector(d, outSize, vd);
+@@ -763,7 +793,7 @@ namespace MIPSInt
+ 		ApplySwizzleS(s, V_Quad);
+ 
+ 		for (int i = 0; i < n; i++) {
+-			float diff = s[i] - t[i];
++			float diff = Ordered(s[i]) - t[i];
+ 			// To handle NaNs correctly, we do this with integer hackery
+ 			u32 val;
+ 			memcpy(&val, &diff, sizeof(u32));
+@@ -1183,7 +1213,7 @@ namespace MIPSInt
+ 		} else {
+ 			d.f = 0.0f;
+ 			for (int i = 0; i < 4; i++) {
+-				d.f += s[i] * t[i];
++				d.f = Ordered(d.f) + Ordered(s[i]) * t[i];
+ 			}
+ 		}
+ 
+@@ -1228,7 +1258,7 @@ namespace MIPSInt
+ 			sum = vfpu_dot(s, t);
+ 		} else {
+ 			for (int i = 0; i < 4; i++) {
+-				sum += s[i] * t[i];
++				sum = Ordered(sum) + Ordered(s[i]) * t[i];
+ 			}
+ 		}
+ 		d = my_isnan(sum) ? fabsf(sum) : sum;
+@@ -1279,10 +1309,10 @@ namespace MIPSInt
+ 			}
+ 		}
+ 
+-		d[0] = s[0] + t[0];
+-		d[1] = s[1] + t[1];
+-		d[2] = s[2] + t[2];
+-		d[3] = s[3] + t[3];
++		d[0] = Ordered(s[0]) + t[0];
++		d[1] = Ordered(s[1]) + t[1];
++		d[2] = Ordered(s[2]) + t[2];
++		d[3] = Ordered(s[3]) + t[3];
+ 
+ 		ApplyPrefixD(d, sz);
+ 		WriteVector(d, sz, vd);
+@@ -1415,10 +1445,10 @@ namespace MIPSInt
+ 		u32 tprefixAdd = VFPU_SWIZZLE(2, 0, 1, 0);
+ 		ApplyPrefixST(t, VFPURewritePrefix(VFPU_CTRL_TPREFIX, tprefixRemove, tprefixAdd), sz);
+ 
+-		d[0] = s[0] * t[0];
+-		d[1] = s[1] * t[1];
+-		d[2] = s[2] * t[2];
+-		d[3] = s[3] * t[3];
++		d[0] = Ordered(s[0]) * t[0];
++		d[1] = Ordered(s[1]) * t[1];
++		d[2] = Ordered(s[2]) * t[2];
++		d[3] = Ordered(s[3]) * t[3];
+ 		ApplyPrefixD(d, sz);
+ 		WriteVector(d, sz, vd);
+ 		PC += 4;
+@@ -1447,8 +1477,8 @@ namespace MIPSInt
+ 			s[1] = -s[1];
+ 			d[0] = vfpu_dot(s, t);
+ 		} else {
+-			d[0] = s[0] * t[0] - s[1] * t[1];
+-			d[0] += s[2] * t[2] + s[3] * t[3];
++			d[0] = Ordered(s[0]) * t[0] - Ordered(s[1]) * t[1];
++			d[0] = Ordered(d[0]) + (Ordered(s[2]) * t[2] + Ordered(s[3]) * t[3]);
+ 		}
+ 
+ 		ApplyPrefixD(d, V_Single);
+@@ -1476,7 +1506,7 @@ namespace MIPSInt
+ 		} else {
+ 			d = 0.0f;
+ 			for (int i = 0; i < 4; i++) {
+-				d += s[i] * t[i];
++				d = Ordered(d) + Ordered(s[i]) * t[i];
+ 			}
+ 		}
+ 		ApplyPrefixD(&d, V_Single);
+@@ -1514,7 +1544,7 @@ namespace MIPSInt
+ 		} else {
+ 			d = 0.0f;
+ 			for (int i = 0; i < 4; i++) {
+-				d += s[i] * t[i];
++				d = Ordered(d) + Ordered(s[i]) * t[i];
+ 			}
+ 		}
+ 		ApplyPrefixD(&d, V_Single);
+@@ -1542,7 +1572,7 @@ namespace MIPSInt
+ 
+ 		int n = GetNumVectorElements(sz);
+ 		for (int i = 0; i < n; i++) {
+-			d[i] = s[i] * t[i];
++			d[i] = Ordered(s[i]) * t[i];
+ 		}
+ 		ApplyPrefixD(d, sz);
+ 		WriteVector(d, sz, vd);
+@@ -1691,12 +1721,12 @@ namespace MIPSInt
+ 			}
+ 		} else {
+ 			for (int i = 0; i < ins; i++) {
+-				d.f[i] = s[i * 4] * t[0];
++				d.f[i] = Ordered(s[i * 4]) * t[0];
+ 				for (int k = 1; k < tn; k++) {
+-					d.f[i] += s[i * 4 + k] * t[k];
++					d.f[i] = Ordered(d.f[i]) + Ordered(s[i * 4 + k]) * t[k];
+ 				}
+ 				if (ins >= n) {
+-					d.f[i] += s[i * 4 + ins];
++					d.f[i] = Ordered(d.f[i]) + s[i * 4 + ins];
+ 				}
+ 			}
+ 		}
+@@ -1731,9 +1761,9 @@ namespace MIPSInt
+ 				d.u[ins] &= 0xFF800000;
+ 			}
+ 		} else {
+-			d.f[ins] = s[ins * 4] * t[0];
++			d.f[ins] = Ordered(s[ins * 4]) * t[0];
+ 			for (int k = 1; k < 4; k++) {
+-				d.f[ins] += s[ins * 4 + k] * t[k];
++				d.f[ins] = Ordered(d.f[ins]) + Ordered(s[ins * 4 + k]) * t[k];
+ 			}
+ 		}
+ 
+@@ -2134,10 +2164,10 @@ namespace MIPSInt
+ 
+ 		for (int i = 0; i < (int)n; i++) {
+ 			switch (optype) {
+-			case 0: d.f[i] = s[i] + t[i]; break; //vadd
+-			case 1: d.f[i] = s[i] - t[i]; break; //vsub
+-			case 7: d.f[i] = s[i] / t[i]; break; //vdiv
+-			case 8: d.f[i] = s[i] * t[i]; break; //vmul
++			case 0: d.f[i] = Ordered(s[i]) + t[i]; break; //vadd
++			case 1: d.f[i] = Ordered(s[i]) - t[i]; break; //vsub
++			case 7: d.f[i] = Ordered(s[i]) / t[i]; break; //vdiv
++			case 8: d.f[i] = Ordered(s[i]) * t[i]; break; //vmul
+ 			}
+ 
+ 			if (USE_VFPU_DOT) {
+@@ -2186,8 +2216,8 @@ namespace MIPSInt
+ 				d[0] = vfpu_dot(s, t0);
+ 				d[1] = vfpu_dot(s, t1);
+ 			} else {
+-				d[0] = s[1] * t[2] - s[2] * t[1];
+-				d[1] = s[2] * t[0] - s[0] * t[2];
++				d[0] = Ordered(s[1]) * t[2] - Ordered(s[2]) * t[1];
++				d[1] = Ordered(s[2]) * t[0] - Ordered(s[0]) * t[2];
+ 			}
+ 
+ 			// T prefix forces swizzle and negate, can be used to have weird constants.
+@@ -2204,7 +2234,7 @@ namespace MIPSInt
+ 				}
+ 				d[2] = vfpu_dot(s, t);
+ 			} else {
+-				d[2] = s[0] * t[0] + s[1] * t[1] + s[2] * t[2] + s[3] * t[3];
++				d[2] = Ordered(s[0]) * t[0] + Ordered(s[1]) * t[1] + Ordered(s[2]) * t[2] + Ordered(s[3]) * t[3];
+ 			}
+ 			break;
+ 		}
+@@ -2219,9 +2249,9 @@ namespace MIPSInt
+ 				d[1] = vfpu_dot(s, t1);
+ 				d[2] = vfpu_dot(s, t2);
+ 			} else {
+-				d[0] = s[0] * t[3] + s[1] * t[2] - s[2] * t[1] + s[3] * t[0];
+-				d[1] = -s[0] * t[2] + s[1] * t[3] + s[2] * t[0] + s[3] * t[1];
+-				d[2] = s[0] * t[1] - s[1] * t[0] + s[2] * t[3] + s[3] * t[2];
++				d[0] = Ordered(s[0]) * t[3] + Ordered(s[1]) * t[2] - Ordered(s[2]) * t[1] + Ordered(s[3]) * t[0];
++				d[1] = Ordered(-s[0]) * t[2] + Ordered(s[1]) * t[3] + Ordered(s[2]) * t[0] + Ordered(s[3]) * t[1];
++				d[2] = Ordered(s[0]) * t[1] - Ordered(s[1]) * t[0] + Ordered(s[2]) * t[3] + Ordered(s[3]) * t[2];
+ 			}
+ 
+ 			// T prefix forces swizzle and negate, can be used to have weird constants.
+@@ -2231,7 +2261,7 @@ namespace MIPSInt
+ 			if (USE_VFPU_DOT)
+ 				d[3] = vfpu_dot(s, t);
+ 			else
+-				d[3] = s[0] * t[0] + s[1] * t[1] + s[2] * t[2] + s[3] * t[3];
++				d[3] = Ordered(s[0]) * t[0] + Ordered(s[1]) * t[1] + Ordered(s[2]) * t[2] + Ordered(s[3]) * t[3];
+ 			break;
+ 		}
+ 
+@@ -2243,7 +2273,7 @@ namespace MIPSInt
+ 			ApplyPrefixST(t, VFPURewritePrefix(VFPU_CTRL_TPREFIX, tprefixRemove, tprefixAdd), V_Quad);
+ 			ApplySwizzleS(s, V_Quad);
+ 			// It's possible to populate a value by swizzling s[2].
+-			d[1] = s[2] * t[2];
++			d[1] = Ordered(s[2]) * t[2];
+ 			break;
+ 
+ 		case V_Single:
 diff --git a/Core/MIPS/MIPSTables.cpp b/Core/MIPS/MIPSTables.cpp
 index 4e3e820..f03ac5c 100644
 --- a/Core/MIPS/MIPSTables.cpp

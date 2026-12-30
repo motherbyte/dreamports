@@ -29,8 +29,15 @@ export const vi2f = (size, vd, vs, scale) => (0xD2800000 | scale << 16 | SIZE[si
 export const vf2in = (size, vd, vs, scale) => (0xD2000000 | scale << 16 | SIZE[size] | vs << 8 | vd) >>> 0;
 export const vcmp = (size, condition, vs, vt) => (0x6C000000 | SIZE[size] | vt << 16 | vs << 8 | condition) >>> 0;
 export const vcmovt = (size, vd, vs, bit) => (0xD2A00000 | bit << 16 | SIZE[size] | vs << 8 | vd) >>> 0;
-export const vmmul = three(0xF0000000);
-export const vtfm4 = (vd, vs, vt) => (0xF1800000 | SIZE.q | vt << 16 | vs << 8 | vd) >>> 0;
+export const vsub = three(0x60800000), vdiv = three(0x63800000), vhdp = three(0x66000000), vcrs = three(0x66800000), vdet = three(0x67000000);
+export const vbfy1 = two(0xD0420000), vbfy2 = two(0xD0430000), vocp = two(0xD0440000), vsocp = two(0xD0450000);
+export const vfad = two(0xD0460000), vavg = two(0xD0470000), vsgn = two(0xD04A0000);
+export const vmmul = three(0xF0000000), vmscl = three(0xF2000000);
+/** A matrix times a vector, vtfm, by its own size, and vhtfm by the size below it, whose last lane is 1. */
+export const vtfm2 = three(0xF0800000), vtfm3 = three(0xF1000000), vtfm = three(0xF1800000);
+/** vcrsp.t and vqmul.q, a cross product and a product of quaternions. */
+export const vcrsp = three(0xF2800000), vqmul = vcrsp;
+export const vtfm4 = (vd, vs, vt) => vtfm('q', vd, vs, vt);
 export const vpfxs = value => (0xDC000000 | value) >>> 0, vpfxd = value => (0xDE000000 | value) >>> 0;
 export const lvq = (vt, offset, base) => (0xD8000000 | base << 21 | (vt & 31) << 16 | (offset & 0xFFFC) | (vt >> 5 & 1)) >>> 0;
 export const svq = (vt, offset, base) => (0xF8000000 | base << 21 | (vt & 31) << 16 | (offset & 0xFFFC) | (vt >> 5 & 1)) >>> 0;
@@ -40,7 +47,7 @@ export const mfv = (rt, vd) => (0x48600000 | rt << 16 | vd) >>> 0, mtv = (rt, vd
 export const isVfpu = word => typeof word === 'number' && [0x12, 0x18, 0x19, 0x1B, 0x32, 0x34, 0x35, 0x36, 0x37, 0x3A, 0x3C, 0x3D, 0x3E].includes(word >>> 26);
 
 // registers: a quad column vector Cmc0 and a matrix Mm00 by their numbers, and a single Smcr
-const C = (m, c) => m << 2 | c, M = m => m << 2, S = (m, c, r) => m << 2 | c | r << 5;
+export const C = (m, c) => m << 2 | c, M = m => m << 2, S = (m, c, r) => m << 2 | c | r << 5;
 /** The comparison vcmp makes, less than, and the condition bit vcmovt moves by: any of the four. */
 const LT = 2, ANY = 4;
 // the prefixes: s swizzled to y, x, w, z with its third lane negated and its fourth's sign dropped; d saturated to

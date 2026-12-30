@@ -7,9 +7,9 @@
 // the emulator gives to the bit. Where that hangs on the computer, it's written out here. A sum, difference, product,
 // quotient or square root that is no number (NaN) comes out as the processor gives it to the emulator: the first of its
 // operands that is no number, made quiet, or else the processor's own, which an x86-64 one makes 0xFFC00000 and an ARM
-// one 0x7FC00000, and which the kit finds by asking the computer it runs on, as the emulator's sums do. Which operand is
-// first is as the emulator's build for Windows has it, which isn't always as its source writes it, so a few sums and
-// products below are written the other way round. The constants of vcst are the emulator's values.
+// one 0x7FC00000, and which the kit finds by asking the computer it runs on, as the emulator's sums do. The first is the
+// one the emulator's source writes first: C++ leaves that to the compiler, so the tools' change to the emulator
+// (tools/libretro/ppsspp.patch) holds every build of it to that. The constants of vcst are the emulator's values.
 
 #include "psp-kit.h"
 
@@ -732,13 +732,9 @@ static void vmmul(uint32_t op) {
         if ((u & 0x7FFFFFFFu) > 0x7F800000u) u = 0x7F800001u;
         else if ((u & 0x7F800000u) == 0) u &= 0xFF800000u;
         sum = flt(u);
-      } else if (last) {
-        sum = plus(times(sb[0], ta[0]), 0.0f);
-        for (int c = 1; c < 4; c++) sum = plus(sum, times(sb[c], ta[c]));
       } else {
-        // the emulator's build adds the second and fourth products in front of the sum so far
-        sum = plus(times(sb[0], ta[0]), 0.0f);
-        for (int c = 1; c < n; c++) sum = c & 1 ? plus(times(sb[c], ta[c]), sum) : plus(sum, times(sb[c], ta[c]));
+        sum = 0.0f;
+        for (int c = 0; c < (last ? 4 : n); c++) sum = plus(sum, times(sb[c], ta[c]));
       }
       d[a * 4 + b] = sum;
     }
@@ -762,11 +758,7 @@ static void vmscl(uint32_t op) {
   int tlane = (vt >> 5) & 3;
   t[tlane] = t[0];
   prefix_st(t, rewrite(PFX_T, ANY_SWIZZLE, swizzle(tlane, tlane, tlane, tlane)), 4, 0.0f);
-  // the emulator's build multiplies t's by s's in the first two lanes of a pair or triple
-  for (int b = 0; b < n; b++) {
-    float *at = &d[(n - 1) * 4 + b], sv = s[(n - 1) * 4 + b];
-    *at = (n == 2 || (n == 3 && b < 2)) ? times(t[b], sv) : times(sv, t[b]);
-  }
+  for (int b = 0; b < n; b++) d[(n - 1) * 4 + b] = times(s[(n - 1) * 4 + b], t[b]);
   prefix_d(&d[(n - 1) * 4], 4, 0);
   write_matrix(d, n, VD);
   eat_prefixes();
@@ -1059,12 +1051,11 @@ static void vcolor(uint32_t op) {
   eat_prefixes();
 }
 
-// The sum of four products as vdot, vfad and vavg have it built: t's times s's, the last added in front.
-static float dot_t_s(const float *s, const float *t) {
-  float sum = plus(times(t[0], s[0]), 0.0f);
-  sum = plus(sum, times(t[1], s[1]));
-  sum = plus(sum, times(t[2], s[2]));
-  return plus(times(t[3], s[3]), sum);
+// The sum of four products, as vdot, vhdp, vfad and vavg have it
+static float dot(const float *s, const float *t) {
+  float sum = 0.0f;
+  for (int i = 0; i < 4; i++) sum = plus(sum, times(s[i], t[i]));
+  return sum;
 }
 
 static void vdot(uint32_t op) {
@@ -1074,7 +1065,7 @@ static void vdot(uint32_t op) {
   prefix_s(s, 4);
   read_vector(t, n, VT);
   prefix_t(t, 4);
-  d = dot_t_s(s, t);
+  d = dot(s, t);
   prefix_d(&d, 1, 0);
   write_vector(&d, 1, VD);
   eat_prefixes();
@@ -1090,9 +1081,7 @@ static void vhdp(uint32_t op) {
   uint32_t remove = 3u << (2 * l);
   uint32_t add = constants_of(l == 0 ? ONE : NONE, l == 1 ? ONE : NONE, l == 2 ? ONE : NONE, l == 3 ? ONE : NONE);
   prefix_st(s, rewrite(PFX_S, remove, add), 4, 0.0f);
-  // each product added in front of the sum so far, in the emulator's build
-  float sum = plus(times(t[0], s[0]), 0.0f);
-  for (int i = 1; i < 4; i++) sum = plus(times(t[i], s[i]), sum);
+  float sum = dot(s, t);
   d = is_nan(sum) ? absolute(sum) : sum;
   prefix_d(&d, 1, 0);
   write_vector(&d, 1, VD);
@@ -1108,7 +1097,7 @@ static void vbfy(uint32_t op) {
   // S forces the negate flags (z and w, or y and w); T forces the swizzle (zwxy, or yxwz).
   prefix_st(s, rewrite(PFX_S, 0, two ? NEGATE(0, 0, 1, 1) : NEGATE(0, 1, 0, 1)), n, 0.0f);
   prefix_st(t, rewrite(PFX_T, ANY_SWIZZLE, two ? swizzle(2, 3, 0, 1) : swizzle(1, 0, 3, 2)), n, 0.0f);
-  for (int i = 0; i < 4; i++) d[i] = plus(t[i], s[i]); // t first, in the emulator's build
+  for (int i = 0; i < 4; i++) d[i] = plus(s[i], t[i]);
   prefix_d(d, n, 0);
   write_vector(d, n, VD);
   eat_prefixes();
@@ -1170,7 +1159,7 @@ static void vfad_vavg(uint32_t op, int average) {
   int c = average ? share[n] : ONE;
   uint32_t remove = average ? ANY_SWIZZLE | ABS(1, 1, 1, 1) : ANY_SWIZZLE;
   prefix_st(t, rewrite(PFX_T, remove, constants_of(c, c, c, c)), 4, 0.0f);
-  d = dot_t_s(s, t);
+  d = dot(s, t);
   prefix_d(&d, 1, 0);
   write_vector(&d, 1, VD);
   eat_prefixes();
@@ -1261,20 +1250,14 @@ static void vrot(uint32_t op) {
 
 // vtfm2-4 and vhtfm2-4
 static void vtfm(uint32_t op) {
-  // which products the emulator's build works out as t's times s's, a bit a lane, in each row before the last
-  static const uint8_t t_first[3] = { 0xC, 0x2, 0x5 };
   float s[16] = { 0 }, t[4] = { 0 }, d[4] = { 0 };
   int ins = (op >> 23) & 3, side = ins + 1, n = vector_size(op), tn = n < side ? n : side;
   read_matrix(s, side, VS);
   read_vector(t, side, VT);
   for (int i = 0; i < ins; i++) {
     const float *r = &s[i * 4];
-    float sum = 0.0f;
-    for (int k = 0; k < tn; k++) {
-      float p = (t_first[i] >> k) & 1 ? times(t[k], r[k]) : times(r[k], t[k]);
-      // the first row's second product is added in front
-      sum = k == 0 ? p : (i == 0 && k == 1) ? plus(p, sum) : plus(sum, p);
-    }
+    float sum = times(r[0], t[0]);
+    for (int k = 1; k < tn; k++) sum = plus(sum, times(r[k], t[k]));
     if (ins >= n) sum = plus(sum, r[ins]);
     d[i] = sum;
   }
@@ -1465,13 +1448,12 @@ static void vec_do3(uint32_t op) {
     prefix_st(&s[n - 1], CTRL[PFX_S], 1, -__builtin_inff());
     prefix_st(&t[n - 1], CTRL[PFX_T], 1, -__builtin_inff());
   }
-  // the emulator's build adds and multiplies a quad as t's and s's, and anything smaller as s's and t's
   for (int i = 0; i < n; i++) {
     switch (type) {
-    case 0: d[i] = n == 4 ? plus(t[i], s[i]) : plus(s[i], t[i]); break;
+    case 0: d[i] = plus(s[i], t[i]); break;
     case 1: d[i] = minus(s[i], t[i]); break;
     case 7: d[i] = over(s[i], t[i]); break;
-    case 8: d[i] = n == 4 ? times(t[i], s[i]) : times(s[i], t[i]); break;
+    case 8: d[i] = times(s[i], t[i]); break;
     }
   }
   // vdiv's D prefix applies to the last lane only.
@@ -1485,7 +1467,7 @@ static void vec_do3(uint32_t op) {
   eat_prefixes();
 }
 
-// vcrsp.t and vqmul.q, with each product's and sum's operands in the order the emulator's build has them.
+// vcrsp.t and vqmul.q
 static void cross_quat(uint32_t op) {
   float s[4] = { 0 }, t[4] = { 0 }, d[4] = { 0 };
   int n = vector_size(op);
@@ -1494,17 +1476,17 @@ static void cross_quat(uint32_t op) {
   read_vector(t, n, VT);
   switch (n) {
   case 3: // vcrsp.t
-    d[0] = minus(times(t[2], s[1]), times(s[2], t[1]));
-    d[1] = minus(times(t[0], s[2]), times(s[0], t[2]));
+    d[0] = minus(times(s[1], t[2]), times(s[2], t[1]));
+    d[1] = minus(times(s[2], t[0]), times(s[0], t[2]));
     // T forces a swizzle and negate, which can make odd constants.
     prefix_st(t, rewrite(PFX_T, remove, swizzle(1, 0, 3, 2) | NEGATE(0, 1, 0, 0)), 4, 0.0f);
     prefix_s(s, 4);
     d[2] = plus(plus(plus(times(s[0], t[0]), times(s[1], t[1])), times(s[2], t[2])), times(s[3], t[3]));
     break;
   case 4: // vqmul.q
-    d[0] = plus(minus(plus(times(t[3], s[0]), times(t[2], s[1])), times(s[2], t[1])), times(t[0], s[3]));
-    d[1] = plus(plus(plus(times(t[2], -s[0]), times(t[3], s[1])), times(s[2], t[0])), times(t[1], s[3]));
-    d[2] = plus(plus(minus(times(s[0], t[1]), times(s[1], t[0])), times(t[3], s[2])), times(t[2], s[3]));
+    d[0] = plus(minus(plus(times(s[0], t[3]), times(s[1], t[2])), times(s[2], t[1])), times(s[3], t[0]));
+    d[1] = plus(plus(plus(times(-s[0], t[2]), times(s[1], t[3])), times(s[2], t[0])), times(s[3], t[1]));
+    d[2] = plus(plus(minus(times(s[0], t[1]), times(s[1], t[0])), times(s[2], t[3])), times(s[3], t[2]));
     prefix_st(t, rewrite(PFX_T, remove, swizzle(0, 1, 2, 3) | NEGATE(1, 1, 1, 0)), 4, 0.0f);
     prefix_s(s, 4);
     d[3] = plus(plus(plus(times(s[0], t[0]), times(s[1], t[1])), times(s[2], t[2])), times(s[3], t[3]));

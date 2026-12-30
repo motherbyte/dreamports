@@ -32,10 +32,15 @@
 //                        vrcp.s and mfv
 //   reciprocal()         one over the vector unit's S000, vrcp.s and mfv
 //   spin(angle)          the vector unit's sine and cosine of a float, mtv, vsin.s and vcos.s, left in its registers
+//   sums_of_four(s, t)   every sum, difference, product and quotient the vector unit makes of quads, of the s-th and the
+//                        t-th of 16 matrices whose lanes are no number (NaN) or a float, each its own, left in its
+//                        registers: which of two that are no number is kept is part of what the console gives
+//   sums_of_fewer(s, t)  the same of triples, pairs and singles
 //   start                the program's start, which comes straight back
 
 import { A0, A1, A2, NOP, RA, SP, T0, T1, T2, V0, ZERO, addiu, addu, beq, call, here, jal, jr, la, lw, pspProgram, sll, sw } from './made-up-psp.mjs';
-import { lvq, mfv, mtv, vcos, vdot, vrcp, vsin } from './made-up-psp-vfpu.mjs';
+import { C, M, S, lvq, mfv, mtv, vadd, vavg, vbfy1, vbfy2, vcos, vcrs, vcrsp, vdet, vdiv, vdot, vfad, vhdp, vmmul, vmscl, vmul, vocp, vqmul, vrcp,
+  vscl, vsgn, vsin, vsocp, vsub, vtfm, vtfm2, vtfm3 } from './made-up-psp-vfpu.mjs';
 
 const word = (op, rs, rt, value) => (op << 26 | rs << 21 | rt << 16 | (value & 0xFFFF)) >>> 0;
 const sb = (rt, offset, base) => word(0x28, base, rt, offset);
@@ -63,11 +68,38 @@ const F0 = 0, F1 = 1, F12 = 12, F13 = 13, A3 = 7;
 
 /** The functions, by name, in the order they're in the program. */
 export const NAMES = ['start', 'sum', 'fill', 'lookup', 'twice', 'pick', 'bigger', 'middle', 'clock', 'half', 'scale', 'whole', 'cut', 'floor_of', 'ceil_of',
-  'nearest', 'less', 'root', 'from_whole', 'leading', 'swapped', 'reversed', 'quotient', 'rest', 'dot', 'turned', 'inverse_square', 'reciprocal', 'spin'];
+  'nearest', 'less', 'root', 'from_whole', 'leading', 'swapped', 'reversed', 'quotient', 'rest', 'dot', 'turned', 'inverse_square', 'reciprocal', 'spin', 'sums_of_four', 'sums_of_fewer'];
 /** Those that use the floating-point unit, the vector unit or the Allegrex's own instructions. */
 export const UNITS = NAMES.slice(NAMES.indexOf('half'));
 /** The table `lookup` reads. */
 export const VALUES = [11, 22, 33, 44];
+/** The matrices the vector unit's sums are of, 16 for S and then 16 for T, four quads each: a lane is no number in the
+ *  matrices whose place has its bit, with a sign and bits of its own, and one in three waits to be made quiet. */
+export const NANS = Array.from({ length: 32 * 16 }, (_, i) => {
+  const place = (i >> 4) & 15, lane = i & 3, sign = (i * 7 + (i >> 4)) % 3 === 0 ? 0x80000000 : 0;
+  const float = new Uint32Array(new Float32Array([(i % 29 + 1) * 0.75]).buffer)[0];
+  return ((place >> lane & 1 ? (i % 3 ? 0x7FC00000 : 0x7F800000) | (i + 1) : float) | sign) >>> 0;
+});
+/** What `sums_of_four` and `sums_of_fewer` make of the matrices M000 and M100, their words as psp-twin/game.c has them. */
+export const SUMS = {
+  sums_of_four: [
+    vmmul('q', M(2), M(0), M(1)), vmscl('q', M(3), M(0), S(1, 0, 0)),
+    vadd('q', C(4, 0), C(0, 0), C(1, 0)), vmul('q', C(4, 1), C(0, 0), C(1, 0)), vsub('q', C(4, 2), C(0, 0), C(1, 0)), vdiv('q', C(4, 3), C(0, 0), C(1, 0)),
+    vqmul('q', C(5, 0), C(0, 0), C(1, 0)),
+    vdot('q', S(5, 1, 0), C(0, 0), C(1, 0)), vhdp('q', S(5, 1, 1), C(0, 0), C(1, 0)), vfad('q', S(5, 1, 2), C(0, 0)), vavg('q', S(5, 1, 3), C(0, 0)),
+    vtfm('q', C(5, 2), M(0), C(1, 0)), vtfm('t', C(5, 3), M(0), C(1, 0)),
+    vscl('q', C(6, 0), C(0, 0), S(1, 0, 0)), vocp('q', C(6, 1), C(0, 0)), vbfy1('q', C(6, 2), C(0, 0)), vbfy2('q', C(6, 3), C(0, 0)),
+    vsgn('q', C(7, 0), C(0, 0)), vsocp('p', C(7, 1), C(0, 0)),
+  ],
+  sums_of_fewer: [
+    vmmul('t', M(2), M(0), M(1)), vmmul('p', M(3), M(0), M(1)), vmscl('t', M(4), M(0), S(1, 0, 0)), vmscl('p', M(5), M(0), S(1, 0, 0)),
+    vtfm3('t', C(6, 0), M(0), C(1, 0)), vtfm2('p', C(6, 1), M(0), C(1, 0)), vtfm3('p', C(6, 2), M(0), C(1, 0)), vtfm2('s', C(6, 3), M(0), C(1, 0)),
+    vadd('t', C(7, 0), C(0, 0), C(1, 0)), vmul('t', C(7, 1), C(0, 0), C(1, 0)), vcrs('t', C(7, 2), C(0, 0), C(1, 0)), vcrsp('t', C(7, 3), C(0, 0), C(1, 0)),
+    vdot('t', S(7, 0, 3), C(0, 0), C(1, 0)), vhdp('t', S(7, 1, 3), C(0, 0), C(1, 0)), vdet('p', S(7, 2, 3), C(0, 0), C(1, 0)), vfad('p', S(7, 3, 3), C(0, 0)),
+    vadd('p', S(3, 0, 2), C(0, 0), C(1, 0)), vmul('p', S(3, 1, 2), C(0, 0), C(1, 0)), vbfy1('p', S(3, 2, 2), C(0, 0)), vscl('p', S(3, 3, 2), C(0, 0), S(1, 0, 0)),
+    vadd('s', S(5, 0, 2), S(0, 0, 0), S(1, 0, 0)), vmul('s', S(5, 1, 2), S(0, 0, 0), S(1, 0, 0)), vsub('s', S(5, 2, 2), S(0, 0, 0), S(1, 0, 0)), vdiv('s', S(5, 3, 2), S(0, 0, 0), S(1, 0, 0)),
+  ],
+};
 
 /**
  * A second program, for the test of a game whose tasks are its parts (psp-parts.mjs): it sets the screen up, and each
@@ -151,10 +183,17 @@ export function madeUpPspTwin() {
     here('inverse_square'), lvq(0, 0, A0), vdot('q', 1, 0, 0), vrcp('s', 1, 1), jr(RA), mfv(V0, 1),
     here('reciprocal'), vrcp('s', 1, 0), jr(RA), mfv(V0, 1),
     here('spin'), mtv(A0, 0), vsin('s', 2, 0), jr(RA), vcos('s', 3, 0),
+    // each takes S from the first 16 matrices and T from the next, by the low four bits of its two arguments
+    ...Object.entries(SUMS).flatMap(([name, words]) => [
+      here(name), ...la(T0, 'nans'), word(0x0C, A0, A0, 15), sll(A0, A0, 6), addu(A0, A0, T0), word(0x0C, A1, A1, 15), sll(A1, A1, 6), addu(A1, A1, T0),
+      ...[0, 1, 2, 3].flatMap(c => [lvq(C(0, c), 16 * c, A0), lvq(C(1, c), 1024 + 16 * c, A1)]), ...words, jr(RA), NOP,
+    ]),
   ];
-  return pspProgram({
+  const program = pspProgram({
     code, name: 'twins', relocatable: true, sections: true,
-    data: { values: VALUES, cases: [{ address: 'case 0' }, { address: 'case 1' }, { address: 'case 2' }] },
+    data: { values: VALUES, nans: NANS, cases: [{ address: 'case 0' }, { address: 'case 1' }, { address: 'case 2' }] },
     imports: ['sceKernelGetSystemTimeLow'],
   });
+  if (program.at.nans & 15) throw new Error('The vector unit loads a quad from 16 bytes in line, and `nans` is out of it.');
+  return program;
 }
