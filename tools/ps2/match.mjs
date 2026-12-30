@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { hex } from '../lib/proof-files.mjs';
 import { REPO } from '../lib/paths.mjs';
-import { inOrder } from '../lib/stretches.mjs';
+import { inOrder, STRETCH_FILE } from '../lib/stretches.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { matchGameOn } from '../ps1/match.mjs';
 import { EE_GCC, ensureEeGcc } from './gcc.mjs';
@@ -42,8 +42,9 @@ const DEFINE = 'MATCHING';
 const MATCHING = join(REPO, 'tools', 'ps2', 'matching');
 // a name that is a label and nothing else, as func_00123450 or D_003A1234
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0[01][0-9A-Fa-f]{6}$/;
-// the kinds of place a linker fills in, by their numbers in a MIPS object
-const KINDS = { 2: 'word32', 4: 'jump26', 5: 'hi16', 6: 'lo16', 7: 'gprel16' };
+// the kinds of place a linker fills in, by their numbers in a MIPS object: 7 is a 16-bit distance from $gp, and 8
+// (R_MIPS_LITERAL) is the same to a constant in .lit4 or .lit8
+const KINDS = { 2: 'word32', 4: 'jump26', 5: 'hi16', 6: 'lo16', 7: 'gprel16', 8: 'gprel16' };
 const signed16 = word => ((word & 0xFFFF) ^ 0x8000) - 0x8000;
 
 // the compilers a game can name: Sony's own EE-GCC, built from its source, and SN Systems' builds of GCC (sn.mjs)
@@ -74,7 +75,9 @@ export function readCompiler(original, where) {
     if (!address.test(stretch?.from) || !address.test(stretch?.to) || parseInt(stretch.from, 16) > parseInt(stretch.to, 16)) {
       throw new Error(`${where} needs each of the compiler's "stretches" with its first and last address, "from" and "to", as eight capital hexadecimal digits.`);
     }
-    return { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
+    const way = { from: parseInt(stretch.from, 16), to: parseInt(stretch.to, 16), ...compilerOf({ name: compiler.name, version: compiler.version, ...stretch }, where, ` for ${stretch.from} to ${stretch.to}`) };
+    if (stretch[STRETCH_FILE]) Object.defineProperty(way, STRETCH_FILE, { value: stretch[STRETCH_FILE] });
+    return way;
   });
   return { ...compilerOf(compiler, where, ''), stretches: inOrder(stretches, where) };
 }
@@ -402,11 +405,26 @@ export function matchObject(made, { twins, addressOf, sizeOf, runOf = () => null
   return { functions, unknown: [...unknown] };
 }
 
+// the other of -G0 and -G8 in a compiler's flags, keeping everything else as it is, or null when neither is there
+function otherFlags(flags) {
+  let changed = false;
+  const other = flags.map(flag => {
+    if (flag === '-G0') { changed = true; return '-G8'; }
+    if (flag === '-G8') { changed = true; return '-G0'; }
+    return flag;
+  });
+  return changed ? other : null;
+}
+
+// whether instructions reach memory through $gp
+const reachesGp = instructions => instructions.some(each => /\$gp\)/.test(each.text));
+
 /**
  * Builds `file` and compares each function it defines with the original's, as the PlayStation's matchFile does, with
- * the same arguments and the same answer, or { error } when the file didn't build.
+ * the same arguments and the same answer, or { error } when the file didn't build. `stretches` names the file a
+ * stretch came from when a function is already in one.
  */
-export async function matchFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, addressOf, sizeOf, runOf = () => null, program, gp = 0, shifts = [], given = null, log = () => {} }) {
+export async function matchFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, addressOf, sizeOf, runOf = () => null, program, gp = 0, shifts = [], given = null, stretches = [], log = () => {} }) {
   const built = await compileFile({ file, root, includes, compiler, work, log });
   if (built.error) return { error: built.error.replaceAll(`${relative(root, file).split(sep).join('/')}:`, `${basename(file)}:`) };
   let made;
@@ -424,6 +442,29 @@ export async function matchFile({ file, root = dirname(file), includes = [dirnam
     const { sections, functions } = objectOf(again.object), code = sections.get('.text').bytes;
     const plain = new Set(functions.filter(f => floatSumsIn(code.subarray(f.at, f.at + f.size))).map(f => f.name));
     for (const f of result.functions) f.plain = f.same && plain.has(f.name);
+  }
+  // when only $gp tells the builds apart, try the other of -G0 and -G8 without writing or keeping anything from it
+  const candidates = result.functions.filter(f => f.address !== null && !f.elsewhere && !f.same && reachesGp(f.ours) !== reachesGp(f.theirs));
+  const other = candidates.length ? otherFlags(compiler.flags) : null;
+  if (other) {
+    const flag = other.find(each => each === '-G0' || each === '-G8');
+    const tried = await compileFile({ file, root, includes, compiler: { ...compiler, flags: other }, work: `${work}.${flag.slice(1).toLowerCase()}`, log });
+    let another = null;
+    if (!tried.error) {
+      try {
+        another = matchObject(objectOf(tried.object), { twins, addressOf, sizeOf, runOf, program, gp });
+      } catch {}
+    }
+    if (another) for (const f of candidates) {
+      const alt = another.functions.find(each => each.name === f.name && each.address === f.address);
+      if (!alt) continue;
+      const covering = stretches.find(each => f.address >= each.from && f.address <= each.to);
+      f.gp = {
+        flag, flags: other, name: compiler.name, version: compiler.version, same: alt.same,
+        from: covering?.from ?? f.address, to: covering?.to ?? f.address + f.bytes - 1,
+        file: covering?.[STRETCH_FILE] ?? covering?.file ?? null, covered: Boolean(covering),
+      };
+    }
   }
   return result;
 }

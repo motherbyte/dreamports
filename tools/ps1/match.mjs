@@ -494,6 +494,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', basename(file, '.c')));
     const result = await on.matchFile({
       file, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
+      stretches: library ? [] : compiler.stretches ?? [],
       root, includes, work,
       sizeOf: address => sizes.get(address) ?? null,
       runOf: (address, through) => runIn(codeMap.functions.filter(inBootProgram), address, through),
@@ -545,6 +546,15 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
         const named = missing.length ? `, with no address for ${missing.join(', ')}` : '';
         const wrong = f.data.filter(value => !value.same).map(value => `${value.name} ${value.why}`);
         log(`  Differs   ${at} ${f.name}${run}: ${count(f.differing)} of ${count(f.words)} words, ${length}${first}${named}${wrong.length ? `; its value ${wrong.join('; ')}` : ''}${unmapped}`);
+        if (f.gp) {
+          if (f.gp.same) {
+            const target = f.gp.file ?? (f.gp.covered ? `games/${base}/proof/original.json` : `games/${base}/proof/stretches/${hex(f.address)}.json`);
+            const contents = `{ "from": "${hex(f.gp.from)}", "to": "${hex(f.gp.to)}", "name": "${f.gp.name}", "version": "${f.gp.version}", "flags": [${f.gp.flags.map(flag => `"${flag}"`).join(', ')}] }`;
+            log(`  $gp differs  ${at} ${f.name}: with ${f.gp.flag} it matches the original's bytes. Write ${target} with ${contents}, then run npm run dp -- match ${game}.`);
+          } else {
+            log(`  $gp differs  ${at} ${f.name}: ${f.gp.flag} didn't settle it.`);
+          }
+        }
         if (permute && currentSource !== null && f.mapped && !missing.length && !wrong.length) {
           const tmpDir = join(LOCAL, 'tmp');
           mkdirSync(tmpDir, { recursive: true });

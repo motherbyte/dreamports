@@ -12,6 +12,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const STRETCHES = 'stretches';
+/** The file a stretch read from is kept on it under this, out of the way of what it says. */
+export const STRETCH_FILE = Symbol('stretch file');
 
 /** The paths of the files of a proof/ folder that give a stretch each, in address order. */
 export function stretchFiles(folder) {
@@ -33,6 +35,7 @@ export function withStretches(original, folder, where) {
       throw new Error(`${at} can't be read: ${error.message}`);
     }
     if (!found || typeof found !== 'object' || `${found.from}.json` !== name) throw new Error(`${at} needs one stretch of the original, { "from", "to", "name", "flags" }, and is named by its first address, "from".`);
+    Object.defineProperty(found, STRETCH_FILE, { value: at });
     return found;
   });
   if (!original.compiler) throw new Error(`${where}/${STRETCHES}/ gives parts of the original another compiler, and ${where}/original.json names none for the rest: it needs "compiler" (tools/README.md, Matching the original's bytes).`);
