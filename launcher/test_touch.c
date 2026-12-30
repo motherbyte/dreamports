@@ -1084,6 +1084,158 @@ static void test_custom_layout_and_editor(void) {
   g_rgba = NULL;
 }
 
+static void test_touch_press_ticks(void) {
+  dp_touch_layout lay;
+  dp_touch_ui_compute_layout(800, 480, 1.0f, NULL, 240, 160, 1, &lay);
+  dp_touch_ui ui;
+  dp_touch_ui_init(&ui, 60);
+
+  float ax = mid_x(&lay, &lay.a_btn), ay = mid_y(&lay, &lay.a_btn);
+  float bx = mid_x(&lay, &lay.b_btn), by = mid_y(&lay, &lay.b_btn);
+
+  /* One tick a press */
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 1u, ax, ay, DP_TOUCH_DOWN);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+
+  /* None while held */
+  dp_touch_ui_handle_pointer(&ui, &lay, 1u, ax + 1.0f * lay.scale, ay, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 1u, ax + 2.0f * lay.scale, ay, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+
+  /* One when sliding onto another button */
+  dp_touch_ui_handle_pointer(&ui, &lay, 1u, bx, by, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+
+  /* None on letting go */
+  dp_touch_ui_handle_pointer(&ui, &lay, 1u, bx, by, DP_TOUCH_UP);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  assert(ui.held_pad_mask == 0u);
+
+  /* One for two buttons at once */
+  dp_touch_ui_handle_pointer(&ui, &lay, 2u, ax, ay, DP_TOUCH_DOWN);
+  dp_touch_ui_handle_pointer(&ui, &lay, 3u, bx, by, DP_TOUCH_DOWN);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 2u, ax, ay, DP_TOUCH_UP);
+  dp_touch_ui_handle_pointer(&ui, &lay, 3u, bx, by, DP_TOUCH_UP);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+
+  /* None after release_all, nor from the old finger lifting */
+  dp_touch_ui_handle_pointer(&ui, &lay, 4u, ax, ay, DP_TOUCH_DOWN);
+  dp_touch_ui_release_all(&ui);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 4u, ax, ay, DP_TOUCH_UP);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+
+  /* D-pad ticks when a new direction starts, not while it is held */
+  float dcx = mid_x(&lay, &lay.dpad), dcy = mid_y(&lay, &lay.dpad);
+  float doff = (float)lay.dpad.w * 0.35f * lay.scale;
+  dp_touch_ui_handle_pointer(&ui, &lay, 5u, dcx, dcy, DP_TOUCH_DOWN);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 5u, dcx, dcy - doff, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 5u, dcx, dcy - doff, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 5u, dcx + doff, dcy, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &lay, 5u, dcx + doff, dcy, DP_TOUCH_UP);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+
+  /* The virtual stick ticks once when it first leaves the middle, not while moved around */
+  dp_touch_layout slay;
+  dp_touch_ui_compute_layout_for(800, 480, 1.0f, NULL, 320, 240, 1, "ps1", &slay);
+  dp_touch_ui_init(&ui, 60);
+  dp_touch_ui_set_console(&ui, "ps1");
+  assert(slay.stick.w > 0 && slay.stick.h > 0);
+  float scx = mid_x(&slay, &slay.stick), scy = mid_y(&slay, &slay.stick);
+  float soff = (float)slay.stick.w * 0.25f * slay.scale;
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx, scy, DP_TOUCH_DOWN);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx + soff * 0.15f, scy, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx + soff, scy, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx + soff, scy - soff, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx, scy - soff, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx - soff, scy, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx, scy + soff, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx, scy, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx + soff, scy, DP_TOUCH_MOVE);
+  assert(dp_touch_ui_take_press(&ui) == 1);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+  dp_touch_ui_handle_pointer(&ui, &slay, 6u, scx + soff, scy, DP_TOUCH_UP);
+  assert(dp_touch_ui_take_press(&ui) == 0);
+}
+
+static void test_settings_touch_haptics_row(void) {
+  dp_settings_ui *sui = (dp_settings_ui *)calloc(1u, sizeof *sui);
+  assert(sui != NULL);
+  dp_settings_ui_init(sui);
+  dp_settings_ui_set_viewport(sui, 1280, 480);
+
+  dp_settings_view view;
+  memset(&view, 0, sizeof view);
+  view.volume = 1.0f;
+  view.touch_opacity = 60;
+  view.touch_mode = 0;
+  view.touch_haptics = 1;
+  view.can_touch_haptic = 1;
+  dp_frame f;
+
+  assert(dp_settings_ui_step_input(sui, DP_UI_TAB_NEXT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_TAB_NEXT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->active_tab == 2);
+  dp_settings_ui_render(sui, &view, &f);
+
+  /* There when the device can vibrate: Touch mode -> Touch haptics -> it sets the value */
+  for (int i = 0; i < 4; i++) {
+    assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  }
+  assert(sui->focus == 4);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->focus == 5);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_HAPTICS_SET);
+
+  /* Missing when it can't: the page is a row shorter and Down skips it with no gap */
+  int with_row = dp_settings_ui_scroll_pixels(sui, 100000) ? sui->scroll_px : 0;
+  view.can_touch_haptic = 0;
+  dp_settings_ui_render(sui, &view, &f);
+  int without_row = dp_settings_ui_scroll_pixels(sui, 100000) ? sui->scroll_px : 0;
+  assert(with_row - without_row >= 40);
+  sui->focus = 4;
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->focus == 6);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_OPACITY_UP);
+
+  /* Focus on the hidden row moves back to Touch mode */
+  sui->focus = 5;
+  dp_settings_ui_render(sui, &view, &f);
+  assert(sui->focus == 4);
+
+  /* And it's back when the device can */
+  view.can_touch_haptic = 1;
+  dp_settings_ui_render(sui, &view, &f);
+  sui->focus = 4;
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(sui->focus == 5);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_TOUCH_HAPTICS_SET);
+
+  dp_settings_ui_free(sui);
+  free(sui);
+}
+
 static void test_settings_tabs_and_sliders(void) {
   dp_settings_ui *sui = (dp_settings_ui *)calloc(1u, sizeof *sui);
   assert(sui != NULL);
@@ -1097,6 +1249,7 @@ static void test_settings_tabs_and_sliders(void) {
   view.menu_sound_volume = 80;
   view.menu_vol_explicit = 1;
   view.stick_deadzone = 20;
+  view.can_touch_haptic = 1;
   dp_frame f;
   dp_settings_ui_render(sui, &view, &f);
   assert(sui->active_tab == 0);
@@ -1181,9 +1334,11 @@ int main(void) {
   test_layout_wide_view();
   test_dpad_angles();
   test_multitouch_combo_and_game_touch();
+  test_touch_press_ticks();
   test_face_button_thumb_roll();
   test_console_aware_and_virtual_stick();
   test_custom_layout_and_editor();
+  test_settings_touch_haptics_row();
   test_settings_tabs_and_sliders();
   test_finger_on_a_menu();
   test_render_palette_alpha_and_circles();

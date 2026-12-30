@@ -209,6 +209,14 @@ void dp_touch_ui_release_all(dp_touch_ui *ui) {
   ui->stick_x = 0.0f;
   ui->stick_y = 0.0f;
   ui->stick_held = 0;
+  ui->stick_dir_was = 0;
+  ui->press_pending = 0;
+}
+
+int dp_touch_ui_take_press(dp_touch_ui *ui) {
+  if (!ui || !ui->press_pending) return 0;
+  ui->press_pending = 0;
+  return 1;
 }
 
 uint32_t dp_touch_eval_dpad(float dx, float dy, float pad_size) {
@@ -653,6 +661,15 @@ static void recompute_held_state(dp_touch_ui *ui, const dp_touch_layout *layout)
     }
   }
 
+  /* A press is a button bit that wasn't held before, or the stick first leaving the middle; holding and letting go
+     are not presses, and the stick moving between directions doesn't tick again until it goes back to the middle. */
+  const uint32_t stick_dirs = pad_bit(DP_PAD_LSTICK_LEFT) | pad_bit(DP_PAD_LSTICK_RIGHT) |
+                              pad_bit(DP_PAD_LSTICK_UP) | pad_bit(DP_PAD_LSTICK_DOWN);
+  const uint32_t new_no_stick = mask & ~stick_dirs;
+  const uint32_t old_no_stick = ui->held_pad_mask & ~stick_dirs;
+  const int stick_now = (mask & stick_dirs) != 0u;
+  if ((new_no_stick & ~old_no_stick) != 0u || (stick_now && !ui->stick_dir_was)) ui->press_pending = 1;
+  ui->stick_dir_was = stick_now;
   ui->held_pad_mask = mask;
   ui->menu_held = menu_held;
   ui->screen_touch_down = screen_down;

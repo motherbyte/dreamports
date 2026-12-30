@@ -1297,6 +1297,7 @@ int main(void) {
       dopts.has_game_override = 1;
       dopts.can_fullscreen = 1;
       dopts.touch_mode = 0;
+      dopts.can_touch_haptic = 1;
       dopts.game_speed = 100;
       dp_pause_ui_set_display(ui, &dopts);
       dp_pause_ui_render(ui, &frame);
@@ -1359,6 +1360,20 @@ int main(void) {
       if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT) {
         return fail("activating Edit touch layout should emit DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT");
       }
+
+      /* Without a vibrator the Touch haptics row is missing and skipped: Touch controls -> Touch opacity */
+      dp_pause_display_opts nohapt = dopts;
+      nohapt.can_touch_haptic = 0;
+      dp_pause_ui_set_display(ui, &nohapt);
+      ui->touch_opacity = 60;
+      ui->focus = 0;
+      dp_pause_ui_render(ui, &frame);
+      for (int i = 0; i < 8; i++) dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY ||
+          ui->display.touch_haptics != 0) {
+        return fail("without a vibrator Down should skip Touch haptics to Touch opacity");
+      }
+      dp_pause_ui_set_display(ui, &dopts);
 
       /* Narrow phone viewport (<540px) renders States & Display cleanly and header camera icon emits Screenshot */
       dp_pause_ui_set_viewport(ui, 360, 640);

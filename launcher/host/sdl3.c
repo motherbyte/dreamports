@@ -34,6 +34,10 @@
 #define DP_TRIGGER_ENGAGE 8192
 #define DP_TRIGGER_RELEASE 5120
 #define MAX_PICKED_FILES 64
+#define DP_TOUCH_HAPTIC_LIGHT_STRENGTH 0.35f
+#define DP_TOUCH_HAPTIC_LIGHT_MS 12u
+#define DP_TOUCH_HAPTIC_STRONG_STRENGTH 0.8f
+#define DP_TOUCH_HAPTIC_STRONG_MS 20u
 
 typedef struct dp_hud_slot_state {
   SDL_Texture *texture;
@@ -246,6 +250,8 @@ struct dp_host {
   char touch_console_id[32];
   int has_custom_touch;
   dp_touch_custom_layout custom_touch;
+  SDL_HapticID touch_haptic_id;
+  SDL_Haptic *touch_haptic;
   int view_w; /* how much of the game its frames were last asked to show; 0 by 0 for a game never asked */
   int view_h;
   const dp_console_controls *controls_ref;
@@ -866,6 +872,24 @@ static int is_android_platform(void) {
 #else
   return 0;
 #endif
+}
+
+/* On Android SDL lists the phone's own vibrator as a haptic device named this. A computer also lists controllers and
+   wheels, which must never be used for touch, so only Android takes a device at all. */
+static void probe_touch_haptic(dp_host *host) {
+  if (!host || host->headless || !is_android_platform()) return;
+  if (!SDL_InitSubSystem(SDL_INIT_HAPTIC)) return;
+  int count = 0;
+  SDL_HapticID *ids = SDL_GetHaptics(&count);
+  if (!ids) return;
+  for (int i = 0; i < count; i++) {
+    const char *name = SDL_GetHapticNameForID(ids[i]);
+    if (name && strcmp(name, "VIBRATOR_SERVICE") == 0) {
+      host->touch_haptic_id = ids[i];
+      break;
+    }
+  }
+  SDL_free(ids);
 }
 
 /* Whether a size for the window was asked for by hand, which goes before the one it had the last time. */
@@ -1904,6 +1928,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->display_scale = config->display_scale;
   host->native_ui = config->native_ui ? 1 : 0;
   host->headless = config->headless ? 1 : 0;
+  probe_touch_haptic(host);
   host->gpu_mode = config->gpu_mode;
   host->has_touch = config->has_touch ? 1 : 0;
   host->touch_x = config->touch_x;
@@ -4704,6 +4729,33 @@ int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out) {
   return host->touch_layout.win_w > 0 && host->touch_layout.win_h > 0;
 }
 
+int dp_host_take_touch_press(dp_host *host) {
+  return host ? dp_touch_ui_take_press(&host->touch_ui) : 0;
+}
+
+int dp_host_can_touch_haptic(const dp_host *host) {
+  if (!host || host->headless || !is_android_platform()) return 0;
+  return host->touch_haptic_id != 0 ? 1 : 0;
+}
+
+int dp_host_touch_haptic(dp_host *host, int level) {
+  if (!host || host->headless || !is_android_platform()) return 0;
+  if (level != 1 && level != 2) return 0;
+  if (!host->touch_haptic) {
+    if (!host->touch_haptic_id) return 0;
+    host->touch_haptic = SDL_OpenHaptic(host->touch_haptic_id);
+    if (!host->touch_haptic) return 0;
+    if (!SDL_InitHapticRumble(host->touch_haptic)) {
+      SDL_CloseHaptic(host->touch_haptic);
+      host->touch_haptic = NULL;
+      return 0;
+    }
+  }
+  const float strength = level == 2 ? DP_TOUCH_HAPTIC_STRONG_STRENGTH : DP_TOUCH_HAPTIC_LIGHT_STRENGTH;
+  const Uint32 ms = level == 2 ? DP_TOUCH_HAPTIC_STRONG_MS : DP_TOUCH_HAPTIC_LIGHT_MS;
+  return SDL_PlayHapticRumble(host->touch_haptic, strength, ms) ? 1 : 0;
+}
+
 void dp_host_inject_touch(
   dp_host *host,
   int64_t finger_id,
@@ -4779,6 +4831,10 @@ void dp_host_close(dp_host *host) {
     }
     if (host->cover_texture) SDL_DestroyTexture(host->cover_texture);
     if (host->settings_btn_tex) SDL_DestroyTexture(host->settings_btn_tex);
+    if (host->touch_haptic) {
+      SDL_CloseHaptic(host->touch_haptic);
+      host->touch_haptic = NULL;
+    }
     if (host->texture) SDL_DestroyTexture(host->texture);
     if (host->renderer) SDL_DestroyRenderer(host->renderer);
     if (host->window) SDL_DestroyWindow(host->window);

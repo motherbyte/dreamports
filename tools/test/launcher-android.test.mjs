@@ -142,6 +142,7 @@ test('Android manifest and Java activity bridge carry required permissions, libr
   assert.match(manifest, /android:minSdkVersion="26"/);
   assert.match(manifest, /android:targetSdkVersion="34"/);
   assert.match(manifest, /android\.permission\.INTERNET/);
+  assert.match(manifest, /android\.permission\.VIBRATE/);
   assert.match(manifest, /android:extractNativeLibs="true"/);
   assert.match(manifest, /net\.dreamports\.launcher\.DreamportsActivity/);
 

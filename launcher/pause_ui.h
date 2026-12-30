@@ -96,6 +96,7 @@ typedef struct dp_pause_display_opts {
   int perf_hud;           /* 0 = Off, 1 = FPS, 2 = Detailed */
   int touch_mode;         /* 0 = Auto, 1 = On, 2 = Off */
   int touch_haptics;      /* 0 = Off, 1 = Light, 2 = Strong */
+  int can_touch_haptic;   /* 1 where touch buttons can vibrate this device */
   int game_speed;         /* 50, 100, 200, 300 */
 } dp_pause_display_opts;
 

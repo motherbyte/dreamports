@@ -4276,6 +4276,7 @@ static void fill_settings_view(
   view->drag_hover = drag_hover;
   view->pad_connected = dp_host_gamepad_connected(host);
   view->input_mode = dp_host_input_mode(host);
+  view->can_touch_haptic = dp_host_can_touch_haptic(host);
   view->menu_vol_explicit = 1;
   if (use_profile && profile) {
     cached_profile_archive_stats(profile, stats_cache, &view->save_count, &view->achievement_count);
@@ -5506,6 +5507,7 @@ static int run_settings_screen(
         profile->settings.touch_haptics = hval;
         schedule_settings_save(profile, 1);
       }
+      if (hval > 0 && !opts->headless) (void)dp_host_touch_haptic(host, hval);
       play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
       static const char *const HLBL[3] = { "Off", "Light", "Strong" };
       char hnote[64];
@@ -6359,6 +6361,7 @@ static void sync_pause_display_opts(
   d.perf_hud = perf_hud;
   d.touch_mode = (int)opts->touch_mode;
   d.touch_haptics = touch_haptics;
+  d.can_touch_haptic = dp_host_can_touch_haptic(host);
   d.game_speed = game_speed;
   dp_pause_ui_set_display(ui, &d);
 }
@@ -6984,6 +6987,7 @@ static int run_pause_sheet(
         profile->settings.touch_haptics = cur_haptics;
         schedule_settings_save(profile, 1);
       }
+      if (cur_haptics > 0 && !opts->headless) (void)dp_host_touch_haptic(host, cur_haptics);
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT) {
       flush_settings_save(1);
@@ -7886,6 +7890,9 @@ static int run_game_module(
         (void)take_game_screenshot(profile, use_profile, info->game_id,
                                    has_last_frame ? &last_frame : NULL, &unlock_ctx, NULL, 0u);
       }
+    }
+    if (dp_host_take_touch_press(host) && active_touch_haptics > 0) {
+      (void)dp_host_touch_haptic(host, active_touch_haptics);
     }
     {
       int hds = dp_host_display_scale(host);
