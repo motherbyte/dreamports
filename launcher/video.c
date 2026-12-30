@@ -493,14 +493,7 @@ typedef struct dp_video_slot {
   int frame_index;
   int width;
   int height;
-  int stride_y;
-  int stride_c;
-  int full_range;
-  int matrix;
   uint32_t *rgba;
-  uint8_t *y;
-  uint8_t *u;
-  uint8_t *v;
 } dp_video_slot;
 
 struct dp_video_async {
@@ -571,9 +564,6 @@ static void async_wait(dp_video_async *a) {
 static void slot_free(dp_video_slot *s) {
   if (!s) return;
   free(s->rgba);
-  free(s->y);
-  free(s->u);
-  free(s->v);
   memset(s, 0, sizeof *s);
   s->frame_index = -1;
 }
@@ -582,41 +572,21 @@ static int slot_alloc(dp_video_slot *s, int w, int h) {
   memset(s, 0, sizeof *s);
   s->frame_index = -1;
   if (w <= 0 || h <= 0) return 0;
-  int cw = (w + 1) / 2;
-  int ch = (h + 1) / 2;
   s->rgba = (uint32_t *)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
-  s->y = (uint8_t *)malloc((size_t)w * (size_t)h);
-  s->u = (uint8_t *)malloc((size_t)cw * (size_t)ch);
-  s->v = (uint8_t *)malloc((size_t)cw * (size_t)ch);
-  if (!s->rgba || !s->y || !s->u || !s->v) {
+  if (!s->rgba) {
     slot_free(s);
     return 0;
   }
   s->width = w;
   s->height = h;
-  s->stride_y = w;
-  s->stride_c = cw;
   return 1;
 }
 
 static void slot_copy_video(dp_video_slot *s, const dp_video *v) {
   const dp_h264_frame *f = dp_video_yuv(v);
   if (!s || !f) return;
-  int w = f->width;
-  int h = f->height;
-  int cw = (w + 1) / 2;
-  int ch = (h + 1) / 2;
-  for (int y = 0; y < h; y++) {
-    memcpy(s->y + (size_t)y * (size_t)s->stride_y, f->y + (size_t)y * (size_t)f->stride_y, (size_t)w);
-  }
-  for (int y = 0; y < ch; y++) {
-    memcpy(s->u + (size_t)y * (size_t)s->stride_c, f->u + (size_t)y * (size_t)f->stride_c, (size_t)cw);
-    memcpy(s->v + (size_t)y * (size_t)s->stride_c, f->v + (size_t)y * (size_t)f->stride_c, (size_t)cw);
-  }
   dp_video_to_rgba(v, s->rgba, s->width);
   s->frame_index = dp_video_current(v);
-  s->full_range = f->full_range;
-  s->matrix = f->matrix;
 }
 
 static void slot_to_view(const dp_video_slot *s, dp_video_async_frame *out) {
@@ -624,13 +594,6 @@ static void slot_to_view(const dp_video_slot *s, dp_video_async_frame *out) {
   out->width = s->width;
   out->height = s->height;
   out->rgba = s->rgba;
-  out->y = s->y;
-  out->u = s->u;
-  out->v = s->v;
-  out->stride_y = s->stride_y;
-  out->stride_c = s->stride_c;
-  out->full_range = s->full_range;
-  out->matrix = s->matrix;
 }
 
 static uint32_t frame_at_table(const uint32_t *start_ms, uint32_t count, uint32_t duration_ms, uint64_t ms) {

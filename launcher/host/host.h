@@ -222,33 +222,6 @@ void dp_host_set_display_filter(dp_host *host, dp_display_filter filter);
 /** Returns the active display post-processing filter. */
 dp_display_filter dp_host_get_display_filter(const dp_host *host);
 
-/**
- * Uploads a planar YUV420p video frame directly to a GPU `IYUV` texture with hardware
- * BT.601/BT.709 colorspace conversion, composited in menu pixels at `(dst_x, dst_y, dst_w, dst_h)`
- * with `alpha` (`0..255`). Passing `y == NULL` clears the active video surface. Returns 1 on success.
- */
-int dp_host_set_yuv_video(
-  dp_host *host,
-  const uint8_t *y,
-  int stride_y,
-  const uint8_t *u,
-  int stride_u,
-  const uint8_t *v,
-  int stride_v,
-  int src_w,
-  int src_h,
-  int full_range,
-  int bt601,
-  int dst_x,
-  int dst_y,
-  int dst_w,
-  int dst_h,
-  uint8_t alpha
-);
-
-/** Clears the active GPU YUV video surface. */
-void dp_host_clear_yuv_video(dp_host *host);
-
 /** Independent in-game HUD overlay slots composited in display space without mutating game frames. */
 typedef enum dp_hud_slot {
   DP_HUD_SLOT_TOAST = 0,
