@@ -2,6 +2,9 @@
 // list goes to the console in the V-blank.
 #include "animation.h"
 #include "core.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 #include "time.h"
 #include "wide.h"
 #include "wide_front.h"
@@ -142,7 +145,15 @@ void DisplaySprite(struct Sprite *sprite) {
         oamData = gRefSpriteTablesFull->oamData[sprite->graphics.anim];
         TIME(0x08004268, 0x08004284, 0x080047FD, IW, spAt, (u32)gRefSpriteTablesFull->oamData,
              (u32)&gRefSpriteTablesFull->oamData[sprite->graphics.anim], spAt);
+#ifndef MATCHING
+        // (r4, which OamMalloc leaves on the stack 12 bytes under this frame: the caller's at the first part and then
+        // the last part's entry. CreateOptionsMenu later reads what is left there)
+        uint64_t r4 = i == 0 ? gba_stack_asm_caller(4) : (u32)(uintptr_t)oam;
+#endif
         oam = OamMalloc(GET_SPRITE_OAM_ORDER(sprite));
+#ifndef MATCHING
+        if (r4 != GBA_STACK_NONE) gba_stack_store(-12, (u32)r4, 4);
+#endif
         TIME(0x08004286, 0x0800428E, iwram_end == oam ? 0x08004291 : 0x08004293, IW);
         if (iwram_end == oam) {
           TIME(0x08004290, 0x08004290, 0x08004431);
