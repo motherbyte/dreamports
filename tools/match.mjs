@@ -317,7 +317,8 @@ export async function run(args) {
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
       // a twin of a run proves, or fails, each function of it
       const targetKeys = f.run ? f.run.map(each => hex(each.address)) : [hex(f.address)];
-      let matched = f.same;
+      // `found` when --permute has the original's bytes in a file of its own, to put in with --write
+      let matched = f.same, found = false;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
       if (matched) {
         same++;
@@ -391,6 +392,7 @@ export async function run(args) {
                 console.log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (written to ${where})`);
                 advice.same(targetKeys[0]);
               } else {
+                found = true;
                 mkdirSync(dirname(outFile), { recursive: true });
                 writeFileSync(outFile, outcome.sourceText);
                 console.log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (${inRepo(outFile)}; add --write to apply)`);
@@ -408,7 +410,7 @@ export async function run(args) {
         if (!matched && inside && f.mapped) {
           for (const key of targetKeys) differing.push({ key, start: !f.run && !f.missing.length ? f.first : 0 });
         }
-        if (!matched) {
+        if (!matched && !found) {
           const adviceLine = advice.differs({
             key: targetKeys[0], name: f.name, at, mark: was?.marks.get(targetKeys[0])?.mark,
             inside, mapped: f.mapped, missing: f.missing.length > 0,

@@ -1,5 +1,5 @@
 // What `match` remembers of the different forms of each twin, by version and function, for the advice to stop
-// chasing other bytes and prove the function by the same memory instead (#2958). For one function it keeps only the
+// chasing the same bytes and prove the function by the same memory instead (#2958). For one function it keeps only the
 // short marks of the twin's C that differed, in .dreamports/match/<version>/tries/<key>.json, on this computer only,
 // never code or bytes of the original, so two runs of match never write over each other's functions. A file that is
 // missing, damaged, or can't be read or written counts as none and never stops match.
