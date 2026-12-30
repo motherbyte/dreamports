@@ -103,6 +103,7 @@ typedef struct dp_about_ui {
   double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  dp_ui_underlay_pics under_pics; /* the menu under the screen, for the graphics card */
   /* the screen before any of its parts is laid, so each part comes in by itself */
   uint32_t *base_pixels;
   int base_cap;

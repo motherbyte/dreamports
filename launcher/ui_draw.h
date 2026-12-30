@@ -612,6 +612,26 @@ double dp_ui_labels_close_level(uint32_t ms, dp_motion_pref motion, double from)
 /** How long the labels take to come back from the moment a full-screen view begins to go. */
 uint32_t dp_ui_labels_close_ms(dp_motion_pref motion);
 
+/** The menu under a screen as pictures for the graphics card: the menu, the menu without its labels, and its labels. */
+typedef struct dp_ui_underlay_pics {
+  uint64_t menu_key, bare_key, labels_key;
+  uint32_t gen;
+  uint32_t *labels; /* the menu's pixels where they aren't the bare menu's, and nothing elsewhere */
+  size_t labels_cap;
+  int labels_made;
+} dp_ui_underlay_pics;
+
+/** Before the menu's pixels, with labels or without, are changed or freed. */
+void dp_ui_underlay_changed(dp_ui_underlay_pics *pics);
+void dp_ui_underlay_free(dp_ui_underlay_pics *pics);
+
+/**
+ * dp_ui_view_underlay_mix() for a list (canvas.h): the menu at `menu` of 255, without its labels when there's a `bare`
+ * one, and those over it at `labels` of 255. The rows from `band_y`, `band_h` of them, stand `drop` lower.
+ */
+void dp_ui_underlay_draw(dp_ui_underlay_pics *pics, uint32_t *fb, int w, int h, const uint32_t *full, const uint32_t *bare,
+                         int band_y, int band_h, int drop, int menu, int labels);
+
 /**
  * Lays the menu a full-screen view stands over onto `fb`, its `n` pixels at `menu` strength, with the labels behind it
  * at `labels` strength of their own: `full` is the menu as it was drawn, `bare` the same with no labels. Without

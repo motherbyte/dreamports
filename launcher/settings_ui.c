@@ -13,6 +13,7 @@
  */
 
 #include "settings_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -278,6 +279,7 @@ static uint32_t *settings_fb(dp_settings_ui *ui, int *out_w, int *out_h) {
   }
   int need = w * h;
   if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     free(ui->dyn_pixels);
     ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
     if (!ui->dyn_pixels) {
@@ -655,6 +657,17 @@ static void composite_layer_rect(
   }
 }
 
+/* puts a part drawn into a group in place, clipped to its box and to the band it belongs to, as composite_layer_rect does */
+static void settings_group_put(uint32_t *fb, int W, int BH, int rx, int ry, int rw, int rh, int dy, int op) {
+  if (op <= 0 || rw <= 0 || rh <= 0 || BH <= 0) return;
+  if (op > 255) op = 255;
+  int x0 = clamp_int(rx, 0, W), x1 = clamp_int(rx + rw, 0, W);
+  int sy0 = clamp_int(ry, 0, BH), sy1 = clamp_int(ry + rh, 0, BH);
+  int y0 = clamp_int(sy0 + dy, 0, BH), y1 = clamp_int(sy1 + dy, 0, BH);
+  if (x1 <= x0 || y1 <= y0) return;
+  dp_canvas_group_put(fb, x0, y0 - dy, x1 - x0, y1 - y0, 0, dy, op);
+}
+
 static void format_memory_note(const dp_settings_ui *ui, const dp_settings_view *v, char *out, size_t out_size) {
   const char *items[7];
   int n = 0;
@@ -762,6 +775,9 @@ void dp_settings_ui_init(dp_settings_ui *ui) {
 
 void dp_settings_ui_free(dp_settings_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
+  dp_ui_underlay_free(&ui->under_pics);
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -782,6 +798,8 @@ void dp_settings_ui_free(dp_settings_ui *ui) {
 
 void dp_settings_ui_set_underlay(dp_settings_ui *ui, const uint32_t *underlay, int w, int h) {
   if (!ui) return;
+  if (underlay) dp_canvas_settle(underlay);
+  dp_ui_underlay_changed(&ui->under_pics);
   free(ui->underlay_pixels);
   ui->underlay_pixels = NULL;
   ui->underlay_w = 0;
@@ -824,6 +842,8 @@ void dp_settings_ui_begin_open(
 
 void dp_settings_ui_set_bare_underlay(dp_settings_ui *ui, const uint32_t *bare, int w, int h) {
   if (!ui) return;
+  if (bare) dp_canvas_settle(bare);
+  dp_ui_underlay_changed(&ui->under_pics);
   free(ui->bare_pixels);
   ui->bare_pixels = NULL;
   if (!bare || w <= 0 || h <= 0 || w != ui->underlay_w || h != ui->underlay_h) return;
@@ -843,6 +863,7 @@ void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion) {
     uint32_t *bp = (uint32_t *)calloc(n, sizeof(uint32_t));
     if (up) {
       ui->underlay_refresh_fn(ui->underlay_refresh_ctx, up, bp, w, h);
+      dp_ui_underlay_changed(&ui->under_pics);
       ui->underlay_pixels = up;
       ui->underlay_w = w;
       ui->underlay_h = h;
@@ -861,6 +882,7 @@ void dp_settings_ui_begin_close(dp_settings_ui *ui, dp_motion_pref motion) {
 
 void dp_settings_ui_drop_underlay(dp_settings_ui *ui) {
   if (!ui) return;
+  dp_ui_underlay_changed(&ui->under_pics);
   free(ui->bare_pixels);
   ui->bare_pixels = NULL;
   free(ui->underlay_pixels);
@@ -1929,8 +1951,9 @@ void dp_settings_ui_render(
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = settings_fb(ui, &W, &H);
+  int listed = dp_canvas_begin(fb, W, H);
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, ((ui->vp_w > 0 && ui->vp_h > 0) || listed) ? &ui->bg_cache : NULL);
 
   dp_settings_view def_view;
   memset(&def_view, 0, sizeof def_view);
@@ -2043,23 +2066,27 @@ void dp_settings_ui_render(
       : dp_ui_labels_close_level(ui->view_ms, ui->anim_motion, ui->labels_from);
     int la = bare ? (int)(labels * 255.0 + 0.5) : 0;
     if (ua > 0 || la > 0) {
-      for (int y = 0; y < H; y++) {
-        uint32_t *drow = fb + (size_t)y * (size_t)W;
-        int src_y = y;
-        int menu_row = 1;
-        if (u_drop != 0 && y >= lay.band_y && y < lay.band_y + lay.band_h) {
-          src_y = y - u_drop;
-          if (src_y < lay.band_y) menu_row = 0;
-        }
-        if (ua > 0 && menu_row) {
-          const uint32_t *urow = (bare ? bare : ui->underlay_pixels) + (size_t)src_y * (size_t)W;
-          for (int x = 0; x < W; x++) drow[x] = blend_rgba(drow[x], urow[x], ua);
-        }
-        if (la > 0) {
-          const uint32_t *frow = ui->underlay_pixels + (size_t)y * (size_t)W;
-          const uint32_t *brow = bare + (size_t)y * (size_t)W;
-          for (int x = 0; x < W; x++) {
-            if (frow[x] != brow[x]) drow[x] = blend_rgba(drow[x], frow[x], la);
+      if (listed) {
+        dp_ui_underlay_draw(&ui->under_pics, fb, W, H, ui->underlay_pixels, bare, lay.band_y, lay.band_h, u_drop, ua, la);
+      } else {
+        for (int y = 0; y < H; y++) {
+          uint32_t *drow = fb + (size_t)y * (size_t)W;
+          int src_y = y;
+          int menu_row = 1;
+          if (u_drop != 0 && y >= lay.band_y && y < lay.band_y + lay.band_h) {
+            src_y = y - u_drop;
+            if (src_y < lay.band_y) menu_row = 0;
+          }
+          if (ua > 0 && menu_row) {
+            const uint32_t *urow = (bare ? bare : ui->underlay_pixels) + (size_t)src_y * (size_t)W;
+            for (int x = 0; x < W; x++) drow[x] = blend_rgba(drow[x], urow[x], ua);
+          }
+          if (la > 0) {
+            const uint32_t *frow = ui->underlay_pixels + (size_t)y * (size_t)W;
+            const uint32_t *brow = bare + (size_t)y * (size_t)W;
+            for (int x = 0; x < W; x++) {
+              if (frow[x] != brow[x]) drow[x] = blend_rgba(drow[x], frow[x], la);
+            }
           }
         }
       }
@@ -2098,25 +2125,28 @@ void dp_settings_ui_render(
   } else if (ui->view_phase == 1 || ui->view_phase == 2) {
     int dy = 0;
     double alpha = 0.0;
-    uint32_t *layer = ensure_layer_buf(ui, W * H);
-    if (layer) {
+    if (listed) {
       part_anim_pose(ui, W, H, 0, &dy, &alpha);
       if (alpha > 0.004) {
         int rx = lay.x0 - 6, ry = lay.title_y + oy - 6, rw = lay.cw + 12, rh = TITLE_LINE + 14;
-        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
-        draw_part_title(ui, layer, W, BH, &lay, oy, hx, hy, pal);
-        composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
-        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        int op = (int)(alpha * 255.0 + 0.5);
+        if (op > 255) op = 255;
+        (void)dp_canvas_group_begin(band);
+        draw_part_title(ui, band, W, BH, &lay, oy, hx, hy, pal);
+        settings_group_put(band, W, BH, rx, ry, rw, rh, dy, op);
+        dp_canvas_group_end(band);
       }
 
       part_anim_pose(ui, W, H, 1, &dy, &alpha);
       if (alpha > 0.004) {
         int bh_part = ui->flow_active ? lay.flow_h : lay.list_h;
         int rx = lay.list_x - 10, ry = lay.list_y + oy - 10, rw = lay.list_w + 20, rh = bh_part + 20;
-        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
-        draw_part_box(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
-        composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
-        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        int op = (int)(alpha * 255.0 + 0.5);
+        if (op > 255) op = 255;
+        (void)dp_canvas_group_begin(band);
+        draw_part_box(ui, band, W, BH, &lay, v, oy, hx, hy, pal);
+        settings_group_put(band, W, BH, rx, ry, rw, rh, dy, op);
+        dp_canvas_group_end(band);
       }
 
       part_anim_pose(ui, W, H, 2, &dy, &alpha);
@@ -2124,19 +2154,65 @@ void dp_settings_ui_render(
         int foot_h = ui->confirm_forget ? lay.cf_h : LINK_HIT_H;
         int rx = lay.x0 - 10, ry = lay.note_y + oy - 10, rw = lay.cw + 20;
         int rh = (lay.links_y + foot_h - lay.note_y) + 20;
-        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
-        draw_part_note(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
-        composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
-        clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        int op = (int)(alpha * 255.0 + 0.5);
+        if (op > 255) op = 255;
+        (void)dp_canvas_group_begin(band);
+        draw_part_note(ui, band, W, BH, &lay, v, oy, hx, hy, pal);
+        settings_group_put(band, W, BH, rx, ry, rw, rh, dy, op);
+        dp_canvas_group_end(band);
       }
 
       part_anim_pose(ui, W, H, 3, &dy, &alpha);
       if (alpha > 0.004) {
         int rx = 0, ry = lay.corner_y - 10, rw = W, rh = lay.corner_h + 20;
-        clear_layer_rect(layer, W, H, rx, ry, rw, rh);
-        draw_part_back(ui, layer, W, H, &lay, pal);
-        composite_layer_rect(fb, W, H, layer, W, H, rx, ry, rw, rh, dy, alpha);
-        clear_layer_rect(layer, W, H, rx, ry, rw, rh);
+        int op = (int)(alpha * 255.0 + 0.5);
+        if (op > 255) op = 255;
+        (void)dp_canvas_group_begin(fb);
+        draw_part_back(ui, fb, W, H, &lay, pal);
+        settings_group_put(fb, W, H, rx, ry, rw, rh, dy, op);
+        dp_canvas_group_end(fb);
+      }
+    } else {
+      uint32_t *layer = ensure_layer_buf(ui, W * H);
+      if (layer) {
+        part_anim_pose(ui, W, H, 0, &dy, &alpha);
+        if (alpha > 0.004) {
+          int rx = lay.x0 - 6, ry = lay.title_y + oy - 6, rw = lay.cw + 12, rh = TITLE_LINE + 14;
+          clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+          draw_part_title(ui, layer, W, BH, &lay, oy, hx, hy, pal);
+          composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
+          clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        }
+
+        part_anim_pose(ui, W, H, 1, &dy, &alpha);
+        if (alpha > 0.004) {
+          int bh_part = ui->flow_active ? lay.flow_h : lay.list_h;
+          int rx = lay.list_x - 10, ry = lay.list_y + oy - 10, rw = lay.list_w + 20, rh = bh_part + 20;
+          clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+          draw_part_box(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
+          composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
+          clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        }
+
+        part_anim_pose(ui, W, H, 2, &dy, &alpha);
+        if (alpha > 0.004) {
+          int foot_h = ui->confirm_forget ? lay.cf_h : LINK_HIT_H;
+          int rx = lay.x0 - 10, ry = lay.note_y + oy - 10, rw = lay.cw + 20;
+          int rh = (lay.links_y + foot_h - lay.note_y) + 20;
+          clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+          draw_part_note(ui, layer, W, BH, &lay, v, oy, hx, hy, pal);
+          composite_layer_rect(band, W, BH, layer, W, BH, rx, ry, rw, rh, dy, alpha);
+          clear_layer_rect(layer, W, BH, rx, ry, rw, rh);
+        }
+
+        part_anim_pose(ui, W, H, 3, &dy, &alpha);
+        if (alpha > 0.004) {
+          int rx = 0, ry = lay.corner_y - 10, rw = W, rh = lay.corner_h + 20;
+          clear_layer_rect(layer, W, H, rx, ry, rw, rh);
+          draw_part_back(ui, layer, W, H, &lay, pal);
+          composite_layer_rect(fb, W, H, layer, W, H, rx, ry, rw, rh, dy, alpha);
+          clear_layer_rect(layer, W, H, rx, ry, rw, rh);
+        }
       }
     }
   }

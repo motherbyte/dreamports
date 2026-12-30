@@ -1956,6 +1956,61 @@ void dp_ui_view_underlay_mix(uint32_t *fb, const uint32_t *full, const uint32_t 
   }
 }
 
+void dp_ui_underlay_changed(dp_ui_underlay_pics *pics) {
+  dp_canvas_forget(pics->menu_key);
+  dp_canvas_forget(pics->bare_key);
+  dp_canvas_forget(pics->labels_key);
+  pics->gen++;
+  pics->labels_made = 0;
+}
+
+void dp_ui_underlay_free(dp_ui_underlay_pics *pics) {
+  dp_ui_underlay_changed(pics);
+  free(pics->labels);
+  pics->labels = NULL;
+  pics->labels_cap = 0;
+}
+
+static int underlay_labels(dp_ui_underlay_pics *pics, const uint32_t *full, const uint32_t *bare, size_t n) {
+  if (pics->labels_made) return 1;
+  if (pics->labels_cap < n) {
+    uint32_t *grown = (uint32_t *)realloc(pics->labels, n * sizeof(uint32_t));
+    if (!grown) return 0;
+    pics->labels = grown;
+    pics->labels_cap = n;
+  }
+  for (size_t i = 0; i < n; i++) pics->labels[i] = full[i] != bare[i] ? (full[i] | 0xFF000000u) : 0u;
+  pics->labels_made = 1;
+  return 1;
+}
+
+void dp_ui_underlay_draw(dp_ui_underlay_pics *pics, uint32_t *fb, int w, int h, const uint32_t *full, const uint32_t *bare,
+                         int band_y, int band_h, int drop, int menu, int labels) {
+  if (!full) return;
+  if (!pics->menu_key) {
+    pics->menu_key = dp_canvas_key();
+    pics->bare_key = dp_canvas_key();
+    pics->labels_key = dp_canvas_key();
+  }
+  if (menu > 255) menu = 255;
+  if (labels > 255) labels = 255;
+  if (menu > 0) {
+    const dp_canvas_pic pic = { bare ? pics->bare_key : pics->menu_key, pics->gen, DP_CANVAS_KEPT, w, h, w, bare ? bare : full, NULL };
+    if (drop == 0) {
+      (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, menu);
+    } else {
+      int end = band_y + band_h > h ? h : band_y + band_h;
+      if (band_y > 0) (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, band_y, 0u, menu);
+      if (end - band_y > drop) (void)dp_canvas_pic_at(fb, w, h, 0, band_y + drop, &pic, 0, band_y, w, end - band_y - drop, 0u, menu);
+      if (end < h) (void)dp_canvas_pic_at(fb, w, h, 0, end, &pic, 0, end, w, h - end, 0u, menu);
+    }
+  }
+  if (labels > 0 && bare && underlay_labels(pics, full, bare, (size_t)w * (size_t)h)) {
+    const dp_canvas_pic pic = { pics->labels_key, pics->gen, DP_CANVAS_KEPT, w, h, w, pics->labels, NULL };
+    (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, labels);
+  }
+}
+
 void dp_ui_view_anim_free(dp_ui_view_anim *a) {
   if (!a) return;
   dp_canvas_forget(a->underlay_key);
