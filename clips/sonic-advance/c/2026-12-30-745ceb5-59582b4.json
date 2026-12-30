@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-casino-paradise",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-casino-paradise.json",
+  "recordingSha1": "0b6f68015d516eed591d633edff11eb4f3739dd0",
+  "commit": "745ceb5d0447888cd765d83cf86cb284658d76cd",
+  "base": "9963c60b04207f08d8a4375abe1b0a5fb61a037f",
+  "sideBySide": true,
+  "video": "59582b4aacc029e5dec8e5e6b1f3282d05691c18",
+  "measures": {
+    "from": 2680,
+    "to": 2979,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2754,
+      "why": "where the original first runs code main's proof doesn't count, at 0807C830"
+    },
+    "newFrames": 226,
+    "base": "9963c60b04207f08d8a4375abe1b0a5fb61a037f"
+  }
+}

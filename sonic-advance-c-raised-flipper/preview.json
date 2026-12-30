@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2984-raised-flipper",
+  "commit": "745ceb5d0447888cd765d83cf86cb284658d76cd",
+  "made": "2026-12-30T20:35:43.243Z",
+  "about": "Casino Paradise's flipper that lies flat goes on once it's raised, as the original's does."
+}
