@@ -152,6 +152,7 @@ test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and
       hostSrc,
       join(LAUNCHER_DIR, 'host', 'sdl3.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3_canvas.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
       join(LAUNCHER_DIR, 'host', 'gles2.c'),
       join(LAUNCHER_DIR, 'gpu.c'),

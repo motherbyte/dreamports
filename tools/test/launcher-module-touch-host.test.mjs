@@ -273,6 +273,7 @@ test('PR 1: dp_host_reconfigure suppresses held keys/mouse across transitions, c
       src,
       join(LAUNCHER_DIR, 'host', 'sdl3.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3_canvas.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
       join(LAUNCHER_DIR, 'host', 'gles2.c'),
       join(LAUNCHER_DIR, 'gpu.c'),
