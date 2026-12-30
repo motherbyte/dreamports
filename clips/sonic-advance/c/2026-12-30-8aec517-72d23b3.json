@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "soft-reset-act",
+  "recordingFile": "games/sonic-advance/proof/recordings/soft-reset-act.json",
+  "recordingSha1": "f9485d2f6679347db82c7f53aef72a6e9acc240c",
+  "commit": "8aec517bbcd0697314f6718412be00e3f6a32c7c",
+  "base": "8c31a3959f2b707e1a9e157d74278c03a24a8b6f",
+  "sideBySide": true,
+  "video": "72d23b350565e9301244a1d52124f2d85eb9ad52",
+  "measures": {
+    "from": 2330,
+    "to": 2629,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 7,
+    "same": 168,
+    "changed": {
+      "frame": 2427,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 203,
+    "base": "8c31a3959f2b707e1a9e157d74278c03a24a8b6f"
+  }
+}

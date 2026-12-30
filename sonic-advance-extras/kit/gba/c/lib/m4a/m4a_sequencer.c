@@ -2303,9 +2303,15 @@ void MP2K_event_lfos(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         ".LMP2K_event_lfos_10:\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_lfos, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i_unchecked, 0));
     track->lfoSpeed = ld_r3_tp_adr_i_unchecked(track);
-    if (track->lfoSpeed == 0)
+    M4A_PLAY_TIME(MP2K_event_lfos, 0x6, 0xA,
+                  track->lfoSpeed ? M4A_AT(MP2K_event_lfos, 0x10) : M4A_AT(MP2K_event_lfos, 0xC), M4A_REACH(track));
+    if (track->lfoSpeed == 0) {
+        M4A_PLAY_TIME(MP2K_event_lfos, 0xC, 0xE, M4A_AT(clear_modM, 0));
         clear_modM(mplayInfo, track);
+    }
+    M4A_PLAY_TIME(MP2K_event_lfos, 0x10, 0x10, M4A_BACK);
 #endif
 }
 
@@ -2322,8 +2328,14 @@ void MP2K_event_mod(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         ".LMP2K_event_mod_10:\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_mod, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i_unchecked, 0));
     track->modDepth = ld_r3_tp_adr_i_unchecked(track);
-    if (track->modDepth == 0)
+    M4A_PLAY_TIME(MP2K_event_mod, 0x6, 0xA,
+                  track->modDepth ? M4A_AT(MP2K_event_mod, 0x10) : M4A_AT(MP2K_event_mod, 0xC), M4A_REACH(track));
+    if (track->modDepth == 0) {
+        M4A_PLAY_TIME(MP2K_event_mod, 0xC, 0xE, M4A_AT(clear_modM, 0));
         clear_modM(mplayInfo, track);
+    }
+    M4A_PLAY_TIME(MP2K_event_mod, 0x10, 0x10, M4A_BACK);
 #endif
 }

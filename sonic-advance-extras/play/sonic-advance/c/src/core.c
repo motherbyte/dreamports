@@ -150,8 +150,15 @@ void EngineInit(void) {
 
   TIME(0x080006C8, 0x080006CA, 0x08098CED);
   errorIdentifying = IdentifyFlash();
-  if (errorIdentifying) gFlags |= FLAGS_NO_FLASH_MEMORY;
-  else SetFlashTimerIntr(1, &gIntrTable[5]);
+  TIME(0x080006CC, 0x080006D0, errorIdentifying ? 0x080006D5 : 0x080006D3);
+  if (errorIdentifying) {
+    gFlags |= FLAGS_NO_FLASH_MEMORY;
+    TIME(0x080006D4, 0x080006E0, 0x08000801, IW, IW);
+  } else {
+    TIME(0x080006D2, 0x080006D2, 0x080007F9);
+    TIME(0x080007F8, 0x080007FE, 0x08098DA5);
+    SetFlashTimerIntr(1, &gIntrTable[5]);
+  }
 
   DMA3_COPY32(IntrMain, gIntrMainBuf, sizeof(gIntrMainBuf));
   INTR_VECTOR = gIntrMainBuf;
@@ -164,12 +171,15 @@ void EngineInit(void) {
   DMA3_FILL32(0, gMultiSioRecv, sizeof(gMultiSioRecv));
   gMultiSioStatusFlags = 0;
   gMultiSioEnabled = FALSE;
+  TIME(0x08000800, 0x08000850, 0x08006C61, DMA3, IW, 0x04000208, 0x04000200, 0x04000004, DMA3, DMA3, IW, IW);
   MultiSioInit(0);
+  TIME(0x08000852, 0x08000860, BACK);
 }
 
 /** EngineMainLoop, 0x0800089C: a frame of the game, for ever. The sound, the buttons, the link cable and every task,
  *  then the wait for the screen's blank lines, in which what the tasks drew goes to the screen. */
 void EngineMainLoop(void) {
+  TIME(0x0800089C, 0x080008A2, 0x080008A5);
   while (TRUE) {
     // (the frame's work is timed where the recording goes: the sound each frame, no link cable)
     gExecSoundMain = FALSE;
@@ -408,6 +418,8 @@ void ClearOamBufferCpuSet(void) {
 void AgbMain(void) {
   TIME(0x08001494, 0x08001498, 0x080003ED);
   EngineInit();
+  TIME(0x0800149A, 0x0800149C, 0x0803CB91);
   GameInit();
+  TIME(0x0800149E, 0x080014A0, 0x0800089D);
   EngineMainLoop();
 }

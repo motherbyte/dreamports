@@ -1071,9 +1071,10 @@ static uint32_t bios_div_cycles(int32_t num, int32_t denom) {
 // CpuSet copies or fills a halfword or a word at a time, and `unit` does the game's work of each, as its store runs,
 // `index` from 0. Halt, IntrWait and VBlankIntrWait wait for an interrupt, the game's handler run from inside them.
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index)) {
-  // the calls the emulator does at once, with none of the BIOS's code run: the affine sets, BitUnPack, the Huffman
-  // and run-length decompressions and the unfilters
-  int at_once = number == 0x0E || number == 0x0F || number == 0x10 || (number >= 0x13 && number <= 0x18);
+  // the calls the emulator does at once, with none of the BIOS's code run: SoftReset (0), after which the game's next
+  // run is the cartridge's start, from wherever it was asked for, RegisterRamReset (1), the affine sets, BitUnPack, the
+  // Huffman and run-length decompressions and the unfilters
+  int at_once = number <= 0x01 || number == 0x0E || number == 0x0F || number == 0x10 || (number >= 0x13 && number <= 0x18);
   // and those it works out at once and then stalls for as long as the console's BIOS would take: Div, DivArm (its
   // two numbers the other way round), Sqrt, ArcTan and ArcTan2
   int stalls = number >= 0x06 && number <= 0x0A;
@@ -1092,9 +1093,16 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
     // adds as it stands
     begin(pc, 1);
     wait.region = (pc >> 24) & 15;
-    end(1 + wait.s16[wait.region] + stall + 45 + 2 * wait.n16[wait.region] + wait.s16[wait.region]);
+    // (a soft reset's way back is to the cartridge's start, ARM code, read a word at a time)
+    int back = number == 0x00 ? wait.n32[wait.region] + wait.s32[wait.region] : wait.n16[wait.region] + wait.s16[wait.region];
+    end(1 + wait.s16[wait.region] + stall + 45 + wait.n16[wait.region] + back);
     wait_if_ended();
-    if (swi_back) swi_back();
+    // a soft reset never goes back: no call is left to go back to, and an interrupt's code it came from is over, so
+    // the processor takes the next one the game turns on
+    if (number == 0x00) {
+      depth = 0;
+      irq.off = 0;
+    } else if (swi_back) swi_back();
     return 0;
   }
   int off = irq.off;

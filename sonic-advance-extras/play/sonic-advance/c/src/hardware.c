@@ -554,6 +554,7 @@ void console_cpu_fast_set(const void *src, void *dest, u32 control) {
 }
 
 void AgbMain(void);
+static void console_frame_end(void);
 
 /** The cartridge's start, ARM code at 0x08000000: the interrupt handler's address where the BIOS looks for it, and
  *  then AgbMain, which never comes back. The stacks it sets are the console's processor's, which C has none of. From
@@ -585,12 +586,28 @@ void console_start(void) {
  *  of the fast work memory cleared, as the BIOS clears its stacks and its flags there, and the cartridge from its
  *  start. It never comes back. */
 void SoftReset(u32 flags) {
+  static const u32 master[] = { 0x04000208 };
   u32 *at;
-  if (flags & 0x20) console_io[IO_RCNT >> 1] = 0x8000;
+  // in the console's time: the BIOS library's stub, whose two swis put the registers back and then start again
+  gba_clock_run(0x08099800, 0x08099808, 0x0809980B, master, 1);
+  gba_clock_swi(0x0809980A, 1, flags, 0, 0, NULL);
+  // the BIOS blanks the display whatever it's asked to put back
+  console_write16(0, 0x0080);
+  if (flags & 0x20) {
+    console_io[IO_SIOCNT >> 1] = 0;
+    console_io[IO_RCNT >> 1] = 0x8000;
+  }
+  gba_clock_swi(0x0809980C, 0, 0, 0, 0, NULL);
   for (at = (u32 *)0x03007E00; at < (u32 *)0x03008000; at++) *at = 0;
   // the cartridge's call clears the master switch through r3 and r2 before the BIOS's
   gba_stack_reg(2, 0);
   gba_stack_reg(3, 0x04000208);
+  // the console starts again, its time as from power-on until the game's first wait, and no interrupt seen to
+  console_timed = 1;
+  console_handling = 0;
+  console_blank_timed = 0;
+  console_in_vblank = 0;
+  gba_clock_on_frame_end(console_frame_end);
   // (the widescreen view's screens before an act start over, as the game does)
   sa_wide_front_reset();
   console_cartridge(1);

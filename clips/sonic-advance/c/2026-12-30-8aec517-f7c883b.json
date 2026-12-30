@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "soft-reset-special-stage",
+  "recordingFile": "games/sonic-advance/proof/recordings/soft-reset-special-stage.json",
+  "recordingSha1": "97e9e735e60a2bcf5916b752b609296c6a733844",
+  "commit": "8aec517bbcd0697314f6718412be00e3f6a32c7c",
+  "base": "8c31a3959f2b707e1a9e157d74278c03a24a8b6f",
+  "sideBySide": true,
+  "video": "f7c883bb5123ef8513ae24e60d9d8a73ba667aca",
+  "measures": {
+    "from": 3274,
+    "to": 3573,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 7,
+    "same": 165,
+    "changed": {
+      "frame": 3374,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 200,
+    "base": "8c31a3959f2b707e1a9e157d74278c03a24a8b6f"
+  }
+}

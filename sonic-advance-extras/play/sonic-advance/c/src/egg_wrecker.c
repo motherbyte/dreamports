@@ -7,6 +7,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 #include "egg_wrecker.h"
 
 void VramFree(void *addr);
@@ -63,36 +64,58 @@ void EggWreckerCheckHit(s16 x, s16 y) {
   struct EggWrecker *boss = TASK_DATA(gCurTask);
   struct Sprite *s = &boss->s;
 
+  TIME(0x08034270, 0x0803429E, !(gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x080342A1 : 0x080342B5, IW, IW, IW, IW, IW);
   s->frameFlags &= ~0x180;
   if (!(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+    TIME(0x080342A0, 0x080342B2, 0x080342B5, IW, IW, IW, IW, IW);
     gDispCnt &= 0x7FFF;
     gWinRegs[5] = 0;
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
   }
 
+  TIME(0x080342B4, 0x080342C2, boss->invulnTimer == 0 ? 0x080342C5 : 0x08034397, IW);
   if (boss->invulnTimer == 0) {
-    u32 res1 = Coll_Player_Boss(s, x, y, &gStagePlayer);
-    u32 res2 = 0;
+    u32 res1, res2;
     struct Sprite *s2;
+    TIME(0x080342C4, 0x080342D6, 0x0800B8B5);
+    res1 = Coll_Player_Boss(s, x, y, &gStagePlayer);
+    res2 = 0;
+    TIME(0x080342D8, 0x080342E6, (s8)gUnknown_03005088 == 2 ? 0x080342E9 : 0x080342F7, IW);
     if ((s8)gUnknown_03005088 == 2) {
+      TIME(0x080342E8, 0x080342F2, 0x0800B8B5);
       res2 = Coll_Player_Boss(s, x, y, &gStagePartner);
+      TIME(0x080342F4, 0x080342F4, 0x080342F7);
     }
 
     s2 = &boss->s2;
+    TIME(0x080342F6, 0x080342FE, res1 == HIT_ENEMY ? 0x08034305 : 0x08034301);
+#ifndef MATCHING
+    if (res1 != HIT_ENEMY) {
+      TIME(0x08034300, 0x08034302, res2 == HIT_ENEMY ? 0x08034305 : 0x08034375);
+      if (res2 != HIT_ENEMY) {
+        TIME(0x08034374, 0x08034378, res1 == HIT_PLAYER ? 0x0803437F : 0x0803437B);
+        if (res1 != HIT_PLAYER) TIME(0x0803437A, 0x0803437C, res2 == HIT_PLAYER ? 0x0803437F : 0x08034397);
+      }
+    }
+#endif
     if (res1 == HIT_ENEMY || res2 == HIT_ENEMY) {
       boss->hits++;
       boss->invulnTimer = 32;
       boss->s2.variant = 2;
       boss->s2.prevVariant = 0xFF;
       s2->frameFlags &= ~0x4000;
+      TIME(0x08034304, 0x08034330, 0x080977E5, IW, IW, IW, IW, IW, IW, IW);
       m4aSongNumStart(143);
+      TIME(0x08034332, 0x08034332, 0x08034397);
     } else if (res1 == HIT_PLAYER || res2 == HIT_PLAYER) {
       boss->s2.variant = 1;
       boss->s2.prevVariant = 0xFF;
       s2->frameFlags &= ~0x4000;
+      TIME(0x0803437E, 0x08034394, 0x08034397, IW, IW, IW, IW);
     }
   }
+  TIME(0x08034396, 0x080343A0, BACK);
 }
 
 /** EggWreckerDrawAndFlash, 0x080343B0: ticks Egg Wrecker's invulnerability flash and displays ship and cockpit sprites. */
@@ -101,8 +124,20 @@ void EggWreckerDrawAndFlash(void) {
   struct Sprite *s = &boss->s;
   struct Sprite *s2 = &boss->s2;
 
+  TIME(0x080343B0, 0x080343CC, boss->invulnTimer != 0 ? 0x080343CFu : 0x08034415u, IW, IW, IW, IW);
   if (boss->invulnTimer != 0) {
     boss->invulnTimer--;
+#ifndef MATCHING
+    TIME(0x080343CE, 0x080343D8, boss->invulnTimer > 16 ? 0x080343DBu : 0x08034415u, IW);
+    if (boss->invulnTimer > 16) {
+      TIME(0x080343DA, 0x080343E0, (boss->invulnTimer & 2) == 0 ? 0x080343E3u : 0x08034415u);
+      if ((boss->invulnTimer & 2) == 0) {
+        TIME(0x080343E2, 0x080343EC, !(gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x080343EFu : 0x08034415u, IW);
+        if (!(gStagePlayer.moveState & MOVESTATE_DEAD))
+          TIME(0x080343EE, 0x08034412, 0x08034415u, IW, IW, IW, IW, IW, IW, IW);
+      }
+    }
+#endif
     if (boss->invulnTimer > 16 && (boss->invulnTimer & 2) == 0 && !(gStagePlayer.moveState & MOVESTATE_DEAD)) {
       s->frameFlags |= 0x100;
       gDispCnt |= 0x8000;
@@ -112,8 +147,11 @@ void EggWreckerDrawAndFlash(void) {
     }
   }
 
+  TIME(0x08034414, 0x08034418, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0803441A, 0x0803441E, 0x08004159u);
   DisplaySprite(s2);
+  TIME(0x08034420, 0x08034424, BACK);
 }
 
 /** CreateEntity_EggWrecker, 0x08034448: spawns the Egg Wrecker boss task in single-player mode and sets up its ship
@@ -260,51 +298,94 @@ void Task_EggWreckerIntro(void) {
 
   EggWreckerSyncMainPos(x, y);
 
+  TIME(0x080346E8, 0x08034768, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x0803476A, 0x0803476E, 0x080034CDu);
   UpdateSpriteAnimation(s2);
 
   EggWreckerSyncCockpitPos();
+#ifndef MATCHING
+  TIME(0x08034770, 0x0803478C, s2->graphics.anim == 0x2B6 ? 0x0803478Fu : 0x08034793u, IW, IW, IW, IW, IW, IW, IW);
+  if (s2->graphics.anim == 0x2B6) TIME(0x0803478E, 0x08034794, 0x080343B1u, IW);
+  else TIME(0x08034792, 0x08034794, 0x080343B1u);
+#endif
 
   EggWreckerDrawAndFlash();
 
   switch (boss->state) {
     case 0:
+#ifndef MATCHING
+      TIME(0x08034796, 0x080347A6, 0x080347D7u, IW);
+      TIME(0x080347D6, 0x080347DC, boss->qOffsetY > 0x1FFF ? 0x080347DFu : 0x080348CDu, IW);
+#endif
       if (boss->qOffsetY > 0x1FFF) {
+        TIME(0x080347DE, 0x080347EA, 0x0803480Bu, IW, IW, IW);
         boss->qOffsetY = 0x2000;
         boss->qSpeedX = -0x100;
         boss->qSpeedY = -0x10;
         boss->state++;
+        TIME(0x0803480A, 0x08034810, 0x080348CDu, IW, IW);
       }
       break;
     case 1:
+#ifndef MATCHING
+      TIME(0x08034796, 0x0803479E, 0x080347F5u, IW);
+      TIME(0x080347F4, 0x080347F8, boss->qOffsetX <= 0 ? 0x080347FBu : 0x080348CDu, IW);
+#endif
       if (boss->qOffsetX <= 0) {
+        TIME(0x080347FA, 0x08034808, 0x0803480Bu, IW, IW, IW, IW);
         boss->qOffsetX = 0;
         boss->qSpeedX = 0;
         boss->qSpeedY = 0;
         boss->timer = 4;
         boss->state++;
+        TIME(0x0803480A, 0x08034810, 0x080348CDu, IW, IW);
       }
       break;
     case 2:
+#ifndef MATCHING
+      TIME(0x08034796, 0x080347A2, 0x080347CDu, IW);
+      TIME(0x080347CC, 0x080347CE, 0x08034819u);
+#endif
       if (--boss->timer == 0) {
+        TIME(0x08034818, 0x08034826, 0x08034829u, IW, IW);
         boss->s2.variant = 1;
         boss->s2.prevVariant = 0xFF;
         boss->swingPhase = 256;
         boss->ballAngle = 256;
+        TIME(0x08034828, 0x08034846, 0x08034849u, IW, IW, IW, IW);
         boss->timer = 64;
         boss->state++;
+        TIME(0x08034848, 0x08034854, 0x08034FE1u, IW, IW, IW);
         EggWreckerCreateParts();
+        TIME(0x08034856, 0x08034856, 0x080348CDu);
       }
+#ifndef MATCHING
+      else TIME(0x08034818, 0x08034826, 0x080348CDu, IW, IW);
+#endif
       break;
     case 3:
+#ifndef MATCHING
+      TIME(0x08034796, 0x080347A2, 0x080347CDu, IW);
+      TIME(0x080347CC, 0x080347D2, 0x08034869u);
+      TIME(0x08034868, 0x08034870, boss->timer != 0 ? 0x08034873u : 0x08034877u, IW);
+#endif
       if (boss->timer != 0) {
+        TIME(0x08034872, 0x08034874, 0x08034877u, IW);
         boss->timer--;
       }
+      TIME(0x08034876, 0x08034886, (s2->frameFlags & 0x4000) ? 0x08034889u : 0x08034895u, IW);
       if (s2->frameFlags & 0x4000) {
+        TIME(0x08034888, 0x08034892, 0x08034895u, IW, IW);
         boss->s2.variant = 0;
         boss->s2.prevVariant = 0xFF;
       }
+#ifndef MATCHING
+      TIME(0x08034894, 0x08034898, boss->s2.variant == 0 ? 0x0803489Bu : 0x080348CDu, IW);
+      if (boss->s2.variant == 0) TIME(0x0803489A, 0x0803489E, boss->timer == 0 ? 0x080348A1u : 0x080348CDu, IW);
+#endif
       if (boss->s2.variant == 0 && boss->timer == 0) {
+        TIME(0x080348A0, 0x080348CA, 0x08017491u, IW, IW, IW, IW, IW, IW, IW);
         boss->qSpeedX = -0x30;
         boss->unk8C = 0xFF;
         boss->state = 0;
@@ -312,7 +393,14 @@ void Task_EggWreckerIntro(void) {
         CreatePreBossCameraPan(gStageCamera.minY - 80, gStageCamera.maxY);
       }
       break;
+#ifndef MATCHING
+    default:
+      TIME(0x08034796, 0x080347A2, 0x080347CDu, IW);
+      TIME(0x080347CC, 0x080347D4, 0x080348CDu);
+      break;
+#endif
   }
+  TIME(0x080348CC, 0x080348D8, BACK);
 }
 
 /** Task_EggWreckerFight, 0x080348EC: patrols back and forth while oscillating vertically and updating the pendulum
@@ -329,9 +417,12 @@ void Task_EggWreckerFight(void) {
 
   boss->swingPhase -= 4;
   boss->swingPhase &= 0x3FF;
+  TIME(0x080348EC, 0x08034938, (boss->swingPhase & 0x1FF) == 256 ? 0x0803493B : 0x08034951, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW);
   if ((boss->swingPhase & 0x1FF) == 256) {
     s->frameFlags ^= 0x400;
     s2->frameFlags ^= 0x400;
+    TIME(0x0803493A, 0x0803494E, 0x08034951, IW, IW, IW, IW);
   }
 
   {
@@ -348,54 +439,104 @@ void Task_EggWreckerFight(void) {
 
   angle = gSineTable[boss->swingPhase + 256];
   angle >>= 6;
+  TIME(0x08034950, 0x080349B2, angle > 255 ? 0x080349B5 : 0x080349B7, IW, ROM, IW, IW, IW, IW, IW, IW, IW, ROM);
   if (angle > 255) {
     angle = 255;
+    TIME(0x080349B4, 0x080349B4, 0x080349B7);
   }
   angle += 0x300;
   boss->ballAngle = angle;
 
+  TIME(0x080349B6, 0x080349D6, 0x08034271, IW);
   EggWreckerCheckHit(x, y);
+  TIME(0x080349D8, 0x080349E4, boss->hits > 3 ? 0x080349E7 : 0x08034A1D, IW);
   if (boss->hits > 3) {
+    TIME(0x080349E6, 0x080349E8, 0x08034B4D);
     EggWreckerStartDefeat();
+    TIME(0x080349EA, 0x080349EA, 0x08034B3D);
+    TIME(0x08034B3C, 0x08034B48, BACK);
     return;
   }
 
   EggWreckerSyncMainPos(x, y);
+#ifndef MATCHING
+  // (before the cockpit's animation goes back to its first, which changes what is asked here)
+  TIME(0x08034A1C, 0x08034A42, s2->variant != 0 ? 0x08034A45 : 0x08034A5D, IW, IW, IW, IW, IW, IW, IW, IW);
+  if (s2->variant != 0) {
+    TIME(0x08034A44, 0x08034A4E, (s2->frameFlags & 0x4000) ? 0x08034A51 : 0x08034A5D, IW);
+    if (s2->frameFlags & 0x4000) TIME(0x08034A50, 0x08034A5A, 0x08034A5D, IW, IW);
+  }
+#endif
   EggWreckerResetCockpitAnim();
 
+  TIME(0x08034A5C, 0x08034A60, 0x080034CD);
   UpdateSpriteAnimation(s);
+  TIME(0x08034A62, 0x08034A66, 0x080034CD);
   UpdateSpriteAnimation(s2);
 
   EggWreckerSyncCockpitPos();
+#ifndef MATCHING
+  TIME(0x08034A68, 0x08034A86, s2->graphics.anim == 0x2B6 ? 0x08034A89 : 0x08034A8D, IW, IW, IW, IW, IW, IW, IW);
+  if (s2->graphics.anim == 0x2B6) TIME(0x08034A88, 0x08034A8A, 0x08034A8D, IW);
+#endif
 
+  TIME(0x08034A8C, 0x08034A8E, 0x080343B1);
   EggWreckerDrawAndFlash();
 
+#ifndef MATCHING
+  TIME(0x08034A90, 0x08034A98, boss->state == 1 ? 0x08034AED : 0x08034A9B, IW);
+  if (boss->state != 1) {
+    TIME(0x08034A9A, 0x08034A9C, boss->state > 1 ? 0x08034ABD : 0x08034A9F);
+    if (boss->state < 1) TIME(0x08034A9E, 0x08034AA0, 0x08034AC7);
+    else {
+      TIME(0x08034ABC, 0x08034ABE, boss->state == 2 ? 0x08034B07 : 0x08034AC1);
+      if (boss->state != 2) TIME(0x08034AC0, 0x08034AC2, boss->state == 3 ? 0x08034B1F : 0x08034AC5);
+      if (boss->state > 3) TIME(0x08034AC4, 0x08034AC4, 0x08034B3D);
+    }
+  }
+#endif
   switch (boss->state) {
     case 0:
+      TIME(0x08034AC6, 0x08034AD8, (u16)(boss->swingPhase - 257) <= 511 ? 0x08034ADB : 0x08034B3D, IW);
       if ((u16)(boss->swingPhase - 257) <= 511) {
         boss->qSpeedX = 0;
         boss->state++;
+        TIME(0x08034ADA, 0x08034AE0, 0x08034B3B, IW, IW);
+        TIME(0x08034B3A, 0x08034B3A, 0x08034B3D, IW);
       }
       break;
     case 1:
+      TIME(0x08034AEC, 0x08034AFA, boss->swingPhase <= 512 ? 0x08034AFD : 0x08034B3D, IW);
       if (boss->swingPhase <= 512) {
         boss->qSpeedX = 0xC0;
         boss->state++;
+        TIME(0x08034AFC, 0x08034B04, 0x08034B3B, IW, IW);
+        TIME(0x08034B3A, 0x08034B3A, 0x08034B3D, IW);
       }
       break;
     case 2:
+      TIME(0x08034B06, 0x08034B14, boss->swingPhase <= 256 ? 0x08034B17 : 0x08034B3D, IW);
       if (boss->swingPhase <= 256) {
         boss->qSpeedX = 0;
         boss->state++;
+        TIME(0x08034B16, 0x08034B1C, 0x08034B3B, IW, IW);
+        TIME(0x08034B3A, 0x08034B3A, 0x08034B3D, IW);
       }
       break;
     case 3:
+      TIME(0x08034B1E, 0x08034B28, boss->swingPhase == 0 ? 0x08034B33 : 0x08034B2B, IW);
+#ifndef MATCHING
+      if (boss->swingPhase != 0) TIME(0x08034B2A, 0x08034B30, boss->swingPhase > 256 ? 0x08034B33 : 0x08034B3D);
+#endif
       if (boss->swingPhase == 0 || boss->swingPhase > 256) {
         boss->qSpeedX = -0xC0;
         boss->state = 0;
+        TIME(0x08034B32, 0x08034B38, 0x08034B3B, IW);
+        TIME(0x08034B3A, 0x08034B3A, 0x08034B3D, IW);
       }
       break;
   }
+  TIME(0x08034B3C, 0x08034B48, BACK);
 }
 
 /** EggWreckerStartDefeat, 0x08034B4C: awards 1,000 points, clears hit flash, plays the explosion sound, and switches

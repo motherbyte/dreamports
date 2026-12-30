@@ -343,7 +343,10 @@ void Task_EntitiesManager(void) {
       TIME(0x08008F28, 0x08008F36, 0x08008F3Bu, IW, IW);
       TIME(0x08008F3A, 0x08008F4A, 0x08008F4Fu, IW, IW);
       regionY = across[1] >> 8;
-      TIME(0x08008F4E, 0x08008F60, MAP_POS(0, regionY) < across[3] ? 0x08008F65u : 0x0800926Du, IW);
+      TIME(0x08008F4E, 0x08008F60, MAP_POS(0, regionY) < across[3] ? 0x08008F65u : 0x08008F63u, IW);
+#ifndef MATCHING
+      if (!(MAP_POS(0, regionY) < across[3])) TIME(0x08008F62, 0x08008F62, 0x0800926Du);
+#endif
       while (MAP_POS(0, regionY) < across[3] && regionY < rows) {
 #ifndef MATCHING
         if (regionY == (across[1] >> 8))
@@ -522,8 +525,10 @@ void Task_EntitiesManager(void) {
         regionY++;
 #ifndef MATCHING
         TIME(0x08009250, 0x08009262, MAP_POS(0, regionY) < across[3] ? 0x08009265u : 0x0800926Du, IW);
-        if (MAP_POS(0, regionY) < across[3] && regionY < rows)
-          TIME(0x08009264, 0x0800926A, 0x08008F6Du);
+        if (MAP_POS(0, regionY) < across[3]) {
+          TIME(0x08009264, 0x08009268, regionY < rows ? 0x0800926Bu : 0x0800926Du);
+          if (regionY < rows) TIME(0x0800926A, 0x0800926A, 0x08008F6Du);
+        }
 #endif
       }
     }

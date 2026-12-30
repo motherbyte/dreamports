@@ -9,6 +9,7 @@
 #include "save.h"
 #include "sprite.h"
 #include "task.h"
+#include "time.h"
 #include "ui.h"
 #include "wide_front.h"
 #ifdef MATCHING
@@ -122,7 +123,17 @@ void CreateTitleScreen(u32 playMusic) {
   struct Background *bg;
   u16 animsPressStart[2];
 
+  TIME(0x0800D4E0, 0x0800D4F6, 0x0809B2C5);
   memcpy(animsPressStart, gUnknown_080B8344, sizeof(animsPressStart));
+#ifndef MATCHING
+  // memcpy's own time, 0x0809B2C4: too few bytes for its words, so one at a time
+  TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305);
+  TIME(0x0809B304, 0x0809B30C, 0x0809B30F);
+  TIME(0x0809B30E, 0x0809B30E, 0x0809B311);
+  for (u32 n = 1; n <= sizeof(animsPressStart); n++)
+    TIME(0x0809B310, 0x0809B31C, n < sizeof(animsPressStart) ? 0x0809B311 : 0x0809B31F, ROM, IW);
+  TIME(0x0809B31E, 0x0809B320, BACK);
+#endif
 
   gDispCnt = 0x41;
   gBgCntRegs[2] = 0x568D;
@@ -150,6 +161,8 @@ void CreateTitleScreen(u32 playMusic) {
   DMA3_FILL32(0, VRAM, 64);
   DMA3_FILL32(0, VRAM + 0xFFC0, 0x80); // as the original does it, 64 bytes past the backgrounds' memory
 
+  TIME(0x0800D4F8, 0x0800D576, 0x08001589, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW, IW, DMA3, DMA3);
   t = TaskCreate(CODE(Task_LoadGameLogo), sizeof(struct TitleScreen), 0x2000U, 0U, CODE(TaskDestructor_TitleScreen));
   title = TASK_DATA(t);
   s = &title->s;
@@ -160,6 +173,7 @@ void CreateTitleScreen(u32 playMusic) {
   gBldRegs.bldY = I(title->qBlend);
   s->x = 120;
   s->y = 113;
+  TIME(0x0800D578, 0x0800D5B4, 0x08006B55, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   s->graphics.dest = VramMalloc(46);
   s->graphics.size = 0;
   s->graphics.anim = animsPressStart[gLoadedSaveGame.uiLanguage];
@@ -171,10 +185,12 @@ void CreateTitleScreen(u32 playMusic) {
   s->palId = 0;
   s->oamFlags = 0x400;
   s->frameFlags = 0x1000;
+  TIME(0x0800D5B6, 0x0800D602, 0x080034CD, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
   s = &title->s2;
   s->x = 0;
   s->y = 134;
+  TIME(0x0800D604, 0x0800D612, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(90);
   s->graphics.size = 0;
   s->graphics.anim = ANIM_TITLE_COPYRIGHT;
@@ -186,6 +202,7 @@ void CreateTitleScreen(u32 playMusic) {
   s->palId = 0;
   s->oamFlags = 0x400;
   s->frameFlags = 0x1000;
+  TIME(0x0800D614, 0x0800D650, 0x080034CD, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
   bg = &title->bg;
   bg->graphics.dest = (void *)VRAM;
@@ -202,11 +219,15 @@ void CreateTitleScreen(u32 playMusic) {
   bg->targetTilesY = 20;
   bg->paletteOffset = 0;
   bg->flags = 4;
+  TIME(0x0800D652, 0x0800D688, 0x080019C1, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   DrawBackground(bg);
 
+  TIME(0x0800D68A, 0x0800D690, title->playMusic ? 0x0800D693 : 0x0800D699, IW);
   if (title->playMusic) {
+    TIME(0x0800D692, 0x0800D696, 0x080977E5);
     m4aSongNumStart(MUS_TITLE_FANFARE);
   }
+  TIME(0x0800D698, 0x0800D6A6, BACK);
 }
 
 /** Task_LoadGameLogo, 0x0800D71C: the game's logo is loaded in the title's first frame, and the screen comes out of
