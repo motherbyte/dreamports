@@ -48,6 +48,10 @@ jobs:
     runs-on: ubuntu-24.04
     # 15 minutes a part, but one that says it needs more
     timeout-minutes: ${{ matrix.minutes || 15 }}
+    # one at a time, so pull requests always find computers free, and none is left out: up to 100 wait (#2925)
+    concurrency:
+      group: main-after-merge
+      queue: max
     strategy:
       fail-fast: false
       matrix:
