@@ -1487,6 +1487,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
       join(LAUNCHER_DIR, 'main.c'),
       join(LAUNCHER_DIR, 'gpu.c'),
       join(LAUNCHER_DIR, 'loader.c'),
+      join(LAUNCHER_DIR, 'apart.c'),
       join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'verify.c'),
       join(LAUNCHER_DIR, 'downloads.c'),

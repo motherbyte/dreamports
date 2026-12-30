@@ -7,6 +7,7 @@
  */
 
 #include "pause_ui.h"
+#include "apart.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -1513,6 +1514,7 @@ const char *dp_pause_stopped_line(const char *why, int can_go_back) {
   /* a call to a function nobody has written yet, and a place where the game's C stops itself, which the runtime says
      in words of its own (kit/c/host-module.c) */
   int unfinished = why && (strstr(why, "which has no code in it yet") || strstr(why, "Unreachable instruction executed"));
+  if (why && strncmp(why, DP_APART_CRASHED, sizeof DP_APART_CRASHED - 1u) == 0) return "The game crashed. Your saves are kept.";
   if (!unfinished) return "Something went wrong in the game.";
   return can_go_back ? "This part of the game isn't finished yet. It will stop here again."
                      : "This part of the game isn't finished yet.";

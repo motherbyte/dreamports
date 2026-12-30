@@ -8,9 +8,9 @@ import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 const GAMES_DIR = join(REPO, 'games');
 
 /**
- * How the launcher's games are built, whatever their console: each from its own module turned into C. A game runs
- * inside the launcher's own process, and one built so stops alone at a read outside its memory or a part with no code
- * yet, where a game built straight from its C would take the launcher down with it (#2676).
+ * How the launcher's games are built, whatever their console: each from its own module turned into C. A game built so
+ * stops alone at a read outside its memory or a part with no code yet, says why and can go back (#2676), where one built
+ * straight from its C would crash, which ends its process and, on Android, the launcher's (#2930).
  */
 export const MODULE_WAY = 'module';
 

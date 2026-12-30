@@ -1005,6 +1005,7 @@ int main(void) {
       { "The game stopped: Unreachable instruction executed", 1, "This part of the game isn't finished yet. It will stop here again." },
       { "The game stopped: Unreachable instruction executed", 0, "This part of the game isn't finished yet." },
       { "The game stopped: Out-of-bounds access in linear memory or a table", 1, "Something went wrong in the game." },
+      { "The game crashed (signal 11).", 0, "The game crashed. Your saves are kept." },
       { "", 0, "Something went wrong in the game." },
       { NULL, 1, "Something went wrong in the game." },
     };

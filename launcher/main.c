@@ -8,6 +8,7 @@
 #include "about_ui.h"
 #include "achievements.h"
 #include "achievements_ui.h"
+#include "apart.h"
 #include "catalog.h"
 #include "catalog_ui.h"
 #include "controls.h"
@@ -148,6 +149,7 @@ typedef struct launcher_opts {
   int show_version;
   int update_launcher;
   const char *self_path_arg;
+  int same_process;
   char self_exe_path[4096];
   const char *install_game_id;
   const char *dump_downloads_path;
@@ -1155,7 +1157,7 @@ static void usage(const char *prog) {
     "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
     "          [--get-games] [--install-game <id>] [--update-launcher] [--version]\n"
     "          [--source <url-or-folder>]... [--releases-url <url>] [--dump-downloads <path>]\n"
-    "          [--allow-unsigned] [--trust-pubkey <64-hex>]\n"
+    "          [--allow-unsigned] [--trust-pubkey <64-hex>] [--same-process]\n"
     "          [--save-report <reason> <path>] [--send-report <reason>]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--ui-script <path>] [--trace-ui <path>] [--view-motion]\n"
     "          [--capture-keys <list>]\n"
@@ -6244,6 +6246,10 @@ static int unpack_module_state(
     pos += (size_t)psz;
   }
   mod->state_restored_fn();
+  if (!mod->state_fn) { /* gone with a crash as it took the state in, which the next step tells of */
+    if (err && err_sz > 0u) snprintf(err, err_sz, "The game crashed while loading this save state.");
+    return 0;
+  }
   if (mod->api && mod->api->clear_error) mod->api->clear_error();
   return 1;
 }
@@ -7212,6 +7218,7 @@ static int replay_rewind_to_seconds(
   uint32_t replay = 0u;
   if (part_count <= 0 || !dp_rewind_back(rewind, seconds, parts, part_count, &replay)) return 0;
   mod->state_restored_fn();
+  if (!mod->state_fn) return 0; /* it crashed taking the state in */
   api->clear_error();
   if (rec) dp_report_session_truncate(rec, rewind->frames);
 
@@ -7347,6 +7354,18 @@ static int run_game_module(
   if (!dp_loader_open(module_path, &mod, err, sizeof err)) {
     record_game_error(out_err, out_err_size, err);
     return 1;
+  }
+  /* a game that crashes takes only its own process with it; where it can't have one, it runs in this one */
+  const int only_shown = !opts->show_setup && (opts->viewer_info || opts->show_controls || opts->show_achievements || opts->show_viewer);
+  if (!opts->same_process && !only_shown) {
+    int apart = dp_apart_start(&mod, module_path, err, sizeof err);
+    if (apart < 0) {
+      fprintf(stderr, "%s\n", err);
+      dp_loader_close(&mod);
+      record_game_error(out_err, out_err_size, err);
+      return 1;
+    }
+    if (!apart) fprintf(stderr, "The game runs inside the launcher: %s\n", err);
   }
   const dp_module_api *api = mod.api;
   const dp_module_info *info = api->info();
@@ -12957,6 +12976,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->show_version = 1;
     } else if (strcmp(argv[i], "--update-launcher") == 0) {
       opts->update_launcher = 1;
+    } else if (strcmp(argv[i], "--same-process") == 0) {
+      opts->same_process = 1;
     } else if (strcmp(argv[i], "--self-path") == 0 && i + 1 < argc) {
       opts->self_path_arg = argv[++i];
     } else if (strcmp(argv[i], "--install-game") == 0 && i + 1 < argc) {
@@ -13678,6 +13699,8 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char **argv) {
 }
 #else
 int main(int argc, char **argv) {
+  int game = dp_apart_main(argc, argv);
+  if (game >= 0) return game;
   int rc = dp_launcher_main(argc, argv);
   if (!dp_sync_wait_sent(0)) {
     /* a server that hasn't answered still holds the thread that sends: everything is saved, so end without its libraries being closed under it */

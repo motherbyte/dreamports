@@ -498,6 +498,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'main.c',
     'gpu.c',
     'loader.c',
+    'apart.c',
     'ed25519.c',
     'verify.c',
     'downloads.c',
