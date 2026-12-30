@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { C_BASE, LAUNCHER_DIR, buildLauncher, buildModule, buildNative, buildWasm, cKit, sdl3Flags, sharedLibExt } from '../../lib/c.mjs';
+import { C_BASE, LAUNCHER_DIR, buildLauncher, buildModule, buildNative, buildWasm, cKit, sdl3Flags, sharedLibExt, sharedLibFlags } from '../../lib/c.mjs';
 import { fileSource, openDisc } from '../../lib/read-copy.mjs';
 import { openDisc as openPageDisc } from '../../../kit/copy/disc.js';
 import { startingFiles } from '../../lib/new-game.mjs';
@@ -1295,7 +1295,7 @@ export async function bothWaysChecks({ work, check, exe }) {
     const loader = ensureLoader();
     const MADE_UP = cKit('made-up'), machine = CONSOLES['made-up'];
     const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-    const shared = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     const badSrc = join(work, 'launcher-bad-abi.c'), badLib = join(work, `launcher-bad-abi${sharedLibExt()}`);
     writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
     execFileSync(compiler, ['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc], { encoding: 'utf8' });

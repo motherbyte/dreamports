@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gameFolderFor } from '../../launcher/build.mjs';
-import { LAUNCHER_DIR, buildModule, gameModuleMeta, moduleMetaHeader, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildModule, gameModuleMeta, moduleMetaHeader, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
@@ -57,11 +57,7 @@ test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_clos
   mkdirSync(work, { recursive: true });
   try {
     const loader = buildTestLoader(work);
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
 
     const cases = [
       {
@@ -395,11 +391,7 @@ test('SDL3 launcher binary runs direct C shared library cleanly with dummy video
     const launcher = launcherIn(work);
 
     const badSrc = join(work, 'bad-abi.c'), badLib = join(work, `bad-abi${ext}`);
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
     runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc]);
     const refused = spawnSync(launcher, [badLib, join(work, 'missing.mu'), '--headless', '--allow-unsigned'], {

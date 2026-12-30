@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { ext, launcherIn, runCompile } from './launcher-shared.mjs';
 
@@ -205,11 +205,7 @@ test('game catalog, entry.md frontmatter, C-only extras filtering, and multi-gam
       }
     `);
 
-    const sharedFlags = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const sharedFlags = sharedLibFlags();
     const modA = join(modDir, `cat_sonic${ext}`);
     const modB = join(modDir, `cat_beta${ext}`);
     const modBad = join(modDir, `broken_abi${ext}`);
@@ -552,11 +548,7 @@ test('remappable keyboard and controller bindings persist in profile and drive i
         return 1;
       }
     `);
-    const sharedFlags = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const sharedFlags = sharedLibFlags();
     const modPath = join(modDir, `ctrl_gba${ext}`);
     runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', '-include', 'string.h', src, '-o', modPath]);
 
@@ -752,11 +744,7 @@ test('light and dark theme resolves system preference, updates UI screens, persi
         return 1;
       }
     `);
-    const sharedFlags = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const sharedFlags = sharedLibFlags();
     const modPath = join(modDir, `theme_gba${ext}`);
     runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', '-include', 'string.h', src, '-o', modPath]);
 

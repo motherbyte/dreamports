@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { buildLauncher, sharedLibExt } from '../tools/lib/c.mjs';
+import { buildLauncher, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
 import { LOCAL } from '../tools/lib/paths.mjs';
 import { png } from '../tools/lib/png.mjs';
 
@@ -207,7 +207,7 @@ function madeUpCatalog(work) {
   const entries = join(work, 'entries');
   mkdirSync(modules, { recursive: true });
   const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const shared = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const shared = sharedLibFlags();
   for (const game of GAMES) {
     const source = join(work, `${game.id}.c`);
     writeFileSync(source, moduleSource(game));
