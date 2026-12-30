@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "Task_SkatingStoneInit": "0808C629",
+    "Task_SkatingStoneSlide": "0808C971",
+    "Task_SkatingStoneDebris": "0808D8A5",
+    "CreateSkatingStoneDebris": "0808D6ED"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3005-partner",
+  "commit": "50af47f90bc686c7a9f677cedabfc27e0aed8745",
+  "made": "2026-12-30T23:34:41.807Z",
+  "about": "The partner who follows the player in Sonic Advance's C version: Tails as the original plays them, from the character select's code to act 2"
+}
