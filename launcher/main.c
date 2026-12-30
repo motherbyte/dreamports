@@ -9,6 +9,7 @@
 #include "achievements.h"
 #include "achievements_ui.h"
 #include "apart.h"
+#include "canvas.h"
 #include "catalog.h"
 #include "catalog_ui.h"
 #include "controls.h"
@@ -172,6 +173,7 @@ typedef struct launcher_opts {
   int headless;
   int view_motion; /* --view-motion: full-screen views move in a scripted or headless run too */
   dp_gpu_mode gpu_mode;
+  dp_menu_drawing menu_drawing;
   dp_touch_mode touch_mode;
   int touch_mode_set;
   int touch_opacity;
@@ -425,6 +427,7 @@ static dp_motion_pref s_labels_back_motion;
 
 static const uint32_t *take_bare_menu(dp_catalog_ui *ui, const dp_catalog *cat, const dp_frame *frame) {
   if (!ui || !frame || frame->width <= 0 || frame->height <= 0) return NULL;
+  dp_canvas_settle(frame->pixels);
   size_t n = (size_t)frame->width * (size_t)frame->height;
   if (s_bare_cap < n) {
     uint32_t *p = (uint32_t *)realloc(s_bare_pixels, n * sizeof(uint32_t));
@@ -605,6 +608,7 @@ static int snapshot_frame_copy(
   if (out_pixels) *out_pixels = NULL;
   if (out_frame) memset(out_frame, 0, sizeof *out_frame);
   if (!src || !src->pixels || src->width <= 0 || src->height <= 0 || !out_pixels || !out_frame) return 0;
+  dp_canvas_settle(src->pixels);
   size_t n = (size_t)src->width * (size_t)src->height;
   uint32_t *buf = (uint32_t *)malloc(n * sizeof(uint32_t));
   if (!buf) return 0;
@@ -1101,14 +1105,37 @@ static void put32(FILE *out, uint32_t v) {
   fwrite(b, 1, 4, out);
 }
 
-static void write_frame_pixels(FILE *out, const dp_frame *frame) {
+/* what a picture just shown looks like: as the graphics card drew it, when it did */
+static void write_frame_pixels(FILE *out, dp_host *host, const dp_frame *frame) {
   put32(out, (uint32_t)frame->width);
   put32(out, (uint32_t)frame->height);
   int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
-  for (int y = 0; y < frame->height; y++) {
-    const uint32_t *row = frame->pixels + (size_t)y * (size_t)stride;
-    for (int x = 0; x < frame->width; x++) put32(out, row[x]);
+  const uint32_t *pixels = frame->pixels;
+  uint32_t *drawn = NULL;
+  if (dp_canvas_on(pixels)) {
+    drawn = (uint32_t *)malloc((size_t)frame->width * (size_t)frame->height * sizeof(uint32_t));
+    if (drawn && dp_host_menu_pixels(host, drawn, frame->width, frame->height)) {
+      pixels = drawn;
+      stride = frame->width;
+    } else {
+      dp_canvas_settle(pixels);
+    }
   }
+  /* a row at a time: a scripted run writes hundreds of megabytes of these */
+  uint8_t *bytes = (uint8_t *)malloc((size_t)frame->width * 4u);
+  for (int y = 0; y < frame->height; y++) {
+    const uint32_t *row = pixels + (size_t)y * (size_t)stride;
+    if (!bytes) {
+      for (int x = 0; x < frame->width; x++) put32(out, row[x]);
+      continue;
+    }
+    for (int x = 0; x < frame->width; x++) {
+      for (int k = 0; k < 4; k++) bytes[x * 4 + k] = (uint8_t)(row[x] >> (8 * k));
+    }
+    fwrite(bytes, 4u, (size_t)frame->width, out);
+  }
+  free(bytes);
+  free(drawn);
 }
 
 static long long floor_of(double v) {
@@ -1168,7 +1195,8 @@ static void usage(const char *prog) {
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--display-scale 1x|2x|3x|4x|auto|fit]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
-    "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
+    "          [--gpu auto|sdl3|gles2|software] [--draw-menus auto|processor|card]\n"
+    "          [--touch-controls auto|on|off]\n"
     "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
     "          [--ui-scale <1..8>] [--input-mode keys|pad|touch]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"
@@ -1723,7 +1751,7 @@ static int run_setup_screen(
       result = -1;
       break;
     }
-    if (dump_setup_file) write_frame_pixels(dump_setup_file, &frame);
+    if (dump_setup_file) write_frame_pixels(dump_setup_file, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -1826,6 +1854,7 @@ static dp_host *open_window(dp_host_config *cfg, const launcher_opts *opts, char
   int kept = s_ui_use_profile && s_ui_profile && !opts->headless && dp_host_can_fullscreen();
   cfg->ui_scale = opts->ui_scale;
   if (kept) (void)dp_profile_load_window(s_ui_profile, &cfg->place);
+  if (opts) cfg->menu_drawing = opts->menu_drawing;
   dp_host *host = dp_host_open(cfg, err, err_size);
   if (host) {
     apply_host_global_prefs(host, s_ui_profile, s_ui_use_profile);
@@ -2347,7 +2376,7 @@ static int run_controls_screen(
       result = -1;
       break;
     }
-    if (dump_controls_file) write_frame_pixels(dump_controls_file, &frame);
+    if (dump_controls_file) write_frame_pixels(dump_controls_file, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -2549,7 +2578,7 @@ static int run_achievements_screen(
       result = -1;
       break;
     }
-    if (dump_ach_file) write_frame_pixels(dump_ach_file, &frame);
+    if (dump_ach_file) write_frame_pixels(dump_ach_file, host, &frame);
     if (act != DP_ACHIEVEMENTS_ACT_BACK) emit_ui_trace(host, theme, "achievements", game, NULL, NULL);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
@@ -3247,7 +3276,7 @@ static int run_viewer_screen(
       result = -1;
       break;
     }
-    if (dump_viewer_file) write_frame_pixels(dump_viewer_file, &frame);
+    if (dump_viewer_file) write_frame_pixels(dump_viewer_file, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -3695,7 +3724,7 @@ static int run_report_screen(
       result = -1;
       break;
     }
-    if (dump_report_file) write_frame_pixels(dump_report_file, &frame);
+    if (dump_report_file) write_frame_pixels(dump_report_file, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -3958,6 +3987,7 @@ static int play_catalog_transition(
   if (!host || !menu_frame || !menu_frame->pixels || !ui || !opts || opts->headless || opts->ui_keys_script) {
     return 1;
   }
+  dp_canvas_settle(menu_frame->pixels);
   int w = menu_frame->width > 0 ? menu_frame->width : DP_CATALOG_WIDTH;
   int h = menu_frame->height > 0 ? menu_frame->height : DP_CATALOG_HEIGHT;
   size_t px_count = (size_t)w * (size_t)h;
@@ -5675,7 +5705,7 @@ static int run_settings_screen(
       result = -1;
       break;
     }
-    if (dump_settings_file) write_frame_pixels(dump_settings_file, &frame);
+    if (dump_settings_file) write_frame_pixels(dump_settings_file, host, &frame);
     if (act != DP_SETTINGS_ACT_BACK) emit_ui_trace(host, theme, "settings", NULL, ui, NULL);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
@@ -6658,7 +6688,7 @@ static int run_pause_sheet(
       result = -1;
       break;
     }
-    if (dump_pause_file) write_frame_pixels(dump_pause_file, &frame);
+    if (dump_pause_file) write_frame_pixels(dump_pause_file, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -8357,7 +8387,7 @@ static int run_game_module(
       exit_code = 1;
       break;
     }
-    if (dump_out) write_frame_pixels(dump_out, &frame);
+    if (dump_out) write_frame_pixels(dump_out, host, &frame);
     if (unlock_ctx.io_failed) {
       record_game_error(out_err, out_err_size, "failed saving achievement progress");
       exit_code = 1;
@@ -9842,7 +9872,7 @@ static int run_downloads_screen(
       result = -1;
       break;
     }
-    if (dump_dl_file) write_frame_pixels(dump_dl_file, &frame);
+    if (dump_dl_file) write_frame_pixels(dump_dl_file, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -10037,7 +10067,7 @@ static int run_about_screen(
       result = -1;
       break;
     }
-    if (dump_about_file) write_frame_pixels(dump_about_file, &frame);
+    if (dump_about_file) write_frame_pixels(dump_about_file, host, &frame);
     if (act != DP_ABOUT_ACT_BACK && act != DP_ABOUT_ACT_OPEN_PROFILE) {
       emit_ui_trace(host, theme, "about", NULL, NULL, ui);
     }
@@ -11299,7 +11329,7 @@ static int run_profile_screen(
       result = -1;
       break;
     }
-    if (dump_profile_file) write_frame_pixels(dump_profile_file, &frame);
+    if (dump_profile_file) write_frame_pixels(dump_profile_file, host, &frame);
     if (act != DP_PROFILE_ACT_BACK && act != DP_PROFILE_ACT_PRIVACY) {
       emit_ui_trace(host, theme, "profile", NULL, NULL, NULL);
     }
@@ -11408,7 +11438,9 @@ static void refresh_catalog_underlay_cb(
   dp_catalog_ui_set_size(r->ui, w, h);
   dp_frame cf;
   memset(&cf, 0, sizeof cf);
+  dp_canvas_hold(1);
   dp_catalog_ui_render(r->ui, r->cat, &cf);
+  dp_canvas_hold(0);
   if (cf.pixels && cf.width == w && cf.height == h) {
     int stride = cf.stride_pixels > 0 ? cf.stride_pixels : w;
     for (int y = 0; y < h; y++) {
@@ -12530,7 +12562,7 @@ static int run_catalog_mode(
       exit_code = 1;
       break;
     }
-    if (cat_dump) write_frame_pixels(cat_dump, &frame);
+    if (cat_dump) write_frame_pixels(cat_dump, host, &frame);
     if (settle_ms > tick_dt) settle_ms -= tick_dt;
     else settle_ms = 0u;
 
@@ -13134,6 +13166,16 @@ static int dp_launcher_main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--gpu") == 0 && i + 1 < argc) {
       if (!dp_gpu_parse_mode(argv[++i], &opts->gpu_mode)) {
         fprintf(stderr, "invalid --gpu mode (expected auto, sdl3, gles2, or software)\n");
+        rc = 2;
+        goto done;
+      }
+    } else if (strcmp(argv[i], "--draw-menus") == 0 && i + 1 < argc) {
+      const char *by = argv[++i];
+      if (strcmp(by, "auto") == 0) opts->menu_drawing = DP_MENU_DRAWING_AUTO;
+      else if (strcmp(by, "processor") == 0) opts->menu_drawing = DP_MENU_DRAWING_PROCESSOR;
+      else if (strcmp(by, "card") == 0) opts->menu_drawing = DP_MENU_DRAWING_CARD;
+      else {
+        fprintf(stderr, "invalid --draw-menus value (expected auto, processor, or card)\n");
         rc = 2;
         goto done;
       }

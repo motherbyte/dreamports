@@ -59,6 +59,7 @@ test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       '-lm',
     ]);
     const mediaDir = join(REPO, 'public', 'media');
@@ -150,6 +151,8 @@ test('launcher UI primitives, Monocraft font, baked icons, VP8L WebP stills, and
       '-o', hostOut,
       hostSrc,
       join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_canvas.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
       join(LAUNCHER_DIR, 'host', 'gles2.c'),
       join(LAUNCHER_DIR, 'gpu.c'),
@@ -200,6 +203,7 @@ test('in-memory asset viewer decodes ROM and ISO facts, pictures, and sounds wit
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'disc_hash.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       ...libs,
@@ -402,6 +406,7 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'settings_ui.c'),
       join(LAUNCHER_DIR, 'loader.c'),
       join(LAUNCHER_DIR, 'verify.c'),

@@ -10,6 +10,7 @@
  */
 
 #include "achievements_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -71,6 +72,7 @@ static uint32_t *ach_fb(dp_achievements_ui *ui, int *out_w, int *out_h) {
   }
   int need = w * h;
   if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     free(ui->dyn_pixels);
     ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
     if (!ui->dyn_pixels) {
@@ -389,6 +391,8 @@ void dp_achievements_ui_init(dp_achievements_ui *ui) {
 
 void dp_achievements_ui_free(dp_achievements_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -667,6 +671,7 @@ void dp_achievements_ui_render(
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = ach_fb(ui, &W, &H);
+  (void)dp_canvas_begin(fb, W, H);
 
   ach_entry order[MAX_ORDERED];
   int earned_n = 0, locked_n = 0;
@@ -708,9 +713,10 @@ void dp_achievements_ui_render(
     int ry = ui->labels_row_y > 0 ? ui->labels_row_y : H / 2;
     ui->labels_draw(ui->labels_bg, fb, W, H, cw, ry, pal, ui->theme_mode,
                     ui->motion, ui->anim_ms, 1,
-                    (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+                    ((ui->vp_w > 0 && ui->vp_h > 0) || dp_canvas_on(fb)) ? &ui->bg_cache : NULL);
   } else {
-    dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+    dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode,
+                       ((ui->vp_w > 0 && ui->vp_h > 0) || dp_canvas_on(fb)) ? &ui->bg_cache : NULL);
   }
 
   int vis_scroll = current_vis_scroll(ui);

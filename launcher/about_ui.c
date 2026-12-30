@@ -7,6 +7,7 @@
  */
 
 #include "about_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -439,6 +440,7 @@ static uint32_t *about_fb(dp_about_ui *ui, int w, int h) {
   if (w == DP_ABOUT_UI_WIDTH && h == DP_ABOUT_UI_HEIGHT && !ui->dyn_pixels) return ui->pixels;
   int need = w * h;
   if (ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     uint32_t *p = (uint32_t *)realloc(ui->dyn_pixels, (size_t)need * sizeof(uint32_t));
     if (!p) return ui->pixels;
     ui->dyn_pixels = p;
@@ -732,6 +734,51 @@ static void about_draw_nav(
     dp_ui_fill_rect(fb, W, H, sx0, sy + sh - 2, sw, 2, pal->line);
 
     if (sw <= 0 || draw_h <= 0 || sx0 < 0 || sx0 + sw > W || sy < 0 || sy + draw_h > H) return;
+    if (dp_canvas_on(fb)) {
+      int pill_h = 26;
+      int pill_y = (draw_h - pill_h) / 2;
+      int fade_w = sw / 6;
+      if (fade_w > 22) fade_w = 22;
+      int fade_l = (ssc > 0) ? fade_w : 0;
+      int fade_r = (ssc < max_sx) ? fade_w : 0;
+      int kept = dp_canvas_keep(fb, sx0, sy, sw, draw_h);
+      dp_canvas_clip(fb, sx0, sy, sw, draw_h);
+      for (int i = 0; i < DP_ABOUT_SEC_COUNT; i++) {
+        int lx = L->strip_x[i] - ssc;
+        int pw = L->strip_w[i];
+        if (lx + pw <= 0 || lx >= sw) continue;
+        int active = (i == ui->active_sec);
+        int hov = !ui->strip_drag_moved &&
+                  pt_in(ui->hover_x, ui->hover_y, sx0 + lx, sy + pill_y, pw, pill_h) &&
+                  ui->hover_x >= sx0 && ui->hover_x < sx0 + sw;
+        int pdy = (hov && ui->mouse_down) ? 1 : 0;
+        if (active) {
+          dp_ui_draw_notched_box(fb, W, H, sx0 + lx + 2, sy + pill_y + pdy + 2, pw - 4, pill_h - 4,
+                                 pal->hover, pal->line, 2);
+        } else if (hov) {
+          dp_ui_fill_rect(fb, W, H, sx0 + lx + 2, sy + pill_y + pdy + 2, pw - 4, pill_h - 4, pal->hover);
+        }
+        dp_font_draw(fb, W, H, sx0 + lx + 9, sy + pill_y + pdy + dp_font_line_top(DP_FONT_13_5, pill_h),
+                     DP_FONT_13_5, (active || hov) ? pal->ink : pal->dim, ABOUT_SEC_LABELS[i]);
+        if (active && ui->keyed && ui->focus_link < 0 && !ui->focus_back) {
+          dp_ui_draw_outline(fb, W, H, sx0 + lx + 2, sy + pill_y + pdy + 2, pw - 4, pill_h - 4,
+                             DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->focus);
+        }
+      }
+      dp_canvas_unclip(fb);
+      if (kept) {
+        for (int x = 0; x < fade_l; x++) {
+          int a = (x * 255) / fade_l;
+          if (a < 255) dp_canvas_mix(fb, sx0 + x, sy, 1, draw_h, 255 - a);
+        }
+        for (int x = sw - fade_r; x < sw; x++) {
+          int a = ((sw - 1 - x) * 255) / fade_r;
+          if (a < 255) dp_canvas_mix(fb, sx0 + x, sy, 1, draw_h, 255 - a);
+        }
+        dp_canvas_drop(fb);
+      }
+      return;
+    }
     int need = sw * draw_h;
     if (ui->strip_cap < need) {
       uint32_t *sp = (uint32_t *)realloc(ui->strip_pixels, (size_t)need * sizeof(uint32_t));
@@ -865,6 +912,9 @@ void dp_about_ui_init(dp_about_ui *ui) {
 
 void dp_about_ui_free(dp_about_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
+  dp_ui_underlay_free(&ui->under_pics);
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -970,6 +1020,8 @@ void dp_about_ui_begin_open(
   ui->open_ms = 0u;
   if (underlay && w > 0 && h > 0) {
     size_t n = (size_t)w * (size_t)h;
+    dp_canvas_settle(underlay);
+    dp_ui_underlay_changed(&ui->under_pics);
     uint32_t *cp = (uint32_t *)realloc(ui->underlay_pixels, n * sizeof(uint32_t));
     if (cp) {
       memcpy(cp, underlay, n * sizeof(uint32_t));
@@ -982,6 +1034,8 @@ void dp_about_ui_begin_open(
 
 void dp_about_ui_set_bare_underlay(dp_about_ui *ui, const uint32_t *bare, int w, int h) {
   if (!ui) return;
+  if (bare) dp_canvas_settle(bare);
+  dp_ui_underlay_changed(&ui->under_pics);
   free(ui->bare_pixels);
   ui->bare_pixels = NULL;
   if (!bare || w <= 0 || h <= 0 || w != ui->underlay_w || h != ui->underlay_h) return;
@@ -1154,6 +1208,7 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
   int fade_bot = (L.max_scroll > 0 && vis_scroll < L.max_scroll) ? DP_TOK_FADE_PROSE_BOT_PX : 0;
 
   uint32_t *fb = about_fb(ui, L.w, L.h);
+  (void)dp_canvas_begin(fb, L.w, L.h);
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   dp_ui_draw_page_bg(fb, L.w, L.h, pal, ui->theme_mode, &ui->bg_cache);
 
@@ -1174,7 +1229,8 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
   } else {
     int calm = (ui->anim_motion == DP_MOTION_CALM);
     int need = L.w * L.h;
-    if (ui->layer_cap < need) {
+    int listed = dp_canvas_on(fb);
+    if (!listed && ui->layer_cap < need) {
       uint32_t *lp = (uint32_t *)realloc(ui->layer_pixels, (size_t)need * sizeof(uint32_t));
       if (lp) { ui->layer_pixels = lp; ui->layer_cap = need; }
     }
@@ -1194,40 +1250,78 @@ void dp_about_ui_render(dp_about_ui *ui, dp_frame *out_frame) {
       /* the labels behind the menu go over 0.3 s and come back once the menu does, as the site's .labels do */
       double labels = ui->view_phase == 1 ? dp_ui_labels_open_level(ui->view_ms)
         : dp_ui_labels_close_level(ui->view_ms, ui->anim_motion, ui->labels_from);
-      dp_ui_view_underlay_mix(fb, ui->underlay_pixels, ui->bare_pixels, (size_t)need, m_alpha, labels);
+      if (listed) {
+        dp_ui_underlay_draw(&ui->under_pics, fb, L.w, L.h, ui->underlay_pixels, ui->bare_pixels, 0, 0, 0,
+                            (int)(m_alpha * 255.0 + 0.5), (int)(labels * 255.0 + 0.5));
+      } else {
+        dp_ui_view_underlay_mix(fb, ui->underlay_pixels, ui->bare_pixels, (size_t)need, m_alpha, labels);
+      }
     }
     /* its parts come in one after another, as the site's viewIn() brings .about-nav, .about-text and .view-bar,
        and leave together; the logo and the sound's button stay where they stand */
-    if (ui->base_cap < need) {
-      uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
-      if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
-    }
-    if (ui->layer_pixels && ui->base_pixels && ui->base_cap >= need && ui->view_phase != 3) {
-      memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
-      for (int part = 0; part < 3; part++) {
-        int dy = 0;
-        double alpha = 1.0;
-        dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, 0, part, L.w, L.h, &dy, &alpha);
-        if (alpha <= 0.004) continue;
-        memcpy(ui->layer_pixels, ui->base_pixels, (size_t)need * sizeof(uint32_t));
-        if (part == 0) {
-          about_draw_nav(ui, &L, pal, ui->layer_pixels);
-        } else if (part == 1) {
-          if (fade_top > 0 || fade_bot > 0) {
-            dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h,
+    if (listed) {
+      if (ui->view_phase != 3) {
+        for (int part = 0; part < 3; part++) {
+          int dy = 0;
+          double alpha = 1.0;
+          dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, 0, part, L.w, L.h, &dy, &alpha);
+          if (alpha <= 0.004) continue;
+          int op = (int)(alpha * 255.0 + 0.5);
+          if (op > 255) op = 255;
+          (void)dp_canvas_group_begin(fb);
+          if (part == 0) {
+            about_draw_nav(ui, &L, pal, fb);
+          } else if (part == 1) {
+            if (fade_top > 0 || fade_bot > 0) {
+              dp_ui_fade_capture(&ui->fade_buf, fb, L.w, L.h,
+                                 L.prose_x - 4, L.prose_band_y, L.prose_w + 8, L.prose_band_h,
+                                 fade_top, fade_bot);
+            }
+            about_draw_prose(ui, &L, pal, fb);
+            if (fade_top > 0 || fade_bot > 0) {
+              dp_ui_fade_apply(&ui->fade_buf, fb, L.w, L.h,
                                L.prose_x - 4, L.prose_band_y, L.prose_w + 8, L.prose_band_h,
                                fade_top, fade_bot);
+            }
+          } else {
+            about_draw_back(ui, &L, pal, fb);
           }
-          about_draw_prose(ui, &L, pal, ui->layer_pixels);
-          if (fade_top > 0 || fade_bot > 0) {
-            dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h,
-                             L.prose_x - 4, L.prose_band_y, L.prose_w + 8, L.prose_band_h,
-                             fade_top, fade_bot);
-          }
-        } else {
-          about_draw_back(ui, &L, pal, ui->layer_pixels);
+          dp_canvas_group_put(fb, 0, 0, L.w, L.h, 0, dy, op);
+          dp_canvas_group_end(fb);
         }
-        dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, L.w, L.h, 0, L.h, dy, alpha);
+      }
+    } else {
+      if (ui->base_cap < need) {
+        uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
+        if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
+      }
+      if (ui->layer_pixels && ui->base_pixels && ui->base_cap >= need && ui->view_phase != 3) {
+        memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
+        for (int part = 0; part < 3; part++) {
+          int dy = 0;
+          double alpha = 1.0;
+          dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, 0, part, L.w, L.h, &dy, &alpha);
+          if (alpha <= 0.004) continue;
+          memcpy(ui->layer_pixels, ui->base_pixels, (size_t)need * sizeof(uint32_t));
+          if (part == 0) {
+            about_draw_nav(ui, &L, pal, ui->layer_pixels);
+          } else if (part == 1) {
+            if (fade_top > 0 || fade_bot > 0) {
+              dp_ui_fade_capture(&ui->fade_buf, ui->layer_pixels, L.w, L.h,
+                                 L.prose_x - 4, L.prose_band_y, L.prose_w + 8, L.prose_band_h,
+                                 fade_top, fade_bot);
+            }
+            about_draw_prose(ui, &L, pal, ui->layer_pixels);
+            if (fade_top > 0 || fade_bot > 0) {
+              dp_ui_fade_apply(&ui->fade_buf, ui->layer_pixels, L.w, L.h,
+                               L.prose_x - 4, L.prose_band_y, L.prose_w + 8, L.prose_band_h,
+                               fade_top, fade_bot);
+            }
+          } else {
+            about_draw_back(ui, &L, pal, ui->layer_pixels);
+          }
+          dp_ui_view_part_over(fb, ui->layer_pixels, ui->base_pixels, L.w, L.h, 0, L.h, dy, alpha);
+        }
       }
     }
     about_draw_bars(ui, &L, pal, fb, 0);

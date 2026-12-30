@@ -8,6 +8,7 @@
 
 #include "pause_ui.h"
 #include "apart.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -295,6 +296,7 @@ static uint32_t *pause_fb(dp_pause_ui *ui, int *out_w, int *out_h) {
   }
   int need = w * h;
   if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     uint32_t *nbuf = (uint32_t *)realloc(ui->dyn_pixels, (size_t)need * sizeof(uint32_t));
     if (!nbuf) {
       *out_w = DP_PAUSE_WIDTH;
@@ -1192,6 +1194,8 @@ static void ensure_backdrop(dp_pause_ui *ui, int w, int h) {
     return;
   }
 
+  dp_canvas_forget(ui->bg_sharp_key);
+  dp_canvas_forget(ui->bg_blurred_key);
   uint32_t *sharp = (uint32_t *)realloc(ui->bg_sharp, (size_t)need * sizeof(uint32_t));
   if (!sharp) return;
   ui->bg_sharp = sharp;
@@ -1205,6 +1209,10 @@ static void ensure_backdrop(dp_pause_ui *ui, int w, int h) {
   ui->bg_scale = ui->display_scale;
   ui->bg_int_scale = ui->integer_scale;
   ui->bg_valid = 1;
+  if (!ui->bg_sharp_key) ui->bg_sharp_key = dp_canvas_key();
+  if (!ui->bg_blurred_key) ui->bg_blurred_key = dp_canvas_key();
+  ui->bg_sharp_gen++;
+  ui->bg_blurred_gen++;
 
   paint_game_scaled(sharp, w, h, ui, 1.0f);
 
@@ -1368,6 +1376,24 @@ void dp_pause_ui_init(dp_pause_ui *ui) {
 
 void dp_pause_ui_free(dp_pause_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
+  dp_canvas_forget(ui->bg_sharp_key);
+  dp_canvas_forget(ui->bg_blurred_key);
+  dp_canvas_forget(ui->cover_key);
+  dp_canvas_forget(ui->shadow_key);
+  for (int i = 0; i < DP_PAUSE_STATE_SLOTS; i++) {
+    dp_canvas_forget(ui->thumb_pic[i].key);
+    free(ui->thumb_pic[i].pixels);
+    ui->thumb_pic[i].pixels = NULL;
+    ui->thumb_pic[i].cap = 0;
+  }
+  free(ui->scaled_px);
+  ui->scaled_px = NULL;
+  ui->scaled_cap = 0;
+  free(ui->shadow_px);
+  ui->shadow_px = NULL;
+  ui->shadow_cap = 0;
   free(ui->dyn_pixels);
   free(ui->game_bg);
   free(ui->bg_sharp);
@@ -1606,6 +1632,8 @@ void dp_pause_ui_set_states(
   } else {
     memset(ui->state_slots, 0, sizeof ui->state_slots);
   }
+  /* a slot saved again can bring its new picture in the old one's memory, so every picture given counts as new */
+  for (int i = 0; i < DP_PAUSE_STATE_SLOTS; i++) ui->thumb_src_gen[i]++;
   if (ui->confirm_delete_slot >= 0 && ui->confirm_delete_slot < DP_PAUSE_STATE_SLOTS &&
       (!ui->states_supported || !ui->state_slots[ui->confirm_delete_slot].exists)) {
     ui->confirm_delete_slot = -1;
@@ -1892,6 +1920,8 @@ static void format_state_bytes(uint64_t bytes, char *out, size_t cap) {
 }
 
 static void blit_thumb_rgba(
+  dp_pause_ui *ui,
+  int slot,
   uint32_t *fb,
   int fw,
   int fh,
@@ -1904,8 +1934,44 @@ static void blit_thumb_rgba(
   int sh,
   int stride
 ) {
-  if (!fb || !src || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
+  if (!ui || !fb || !src || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0) return;
   int st = stride > 0 ? stride : sw;
+  if (dp_canvas_on(fb) && slot >= 0 && slot < DP_PAUSE_STATE_SLOTS) {
+    dp_pause_thumb_pic *t = &ui->thumb_pic[slot];
+    if (t->src != src || t->sw != sw || t->sh != sh || t->stride != st || t->w != dw || t->h != dh ||
+        t->src_gen != ui->thumb_src_gen[slot]) {
+      size_t need = (size_t)dw * (size_t)dh;
+      if (need > (size_t)t->cap) {
+        uint32_t *grown = (uint32_t *)realloc(t->pixels, need * sizeof(uint32_t));
+        if (!grown) return;
+        t->pixels = grown;
+        t->cap = (int)need;
+      }
+      for (int y = 0; y < dh; y++) {
+        int sy = (y * sh) / dh;
+        if (sy >= sh) sy = sh - 1;
+        const uint32_t *srow = src + (size_t)sy * (size_t)st;
+        uint32_t *drow = t->pixels + (size_t)y * (size_t)dw;
+        for (int x = 0; x < dw; x++) {
+          int sx = (x * sw) / dw;
+          if (sx >= sw) sx = sw - 1;
+          drow[x] = srow[sx] | 0xFF000000u;
+        }
+      }
+      if (!t->key) t->key = dp_canvas_key();
+      t->gen++;
+      t->src = src;
+      t->sw = sw;
+      t->sh = sh;
+      t->stride = st;
+      t->w = dw;
+      t->h = dh;
+      t->src_gen = ui->thumb_src_gen[slot];
+    }
+    const dp_canvas_pic pic = { t->key, t->gen, 0, dw, dh, dw, t->pixels, NULL };
+    (void)dp_canvas_pic_at(fb, fw, fh, dx, dy, &pic, 0, 0, dw, dh, 0u, 255);
+    return;
+  }
   int x0 = clamp_int(dx, 0, fw);
   int y0 = clamp_int(dy, 0, fh);
   int x1 = clamp_int(dx + dw, 0, fw);
@@ -2302,7 +2368,8 @@ static void render_sheet_contents(
   int keep_bot = clamp_int(oy + sh + 2, 0, fh) - keep_y1;
   if (keep_top < 0) keep_top = 0;
   if (keep_bot < 0) keep_bot = 0;
-  uint32_t *kept = (keep_cols > 0 && keep_top + keep_bot > 0)
+  int on_canvas = dp_canvas_on(fb);
+  uint32_t *kept = (!on_canvas && keep_cols > 0 && keep_top + keep_bot > 0)
     ? (uint32_t *)malloc((size_t)keep_cols * (size_t)(keep_top + keep_bot) * sizeof(uint32_t)) : NULL;
   if (kept) {
     for (int r = 0; r < keep_top; r++) {
@@ -2312,6 +2379,7 @@ static void render_sheet_contents(
       memcpy(kept + (size_t)(keep_top + r) * keep_cols, fb + (size_t)(keep_y1 + r) * fw + keep_x0, (size_t)keep_cols * sizeof(uint32_t));
     }
   }
+  if (on_canvas) dp_canvas_clip(fb, ox, clip_top, sw, clip_bot - clip_top);
 
   if (ui->view == DP_PAUSE_VIEW_STOPPED) {
     int wy = body_top + L->warn_y - draw_scroll;
@@ -2389,7 +2457,7 @@ static void render_sheet_contents(
         int ty = cy + 12;
         int tw = 104, th = 65;
         if (st->exists && st->thumb_pixels && st->thumb_w > 0 && st->thumb_h > 0) {
-          blit_thumb_rgba(fb, fw, fh, tx + 1, ty + 1, tw - 2, th - 2,
+          blit_thumb_rgba(ui, slot, fb, fw, fh, tx + 1, ty + 1, tw - 2, th - 2,
                           st->thumb_pixels, st->thumb_w, st->thumb_h, st->thumb_stride);
           dp_ui_draw_line_h(fb, fw, fh, tx, ty, tw, 1, pal->line);
           dp_ui_draw_line_h(fb, fw, fh, tx, ty + th - 1, tw, 1, pal->line);
@@ -2989,6 +3057,7 @@ static void render_sheet_contents(
     dp_ui_fade_apply(&ui->fade_buf, fb, fw, fh, ox, body_top, sw, clip_bot_full - body_top, fade_top_px, fade_bot_px);
   }
 
+  if (on_canvas) dp_canvas_unclip(fb);
   if (kept) {
     for (int r = 0; r < keep_top; r++) {
       memcpy(fb + (size_t)(keep_y0 + r) * fw + keep_x0, kept + (size_t)r * keep_cols, (size_t)keep_cols * sizeof(uint32_t));
@@ -3010,15 +3079,72 @@ static void render_sheet_contents(
   draw_footer(ui, L, fb, fw, fh, ox, oy, sw, sh, pal);
 }
 
-static void draw_sheet_shadow(uint32_t *fb, int w, int h, int sx, int sy, int sw, int sh, int dark, float alpha) {
+static void draw_sheet_shadow(dp_pause_ui *ui, uint32_t *fb, int w, int h, int sx, int sy, int sw, int sh,
+                              int dark, float alpha) {
   if (alpha <= 0.01f) return;
   int pad = 28;
   int off_y = 10;
-  float max_a = (dark ? 0.50f : 0.32f) * alpha;
   int x0 = clamp_int(sx - pad, 0, w - 1);
   int y0 = clamp_int(sy - pad + off_y, 0, h - 1);
   int x1 = clamp_int(sx + sw + pad, 0, w);
   int y1 = clamp_int(sy + sh + pad + off_y, 0, h);
+  if (dp_canvas_on(fb)) {
+    if (x1 <= x0 || y1 <= y0) return;
+    int bw = x1 - x0, bh = y1 - y0;
+    if (!ui->shadow_valid || ui->shadow_x != x0 || ui->shadow_y != y0 || ui->shadow_w != bw || ui->shadow_h != bh ||
+        ui->shadow_sx != sx || ui->shadow_sy != sy || ui->shadow_sw != sw || ui->shadow_sh != sh ||
+        ui->shadow_dark != dark || ui->shadow_alpha != alpha) {
+      size_t need = (size_t)bw * (size_t)bh;
+      if (need > ui->shadow_cap) {
+        uint32_t *grown = (uint32_t *)realloc(ui->shadow_px, need * sizeof(uint32_t));
+        if (!grown) return;
+        ui->shadow_px = grown;
+        ui->shadow_cap = need;
+      }
+      float max_a = (dark ? 0.50f : 0.32f) * alpha;
+      for (int y = 0; y < bh; y++) {
+        int gy = y0 + y;
+        int dy = 0;
+        if (gy < sy + off_y) dy = (sy + off_y) - gy;
+        else if (gy >= sy + sh + off_y) dy = gy - (sy + sh + off_y - 1);
+        int in_sheet_y = (gy >= sy && gy < sy + sh);
+        uint32_t *row = ui->shadow_px + (size_t)y * (size_t)bw;
+        for (int x = 0; x < bw; x++) {
+          int gx = x0 + x;
+          uint32_t a = 0u;
+          if (!(in_sheet_y && gx >= sx && gx < sx + sw)) {
+            int dx = 0;
+            if (gx < sx) dx = sx - gx;
+            else if (gx >= sx + sw) dx = gx - (sx + sw - 1);
+            int d = dx + dy;
+            if (d < pad) {
+              float t = 1.0f - (float)d / (float)pad;
+              a = (uint32_t)(t * t * max_a * 255.0f);
+            }
+          }
+          row[x] = a ? ((a << 24) | 0x00240A05u) : 0u;
+        }
+      }
+      if (!ui->shadow_key) ui->shadow_key = dp_canvas_key();
+      ui->shadow_gen++;
+      ui->shadow_valid = 1;
+      ui->shadow_x = x0;
+      ui->shadow_y = y0;
+      ui->shadow_w = bw;
+      ui->shadow_h = bh;
+      ui->shadow_sx = sx;
+      ui->shadow_sy = sy;
+      ui->shadow_sw = sw;
+      ui->shadow_sh = sh;
+      ui->shadow_dark = dark;
+      ui->shadow_alpha = alpha;
+    }
+    const dp_canvas_pic pic = { ui->shadow_key, ui->shadow_gen, 0, ui->shadow_w, ui->shadow_h, ui->shadow_w,
+                                ui->shadow_px, NULL };
+    (void)dp_canvas_pic_at(fb, w, h, ui->shadow_x, ui->shadow_y, &pic, 0, 0, ui->shadow_w, ui->shadow_h, 0u, 255);
+    return;
+  }
+  float max_a = (dark ? 0.50f : 0.32f) * alpha;
   for (int y = y0; y < y1; y++) {
     int dy = 0;
     if (y < sy + off_y) dy = (sy + off_y) - y;
@@ -3041,6 +3167,7 @@ static void draw_sheet_shadow(uint32_t *fb, int w, int h, int sx, int sy, int sw
 }
 
 static void blit_buf_scaled(
+  dp_pause_ui *ui,
   uint32_t *fb,
   int fw,
   int fh,
@@ -3065,6 +3192,47 @@ static void blit_buf_scaled(
   int fast_1to1 = (scale > 0.999f && scale < 1.001f);
   int fast_ix = (int)(rx + 0.5f);
   int fast_iy = (int)(ry + 0.5f);
+  if (dp_canvas_on(fb)) {
+    int bw = x1 - x0, bh = y1 - y0;
+    if (bw <= 0 || bh <= 0) return;
+    size_t need = (size_t)bw * (size_t)bh;
+    if (need > ui->scaled_cap) {
+      uint32_t *grown = (uint32_t *)realloc(ui->scaled_px, need * sizeof(uint32_t));
+      if (!grown) return;
+      ui->scaled_px = grown;
+      ui->scaled_cap = need;
+    }
+    for (int y = 0; y < bh; y++) {
+      int gy = y0 + y;
+      int sy = fast_1to1 ? (gy - fast_iy) : (int)(((float)gy - ry) * (float)sh / dh);
+      uint32_t *drow = ui->scaled_px + (size_t)y * (size_t)bw;
+      if (sy < 0 || sy >= sh) {
+        memset(drow, 0, (size_t)bw * sizeof(uint32_t));
+        continue;
+      }
+      const uint32_t *srow = src + (size_t)sy * (size_t)sw;
+      for (int x = 0; x < bw; x++) {
+        int gx = x0 + x;
+        int sx = fast_1to1 ? (gx - fast_ix) : (int)(((float)gx - rx) * (float)sw / dw);
+        uint32_t px = 0u;
+        if (sx >= 0 && sx < sw) {
+          uint32_t sp = srow[sx];
+          uint32_t sa = (sp >> 24) & 0xFFu;
+          if (sa != 0u) {
+            uint32_t a = (uint32_t)((float)sa * alpha + 0.5f);
+            if (a > 255u) a = 255u;
+            if (a > 0u) px = (a << 24) | (sp & 0x00FFFFFFu);
+          }
+        }
+        drow[x] = px;
+      }
+    }
+    if (!ui->scaled_key) ui->scaled_key = dp_canvas_key();
+    ui->scaled_gen++;
+    const dp_canvas_pic pic = { ui->scaled_key, ui->scaled_gen, 0, bw, bh, bw, ui->scaled_px, NULL };
+    (void)dp_canvas_pic_at(fb, fw, fh, x0, y0, &pic, 0, 0, bw, bh, 0u, 255);
+    return;
+  }
 
   for (int y = y0; y < y1; y++) {
     int sy = fast_1to1 ? (y - fast_iy) : (int)(((float)y - ry) * (float)sh / dh);
@@ -3088,6 +3256,7 @@ static void blit_buf_scaled(
 /* a view's pixels inside its frame, `inset` from its edges, with the view's (0, 0) at (x0, y0) and scaled about its
    middle, cut to the clip box: the kit pins each view to the sheet's top left, which cuts what is past its edges */
 static void blit_buf_clipped(
+  dp_pause_ui *ui,
   uint32_t *fb,
   int fw,
   int fh,
@@ -3117,6 +3286,47 @@ static void blit_buf_clipped(
   if (by1 > cy1) by1 = cy1;
   int one = (scale > 0.999f && scale < 1.001f);
   int ix = (int)(rx + 0.5f), iy = (int)(ry + 0.5f);
+  if (dp_canvas_on(fb)) {
+    int bw = bx1 - bx0, bh = by1 - by0;
+    if (bw <= 0 || bh <= 0) return;
+    size_t need = (size_t)bw * (size_t)bh;
+    if (need > ui->scaled_cap) {
+      uint32_t *grown = (uint32_t *)realloc(ui->scaled_px, need * sizeof(uint32_t));
+      if (!grown) return;
+      ui->scaled_px = grown;
+      ui->scaled_cap = need;
+    }
+    for (int y = 0; y < bh; y++) {
+      int gy = by0 + y;
+      int sy = one ? (gy - iy) : (int)(((float)gy - ry) * (float)sh / dh);
+      uint32_t *drow = ui->scaled_px + (size_t)y * (size_t)bw;
+      if (sy < inset || sy >= sh - inset) {
+        memset(drow, 0, (size_t)bw * sizeof(uint32_t));
+        continue;
+      }
+      const uint32_t *srow = src + (size_t)sy * (size_t)sw;
+      for (int x = 0; x < bw; x++) {
+        int gx = bx0 + x;
+        int sx = one ? (gx - ix) : (int)(((float)gx - rx) * (float)sw / dw);
+        uint32_t px = 0u;
+        if (sx >= inset && sx < sw - inset) {
+          uint32_t sp = srow[sx];
+          uint32_t sa = (sp >> 24) & 0xFFu;
+          if (sa != 0u) {
+            uint32_t a = (uint32_t)((float)sa * alpha + 0.5f);
+            if (a > 255u) a = 255u;
+            if (a > 0u) px = (a << 24) | (sp & 0x00FFFFFFu);
+          }
+        }
+        drow[x] = px;
+      }
+    }
+    if (!ui->scaled_key) ui->scaled_key = dp_canvas_key();
+    ui->scaled_gen++;
+    const dp_canvas_pic pic = { ui->scaled_key, ui->scaled_gen, 0, bw, bh, bw, ui->scaled_px, NULL };
+    (void)dp_canvas_pic_at(fb, fw, fh, bx0, by0, &pic, 0, 0, bw, bh, 0u, 255);
+    return;
+  }
   for (int y = by0; y < by1; y++) {
     int sy = one ? (y - iy) : (int)(((float)y - ry) * (float)sh / dh);
     if (sy < inset || sy >= sh - inset) continue;
@@ -3942,6 +4152,7 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
   if (!ui || !out_frame) return;
   int w = 0, h = 0;
   uint32_t *fb = pause_fb(ui, &w, &h);
+  (void)dp_canvas_begin(fb, w, h);
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
 
   pause_layout L;
@@ -3964,7 +4175,23 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
     bg_mix = (float)(1.0 - ease_in_css(p));
   }
   uint32_t bg_a = (uint32_t)(bg_mix * 255.0f + 0.5f);
-  if (ui->bg_valid && ui->bg_sharp && ui->bg_blurred && ui->bg_w == w && ui->bg_h == h) {
+  int bg_ok = ui->bg_valid && ui->bg_sharp && ui->bg_blurred && ui->bg_w == w && ui->bg_h == h;
+  if (dp_canvas_on(fb)) {
+    if (bg_ok) {
+      const dp_canvas_pic sharp = { ui->bg_sharp_key, ui->bg_sharp_gen, DP_CANVAS_KEPT, w, h, w, ui->bg_sharp, NULL };
+      const dp_canvas_pic blurred = { ui->bg_blurred_key, ui->bg_blurred_gen, DP_CANVAS_KEPT, w, h, w, ui->bg_blurred, NULL };
+      if (bg_a >= 255u) {
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &blurred, 0, 0, w, h, 0u, 255);
+      } else if (bg_a == 0u) {
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &sharp, 0, 0, w, h, 0u, 255);
+      } else {
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &sharp, 0, 0, w, h, 0u, 255);
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &blurred, 0, 0, w, h, 0u, (int)bg_a);
+      }
+    } else {
+      dp_ui_fill_rect(fb, w, h, 0, 0, w, h, 0xFF000000u);
+    }
+  } else if (bg_ok) {
     if (bg_a >= 255u) {
       memcpy(fb, ui->bg_blurred, (size_t)(w * h) * sizeof(uint32_t));
     } else if (bg_a == 0u) {
@@ -3978,18 +4205,29 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
     dp_ui_fill_rect(fb, w, h, 0, 0, w, h, 0xFF000000u);
   }
 
-  int buf_w = L.sheet_w + 4;
-  int buf_h = L.sheet_h + 4;
-  uint32_t *sbuf = ensure_buf(&ui->sheet_buf, &ui->sheet_buf_cap, buf_w * buf_h);
-  if (sbuf) {
-    memset(sbuf, 0, (size_t)(buf_w * buf_h) * sizeof(uint32_t));
-    render_sheet_contents(ui, &L, sbuf, buf_w, buf_h, 2, 2, ui->hover_x, ui->hover_y, pal);
-    rise_rows(ui, &L, sbuf, buf_w, buf_h, 2, 2, pal);
+  int dark = (ui->theme_mode == DP_THEME_MODE_DARK);
+  int morph_now = (ui->morph_anim && ui->morph_dur > 0u && ui->sheet_old) ? 1 : 0;
+  int open_now = (!morph_now && ui->open_anim && ui->open_dur > 0u) ? 1 : 0;
+  int close_now = (!morph_now && !open_now && ui->close_anim && ui->close_dur > 0u) ? 1 : 0;
+  int rise_now = (!morph_now && !open_now && !close_now && ui->rows_kind && ui->motion != DP_MOTION_CALM) ? 1 : 0;
+  int direct_sheet = (dp_canvas_on(fb) && !morph_now && !open_now && !close_now && !rise_now) ? 1 : 0;
+  uint32_t *sbuf = NULL;
+  int buf_w = 0, buf_h = 0;
+  if (direct_sheet) {
+    draw_sheet_shadow(ui, fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, 1.0f);
+    render_sheet_contents(ui, &L, fb, w, h, L.sheet_x, L.sheet_y, ui->hover_x, ui->hover_y, pal);
+  } else {
+    buf_w = L.sheet_w + 4;
+    buf_h = L.sheet_h + 4;
+    sbuf = ensure_buf(&ui->sheet_buf, &ui->sheet_buf_cap, buf_w * buf_h);
+    if (sbuf) {
+      memset(sbuf, 0, (size_t)(buf_w * buf_h) * sizeof(uint32_t));
+      render_sheet_contents(ui, &L, sbuf, buf_w, buf_h, 2, 2, ui->hover_x, ui->hover_y, pal);
+      rise_rows(ui, &L, sbuf, buf_w, buf_h, 2, 2, pal);
+    }
   }
 
-  int dark = (ui->theme_mode == DP_THEME_MODE_DARK);
-
-  if (ui->morph_anim && ui->morph_dur > 0u && ui->sheet_old && sbuf) {
+  if (!direct_sheet && morph_now && sbuf) {
     /* the sheet grows from one page's size to the other's, each page pinned to its top left and cut by its edges;
        with Calm motion the size changes at once and only the two pages' fades run (sheet.js, go()) */
     int calm = (ui->motion == DP_MOTION_CALM);
@@ -4001,7 +4239,7 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
     int cur_h = (int)((double)old_in_h + (double)(L.sheet_h - old_in_h) * g + 0.5);
     int cur_x = (w - cur_w) / 2;
     int cur_y = (h - cur_h) / 2;
-    draw_sheet_shadow(fb, w, h, cur_x, cur_y, cur_w, cur_h, dark, 1.0f);
+    draw_sheet_shadow(ui, fb, w, h, cur_x, cur_y, cur_w, cur_h, dark, 1.0f);
     dp_ui_draw_notched_box(fb, w, h, cur_x, cur_y, cur_w, cur_h, pal->paper, pal->line, 2);
     int kx0 = cur_x + 2, ky0 = cur_y + 2, kx1 = cur_x + cur_w - 2, ky1 = cur_y + cur_h - 2;
 
@@ -4009,16 +4247,16 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
       double e = ease_in_css(p / 0.30);
       float oa = (float)(1.0 - e);
       float os = calm ? 1.0f : (float)(1.0 - 0.015 * e);
-      blit_buf_clipped(fb, w, h, ui->sheet_old, ui->sheet_old_w, ui->sheet_old_h, 4,
+      blit_buf_clipped(ui, fb, w, h, ui->sheet_old, ui->sheet_old_w, ui->sheet_old_h, 4,
                        (float)(cur_x - 2), (float)(cur_y - 2), os, oa, kx0, ky0, kx1, ky1);
     }
     if (p >= 0.45) {
       double r = ease_rise((p - 0.45) / 0.55);
       float dy = calm ? 0.0f : (float)((1.0 - r) * 10.0);
-      blit_buf_clipped(fb, w, h, sbuf, buf_w, buf_h, 4,
+      blit_buf_clipped(ui, fb, w, h, sbuf, buf_w, buf_h, 4,
                        (float)(cur_x - 2), (float)(cur_y - 2) + dy, 1.0f, (float)r, kx0, ky0, kx1, ky1);
     }
-  } else if (ui->open_anim && ui->open_dur > 0u && sbuf) {
+  } else if (!direct_sheet && open_now && sbuf) {
     uint32_t rise_dur = (ui->motion == DP_MOTION_CALM) ? 120u : 380u;
     double rp = (double)ui->open_ms / (double)rise_dur;
     if (rp > 1.0) rp = 1.0;
@@ -4026,31 +4264,31 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
     float s_scale = (ui->motion == DP_MOTION_CALM) ? 1.0f : (float)(0.94 + 0.06 * r);
     float s_dy = (ui->motion == DP_MOTION_CALM) ? 0.0f : (float)(14.0 * (1.0 - r));
     float s_alpha = (float)ease_out_css(rp);
-    draw_sheet_shadow(fb, w, h, L.sheet_x, (int)((float)L.sheet_y + s_dy), L.sheet_w, L.sheet_h, dark, s_alpha);
-    blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+    draw_sheet_shadow(ui, fb, w, h, L.sheet_x, (int)((float)L.sheet_y + s_dy), L.sheet_w, L.sheet_h, dark, s_alpha);
+    blit_buf_scaled(ui, fb, w, h, sbuf, buf_w, buf_h, 2,
                     (float)L.sheet_x + (float)L.sheet_w * 0.5f,
                     (float)L.sheet_y + (float)L.sheet_h * 0.5f + s_dy,
                     s_scale, s_alpha);
-  } else if (ui->close_anim && ui->close_dur > 0u && sbuf) {
+  } else if (!direct_sheet && close_now && sbuf) {
     uint32_t fade_dur = (ui->motion == DP_MOTION_CALM) ? 120u : 180u;
     double fp = (double)ui->close_ms / (double)fade_dur;
     if (fp > 1.0) fp = 1.0;
     float s_alpha = (float)(1.0 - ease_in_css(fp));
     float s_scale = (ui->motion == DP_MOTION_CALM) ? 1.0f : (float)(1.0 - 0.03 * fp);
     if (s_alpha > 0.01f) {
-      draw_sheet_shadow(fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, s_alpha);
-      blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+      draw_sheet_shadow(ui, fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, s_alpha);
+      blit_buf_scaled(ui, fb, w, h, sbuf, buf_w, buf_h, 2,
                       (float)L.sheet_x + (float)L.sheet_w * 0.5f,
                       (float)L.sheet_y + (float)L.sheet_h * 0.5f,
                       s_scale, s_alpha);
     }
-  } else if (sbuf) {
-    draw_sheet_shadow(fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, 1.0f);
-    blit_buf_scaled(fb, w, h, sbuf, buf_w, buf_h, 2,
+  } else if (!direct_sheet && sbuf) {
+    draw_sheet_shadow(ui, fb, w, h, L.sheet_x, L.sheet_y, L.sheet_w, L.sheet_h, dark, 1.0f);
+    blit_buf_scaled(ui, fb, w, h, sbuf, buf_w, buf_h, 2,
                     (float)L.sheet_x + (float)L.sheet_w * 0.5f,
                     (float)L.sheet_y + (float)L.sheet_h * 0.5f,
                     1.0f, 1.0f);
-  } else {
+  } else if (!direct_sheet) {
     render_sheet_contents(ui, &L, fb, w, h, L.sheet_x, L.sheet_y, ui->hover_x, ui->hover_y, pal);
   }
 
@@ -4063,10 +4301,17 @@ void dp_pause_ui_render(dp_pause_ui *ui, dp_frame *out_frame) {
         ui->cover_w = w;
         ui->cover_h = h;
         ui->cover_mode = (int)ui->theme_mode;
+        if (!ui->cover_key) ui->cover_key = dp_canvas_key();
+        ui->cover_gen++;
       }
       double e = ease_in_out_css((double)ui->cover_ms / (double)ui->cover_dur);
       uint32_t a = (uint32_t)(e * 255.0 + 0.5);
-      if (a >= 255u) {
+      if (dp_canvas_on(fb)) {
+        if (a > 0u && ui->cover_key) {
+          const dp_canvas_pic pic = { ui->cover_key, ui->cover_gen, 0, w, h, w, cover, NULL };
+          (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, a >= 255u ? 255 : (int)a);
+        }
+      } else if (a >= 255u) {
         memcpy(fb, cover, (size_t)w * (size_t)h * sizeof(uint32_t));
       } else if (a > 0u) {
         for (int i = 0; i < w * h; i++) fb[i] = blend_px(fb[i], cover[i], a);

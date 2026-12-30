@@ -208,6 +208,7 @@ typedef struct dp_settings_ui {
   double labels_from;
   uint32_t *layer_pixels;
   int layer_cap;
+  dp_ui_underlay_pics under_pics; /* the menu under the screen, for the graphics card */
   dp_settings_underlay_refresh_fn underlay_refresh_fn;
   void *underlay_refresh_ctx;
   int confirm_forget;

@@ -6,6 +6,7 @@
  */
 
 #include "font.h"
+#include "canvas.h"
 #include "monocraft_font.h"
 
 #include <stddef.h>
@@ -118,6 +119,7 @@ static void draw_glyph(uint32_t *fb, int fb_w, int fb_h, int pen_x, int pen_y,
   int gy0 = pen_y + (int)g->y_off;
   int gw = (int)g->width;
   int gh = (int)g->height;
+  if (dp_canvas_glyph(fb, fb_w, fb_h, gx0, gy0, clip_x1, dp_monocraft_alpha + g->data_off, gw, gh, rgba)) return;
   if (gx0 >= limit_x || gx0 + gw <= 0 || gy0 >= fb_h || gy0 + gh <= 0) return;
 
   int row0 = (gy0 < 0) ? -gy0 : 0;

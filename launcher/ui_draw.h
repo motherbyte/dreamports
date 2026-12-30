@@ -81,6 +81,7 @@ typedef struct dp_ui_bg_cache {
   dp_theme_mode mode;
   dp_contrast_mode contrast;
   int valid;
+  uint64_t canvas_key; /* the graphics card's name for it (canvas.h) */
 } dp_ui_bg_cache;
 
 void dp_ui_bg_cache_free(dp_ui_bg_cache *cache);
@@ -102,6 +103,10 @@ const uint32_t *dp_ui_page_bg_ensure(
   dp_theme_mode mode,
   dp_ui_bg_cache *cache
 );
+
+/** Draws `cache`, as dp_ui_page_bg_ensure() left it, over a picture whose list is open (canvas.h). Returns 0 when it
+ *  isn't. */
+int dp_ui_page_bg_canvas(uint32_t *fb, int w, int h, const dp_ui_bg_cache *cache);
 
 /**
  * Fills `fb` (`w x h`) with `pal->page` plus the CSS radial `--page-glow` gradient.
@@ -508,6 +513,7 @@ typedef struct dp_ui_fade_buf {
   int w;
   int top_h;
   int bot_h;
+  uint8_t kept; /* what was under it is kept by the graphics card's list (canvas.h), not here */
 } dp_ui_fade_buf;
 
 /** Frees heap memory owned by `buf`. */
@@ -519,7 +525,7 @@ void dp_ui_fade_buf_free(dp_ui_fade_buf *buf);
  */
 void dp_ui_fade_capture(
   dp_ui_fade_buf *buf,
-  const uint32_t *fb,
+  uint32_t *fb,
   int fb_w,
   int fb_h,
   int x,
@@ -535,7 +541,7 @@ void dp_ui_fade_capture(
  * toward the background captured in `buf`, matching CSS `mask-image: linear-gradient(...)`.
  */
 void dp_ui_fade_apply(
-  const dp_ui_fade_buf *buf,
+  dp_ui_fade_buf *buf,
   uint32_t *fb,
   int fb_w,
   int fb_h,
@@ -560,6 +566,16 @@ typedef struct dp_ui_view_anim {
   uint32_t *layer;
   int layer_cap;
   int replacing;      /* it took another view's place: the bars stay, and the body comes in at once */
+  uint64_t underlay_key; /* the graphics card's name for the underlay (canvas.h) */
+  uint32_t underlay_gen;
+  uint64_t scaled_key;   /* and for the underlay scaled to the window, when its size changed */
+  uint32_t scaled_gen;
+  uint32_t *underlay_scaled;
+  int underlay_scaled_w;
+  int underlay_scaled_h;
+  int underlay_scaled_src_w;
+  int underlay_scaled_src_h;
+  uint32_t underlay_scaled_src_gen;
 } dp_ui_view_anim;
 
 /**
@@ -595,6 +611,26 @@ double dp_ui_labels_close_level(uint32_t ms, dp_motion_pref motion, double from)
 
 /** How long the labels take to come back from the moment a full-screen view begins to go. */
 uint32_t dp_ui_labels_close_ms(dp_motion_pref motion);
+
+/** The menu under a screen as pictures for the graphics card: the menu, the menu without its labels, and its labels. */
+typedef struct dp_ui_underlay_pics {
+  uint64_t menu_key, bare_key, labels_key;
+  uint32_t gen;
+  uint32_t *labels; /* the menu's pixels where they aren't the bare menu's, and nothing elsewhere */
+  size_t labels_cap;
+  int labels_made;
+} dp_ui_underlay_pics;
+
+/** Before the menu's pixels, with labels or without, are changed or freed. */
+void dp_ui_underlay_changed(dp_ui_underlay_pics *pics);
+void dp_ui_underlay_free(dp_ui_underlay_pics *pics);
+
+/**
+ * dp_ui_view_underlay_mix() for a list (canvas.h): the menu at `menu` of 255, without its labels when there's a `bare`
+ * one, and those over it at `labels` of 255. The rows from `band_y`, `band_h` of them, stand `drop` lower.
+ */
+void dp_ui_underlay_draw(dp_ui_underlay_pics *pics, uint32_t *fb, int w, int h, const uint32_t *full, const uint32_t *bare,
+                         int band_y, int band_h, int drop, int menu, int labels);
 
 /**
  * Lays the menu a full-screen view stands over onto `fb`, its `n` pixels at `menu` strength, with the labels behind it

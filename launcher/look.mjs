@@ -4,14 +4,18 @@
 //
 //   node launcher/look.mjs            draw every screen and compare it with its reference
 //   node launcher/look.mjs --write    draw every screen and keep it as the new reference
+//   node launcher/look.mjs --card     draw every screen as a window does, through the graphics card's list (canvas.h),
+//                                     which SDL's own renderer draws here, and compare it with the same references
 //
 // A screen that differs is written beside a picture of where, in .dreamports/tmp/launcher-look/.
 // SPDX-License-Identifier: MIT
 
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { availableParallelism } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import { buildLauncher, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
 import { LOCAL } from '../tools/lib/paths.mjs';
@@ -31,6 +35,11 @@ export const LOOK_HEIGHT = 760;
  */
 export const LOOK_CHANNEL_SLACK = 3;
 export const LOOK_PIXEL_SLACK = 64;
+/**
+ * The same for a picture the graphics card's list drew: a card rounds each see-through part laid on another its own
+ * way, and a menu has up to a dozen of them one on another, so a whole card may be a shade off, which nobody can see.
+ */
+export const CARD_CHANNEL_SLACK = 8;
 
 /**
  * A PNG's size and pixels as RGBA bytes: 8 bits a channel, RGB or RGBA, not interlaced, which is every
@@ -244,36 +253,39 @@ function lastFrame(file) {
 
 /**
  * One screen as the launcher draws it for a window of `width` by `height`.
- * @returns {{ width: number, height: number, rgba: Uint8Array }}
+ * @returns {Promise<{ width: number, height: number, rgba: Uint8Array }>}
  */
-export function drawScreen(launcher, catalog, screen, work, { width = LOOK_WIDTH, height = LOOK_HEIGHT } = {}) {
+export async function drawScreen(launcher, catalog, screen, work, { width = LOOK_WIDTH, height = LOOK_HEIGHT, card = false } = {}) {
   const profile = join(work, `profile-${screen.name}`);
   const dump = join(work, `${screen.name}.bin`);
   rmSync(profile, { recursive: true, force: true });
   rmSync(dump, { force: true });
-  run(launcher, [
-    '--allow-unsigned', '--ui-size', `${width}x${height}`, '--theme', screen.theme,
+  await promisify(execFile)(launcher, [
+    '--allow-unsigned', '--draw-menus', card ? 'card' : 'processor', '--ui-size', `${width}x${height}`, '--theme', screen.theme,
     '--modules-dir', catalog.modules, '--entries-dir', catalog.entries, '--media-dir', join(work, 'no-media'),
     '--profile', profile, ...(screen.words ?? []), `--dump-${screen.dump}`, dump, '--ui-keys', screen.keys,
   ], {
     timeout: 60_000,
+    maxBuffer: 1 << 26,
     // no window, no sound, and no controller that happens to be plugged in, whose keys the corners would show
     env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy', SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT: '0x0000/0x0000' },
   });
-  return lastFrame(dump);
+  const last = lastFrame(dump);
+  rmSync(dump, { force: true });
+  return last;
 }
 
 /**
  * How a picture differs from its reference: the pixels further than the slack, and a picture of where,
  * the reference dimmed with every such pixel in red.
  */
-export function compare(now, kept) {
+export function compare(now, kept, slack = LOOK_CHANNEL_SLACK) {
   if (now.width !== kept.width || now.height !== kept.height) return { same: false, different: -1, where: null };
   const where = new Uint8Array(now.rgba.length);
   let different = 0;
   for (let i = 0; i < now.rgba.length; i += 4) {
     const far = Math.max(Math.abs(now.rgba[i] - kept.rgba[i]), Math.abs(now.rgba[i + 1] - kept.rgba[i + 1]), Math.abs(now.rgba[i + 2] - kept.rgba[i + 2]));
-    if (far > LOOK_CHANNEL_SLACK) {
+    if (far > slack) {
       different++;
       where[i] = 255;
       where[i + 1] = 0;
@@ -289,56 +301,61 @@ export function compare(now, kept) {
 }
 
 /**
- * Draws every screen and holds it to its reference, or keeps it as the reference with `write`.
- * @returns {{ name: string, same: boolean, why: string }[]}
+ * Draws every screen, with `card` as the graphics card's list, and holds it to its reference, or keeps it as the
+ * reference with `write`.
+ * @returns {Promise<{ name: string, same: boolean, why: string }[]>}
  */
-export function checkLook({ write = false, launcher = null, work = join(LOCAL, 'tmp', 'launcher-look') } = {}) {
+export async function checkLook({ write = false, card = false, launcher = null, work = join(LOCAL, 'tmp', 'launcher-look') } = {}) {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
   const program = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
   const catalog = madeUpCatalog(work);
-  const results = [];
-  for (const screen of SCREENS) {
-    const now = drawScreen(program, catalog, screen, work);
+  /** One screen, drawn and held to its picture. */
+  const check = async screen => {
+    const now = await drawScreen(program, catalog, screen, work, { card });
     const file = join(LOOK_DIR, `${screen.name}.png`);
     if (now.width !== LOOK_WIDTH || now.height !== LOOK_HEIGHT) {
-      results.push({ name: screen.name, same: false, why: `drawn at ${now.width} by ${now.height}, not ${LOOK_WIDTH} by ${LOOK_HEIGHT}` });
-      continue;
+      return { name: screen.name, same: false, why: `drawn at ${now.width} by ${now.height}, not ${LOOK_WIDTH} by ${LOOK_HEIGHT}` };
     }
     if (write) {
       mkdirSync(LOOK_DIR, { recursive: true });
       const kept = existsSync(file) ? readPng(readFileSync(file)) : null;
       if (kept && compare(now, kept).different === 0) {
-        results.push({ name: screen.name, same: true, why: 'unchanged' });
-        continue;
+        return { name: screen.name, same: true, why: 'unchanged' };
       }
       writeFileSync(file, png(now.width, now.height, now.rgba));
-      results.push({ name: screen.name, same: true, why: kept ? 'rewritten' : 'new' });
-      continue;
+      return { name: screen.name, same: true, why: kept ? 'rewritten' : 'new' };
     }
     if (!existsSync(file)) {
-      results.push({ name: screen.name, same: false, why: 'has no reference picture: node launcher/look.mjs --write' });
-      continue;
+      return { name: screen.name, same: false, why: 'has no reference picture: node launcher/look.mjs --write' };
     }
-    const found = compare(now, readPng(readFileSync(file)));
+    const found = compare(now, readPng(readFileSync(file)), card ? CARD_CHANNEL_SLACK : LOOK_CHANNEL_SLACK);
     if (found.same) {
-      results.push({ name: screen.name, same: true, why: found.different ? `${found.different} pixels within the slack` : 'the same' });
-      continue;
+      return { name: screen.name, same: true, why: found.different ? `${found.different} pixels within the slack` : 'the same' };
     }
     writeFileSync(join(work, `${screen.name}.now.png`), png(now.width, now.height, now.rgba));
     if (found.where) writeFileSync(join(work, `${screen.name}.where.png`), png(now.width, now.height, found.where));
-    results.push({
+    return {
       name: screen.name,
       same: false,
       why: found.different < 0 ? 'its reference is another size' : `${found.different} pixels differ: see ${join(work, `${screen.name}.now.png`)} and ${screen.name}.where.png`,
-    });
-  }
+    };
+  };
+  // a few at a time: each is a launcher of its own, and most of its time is its own start
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(4, availableParallelism())) }, async () => {
+    while (next < SCREENS.length) {
+      const at = next++;
+      results[at] = await check(SCREENS[at]);
+    }
+  }));
   return results;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const write = process.argv.includes('--write');
-  const results = checkLook({ write });
+  const results = await checkLook({ write, card: !write && process.argv.includes('--card') });
   for (const result of results) console.log(`${result.same ? 'ok  ' : 'DIFF'} ${result.name}: ${result.why}`);
   const off = results.filter(result => !result.same);
   if (off.length) {

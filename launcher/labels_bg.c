@@ -10,6 +10,7 @@
 
 #include "labels_bg.h"
 
+#include "canvas.h"
 #include "label_scenes.h"
 #include "media.h"
 #include "tokens.h"
@@ -38,6 +39,7 @@ typedef struct label_strip {
   int half;            /* the picture's width: the row's places together, shown again and again */
   uint8_t *raw_rgba;   /* half x LABEL_ROW_H x 4 untinted RGBA (freed once both light & dark tints exist) */
   uint32_t *pixels[2]; /* [0] light, [1] dark: half x LABEL_ROW_H, tinted (A in high byte) */
+  uint64_t keys[2];    /* the graphics card's names for them (canvas.h) */
   uint64_t period;     /* how long the row takes to move `half` pixels, in milliseconds */
   uint64_t ahead;      /* how far into that it starts, in milliseconds */
 } label_strip;
@@ -72,6 +74,11 @@ struct dp_labels_bg {
   uint64_t last_ms;
 
   uint8_t *alpha_mask; /* w * h: how much of the rows shows at each pixel (0..255) */
+
+  /* for the graphics card, which draws the rows first: the background over them, as strong as the mask is weak */
+  uint32_t *over;
+  uint64_t over_key;
+  uint64_t over_page; /* the background it was made from */
 
   /* composed W * H cache for DP_MOTION_CALM (where strip_shift is always 0) */
   uint32_t *calm_pixels;
@@ -122,6 +129,8 @@ static uint32_t tint_pixel_for_mode(uint8_t r, uint8_t g, uint8_t b, uint8_t a, 
 static void free_strips(label_strip *strips, int rows) {
   if (!strips) return;
   for (int r = 0; r < rows; r++) {
+    dp_canvas_forget(strips[r].keys[0]);
+    dp_canvas_forget(strips[r].keys[1]);
     free(strips[r].raw_rgba);
     free(strips[r].pixels[0]);
     free(strips[r].pixels[1]);
@@ -420,6 +429,8 @@ static int ensure_rows_tint(dp_labels_bg *bg, dp_theme_mode mode) {
     label_strip *s = &bg->strips[r];
     if (!s->raw_rgba) {
       for (int k = 0; k < r; k++) {
+        dp_canvas_forget(bg->strips[k].keys[mi]);
+        bg->strips[k].keys[mi] = 0u;
         free(bg->strips[k].pixels[mi]);
         bg->strips[k].pixels[mi] = NULL;
       }
@@ -429,6 +440,8 @@ static int ensure_rows_tint(dp_labels_bg *bg, dp_theme_mode mode) {
     uint32_t *tinted = (uint32_t *)malloc(count * sizeof(uint32_t));
     if (!tinted) {
       for (int k = 0; k < r; k++) {
+        dp_canvas_forget(bg->strips[k].keys[mi]);
+        bg->strips[k].keys[mi] = 0u;
         free(bg->strips[k].pixels[mi]);
         bg->strips[k].pixels[mi] = NULL;
       }
@@ -515,6 +528,8 @@ static int rebuild_rows(dp_labels_bg *bg, int w, int h, dp_theme_mode mode) {
  */
 static int rebuild_mask(dp_labels_bg *bg, int w, int h, int card_w, int row_y, dp_theme_mode mode) {
   size_t mask_px = (size_t)w * (size_t)h;
+  dp_canvas_forget(bg->over_key);
+  bg->over_key = 0u;
   uint8_t *new_mask = (uint8_t *)realloc(bg->alpha_mask, mask_px);
   if (!new_mask) return 0;
   bg->alpha_mask = new_mask;
@@ -567,6 +582,8 @@ void dp_labels_bg_destroy(dp_labels_bg *bg) {
   if (!bg) return;
   free_loaded_labels(bg);
   free_strips(bg->strips, bg->rows);
+  dp_canvas_forget(bg->over_key);
+  free(bg->over);
   free(bg->alpha_mask);
   free(bg->calm_pixels);
   free(bg);
@@ -664,6 +681,40 @@ static void composite_strip_span_level(
   }
 }
 
+/* The same picture for the graphics card: the background, the rows whole, and the background over them again, clearing
+   them around the game as the mask does. Returns 0 when the processor draws it. */
+static int draw_on_canvas(dp_labels_bg *bg, uint32_t *fb, int w, int h, int mi, dp_motion_pref motion, uint64_t anim_ms,
+                          int level, const dp_ui_bg_cache *page) {
+  if (!dp_canvas_on(fb) || !page || !page->pixels || !page->canvas_key || page->width != w || page->height != h) return 0;
+  if (!bg->over_key || bg->over_page != page->canvas_key) {
+    dp_canvas_forget(bg->over_key);
+    bg->over_key = 0u;
+    size_t n = (size_t)w * (size_t)h;
+    uint32_t *over = (uint32_t *)realloc(bg->over, n * sizeof(uint32_t));
+    if (!over) return 0;
+    bg->over = over;
+    for (size_t i = 0; i < n; i++) over[i] = (page->pixels[i] & 0x00FFFFFFu) | ((uint32_t)(255u - bg->alpha_mask[i]) << 24);
+    bg->over_key = dp_canvas_key();
+    bg->over_page = page->canvas_key;
+  }
+  (void)dp_ui_page_bg_canvas(fb, w, h, page);
+  for (int r = 0; r < bg->rows; r++) {
+    label_strip *strip = &bg->strips[r];
+    int hw = strip->half;
+    if (hw <= 0 || !strip->pixels[mi]) continue;
+    if (!strip->keys[mi]) strip->keys[mi] = dp_canvas_key();
+    const dp_canvas_pic pic = { strip->keys[mi], 0u, DP_CANVAS_KEPT, hw, LABEL_ROW_H, hw, strip->pixels[mi], NULL };
+    int y = h - (r + 1) * LABEL_ROW_H, sx = strip_shift(strip, r, motion, anim_ms);
+    for (int x = 0; x < w; x += hw - sx, sx = 0) {
+      (void)dp_canvas_pic_at(fb, w, h, x, y, &pic, sx, 0, hw - sx, LABEL_ROW_H, 0u, (level * 255 + 128) / 256);
+      if (x + hw - sx >= w) break;
+    }
+  }
+  const dp_canvas_pic over = { bg->over_key, 0u, DP_CANVAS_KEPT, w, h, w, bg->over, NULL };
+  (void)dp_canvas_pic_at(fb, w, h, 0, 0, &over, 0, 0, w, h, 0u, 255);
+  return 1;
+}
+
 void dp_labels_bg_draw_level(
   dp_labels_bg *bg,
   uint32_t *fb,
@@ -744,6 +795,11 @@ void dp_labels_bg_draw_level(
   size_t total_px = (size_t)w * (size_t)h;
   dp_contrast_mode contrast = dp_theme_get_contrast();
   const uint32_t *bg_src = dp_ui_page_bg_ensure(w, h, pal, mode, bg_cache);
+
+  if (draw_on_canvas(bg, fb, w, h, mi, motion, anim_ms, level, bg_cache)) {
+    bg->last_ms = anim_ms;
+    return;
+  }
 
   /* Calm motion holds every strip at shift 0: serve composed full-screen cache via a single memcpy. */
   if (motion == DP_MOTION_CALM) {

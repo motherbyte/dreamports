@@ -9,6 +9,7 @@
  */
 
 #include "report_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -132,6 +133,7 @@ static uint32_t *report_fb(dp_report_ui *ui, int *out_w, int *out_h) {
   }
   int need = w * h;
   if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     free(ui->dyn_pixels);
     ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
     if (!ui->dyn_pixels) {
@@ -406,6 +408,8 @@ void dp_report_ui_init(dp_report_ui *ui, int in_session) {
 
 void dp_report_ui_free(dp_report_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -619,13 +623,15 @@ void dp_report_ui_render(
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = report_fb(ui, &W, &H);
+  (void)dp_canvas_begin(fb, W, H);
   dp_report_ui_sync_session(ui, session);
   report_layout lay;
   compute_layout(ui, &lay);
   clamp_scroll(ui, &lay);
 
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode,
+                     ((ui->vp_w > 0 && ui->vp_h > 0) || dp_canvas_on(fb)) ? &ui->bg_cache : NULL);
 
   uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
   if (dst) {

@@ -524,6 +524,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     'mark.c',
     'font.c',
     'ui_draw.c',
+    'canvas.c',
     'labels_bg.c',
     'label_scenes.c',
     'setup_ui.c',
@@ -538,6 +539,7 @@ function buildMainSharedLib(tools, sdlInfo, outSo) {
     join('host', 'gles2.c'),
     join('host', 'sdl3_gpu.c'),
     join('host', 'sdl3.c'),
+    join('host', 'sdl3_canvas.c'),
   ].map(name => join(LAUNCHER_DIR, name));
 
   mkdirSync(dirname(outSo), { recursive: true });

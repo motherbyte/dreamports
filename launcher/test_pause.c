@@ -1,5 +1,6 @@
 /* Unit tests for the Web-matching in-game Settings sheet (pause_ui.c) and display scaling helpers (theme.c). */
 
+#include "canvas.h"
 #include "pause_ui.h"
 
 #include <math.h>
@@ -1388,6 +1389,34 @@ int main(void) {
       dp_pause_ui_step_input(ui, DP_UI_TAB_NEXT, 0, 0, 0, 0, &extra_idx);
       if (ui->view != DP_PAUSE_VIEW_SETTINGS) return fail("RB from Display should wrap back to Play");
     }
+  }
+
+  /* a slot saved again brings its new picture, even in the memory the old one had, with a graphics card drawing too */
+  {
+    static uint32_t thumb[24 * 15];
+    dp_pause_state_slot slots[DP_PAUSE_STATE_SLOTS];
+    memset(slots, 0, sizeof slots);
+    slots[0].exists = 1;
+    slots[0].thumb_pixels = thumb;
+    slots[0].thumb_w = slots[0].thumb_stride = 24;
+    slots[0].thumb_h = 15;
+    dp_pause_ui_set_viewport(ui, 1280, 760);
+    ui->view = DP_PAUSE_VIEW_STATES;
+    ui->morph_anim = ui->rows_kind = 0; /* the page before is still turning */
+    dp_canvas_allow(1);
+    const uint32_t colours[2] = { 0xFF1234F0u, 0xFFF03412u };
+    for (int pass = 0; pass < 2; pass++) {
+      for (int i = 0; i < 24 * 15; i++) thumb[i] = colours[pass];
+      dp_pause_ui_set_states(ui, 1, slots, 0u);
+      dp_pause_ui_render(ui, &frame);
+      dp_canvas_settle(frame.pixels);
+      int found[2] = { 0, 0 };
+      for (int i = 0; i < frame.width * frame.height; i++) {
+        for (int c = 0; c < 2; c++) found[c] += (frame.pixels[i] | 0xFF000000u) == colours[c];
+      }
+      if (found[pass] < 1000 || found[!pass]) return fail("a slot saved again should show its new picture");
+    }
+    dp_canvas_allow(0);
   }
 
   free(bg_pixels);

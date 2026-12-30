@@ -7,6 +7,7 @@
  */
 
 #include "profile_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "profile.h"
 #include "tokens.h"
@@ -151,6 +152,7 @@ static uint32_t *pf_fb(dp_profile_ui *ui, int w, int h) {
   if (w == DP_PROFILE_UI_WIDTH && h == DP_PROFILE_UI_HEIGHT && !ui->dyn_pixels) return ui->pixels;
   int need = w * h;
   if (ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     uint32_t *p = (uint32_t *)realloc(ui->dyn_pixels, (size_t)need * sizeof(uint32_t));
     if (!p) return ui->pixels;
     ui->dyn_pixels = p;
@@ -1722,6 +1724,9 @@ void dp_profile_ui_init(dp_profile_ui *ui) {
 
 void dp_profile_ui_free(dp_profile_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
+  dp_ui_underlay_free(&ui->under_pics);
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -1936,6 +1941,8 @@ void dp_profile_ui_begin_open(
   ui->replacing = 0;
   if (underlay && w > 0 && h > 0) {
     size_t n = (size_t)w * (size_t)h;
+    dp_canvas_settle(underlay);
+    dp_ui_underlay_changed(&ui->under_pics);
     uint32_t *cp = (uint32_t *)realloc(ui->underlay_pixels, n * sizeof(uint32_t));
     if (cp) {
       memcpy(cp, underlay, n * sizeof(uint32_t));
@@ -1948,6 +1955,8 @@ void dp_profile_ui_begin_open(
 
 void dp_profile_ui_set_bare_underlay(dp_profile_ui *ui, const uint32_t *bare, int w, int h) {
   if (!ui) return;
+  if (bare) dp_canvas_settle(bare);
+  dp_ui_underlay_changed(&ui->under_pics);
   free(ui->bare_pixels);
   ui->bare_pixels = NULL;
   if (!bare || w <= 0 || h <= 0 || w != ui->underlay_w || h != ui->underlay_h) return;
@@ -2119,6 +2128,7 @@ void dp_profile_ui_render(
   }
 
   uint32_t *fb = pf_fb(ui, W, H);
+  (void)dp_canvas_begin(fb, W, H);
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
   dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, &ui->bg_cache);
 
@@ -2131,36 +2141,64 @@ void dp_profile_ui_render(
 
   int vis_scroll = pf_vis_scroll(ui);
   int need = W * H;
-  if (ui->base_cap < need) {
-    uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
-    if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
-  }
   int animating = (ui->view_phase == 1 || ui->view_phase == 2 || ui->view_phase == 3);
+  int listed = dp_canvas_on(fb);
   if (!animating) {
-    int soft = ui->soft_ms > 0u && ui->base_pixels && ui->base_cap >= need;
-    if (soft) memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
-    pf_render_content_into(ui, view, player, fb, W, H, top_h, bot_h, col_x, col_w, pal);
-    if (soft) {
-      double t = (double)(ui->soft_ms - 1u) / (double)PF_SOFT_MS;
-      double e = pf_bezier(0.0, 0.0, 0.58, 1.0, t > 1.0 ? 1.0 : t);
-      uint8_t a = (uint8_t)(e * 255.0 + 0.5);
-      /* with the 4 px around them, as the boxes' borders reach past their rows; nothing else stands that close */
-      int y0 = top_h + ui->soft_top - 4 - vis_scroll, y1 = top_h + ui->soft_bot + 4 - vis_scroll;
-      if (y0 < top_h) y0 = top_h;
-      if (y1 > top_h + ui->last_band_h) y1 = top_h + ui->last_band_h;
-      for (int y = y0; y < y1; y++) {
-        uint32_t *row = fb + (size_t)y * (size_t)W;
-        const uint32_t *under = ui->base_pixels + (size_t)y * (size_t)W;
-        for (int x = 0; x < W; x++) {
-          if (row[x] != under[x]) row[x] = pf_blend(under[x], row[x], a);
+    if (listed) {
+      if (ui->soft_ms > 0u) {
+        double t = (double)(ui->soft_ms - 1u) / (double)PF_SOFT_MS;
+        double e = pf_bezier(0.0, 0.0, 0.58, 1.0, t > 1.0 ? 1.0 : t);
+        int a = (int)(e * 255.0 + 0.5);
+        if (a > 255) a = 255;
+        /* with the 4 px around them, as the boxes' borders reach past their rows; nothing else stands that close */
+        int y0 = top_h + ui->soft_top - 4 - vis_scroll, y1 = top_h + ui->soft_bot + 4 - vis_scroll;
+        if (y0 < top_h) y0 = top_h;
+        if (y1 > top_h + ui->last_band_h) y1 = top_h + ui->last_band_h;
+        int kept = (a < 255 && y1 > y0) ? dp_canvas_keep(fb, 0, y0, W, y1 - y0) : 0;
+        pf_render_content_into(ui, view, player, fb, W, H, top_h, bot_h, col_x, col_w, pal);
+        if (kept) {
+          dp_canvas_mix(fb, 0, y0, W, y1 - y0, 255 - a);
+          dp_canvas_drop(fb);
+        }
+      } else {
+        pf_render_content_into(ui, view, player, fb, W, H, top_h, bot_h, col_x, col_w, pal);
+      }
+    } else {
+      if (ui->base_cap < need) {
+        uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
+        if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
+      }
+      int soft = ui->soft_ms > 0u && ui->base_pixels && ui->base_cap >= need;
+      if (soft) memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
+      pf_render_content_into(ui, view, player, fb, W, H, top_h, bot_h, col_x, col_w, pal);
+      if (soft) {
+        double t = (double)(ui->soft_ms - 1u) / (double)PF_SOFT_MS;
+        double e = pf_bezier(0.0, 0.0, 0.58, 1.0, t > 1.0 ? 1.0 : t);
+        uint8_t a = (uint8_t)(e * 255.0 + 0.5);
+        /* with the 4 px around them, as the boxes' borders reach past their rows; nothing else stands that close */
+        int y0 = top_h + ui->soft_top - 4 - vis_scroll, y1 = top_h + ui->soft_bot + 4 - vis_scroll;
+        if (y0 < top_h) y0 = top_h;
+        if (y1 > top_h + ui->last_band_h) y1 = top_h + ui->last_band_h;
+        for (int y = y0; y < y1; y++) {
+          uint32_t *row = fb + (size_t)y * (size_t)W;
+          const uint32_t *under = ui->base_pixels + (size_t)y * (size_t)W;
+          for (int x = 0; x < W; x++) {
+            if (row[x] != under[x]) row[x] = pf_blend(under[x], row[x], a);
+          }
         }
       }
     }
   } else {
     int calm = (ui->anim_motion == DP_MOTION_CALM);
-    if (ui->layer_cap < need) {
-      uint32_t *lp = (uint32_t *)realloc(ui->layer_pixels, (size_t)need * sizeof(uint32_t));
-      if (lp) { ui->layer_pixels = lp; ui->layer_cap = need; }
+    if (!listed) {
+      if (ui->base_cap < need) {
+        uint32_t *bp = (uint32_t *)realloc(ui->base_pixels, (size_t)need * sizeof(uint32_t));
+        if (bp) { ui->base_pixels = bp; ui->base_cap = need; }
+      }
+      if (ui->layer_cap < need) {
+        uint32_t *lp = (uint32_t *)realloc(ui->layer_pixels, (size_t)need * sizeof(uint32_t));
+        if (lp) { ui->layer_pixels = lp; ui->layer_cap = need; }
+      }
     }
     /* the menu fades under it, except while it takes another view's place, which went at once */
     if (ui->underlay_pixels && ui->underlay_w == W && ui->underlay_h == H && !(ui->replacing && ui->view_phase == 1)) {
@@ -2172,11 +2210,74 @@ void dp_profile_ui_render(
       /* the labels behind the menu go over 0.3 s and come back once the menu does, as the site's .labels do */
       double labels = ui->view_phase == 1 ? dp_ui_labels_open_level(ui->view_ms)
         : dp_ui_labels_close_level(ui->view_ms, ui->anim_motion, ui->labels_from);
-      dp_ui_view_underlay_mix(fb, ui->underlay_pixels, ui->bare_pixels, (size_t)need, m_alpha, labels);
+      if (listed) {
+        dp_ui_underlay_draw(&ui->under_pics, fb, W, H, ui->underlay_pixels, ui->bare_pixels, 0, 0, 0,
+                            (int)(m_alpha * 255.0 + 0.5), (int)(labels * 255.0 + 0.5));
+      } else {
+        dp_ui_view_underlay_mix(fb, ui->underlay_pixels, ui->bare_pixels, (size_t)need, m_alpha, labels);
+      }
     }
     /* its parts come in one after another, as the site's viewIn() brings .card-title, .pf-body and .view-bar, and
        leave together; the logo and the sound's button stay where they stand */
-    if (ui->layer_pixels && ui->base_pixels && ui->base_cap >= need && ui->view_phase != 3) {
+    if (listed) {
+      if (ui->view_phase != 3) {
+        int CH = ui->last_band_h;
+        int fade_top = (vis_scroll > 0) ? DP_TOK_FADE_TROPHIES_TOP_PX : 0;
+        int fade_bot = (ui->max_scroll > 0 && vis_scroll < ui->max_scroll) ? DP_TOK_FADE_TROPHIES_BOT_PX : 0;
+        int band0 = top_h, band1 = top_h + CH;
+        int ty0 = top_h + ui->title_top - vis_scroll, ty1 = top_h + ui->title_bot - vis_scroll;
+        if (ty0 < band0) ty0 = band0;
+        if (ty1 > band1) ty1 = band1;
+        if (ty1 < ty0) ty1 = ty0;
+        int dy = 0;
+        double alpha = 1.0;
+        (void)dp_canvas_group_begin(fb);
+        if (fade_top > 0 || fade_bot > 0) {
+          dp_ui_fade_capture(&ui->fade_buf, fb, W, H, col_x - 6, top_h, col_w + 12, CH, fade_top, fade_bot);
+        }
+        uint32_t *cb = fb + (size_t)top_h * (size_t)W;
+        (void)pf_content_pass(ui, view, player, cb, W, CH, col_x, col_w, -vis_scroll, pal, 0);
+        if (ui->keyed && !ui->focus_back && ui->focus >= 0 && ui->focus < ui->stop_count) {
+          dp_ui_draw_outline(cb, W, CH, ui->stop_x[ui->focus], ui->stop_y[ui->focus] - vis_scroll,
+                             ui->stop_w[ui->focus], ui->stop_h[ui->focus],
+                             DP_TOK_FOCUS_OFFSET, DP_TOK_FOCUS_THICK, pal->focus);
+        }
+        if (fade_top > 0 || fade_bot > 0) {
+          dp_ui_fade_apply(&ui->fade_buf, fb, W, H, col_x - 6, top_h, col_w + 12, CH, fade_top, fade_bot);
+        }
+        dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, ui->replacing, 0, W, H, &dy, &alpha);
+        int op = (int)((alpha > 1.0 ? 1.0 : alpha) * 255.0 + 0.5);
+        if (op > 255) op = 255;
+        if (op > 0 && ty1 > ty0) dp_canvas_group_put(fb, 0, ty0, W, ty1 - ty0, 0, dy, op);
+        dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, ui->replacing, 1, W, H, &dy, &alpha);
+        op = (int)((alpha > 1.0 ? 1.0 : alpha) * 255.0 + 0.5);
+        if (op > 255) op = 255;
+        if (op > 0) {
+          if (ty0 > band0) dp_canvas_group_put(fb, 0, band0, W, ty0 - band0, 0, dy, op);
+          if (band1 > ty1) dp_canvas_group_put(fb, 0, ty1, W, band1 - ty1, 0, dy, op);
+        }
+        dp_canvas_group_end(fb);
+        /* Back: the third part, or, as the view takes another's place, where it already stood */
+        if (ui->replacing && ui->view_phase == 1) {
+          dy = 0;
+          alpha = 1.0;
+        } else if (ui->replacing) {
+          dp_ui_view_part_pose(2, ui->view_ms, VIEW_OPEN_ALL_MS, ui->anim_motion, 0, 2, W, H, &dy, &alpha);
+        } else {
+          dp_ui_view_part_pose(ui->view_phase, ui->view_ms, ui->open_ms, ui->anim_motion, 0, 2, W, H, &dy, &alpha);
+        }
+        if (alpha > 0.004) {
+          op = (int)((alpha > 1.0 ? 1.0 : alpha) * 255.0 + 0.5);
+          if (op > 255) op = 255;
+          if (op > 0 && H > band1) {
+            (void)dp_canvas_group_begin(fb);
+            pf_draw_back(ui, view, W, H, pal, fb);
+            dp_canvas_group_put(fb, 0, band1, W, H - band1, 0, dy, op);
+            dp_canvas_group_end(fb);
+          }
+        }
+      }
+    } else if (ui->layer_pixels && ui->base_pixels && ui->base_cap >= need && ui->view_phase != 3) {
       memcpy(ui->base_pixels, fb, (size_t)need * sizeof(uint32_t));
       memcpy(ui->layer_pixels, fb, (size_t)need * sizeof(uint32_t));
       int CH = ui->last_band_h;

@@ -9,6 +9,7 @@
  */
 
 #include "controls_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -95,6 +96,7 @@ static uint32_t *controls_fb(dp_controls_ui *ui, int *out_w, int *out_h) {
   }
   int need = w * h;
   if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     free(ui->dyn_pixels);
     ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
     if (!ui->dyn_pixels) {
@@ -505,6 +507,8 @@ void dp_controls_ui_init(dp_controls_ui *ui, const dp_console_controls *cc) {
 
 void dp_controls_ui_free(dp_controls_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -757,12 +761,14 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = controls_fb(ui, &W, &H);
+  (void)dp_canvas_begin(fb, W, H);
   controls_layout lay;
   compute_layout(ui, cc, &lay);
   clamp_state(ui, cc, &lay);
 
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode,
+                     ((ui->vp_w > 0 && ui->vp_h > 0) || dp_canvas_on(fb)) ? &ui->bg_cache : NULL);
 
   int vis_scroll = current_vis_scroll(ui);
   int pad_style = dp_ui_get_pad_style();

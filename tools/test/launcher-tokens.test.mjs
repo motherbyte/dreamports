@@ -99,6 +99,7 @@ int main(void) {
     cPath,
     join(LAUNCHER_DIR, 'theme.c'),
     join(LAUNCHER_DIR, 'mark.c'),
+    join(LAUNCHER_DIR, 'canvas.c'),
     join(LAUNCHER_DIR, 'media.c'),
     ...(process.platform === 'win32' ? [] : ['-lm']),
   ], { cwd: REPO, encoding: 'utf8', maxBuffer: 1 << 24 });

@@ -159,7 +159,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-look-linux-${{ matrix.arch }}
-          path: .dreamports/tmp/launcher-look-test/*.png
+          path: .dreamports/tmp/launcher-look*-test/*.png
           if-no-files-found: ignore
           retention-days: 7
       # it opens the launcher's pages and plays nothing, so no game is built for the web, which took most of the job
@@ -254,7 +254,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-look-mac-arm64
-          path: .dreamports/tmp/launcher-look-test/*.png
+          path: .dreamports/tmp/launcher-look*-test/*.png
           if-no-files-found: ignore
           retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
@@ -328,7 +328,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: launcher-look-windows-x64
-          path: .dreamports/tmp/launcher-look-test/*.png
+          path: .dreamports/tmp/launcher-look*-test/*.png
           if-no-files-found: ignore
           retention-days: 7
       - run: node --test tools/test/launcher-handhelds.test.mjs
