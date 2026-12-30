@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2998-special-stage-tricks",
+  "commit": "38f8f18c73fa522043e5b5f35e9f92b278d0242c",
+  "made": "2026-12-30T22:33:52.829Z",
+  "about": "The tricks in a special stage, and the cheers at its checkpoint and end, in C"
+}
