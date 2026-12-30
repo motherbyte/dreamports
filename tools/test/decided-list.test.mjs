@@ -11,7 +11,7 @@ import { decidedMipsWhy } from '../ps2/decided.mjs';
 const STRAIGHT = ['08000100', 'taken', decidedWhy({ address: 0x08000100, way: 'taken', from: 0x080000F0, by: 0x080000FE })];
 const THROUGH = ['08000200', 'not taken', decidedWhy({ address: 0x08000200, way: 'not taken', from: 0x080001F0, by: 0x080001FE, through: 0x080001EE })];
 const ACROSS = ['08000300', 'taken', decidedWhy({ address: 0x08000300, way: 'taken', from: 0x08000280, by: null, across: true })];
-const MIPS = ['00100100', 'taken', decidedMipsWhy({ address: 0x00100100, way: 'taken', from: 0x001000F0 })];
+const MIPS = ['00100100', 'taken', decidedMipsWhy({ address: 0x00100100, way: 'taken', from: 0x001000F0, inputs: ['a2'], rereads: true })];
 const FOUND = [STRAIGHT, THROUGH, ACROSS, MIPS];
 const OWN_WORDS = ['08000400', 'taken', 'The function is only come into at its start, and r0 is a byte there, so it is never above 255.'];
 const NEVER_WRITTEN = ['08000500', 'taken', 'The branch at 08000500 goes by the byte at 03000010, which no store, BIOS call or DMA can set to anything but 0x0, so it\'s never taken in this game: never written.'];

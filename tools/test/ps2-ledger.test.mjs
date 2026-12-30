@@ -162,10 +162,11 @@ test('the branches the code decides are found from the program alone, and nothin
   const functions = words => [{ key: 'f', address: LOAD_AT, size: words.length * 4 }];
   const run = (words, pointers = []) => {
     const bytes = bytesOf(words);
-    return decidedMipsBranches(functions(words), (address, count) => bytes.subarray(address - LOAD_AT, address - LOAD_AT + count), [...new Uint32Array(bytes.buffer), ...pointers]);
+    const stretches = [{ address: LOAD_AT, words: new Uint32Array(bytes.buffer) }, { address: LOAD_AT + 0x10000, words: Uint32Array.from(pointers) }];
+    return decidedMipsBranches(functions(words), (address, count) => bytes.subarray(address - LOAD_AT, address - LOAD_AT + count), stretches);
   };
   // li t0, 5; beq t0, zero: never taken, as 5 is never zero
-  assert.deepEqual(run([addiu(T0, 0, 5), beq(T0, 0, 2), NOP, jr(RA), NOP]), [{ address: LOAD_AT + 4, way: 'taken', from: LOAD_AT, by: LOAD_AT + 4 }]);
+  assert.deepEqual(run([addiu(T0, 0, 5), beq(T0, 0, 2), NOP, jr(RA), NOP]), [{ address: LOAD_AT + 4, way: 'taken', from: LOAD_AT, inputs: [], rereads: false }]);
   assert.deepEqual(run([bne(0, 0, 2), NOP, jr(RA), NOP]).map(d => d.way), ['taken'], 'bne $zero, $zero is never taken');
   assert.deepEqual(run([lw(T0, 0, 4), beq(T0, 0, 2), NOP, jr(RA), NOP]), [], 'a value read from memory decides nothing');
   // another way into the run: a branch back to the beq, after t0 has changed, or a word that points at it
