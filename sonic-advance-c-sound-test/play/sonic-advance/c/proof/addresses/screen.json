@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "sVblankFuncs": "0809B3B0",
+    "gUnknown_03002114": "03002114",
+    "ProcessOamBuffers": "08004895",
+    "CpuSet": "080997E1"
+  }
+}

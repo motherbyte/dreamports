@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sound-test",
+  "recordingFile": "games/sonic-advance/proof/recordings/sound-test.json",
+  "recordingSha1": "c982489bbc20f83d87d07536ee27cf3f9c76fa9b",
+  "commit": "db52811c4671cf2d52e8c73eb52c46d409a2e49c",
+  "base": "c7f5d40dc90738ecb9d3f258073e1d778a4cf7a7",
+  "sideBySide": true,
+  "video": "8b730bf5c27629abbb54fc30402a3efd35053736",
+  "measures": {
+    "from": 2000,
+    "to": 2299,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 1910,
+      "why": "where The sound test starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "c7f5d40dc90738ecb9d3f258073e1d778a4cf7a7"
+  }
+}

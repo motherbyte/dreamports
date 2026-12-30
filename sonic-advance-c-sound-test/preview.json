@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2985-sound-test-c",
+  "commit": "db52811c4671cf2d52e8c73eb52c46d409a2e49c",
+  "made": "2026-12-30T21:12:54.220Z",
+  "about": "The sound test in C, opened from the Options menu: Amy dances to the song picked, on the star that grows and shrinks to it. The Options menu counts its own time, and the kit reads past the end of a work memory as the console does."
+}

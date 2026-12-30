@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "gPseudoRandom": "03004C58",
+    "gStageFlags": "03005004",
+    "gCurrentLevel": "0300514C",
+    "gStagePlayer": "03005A20",
+    "CreateStageResults": "080573A0",
+    "TransformSprite": "080037D0",
+    "gOamMatrixIndex": "0300504C"
+  }
+}
