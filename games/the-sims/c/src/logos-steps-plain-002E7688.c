@@ -21,9 +21,10 @@ typedef struct { u32 at_0; u32 *next; u32 *open; } commands;
 
 void send_002EFEB8(commands *list, u32 to, u32 from, int bytes);
 
-/** 0x002E9D38: bytes put in a list of commands at 48 of an object, sent to a place in the first vector unit's memory
- *  worked out from an address of it in the third of three blocks 3,456 bytes each, the one before when it's before all
- *  three, and from there and the bytes asked for */
+/** 0x002E9D38: a command put in the list at 48 of an object, that sends so many bytes from one place to an address of
+ *  the first vector unit's memory. The address is counted, in sixteens, from the start of its block of 3,456 bytes:
+ *  the first block starts at 0x1100CE60 and the second at 0x1100DBE0. The original also asks whether it's in the
+ *  third, and does nothing about it, so an address there is counted from the start of the second */
 void send_at_002E9D38(register u32 *object, int address, u32 from, int bytes) {
   u32 at = address;
   int which = -1;

@@ -12,8 +12,8 @@ void open_002EFDF8(commands *list, int kind);
 void put_next_002EFB08(u32 *object, u32 word);
 u32 *add_bytes_002EFBA0(commands *object, const void *from, u32 size);
 
-/** 0x002EFE38: a command of kind 1 opened in a list, a word with the word given and the length's runs of sixteen put in
- *  it at 0x8000, and the bytes given put after it */
+/** 0x002EFE38: a command of kind 1 opened in a list, then a word made of the word given, how many sixteens of bytes
+ *  there are, from bit 16 on, and 0x6C008000, and then the bytes given */
 void send_002EFE38(commands *list, u32 word, const void *from, int size) {
   u32 how;
   open_002EFDF8(list, 1);
