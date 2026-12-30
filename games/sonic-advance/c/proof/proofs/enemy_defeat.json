@@ -15,5 +15,8 @@
     ["080547A8","bytes","49bcea0374c64bf2","ad1082ef5be2aa39"],
     ["08054858","bytes","a19e108a0de05b5e","a86450c9f25a28c5"],
     ["08054920","memory","e428ba1d31eef6ef","d3bcc96fea3f2723",2000]
+  ],
+  "starts": [
+    ["08054920","e428ba1d31eef6ef","d3bcc96fea3f2723",8]
   ]
 }
