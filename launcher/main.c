@@ -1121,10 +1121,20 @@ static void write_frame_pixels(FILE *out, dp_host *host, const dp_frame *frame) 
       dp_canvas_settle(pixels);
     }
   }
+  /* a row at a time: a scripted run writes hundreds of megabytes of these */
+  uint8_t *bytes = (uint8_t *)malloc((size_t)frame->width * 4u);
   for (int y = 0; y < frame->height; y++) {
     const uint32_t *row = pixels + (size_t)y * (size_t)stride;
-    for (int x = 0; x < frame->width; x++) put32(out, row[x]);
+    if (!bytes) {
+      for (int x = 0; x < frame->width; x++) put32(out, row[x]);
+      continue;
+    }
+    for (int x = 0; x < frame->width; x++) {
+      for (int k = 0; k < 4; k++) bytes[x * 4 + k] = (uint8_t)(row[x] >> (8 * k));
+    }
+    fwrite(bytes, 4u, (size_t)frame->width, out);
   }
+  free(bytes);
   free(drawn);
 }
 
@@ -1185,7 +1195,8 @@ static void usage(const char *prog) {
     "          [--hold-key <id>] [--hold-pad <id>] [--scale <n>] [--integer-scale]\n"
     "          [--display-scale 1x|2x|3x|4x|auto|fit]\n"
     "          [--theme system|light|dark] [--system-theme light|dark]\n"
-    "          [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off]\n"
+    "          [--gpu auto|sdl3|gles2|software] [--draw-menus auto|processor|card]\n"
+    "          [--touch-controls auto|on|off]\n"
     "          [--touch-opacity <20..100>] [--window-size <WxH>] [--ui-size <WxH>]\n"
     "          [--ui-scale <1..8>] [--input-mode keys|pad|touch]\n"
     "          [--volume <0..2>] [--mute] [--headless] [--frames <n>]\n"

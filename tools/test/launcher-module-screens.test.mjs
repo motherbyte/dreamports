@@ -8,14 +8,14 @@ import { sdl3Flags } from '../lib/c.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 import { builtLauncher } from './launcher-shared.mjs';
 
-test('the launcher draws its full-size screens with no window, and each matches its reference picture', () => {
+test('the launcher draws its full-size screens with no window, and each matches its reference picture', async () => {
   if (!sdl3Flags()) return;
   const work = join(LOCAL, 'tmp', 'launcher-look-test');
   // a screen that differs stays in `work` beside a picture of where, which the launcher's workflow keeps
   let differs = true;
   try {
     // every screen drawn as a window of 1280 by 760 shows it, held to launcher/look/<screen>.png
-    const results = checkLook({ work, launcher: builtLauncher() });
+    const results = await checkLook({ work, launcher: builtLauncher() });
     assert.equal(results.length, SCREENS.length);
     differs = results.some(result => !result.same);
     assert.deepEqual(results.filter(result => !result.same), [], 'a screen differs: node launcher/look.mjs says which, and --write keeps a change that is meant');
@@ -30,6 +30,20 @@ test('the launcher draws its full-size screens with no window, and each matches 
     assert.equal(compare(moved, kept).same, false);
     assert.equal(compare(moved, kept).different, 10 * LOOK_PIXEL_SLACK);
     assert.equal(compare({ width: 640, height: 400, rgba: new Uint8Array(640 * 400 * 4) }, kept).same, false);
+  } finally {
+    if (!differs) rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("the graphics card's list draws the same screens, held to the same pictures", async () => {
+  if (!sdl3Flags()) return;
+  const work = join(LOCAL, 'tmp', 'launcher-look-card-test');
+  let differs = true;
+  try {
+    const results = await checkLook({ work, launcher: builtLauncher(), card: true });
+    assert.equal(results.length, SCREENS.length);
+    differs = results.some(result => !result.same);
+    assert.deepEqual(results.filter(result => !result.same), [], 'a screen drawn by the list differs: node launcher/look.mjs --card says which, and the pictures show where');
   } finally {
     if (!differs) rmSync(work, { recursive: true, force: true });
   }
