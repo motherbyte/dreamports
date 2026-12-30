@@ -1,6 +1,5 @@
 {
   "addresses": {
-    "CreatePlayerDataMenu": "0801175C",
     "CreateSoundTest": "0805EAB4",
     "sOptionsSelectFuncs": "080B83A8"
   }
