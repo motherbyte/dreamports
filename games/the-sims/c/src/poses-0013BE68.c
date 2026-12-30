@@ -1,7 +1,7 @@
-// Twins of the functions of The Sims's boot program, SLUS_205.73, that switching on and the logos run from 0x0013BE68
-// to 0x0013F938 and that call no other: small queries and setters, a step that blends between two vectors, and the steps
-// that keep a pose's weights and timers. Each is named by its address in the comment above it, with every value it
-// reaches where the console keeps it, as games/the-sims/c/proof/addresses/logos-poses-0013BE68.json names them.
+// Twins of the functions of The Sims's boot program, SLUS_205.73, from 0x0013BE68 to 0x0013F938 that call no other and
+// that no recording runs: small queries and setters, a step that blends between two vectors, and the steps that keep a
+// pose's weights and timers. Each is named by its address in the comment above it, with every value it reaches where
+// the console keeps it, as games/the-sims/c/proof/addresses/poses-0013BE68.json names them.
 
 #include "ps2.h"
 
@@ -28,7 +28,8 @@ typedef struct { float v[4]; } __attribute__((aligned(16))) four;
 // where the console moves sixteen bytes to or from: it leaves out an address's last four bits
 #define SIXTEEN_BYTES(at) ((four *)((u32)(at) & ~15u))
 
-/** what 0x0013C138 reaches at 0 and blends with, its four points, its blended point and two shares */
+/** what 0x0013C138 blends: the four floats it goes from, the four it goes to at 16 and the ones between at 32, with how
+ *  long it takes at 52 and how far along it is at 56 */
 typedef struct {
   four at_0, at_16, at_32;
   float at_48, at_52, at_56;
@@ -92,8 +93,9 @@ void start_0013C120(pose *object) {
   object->at_108 = 10.0f;
 }
 
-/** 0x0013C138: an object's blended direction stepped toward its second vector by the share at 56 over 52, snapping
- *  when it's all but there, and its timer at 108 brought down by the frame's step while it runs */
+/** 0x0013C138: while the word at 104 is set, four floats put between two others, as far along as the float at 56 is of
+ *  the one at 52, and made the second ones once their squared lengths are within 0.0001, with the timer at 108 brought
+ *  down by a frame. A timer that has run out, or an 8 or 9 at 448 of what 0x0035F338 holds, clears both words. */
 void blend_0013C138(pose *object) {
   u32 *counter = (u32 *)(uintptr_t)value_0035F338;
   u32 status = *(u32 *)((char *)counter + 448);
@@ -137,7 +139,8 @@ pose *found_0013CBF0(node **list, u32 value) {
   return 0;
 }
 
-/** 0x0013E518: one of an object's two poses started before a blend, from the word at 108 */
+/** 0x0013E518: a pose's point at 140 and 144 put half a unit beside the one at 36 and 44, on the side the word at 48
+ *  says, and with the word at 108 set, a move started from there, its clock from 0 to 0.5 */
 void start_pose_0013E518(pose *object) {
   float current;
   if (*(u32 *)&object->at_108 == 0) {
