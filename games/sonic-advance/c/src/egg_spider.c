@@ -5,6 +5,7 @@
 // drops to the floor shedding nuts and bolts, the water goes down a screen, and Eggman flies off.
 // Sources: SAT-R/sa1 at fdd8956, src/game/enemies/boss_4_egg_spider.c.
 #include "core.h"
+#include "division_time.h"
 #include "bosses.h"
 #include "bosses_shared.h"
 #include "boss_collision.h"
@@ -255,35 +256,6 @@ struct EggSpiderPiece {
 };
 
 #ifndef MATCHING
-// (for the console's time: the paths of libgcc's remainders, which the numbers decide, the way gba_clock_divsi3 takes
-// __divsi3's: a run up to each branch taken, from where the last one went, and back to where it was called from at
-// the end; a divisor of 0 never comes here)
-#define ROR32(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
-#define REMAINDER_GOES(last, to) \
-  do {                           \
-    TIME(from, (last), (to) + 1); \
-    from = (to);                 \
-  } while (0)
-// the loop both have, which shifts the divisor back down four bits a step, from `at` (where it zeroes r2)
-#define REMAINDER_LOOP(at)                                                          \
-  for (;;) {                                                                        \
-    r2 = 0;                                                                         \
-    if (r0 < r1) REMAINDER_GOES((at) + 0x04, (at) + 0x08);                          \
-    else r0 -= r1;                                                                  \
-    if (r0 < (r1 >> 1)) REMAINDER_GOES((at) + 0x0C, (at) + 0x1A);                   \
-    else r0 -= r1 >> 1, r2 |= ROR32(r3, 1);                                         \
-    if (r0 < (r1 >> 2)) REMAINDER_GOES((at) + 0x1E, (at) + 0x2C);                   \
-    else r0 -= r1 >> 2, r2 |= ROR32(r3, 2);                                         \
-    if (r0 < (r1 >> 3)) REMAINDER_GOES((at) + 0x30, (at) + 0x3E);                   \
-    else r0 -= r1 >> 3, r2 |= ROR32(r3, 3);                                         \
-    r12 = r3;                                                                       \
-    if (!r0) { REMAINDER_GOES((at) + 0x42, (at) + 0x4C); break; }                   \
-    r3 >>= 4;                                                                       \
-    if (!r3) { REMAINDER_GOES((at) + 0x46, (at) + 0x4C); break; }                   \
-    r1 >>= 4;                                                                       \
-    REMAINDER_GOES((at) + 0x4A, (at));                                              \
-  }
-
 // (__modsi3's path, the remainder of `num` by `den`, from where its code starts in the original)
 static void ModsiTime(s32 num, s32 den) {
   u32 r0 = (u32)num, r1 = (u32)den, r2 = 0, r3 = 1, r4, r12 = 0, from = 0x08099918;
@@ -321,40 +293,6 @@ static void ModsiTime(s32 num, s32 den) {
   // the sign of the number divided, given to the remainder
   if (num >= 0) REMAINDER_GOES(0x080999D4, 0x080999D8);
   TIME(from, 0x080999DA, BACK);
-}
-
-// (__umodsi3's path, the remainder of `num` by `den`, both unsigned, from where its code starts in the original)
-static void UmodsiTime(u32 num, u32 den) {
-  u32 r0 = num, r1 = den, r2 = 0, r3 = 1, r4, r12 = 0, from = 0x08099A60;
-
-  if (r0 < r1) {
-    TIME(0x08099A60, 0x08099A6A, BACK);
-    return;
-  }
-  REMAINDER_GOES(0x08099A68, 0x08099A6C);
-  for (r4 = 1u << 28;;) {
-    if (r1 >= r4) { REMAINDER_GOES(0x08099A74, 0x08099A80); break; }
-    if (r1 >= r0) { REMAINDER_GOES(0x08099A78, 0x08099A80); break; }
-    r1 <<= 4, r3 <<= 4;
-    REMAINDER_GOES(0x08099A7E, 0x08099A72);
-  }
-  for (r4 <<= 3;;) {
-    if (r1 >= r4) { REMAINDER_GOES(0x08099A84, 0x08099A90); break; }
-    if (r1 >= r0) { REMAINDER_GOES(0x08099A88, 0x08099A90); break; }
-    r1 <<= 1, r3 <<= 1;
-    REMAINDER_GOES(0x08099A8E, 0x08099A82);
-  }
-  REMAINDER_LOOP(0x08099A90)
-  r2 &= 0xE0000000u;
-  if (!r2) {
-    TIME(from, 0x08099AE6, BACK);
-    return;
-  }
-  REMAINDER_GOES(0x08099AE2, 0x08099AE8);
-  if (!(r2 & ROR32(r12, 3))) REMAINDER_GOES(0x08099AF0, 0x08099AF6);
-  if (!(r2 & ROR32(r12, 2))) REMAINDER_GOES(0x08099AFE, 0x08099B04);
-  if (!(r2 & ROR32(r12, 1))) REMAINDER_GOES(0x08099B0C, 0x08099B12);
-  TIME(from, 0x08099B14, BACK);
 }
 #endif
 
