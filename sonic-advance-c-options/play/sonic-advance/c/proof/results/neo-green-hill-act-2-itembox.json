@@ -1,0 +1,16 @@
+{
+  "original": "d842afa7dd1e84de08addb94a51506f1bcafd551",
+  "frames": 550,
+  "matched": 0,
+  "differs": [[0,549]],
+  "soundDiffers": [[2,549]],
+  "onlyInOriginal": 4230,
+  "shows": {"character":"Sonic"},
+  "functions": [],
+  "played": {
+    "places": 342114,
+    "ran": "7cExAQAAAMKg9U9tCF+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAALgN",
+    "code": "",
+    "used": "7cEBAQAAAICQ/q/uCAoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGA=="
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "options-menu",
+  "recordingFile": "games/sonic-advance/proof/recordings/options-menu.json",
+  "recordingSha1": "baae9ad54a103d85c5dfe1bf18127577a3e459f8",
+  "commit": "07ae31f54b97534fad4a57eb7e15f5320eadbf2a",
+  "base": "8e2a1d9a62e913d75e427728560f5ba6a04fb787",
+  "sideBySide": true,
+  "video": "1b3f3277cd3617bb686622e1418c473d449f1abb",
+  "measures": {
+    "from": 1681,
+    "to": 1980,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 2,
+    "same": 93,
+    "changed": {
+      "frame": 1741,
+      "why": "where The Options menu starts, a part main didn't prove"
+    },
+    "newFrames": 240,
+    "base": "8e2a1d9a62e913d75e427728560f5ba6a04fb787"
+  }
+}

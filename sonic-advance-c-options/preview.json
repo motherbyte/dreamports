@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2648-options-menu-c",
+  "commit": "07ae31f54b97534fad4a57eb7e15f5320eadbf2a",
+  "made": "2026-12-30T18:34:26.032Z",
+  "about": "The Options menu, in C"
+}
