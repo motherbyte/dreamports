@@ -1,6 +1,6 @@
 {
   "about": "From power-on with nothing saved: to the character select, Right to Amy and A, with Amy having reached level 12, then the course select, down to that level and A on it, then running right and jumping.",
-  "start": "unlocked=0&amy=12&select=1",
+  "start": "unlocked=0&amy=12&select=1&given=1710",
   "frames": 7566,
   "held": [
     [0,[]],
