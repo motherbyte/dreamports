@@ -433,6 +433,12 @@ jobs:
           name: launcher-handheld-${{ matrix.target }}-sonic-battle
           path: .dreamports/packages/handhelds/
           retention-days: 7
+      - run: node launcher/handhelds/build.mjs --target ${{ matrix.target }} --game mega-man --out .dreamports/packages/handhelds --docker --verify
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launcher-handheld-${{ matrix.target }}-mega-man
+          path: .dreamports/packages/handhelds/
+          retention-days: 7
 
   # skipped on a pull request, where the Mac's and Windows' jobs are (#2375)
   same:

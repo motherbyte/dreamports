@@ -1,6 +1,6 @@
 /*
  * Shared pure-C11 handheld host core for single-game builds on PS Vita, PSP,
- * and Nintendo 3DS, starting with the Game Boy Advance kit.
+ * and Nintendo 3DS, starting with the Game Boy Advance and NES kits.
  * Zero SDK headers; MIT licensed.
  *
  * SPDX-License-Identifier: MIT
@@ -13,6 +13,21 @@
 #include <stdint.h>
 #include "achievements.h"
 #include "module.h"
+
+#ifndef DP_HH_CONSOLE_GBA
+#define DP_HH_CONSOLE_GBA 1
+#endif
+#ifndef DP_HH_CONSOLE_ID
+#define DP_HH_CONSOLE_ID gba
+#endif
+#ifndef DP_HH_EXT
+#define DP_HH_EXT gba
+#endif
+#ifndef DP_HH_SOUND_RATE
+#define DP_HH_SOUND_RATE 48000
+#endif
+#define DP_HH_STR_(v) #v
+#define DP_HH_STR(v) DP_HH_STR_(v)
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,8 +56,22 @@ typedef struct dp_handheld_config {
   void (*extra_set_fn)(uint32_t index, int32_t enabled);
 } dp_handheld_config;
 
+/* Neutral buttons every host maps from its SDK; the core maps them to the console's own order. */
+enum dp_handheld_button {
+  DP_HH_BTN_A = 1u << 0,
+  DP_HH_BTN_B = 1u << 1,
+  DP_HH_BTN_L = 1u << 2,
+  DP_HH_BTN_R = 1u << 3,
+  DP_HH_BTN_SELECT = 1u << 4,
+  DP_HH_BTN_START = 1u << 5,
+  DP_HH_BTN_UP = 1u << 6,
+  DP_HH_BTN_DOWN = 1u << 7,
+  DP_HH_BTN_LEFT = 1u << 8,
+  DP_HH_BTN_RIGHT = 1u << 9
+};
+
 typedef struct dp_handheld_input {
-  uint32_t gba_buttons; /* bitmask of GBA KEYINPUT bits (A=0x1 .. L=0x200) */
+  uint32_t buttons;     /* bitmask of dp_handheld_button neutral bits */
   int menu_chord;       /* non-zero while L+R+Select+Start are all held */
   int ui_up;
   int ui_down;
@@ -81,7 +110,7 @@ void dp_handheld_trophy_counts(const dp_handheld_state *hh, uint32_t *out_earned
 /** Last setup or runtime status message (for tests and diagnostics). */
 const char *dp_handheld_status_text(const dp_handheld_state *hh);
 
-/** Advances one frame (copy scan/verification, GBA step/sound, or setup/pause UI). Returns 0 when user exits cleanly. */
+/** Advances one frame (copy scan/verification, console step/sound, or setup/pause UI). Returns 0 when user exits cleanly. */
 int dp_handheld_step(dp_handheld_state *hh, const dp_handheld_input *in);
 
 /** Latest RGBA8888 (R in low byte) video image (game framebuffer in PLAY, UI screen otherwise). */
@@ -103,6 +132,19 @@ void dp_handheld_blit_rgba8888(
   int dst_h,
   int dst_stride_pixels,
   int integer_scale
+);
+
+/** The same blitter, clearing letterbox borders only when `clear_borders` is non-zero. */
+void dp_handheld_blit_rgba8888_ex(
+  const uint32_t *src,
+  int src_w,
+  int src_h,
+  uint32_t *dst,
+  int dst_w,
+  int dst_h,
+  int dst_stride_pixels,
+  int integer_scale,
+  int clear_borders
 );
 
 /** Nearest-neighbor rotated BGR8 blitter for Nintendo 3DS top screen (`240x400` column-major hardware layout). */

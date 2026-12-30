@@ -79,7 +79,12 @@ static inline void hidTouchRead(touchPosition *pos) {
   pos->px = (u16)(m->seq_len > 0 ? m->touch_x_sequence[idx] : 0);
   pos->py = (u16)(m->seq_len > 0 ? m->touch_y_sequence[idx] : 0);
 }
-static inline void hidCircleRead(circlePosition *pos) { pos->dx = 0; pos->dy = 0; }
+static inline void hidCircleRead(circlePosition *pos) {
+  dp_mock_hh_state *m = dp_mock_hh_get();
+  int idx = m->frames_rendered < m->seq_len ? m->frames_rendered : (m->seq_len > 0 ? m->seq_len - 1 : 0);
+  pos->dx = m->seq_len > 0 ? m->circle_dx_sequence[idx] : 0;
+  pos->dy = m->seq_len > 0 ? m->circle_dy_sequence[idx] : 0;
+}
 static inline int ndspInit(void) { dp_mock_hh_get()->audio_rate = 32768; return 0; }
 static inline void ndspExit(void) {}
 static inline void ndspSetOutputMode(ndspOutputMode mode) { (void)mode; }

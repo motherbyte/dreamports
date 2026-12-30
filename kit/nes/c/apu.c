@@ -5,6 +5,12 @@
 
 #include "nes.h"
 #include "nes-kit.h"
+#if defined(__psp__) || defined(PSP) || defined(DP_APU_FAST_DOUBLE)
+#include "fast-double.h"
+#define APU_FAST_DOUBLE 1
+#else
+#define APU_FAST_DOUBLE 0
+#endif
 
 #define CPU_CLOCK_DOTS 3                 // the PPU's dots to one of the CPU's cycles
 #define RING 8192                        // samples made and not yet taken
@@ -32,7 +38,9 @@ static Pulse pulses[2];
 static struct { int control, reload, counter, reload_flag, timer, period, step, length, enabled; } tri;
 enum { TRIANGLE_HELD_BELOW = 3 };  // the longest period at which the triangle's wave doesn't move
 #define SOUND_TIME_LOST (1.7634 / 29780.5)  // of each cycle: what FCEUmm's sound drops, measured over 4,401 frames of its own
-static double lost;                      // towards the next cycle the waves don't get
+static double lost;                      // towards the cycle after the next lost one, as it stands once that's lost
+static uint64_t lost_countdown;          // cycles from now until the next lost cycle
+static uint64_t sample_end_cycle;        // absolute CPU cycle count of the next sample's end
 static uint32_t waves;                   // the cycles they did get
 static struct { Envelope envelope; int mode, timer, period, length, halt, enabled; uint16_t shift; } noise;
 static struct {
@@ -43,8 +51,10 @@ static int frame_mode, frame_cycle, frame_reset_in, frame_irq;
 // the mix's levels, as the console's resistors weigh the channels, at the loudness FCEUmm plays them
 static float pulse_mix[31], tnd_mix[203];
 static double slow, slower;              // FCEUmm's filter, which takes away what stays at one level
-static double sum;                       // the levels of the cycles the sample being made has so far
+/* Every level() value is a float multiple of 2^-30 here, so the sample's sum is an exact integer of those units. */
+static int64_t sum_q;
 static int summed;
+static double sum_denom[256];
 static uint64_t cycles;                  // CPU cycles since power-on
 static uint64_t made;                    // samples made since power-on
 static float ring[RING];
@@ -68,6 +78,17 @@ static int noise_out(void) {
 
 static float level(void) {
   return pulse_mix[pulse_out(&pulses[0]) + pulse_out(&pulses[1])] + tnd_mix[3 * TRIANGLE[tri.step] + 2 * noise_out() + dmc.level];
+}
+
+static int64_t level_q(void) {
+  float v = level();
+  uint32_t bits;
+  __builtin_memcpy(&bits, &v, 4);
+  uint32_t exp = (bits >> 23) & 0xFFu, mant = bits & 0x7FFFFFu;
+  if (!exp && !mant) return 0;
+  int shift = (int)exp - 120;
+  uint64_t m = (uint64_t)(0x800000u | mant);
+  return shift >= 0 ? (int64_t)(m << shift) : (int64_t)(m >> -shift);
 }
 
 static void envelope_clock(Envelope *e) {
@@ -122,7 +143,38 @@ static void dmc_fetch(void) {
   }
 }
 
-static void cycle(void) {
+// How many cycles on the next lost one is: SOUND_TIME_LOST is added for each cycle, and a cycle is lost each time the sum
+// comes to 1. While the sum stays under a power of two each cycle adds the same rounded step, and so many of them come to
+// exactly what adding them one by one does, so all but the last of those are added at once.
+static uint64_t lost_next(void) {
+  uint64_t count = 0;
+  double top = 1.0 / 16384;
+  for (;;) {
+    lost += SOUND_TIME_LOST;
+    count++;
+    if (lost >= 1) {
+      lost -= 1;
+      return count;
+    }
+    while (lost >= top) top *= 2;
+    double step = (lost + SOUND_TIME_LOST) - lost;
+    int more = (int)((top - lost) / step) - 1;
+    if (more > 0) {
+      lost += more * step;
+      count += (uint64_t)more;
+    }
+  }
+}
+
+static uint64_t sample_end_for(uint64_t made_count) {
+  const uint64_t denom = (uint64_t)CPU_CLOCK_DOTS * CONSOLE_SOUND_RATE;
+  uint64_t rhs = (made_count + 1) * (uint64_t)CONSOLE_CLOCK;
+  return (rhs + denom - 1) / denom;
+}
+
+static void noise_shift(void);
+
+static void cycle(int lost_now) {
   // the frame counter, in CPU cycles
   if (frame_reset_in && !--frame_reset_in) frame_cycle = 0;
   frame_cycle++;
@@ -140,9 +192,7 @@ static void cycle(void) {
   // about 1.76 cycles a frame, so its waves run that much slower than the processor. This drops the same, a cycle at
   // a time. Its triangle also keeps what's left of a step's time while the wave is stopped, by either counter or by
   // a period of 3 or less, so the next note's first step comes when that has run.
-  lost += SOUND_TIME_LOST;
-  if (lost >= 1) lost -= 1;
-  else {
+  if (!lost_now) {
     if (tri.length && tri.counter && tri.period > TRIANGLE_HELD_BELOW) {
       if (tri.timer) tri.timer--;
       else {
@@ -163,8 +213,7 @@ static void cycle(void) {
     if (noise.timer) noise.timer--;
     else {
       noise.timer = noise.period - 1;
-      int feedback = (noise.shift & 1) ^ ((noise.shift >> (noise.mode ? 6 : 1)) & 1);
-      noise.shift = (uint16_t)((noise.shift >> 1) | feedback << 14);
+      noise_shift();
     }
     waves++;
   }
@@ -190,29 +239,161 @@ static void cycle(void) {
 }
 
 static void sample_done(void) {
-  double value = summed ? sum / summed : last;
-  sum = 0;
+  double out;
+#if APU_FAST_DOUBLE
+  double value;
+  if (summed) value = fd_ratio_q30((uint64_t)sum_q, summed);
+  else value = (double)last;
+  sum_q = 0;
+  summed = 0;
+  // FCEUmm's filter (its SexyFilter): a slow average of the level, and a slower one of what's left, taken away
+  slow = fd_add(slow, fd_div_48000(fd_mul_small(fd_sub(value, slow), 94)));
+  slower = fd_add(slower, fd_div_48000(fd_mul_small(fd_sub(fd_sub(value, slow), slower), 24)));
+  out = fd_add(fd_sub(slow, value), slower);
+  uint64_t ob = fd_bits(out);
+  if (!(ob & FD_SIGN) && ob > 0x3FF0000000000000ULL) out = fd_dbl(0x3FF0000000000000ULL);
+  else if ((ob & FD_SIGN) && ob > 0xBFF0000000000000ULL) out = fd_dbl(0xBFF0000000000000ULL);
+  if (ring_count == RING) { ring_start = (ring_start + 1) % RING; ring_count--; }
+  ring[(ring_start + ring_count++) % RING] = fd_to_float(out);
+#else
+  double value;
+  if (summed) {
+    double den = summed < 256 ? sum_denom[summed] : (double)summed * 1073741824.0;
+    value = (double)sum_q / den;
+  } else value = (double)last;
+  sum_q = 0;
   summed = 0;
   // FCEUmm's filter (its SexyFilter): a slow average of the level, and a slower one of what's left, taken away
   slow += (value - slow) * 94.0 / CONSOLE_SOUND_RATE;
   slower += (value - slow - slower) * 24.0 / CONSOLE_SOUND_RATE;
-  double out = slow - value + slower;
+  out = slow - value + slower;
   if (out > 1) out = 1;
   if (out < -1) out = -1;
   if (ring_count == RING) { ring_start = (ring_start + 1) % RING; ring_count--; }
   ring[(ring_start + ring_count++) % RING] = (float)out;
+#endif
   made++;
+  sample_end_cycle = sample_end_for(made);
+}
+
+static uint64_t frame_next_distance(void) {
+  uint64_t limit = frame_reset_in > 0 ? (uint64_t)frame_reset_in : UINT64_MAX;
+  uint64_t c = (uint64_t)frame_cycle;
+  uint64_t best = UINT64_MAX;
+  static const uint64_t early[3] = { 7457, 14913, 22371 };
+  for (int i = 0; i < 3; i++)
+    if (early[i] > c && early[i] - c < limit && early[i] - c < best) best = early[i] - c;
+  uint64_t last = frame_mode ? 37281 : 29829, wrap = frame_mode ? 37282 : 29830;
+  if (last > c && last - c < limit && last - c < best) best = last - c;
+  if (wrap > c && wrap - c < limit && wrap - c < best) best = wrap - c;
+  if (c >= wrap && best > 1) best = 1;
+  if (frame_reset_in > 0 && limit < best) best = limit;
+  return best;
+}
+
+static int pulse_audible(const Pulse *p) {
+  if (!p->length || pulse_muted(p)) return 0;
+  return (p->envelope.constant ? p->envelope.period : p->envelope.decay) != 0;
+}
+
+static int noise_audible(void) {
+  if (!noise.length) return 0;
+  return (noise.envelope.constant ? noise.envelope.period : noise.envelope.decay) != 0;
+}
+
+static uint64_t pulse_next_nonlost(const Pulse *p, uint32_t waves_now) {
+  uint64_t ticks = (uint64_t)p->timer + 1;
+  return (waves_now & 1u) ? 2 * ticks : 2 * ticks - 1;
+}
+
+static void pulse_advance(Pulse *p, int ticks) {
+  if (ticks <= 0) return;
+  if (ticks <= p->timer) { p->timer -= ticks; return; }
+  int rem = ticks - p->timer, span = p->period + 1;
+  int actions = 1 + (rem - 1) / span;
+  p->timer = p->period - ((rem - 1) % span);
+  p->step = (p->step + actions) & 7;
+}
+
+static void noise_shift(void) {
+  int feedback = (noise.shift & 1) ^ ((noise.shift >> (noise.mode ? 6 : 1)) & 1);
+  noise.shift = (uint16_t)((noise.shift >> 1) | feedback << 14);
+}
+
+static void noise_advance(int ticks) {
+  if (ticks <= 0) return;
+  if (ticks <= noise.timer) { noise.timer -= ticks; return; }
+  int rem = ticks - noise.timer, span = noise.period;
+  int actions = 1 + (rem - 1) / span;
+  noise.timer = (noise.period - 1) - ((rem - 1) % span);
+  for (int i = 0; i < actions; i++) noise_shift();
+}
+
+static void advance_nonlost(uint64_t k, int64_t level_now) {
+  if (!k) return;
+  sum_q += level_now * (int64_t)k;
+  summed += (int)k;
+  cycles += k;
+  if (frame_reset_in) frame_reset_in -= (int)k;
+  frame_cycle += (int)k;
+  if (tri.length && tri.counter && tri.period > TRIANGLE_HELD_BELOW) tri.timer -= (int)k;
+  int ticks = (int)((k + ((waves & 1u) ? 0 : 1)) / 2);
+  pulse_advance(&pulses[0], ticks);
+  pulse_advance(&pulses[1], ticks);
+  noise_advance((int)k);
+  dmc.timer -= (int)k;
+  waves += (uint32_t)k;
+  lost_countdown -= k;
 }
 
 void nes_apu_run_to(uint64_t dots) {
   uint64_t until = dots / CPU_CLOCK_DOTS;
+  int64_t cur_level = level_q();
   while (cycles < until) {
-    cycle();
-    sum += level();
+    uint64_t inf = UINT64_MAX / 4;
+    uint64_t d_lost = lost_countdown;
+    uint64_t d_frame = frame_next_distance();
+    uint64_t d_dmc = (uint64_t)dmc.timer + 1;
+    uint64_t d_sample = sample_end_cycle > cycles ? sample_end_cycle - cycles : 1;
+    uint64_t max_nonlost = lost_countdown - 1;
+    uint64_t d_tri = inf, d_noise = inf, d_p0 = inf, d_p1 = inf;
+    if (tri.length && tri.counter && tri.period > TRIANGLE_HELD_BELOW) {
+      uint64_t d = (uint64_t)tri.timer + 1;
+      if (d <= max_nonlost) d_tri = d;
+    }
+    if (noise_audible()) {
+      uint64_t d = (uint64_t)noise.timer + 1;
+      if (d <= max_nonlost) d_noise = d;
+    }
+    if (pulse_audible(&pulses[0])) {
+      uint64_t d = pulse_next_nonlost(&pulses[0], waves);
+      if (d <= max_nonlost) d_p0 = d;
+    }
+    if (pulse_audible(&pulses[1])) {
+      uint64_t d = pulse_next_nonlost(&pulses[1], waves);
+      if (d <= max_nonlost) d_p1 = d;
+    }
+    uint64_t dt = d_lost;
+    if (d_frame < dt) dt = d_frame;
+    if (d_dmc < dt) dt = d_dmc;
+    if (d_sample < dt) dt = d_sample;
+    if (d_tri < dt) dt = d_tri;
+    if (d_noise < dt) dt = d_noise;
+    if (d_p0 < dt) dt = d_p0;
+    if (d_p1 < dt) dt = d_p1;
+    uint64_t remaining = until - cycles;
+    if (dt > remaining) {
+      advance_nonlost(remaining, cur_level);
+      break;
+    }
+    if (dt > 1) advance_nonlost(dt - 1, cur_level);
+    int lost_now = lost_countdown == 1 ? 1 : 0;
+    cycle(lost_now);
+    cur_level = level_q();
+    sum_q += cur_level;
     summed++;
-    // a sample is done once the time reaches its end: sample n ends at (n + 1) / CONSOLE_SOUND_RATE seconds
-    uint64_t at = cycles * CPU_CLOCK_DOTS;
-    if (at * CONSOLE_SOUND_RATE >= (made + 1) * (uint64_t)CONSOLE_CLOCK) sample_done();
+    lost_countdown = lost_now ? lost_next() : lost_countdown - 1;
+    if (cycles == sample_end_cycle) sample_done();
   }
 }
 
@@ -357,13 +538,16 @@ void nes_apu_power(void) {
   dmc.silent = 1;
   frame_mode = frame_cycle = frame_reset_in = frame_irq = 0;
   lost = 0;
+  lost_countdown = lost_next();
   waves = 0;
   cycles = made = 0;
-  sum = 0;
+  sample_end_cycle = sample_end_for(0);
+  sum_q = 0;
   summed = 0;
   ring_start = ring_count = 0;
+  for (int i = 0; i < 256; i++) sum_denom[i] = (double)i * 1073741824.0;
   // the filter starts where the mix sits at power-on: the triangle at the top of its wave
-  slow = level();
+  slow = (double)level_q() * (1.0 / 1073741824.0);
   slower = 0;
   last = 0;
 }

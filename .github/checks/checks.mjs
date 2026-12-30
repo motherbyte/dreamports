@@ -270,6 +270,7 @@ export const LAUNCHER = [...new Set([
   'launcher/',
   'kit/c/',
   'kit/gba/c/',
+  'kit/nes/c/',
   'kit/copy/',
   'kit/consoles.js',
   'kit/gba/report.js',

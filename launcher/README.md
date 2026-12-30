@@ -53,8 +53,8 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | [`radicle-seed.mjs`](radicle-seed.mjs) | Live public Radicle seed verifier: resolves `rad:z4RM3Dzp3YbfKwRXg2Y98cVrXn13P` against both `iris.radicle.xyz` and `seed.radicle.garden` over HTTPS via [`downloads.c`](downloads.c), confirms byte-for-byte SHA-256 parity with repository files, and tests failover from a live Radicle seed into a signed folder release |
 | [`packaging/`](packaging/icons.mjs) | La Plata dolphin icon generator (`icon_dump.c`, `icons.mjs`), Freedesktop `.desktop` + AppStream metainfo + Flatpak manifest (`net.dreamports.Launcher.yml`), and Windows `.rc`/DPI+UTF-8 manifest/per-user NSIS script (`installer.nsi`) |
 | [`android/`](android/build.mjs) | Gradle-free Android APK builder (`build.mjs`, `AndroidManifest.xml`, `DreamportsActivity.java`), 16 KB aligned ELF64 / `DT_NEEDED` verifier, JNI HTTPS bridge, and `android-arm64`/`android-x64` target support |
-| [`handhelds/`](handhelds/build.mjs), [`host/vita.c`](host/vita.c), [`host/psp.c`](host/psp.c), [`host/3ds.c`](host/3ds.c) | Per-game native runtime (`handheld_core.{h,c}`, FAT32-safe save/achievements writes, GBA video/audio scaling & setup/pause menus), platform hosts, and `.vpk` / `EBOOT.PBP` / `.3dsx`+`.smdh` packagers for PS Vita, PSP, and Nintendo 3DS |
-| [`test_loader.c`](test_loader.c), [`test_gpu.c`](test_gpu.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_profile_archive.c`](test_profile_archive.c), [`test_sync.c`](test_sync.c), [`test_report.c`](test_report.c), [`test_viewer.c`](test_viewer.c), [`test_look.c`](test_look.c), [`test_touch.c`](test_touch.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c), [`test_downloads.c`](test_downloads.c), [`test_handhelds.c`](test_handhelds.c), [`test_overlay_native.c`](test_overlay_native.c) | Headless tests covering ABI handshake/saves, 3D GPU pipelines, pull-based audio resampler, copies/disc hashing/setup UI, profile persistence, `.dpprofile` archive security, sync, problem reports, Asset Viewer, PNG/WebP/Monocraft/catalog/look UI, touch controls, Light/Dark themes, controls, achievements, Ed25519 downloads, handheld SDKs, and `1280x760` native overlay UIs + Inspect ViewBar |
+| [`handhelds/`](handhelds/build.mjs), [`host/vita.c`](host/vita.c), [`host/psp.c`](host/psp.c), [`host/3ds.c`](host/3ds.c) | Per-game native runtime (`handheld_core.{h,c}`, FAT32-safe save/achievements writes, GBA/NES video/audio scaling & setup/pause menus), platform hosts, and `.vpk` / `EBOOT.PBP` / `.3dsx`+`.smdh` packagers for PS Vita, PSP, and Nintendo 3DS |
+| [`test_loader.c`](test_loader.c), [`test_gpu.c`](test_gpu.c), [`test_audio.c`](test_audio.c), [`test_copies.c`](test_copies.c), [`test_profile.c`](test_profile.c), [`test_profile_archive.c`](test_profile_archive.c), [`test_sync.c`](test_sync.c), [`test_report.c`](test_report.c), [`test_viewer.c`](test_viewer.c), [`test_look.c`](test_look.c), [`test_touch.c`](test_touch.c), [`test_theme.c`](test_theme.c), [`test_controls.c`](test_controls.c), [`test_catalog.c`](test_catalog.c), [`test_achievements.c`](test_achievements.c), [`test_downloads.c`](test_downloads.c), [`test_handhelds.c`](test_handhelds.c), [`test_handhelds_nes.c`](test_handhelds_nes.c), [`test_overlay_native.c`](test_overlay_native.c) | Headless tests covering ABI handshake/saves, 3D GPU pipelines, pull-based audio resampler, copies/disc hashing/setup UI, profile persistence, `.dpprofile` archive security, sync, problem reports, Asset Viewer, PNG/WebP/Monocraft/catalog/look UI, touch controls, Light/Dark themes, controls, achievements, Ed25519 downloads, handheld SDKs, and `1280x760` native overlay UIs + Inspect ViewBar |
 
 ## Building and running
 
@@ -80,18 +80,25 @@ Run `node launcher/package.mjs --out .dreamports/packages --verify` to build sel
 
 ## Handheld per-game builds (PS Vita, PSP, Nintendo 3DS)
 
-Build one standalone package per direct-C Game Boy Advance Dreamport (no ROM or game asset is ever bundled; players place their own `.gba` copy in the folder shown on the setup screen):
+Build one standalone package per direct-C Game Boy Advance or NES Dreamport (no ROM or game asset is ever bundled; players place their own `.gba` or `.nes` copy in the folder shown on the setup screen):
 
 ```bash
 node launcher/handhelds/build.mjs --target vita --game sonic-battle [--docker] --verify
-node launcher/handhelds/build.mjs --target psp  --game sonic-battle [--docker] --verify
-node launcher/handhelds/build.mjs --target 3ds  --game sonic-battle [--docker] --verify
+node launcher/handhelds/build.mjs --target psp  --game mega-man [--docker] --verify
+node launcher/handhelds/build.mjs --target 3ds  --game mega-man [--docker] --verify
 ```
 
 Expected copy folders and artifacts on hardware or emulator:
-- **PS Vita (`<game>.vpk`)**: `ux0:data/dreamports/<game>/` (960x544 CDRAM RGBA8888, 3x integer scale or fullscreen fit, 48 kHz `sceAudioOut`).
-- **PSP (`EBOOT.PBP`)**: `ms0:/PSP/GAME/<game>/` or `ms0:/dreamports/<game>/` (480x272 GU/display 512-stride RGBA8888, Allegrex MIPS32 coroutine stack switch in `kit/c/pause.c`, 44.1 kHz `sceAudio`).
+- **PS Vita (`<game>.vpk`)**: `ux0:data/dreamports/<game>/` (960x544 CDRAM RGBA8888, integer or fullscreen fit scaling, 48 kHz `sceAudioOut`).
+- **PSP (`EBOOT.PBP`)**: `ms0:/PSP/GAME/<game>/` or `ms0:/dreamports/<game>/` (480x272 display with 512 stride RGBA8888, Allegrex MIPS32 coroutine stack switch in `kit/c/pause.c`, 333 MHz CPU clock, 44.1 kHz `sceAudio`).
 - **Nintendo 3DS (`<game>.3dsx` + `<game>.smdh`)**: `sdmc:/3ds/dreamports/<game>/` (rotated 240x400 BGR8 top screen, 320x240 bottom touch menu for extras/scaling/trophies/save & exit, 32,768 Hz `ndsp` audio).
+
+NES games run on the plain kit path and resample their 48 kHz sound to the device's rate. Other direct-C consoles need only an entry in `HANDHELD_CONSOLES` in `launcher/handhelds/build.mjs` (name, short label, example game, copy extension and kit kind).
+
+Measured packages and runtime (Mega Man, built with the Docker SDK images `vitasdk/vitasdk`, `pspdev/pspdev` and `devkitpro/devkitarm`):
+- **PS Vita**: 170,298-byte `.vpk` (318,622-byte `eboot.bin`), 520,920-byte heap runtime state and two 960x544 framebuffers (4,177,920 bytes) inside 512 MB memory.
+- **PSP**: 300,241-byte `EBOOT.PBP` (297,380-byte ELF, 619,440-byte LOAD memory), 520,920-byte heap runtime state and two 512-stride 480x272 framebuffers (1,114,112 bytes), about 2.25 MB in all. In PPSSPPHeadless 2.0.2 at 333 MHz, Mega Man's title averaged 10.2 ms over 600 frames, Ghosts'n Goblins 12.2 ms over 2,440 frames (15.2 ms worst 60-frame window), and Sonic Battle 45.0 ms over 1,500 frames. Memory figures for the devices: PSP 24–32 MB for a program (64 MB on later models, [docs/CONSOLES.md](../docs/CONSOLES.md)), PS Vita 512 MB, Nintendo 3DS 64/128 MB.
+- **Nintendo 3DS**: 235,208-byte `.3dsx` plus 14,016-byte `.smdh`, 520,920-byte heap runtime state and top/bottom framebuffers (518,400 bytes).
 
 ## Signed modules and key rotation
 

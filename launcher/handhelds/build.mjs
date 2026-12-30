@@ -1,7 +1,7 @@
 /*
  * Per-game native packager and verifier for PlayStation Vita (.vpk),
  * PlayStation Portable (EBOOT.PBP), and Nintendo 3DS (.3dsx + .smdh),
- * starting with Game Boy Advance Dreamports.
+ * starting with Game Boy Advance and NES Dreamports.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -30,6 +30,13 @@ const DOCKER_IMAGES = {
   vita: 'vitasdk/vitasdk:latest',
   psp: 'pspdev/pspdev:latest',
   '3ds': 'devkitpro/devkitarm:latest',
+};
+
+// Consoles whose C kits build on the handheld hosts. A console with a plain kit (no GBA-only sound or vblank calls)
+// needs only its name, short label, example game and copy extension here.
+const HANDHELD_CONSOLES = {
+  gba: { name: 'Game Boy Advance', label: 'GBA', example: 'sonic-battle', ext: '.gba', kit: 'gba' },
+  nes: { name: 'NES', label: 'NES', example: 'mega-man', ext: '.nes', kit: 'plain' },
 };
 
 const CRC_TABLE = (() => {
@@ -312,7 +319,7 @@ export function verify3dsx(dsxPath, smdhPath) {
 }
 
 /**
- * Generates `module-meta.h` + `handheld_entry.c` for a Game Boy Advance C Dreamport
+ * Generates `module-meta.h` + `handheld_entry.c` for a supported C Dreamport
  * and collects exact compiler source/include lists without bundling any ROM.
  */
 export async function generateHandheldSources(gameId, target, outDir) {
@@ -320,12 +327,17 @@ export async function generateHandheldSources(gameId, target, outDir) {
   if (!existsSync(gameFolder)) throw new Error(`Missing game C folder: ${gameFolder}`);
 
   const meta = await gameModuleMeta(gameFolder);
-  if (meta.consoleId !== 'gba') {
-    throw new Error(`${gameId} targets ${meta.consoleId}; handheld Step 29 builds Game Boy Advance (gba) kit games first.`);
+  const handheld = HANDHELD_CONSOLES[meta.consoleId];
+  if (!handheld) {
+    const supported = Object.entries(HANDHELD_CONSOLES)
+      .map(([id, each]) => `${each.name} (${id})`)
+      .join(' and ');
+    const examples = Object.values(HANDHELD_CONSOLES).map(each => each.example).join(' and ');
+    throw new Error(`${gameId} targets ${meta.consoleId}; handheld Step 29 builds direct-C ${supported} kit games such as ${examples}.`);
   }
   const parts = await partsOf(gameFolder);
   if (parts.twins) {
-    throw new Error(`${gameId} uses console-fixed addresses (wasm2c); select a direct-C GBA game such as sonic-battle.`);
+    throw new Error(`${gameId} uses console-fixed addresses (wasm2c); select a direct-C ${handheld.name} game such as ${handheld.example}.`);
   }
 
   const hasExtraSet = parts.own.some(f => /\bdp_extra_set\s*\(/.test(readFileSync(f, 'utf8')));
@@ -361,7 +373,13 @@ export async function generateHandheldSources(gameId, target, outDir) {
     ...parts.libraries.flatMap(lib => lib.files),
   ];
 
-  const defines = parts.flags.filter(f => f.startsWith('-D'));
+  const defines = [
+    ...parts.flags.filter(f => f.startsWith('-D')),
+    `-DDP_HH_CONSOLE_GBA=${handheld.kit === 'gba' ? 1 : 0}`,
+    `-DDP_HH_CONSOLE_ID=${meta.consoleId}`,
+    `-DDP_HH_EXT=${handheld.ext.replace(/^\./, '')}`,
+    `-DDP_HH_SOUND_RATE=${Math.round(meta.soundRate)}`,
+  ];
   const includes = [...new Set([LAUNCHER_DIR, ...parts.folders, join(gameFolder, 'src'), outDir])];
   return {
     meta: fullMeta,
@@ -415,7 +433,7 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
     );
     cc = 'psp-gcc';
     cflags = '-std=gnu11 -O2 -G0 -fwrapv -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -I "$PSPSDK/include"';
-    lflags = '-G0 -L "$PSPSDK/lib" -lpspdisplay -lpspge -lpspctrl -lpspaudio -lpspuser -lm';
+    lflags = '-G0 -L "$PSPSDK/lib" -lpspdisplay -lpspge -lpspctrl -lpspaudio -lpsppower -lpspuser -lm';
   } else {
     lines.push(
       'DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"',
@@ -462,7 +480,7 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
     mkdirSync(dirname(smdh), { recursive: true });
     writeFileSync(icon, makeHandheldIconPng(48, 48));
     lines.push(
-      `smdhtool --create ${shQuote(plan.meta.title)} ${shQuote('Dreamports GBA Dreamport')} ${shQuote('Dreamports')} ${shQuote(toContainer(icon))} ${shQuote(toContainer(smdh))}`,
+      `smdhtool --create ${shQuote(plan.meta.title)} ${shQuote(`Dreamports ${(HANDHELD_CONSOLES[plan.meta.consoleId] ?? HANDHELD_CONSOLES.gba).label} Dreamport`)} ${shQuote('Dreamports')} ${shQuote(toContainer(icon))} ${shQuote(toContainer(smdh))}`,
       `if ! out=$(3dsxtool ${shQuote(toContainer(elf))} ${shQuote(toContainer(artifactOut))} --smdh=${shQuote(toContainer(smdh))} 2>&1); then`,
       `  printf '%s\\n' "$out" >&2`,
       `  hex=$(printf '%s\\n' "$out" | sed -n 's/.*relSrc=\\([0-9A-Fa-f]*\\).*/\\1/p' | head -n 1)`,

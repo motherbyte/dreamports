@@ -15,7 +15,7 @@ import {
   verifyVpk,
   vitaTitleId,
 } from '../../launcher/handhelds/build.mjs';
-import { COMPUTER_FLAGS, LAUNCHER_DIR } from '../lib/c.mjs';
+import { COMPUTER_FLAGS, LAUNCHER_DIR, cKit } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { deflateRawSync } from 'node:zlib';
 
@@ -101,6 +101,7 @@ test('Vita, PSP, and 3DS hosts compile cleanly with desktop mock SDKs and pass 6
       '-I', join(REPO, 'kit', 'c'),
       '-I', join(REPO, 'kit', 'gba', 'c'),
     ];
+    const consoleDefines = ['-DDP_HH_CONSOLE_GBA=1', '-DDP_HH_CONSOLE_ID=gba', '-DDP_HH_EXT=gba'];
 
     const objs = [];
     for (let i = 0; i < strictSources.length; i++) {
@@ -110,6 +111,7 @@ test('Vita, PSP, and 3DS hosts compile cleanly with desktop mock SDKs and pass 6
         '-std=c11', '-O2', ...COMPUTER_FLAGS,
         '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
         ...stackFlag,
+        ...consoleDefines,
         '-DDP_HANDHELD_MOCK', '-DDP_TEST_FAT32_SWAP',
         ...includes, '-c', strictSources[i], '-o', obj,
       ], { encoding: 'utf8', maxBuffer: 1 << 24 });
@@ -140,6 +142,82 @@ test('Vita, PSP, and 3DS hosts compile cleanly with desktop mock SDKs and pass 6
   }
 });
 
+test('NES C kit hosts compile cleanly with desktop mock SDKs and pass picture, buttons, resampled sound, save and setup checks', () => {
+  const work = join(LOCAL, 'tmp', `launcher-handhelds-nes-c-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const outBin = join(work, process.platform === 'win32' ? 'test_handhelds_nes.exe' : 'test_handhelds_nes');
+    const stackFlag = (process.platform !== 'darwin' && (/gcc/i.test(cc) || (process.platform === 'linux' && cc === 'cc')))
+      ? ['-Wstack-usage=32768']
+      : [];
+    const strictSources = [
+      join(LAUNCHER_DIR, 'test_handhelds_nes.c'),
+      join(LAUNCHER_DIR, 'handhelds', 'handheld_core.c'),
+      join(LAUNCHER_DIR, 'handhelds', 'mock_sdk', 'dp_mock_handheld.c'),
+      join(LAUNCHER_DIR, 'host', 'vita.c'),
+      join(LAUNCHER_DIR, 'host', 'psp.c'),
+      join(LAUNCHER_DIR, 'host', '3ds.c'),
+      join(LAUNCHER_DIR, 'disc_hash.c'),
+      join(LAUNCHER_DIR, 'achievements.c'),
+      join(LAUNCHER_DIR, 'theme.c'),
+    ];
+    const nesKit = cKit('nes');
+    const kitSources = [
+      ...nesKit.sources.filter(f => !f.endsWith('libc.c')),
+      join(REPO, 'kit', 'c', 'host.c'),
+    ];
+    const includes = [
+      '-I', LAUNCHER_DIR,
+      '-I', join(LAUNCHER_DIR, 'handhelds', 'mock_sdk'),
+      '-I', join(LAUNCHER_DIR, 'handhelds', 'mock_sdk', 'vita'),
+      '-I', join(LAUNCHER_DIR, 'handhelds', 'mock_sdk', 'psp'),
+      '-I', join(LAUNCHER_DIR, 'handhelds', 'mock_sdk', '3ds'),
+      ...nesKit.folders.flatMap(f => ['-I', f]),
+    ];
+    const consoleDefines = ['-DDP_HH_CONSOLE_GBA=0', '-DDP_HH_CONSOLE_ID=nes', '-DDP_HH_EXT=nes', '-DDP_HH_SOUND_RATE=48000'];
+
+    const objs = [];
+    for (let i = 0; i < strictSources.length; i++) {
+      const obj = join(work, `strict_${i}.o`);
+      objs.push(obj);
+      const res = spawnSync(cc, [
+        '-std=c11', '-O2', ...COMPUTER_FLAGS,
+        '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        ...stackFlag,
+        ...consoleDefines,
+        '-DDP_HANDHELD_MOCK', '-DDP_TEST_FAT32_SWAP',
+        ...includes, '-c', strictSources[i], '-o', obj,
+      ], { encoding: 'utf8', maxBuffer: 1 << 24 });
+      assert.equal(res.status, 0, `${cc} failed compiling ${strictSources[i]}:\n${res.stderr}`);
+      assert.equal((res.stderr || '').trim(), '', `warnings compiling ${strictSources[i]}:\n${res.stderr}`);
+    }
+    for (let i = 0; i < kitSources.length; i++) {
+      const obj = join(work, `kit_${i}.o`);
+      objs.push(obj);
+      const res = spawnSync(cc, [
+        '-std=c11', '-O2', '-fwrapv', ...COMPUTER_FLAGS,
+        '-Wall', '-Wextra', '-Wno-unused-parameter',
+        ...stackFlag,
+        '-DDP_TEST_FAT32_SWAP',
+        ...includes, '-c', kitSources[i], '-o', obj,
+      ], { encoding: 'utf8', maxBuffer: 1 << 24 });
+      assert.equal(res.status, 0, `${cc} failed compiling ${kitSources[i]}:\n${res.stderr}`);
+      assert.equal((res.stderr || '').trim(), '', `warnings compiling ${kitSources[i]}:\n${res.stderr}`);
+    }
+
+    const link = spawnSync(cc, ['-o', outBin, ...objs, '-lm'], { encoding: 'utf8', maxBuffer: 1 << 24 });
+    assert.equal(link.status, 0, `${cc} link failed:\n${link.stderr}`);
+
+    const runDir = join(work, 'run');
+    const run = spawnSync(outBin, [runDir], { encoding: 'utf8', maxBuffer: 1 << 24 });
+    assert.equal(run.status, 0, `${outBin} failed:\n${run.stdout}\n${run.stderr}`);
+    assert.match(run.stdout, /handheld NES tests passed/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test('Handheld metadata codegen, SFO/PBP/VPK/3DSX packagers and verifiers behave cleanly', async () => {
   const tid = vitaTitleId('sonic-battle');
   assert.match(tid, /^DPGM\d{5}$/);
@@ -164,8 +242,26 @@ test('Handheld metadata codegen, SFO/PBP/VPK/3DSX packagers and verifiers behave
     const plan = await generateHandheldSources('sonic-battle', 'vita', genDir);
     assert.equal(plan.meta.gameId, 'sonic-battle');
     assert.equal(plan.meta.consoleId, 'gba');
+    assert.ok(plan.defines.includes('-DDP_HH_CONSOLE_GBA=1'));
     assert.ok(plan.gameSources.length > 0 && plan.kitSources.length > 0);
-    await assert.rejects(() => generateHandheldSources('ghosts-n-goblins', 'vita', genDir), /Game Boy Advance/);
+
+    // NES direct-C games build too, with the plain-kit compile path and .nes extension.
+    const nesPlan = await generateHandheldSources('ghosts-n-goblins', 'vita', join(work, 'gen-nes'));
+    assert.equal(nesPlan.meta.gameId, 'ghosts-n-goblins');
+    assert.equal(nesPlan.meta.consoleId, 'nes');
+    assert.equal(nesPlan.meta.screenWidth, 256);
+    assert.equal(nesPlan.meta.screenHeight, 240);
+    assert.ok(nesPlan.defines.includes('-DDP_HH_CONSOLE_GBA=0'));
+    assert.ok(nesPlan.defines.includes('-DDP_HH_CONSOLE_ID=nes'));
+    assert.ok(nesPlan.defines.includes('-DDP_HH_EXT=nes'));
+    assert.ok(nesPlan.kitSources.some(f => f.endsWith(join('kit', 'nes', 'c', 'nes.c'))));
+    assert.ok(nesPlan.gameSources.some(f => f.endsWith(join('ghosts-n-goblins', 'c', 'src', 'main.c'))));
+
+    // A console with no handheld path yet is still refused, naming the ones that work.
+    await assert.rejects(() => generateHandheldSources('the-sims', 'vita', genDir), /targets ps2;.*Game Boy Advance \(gba\) and NES \(nes\).*sonic-battle and mega-man/);
+    // Games with console-fixed addresses are refused too, naming a direct-C game that does build.
+    const twinsGame = 'sonic-advance';
+    await assert.rejects(() => generateHandheldSources(twinsGame, 'vita', genDir), /console-fixed addresses.*sonic-battle/);
 
     // Verify .vpk checks
     const vpkPath = join(work, 'test.vpk');
