@@ -10,10 +10,10 @@ Both numbers are of the game's version in C, the language every Dreamport is wri
 
 | Game | Console | Code ported | Gameplay proven | Lead | Try it |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [77.33%](../games/sonic-advance/README.md) | [59.75%, 33 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
+| [Sonic Advance](../games/sonic-advance/c/) | Game Boy Advance | [80.23%](../games/sonic-advance/README.md) | [63.23%, 37 of 40 parts](../docs/progress/sonic-advance-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) |
 | [Ghosts'n Goblins](../games/ghosts-n-goblins/c/) | NES | [48.08%](../games/ghosts-n-goblins/README.md) | [42.86%, 6 of 14 parts](../docs/progress/ghosts-n-goblins-c.svg) | klaudito70 | [▶&nbsp;Play](https://dreamports.net/play/ghosts-n-goblins/) |
 | [Sonic Battle](../games/sonic-battle/c/) | Game Boy Advance | [31.27%](../games/sonic-battle/README.md) | [9.12%, 7 of 20 parts](../docs/progress/sonic-battle-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) |
-| [The Sims](../games/the-sims/c/) | PlayStation 2 | [3.07%](../games/the-sims/README.md) | [0%, 0 of 13 parts](../docs/progress/the-sims-c.svg) | SofiaGenchi | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
+| [The Sims](../games/the-sims/c/) | PlayStation 2 | [3.28%](../games/the-sims/README.md) | [0%, 0 of 13 parts](../docs/progress/the-sims-c.svg) | SofiaGenchi | [▶&nbsp;Play](https://dreamports.net/play/the-sims/) |
 | [Mega Man](../games/mega-man/c/) | NES | [2.32%](../games/mega-man/README.md) | [7.69%, 1 of 13 parts](../docs/progress/mega-man-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/mega-man/) |
 | [Sonic Advance 3](../games/sonic-advance-3/c/) | Game Boy Advance | [0.46%](../games/sonic-advance-3/README.md) | [0.56%, 1 of 67 parts](../docs/progress/sonic-advance-3-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) |
 | [Crash Bandicoot Purple: Ripto's Rampage](../games/crash-bandicoot-purple/c/) | Game Boy Advance | [0%](../games/crash-bandicoot-purple/README.md) | [0%, 0 of 24 parts](../docs/progress/crash-bandicoot-purple-c.svg) | NahuelGenchi | [▶&nbsp;Play](https://dreamports.net/play/crash-bandicoot-purple/) |
