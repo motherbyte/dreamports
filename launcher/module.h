@@ -37,6 +37,9 @@ extern "C" {
 /** Optional entrypoint symbol reporting whether this C port actually handles `dp_extra_set` toggles. */
 #define DP_MODULE_EXTRAS_SUPPORT_SYMBOL "dp_module_extras_supported"
 
+/** Optional entrypoint symbol giving what the first player's two controller motors are doing now. */
+#define DP_MODULE_RUMBLE_SYMBOL "dp_module_rumble"
+
 #if defined(_WIN32)
 #ifdef DP_MODULE_BUILDING
 #define DP_MODULE_API __declspec(dllexport)
@@ -245,6 +248,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *main_copy_path
 
 typedef int (*dp_module_set_view_fn)(int width, int height);
 typedef int (*dp_module_extras_supported_fn)(void);
+typedef int (*dp_module_rumble_fn)(uint8_t *out_small, uint8_t *out_large);
 
 /** Wire/command format returned by dp_module_draw_list. */
 typedef enum dp_draw_list_format {
@@ -293,6 +297,12 @@ DP_MODULE_API void dp_module_state_restored(void);
  * GPU draw list. Returns 1 and populates out_view when available, or 0.
  */
 DP_MODULE_API int dp_module_draw_list(dp_draw_list_view *out_view);
+
+/**
+ * Optional entrypoint exported by a module whose console has controller motors the kit knows. Writes the first
+ * player's small motor (0 or 1) and large motor (0 to 255) and returns 1, or returns 0 when the console has none.
+ */
+DP_MODULE_API int dp_module_rumble(uint8_t *out_small, uint8_t *out_large);
 
 #ifdef __cplusplus
 }

@@ -73,6 +73,7 @@ typedef struct dp_host_events {
   int menu_pressed;
   int sheet_toggle;
   int background_requested;
+  int unfocused; /* 1 from when another window takes the keyboard, or this one is minimized, until it comes back */
   int report_pressed;
   int viewer_pressed;
   dp_input input;
@@ -406,6 +407,9 @@ int dp_host_rumble(dp_host *host, uint16_t low_frequency, uint16_t high_frequenc
 
 /** Triggers controller rumble on port `0..3` (P1..P4) respecting rumble level (returns 1 if started, 0 otherwise). */
 int dp_host_rumble_port(dp_host *host, int port, uint16_t low_frequency, uint16_t high_frequency, uint32_t duration_ms);
+
+/** Stops controller rumble on the active gamepad at once, even when rumble is off. */
+void dp_host_rumble_stop(dp_host *host);
 
 typedef void (*dp_host_window_fn)(const dp_window_place *place, void *userdata);
 

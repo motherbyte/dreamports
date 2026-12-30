@@ -381,6 +381,29 @@ int dp_controls_has_game_overrides(
  */
 uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_dir, uint64_t *next_ms);
 
+/** How often the launcher repeats a rumble request while a motor is on, in milliseconds. */
+#define DP_RUMBLE_REFRESH_MS 100u
+/** How long each rumble request lasts, in milliseconds, so a missed stop ends by itself. */
+#define DP_RUMBLE_DURATION_MS 250u
+
+/**
+ * Decides whether the launcher sends the game's motors to the controller now. `was_small` (0 or 1) and `was_large`
+ * (0 to 255) are what the game asked for last, `small` and `large` what it asks for now, and `since_ms` how long ago
+ * the last request was sent. Sends at once when either changes, again every DP_RUMBLE_REFRESH_MS while a motor is on,
+ * and a stop once when both go to 0. Returns 1 and fills the SDL3 frequencies and duration to send, or 0 to send
+ * nothing. SDL3's low frequency is the large motor and its high frequency the small one.
+ */
+int dp_rumble_decide(
+  uint8_t was_small,
+  uint8_t was_large,
+  uint8_t small,
+  uint8_t large,
+  uint64_t since_ms,
+  uint16_t *out_low_frequency,
+  uint16_t *out_high_frequency,
+  uint32_t *out_duration_ms
+);
+
 #ifdef __cplusplus
 }
 #endif

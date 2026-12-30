@@ -49,6 +49,17 @@ const readOriginalOf = game => {
 export const C_BASE = fileURLToPath(new URL('../../kit/c/', import.meta.url));
 export const LAUNCHER_DIR = fileURLToPath(new URL('../../launcher/', import.meta.url));
 export const sharedLibExt = (target = process.platform) => (target === 'win32' ? '.dll' : target === 'darwin' ? '.dylib' : '.so');
+/** Flags to build a shared library on `target`, defaulting to this computer; a Windows module links its compiler's
+ *  own runtime statically so it needs only files Windows itself has beside it (docs/history/2938.md). */
+export function sharedLibFlags(target = process.platform) {
+  return target === 'win32'
+    ? ['-shared', '-static']
+    : target === 'darwin'
+      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+      : target === 'android'
+        ? ['-shared', '-fPIC', '-fvisibility=hidden', '-Wl,-z,max-page-size=16384']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+}
 
 // the consoles with a kit in C of their own, on top of the base: its folder and its sources. One with `header` also has
 // console.h, and runs on a computer with the base's program for one (native.c), as a console with no kit of its own does
@@ -1289,13 +1300,7 @@ export function moduleMetaHeader(meta) {
 export async function buildModule(sources, out, { folders, computerFlags = [], module = null, paused = 'dp_paused', meta, target = null }) {
   const compiler = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
   const hostTarget = target ?? (/mingw/i.test(compiler) ? 'win32' : process.platform);
-  const sharedFlags = hostTarget === 'win32'
-    ? ['-shared']
-    : hostTarget === 'darwin'
-      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-      : hostTarget === 'android'
-        ? ['-shared', '-fPIC', '-fvisibility=hidden', '-Wl,-z,max-page-size=16384']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const sharedFlags = sharedLibFlags(hostTarget);
   const work = `${out}.module`;
   rmSync(work, { recursive: true, force: true });
   mkdirSync(dirname(out), { recursive: true });

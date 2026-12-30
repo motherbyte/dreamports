@@ -536,6 +536,16 @@ uint32_t dp_draw_list(void) {
 #endif
 }
 
+// what the first player's two motors are doing, packed small in the low byte and large in the next (kit/ps2/c/pad.c)
+uint32_t dp_rumble(void) {
+#ifdef MODULE_dp_rumble
+  ENTER(0)
+  LEAVE_VAL(uint32_t, MODULE_dp_rumble(&game));
+#else
+  return 0;
+#endif
+}
+
 uint32_t dp_draw_list_count(void) {
 #ifdef MODULE_dp_draw_list_count
   ENTER(0)
@@ -565,6 +575,14 @@ uint32_t dp_sound_list_count(void) {
 
 int kit_module_has_draw_list(void) {
 #ifdef MODULE_dp_draw_list
+  return 1;
+#else
+  return 0;
+#endif
+}
+
+int kit_module_has_rumble(void) {
+#ifdef MODULE_dp_rumble
   return 1;
 #else
   return 0;

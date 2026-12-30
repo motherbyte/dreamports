@@ -6,7 +6,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { createServer } from 'node:http';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, launcherNetLibs, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, launcherNetLibs, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { buildTestLoader, cc, compileShared, ext, launcherIn, runCompile } from './launcher-shared.mjs';
 
@@ -21,11 +21,7 @@ test('Ed25519 signing enforces pre-load module verification, refuses poisoned co
       : process.platform === 'darwin'
         ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
         : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     const signTool = join(LAUNCHER_DIR, 'sign.mjs');
 
     // 1. Offline signing tool rejects private key paths inside REPO outside .dreamports/tmp/
@@ -879,11 +875,7 @@ test('signed release bundles carry full entry.md, preview stills, proof snapshot
       : process.platform === 'darwin'
         ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
         : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     const signTool = join(LAUNCHER_DIR, 'sign.mjs');
     const keyDir = join(work, 'keys');
     assert.equal(spawnSync(process.execPath, [signTool, '--keygen', keyDir], { encoding: 'utf8' }).status, 0);
@@ -1216,11 +1208,7 @@ test('Step 30 signed 3D module renders dp_module_draw_list through dreamports-la
       : process.platform === 'darwin'
         ? (process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64')
         : (process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64');
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
 
     const modSrc = join(work, 'demo_3d.c');
     writeFileSync(modSrc, `
