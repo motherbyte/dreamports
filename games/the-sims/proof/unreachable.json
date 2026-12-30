@@ -17,6 +17,26 @@
       "0015E040",
       "taken",
       "The branch at 0015E040 is taken only when the float at 28 of the object is less than the one at 20. The function has just written 0 to both, at 0015E01C and 0015E028, and to neither place since, and 0 isn't less than 0."
+    ],
+    [
+      "001FF768",
+      "taken",
+      "The branch at 001FF768 compares what, on every way into it the code allows, worked out across the function from 001FF728, can only send it one way, so it's never taken."
+    ],
+    [
+      "001FF778",
+      "taken",
+      "The branch at 001FF778 compares what, on every way into it the code allows, worked out across the function from 001FF728, can only send it one way, so it's never taken. That takes as given that $a2 comes in as a 32-bit number, as the function's own instructions read it."
+    ],
+    [
+      "001FF7A8",
+      "taken",
+      "The branch at 001FF7A8 compares what, on every way into it the code allows, worked out across the function from 001FF728, can only send it one way, so it's never taken. That takes as given that a place the function reads twice, with nothing stored, called or gone round in between, holds the same both times."
+    ],
+    [
+      "001FF80C",
+      "taken",
+      "The branch at 001FF80C compares what, on every way into it the code allows, worked out across the function from 001FF728, can only send it one way, so it's never taken."
     ]
   ]
 }
