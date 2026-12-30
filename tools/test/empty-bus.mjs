@@ -4,8 +4,9 @@
 // program is the console's own instructions, written here: a Thumb function in a made-up cartridge loads a word, an
 // unaligned word, two halfwords, an odd halfword and two bytes from those addresses, and the start runs it there and
 // from the fast work memory twice, copied to a word's start and to its second half, and then an ARM function loads a
-// word, a halfword, a byte and an unaligned word. mGBA gives the code after each load, by its own rules for each, and
-// the kit's functions, told each load's address and its instruction's, have to give the same.
+// word, a halfword, a byte and an unaligned word, and then a word and a halfword from past the fast work memory's end
+// and a byte from past the slow one's, which the console repeats. mGBA gives the code after each of the others, by its
+// own rules for each, and the kit's functions, told each load's address and its instruction's, have to give the same.
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,11 +44,18 @@ const ARM = 0x08000380, ARM_CODE = [
   0xE1D140B2, 0xE5804004, // +0x14 ldrh r4, [r1, #2]; str r4, [r0, #4]
   0xE5D34001, 0xE5804008, // +0x1C ldrb r4, [r3, #1]; str r4, [r0, #8]
   0xE5914003, 0xE580400C, // +0x24 ldr r4, [r1, #3]; str r4, [r0, #12]
+  0xE3A01403, 0xE381185F, // mov r1, #0x03000000; orr r1, r1, #0x5F0000
+  0xE3811B01, //             orr r1, r1, #0x400: 0x035F0400, the Thumb function's copy at 0x03000400 again
+  0xE5914000, 0xE5804010, // +0x38 ldr r4, [r1]; str r4, [r0, #16]
+  0xE1D140B2, 0xE5804014, // +0x40 ldrh r4, [r1, #2]; str r4, [r0, #20]
+  0xE3A03402, 0xE5834010, // mov r3, #0x02000000; str r4, [r3, #16]
+  0xE3833834, //             orr r3, r3, #0x340000: 0x02340000, the slow work memory's start again
+  0xE5D34011, 0xE5804018, // +0x54 ldrb r4, [r3, #17]; str r4, [r0, #24]
   0xE12FFF1E, //             bx lr
 ];
-const ARM_LOADS = [[0x0C, 32, 0x00020010], [0x14, 16, 0x00020012], [0x1C, 8, 0x10000001], [0x24, 32, 0x00020013]];
+const ARM_LOADS = [[0x0C, 32, 0x00020010], [0x14, 16, 0x00020012], [0x1C, 8, 0x10000001], [0x24, 32, 0x00020013], [0x38, 32, 0x035F0400], [0x40, 16, 0x035F0402], [0x54, 8, 0x02340011]];
 // where the program keeps what it read: each run of the Thumb function 32 bytes on from the last, then the ARM one's
-const READS = { address: 0x03000100, bytes: 0x70 };
+const READS = { address: 0x03000100, bytes: 0x80 };
 const ROWS = [['Thumb in the cartridge', 0], ['Thumb in the fast work memory, at a word', 8], ['Thumb in the fast work memory, at a word\'s second half', 16], ['ARM in the cartridge', 24]];
 
 // the start, ARM at 0x080000C0, its constants after it
@@ -88,7 +96,7 @@ const show = reads => ROWS.map(row => `${row[0]}: ${rowOf(reads, row).map(hex).j
 
 ensureOriginal(console.log);
 mkdirSync(WORK, { recursive: true });
-console.log('Loads where the console has no memory, through the GBA kit, beside the reference emulator, on a made-up program:');
+console.log('Loads where the console has no memory, and past the work memories\' ends, through the GBA kit, beside the reference emulator, on a made-up program:');
 
 const { rom } = madeUpGame({ size: 0x400 });
 start().forEach((word, i) => rom.writeUInt32LE(word >>> 0, 0xC0 + 4 * i));
@@ -100,7 +108,7 @@ const ran = await runOriginal({ copy: cartridge, frames: 3, buttons: [0, 0, 0], 
 const theirs = words(Buffer.from(ran.memory.bytes), 0, READS.bytes / 4);
 const [inCartridge, atWord, atHalf] = ROWS.map(row => rowOf(theirs, row));
 check(theirs.every((w, i) => w || (i % 8) >= THUMB_LOADS.length) && inCartridge.some((w, i) => w !== atWord[i]) && atWord.some((w, i) => w !== atHalf[i]),
-  `in mGBA, each load gives the code after it, by where the code is: ${show(theirs)}`);
+  `in mGBA, each load gives the code after it, by where the code is, and the last three what the work memories hold: ${show(theirs)}`);
 
 // the same loads through the kit, with the cartridge and the Thumb function's two copies where the console has them
 const run = join(WORK, 'run.c');
@@ -125,6 +133,7 @@ __attribute__((export_name("run"))) void run(void) {
   thumb(to, 0x${THUMB.toString(16)}u);
 ${IN_WORK.map((at, i) => `  thumb(to + ${8 * (i + 1)}, 0x${at.toString(16)}u);`).join('\n')}
   to += 24;
+  *(uint32_t *)0x02000010u = 0x${THUMB_CODE[1].toString(16)}u;
 ${loads(ARM_LOADS, `0x${ARM.toString(16)}u`)}
 }
 `);

@@ -224,13 +224,27 @@ void Task_806ABD4(void) {
       REG_READ16(REG_IME);
       REG_WRITE16(REG_DISPSTAT, dispStat);
       REG_READ16(REG_DISPSTAT);
+      TIME(0x0806AAE4, 0x0806AAFC, 0x08097E65, IW, 0x04000200, 0x04000200, 0x04000208, 0x04000208, 0x04000004,
+           0x04000004);
       m4aSoundVSyncOn();
       gFlags &= ~FLAGS_8000;
+      TIME(0x0806AAFE, 0x0806AB08, 0x0806AB0B, IW, IW);
     }
+#ifndef MATCHING
+    else TIME(0x0806AA3A, 0x0806AA42, 0x0806AB0B, IW);
+#endif
+    TIME(0x0806AB0A, 0x0806AB16, 0x08099845, IW, ROM);
+    TIME(0x08099844, 0x08099844, (u32)sLangScreenReturnProcs[screen->unk18C]);
     CALL(sLangScreenReturnProcs[screen->unk18C])();
+    TIME(0x0806AB18, 0x0806AB18, 0x0806AB61);
+    TIME(0x0806AB60, 0x0806AB6E, BACK);
     return;
   }
+  TIME(0x0806AA1A, 0x0806AA1E, 0x0806AA21);
+  TIME(0x0806AA20, 0x0806AA20, 0x0806AB5D);
+  TIME(0x0806AB5C, 0x0806AB5E, 0x0806AB71);
   sub_806AD44();
+  TIME(0x0806AB60, 0x0806AB6E, BACK);
 }
 
 /** Task_EditLanguageScreenInit, 0x0806A920: once faded in, up and down move between the two languages. A, or Start
