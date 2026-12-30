@@ -8,7 +8,7 @@ typedef unsigned long long u64;
 /** 16 bytes moved together, four bytes at a time */
 typedef struct { u64 first, second; } __attribute__((packed, aligned(4))) sixteen;
 
-/** 20 bytes moved together: two doubles and a word, four bytes at a time */
+/** 20 bytes moved together: two 64-bit numbers and a word, four bytes at a time */
 typedef struct {
   u64 first, second;
   u32 last;
@@ -27,8 +27,8 @@ u8 *copy_back_16_00200C80(u8 *first, u8 *end, u8 *result) {
   return result;
 }
 
-// The entries going forwards are put in a place of their own before the places move on, so the original keeps the
-// places of the entry before the move in registers of their own each time round.
+// Going forwards, where an entry is and where it goes are kept in variables of their own before both places move on, as
+// the original keeps them in registers of their own.
 #define MOVE_ON(type) \
   while (first != end) { \
     type *to = (type *)result; \
