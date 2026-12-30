@@ -335,6 +335,40 @@ void Task_Flipper_Horizontal(void) {
   DisplaySprite(s);
 }
 
+/** Task_Flipper_Horizontal_2, 0x0807C830: a frame of the flipper lying down while it is raised: it counts its frames
+ *  down, goes back to rest after the last, and goes once it is off the screen. */
+void Task_Flipper_Horizontal_2(void) {
+  struct Flipper *flipper = TASK_DATA(gCurTask);
+  struct Sprite *s = &flipper->s;
+  struct MapEntity *me = flipper->base.me;
+  s16 worldX, worldY;
+
+  worldX = TO_WORLD_POS(flipper->base.meX, flipper->base.regionX);
+  worldY = TO_WORLD_POS(me->y, flipper->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, flipper->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  flipper->raisedFrames--;
+
+  if (flipper->raisedFrames == 0) {
+    s->graphics.anim = ANIM_FLIPPER;
+    s->variant = VARIANT_HORIZONTAL;
+    s->prevVariant = 0xFF;
+
+    gCurTask->main = CODE(Task_Flipper_Horizontal);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
 /** CreateEntity_Flipper_Vertical, 0x0807C8FC: the task of a flipper standing up, for its entity, at rest. */
 void CreateEntity_Flipper_Vertical(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
   struct Task *t = TaskCreate(CODE(Task_Flipper_Vertical), sizeof(struct Flipper), 0x2000, 0,
