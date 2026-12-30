@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "soft-reset-normal-ending",
+  "recordingFile": "games/sonic-advance/proof/recordings/soft-reset-normal-ending.json",
+  "recordingSha1": "2c2fbf29b9feca99a9389c07decf2943d8148567",
+  "commit": "e9aa68bd28aa9d8948dc03b902c5192112f8ec41",
+  "base": "2585b630963e19a7cb8b8b885186d650289339cd",
+  "sideBySide": true,
+  "video": "de84c72006ec9de66547e0f26e21c52de9e35874",
+  "measures": {
+    "from": 9506,
+    "to": 9805,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 7,
+    "same": 154,
+    "changed": {
+      "frame": 9626,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 180,
+    "base": "2585b630963e19a7cb8b8b885186d650289339cd"
+  }
+}

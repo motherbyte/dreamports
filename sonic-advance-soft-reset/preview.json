@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2995-soft-reset",
+  "commit": "e9aa68bd28aa9d8948dc03b902c5192112f8ec41",
+  "made": "2026-12-30T22:31:47.696Z",
+  "about": "Holding A, B, Start and Select starts the game again as the original does, in C"
+}

@@ -1,0 +1,14 @@
+{
+  "addresses": {
+    "gBgSprites_Unknown1": "03004620",
+    "gBgSprites_Unknown2": "03001B40",
+    "gBackgroundsCopyQueueCursor": "03002384",
+    "gBackgroundsCopyQueueIndex": "0300211C",
+    "gBgSpritesCount": "03004C30",
+    "gBgSprites": "030045B0",
+    "gBgPalette": "03002120",
+    "gTilemapsRef": "03001B20",
+    "gBackgroundsCopyQueue": "030010C0",
+    "gOamShapesSizes": "0809BE28"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "sub_800C0E0": "0800C0E0",
+    "Coll_Player_Boss_Hitbox1": "0800BFEC",
+    "Coll_DamagePlayer_Moon": "0800C714"
+  }
+}

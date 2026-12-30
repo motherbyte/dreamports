@@ -1,0 +1,14 @@
+{
+  "addresses": {
+    "CreateSpecialStageHud": "080541BC",
+    "gUnknown_08681528": "08681528",
+    "gUnknown_08681534": "08681534",
+    "gUnknown_0868154C": "0868154C",
+    "SpStageTitleCardLoadGfx": "0805BC60",
+    "Task_SpStageTitleCardMain": "0805C561",
+    "Task_SpStageTitleCardBand": "0805C67D",
+    "Task_SpStageTitleCardStripe": "0805C70D",
+    "Task_SpStageTitleCardWord": "0805C809",
+    "TaskDestructor_SpStageTitleCard": "0805C8C9"
+  }
+}

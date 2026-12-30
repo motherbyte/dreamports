@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "gMPlayInfo_BGM": "02002540",
+    "CreateEntity_ItemBox": "0801E5D8",
+    "ItemBox_RingAmountTable": "080B8310",
+    "m4aMPlayTempoControl": "08098764"
+  }
+}

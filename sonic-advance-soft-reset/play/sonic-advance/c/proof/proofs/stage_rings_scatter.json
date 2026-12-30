@@ -1,0 +1,14 @@
+{
+  "functions": [
+    ["0801E43C","bytes","0317cbc0f1645544","6e9dccd95d2bad53"],
+    ["0801E56C","bytes","e4a35abd14a5c6a7","a994b9f3710be66b"],
+    ["0803FD28","bytes","c606c8dcc6b1f206","440a8dcb73e8aad6"],
+    ["080401E8","bytes","dd2ea8f587164c99","95ec59a829d14762"],
+    ["08040ADC","memory","717345efe53aa23a","2328de6c9bf0e2a6",2000],
+    ["08040D28","bytes","1d0e40223cde84a0","0e0b32b2363f70c9"],
+    ["08041154","bytes","4c90248092f6b9ec","806971bc353d61cb"]
+  ],
+  "starts": [
+    ["08040ADC","717345efe53aa23a","2328de6c9bf0e2a6",18]
+  ]
+}
