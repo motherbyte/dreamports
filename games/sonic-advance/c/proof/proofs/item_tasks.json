@@ -7,5 +7,8 @@
     ["0804B960","bytes","f2d29bc512ddc294","29f02b42315f1af7"],
     ["0804BB64","memory","82af7029029cb78c","3a9fcbc21baf336f",2000],
     ["0804BE34","bytes","be9d7fce851c7de9","6cd11f40ef854a15"]
+  ],
+  "starts": [
+    ["0804BB64","82af7029029cb78c","3a9fcbc21baf336f",42]
   ]
 }

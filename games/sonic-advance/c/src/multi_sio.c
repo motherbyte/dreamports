@@ -1,5 +1,6 @@
 // The link cable.
 #include "multi_sio.h"
+#include "time.h"
 
 /** MultiSioInit, 0x08006C60: the serial port in multi-player mode, its work area emptied, the code its interrupt runs
  *  copied to the fast work memory, and the packets' buffers pointed at. */
@@ -12,21 +13,32 @@ void MultiSioInit(u32 connectedFlags) {
   REG_WRITE16(REG_RCNT, 0);
   REG_WRITE32(REG_SIOCNT, SIO_MULTI_MODE);
   REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) | SIO_INTR_ENABLE | MULTI_SIO_BAUD_RATE_NO);
+  // (each of the three calls' stub, 0x080997E0, says its swi's time and its way back is here)
+  TIME(0x08006C60, 0x08006C9E, 0x080997E1, 0x04000208, 0x04000200, 0x04000200, 0x04000208, 0x04000134, 0x04000128,
+       0x04000128, 0x04000128);
   CpuFill32(0, &gMultiSioArea, sizeof(struct MultiSioArea));
+  TIME(0x080997E2, 0x080997E2, BACK);
+  TIME(0x08006CA0, 0x08006CA8, 0x080997E1);
   CpuCopy32(MultiSioRecvBufChangeCode, gMultiSioRecvFuncBuf, sizeof(gMultiSioRecvFuncBuf));
+  TIME(0x080997E2, 0x080997E2, BACK);
+  TIME(0x08006CAA, 0x08006CB2, 0x080997E1);
   CpuCopy32(MultiSioIntrCode, gMultiSioIntrFuncBuf, sizeof(gMultiSioIntrFuncBuf));
+  TIME(0x080997E2, 0x080997E2, BACK);
   gMultiSioArea.connectedFlags = connectedFlags;
   gMultiSioArea.sendBufCounter = 13;
   gMultiSioArea.nextSendBufp = (u16 *)&gMultiSioArea.sendBuf[0];
   gMultiSioArea.currentSendBufp = (u16 *)&gMultiSioArea.sendBuf[1];
+  TIME(0x08006CB4, 0x08006CDA, 0x08006CDD, IW, IW, IW, IW);
   for (i = 0; i < 4; ++i) {
     gMultiSioArea.currentRecvBufp[i] = (u16 *)&gMultiSioArea.recvBuf[i][0];
     gMultiSioArea.lastRecvBufp[i] = (u16 *)&gMultiSioArea.recvBuf[i][1];
     gMultiSioArea.recvCheckBufp[i] = (u16 *)&gMultiSioArea.recvBuf[i][2];
+    TIME(0x08006CDC, 0x08006D02, i < 3 ? 0x08006CDD : 0x08006D05, IW, IW, IW);
   }
   REG_WRITE16(REG_IME, 0);
   REG_WRITE16(REG_IE, REG_READ16(REG_IE) | INTR_FLAG_SERIAL);
   REG_WRITE16(REG_IME, 1);
+  TIME(0x08006D04, 0x08006D1E, BACK, 0x04000208, 0x04000200, 0x04000200, 0x04000208);
 }
 
 // The two below are ARM code in the original, written by hand, which no compiler gives back: their twins are proven by

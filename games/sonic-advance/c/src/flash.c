@@ -86,11 +86,20 @@ void FlashTimerIntr(void) {
 /** SetFlashTimerIntr, 0x08098DA4: the flash library counts its waits on timer `timerNum`, whose interrupt runs
  *  FlashTimerIntr. None but timers 0 to 3. */
 u16 SetFlashTimerIntr(u8 timerNum, void (**intrFunc)(void)) {
+  TIME(0x08098DA4, 0x08098DAC, timerNum >= 4 ? 0x08098DD9 : 0x08098DAF);
+#ifndef MATCHING
+  if (timerNum >= 4) {
+    TIME(0x08098DD8, 0x08098DD8, 0x08098DDB);
+    TIME(0x08098DDA, 0x08098DDA, BACK);
+  }
+#endif
   if (timerNum >= 4) return 1;
 
   sTimerNum = timerNum;
   gTimerReg = (vu16 *)(0x04000000 + REG_TMCNT(sTimerNum));
   *intrFunc = CODE(FlashTimerIntr);
+  TIME(0x08098DAE, 0x08098DC4, 0x08098DDB, IW, IW, IW, IW);
+  TIME(0x08098DDA, 0x08098DDA, BACK);
   return 0;
 }
 
@@ -106,14 +115,19 @@ u16 IdentifyFlash(void) {
   flashId = ReadFlashId();
   setupInfo = gSetup512KInfos;
   result = 1;
+  TIME(0x08098D00, 0x08098D08, 0x08098D1B);
 
   for (;;) {
+    TIME(0x08098D1A, 0x08098D24, (*setupInfo)->type.ids.separate.makerId == 0 ? 0x08098D2F : 0x08098D27, ROM, ROM);
     if ((*setupInfo)->type.ids.separate.makerId == 0) break;
+    TIME(0x08098D26, 0x08098D2A, flashId == (*setupInfo)->type.ids.joined ? 0x08098D2D : 0x08098D19, ROM);
     if (flashId == (*setupInfo)->type.ids.joined) {
       result = 0;
+      TIME(0x08098D2C, 0x08098D2C, 0x08098D2F);
       break;
     }
     setupInfo++;
+    TIME(0x08098D18, 0x08098D18, 0x08098D1B);
   }
 
   ProgramFlashSector = (*setupInfo)->programFlashSector;
@@ -122,6 +136,7 @@ u16 IdentifyFlash(void) {
   WaitForFlashWrite = (*setupInfo)->WaitForFlashWrite;
   gFlashMaxTime = (*setupInfo)->maxTime;
   gFlash = &(*setupInfo)->type;
+  TIME(0x08098D2E, 0x08098D64, BACK, ROM, ROM, IW, ROM, ROM, IW, ROM, ROM, IW, ROM, ROM, IW, ROM, ROM, IW, ROM, IW);
   return result;
 }
 
