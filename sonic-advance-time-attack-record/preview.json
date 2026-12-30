@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3002-time-attack-record",
+  "commit": "8dc69c2cce85a4af422eaa43677cb72b134ab377",
+  "made": "2026-12-30T23:08:56.224Z",
+  "about": "Time Attack's records of an act in Sonic Advance's C version, as the original shows them"
+}

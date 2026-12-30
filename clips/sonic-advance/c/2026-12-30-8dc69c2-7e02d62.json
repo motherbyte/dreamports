@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "time-attack-record",
+  "recordingFile": "games/sonic-advance/proof/recordings/time-attack-record.json",
+  "recordingSha1": "43c06e948bedd8ecfc48e6eade5acee9de985432",
+  "commit": "8dc69c2cce85a4af422eaa43677cb72b134ab377",
+  "base": "ee34782f486501ba2b5e50804401cf52c9ce2fd8",
+  "sideBySide": true,
+  "video": "7e02d62d9313bad20e18fe51902bd6af2c188c79",
+  "measures": {
+    "from": 2450,
+    "to": 2749,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 2313,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "ee34782f486501ba2b5e50804401cf52c9ce2fd8"
+  }
+}

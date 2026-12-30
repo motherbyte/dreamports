@@ -1,0 +1,18 @@
+{
+  "addresses": {
+    "PlayerCheckSlopeFall": "080471A0",
+    "PlayerFloorCollision": "0804386C",
+    "PlayerGroundAccel": "08044F48",
+    "PlayerRollSlopeForce": "08046FE4",
+    "PlayerSetSpeedFromGround": "08047078",
+    "PlayerGlideLand": "08042E90",
+    "PlayerGlideCollision": "080433A8",
+    "PlayerSensorPairFeet": "08046E7C",
+    "PlayerAmyMove": "08049778",
+    "CreateAmyAttackHeartEffect": "0803C578",
+    "PlayerAmyCheckAttack": "0804933C",
+    "PlayerAmyAirAttack": "08049458",
+    "PlayerAmyGroundMove": "080494B4",
+    "PlayerAmyHammerDive": "080495BC"
+  }
+}
