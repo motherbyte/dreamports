@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { CONSOLES } from '../kit/consoles.js';
 import { parseAchievementsList } from '../src/lib/achievements-parse.mjs';
-import { buildLauncher, sdl3Flags, sharedLibExt } from '../tools/lib/c.mjs';
+import { buildLauncher, sdl3Flags, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
 import { findChrome, go, openChrome, until } from '../tools/lib/chrome.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
 import { serveRepository } from '../tools/lib/server.mjs';
@@ -216,11 +216,7 @@ export function buildRepoStubModules(work, gamesDir = join(REPO, 'games')) {
   const modulesDir = join(work, 'modules');
   mkdirSync(modulesDir, { recursive: true });
   const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const shared = process.platform === 'win32'
-    ? ['-shared']
-    : process.platform === 'darwin'
-      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-      : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const shared = sharedLibFlags();
   for (const id of GAMES) {
     const entryPath = join(gamesDir, id, 'entry.md');
     if (!existsSync(entryPath)) throw new Error(`${entryPath} does not exist: GAMES and STEPS in launcher/parity.mjs are for the games compared`);

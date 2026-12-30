@@ -26,7 +26,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildLauncher, sdl3Flags, sharedLibExt } from '../tools/lib/c.mjs';
+import { buildLauncher, sdl3Flags, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
 import { fetchChecked } from '../tools/lib/download.mjs';
 import { LOCAL } from '../tools/lib/paths.mjs';
 import { generateLauncherIcons } from './packaging/icons.mjs';
@@ -507,11 +507,7 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
 }
 `);
   const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-  const shared = process.platform === 'win32'
-    ? ['-shared']
-    : process.platform === 'darwin'
-      ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-      : ['-shared', '-fPIC', '-fvisibility=hidden'];
+  const shared = sharedLibFlags();
   runTool(cc, [
     '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
     '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', modPath, src,

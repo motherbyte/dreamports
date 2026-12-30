@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { cc, ext, launcherIn, runCompile } from './launcher-shared.mjs';
 
@@ -213,11 +213,7 @@ test('in-memory asset viewer decodes ROM and ISO facts, pictures, and sounds wit
     if (!sdl3Flags()) return;
 
     const launcher = launcherIn(work);
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
 
     // Create synthetic 64 KiB GBA ROM with valid header and hash.
     const romBytes = Buffer.alloc(0x10000);
@@ -444,11 +440,7 @@ test('launcher look: PNG decoder, La Plata dolphin mark, cards, clips, search, l
 
     const rom = Buffer.from([0x11, 0x22, 0x33, 0x44]);
     const sha = createHash('sha1').update(rom).digest('hex');
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     const srcA = join(work, 'look_sonic.c');
     const modA = join(modDir, `look-sonic${ext}`);
     writeFileSync(srcA, `
