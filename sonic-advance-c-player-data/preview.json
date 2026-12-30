@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2649-player-data-c",
+  "commit": "0545fc85f3500e602ec9e6819de8db7b3accf1d0",
+  "made": "2026-12-30T19:36:38.986Z",
+  "about": "Sonic Advance's Player data menu, with the name entry and the VS record, in C"
+}

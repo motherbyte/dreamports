@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "player-data",
+  "recordingFile": "games/sonic-advance/proof/recordings/player-data.json",
+  "recordingSha1": "d64237efcc04c91a7b3cbc71b5c0659d6725b1a5",
+  "commit": "0545fc85f3500e602ec9e6819de8db7b3accf1d0",
+  "base": "0fc085c00919bcd19aa6c396670a8a713613ae00",
+  "sideBySide": true,
+  "video": "02de53ac39fa25b4829e732c721854fe0a4af667",
+  "measures": {
+    "from": 1960,
+    "to": 2259,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 1,
+    "same": 155,
+    "changed": {
+      "frame": 1840,
+      "why": "where Player data, with the name input and the VS record starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "0fc085c00919bcd19aa6c396670a8a713613ae00"
+  }
+}

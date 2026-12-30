@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "gStageMPlayInfo_BGM": "02002540",
+    "Task_GameStageMain": "0803D25D",
+    "CreateStageUI": "080550C4",
+    "StageInitCollectRings": "0803E060"
+  }
+}
