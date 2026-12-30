@@ -4,8 +4,8 @@
 
 typedef unsigned int u32;
 
-/** the memory a heap hands out in: a heap at 0, and, at 72 on, the base and end of its runs, how many it has asked
- *  for at 76, the place they start at 80, the head of the list at 84 and the piece the heap holds at 88 */
+/** a heap that keeps runs of 4096 bytes at its end: how many it has at 76, how many bytes it keeps after them at 80,
+ *  the run last put on their list at 84, the piece they're in at 88, and where the heap's memory ends at 92 */
 typedef struct {
   u32 before[18];
   u32 at_72, at_76, at_80, at_84, at_88, at_92;

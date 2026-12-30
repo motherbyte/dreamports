@@ -1,5 +1,5 @@
 // Twin of the function of The Sims's boot program, SLUS_205.73, that switching on and the logos run at 0x002B9680: it
-// keeps the controls' buttons of now, marks one word of the object it's given, and says so.
+// keeps the controls' buttons of now, and marks one word of the object it's given.
 
 typedef unsigned int u32;
 
