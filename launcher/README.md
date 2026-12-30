@@ -9,6 +9,7 @@ Code in `launcher/` is under the [MIT License](LICENSE), matching the Dreamports
 | File | Purpose |
 | :--- | :--- |
 | [`module.h`](module.h) | Versioned C ABI (`DP_MODULE_ABI_VERSION`, currently `2`) shared by direct C modules and `wasm2c`-compiled modules. `build.mjs` builds every game the second way, so a game that goes wrong stops alone and the launcher stays open |
+| [`apart.h`](apart.h), [`apart.c`](apart.c) | A game in a process of its own on Linux, macOS and Windows: the launcher starts itself again with only the game in it, the picture, sound, saves and state go through memory both share, and a crash leaves the launcher open. `--same-process` runs the game inside the launcher, for a debugger or to compare |
 | [`loader.h`](loader.h), [`loader.c`](loader.c) | Cross-platform dynamic loader (`dlopen`/`dlsym`/`dlclose` on POSIX, `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` on Windows) with strict ABI version and handshake validation |
 | [`gpu.h`](gpu.h), [`gpu.c`](gpu.c) | Console-agnostic 3D draw-list decoder (bounded PS2 GS stream parser and structured GPU frames), primitive expansion, and deterministic perspective-correct C11 software rasterizer |
 | [`host/host.h`](host/host.h), [`host/sdl3.c`](host/sdl3.c), [`host/sdl3_gpu.c`](host/sdl3_gpu.c), [`host/gles2.c`](host/gles2.c) | Isolated platform host interface, SDL3 2D/audio/input backend, SDL3 GPU API 3D backend (embedded SPIR-V + MSL), and OpenGL ES 2.0 / handheld backend (`--gpu auto|sdl3|gles2|software`) |
@@ -62,7 +63,7 @@ Provision pinned SDL3 into `.dreamports/sdl3/` (or install `libsdl3-dev` on Ubun
 node launcher/sdl3.mjs
 node launcher/build.mjs
 node launcher/build.mjs --module <game>
-.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--media-dir <dir>] [--profile <dir>] [--theme system|light|dark] [--settings] [--get-games] [--install-game <id>] [--update-launcher] [--version] [--source <url-or-folder>]... [--releases-url <url>] [--trust-pubkey <hex>] [--allow-unsigned] [--export-profile <file>] [--import-profile <file>] [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable] [--ui-size <WxH>] [--ui-scale <1..8>]
+.dreamports/launcher/dreamports-launcher [--modules-dir <dir>] [--entries-dir <dir>] [--media-dir <dir>] [--profile <dir>] [--theme system|light|dark] [--settings] [--get-games] [--install-game <id>] [--update-launcher] [--version] [--source <url-or-folder>]... [--releases-url <url>] [--trust-pubkey <hex>] [--allow-unsigned] [--same-process] [--export-profile <file>] [--import-profile <file>] [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable] [--ui-size <WxH>] [--ui-scale <1..8>]
 .dreamports/launcher/dreamports-launcher <module> [<copy>...] [--profile <dir>] [--save <path>] [--copies-store <path>] [--achievements-store <path>] [--setup] [--controls] [--achievements] [--viewer] [--viewer-info] [--dump-viewer <path>] [--theme system|light|dark] [--gpu auto|sdl3|gles2|software] [--touch-controls auto|on|off] [--touch-opacity <20..100>] [--window-size <WxH>] [--remember | --no-remember] [--forget-copies] [--start-point <words>] [--optional <slot>=<path>] [--extra <id>=0|1] [--save-report <reason> <path>] [--send-report <reason>] [--integer-scale] [--volume <0..2>] [--mute] [--allow-unsigned] [--trust-pubkey <hex>]
 ```
 

@@ -8,6 +8,7 @@
 #include "about_ui.h"
 #include "achievements.h"
 #include "achievements_ui.h"
+#include "apart.h"
 #include "catalog.h"
 #include "catalog_ui.h"
 #include "controls.h"
@@ -148,6 +149,7 @@ typedef struct launcher_opts {
   int show_version;
   int update_launcher;
   const char *self_path_arg;
+  int same_process;
   char self_exe_path[4096];
   const char *install_game_id;
   const char *dump_downloads_path;
@@ -1155,7 +1157,7 @@ static void usage(const char *prog) {
     "          [--server-url <url>] [--sync] [--sign-out] [--sync-enable | --sync-disable]\n"
     "          [--get-games] [--install-game <id>] [--update-launcher] [--version]\n"
     "          [--source <url-or-folder>]... [--releases-url <url>] [--dump-downloads <path>]\n"
-    "          [--allow-unsigned] [--trust-pubkey <64-hex>]\n"
+    "          [--allow-unsigned] [--trust-pubkey <64-hex>] [--same-process]\n"
     "          [--save-report <reason> <path>] [--send-report <reason>]\n"
     "          [--drop <path>] [--ui-keys <seq>] [--ui-script <path>] [--trace-ui <path>] [--view-motion]\n"
     "          [--capture-keys <list>]\n"
@@ -7348,6 +7350,10 @@ static int run_game_module(
     record_game_error(out_err, out_err_size, err);
     return 1;
   }
+  /* a game that crashes takes only its own process with it; where it can't have one, it runs in this one */
+  if (!opts->same_process && !dp_apart_start(&mod, module_path, err, sizeof err)) {
+    fprintf(stderr, "The game runs inside the launcher: %s\n", err);
+  }
   const dp_module_api *api = mod.api;
   const dp_module_info *info = api->info();
 
@@ -12957,6 +12963,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->show_version = 1;
     } else if (strcmp(argv[i], "--update-launcher") == 0) {
       opts->update_launcher = 1;
+    } else if (strcmp(argv[i], "--same-process") == 0) {
+      opts->same_process = 1;
     } else if (strcmp(argv[i], "--self-path") == 0 && i + 1 < argc) {
       opts->self_path_arg = argv[++i];
     } else if (strcmp(argv[i], "--install-game") == 0 && i + 1 < argc) {
@@ -13678,6 +13686,8 @@ __attribute__((visibility("default"))) int SDL_main(int argc, char **argv) {
 }
 #else
 int main(int argc, char **argv) {
+  int game = dp_apart_main(argc, argv);
+  if (game >= 0) return game;
   int rc = dp_launcher_main(argc, argv);
   if (!dp_sync_wait_sent(0)) {
     /* a server that hasn't answered still holds the thread that sends: everything is saved, so end without its libraries being closed under it */
