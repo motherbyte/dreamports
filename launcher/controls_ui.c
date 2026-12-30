@@ -163,7 +163,7 @@ static void controls_sub(const dp_controls_ui *ui, const dp_console_controls *cc
 
 static int strip_seg_count(const dp_controls_ui *ui) {
   if (!ui) return 0;
-  return (ui->scope_enabled ? 2 : 0) + (ui->ports_enabled ? 4 : 0);
+  return (ui->scope_enabled ? 2 : 0) + (ui->ports_enabled ? ui->port_count : 0);
 }
 
 static const char *scope_game_label(const dp_controls_ui *ui, int allow_badge) {
@@ -235,7 +235,8 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
 
   int after_sw = (lay->sw_h > 0) ? (lay->sw_y + lay->sw_h) : after_sub;
   int has_scope = (ui && ui->scope_enabled) ? 1 : 0;
-  int has_ports = (ui && ui->ports_enabled) ? 1 : 0;
+  int port_count = (ui && ui->ports_enabled) ? ui->port_count : 0;
+  int has_ports = port_count > 0 ? 1 : 0;
   if (has_scope || has_ports) {
     int seg_h = compact ? 32 : 36;
     lay->strip_y = after_sw + (compact ? 8 : 10);
@@ -259,10 +260,12 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
     int ports_w = 0;
     int cell_w = (lay->list_w >= 440) ? 54 : 46;
     if (has_ports) {
-      ports_w = cell_w * 4 + 6;
+      int gaps = (port_count > 1) ? (port_count - 1) * 2 : 0;
+      ports_w = cell_w * port_count + gaps;
       if (ports_w > lay->list_w) {
         ports_w = lay->list_w;
-        cell_w = (ports_w - 6) / 4;
+        cell_w = (ports_w - gaps) / port_count;
+        if (cell_w < 1) cell_w = 1;
       }
     }
 
@@ -288,8 +291,8 @@ static void compute_layout(const dp_controls_ui *ui, const dp_console_controls *
         lay->strip_h = seg_h;
       }
       int px = lay->ports_x;
-      for (int p = 0; p < 4; p++) {
-        int pw = (p == 3) ? (lay->ports_x + lay->ports_w - px) : cell_w;
+      for (int p = 0; p < port_count; p++) {
+        int pw = (p == port_count - 1) ? (lay->ports_x + lay->ports_w - px) : cell_w;
         lay->port_x[p] = px;
         lay->port_w[p] = pw;
         px += pw + 2;
@@ -446,8 +449,9 @@ static void clamp_state(dp_controls_ui *ui, const dp_console_controls *cc, const
   } else {
     ui->strip_focus_idx = 0;
   }
+  int max_port = (ui->ports_enabled && ui->port_count > 0) ? ui->port_count - 1 : 0;
   if (ui->active_port < 0) ui->active_port = 0;
-  if (ui->active_port > 3) ui->active_port = 3;
+  if (ui->active_port > max_port) ui->active_port = max_port;
   ui->max_scroll = lay->max_scroll;
   sync_scroll_vis(ui, lay);
 }
@@ -731,17 +735,20 @@ void dp_controls_ui_set_game_overrides(dp_controls_ui *ui, int has_overrides) {
   ui->has_game_overrides = has_overrides ? 1 : 0;
 }
 
-void dp_controls_ui_set_ports(dp_controls_ui *ui, int active_port, uint32_t connected_mask) {
+void dp_controls_ui_set_ports(dp_controls_ui *ui, int active_port, uint32_t connected_mask, int port_count) {
   if (!ui) return;
-  if (active_port < 0) {
+  if (active_port < 0 || port_count < 2) {
     ui->ports_enabled = 0;
+    ui->port_count = 0;
     ui->active_port = 0;
     ui->connected_ports_mask = 0u;
     if (!ui->scope_enabled && ui->focus_row < 0) ui->focus_row = 0;
     return;
   }
-  if (active_port > 3) active_port = 3;
+  if (port_count > 4) port_count = 4;
+  if (active_port >= port_count) active_port = port_count - 1;
   ui->ports_enabled = 1;
+  ui->port_count = port_count;
   ui->active_port = active_port;
   ui->connected_ports_mask = connected_mask;
 }
@@ -848,7 +855,7 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
       }
     }
 
-    /* Compact Scope + P1-P4 Port strip directly below Console Switcher */
+    /* Compact Scope + player strip directly below Console Switcher */
     if (lay.strip_h > 0) {
       if (ui->scope_enabled && lay.scope_w > 0) {
         int scy = lay.scope_y + oy;
@@ -892,14 +899,14 @@ void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp
         int py0 = lay.ports_y + oy;
         int pbase = ui->scope_enabled ? 2 : 0;
         dp_ui_draw_notched_box(band, W, BH, lay.ports_x, py0, lay.ports_w, lay.ports_h, pal->paper, pal->line, 2);
-        for (int p = 0; p < 4; p++) {
+        for (int p = 0; p < ui->port_count; p++) {
           int px = lay.port_x[p];
           int pw = lay.port_w[p];
           int act = (ui->active_port == p);
           int conn = ((ui->connected_ports_mask & (1u << (uint32_t)p)) != 0u);
           int hov = !ui->listening && point_in_box(hx, hy, px, lay.ports_y, pw, lay.ports_h);
           int fx = px + (p == 0 ? 2 : 0);
-          int fw = pw - (p == 0 ? 2 : 0) - (p == 3 ? 2 : 0);
+          int fw = pw - (p == 0 ? 2 : 0) - (p == ui->port_count - 1 ? 2 : 0);
           if (fw < 0) fw = 0;
           if (act) {
             dp_ui_fill_rect(band, W, BH, fx, py0 + 2, fw, lay.ports_h - 4, pal->sky);
@@ -1412,7 +1419,7 @@ int dp_controls_ui_step_input(
         if (ui->ports_enabled && lay.ports_w > 0 &&
             point_in_box(mouse_x, py, lay.ports_x, lay.ports_y, lay.ports_w, lay.ports_h)) {
           int pbase = ui->scope_enabled ? 2 : 0;
-          for (int p = 0; p < 4; p++) {
+          for (int p = 0; p < ui->port_count; p++) {
             if (point_in_box(mouse_x, py, lay.port_x[p], lay.ports_y, lay.port_w[p], lay.ports_h)) {
               ui->strip_focus_idx = pbase + p;
               if (ui->active_port != p) {
@@ -1610,7 +1617,7 @@ int dp_controls_ui_step_input(
       }
       if (ui->ports_enabled) {
         int p = ui->strip_focus_idx - (ui->scope_enabled ? 2 : 0);
-        if (p >= 0 && p < 4 && ui->active_port != p) {
+        if (p >= 0 && p < ui->port_count && ui->active_port != p) {
           ui->active_port = p;
           ui->last_sound = DP_UI_SND_TICK;
           return DP_CONTROLS_ACT_PORT_SELECT;

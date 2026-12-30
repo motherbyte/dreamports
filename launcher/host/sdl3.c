@@ -105,6 +105,7 @@ struct dp_host {
   uint8_t port_rstick_dir[DP_MAX_GAMEPAD_PORTS];
   uint8_t port_lt_active[DP_MAX_GAMEPAD_PORTS];
   uint8_t port_rt_active[DP_MAX_GAMEPAD_PORTS];
+  int player_count;
   int stick_deadzone_pct;
   int rumble_level;
   dp_host_hotplug hotplug_queue[DP_HOTPLUG_QUEUE_CAP];
@@ -653,6 +654,52 @@ static void focus_gamepad_slot(dp_host *host, int idx) {
   reset_pad_transient_state(host);
 }
 
+static void clear_active_gamepad(dp_host *host) {
+  if (!host) return;
+  host->gamepad = NULL;
+  host->gamepad_id = 0;
+  host->pad_style = 0;
+  reset_pad_transient_state(host);
+}
+
+static void sync_active_gamepad_to_players(dp_host *host) {
+  if (!host) return;
+  if (host->player_count > 1) {
+    int slot = host->port_ids[0] != 0 ? find_gamepad_slot(host, host->port_ids[0]) : -1;
+    if (slot >= 0) focus_gamepad_slot(host, slot);
+    else if (host->gamepad) clear_active_gamepad(host);
+    return;
+  }
+  if (host->gamepad) return;
+  int fallback = -1;
+  for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
+    if (host->port_ids[p] != 0) {
+      fallback = find_gamepad_slot(host, host->port_ids[p]);
+      if (fallback >= 0) break;
+    }
+  }
+  if (fallback < 0 && host->gamepad_count > 0) fallback = 0;
+  if (fallback >= 0) focus_gamepad_slot(host, fallback);
+}
+
+/* A controller keeps its port when the one before it is unplugged. A game that begins, or goes on after a menu, with
+ * nothing in port 0 would then leave player 1 with no controller, so the first one there is moves to it. */
+static void give_player_one_a_gamepad(dp_host *host) {
+  if (host->port_ids[0] != 0) return;
+  for (int p = 1; p < DP_MAX_GAMEPAD_PORTS; p++) {
+    int slot = find_gamepad_slot(host, host->port_ids[p]);
+    if (host->port_ids[p] == 0 || slot < 0) continue;
+    host->port_ids[0] = host->port_ids[p];
+    host->port_ids[p] = 0;
+    host->port_lstick_dir[0] = host->port_rstick_dir[0] = 0u;
+    host->port_lt_active[0] = host->port_rt_active[0] = 0u;
+    host->port_lstick_dir[p] = host->port_rstick_dir[p] = 0u;
+    host->port_lt_active[p] = host->port_rt_active[p] = 0u;
+    (void)SDL_SetGamepadPlayerIndex(host->gamepads[slot], 0);
+    return;
+  }
+}
+
 static void add_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) {
   if (!host || host->gamepad_count >= DP_MAX_GAMEPADS) return;
   if (find_gamepad_slot(host, id) >= 0) return;
@@ -678,7 +725,11 @@ static void add_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) {
   if (emit_event) {
     push_hotplug_event(host, 1, assigned_port, pad_style_from_sdl(pad), SDL_GetGamepadName(pad));
   }
-  if (!host->gamepad) focus_gamepad_slot(host, slot);
+  if (host->player_count > 1) {
+    if (assigned_port == 0) sync_active_gamepad_to_players(host);
+  } else if (!host->gamepad) {
+    focus_gamepad_slot(host, slot);
+  }
 }
 
 static void remove_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) {
@@ -712,18 +763,19 @@ static void remove_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) 
     push_hotplug_event(host, 0, port, style, name_buf);
   }
   if (was_active) {
-    host->gamepad = NULL;
-    host->gamepad_id = 0;
-    host->pad_style = 0;
-    reset_pad_transient_state(host);
+    clear_active_gamepad(host);
     int fallback = -1;
-    for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
-      if (host->port_ids[p] != 0) {
-        fallback = find_gamepad_slot(host, host->port_ids[p]);
-        if (fallback >= 0) break;
+    if (host->player_count > 1) {
+      if (host->port_ids[0] != 0) fallback = find_gamepad_slot(host, host->port_ids[0]);
+    } else {
+      for (int p = 0; p < DP_MAX_GAMEPAD_PORTS; p++) {
+        if (host->port_ids[p] != 0) {
+          fallback = find_gamepad_slot(host, host->port_ids[p]);
+          if (fallback >= 0) break;
+        }
       }
+      if (fallback < 0 && host->gamepad_count > 0) fallback = 0;
     }
-    if (fallback < 0 && host->gamepad_count > 0) fallback = 0;
     if (fallback >= 0) focus_gamepad_slot(host, fallback);
   }
 }
@@ -1844,6 +1896,7 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   host->gpu_direct_scale_mode = -1;
   host->display_index = -1;
   host->screensaver_allowed = 1;
+  host->player_count = 1;
   host->stick_deadzone_pct = DP_DEFAULT_STICK_DEADZONE_PCT;
   host->rumble_level = 2;
   host->display_filter = DP_FILTER_SHARP;
@@ -2575,14 +2628,16 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
       add_gamepad_id(host, ev.gdevice.which, 1);
     } else if (ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
       int idx = find_gamepad_slot(host, ev.gbutton.which);
-      if (idx >= 0 && ev.gbutton.which != host->gamepad_id) {
+      if (idx >= 0 && ev.gbutton.which != host->gamepad_id &&
+          (host->player_count <= 1 || find_gamepad_port(host, ev.gbutton.which) == 0)) {
         focus_gamepad_slot(host, idx);
       }
     } else if (ev.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
       int v = (int)ev.gaxis.value;
       if (v > 16384 || v < -16384) {
         int idx = find_gamepad_slot(host, ev.gaxis.which);
-        if (idx >= 0 && ev.gaxis.which != host->gamepad_id) {
+        if (idx >= 0 && ev.gaxis.which != host->gamepad_id &&
+            (host->player_count <= 1 || find_gamepad_port(host, ev.gaxis.which) == 0)) {
           focus_gamepad_slot(host, idx);
         }
       }
@@ -4131,6 +4186,16 @@ int dp_host_gamepad_name(const dp_host *host, int port, char *out, size_t out_sz
   return 0;
 }
 
+void dp_host_set_player_count(dp_host *host, int count) {
+  if (!host) return;
+  if (count < 1) count = 1;
+  if (count > DP_MAX_GAMEPAD_PORTS) count = DP_MAX_GAMEPAD_PORTS;
+  if (host->player_count == count) return;
+  host->player_count = count;
+  if (count > 1) give_player_one_a_gamepad(host);
+  sync_active_gamepad_to_players(host);
+}
+
 int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *controls, dp_input *out_input) {
   if (out_input) memset(out_input, 0, sizeof *out_input);
   if (!host || !out_input || port < 0 || port >= DP_MAX_GAMEPAD_PORTS) return 0;
@@ -4156,12 +4221,13 @@ int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *contro
     lstick_dir = host->port_lstick_dir[port];
   } else if (port == 0 && host->gamepad_count == 0 && host->inj_pad_connected) {
     pad_mask = host->inj_pad_mask;
-  } else {
-    return 0;
   }
+  const int connected = dp_host_gamepad_port_connected(host, port);
+  int numkeys = 0;
+  const bool *keys = SDL_GetKeyboardState(&numkeys);
 
   const dp_console_controls *cc = controls ? controls : host->controls_ref;
-  if (!cc) return 1;
+  if (!cc) return connected;
   int has_stick_btns = 0;
   uint32_t n = cc->button_count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : cc->button_count;
   for (uint32_t i = 0u; i < n; i++) {
@@ -4176,6 +4242,11 @@ int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *contro
     uint32_t bit = dp_controls_button_bit(cc->console_id, b->name, i);
     int down = 0;
     if (b->pad > DP_PAD_NONE && b->pad < DP_PAD_COUNT && (pad_mask & (1u << (uint32_t)b->pad))) down = 1;
+    if (!down && b->key > DP_KEY_NONE && b->key < DP_KEY_COUNT) {
+      const SDL_Scancode key = sdl_scancode_from_dp(b->key);
+      if (keys && key != SDL_SCANCODE_UNKNOWN && key != host->spent_key && (int)key < numkeys && keys[key]) down = 1;
+      if (host->inj_keys[b->key]) down = 1;
+    }
     if (!down && pad && !has_stick_btns) {
       if (strcmp(b->name, "LEFT") == 0 && (lstick_dir & 0x01u)) down = 1;
       else if (strcmp(b->name, "RIGHT") == 0 && (lstick_dir & 0x02u)) down = 1;
@@ -4185,7 +4256,7 @@ int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *contro
     if (down && bit < 32u) mask |= (1u << bit);
   }
   out_input->buttons = mask;
-  return 1;
+  return connected;
 }
 
 int dp_host_hotplug_event(dp_host *host, dp_host_hotplug *out) {

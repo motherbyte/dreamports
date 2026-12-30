@@ -83,6 +83,7 @@ typedef struct dp_controls_ui {
   char scope_game_id[128];
   char scope_game_title[128];
   int ports_enabled;
+  int port_count; /* 2..4 players drawn while the strip is enabled */
   int active_port; /* 0..3 */
   uint32_t connected_ports_mask;
   int strip_focus_idx;
@@ -184,10 +185,11 @@ void dp_controls_ui_set_scope(
 void dp_controls_ui_set_game_overrides(dp_controls_ui *ui, int has_overrides);
 
 /**
- * Enables the P1-P4 controller port selector strip (active_port in 0..3; negative disables it).
+ * Enables the P1-P`port_count` controller port selector strip (`port_count` clamped to 2..4;
+ * `active_port` in 0..port_count-1; negative `active_port` or fewer than two players disables it).
  * Connected ports matching `(connected_mask & (1u << p))` render an online status dot.
  */
-void dp_controls_ui_set_ports(dp_controls_ui *ui, int active_port, uint32_t connected_mask);
+void dp_controls_ui_set_ports(dp_controls_ui *ui, int active_port, uint32_t connected_mask, int port_count);
 
 /** Renders the per-button Keyboard/Controller grid, Reset defaults, and Back buttons. */
 void dp_controls_ui_render(dp_controls_ui *ui, const dp_console_controls *cc, dp_frame *out_frame);

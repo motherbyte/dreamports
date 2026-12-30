@@ -302,6 +302,16 @@ uint32_t dp_controls_button_bit(const char *console_id, const char *button_name,
   return fallback_index;
 }
 
+int dp_controls_console_players(const char *console_id) {
+  /* the NES kit reads a second controller from bits 8 to 15; no other kit reads one yet */
+  return (console_id && strcmp(console_id, "nes") == 0) ? 2 : 1;
+}
+
+uint32_t dp_controls_merge_player_buttons(const char *console_id, uint32_t player1_buttons, uint32_t player2_buttons) {
+  if (dp_controls_console_players(console_id) <= 1) return player1_buttons;
+  return (player1_buttons & 0xFFu) | ((player2_buttons & 0xFFu) << 8);
+}
+
 void dp_controls_store_init(dp_controls_store *store) {
   if (!store) return;
   memset(store, 0, sizeof *store);

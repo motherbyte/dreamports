@@ -322,8 +322,16 @@ int dp_host_gamepad_port_connected(const dp_host *host, int port);
 int dp_host_gamepad_port_style(const dp_host *host, int port);
 
 /**
- * Samples gameplay input from controller port `0..3` (P1..P4) using `controls`
- * (or the host's configured controls when `controls == NULL`). Returns 1 if port is connected.
+ * Sets how many local players the running game reads (`1` for menus and single-player games).
+ * With more than one player, player 1 stays on port 0's controller and the keyboard while
+ * every controller still works as the active one in menus (`player_count` 1).
+ */
+void dp_host_set_player_count(dp_host *host, int count);
+
+/**
+ * Samples gameplay input from controller port `0..3` (P1..P4), and from the keys `controls` gives that player
+ * (or the host's configured controls when `controls == NULL`). Returns 1 if a controller is in the port: the keys
+ * play either way.
  */
 int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *controls, dp_input *out_input);
 
