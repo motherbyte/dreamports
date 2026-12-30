@@ -416,8 +416,8 @@ function otherFlags(flags) {
   return changed ? other : null;
 }
 
-// whether instructions reach memory through $gp
-const reachesGp = instructions => instructions.some(each => /\$gp\)/.test(each.text));
+// whether instructions reach memory through $gp, or take the address of a value there from it
+const reachesGp = instructions => instructions.some(each => /\(\$gp\)|^addiu\s+\$\w+, \$gp,/.test(each.text));
 
 /**
  * Builds `file` and compares each function it defines with the original's, as the PlayStation's matchFile does, with
