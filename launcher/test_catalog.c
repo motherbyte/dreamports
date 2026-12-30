@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: MIT
  */
 
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* nanosleep under -std=c11 */
+#endif
+
 #include "catalog.h"
 #include "catalog_ui.h"
 #include "verify.h"
@@ -12,6 +16,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 static void fail_msg(const char *msg) {
   fprintf(stderr, "FAIL: %s\n", msg);
@@ -370,6 +380,37 @@ static void press(dp_catalog_ui *ui, dp_catalog *cat, uint32_t keys) {
 
 /* A game's proof read from its own folder, and what the row makes of it: `games_dir` holds proof-game, whose C version
  * has 10% of its code ported and whose main version has nothing left to do, and cat-sonic, with a capture and 10%. */
+/* a look at the menu, with a moment for the recordings decoded off its thread */
+static void tick_off_thread(dp_catalog_ui *ui, dp_catalog *cat) {
+  dp_catalog_ui_tick(ui, cat, 16u);
+#if defined(_WIN32)
+  Sleep(2);
+#else
+  struct timespec ts = { 0, 2000000L };
+  nanosleep(&ts, NULL);
+#endif
+}
+
+/* how many pixels of the menu a recording changes, drawn with it and then without */
+static size_t clip_pixels(dp_catalog_ui *ui, dp_catalog *cat, dp_ui_clip *c) {
+  dp_frame frame;
+  dp_catalog_ui_render(ui, cat, &frame);
+  size_t n = (size_t)frame.width * (size_t)frame.height, changed = 0u;
+  uint32_t *with = (uint32_t *)malloc(n * sizeof *with);
+  CHECK(with != NULL, "room for the menu's picture");
+  memcpy(with, frame.pixels, n * sizeof *with);
+  float level = c->level;
+  uint32_t scan = c->scan_ms;
+  c->level = 0.0f;
+  c->scan_ms = 0u;
+  dp_catalog_ui_render(ui, cat, &frame);
+  for (size_t i = 0u; i < n; i++) changed += with[i] != frame.pixels[i];
+  c->level = level;
+  c->scan_ms = scan;
+  free(with);
+  return changed;
+}
+
 static void test_proof_and_row(const char *mod_dir, const char *games_dir, const char *profile_dir, const char *media_dir) {
   char path[2048];
   dp_proof proof;
@@ -512,6 +553,53 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
     snprintf(catp->games[0].clip, sizeof catp->games[0].clip, "%s", "no-such-recording");
     for (int i = 0; i < 40; i++) dp_catalog_ui_tick(ui, catp, 16u);
     CHECK(!ui->clip_now.video && ui->clip_wait_ms == 0xFFFFFFFFu, "a missing recording leaves the still");
+    press(ui, catp, DP_UI_BACK);
+    dp_catalog_ui_clips_off(ui);
+
+    /* decoded off the menu's thread, as a window has it, a recording shows and goes on to the page the same way */
+    dp_catalog_ui_set_async_video(ui, 1);
+    snprintf(catp->games[0].clip, sizeof catp->games[0].clip, "%s", "sonic-advance-2-dreamport");
+    press(ui, catp, DP_UI_ACTIVATE);
+    CHECK(ui->in_system_view == 1 && ui->selected == 0, "back in the system, with recordings decoded off the thread");
+    for (int i = 0; i < 5000 && ui->clip_now.level < 1.0f; i++) tick_off_thread(ui, catp);
+    CHECK(ui->clip_now.async_video && !ui->clip_now.video && ui->clip_now.level >= 1.0f, "it wakes once its first frame is ready");
+    CHECK(clip_pixels(ui, catp, &ui->clip_now) > 1000u, "and it's drawn on the card");
+    press(ui, catp, DP_UI_ACTIVATE);
+    dp_catalog_ui_tick(ui, catp, 16u);
+    CHECK(ui->clip_held.async_video && ui->clip_held.level >= 1.0f, "the row's goes along to the page");
+    CHECK(clip_pixels(ui, catp, &ui->clip_held) > 1000u, "drawn on the picture that flies there");
+    for (int i = 0; i < 5000 && !ui->clip_held.frozen; i++) tick_off_thread(ui, catp);
+    CHECK(ui->clip_held.frozen, "the row's stops as the picture lands");
+    int stopped_at = ui->clip_held.rgba_frame;
+    for (int i = 0; i < 5000 && !ui->clip_now.awake; i++) {
+      tick_off_thread(ui, catp);
+      CHECK(!ui->clip_held.async_video || ui->clip_held.rgba_frame == stopped_at, "on the frame it had");
+    }
+    CHECK(ui->clip_now.awake, "and the page's wakes");
+    for (int i = 0; i < 16; i++) tick_off_thread(ui, catp);
+    CHECK(!ui->clip_held.async_video && ui->clip_now.level >= 1.0f, "which covers it");
+    CHECK(clip_pixels(ui, catp, &ui->clip_now) > 1000u, "and it's drawn on the page");
+    press(ui, catp, DP_UI_BACK);
+    dp_catalog_ui_tick(ui, catp, 16u);
+    CHECK(!ui->clip_now.async_video && ui->clip_old.async_video && !ui->clip_old.awake, "closing the page, it fades out");
+
+    /* one that can't be played is found out off the thread too: tried once, it leaves the still */
+    for (int i = 0; i < 5000 && ui->clip_now.level < 1.0f; i++) tick_off_thread(ui, catp);
+    CHECK(ui->clip_now.async_video && !ui->clip_now.page, "the card wakes again");
+    snprintf(catp->games[0].clip, sizeof catp->games[0].clip, "%s", "no-such-recording");
+    press(ui, catp, DP_UI_ACTIVATE);
+    dp_catalog_ui_tick(ui, catp, 16u);
+    CHECK(ui->clip_held.async_video && ui->clip_now.page, "a page whose recording is missing opens with the row's");
+    for (int i = 0; i < 5000 && ui->clip_now.async_video; i++) tick_off_thread(ui, catp);
+    CHECK(!ui->clip_now.async_video && !ui->clip_held.async_video, "which goes once the page's turns out missing");
+    for (int i = 0; i < 60; i++) {
+      tick_off_thread(ui, catp);
+      CHECK(!ui->clip_now.async_video && ui->clip_wait_ms == 0xFFFFFFFFu, "and it isn't tried again and again");
+    }
+    press(ui, catp, DP_UI_BACK);
+    dp_catalog_ui_clips_off(ui);
+    dp_catalog_ui_set_async_video(ui, 0);
+    while (ui->page_phase != 0) dp_catalog_ui_tick(ui, catp, 16u);
     press(ui, catp, DP_UI_BACK);
     dp_catalog_ui_clips_off(ui);
     catp->games[0].clip[0] = '\0';

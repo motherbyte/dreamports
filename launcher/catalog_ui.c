@@ -1791,7 +1791,8 @@ static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
       dp_video_async_advance(c->async_video, c->t_ms);
     }
     dp_video_async_frame af;
-    int pr = dp_video_async_poll_frame(c->async_video, &af);
+    /* stopped, it stays on the frame it had, though the one it was after may only be ready now */
+    int pr = c->frozen && c->async_ready ? 0 : dp_video_async_poll_frame(c->async_video, &af);
     if (pr < 0) {
       clip_free(c);
       return;
@@ -1923,7 +1924,7 @@ static void draw_clips(dp_catalog_ui *ui, uint32_t *fb, int fb_w, int fb_h, int 
   for (int i = 0; i < 3; i++) {
     dp_ui_clip *c = order[i];
     /* the row's recording, carried with the picture, shows on the page */
-    int here = c->video && c->game == game && (c->page == page || (page && c == &ui->clip_held));
+    int here = clip_active(c) && c->game == game && (c->page == page || (page && c == &ui->clip_held));
     if (!here || c->level <= 0.0f) continue;
     dp_media_frame f;
     if (!clip_frame(c, &f)) continue;
@@ -1932,7 +1933,7 @@ static void draw_clips(dp_catalog_ui *ui, uint32_t *fb, int fb_w, int fb_h, int 
   }
   for (int i = 0; i < 3; i++) {
     dp_ui_clip *c = order[i];
-    if (c->video && c->game == game && c->page == page && c->scan_ms) draw_scan(fb, fb_w, fb_h, sx, sy, sw, sh, c->scan_ms, opacity);
+    if (clip_active(c) && c->game == game && c->page == page && c->scan_ms) draw_scan(fb, fb_w, fb_h, sx, sy, sw, sh, c->scan_ms, opacity);
   }
 }
 
@@ -6091,7 +6092,18 @@ static void clips_want(dp_catalog_ui *ui, const dp_catalog *cat, int *game, int 
 }
 
 static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms) {
+  int game_was = ui->clip_now.game, page_was = ui->clip_now.page, playing = clip_active(&ui->clip_now);
+  char name_was[sizeof ui->clip_now.name];
+  memcpy(name_was, ui->clip_now.name, sizeof name_was);
   clip_step(&ui->clip_now, dt_ms);
+  if (playing && !clip_active(&ui->clip_now)) {
+    /* decoded off this thread, a recording this launcher can't play is only found out now: its still stays */
+    clip_free(&ui->clip_held);
+    ui->clip_want_game = game_was;
+    ui->clip_want_page = page_was;
+    snprintf(ui->clip_want_name, sizeof ui->clip_want_name, "%s", name_was);
+    ui->clip_wait_ms = CLIP_NONE;
+  }
   clip_step(&ui->clip_old, dt_ms);
   clip_step(&ui->clip_held, dt_ms);
   if (!cat || !cat->count) return;
@@ -6130,7 +6142,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
     /* the picture flies back with the game's own still, and what the page played leaves as it lifts off
        (closeView(): endFlight(), stop(showScr), ownStill()) */
     clip_free(&ui->clip_held);
-    if (ui->clip_now.video && ui->clip_now.page) {
+    if (clip_active(&ui->clip_now) && ui->clip_now.page) {
       clip_sleep(&ui->clip_now, CLIP_LIFT_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
@@ -6144,7 +6156,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
   int landed = ui->page_phase != 1 || ui->page_ms >= PAGE_HERO_IN_MS;
 
   /* the row's recording, carried with the picture, stops where it lands, and goes once the page's has woken */
-  if (ui->clip_held.video && landed) ui->clip_held.frozen = 1;
+  if (clip_active(&ui->clip_held) && landed) ui->clip_held.frozen = 1;
 
   if (game < 0) {
     if (clip_active(&ui->clip_now)) {
@@ -9998,7 +10010,7 @@ void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat) {
   }
 
   if (prev_cat != cat || (matched_idx >= 0 && matched_idx != old_sel) ||
-      (cat && ui->clip_now.video && (ui->clip_now.game < 0 || (uint32_t)ui->clip_now.game >= cat->count))) {
+      (cat && clip_active(&ui->clip_now) && (ui->clip_now.game < 0 || (uint32_t)ui->clip_now.game >= cat->count))) {
     dp_catalog_ui_clips_off(ui);
     ui->clip_still_game = -1;
   }
