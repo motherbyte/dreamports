@@ -12,11 +12,13 @@
     "SpStagePlayerHit": "0802A958",
     "SpStagePlayerTrick": "0802AB70",
     "SpStagePlayerBumperTrick": "0802ACC0",
+    "Task_SpStagePlayerTrick": "0802AC21",
+    "Task_SpStagePlayerBumperTrick": "0802AD6D",
     "Task_SpStagePlayerGlide": "0802AE11",
     "SpStagePlayerArea": "0802D2C4",
     "CreateSpStageTrickSoundTask": "08025950",
     "Task_SpStagePlayerFall": "0802AFD9",
-    "Task_SpStagePlayerUnk_802B04C": "0802B04D",
-    "Task_SpStagePlayerUnk_802B15C": "0802B15D"
+    "Task_SpStagePlayerCheer": "0802B04D",
+    "Task_SpStagePlayerWin": "0802B15D"
   }
 }
