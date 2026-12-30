@@ -651,7 +651,8 @@ void m4aSoundVSyncOff(void)
         M4A_TIME(m4aSoundVSyncOff, 0x38, 0x56, M4A_AT(CpuSet, 0), 0x040000C6, 0x040000D2);
         CpuFill32(0, soundInfo->pcmBuffer, sizeof(soundInfo->pcmBuffer));
         M4A_TIME(CpuSet, 0x2, 0x2, M4A_BACK);
-    }
+    } else  // already off, as when a save is written again before the sound is back
+        M4A_TIME(m4aSoundVSyncOff, 0x0, 0x10, M4A_AT(m4aSoundVSyncOff, 0x58), M4A_IW, M4A_EW);
     M4A_TIME(m4aSoundVSyncOff, 0x58, 0x5C, M4A_BACK);
 }
 
