@@ -241,7 +241,9 @@ export async function run(args) {
     const root = library ? library.folder : inside ? folder : dirname(file);
     const includes = library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])];
     const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', relative(dirname(file), file).replace(/\.c$/, '')));
-    return { file, library, inside, where, fileCompiler, root, includes, work };
+    let fileText = null;
+    if (!inside) try { fileText = readFileSync(file, 'utf8'); } catch {}
+    return { file, library, inside, where, fileCompiler, root, includes, work, fileText };
   });
   const compiledResults = new Array(chosen.length);
   const runIndices = metas.map((_, idx) => idx).filter(idx => !unbuilt.has(metas[idx].file) && !mixed.has(metas[idx].file));
@@ -267,7 +269,7 @@ export async function run(args) {
     await runOne(runIndices[0]);
   }
   for (let idx = 0; idx < metas.length; idx++) {
-    const { file, library, inside, where, fileCompiler: compiler, root, includes, work } = metas[idx];
+    const { file, library, inside, where, fileCompiler: compiler, root, includes, work, fileText } = metas[idx];
     if (unbuilt.has(file)) {
       console.log(`${where}\n  Not compared: ${unbuilt.get(file)}'s library.json names no compiler for the ${CONSOLES[original.console].name}, which match needs to build it.`);
       continue;
@@ -297,6 +299,7 @@ export async function run(args) {
     if (!shown.length) continue;
     console.log(where);
     let currentSource = permute && !library ? readFileSync(file, 'utf8') : null;
+    const compared = [];
     for (const f of shown) {
       const at = f.address === null ? null : `0x${hex(f.address)}`;
       if (at === null) {
@@ -329,6 +332,7 @@ export async function run(args) {
         const more = !f.run && f.mapped && f.longer > 0 ? `, and its ${count(f.longer)} bytes after are the same as the code map's next functions: name them in its comment, as in 0x${hex(f.address)} to <the last one's address>, to prove them too` : '';
         console.log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${unmapped}${more}`);
         advice.same(targetKeys[0]);
+        compared.push({ key: targetKeys[0], name: f.name, at, same: true, found: false, mapped: f.mapped, missing: false, gpSame: false });
       } else {
         const length = f.longer > 0 ? `${f.longer} bytes longer` : f.longer < 0 ? `${-f.longer} bytes shorter` : 'the same length';
         const first = f.first < 0 ? '' : `, first at 0x${hex(f.address + f.first)}`;
@@ -417,6 +421,7 @@ export async function run(args) {
           });
           if (adviceLine) console.log(adviceLine);
         }
+        compared.push({ key: targetKeys[0], name: f.name, at, same: matched, found, mapped: f.mapped, missing: f.missing.length > 0, gpSame: false });
       }
       for (const name of f.missing) unknown.add(name);
       if (explicit.has(f.address) || (!matched && (targets.length > 0 || diff || full))) {
@@ -427,6 +432,7 @@ export async function run(args) {
         }
       }
     }
+    if (!inside && fileText !== null) for (const line of advice.outside({ text: fileText, functions: compared })) console.log(line);
   }
   if (unknown.size) console.log(`No address for ${[...unknown].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is (tools/README.md, Matching the original's bytes).`);
   // a version written on the kit isn't written for the console's compiler, so one line says how many files weren't

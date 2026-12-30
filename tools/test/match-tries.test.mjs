@@ -6,10 +6,18 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { forgetTries, keyFile, matchTries, readTries, rememberTry, triesFile, twinCommand, useTwinLine } from '../lib/match-tries.mjs';
+import { forgetTries, formMark, keyFile, matchTries, readTries, rememberTry, triesFile, twinCommand, useTwinLine } from '../lib/match-tries.mjs';
 
 const VERSION = 'made-up/c', KEY = '002D6FC8', NAME = 'Weigh', AT = `0x${KEY}`;
+const KEY2 = '00300000', AT2 = `0x${KEY2}`;
 const mark = n => n.toString(16).padStart(16, '0');
+const formText = items => items.map(([name, number]) => `/* ${name}: a form */\nint ${name}(int x) {\n  return x + ${number};\n}\n`).join('\n');
+const outsideForm = (key, name, extra = {}) => ({
+  key, name, at: `0x${key}`, same: false, found: false, mapped: true, missing: false, gpSame: false, ...extra,
+});
+const outside = (session, items) => session.outside({
+  text: formText(items), functions: items.map(([name]) => outsideForm(KEY, name)),
+});
 const folderOf = t => {
   const folder = mkdtempSync(join(tmpdir(), 'dp-match-tries-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
@@ -124,4 +132,122 @@ test('the Game Boy Advance command takes --memories only with a recording or kep
   const command = gbaMemories => twinCommand({ version: VERSION, game: VERSION, console: 'gba', key: KEY, base: '/nowhere', gbaMemories });
   assert.equal(command(false), `npm run dp -- twin ${VERSION} ${AT}`);
   assert.equal(command(true), `npm run dp -- twin ${VERSION} ${AT} --memories`);
+});
+
+test('a form of a file from outside is marked by its code, its name replaced, and its file outside the functions', () => {
+  const one = '// one\nint Weigh(int x) {\n  return x + 1;\n}\n';
+  const same = '/* another */\nint Scale(int x)\n{\n\n    return x + 1;\n}\n';
+  const changed = one.replace('x + 1', 'x + 2');
+  const longer = 'int Weigh(int x) {\n  return WeighMore(x) + aWeigh + Weigh_x;\n}\n';
+  const renamed = 'int Scale(int x) {\n  return WeighMore(x) + aWeigh + Weigh_x;\n}\n';
+  const marked = formMark(one, 'Weigh');
+  assert.match(marked, /^\S{1,64}$/);
+  assert.equal(marked, formMark(same, 'Scale'));
+  assert.notEqual(marked, formMark(changed, 'Weigh'));
+  assert.equal(formMark(longer, 'Weigh'), formMark(renamed, 'Scale'));
+  assert.notEqual(formMark(`#define K 1\n${one}`, 'Weigh'), formMark(`#define K 2\n${one}`, 'Weigh'));
+  assert.equal(formMark(one, 'Missing'), null);
+  assert.equal(formMark('int x;', 'Weigh'), null);
+  assert.equal(formMark(null, 'Weigh'), null);
+});
+
+test('several forms of one function in an outside file each count', t => {
+  const base = folderOf(t), session = run(base);
+  const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3]];
+  assert.deepEqual(outside(session, items), []);
+  assert.equal(readTries(VERSION, KEY, base).length, 3);
+});
+
+test('one line is given for a key however many forms the outside file has', t => {
+  const base = folderOf(t), session = run(base);
+  const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3], ['WeighD', 4], ['WeighE', 5], ['WeighF', 6]];
+  const lines = outside(session, items);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0], useTwinLine({
+    at: AT, name: 'WeighF', count: 6, outside: true,
+    command: `npm run dp -- twin ${VERSION} ${AT}`,
+  }));
+  assert.equal(lines[0], `  Use twin  ${AT} WeighF: 6 forms of it have differed. When its C does what the original does, stop changing it to get the same bytes, put it in the version's own files, and prove it by the same memory: npm run dp -- twin ${VERSION} ${AT}`);
+  assert.equal(readTries(VERSION, KEY, base).length, 6);
+});
+
+test('a same or found form in an outside file silences its key and counts nothing, but not another key', t => {
+  for (const flag of [{ same: true }, { found: true }]) {
+    const base = folderOf(t), session = run(base);
+    const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3], ['WeighD', 4]];
+    const other = [['CountA', 7], ['CountB', 8], ['CountC', 9], ['CountD', 10]];
+    const text = formText([...items, ...other]);
+    const functions = [
+      ...items.map(([name]) => outsideForm(KEY, name, flag)),
+      ...other.map(([name]) => outsideForm(KEY2, name)),
+    ];
+    const lines = session.outside({ text, functions });
+    assert.deepEqual(readTries(VERSION, KEY, base), []);
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes(`${AT2} CountD`));
+    assert.equal(readTries(VERSION, KEY2, base).length, 4);
+  }
+});
+
+test('a proof that holds silences an outside file for that key', t => {
+  const base = folderOf(t), own = { mark: mark(9) };
+  const was = { text: 'code', marks: new Map([[KEY, own]]) };
+  const proofs = { functions: new Map([[KEY, { kind: 'bytes', twin: own.mark }]]) };
+  const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3], ['WeighD', 4]];
+  const lines = outside(run(base, { was, proofs }), items);
+  assert.deepEqual(lines, []);
+  assert.deepEqual(readTries(VERSION, KEY, base), []);
+  const stale = run(base, { was, proofs: { functions: new Map([[KEY, { kind: 'bytes', twin: mark(8) }]]) } });
+  assert.equal(outside(stale, items).length, 1);
+});
+
+test('forms of the version\'s own files and outside ones add up', t => {
+  const base = folderOf(t), session = run(base);
+  for (const n of [1, 2, 3]) assert.equal(differs(session, mark(n)), null);
+  const lines = outside(session, [['WeighA', 1]]);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0], useTwinLine({
+    at: AT, name: 'WeighA', count: 4, outside: true,
+    command: `npm run dp -- twin ${VERSION} ${AT}`,
+  }));
+  assert.equal(readTries(VERSION, KEY, base).length, 4);
+});
+
+test('--addresses counts outside forms and still not the version\'s own, and a version with no proofs counts none', t => {
+  const base = folderOf(t), session = run(base, { addresses: true });
+  const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3], ['WeighD', 4]];
+  const lines = outside(session, items);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0], useTwinLine({
+    at: AT, name: 'WeighD', count: 4, outside: true,
+    command: `npm run dp -- twin ${VERSION} ${AT}`,
+  }));
+  assert.equal(differs(session, mark(1)), null);
+  assert.equal(readTries(VERSION, KEY, base).length, 4);
+  const none = run(folderOf(t), { was: null });
+  assert.deepEqual(outside(none, items), []);
+});
+
+test('unmapped, missing and gpSame forms are not counted outside', t => {
+  const base = folderOf(t), session = run(base);
+  const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3], ['WeighD', 4]];
+  const text = formText(items);
+  const functions = [
+    outsideForm(KEY, 'WeighA', { mapped: false }),
+    outsideForm(KEY, 'WeighB', { missing: true }),
+    outsideForm(KEY, 'WeighC', { gpSame: true }),
+    outsideForm(KEY, 'WeighD'),
+  ];
+  assert.deepEqual(session.outside({ text, functions }), []);
+  assert.deepEqual(readTries(VERSION, KEY, base), [formMark(text, 'WeighD')]);
+});
+
+test('an unwritable folder does not throw for an outside file', t => {
+  const folder = folderOf(t), base = join(folder, 'not-a-folder');
+  writeFileSync(base, 'a file where the folder would be');
+  const items = [['WeighA', 1], ['WeighB', 2], ['WeighC', 3], ['WeighD', 4]];
+  let lines;
+  assert.doesNotThrow(() => { lines = outside(run(base), items); });
+  assert.deepEqual(lines, []);
+  assert.equal(outside(run(folderOf(t)), items).length, 1);
 });
