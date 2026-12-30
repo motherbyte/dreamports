@@ -64,6 +64,7 @@ uint64_t dp_canvas_key(void);
 
 typedef enum dp_canvas_pic_flags {
   DP_CANVAS_PREMUL = 1, /* its colours are already multiplied by their strength */
+  DP_CANVAS_SMOOTH = 4, /* stretched evenly, by dp_canvas_pic_fit() */
   DP_CANVAS_KEPT = 2    /* its owner keeps its pixels as they are until dp_canvas_forget(), so they aren't copied */
 } dp_canvas_pic_flags;
 
@@ -84,6 +85,10 @@ typedef struct dp_canvas_pic {
  *  mask's colour. */
 int dp_canvas_pic_at(uint32_t *fb, int fb_w, int fb_h, int x, int y, const dp_canvas_pic *pic, int sx, int sy, int w,
                      int h, uint32_t rgb, int opacity);
+
+/** The whole of `pic` stretched to `w` by `h`, for one that has no edges to keep sharp, such as a glow: at most 2048 wide. */
+int dp_canvas_pic_fit(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, const dp_canvas_pic *pic,
+                      uint32_t rgb, int opacity);
 
 /** The owner of a picture that is DP_CANVAS_KEPT lets go of its pixels, before it changes or frees them. A list with it
  *  in is settled first. */
@@ -140,7 +145,7 @@ typedef struct dp_canvas_op {
   uint8_t slot;
   int x, y, w, h;
   int u, v;       /* where its first pixel is in its letter or its picture */
-  int gw, gh;     /* the whole letter's size */
+  int gw, gh;     /* the whole letter's size; or the whole picture's as it's stretched, 0 when it isn't */
   uint32_t rgba;
   const uint8_t *alpha;
   dp_canvas_held *held;

@@ -195,6 +195,7 @@ static pieces *pieces_of(dp_sdl_canvas *c, dp_canvas_held *held) {
       p->piece[i] = texture(c, SDL_TEXTUREACCESS_STATIC, w, pic->h,
                             (pic->flags & DP_CANVAS_PREMUL) ? SDL_BLENDMODE_BLEND_PREMULTIPLIED : SDL_BLENDMODE_BLEND);
       if (!p->piece[i]) return NULL;
+      if (pic->flags & DP_CANVAS_SMOOTH) (void)SDL_SetTextureScaleMode(p->piece[i], SDL_SCALEMODE_LINEAR);
     }
     if (pic->mask) {
       uint32_t *px = scratch(c, (size_t)w * (size_t)pic->h);
@@ -224,6 +225,13 @@ static int draw_pic(dp_sdl_canvas *c, const dp_canvas_op *op) {
     b = (uint8_t)(op->rgba >> 16);
   } else if (pic->flags & DP_CANVAS_PREMUL) {
     r = g = b = a;
+  }
+  if (op->gw) {
+    float kx = (float)pic->w / (float)op->gw, ky = (float)pic->h / (float)op->gh;
+    SDL_FRect src = { (float)op->u * kx, (float)op->v * ky, (float)op->w * kx, (float)op->h * ky };
+    SDL_FRect dst = { (float)op->x, (float)op->y, (float)op->w, (float)op->h };
+    return p->count == 1 && SDL_SetTextureColorMod(p->piece[0], r, g, b) && SDL_SetTextureAlphaMod(p->piece[0], a) &&
+           SDL_RenderTexture(c->renderer, p->piece[0], &src, &dst);
   }
   for (int i = op->u / PIECE_W; i < p->count && i * PIECE_W < op->u + op->w; i++) {
     int from = i * PIECE_W;

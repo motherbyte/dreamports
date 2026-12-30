@@ -1525,6 +1525,25 @@ static int edge_opacity(int px, int w, int base_alpha) {
   return (base_alpha * dist) / fade;
 }
 
+#define ROUND_LIGHT 512
+static const dp_canvas_pic *round_light(void) {
+  static uint8_t s_light[ROUND_LIGHT * ROUND_LIGHT];
+  static dp_canvas_pic s_pic;
+  if (!s_pic.key) {
+    for (int y = 0; y < ROUND_LIGHT; y++) {
+      for (int x = 0; x < ROUND_LIGHT; x++) {
+        float dx = (float)(2 * x + 1 - ROUND_LIGHT) / (float)ROUND_LIGHT, dy = (float)(2 * y + 1 - ROUND_LIGHT) / (float)ROUND_LIGHT;
+        float fall = 1.0f - sqrtf(dx * dx + dy * dy);
+        s_light[y * ROUND_LIGHT + x] = fall > 0.0f ? (uint8_t)(fall * 255.0f + 0.5f) : 0u;
+      }
+    }
+    const dp_canvas_pic pic = { dp_canvas_key(), 0u, DP_CANVAS_KEPT | DP_CANVAS_SMOOTH, ROUND_LIGHT, ROUND_LIGHT, ROUND_LIGHT,
+                                NULL, s_light };
+    s_pic = pic;
+  }
+  return &s_pic;
+}
+
 static void draw_glow_halo(
   dp_catalog_ui *ui,
   uint32_t *fb,
@@ -1543,6 +1562,12 @@ static void draw_glow_halo(
   if (rx * 2 + 1 > DP_CATALOG_GLOW_MAX_W) rx = (DP_CATALOG_GLOW_MAX_W - 1) / 2;
   if (ry * 2 + 1 > DP_CATALOG_GLOW_MAX_H) ry = (DP_CATALOG_GLOW_MAX_H - 1) / 2;
   int gw = rx * 2 + 1;
+  if (dp_canvas_on(fb)) {
+    /* one round light, which the graphics card stretches to every size it moves through */
+    (void)dp_canvas_pic_fit(fb, w, h, cx - rx, cy - ry, gw, ry * 2 + 1, round_light(), glow_col,
+                            (max_alpha * level + 128) / 256);
+    return;
+  }
   int x0 = cx - rx; if (x0 < 0) x0 = 0;
   int y0 = cy - ry; if (y0 < 0) y0 = 0;
   int x1 = cx + rx; if (x1 >= w) x1 = w - 1;
@@ -1564,8 +1589,6 @@ static void draw_glow_halo(
     slot->rx = rx;
     slot->ry = ry;
     slot->max_alpha = max_alpha;
-    if (!slot->canvas_key) slot->canvas_key = dp_canvas_key();
-    slot->canvas_gen++;
     for (int oy = -ry; oy <= ry; oy++) {
       float dy = (float)oy / (float)ry;
       uint8_t *arow = slot->alpha + (size_t)(oy + ry) * (size_t)gw;
@@ -1583,8 +1606,6 @@ static void draw_glow_halo(
       }
     }
   }
-  const dp_canvas_pic pic = { slot->canvas_key, slot->canvas_gen, 0, gw, ry * 2 + 1, gw, NULL, slot->alpha };
-  if (dp_canvas_pic_at(fb, w, h, cx - rx, cy - ry, &pic, 0, 0, gw, ry * 2 + 1, glow_col, (level * 255 + 128) / 256)) return;
   for (int y = y0; y <= y1; y++) {
     const uint8_t *arow = slot->alpha + (size_t)(y - (cy - ry)) * (size_t)gw;
     uint32_t *row = fb + (size_t)y * (size_t)w;

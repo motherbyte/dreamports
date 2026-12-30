@@ -223,6 +223,27 @@ static dp_canvas_held *hold(const dp_canvas_pic *pic) {
   return old;
 }
 
+int dp_canvas_pic_fit(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int h, const dp_canvas_pic *pic,
+                      uint32_t rgb, int opacity) {
+  if (!dp_canvas_on(fb)) return 0;
+  box b;
+  if (opacity <= 0 || w <= 0 || h <= 0 || !visible(fb, fb_w, fb_h, x, y, w, h, &b)) return 1;
+  dp_canvas_held *held = hold(pic);
+  if (!held) {
+    s_failed = 1;
+    return 1;
+  }
+  dp_canvas_op *op = add(DP_CANVAS_PIC, &b, (rgb & 0x00FFFFFFu) | ((uint32_t)(opacity > 255 ? 255 : opacity) << 24));
+  if (op) {
+    op->u = b.x0 - x;
+    op->v = b.y0 - (y + row_of(fb));
+    op->gw = w;
+    op->gh = h;
+    op->held = held;
+  }
+  return 1;
+}
+
 int dp_canvas_pic_at(uint32_t *fb, int fb_w, int fb_h, int x, int y, const dp_canvas_pic *pic, int sx, int sy, int w,
                      int h, uint32_t rgb, int opacity) {
   if (!dp_canvas_on(fb)) return 0;
@@ -399,6 +420,14 @@ void dp_canvas_settle(const uint32_t *fb) {
       } else if (op->kind == DP_CANVAS_MIX) {
         const uint32_t *s = keep + at;
         for (int x = 0; x < op->w; x++) if (s[x] != d[x]) d[x] = over(d[x], s[x], a);
+      } else if (op->gw) {
+        const dp_canvas_pic *pic = &op->held->pic;
+        size_t from = (size_t)((int64_t)(op->v + y) * pic->h / op->gh) * (size_t)pic->stride;
+        for (int x = 0; x < op->w; x++) {
+          size_t s = from + (size_t)((int64_t)(op->u + x) * pic->w / op->gw);
+          uint32_t px = pic->mask ? (op->rgba & 0x00FFFFFFu) | ((uint32_t)pic->mask[s] << 24) : pic->pixels[s];
+          d[x] = over(d[x], px, div255((px >> 24) * a));
+        }
       } else if (op->held->pic.mask) {
         const uint8_t *s = op->held->pic.mask + (size_t)(op->v + y) * (size_t)op->held->pic.stride + op->u;
         for (int x = 0; x < op->w; x++) if (s[x]) d[x] = over(d[x], op->rgba, div255(s[x] * a));

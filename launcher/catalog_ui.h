@@ -51,8 +51,6 @@ typedef struct dp_catalog_glow_slot {
   int rx;
   int ry;
   int max_alpha;
-  uint64_t canvas_key; /* as a still's */
-  uint32_t canvas_gen;
   uint8_t alpha[DP_CATALOG_GLOW_MAX_W * DP_CATALOG_GLOW_MAX_H];
 } dp_catalog_glow_slot;
 
