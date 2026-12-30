@@ -18,12 +18,15 @@
 // function that reads one it wasn't given differs. A function gives back what its C says in v0. The original's own
 // saves on the stack, below where the call starts it, aren't compared, as a twin keeps those in its own stack.
 //
-// What a function is given decides which of its paths run, so the check learns as it goes, as the Game Boy Advance's
-// does: the original says what each call read, and later calls change a few of those values, mostly to numbers at the
-// edges of what a value holds, and give pointers it read as arguments, but never a word that points back into the
-// function's own code, which is a switch's table, the compiler's own. The same memory is a proof of the paths the
-// calls took, and of no other, so the original also says which of its instructions ran and which way each branch went,
-// and a function counts as proven only when every instruction ran and each branch went both ways (../lib/played.mjs).
+// What a function is given decides which of its paths run, so the check learns as it goes: the original says what each
+// call read, and later calls change a few of those values, mostly to numbers at the edges of what a value holds, and
+// give pointers it read as arguments, but never a word that points back into the function's own code, which is a
+// switch's table, the compiler's own. About half of the calls go on from one before them, kept for each way through
+// the function any took, with a little of it changed (../lib/call-variations.mjs), to the numbers the function's own
+// code has in it and to values the call read elsewhere among others, and the rest are made up from nothing. The same
+// memory is a proof of the paths the calls took, and of no other, so the original also says which of its instructions
+// ran and which way each branch went, and a function counts as proven only when every instruction ran and each
+// branch went both ways (../lib/played.mjs).
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -39,6 +42,7 @@ import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.m
 import { memoriesOfPlay } from '../lib/memories-of-play.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { FLOAT_EDGES, likely, numbersIn as sharedNumbersIn, ownNumber, variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { KEPT_FROM, openBuild } from '../gba/twin.mjs';
 import { decode } from './mips.mjs';
@@ -76,6 +80,11 @@ const inRepo = path => relative(REPO, path).split(sep).join('/');
 const at = address => `0x${hex(address >>> 0)}`;
 const inMemory = value => (value >>> 0) >= 0x80000000 && (value >>> 0) < 0x80200000;
 
+/** The numbers a function's own code has in it, to compare or work with, as 32 bits (../lib/call-variations.mjs). */
+export function numbersIn(wordAt, f, points = inMemory) {
+  return sharedNumbersIn(wordAt, f, points);
+}
+
 /** What makes up arguments and values, the same from the same seed. */
 export function chooser(seed) {
   let state = (seed >>> 0) || 1;
@@ -104,6 +113,11 @@ export function chooser(seed) {
     sized(bytes, pointers) {
       const value = bytes === 4 && below(4) === 0 ? place(pointers) : number();
       return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
+    },
+    /** A value of so many bytes a function is likely to tell from others: one of `numbers`, those of its own code,
+     *  or of `seen`, what a call read, or one beside it, or a float; or any, as `sized` gives. */
+    likely(bytes, pointers, numbers, seen) {
+      return likely(this, FLOAT_EDGES, bytes, pointers, numbers, seen);
     },
   };
 }
@@ -197,8 +211,8 @@ class Runner {
  * a few values changed. `f` is { name, address, size, params, returns, call }. Answers what the check came to:
  * { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
  */
-async function checkFunction({ f, original, runner, gp, options, choose, image, memories = [] }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+export async function checkFunction({ f, original, runner, gp, options, choose, image, memories = [] }) {
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {}, numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const extra = Math.max(0, f.params.length - 4);
   // Where the calls start from: the function's own memories of play, a share of the calls from each, one after
   // another, or the program as the console loads it for a function with none. A memory's first call is the one play
@@ -213,6 +227,7 @@ async function checkFunction({ f, original, runner, gp, options, choose, image, 
       source = turn;
       from = sources[source];
       made = 0;
+      before.clear();
       // the image only when it's another than the last call started from
       const start = from?.image ?? image;
       if (runner.image !== start) {
@@ -227,18 +242,27 @@ async function checkFunction({ f, original, runner, gp, options, choose, image, 
     // call is given and may change: its arguments' place, 16 bytes, and those on the stack, as places in the image
     const top = inImage(sp) < 0 ? inImage(STACK) : inImage(sp);
     const skip = [[Math.max(top >= RAM ? RAM : 0, top - SAVES), top + 16 + 4 * extra]];
-    const read = address => inMemory(address) && !(inImage(address) >= skip[0][0] && inImage(address) < skip[0][1]) && !(address >= f.code.from && address < f.code.to);
+    const read = address => inImage(address) >= 0 && !(inImage(address) >= skip[0][0] && inImage(address) < skip[0][1]) && !(address >= f.code.from && address < f.code.to);
     // what play gave the function: the first four in a0 to a3, and the rest on its stack
     const word = address => (inImage(address) < 0 ? 0 : new DataView(from.image.buffer, from.image.byteOffset).getUint32(inImage(address), true));
-    const args = asPlayed ? f.params.map((type, i) => (i < 4 ? from.registers[4 + i] >>> 0 : word(sp + 16 + 4 * i))) : f.params.map(type => choose.value(type, pointers));
-    const changes = [];
-    if (!asPlayed && pool.size && choose.below(2)) {
-      const places = [...pool];
+    const earlier = asPlayed ? null : before.next();
+    const varied = earlier && before.vary(earlier, {
+      argument: (k) => {
+        const type = f.params[k];
+        return !type.pointer && choose.below(2) ? ownNumber(type, numbers, choose) : choose.value(type, pointers);
+      },
+      value: (bytes, { reads }) => choose.likely(bytes, pointers, numbers, reads.map(([, , value]) => value)),
+    });
+    const args = varied ? varied.args : asPlayed ? f.params.map((type, i) => (i < 4 ? from.registers[4 + i] >>> 0 : word(sp + 16 + 4 * i))) : f.params.map(type => choose.value(type, pointers));
+    const changes = varied ? varied.changes : [];
+    if (!asPlayed && !varied && pool.length && choose.below(2)) {
       for (let k = 1 + choose.below(3); k; k--) {
-        const [address, bytes] = places[choose.below(places.length)];
+        const [address, bytes] = pool[choose.below(pool.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    // what was put in memory for it, before what a caller puts on the stack
+    const put = [...changes], reads = [];
     if (!asPlayed) args.slice(4).forEach((value, i) => changes.push([sp + 16 + 4 * i, 4, value]));
     // as play left them for the call it made, but for where it comes back to, or else made up
     const registers = asPlayed ? REGISTERS.map((name, i) => (name === 'zero' ? 0 : name === 'ra' ? BACK : from.registers[i] >>> 0))
@@ -247,7 +271,11 @@ async function checkFunction({ f, original, runner, gp, options, choose, image, 
     for (const { address, bytes, value } of answer.reads) {
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || (bytes === 4 && value >= f.code.from && value < f.code.to)) continue;
-      pool.set(address, bytes);
+      reads.push([address, bytes, value]);
+      if (!pooled.has(address)) {
+        pooled.add(address);
+        pool.push([address, bytes]);
+      }
       if (bytes === 4 && inMemory(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
     }
     const reason = answer.end === CAME_BACK ? null
@@ -286,6 +314,7 @@ async function checkFunction({ f, original, runner, gp, options, choose, image, 
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { ...addressAt(twin.differs.at), ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   from?.drop();
   return { compared, aside, ran, result: null };
@@ -356,6 +385,8 @@ export async function checkFile({ exe, build, file, only = null, addressOf, size
     await original.image(image);
     await runner.set(image);
     const choose = chooser(all.seed), gp = gpOf(exe);
+    const { load, text } = exeOf(exe);
+    const wordAt = address => (address >= load && address + 4 <= load + text.length ? text.readUInt32LE(address - load) : null);
     for (const call of linked.calls) {
       const size = sizeOf(call.address);
       if (!size) {
@@ -363,6 +394,7 @@ export async function checkFile({ exe, build, file, only = null, addressOf, size
         continue;
       }
       const f = { ...call, size, code: { from: call.address, to: call.address + size } };
+      f.numbers = numbersIn(wordAt, f, inMemory);
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose, image, memories: memories?.of(f.address) ?? [] });
       const { kind, line } = outcome(f, checked, all);
       const { total, left } = waysLeft(instructionsOf(exe, f), f.address, checked.ran, ruledOut);
