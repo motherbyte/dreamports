@@ -110,12 +110,15 @@ void CreateOptionsMenu(void) {
   gBgCntRegs[0] = 0x1E03;
   gBgScrollRegs[0][0] = 0;
   gBgScrollRegs[0][1] = 0;
+  TIME(0x080105EC, 0x08010614, 0x080535C9, IW, IW, IW, IW);
   sub_80535FC();
+  TIME(0x08010616, 0x08010618, 0x08053641);
   UiGfxStackInit();
   gDispCnt &= 0x1FFF;
   gBldRegs.bldCnt = 0;
   gBldRegs.bldY = 0;
 
+  TIME(0x0801061A, 0x0801063A, 0x08001589, IW, IW, IW, IW);
   menu = TASK_DATA(TaskCreate(CODE(Task_OptionsMenuMain), sizeof(struct OptionsMenu), 0x2000U, 0U, CODE(TaskDestructor_OptionsMenu)));
   menu->unk33F = 0;
   menu->unk33C = 0;
@@ -125,6 +128,7 @@ void CreateOptionsMenu(void) {
   s = &menu->s0;
   s->x = 0;
   s->y = 0;
+  TIME(0x0801063C, 0x08010666, 0x08006B55, IW, IW, IW, IW, IW, IW, IW);
   s->graphics.dest = VramMalloc(0x16U);
   s->oamFlags = SPRITE_OAM_ORDER(15);
   s->graphics.size = 0;
@@ -136,12 +140,14 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x08010668, 0x0801069C, 0x080034CD, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   for (i = 0; i < NUM_OPTIONS; i++) {
     s = &menu->sprites30[i];
     s->x = 25;
     s->y = 38 + (i * 0x10);
+    TIME(i == 0 ? 0x0801069E : 0x080106BA, 0x080106D6, 0x08006B55, IW, IW, ROM);
     s->graphics.dest = VramMalloc(gUnknown_080B838A[i]);
     s->oamFlags = SPRITE_OAM_ORDER(15);
     s->graphics.size = 0;
@@ -153,12 +159,15 @@ void CreateOptionsMenu(void) {
     s->animSpeed = 0x10;
     s->palId = 0;
     s->frameFlags = 0;
+    TIME(0x080106D8, 0x08010728, 0x080034CD, IW, IW, IW, IW, ROM, IW, ROM, IW, IW, IW, IW, IW, IW, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x0801072A, 0x08010732, i < NUM_OPTIONS - 1 ? 0x080106BB : 0x08010735);
   }
 
   s = &menu->s1B0;
   s->x = 220;
   s->y = 54;
+  TIME(0x08010734, 0x0801074A, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(0x10U);
   s->oamFlags = SPRITE_OAM_ORDER(15);
   s->graphics.size = 0;
@@ -170,11 +179,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x0801074C, 0x0801079A, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s1E0;
   s->x = 0xDC;
   s->y = 0x46;
+  TIME(0x0801079C, 0x080107AE, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(8U);
   s->oamFlags = SPRITE_OAM_ORDER(15);
   s->graphics.size = 0;
@@ -186,11 +197,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x080107B0, 0x080107FA, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s210;
   s->x = 220;
   s->y = 102;
+  TIME(0x080107FC, 0x0801080E, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(0x10U);
   s->oamFlags = SPRITE_OAM_ORDER(15);
   s->graphics.size = 0;
@@ -202,11 +215,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x08010810, 0x08010854, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s240;
   s->x = 0xDC;
   s->y = 0x76;
+  TIME(0x08010856, 0x08010868, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(0x10U);
   s->oamFlags = SPRITE_OAM_ORDER(15);
   s->graphics.size = 0;
@@ -218,11 +233,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x0801086A, 0x080108B4, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s270;
   s->x = DISPLAY_CENTER_X;
   s->y = DISPLAY_CENTER_Y;
+  TIME(0x080108B6, 0x080108C8, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(0x90U);
   s->oamFlags = 0;
   s->graphics.size = 0;
@@ -234,11 +251,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x080108CA, 0x0801090A, 0x080034CD, IW, IW, IW, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s2A0;
   s->x = 0;
   s->y = 7;
+  TIME(0x0801090C, 0x0801091C, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(12);
   s->oamFlags = 0x40;
   s->graphics.size = 0;
@@ -250,11 +269,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x0801091E, 0x08010956, 0x080034CD, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s2D0;
   s->x = 0;
   s->y = 17;
+  TIME(0x08010958, 0x08010968, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(0x16U);
   s->oamFlags = 0;
   s->graphics.size = 0;
@@ -266,11 +287,13 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0;
+  TIME(0x0801096A, 0x080109AA, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &menu->s300;
   s->x = DISPLAY_WIDTH - 1;
   s->y = DISPLAY_HEIGHT - 1;
+  TIME(0x080109AC, 0x080109BE, 0x08006B55, IW, IW);
   s->graphics.dest = VramMalloc(1U);
   s->oamFlags = 0;
   s->graphics.size = 0;
@@ -282,6 +305,8 @@ void CreateOptionsMenu(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0x80000;
+  TIME(0x080109C0, 0x080109DC, 0x08010A85, IW, IW, IW, IW, IW, IW, IW, IW);
+  TIME(0x08010A84, 0x08010AA2, 0x080034CD, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   sp4.uiGfxID = 128;
@@ -295,6 +320,7 @@ void CreateOptionsMenu(void) {
   sp4.unk28 = 0;
   sp4.unk29 = 0;
   sp4.unk2A = 0x15;
+  TIME(0x08010AA4, 0x08010ADC, 0x08052879, IW, IW, IW, IW, IW);
   sub_80528AC(&sp4);
 
   temp_r0_4 = &menu->unk330;
@@ -304,9 +330,12 @@ void CreateOptionsMenu(void) {
   temp_r0_4->unk6 = 0;
   temp_r0_4->unk8 = 0x100;
   temp_r0_4->unkA = 0x10;
+  TIME(0x08010ADE, 0x08010AF8, 0x08054209, IW, IW, IW, IW, IW, IW);
   sub_805423C(temp_r0_4);
 
+  TIME(0x08010AFA, 0x08010AFE, 0x080977E5);
   m4aSongNumStart(MUS_OPTIONS);
+  TIME(0x08010B00, 0x08010B0E, BACK);
 }
 
 /** Task_OptionsMenuMain, 0x08010B20: up and down choose a line once it's faded in, and A picks it: the ones that leave the
@@ -319,46 +348,105 @@ void Task_OptionsMenuMain(void) {
   strc = &menu->unk330;
   menu->unk33F = 0;
   gBgScrollRegs[0][0] = 0;
+  TIME(0x08010B20, 0x08010B42, 0x08054209, IW, IW, IW, IW);
   if (sub_805423C(strc) != 0) {
+    TIME(0x08010B44, 0x08010B48, 0x08010B4D);
+    TIME(0x08010B4C, 0x08010B52, (s16)strc->unk4 == 2 ? 0x08010B55 : 0x08010C21, IW);
+#ifndef MATCHING
+    if ((s16)strc->unk4 != 2) {
+      TIME(0x08010C20, 0x08010C28, menu->unk33E == 0 ? 0x08010C33 : 0x08010C2B, IW);
+      if (menu->unk33E != 0) {
+        TIME(0x08010C2A, 0x08010C2C, menu->unk33E == 3 ? 0x08010C33 : 0x08010C2F);
+        if (menu->unk33E != 3) TIME(0x08010C2E, 0x08010C30, menu->unk33E == 4 ? 0x08010C33 : 0x08010C5D);
+      }
+    }
+#endif
     if ((s16)strc->unk4 == 2) {
+      TIME(0x08010B54, 0x08010B5E, (DPAD_UP & gRepeatedKeys) ? 0x08010B61 : 0x08010B95, IW);
       if (DPAD_UP & gRepeatedKeys) {
+        TIME(0x08010B60, 0x08010B64, 0x080977E5);
         m4aSongNumStart(SE_MENU_CURSOR_MOVE);
 
+        TIME(0x08010B66, 0x08010B76, menu->unk33E == 0 ? 0x08010B79 : 0x08010BB9, IW, IW);
         if (--menu->unk33E > 7U) {
           menu->unk33E = 7;
+          TIME(0x08010B78, 0x08010B7A, 0x08010BB7);
+          TIME(0x08010BB6, 0x08010BB6, 0x08010BB9, IW);
         }
       } else if (DPAD_DOWN & gRepeatedKeys) {
+        TIME(0x08010B94, 0x08010B9A, 0x08010B9D);
+        TIME(0x08010B9C, 0x08010BA0, 0x080977E5);
         m4aSongNumStart(SE_MENU_CURSOR_MOVE);
 
+        TIME(0x08010BA2, 0x08010BB2, menu->unk33E == 7 ? 0x08010BB5 : 0x08010BB9, IW, IW);
         if (++menu->unk33E > 7) {
           menu->unk33E = 0;
+          TIME(0x08010BB4, 0x08010BB6, 0x08010BB9, IW);
         }
       }
+#ifndef MATCHING
+      else TIME(0x08010B94, 0x08010B9A, 0x08010BB9);
+#endif
 
+      TIME(0x08010BB8, 0x08010BC2, (A_BUTTON & gPressedKeys) ? 0x08010BC5 : 0x08010C0D, IW);
       if (A_BUTTON & gPressedKeys) {
+        TIME(0x08010BC4, 0x08010BC8, 0x080977E5);
         m4aSongNumStart(SE_SELECT);
 
+#ifndef MATCHING
+        TIME(0x08010BCA, 0x08010BD2, menu->unk33E == 0 ? 0x08010BDD : 0x08010BD5, IW);
+        if (menu->unk33E != 0) {
+          TIME(0x08010BD4, 0x08010BD6, menu->unk33E == 3 ? 0x08010BDD : 0x08010BD9);
+          if (menu->unk33E != 3) TIME(0x08010BD8, 0x08010BDA, menu->unk33E == 4 ? 0x08010BDD : 0x08010BF5);
+        }
+#endif
         if ((menu->unk33E == 0) || (menu->unk33E == 3) || (menu->unk33E == 4)) {
           strc->unk4 = 1;
           strc->unk6 = 0;
+          TIME(0x08010BDC, 0x08010BE4, 0x08010C5D, IW, IW);
         } else {
           menu->unk33F = 1;
+          TIME(0x08010BF4, 0x08010C00, 0x08010C43, IW, IW);
+          TIME(0x08010C42, 0x08010C4A, 0x08099845, ROM);
+          TIME(0x08099844, 0x08099844, (u32)sOptionsSelectFuncs[menu->unk33E]);
           CALL(sOptionsSelectFuncs[menu->unk33E])();
+          TIME(0x08010C4C, 0x08010C4C, 0x08010C61);
+          TIME(0x08010C60, 0x08010C64, BACK);
           return;
         }
       } else if (B_BUTTON & gPressedKeys) {
+        TIME(0x08010C0C, 0x08010C12, 0x08010C15);
+        TIME(0x08010C14, 0x08010C18, 0x080977E5);
         m4aSongNumStart(SE_RETURN);
+        TIME(0x08010C1A, 0x08010C1C, 0x080116ED);
         OptionsSelectEnd();
+        TIME(0x08010C1E, 0x08010C1E, 0x08010C61);
+        TIME(0x08010C60, 0x08010C64, BACK);
         return;
       }
+#ifndef MATCHING
+      else TIME(0x08010C0C, 0x08010C12, 0x08010C5D);
+#endif
     } else if ((menu->unk33E == 0) || (menu->unk33E == 3) || (menu->unk33E == 4)) {
       menu->unk33F = 1;
+      TIME(0x08010C32, 0x08010C4A, 0x08099845, IW, IW, ROM);
+      TIME(0x08099844, 0x08099844, (u32)sOptionsSelectFuncs[menu->unk33E]);
       CALL(sOptionsSelectFuncs[menu->unk33E])();
+      TIME(0x08010C4C, 0x08010C4C, 0x08010C61);
+      TIME(0x08010C60, 0x08010C64, BACK);
       return;
     }
   }
+#ifndef MATCHING
+  else {
+    TIME(0x08010B44, 0x08010B48, 0x08010B4B);
+    TIME(0x08010B4A, 0x08010B4A, 0x08010C5D);
+  }
+#endif
 
+  TIME(0x08010C5C, 0x08010C5E, 0x08010C69);
   DrawOptionsMenu();
+  TIME(0x08010C60, 0x08010C64, BACK);
 }
 
 /** DrawOptionsMenu, 0x08010C68: the menu drawn: the cursor beside the line chosen, the lines, the chosen one a little to the right
@@ -371,15 +459,21 @@ void DrawOptionsMenu(void) {
 
   s->x = 9;
   s->y = (menu->unk33E * 16) + 28;
+  TIME(0x08010C68, 0x08010C90, 0x08004159, IW, IW, IW, IW, IW);
   DisplaySprite(s);
 
   for (i = 0; i < 8; i++) {
     s = &menu->sprites30[i];
+    TIME(i == 0 ? 0x08010C92 : 0x08010C94, 0x08010CA6, menu->unk33E == i ? 0x08010CA9 : 0x08010CD7, IW);
     if (menu->unk33E == i) {
+      TIME(0x08010CA8, 0x08010CB0, menu->unk33F != 0 ? 0x08010CB3 : 0x08010CCD, IW);
       if (menu->unk33F != 0) {
         s->palId = 1;
+        TIME(0x08010CB2, 0x08010CBA, 0x08010CD3, IW);
+        TIME(0x08010CD2, 0x08010CD4, 0x08010CD9);
       } else {
         s->palId = 0;
+        TIME(0x08010CCC, 0x08010CD4, 0x08010CD9, IW);
       }
       s->x = 30;
       s->y = (i * 16) + 38;
@@ -387,7 +481,9 @@ void DrawOptionsMenu(void) {
       s->x = 25;
       s->y = (i * 16) + 38;
     }
+    TIME(menu->unk33E == i ? 0x08010CD8 : 0x08010CD6, 0x08010CE4, 0x08004159, IW, IW);
     DisplaySprite(s);
+    TIME(0x08010CE6, 0x08010CEE, i < 7 ? 0x08010C95 : 0x08010CF1);
   }
 
   s = &menu->s1B0;
@@ -396,7 +492,9 @@ void DrawOptionsMenu(void) {
   s->prevVariant = -1;
   s->graphics.anim = gUnknown_080B8374[gLoadedSaveGame.uiLanguage];
   s->variant = gUnknown_080B8384[gLoadedSaveGame.difficultyLevel];
+  TIME(0x08010CF0, 0x08010D28, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, ROM, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08010D2A, 0x08010D2E, 0x08004159);
   DisplaySprite(s);
 
   s = &menu->s1E0;
@@ -405,12 +503,15 @@ void DrawOptionsMenu(void) {
   s->prevVariant = -1;
   s->graphics.anim = gUnknown_080B8374[gLoadedSaveGame.uiLanguage];
   s->variant = gUnknown_080B8386[SAVE_TIME_LIMIT_OFF];
+  TIME(0x08010D30, 0x08010D60, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, ROM, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08010D62, 0x08010D66, 0x08004159);
   DisplaySprite(s);
 
   s = &menu->s210;
   s->x = 220;
   s->y = 102;
+  TIME(0x08010D68, 0x08010D78, 0x08004159, IW, IW);
   DisplaySprite(s);
 
   s = &menu->s240;
@@ -419,7 +520,9 @@ void DrawOptionsMenu(void) {
   s->prevVariant = -1;
   s->graphics.anim = gUnknown_080B8374[gLoadedSaveGame.uiLanguage];
   s->variant = gUnknown_080B8388[SAVE_BUTTONS_SWAPPED];
+  TIME(0x08010D7A, 0x08010DAA, 0x080034CD, IW, IW, IW, IW, ROM, IW, IW, ROM, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08010DAC, 0x08010DB0, 0x08004159);
   DisplaySprite(s);
 
   s = &menu->s2A0;
@@ -427,19 +530,26 @@ void DrawOptionsMenu(void) {
   for (i = 0; i < 8; i++) {
     s->x = i * 32;
     s->y = 15;
+    TIME(i == 0 ? 0x08010DB2 : 0x08010DBC, 0x08010DC6, 0x08004159, IW, IW);
     DisplaySprite(s);
+    TIME(0x08010DC8, 0x08010DD0, i < 7 ? 0x08010DBD : 0x08010DD3);
   }
 
   s = &menu->s2D0;
+  TIME(0x08010DD2, 0x08010DEA, menu->unk33C >= 99 ? 0x08010DED : 0x08010DF3, IW, IW);
   if (++menu->unk33C >= 100) {
     menu->unk33C -= 100;
+    TIME(0x08010DEC, 0x08010DF0, 0x08010DF3, IW);
   }
 
   for (i = 0; i < 4; i++) {
     s->x = (100 * i) - menu->unk33C;
     s->y = 17;
+    TIME(i == 0 ? 0x08010DF2 : 0x08010DF4, 0x08010E0E, 0x08004159, i, IW, IW, IW);
     DisplaySprite(s);
+    TIME(0x08010E10, 0x08010E18, i < 3 ? 0x08010DF5 : 0x08010E1B);
   }
+  TIME(0x08010E1A, 0x08010E22, BACK);
 }
 
 /** Task_OptionsDifficulty, 0x08010E44: left and right set the difficulty, Easy or Normal, until A or B. */
@@ -798,9 +908,13 @@ void OptionsSelectTimeUp(void) {
 
 /** OptionsSelectSoundTest, 0x08011670: the sound test, with the character select's song stopped. */
 void OptionsSelectSoundTest(void) {
+  TIME(0x08011670, 0x08011676, 0x080978B1);
   m4aSongNumStop(3U);
+  TIME(0x08011678, 0x0801167E, 0x08001621, IW);
   TaskDestroy(gCurTask);
+  TIME(0x08011680, 0x08011682, 0x0805EAB5);
   CreateSoundTest();
+  TIME(0x08011684, 0x08011686, BACK);
 }
 
 /** OptionsSelectLanguage, 0x0801168C: the language screen, with every task ended and nothing left to copy or draw. */

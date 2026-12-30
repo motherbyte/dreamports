@@ -114,6 +114,11 @@
       "Because the beq at 0805BEC2 is never taken, 0805BEC4 and 0805BEC6 always store 0 to [sp, #52], and the only subsequent write to [sp, #52] before 0805C06A also stores 0 at 0805BFA4. At 0805C06A and 0805C06C, r2 is loaded from [sp, #52] and compared with 0, so r2 is always 0 and the beq at 0805C06E is never not taken. No word of the cartridge holds an address from 0805BC62 to 0805C072, and nothing branches into 0805C06A to 0805C06E."
     ],
     [
+      "0805F7FC",
+      "taken",
+      "0805F752 to 0805F75E go on to 0805F760 only when bit 2 of gPressedKeys, the halfword at 0300237C, is set, and leave for 0805F89C otherwise. 0805F7F2 is reached only from there: by 0805F766, 0805F76E, 0805F776, 0805F77A and 0805F784, with nothing written since, or through 0805F786 to 0805F7F0, which start a song at 080977E4 and write only the sound test's own memory and Amy's. Only the game's reading of the buttons, once a frame from its main loop, writes 0300237C, so bit 2 is still set at 0805F7F8 and the beq at 0805F7FC is never taken. No other instruction branches into 0805F754 to 0805F7FC, and the four words of the cartridge that read as an address there, at 080D98BC, 080D98DC, 080D98FC and 0875A634, are hitboxes of sprites' animations and sound data."
+    ],
+    [
       "08072A3C",
       "taken",
       "080729D2 to 080729D8 make r2 a number ANDed with 1023, 0 to 1023, and 080729DA to 080729E0 make r0 the low 16 bits of r2 less 385, so the bhi at 080729E8, not taken, leaves r2 385 to 639. Nothing from there to 08072A28 writes r2, and the only way to 08072A22 is through both that bhi and the bgt at 08072A0A not taken. 08072A22 to 08072A30 read the halfword at 0809B3F0 plus twice r2 plus 512, so one of the 255 from 0809B8F2 to 0809BAEE, which the cartridge holds as -16384 to -11656, signed, into r4. 08072A32 to 08072A36 call 080997E4 with r4 and 35, which is the BIOS's division, swi 6, and gives back the quotient in r0, -468 to -333. The cmp at 08072A3A compares that with 0, so the bge at 08072A3C is never taken. No word of the cartridge holds an address from 080729C4 to 08072A3C, and nothing branches into them."
