@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "CreatePauseMenu": "0801A348",
+    "Task_PauseMenuUpdate": "0801A531",
+    "Task_PauseMenuInit": "0801A675",
+    "TaskDestructor_PauseMenu": "0801A6C9",
+    "MPlayStop": "08097FFC"
+  }
+}
