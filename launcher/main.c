@@ -2132,7 +2132,8 @@ static int run_controls_screen(
   int has_game_scope = (game_id && game_id[0]) ? 1 : 0;
   int using_game_scope = (has_game_scope && dp_controls_has_game_overrides(store, console_id, game_id, 0)) ? 1 : 0;
   int active_port = 0;
-  int show_ports = (has_game_scope || dp_host_gamepad_count(host) > 0 || (!opts->headless && !opts_script_active(opts))) ? 1 : 0;
+  int ports_allowed = (has_game_scope || dp_host_gamepad_count(host) > 0 || (!opts->headless && !opts_script_active(opts))) ? 1 : 0;
+  int show_ports = ports_allowed && dp_controls_console_players(console_id) > 1;
 
   dp_console_controls cc;
   dp_controls_resolve_ex(
@@ -2151,7 +2152,8 @@ static int run_controls_screen(
     dp_controls_ui_set_game_overrides(ui, dp_controls_has_game_overrides(store, console_id, game_id, active_port));
   }
   if (show_ports) {
-    dp_controls_ui_set_ports(ui, active_port, connected_gamepad_ports_mask(host));
+    dp_controls_ui_set_ports(ui, active_port, connected_gamepad_ports_mask(host),
+                             dp_controls_console_players(console_id));
   }
   theme_state_sync_from_host(theme, host, NULL);
   if (theme) dp_controls_ui_set_theme(ui, theme->pref, theme->mode);
@@ -2264,9 +2266,13 @@ static int run_controls_screen(
       sw_idx = (act == DP_CONTROLS_ACT_NEXT_CONSOLE)
         ? ((sw_idx + 1) % sw_count)
         : ((sw_idx + sw_count - 1) % sw_count);
+      const char *next_cid = sw_ids[sw_idx];
+      int next_players = dp_controls_console_players(next_cid);
+      if (active_port >= next_players) active_port = 0;
+      show_ports = ports_allowed && next_players > 1;
       uint32_t next_bcnt = 0u;
-      const char *const *next_btns = dp_controls_console_buttons(sw_ids[sw_idx], &next_bcnt);
-      dp_controls_resolve_ex(store, sw_ids[sw_idx], sw_names[sw_idx], next_btns, next_bcnt, "", active_port, &cc);
+      const char *const *next_btns = dp_controls_console_buttons(next_cid, &next_bcnt);
+      dp_controls_resolve_ex(store, next_cid, sw_names[sw_idx], next_btns, next_bcnt, "", active_port, &cc);
       int was_keyed = ui->keyed;
       dp_controls_ui_set_console_list(ui, sw_ids, sw_names, sw_count, sw_idx);
       ui->focus_row = 0;
@@ -2322,8 +2328,13 @@ static int run_controls_screen(
       continue;
     }
 
+    const char *port_cid = (allow_console_switch && sw_count > 0) ? sw_ids[sw_idx] : console_id;
     if (show_ports) {
-      dp_controls_ui_set_ports(ui, active_port, connected_gamepad_ports_mask(host));
+      dp_controls_ui_set_ports(ui, active_port, connected_gamepad_ports_mask(host),
+                               dp_controls_console_players(port_cid));
+    } else {
+      dp_controls_ui_set_ports(ui, -1, 0u, 0);
+      active_port = 0;
     }
     uint32_t tick_dt = (opts->headless || opts->ui_keys_script) ? 16u : dt_ms;
     dp_controls_ui_tick(ui, tick_dt);
@@ -6369,6 +6380,7 @@ static int run_pause_sheet(
   int use_profile,
   dp_controls_store *controls,
   dp_console_controls *resolved_cc,
+  dp_console_controls *p2_controls,
   dp_achievements_store *achievements,
   launcher_theme_state *theme,
   dp_catalog_game *sync_game,
@@ -7046,6 +7058,10 @@ static int run_pause_sheet(
         );
         dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
                                info->game_id, 0, resolved_cc);
+        if (p2_controls) {
+          dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                                 info->game_id, 1, p2_controls);
+        }
       } else if (act == DP_PAUSE_ACT_ACHIEVEMENTS) {
         dp_catalog_game *cur_ach = (dp_catalog_game *)calloc(1u, sizeof *cur_ach);
         if (cur_ach) {
@@ -7207,6 +7223,7 @@ static int offer_after_stop(
   int use_profile,
   dp_controls_store *controls,
   dp_console_controls *resolved_cc,
+  dp_console_controls *p2_controls,
   dp_achievements_store *achievements,
   launcher_theme_state *theme,
   dp_catalog_game *sync_game,
@@ -7230,7 +7247,7 @@ static int offer_after_stop(
     int closed = 0;
     int res = run_pause_sheet(
       host, mod, copies, last_game_frame, has_game_frame, rec, NULL, touch_visible, opts, profile, auth, use_profile,
-      controls, resolved_cc, achievements, theme, sync_game, NULL, NULL, NULL, NULL, NULL, NULL, 1, NULL,
+      controls, resolved_cc, p2_controls, achievements, theme, sync_game, NULL, NULL, NULL, NULL, NULL, NULL, 1, NULL,
       io_script_pos, dump, hosted, &sheet, NULL, NULL, &closed
     );
     if (closed && out_window_closed) *out_window_closed = 1;
@@ -7463,8 +7480,11 @@ static int run_game_module(
   }
 
   dp_console_controls resolved_cc;
+  dp_console_controls p2_controls;
   dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
                          info->game_id, 0, &resolved_cc);
+  dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                         info->game_id, 1, &p2_controls);
 
   dp_host_config hcfg;
   fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate,
@@ -7513,6 +7533,8 @@ static int run_game_module(
     }
     dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
                            info->game_id, 0, &resolved_cc);
+    dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                           info->game_id, 1, &p2_controls);
     if (!opts->show_setup) {
       exit_code = 0;
       goto cleanup;
@@ -7627,6 +7649,8 @@ static int run_game_module(
     }
     dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
                            info->game_id, 0, &resolved_cc);
+    dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                           info->game_id, 1, &p2_controls);
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       record_game_error(out_err, out_err_size, err);
@@ -7635,6 +7659,8 @@ static int run_game_module(
   } else {
     dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
                            info->game_id, 0, &resolved_cc);
+    dp_controls_resolve_ex(controls, info->console_id, info->console_name, info->buttons, info->button_count,
+                           info->game_id, 1, &p2_controls);
     fill_game_host_config(info, opts, theme, &resolved_cc, effective_sound_rate, 0, &hcfg);
     if (!dp_host_reconfigure(host, &hcfg, err, sizeof err)) {
       record_game_error(out_err, out_err_size, err);
@@ -7833,6 +7859,7 @@ static int run_game_module(
   size_t local_pause_script_pos = 0u;
   size_t *pause_script_pos = io_script_pos ? io_script_pos : &local_pause_script_pos;
 
+  dp_host_set_player_count(host, dp_controls_console_players(info->console_id));
   while (opts->max_frames < 0 || frame_no < opts->max_frames) {
     if (buttons_file && !has_btn) break;
 
@@ -7901,7 +7928,7 @@ static int run_game_module(
       int state_loaded = 0;
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
-        opts, profile, auth, use_profile, controls, &resolved_cc, achievements, theme, sync_game,
+        opts, profile, auth, use_profile, controls, &resolved_cc, &p2_controls, achievements, theme, sync_game,
         game_cfg, &touch_custom, &active_speed, &active_filter, &active_perf_hud, &active_touch_haptics,
         speed_locked, &unlock_ctx,
         pause_script_pos, pause_dump, catalog_mode, NULL, &vol_rewind_sec, &state_loaded, &pause_closed
@@ -8067,6 +8094,13 @@ static int run_game_module(
           break;
         }
       }
+    }
+
+    if (!opts->headless && !buttons_file && dp_controls_console_players(info->console_id) > 1) {
+      dp_input p2_in;
+      memset(&p2_in, 0, sizeof p2_in);
+      (void)dp_host_poll_port(host, 1, &p2_controls, &p2_in);
+      step_in.buttons = dp_controls_merge_player_buttons(info->console_id, step_in.buttons, p2_in.buttons);
     }
 
     {
@@ -8311,7 +8345,7 @@ static int run_game_module(
       int stop_closed = 0;
       int after = offer_after_stop(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
-        samples_per_frame, stop_input, why, opts, profile, auth, use_profile, controls, &resolved_cc,
+        samples_per_frame, stop_input, why, opts, profile, auth, use_profile, controls, &resolved_cc, &p2_controls,
         achievements, theme, sync_game, pause_script_pos, stopped_dump, catalog_mode, &stop_closed
       );
       if (stop_closed && out_window_closed) *out_window_closed = 1;
@@ -8335,6 +8369,7 @@ static int run_game_module(
       last_save_guard_ns = 0ULL;
     }
   }
+  dp_host_set_player_count(host, 1);
   if (rewind) {
     dp_rewind_free(rewind);
     free(rewind);

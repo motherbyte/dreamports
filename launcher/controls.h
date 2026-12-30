@@ -138,6 +138,15 @@ const char *dp_controls_console_id_at(uint32_t index);
  */
 uint32_t dp_controls_button_bit(const char *console_id, const char *button_name, uint32_t fallback_index);
 
+/** How many players `console_id`'s kit reads: 2 for the NES, 1 for every other console and when unknown. */
+int dp_controls_console_players(const char *console_id);
+
+/**
+ * Combines both players' button masks for one frame: on the NES player 2's eight bits go into
+ * bits 8 to 15 and player 1 keeps bits 0 to 7; every other console gets `player1_buttons` unchanged.
+ */
+uint32_t dp_controls_merge_player_buttons(const char *console_id, uint32_t player1_buttons, uint32_t player2_buttons);
+
 /** Initializes an empty controls store. */
 void dp_controls_store_init(dp_controls_store *store);
 

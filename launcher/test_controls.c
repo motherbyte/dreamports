@@ -117,6 +117,20 @@ static void test_labels_and_consoles(void) {
   CHECK(dp_controls_button_bit("snes", "L", 4u) == 4u, "snes uses fallback bit");
   CHECK(dp_controls_button_bit("nds", "RIGHT", 11u) == 11u, "nds uses fallback bit");
   CHECK(dp_controls_button_bit(NULL, "A", 7u) == 7u, "NULL console uses fallback bit");
+
+  CHECK(dp_controls_console_players("nes") == 2, "NES reads two players");
+  CHECK(dp_controls_console_players("gba") == 1, "GBA reads one player");
+  CHECK(dp_controls_console_players("made-up") == 1, "unknown console reads one player");
+  CHECK(dp_controls_console_players(NULL) == 1, "NULL console reads one player");
+
+  CHECK(dp_controls_merge_player_buttons("nes", 0x00000078u, 0xABu) == 0x0000AB78u,
+        "NES puts player 2 in bits 8 to 15");
+  CHECK(dp_controls_merge_player_buttons("nes", 0x123456F0u, 0x1FFu) == 0x0000FFF0u,
+        "NES masks both players to eight bits");
+  CHECK(dp_controls_merge_player_buttons("snes", 0x12345678u, 0xFFu) == 0x12345678u,
+        "other consoles keep player 1's mask unchanged");
+  CHECK(dp_controls_merge_player_buttons(NULL, 0xDEADBEEFu, 0xFFu) == 0xDEADBEEFu,
+        "unknown console keeps player 1's mask unchanged");
 }
 
 static void test_rebind_swap_reset_and_persistence(const char *tmp_dir) {
@@ -427,6 +441,46 @@ static void test_pad_repeat_timing(void) {
   CHECK(dp_pad_repeat_step(0u, t + 10u, &held, &next) == 0u && held == 0u, "release clears held direction");
 }
 
+static void test_ports_strip(void) {
+  dp_controls_store *store = (dp_controls_store *)calloc(1u, sizeof *store);
+  dp_controls_ui *ui = (dp_controls_ui *)calloc(1u, sizeof *ui);
+  CHECK(store && ui, "alloc player strip test state");
+  dp_controls_store_init(store);
+  dp_console_controls nes;
+  dp_controls_resolve(store, "nes", NULL, NULL, 0u, &nes);
+  dp_controls_ui_init(ui, &nes);
+  CHECK(!ui->ports_enabled && ui->port_count == 0, "player strip is hidden by default");
+
+  dp_controls_ui_set_ports(ui, 0, 0x3u, 2);
+  CHECK(ui->ports_enabled && ui->port_count == 2 && ui->active_port == 0, "NES strip draws two players");
+  CHECK(dp_controls_ui_step_input(ui, store, &nes, NULL, DP_UI_UP, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) ==
+          DP_CONTROLS_ACT_NONE && ui->focus_row == -1 && ui->strip_focus_idx == 0,
+        "Up enters the player strip on player 1");
+  CHECK(dp_controls_ui_step_input(ui, store, &nes, NULL, DP_UI_RIGHT, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) ==
+          DP_CONTROLS_ACT_NONE && ui->strip_focus_idx == 1,
+        "Right moves to player 2");
+  CHECK(dp_controls_ui_step_input(ui, store, &nes, NULL, DP_UI_RIGHT, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) ==
+          DP_CONTROLS_ACT_NONE && ui->strip_focus_idx == 1,
+        "Right stops at the last player the console reads");
+  CHECK(dp_controls_ui_step_input(ui, store, &nes, NULL, DP_UI_ACTIVATE, DP_KEY_NONE, DP_PAD_NONE, -1, -1, 0) ==
+          DP_CONTROLS_ACT_PORT_SELECT && ui->active_port == 1,
+        "Activate picks player 2");
+  dp_frame frame;
+  dp_controls_ui_render(ui, &nes, &frame);
+  CHECK(frame.width == DP_CONTROLS_WIDTH && frame.height == DP_CONTROLS_HEIGHT, "two-player strip renders cleanly");
+
+  dp_controls_ui_set_ports(ui, 1, 0u, 1);
+  CHECK(!ui->ports_enabled && ui->port_count == 0 && ui->active_port == 0,
+        "a one-player console hides the strip and goes back to player 1");
+  dp_controls_ui_set_ports(ui, 3, 0xFu, 4);
+  CHECK(ui->ports_enabled && ui->port_count == 4 && ui->active_port == 3,
+        "the strip still supports four players");
+
+  dp_controls_ui_free(ui);
+  free(ui);
+  free(store);
+}
+
 static void test_per_game_and_ports(const char *tmp_dir) {
   dp_profile *prof = (dp_profile *)calloc(1u, sizeof *prof);
   dp_controls_store *store = (dp_controls_store *)calloc(1u, sizeof *store);
@@ -520,6 +574,7 @@ int main(int argc, char **argv) {
   const char *tmp_dir = (argc >= 3 && strcmp(argv[1], "--self-test") == 0) ? argv[2] : ".dreamports/tmp/test-controls";
   test_labels_and_consoles();
   test_pad_repeat_timing();
+  test_ports_strip();
   test_rebind_swap_reset_and_persistence(tmp_dir);
   test_per_game_and_ports(tmp_dir);
   printf("controls tests passed\n");
