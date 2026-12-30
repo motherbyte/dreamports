@@ -1,6 +1,7 @@
 // The name entry: the letters to pick from, the cursor over them, and the six letters of the player's name, which the
 // save keeps and a game over the link shows the others.
 #include "core.h"
+#include "division_time.h"
 #include "dma.h"
 #include "save.h"
 #include "sprite.h"
@@ -669,22 +670,37 @@ void Task_80595DC(void) {
   u32 i, letter;
   bool32 changed = FALSE;
 
+  TIME(0x080595A8, 0x080595C2, 0x08054209, IW, IW);
   sub_805423C(&ENTRY(gCurTask, struct StrcUi_805423C, fade));
 
   ENTRY(gCurTask, s16, frames)++;
+  TIME(0x080595C4, 0x080595E0, ENTRY(gCurTask, s16, frames) > 60 ? 0x080595E5 : 0x080595E3, IW, IW, IW, IW, IW, IW, IW);
   if (ENTRY(gCurTask, s16, frames) > 60) {
     for (i = 0; i < NAME_LENGTH; i++) {
       entry = ENTRY(gCurTask, s16, upper[i][0]) - (TYPED_COLOURS + 1);
+      TIME(i == 0 ? 0x080595E4 : 0x080595EE, 0x0805960A, 0x080999E9, IW, IW, IW);
+#ifndef MATCHING
+      UdivsiTime(entry, 40);
+      TIME(0x0805960C, 0x08059618, 0x08099A61);
+      UmodsiTime(entry, 40);
+#endif
       letter = (entry / 40) * LETTERS_ACROSS + (entry % 40) / 2;
 
+      TIME(0x0805961A, 0x0805962C, gLoadedSaveGame.playerName[i] != gUnknown_08681340[letter] ? 0x0805962F : 0x08059633, ROM,
+           IW);
       if (gLoadedSaveGame.playerName[i] != gUnknown_08681340[letter]) {
         changed = TRUE;
         gLoadedSaveGame.playerName[i] = gUnknown_08681340[letter];
+        TIME(0x0805962E, 0x08059630, 0x08059633, IW);
       }
+      TIME(0x08059632, 0x08059636, i + 1 < NAME_LENGTH ? 0x080595EF : 0x08059639);
     }
 
+    TIME(0x08059638, 0x0805963A, changed ? 0x0805963D : 0x0805970D);
     if (changed) {
-      u16 irqEnable, irqMasterEnable, dispStat;
+      u16 irqEnable;
+      // each held as a word, as the compiler holds them, which its debugging records then place
+      u32 irqMasterEnable, dispStat;
 
       gLoadedSaveGame.unk4 = gFrameCount;
       TIME(0x0805963C, 0x08059644, 0x08097919, IW, IW);
@@ -730,6 +746,7 @@ void Task_80595DC(void) {
       TIME(0x08059700, 0x0805970A, 0x0805970D, IW, IW);
     }
 
+    TIME(0x0805970C, 0x08059712, 0x08001621, IW);
     TaskDestroy(gCurTask);
 
     gBgSprites_Unknown1[1] = 0;
@@ -743,10 +760,18 @@ void Task_80595DC(void) {
     gBgSprites_Unknown2[2][2] = -1;
     gBgSprites_Unknown2[2][3] = 0x20;
 
+    TIME(0x08059714, 0x0805973C, gGameMode == GAME_MODE_MULTI_PLAYER ? 0x0805973F : 0x08059795, IW, IW, IW, IW, IW, IW, IW,
+         IW, IW, IW, IW);
     if (gGameMode == GAME_MODE_MULTI_PLAYER) {
+      TIME(0x0805973E, 0x0805973E, 0x0800E471);
       CreateMultiplayerModeSelectScreen();
+      TIME(0x08059742, 0x08059742, 0x08059799);
     } else {
+      TIME(0x08059794, 0x08059794, 0x0801175D);
       CreatePlayerDataMenu();
     }
+  } else {
+    TIME(0x080595E2, 0x080595E2, 0x08059799);
   }
+  TIME(0x08059798, 0x080597A6, BACK);
 }
