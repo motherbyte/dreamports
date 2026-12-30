@@ -344,17 +344,18 @@ async function sort(game, { original, codeMap, copy, all, atOnce }) {
   return 0;
 }
 
-// the PlayStation 2's: from the program the disc boots, every word of whose segments may point into its code
-function decidedPs2(path, codeMap) {
-  const { program, read } = loadedCopy(path), words = [];
+// the PlayStation 2's: from the program the disc boots, every word of whose segments may point into its code, in the
+// functions `addresses` are in, or in all of them when it's null
+function decidedPs2(path, codeMap, addresses) {
+  const { program, read } = loadedCopy(path), stretches = [];
   const segments = program.readUInt16LE(44);
   for (let i = 0; i < segments; i++) {
     const o = program.readUInt32LE(28) + i * 32;
     if (program.readUInt32LE(o) !== 1) continue;
     const offset = program.readUInt32LE(o + 4), size = program.readUInt32LE(o + 16);
-    for (let at = offset; at + 4 <= offset + size; at += 4) words.push(program.readUInt32LE(at));
+    stretches.push({ address: program.readUInt32LE(o + 8), words: Uint32Array.from({ length: size >>> 2 }, (_, n) => program.readUInt32LE(offset + n * 4)) });
   }
-  return decidedMipsBranches(codeMap.functions, read, words);
+  return decidedMipsBranches(codeMap.functions, read, stretches, { addresses });
 }
 
 /** Why a branch the code decides can't go its other way, for the game's unreachable.json. */
@@ -372,7 +373,10 @@ export function decidedWhy({ address, way, from, by, through = null, across = fa
 async function decided(game, { original, codeMap, copy, write, check = false, addresses = [] }) {
   const base = versionOf(game).game, ps2 = original.console === 'ps2';
   const rom = ps2 ? null : new Uint8Array(readFileSync(copy.path));
-  const straight = ps2 ? decidedPs2(copy.path, codeMap) : decidedBranches(rom, codeMap.functions);
+  const file = join(sharedProofFolder(game), 'unreachable.json'), had = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  // on the PlayStation 2, to write some ways or to check the list, only the functions those are in are read
+  const asked = check ? (had?.ways ?? []).map(([address]) => address) : addresses.length ? addresses : null;
+  const straight = ps2 ? decidedPs2(copy.path, codeMap, asked && asked.map(address => parseInt(address, 16))) : decidedBranches(rom, codeMap.functions);
   // and, on the Game Boy Advance, what a reading across each whole function decides past those (lib/decided-across.mjs),
   // with each word it set aside named and what the cartridge says of it
   const across = ps2 ? [] : decidedAcrossBranches(rom, codeMap.functions, straight).map(d => ({
@@ -384,10 +388,9 @@ async function decided(game, { original, codeMap, copy, write, check = false, ad
   const versions = proofVersions().filter(version => versionOf(version).game === base && readCodeMap(version));
   const played = found.filter(d => versions.some(version => ranIn(version, readCodeMap(version), d.address).some(each => (d.way === 'taken' ? each.taken : each.notTaken))));
   if (played.length) throw new Error(`The tools worked out that ${played.map(d => `${hex(d.address)} is never ${d.way}`).join(', ')}, and a recording has played it so: that's the tools' fault, so nothing was written. Say so in an issue, with this line.`);
-  const file = join(sharedProofFolder(game), 'unreachable.json');
   const ways = found.map(d => [hex(d.address), d.way, whyOfIt(d)]);
   if (check) {
-    const { checked, wrong, others } = checkWays(existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')).ways ?? [] : [], ways);
+    const { checked, wrong, others } = checkWays(had?.ways ?? [], ways);
     console.log(`${count(checked.length)} ways of games/${base}/proof/unreachable.json are the tools' own, worked out again from ${what} word for word.`);
     if (others.length) console.log(`${count(others.length)} ${others.length === 1 ? 'is' : 'are'} in other words, which a person reads before ${others.length === 1 ? 'it goes' : 'they go'} in: ${others.map(([address]) => address).join(', ')}.`);
     for (const [address, way] of wrong) console.log(`${address} is listed as never ${way} in the tools' words, and they don't find it so: take it out, or write it again with --write ${address}.`);
@@ -396,7 +399,8 @@ async function decided(game, { original, codeMap, copy, write, check = false, ad
   console.log(`${count(found.length)} conditional branches of ${base} are decided by the code itself, worked out from ${what} alone, and none has gone its other way in any recording of ${versions.join(', ')}:`);
   for (const d of found) {
     if (d.across) console.log(`  ${hex(d.address)} is never ${d.way}: worked out across the function from ${hex(d.from)}${d.read.length ? `, reading the cartridge at ${d.read.map(([lo, hi]) => `${hex(lo)}-${hex(hi)}`).join(', ')}` : ''}${d.aside.length ? `, with ${d.aside.map(w => `the word at ${hex(w.at)}`).join(' and ')} set aside: ${d.aside.map(w => w.why).join('; ')}` : ''}.`);
-    else console.log(`  ${hex(d.address)} is never ${d.way}: ${ps2 ? 'what it compares is set' : `the flags come from ${hex(d.by)},`} in the run from ${hex(d.from)}${d.through ? `, entered only by the branch at ${hex(d.through)}` : ''}.`);
+    else if (ps2) console.log(`  ${hex(d.address)} is never ${d.way}: worked out across the function from ${hex(d.from)}${d.inputs.length ? `, given that ${d.inputs.map(name => `$${name}`).join(', ')} came in as 32 bits` : ''}${d.rereads ? ', given that what it reads twice is the same' : ''}.`);
+    else console.log(`  ${hex(d.address)} is never ${d.way}: the flags come from ${hex(d.by)}, in the run from ${hex(d.from)}${d.through ? `, entered only by the branch at ${hex(d.through)}` : ''}.`);
   }
   if (!write) {
     console.log(`--write puts them in games/${base}/proof/unreachable.json, and --write <address>... only those, where ready works them out again.`);

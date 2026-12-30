@@ -4,7 +4,7 @@
 
 // how each console's reading starts the reason it gives, the branch's address after it (untouched.mjs decidedWhy and
 // ps2/decided.mjs decidedMipsWhy), which no other reason in the list starts with
-const IN_THE_TOOLS_WORDS = [/^The branch at [0-9A-F]{8} goes by (the flags the instruction at|flags set)/, /^The branch at [0-9A-F]{8} compares registers the instructions from/];
+const IN_THE_TOOLS_WORDS = [/^The branch at [0-9A-F]{8} goes by (the flags the instruction at|flags set)/, /^The branch at [0-9A-F]{8} compares what, on every way into it the code allows,/];
 
 /**
  * A list's ways, each [address, way, why], beside what the tools `found`, each the same: { checked, wrong, others }.
