@@ -682,6 +682,24 @@ static void sync_active_gamepad_to_players(dp_host *host) {
   if (fallback >= 0) focus_gamepad_slot(host, fallback);
 }
 
+/* A controller keeps its port when the one before it is unplugged. A game that begins, or goes on after a menu, with
+ * nothing in port 0 would then leave player 1 with no controller, so the first one there is moves to it. */
+static void give_player_one_a_gamepad(dp_host *host) {
+  if (host->port_ids[0] != 0) return;
+  for (int p = 1; p < DP_MAX_GAMEPAD_PORTS; p++) {
+    int slot = find_gamepad_slot(host, host->port_ids[p]);
+    if (host->port_ids[p] == 0 || slot < 0) continue;
+    host->port_ids[0] = host->port_ids[p];
+    host->port_ids[p] = 0;
+    host->port_lstick_dir[0] = host->port_rstick_dir[0] = 0u;
+    host->port_lt_active[0] = host->port_rt_active[0] = 0u;
+    host->port_lstick_dir[p] = host->port_rstick_dir[p] = 0u;
+    host->port_lt_active[p] = host->port_rt_active[p] = 0u;
+    (void)SDL_SetGamepadPlayerIndex(host->gamepads[slot], 0);
+    return;
+  }
+}
+
 static void add_gamepad_id(dp_host *host, SDL_JoystickID id, int emit_event) {
   if (!host || host->gamepad_count >= DP_MAX_GAMEPADS) return;
   if (find_gamepad_slot(host, id) >= 0) return;
@@ -4174,6 +4192,7 @@ void dp_host_set_player_count(dp_host *host, int count) {
   if (count > DP_MAX_GAMEPAD_PORTS) count = DP_MAX_GAMEPAD_PORTS;
   if (host->player_count == count) return;
   host->player_count = count;
+  if (count > 1) give_player_one_a_gamepad(host);
   sync_active_gamepad_to_players(host);
 }
 

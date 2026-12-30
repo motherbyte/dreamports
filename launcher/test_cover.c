@@ -3,7 +3,8 @@
  *
  * The cover the host lays over a running game, and the game's half of each launch transition drawn through it:
  * a hidden window is opened, a game's frame presented under each layer, and what the window shows read back. The menus
- * and the touch buttons are looked at the same way, on screens that ask for everything to be larger.
+ * and the touch buttons are looked at the same way, on screens that ask for everything to be larger. Then two made-up
+ * controllers are plugged into a host, for who plays with which.
  */
 #include "host/host.h"
 #include "mark.h"
@@ -698,6 +699,92 @@ static void check_menu_finger(float scale, int win_w, int win_h) {
   dp_host_close(host);
 }
 
+/* a controller of SDL's own making, plugged into nothing */
+static SDL_JoystickID plug_in(Uint16 product) {
+  SDL_VirtualJoystickDesc desc;
+  SDL_INIT_INTERFACE(&desc);
+  desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+  desc.vendor_id = 0x1209;
+  desc.product_id = product;
+  desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+  desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+  desc.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1u;
+  desc.button_mask = (1u << SDL_GAMEPAD_BUTTON_COUNT) - 1u;
+  desc.name = "Made-up controller";
+  return SDL_AttachVirtualJoystick(&desc);
+}
+
+static void press_pad(SDL_JoystickID id, SDL_GamepadButton button, bool down) {
+  SDL_Joystick *joy = SDL_GetJoystickFromID(id);
+  CHECK(joy && SDL_SetJoystickVirtualButton(joy, (int)button, down), "a made-up controller's button");
+  SDL_UpdateJoysticks();
+}
+
+/* two players each have a controller in a game for two, and either works in a menu */
+static void two_controllers(void) {
+  /* only the made-up ones, so a real controller on the computer can't join in */
+  SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x1209/0x0001,0x1209/0x0002");
+  /* and a hidden window never has the focus SDL asks for before it tells of a press */
+  SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+  dp_controls_store *store = (dp_controls_store *)calloc(1u, sizeof *store);
+  static dp_console_controls nes;
+  if (!store) return;
+  dp_controls_store_init(store);
+  dp_controls_resolve(store, "nes", NULL, NULL, 0u, &nes);
+  const uint32_t left = 1u << dp_controls_button_bit("nes", "LEFT", 6u), right = 1u << dp_controls_button_bit("nes", "RIGHT", 7u);
+
+  dp_host_config cfg;
+  memset(&cfg, 0, sizeof cfg);
+  cfg.title = "test";
+  cfg.screen_width = GW;
+  cfg.screen_height = GH;
+  cfg.headless = 1;
+  cfg.controls = &nes;
+  char err[256] = "";
+  dp_host *host = dp_host_open(&cfg, err, sizeof err);
+  CHECK(host != NULL, "a host for two controllers");
+  if (!host) {
+    free(store);
+    return;
+  }
+  dp_host_events ev;
+  dp_input second;
+  const SDL_JoystickID one = plug_in(1), two = plug_in(2);
+  CHECK(one != 0 && two != 0, "two made-up controllers");
+  for (int i = 0; i < 3; i++) dp_host_poll(host, &ev);
+  CHECK(dp_host_gamepad_port_connected(host, 0) && dp_host_gamepad_port_connected(host, 1), "one for each player");
+
+  dp_host_set_player_count(host, 2);
+  press_pad(one, SDL_GAMEPAD_BUTTON_DPAD_LEFT, true);
+  press_pad(two, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
+  for (int i = 0; i < 2; i++) dp_host_poll(host, &ev);
+  CHECK(ev.input.buttons == left, "the first controller plays as player 1 alone");
+  CHECK(dp_host_poll_port(host, 1, &nes, &second) && second.buttons == right, "and the second as player 2");
+  CHECK(dp_controls_merge_player_buttons("nes", ev.input.buttons, second.buttons) == (left | right << 8), "in one frame's buttons");
+
+  press_pad(one, SDL_GAMEPAD_BUTTON_DPAD_LEFT, false);
+  press_pad(two, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, false);
+  dp_host_set_player_count(host, 1);
+  dp_host_poll(host, &ev);
+  press_pad(two, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, true);
+  for (int i = 0; i < 2; i++) dp_host_poll(host, &ev);
+  CHECK(ev.input.buttons == right, "in a menu the second controller works too");
+
+  CHECK(SDL_DetachVirtualJoystick(one), "the first one unplugged");
+  for (int i = 0; i < 3; i++) dp_host_poll(host, &ev);
+  CHECK(!dp_host_gamepad_port_connected(host, 0), "which leaves its place empty");
+  dp_host_set_player_count(host, 2);
+  for (int i = 0; i < 2; i++) dp_host_poll(host, &ev);
+  CHECK(ev.input.buttons == right, "the one left plays as player 1 when a game begins");
+  CHECK(!dp_host_poll_port(host, 1, &nes, &second) && second.buttons == 0u, "and not as player 2 as well");
+
+  SDL_DetachVirtualJoystick(two);
+  dp_host_close(host);
+  SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+  SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+  free(store);
+}
+
 int main(void) {
   /* whoever runs this: the windows it opens, one of them not hidden, are on SDL's own made-up screen */
   SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -816,6 +903,7 @@ int main(void) {
   free(shot);
   free(layer);
   dp_host_close(host);
+  two_controllers();
   if (failures) {
     fprintf(stderr, "%d cover checks failed\n", failures);
     return 1;

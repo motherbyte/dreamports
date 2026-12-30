@@ -7926,6 +7926,7 @@ static int run_game_module(
       int pause_closed = 0;
       int vol_rewind_sec = 0;
       int state_loaded = 0;
+      dp_host_set_player_count(host, 1); /* every controller works in a menu */
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
         opts, profile, auth, use_profile, controls, &resolved_cc, &p2_controls, achievements, theme, sync_game,
@@ -7933,6 +7934,7 @@ static int run_game_module(
         speed_locked, &unlock_ctx,
         pause_script_pos, pause_dump, catalog_mode, NULL, &vol_rewind_sec, &state_loaded, &pause_closed
       );
+      dp_host_set_player_count(host, dp_controls_console_players(info->console_id));
       if (pause_closed && out_window_closed) *out_window_closed = 1;
       if (pres < 0) {
         record_game_error(out_err, out_err_size, "pause sheet error");
@@ -8343,11 +8345,13 @@ static int run_game_module(
       toast_queue_pause(&unlock_ctx);
       dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       int stop_closed = 0;
+      dp_host_set_player_count(host, 1); /* every controller works in a menu */
       int after = offer_after_stop(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
         samples_per_frame, stop_input, why, opts, profile, auth, use_profile, controls, &resolved_cc, &p2_controls,
         achievements, theme, sync_game, pause_script_pos, stopped_dump, catalog_mode, &stop_closed
       );
+      dp_host_set_player_count(host, dp_controls_console_players(info->console_id));
       if (stop_closed && out_window_closed) *out_window_closed = 1;
       if (after < 0) {
         record_game_error(out_err, out_err_size, why);
