@@ -27,6 +27,10 @@ void MPlayStop(struct MP2KPlayerState *mplayInfo);
 void CreateSpStageTrickSoundTask(u16 songA, u16 songB);
 void SpStagePlayerTrick(void);
 void SpStagePlayerBumperTrick(void);
+void Task_SpStagePlayerTrick(void);
+void Task_SpStagePlayerBumperTrick(void);
+void TasksDestroyInPriorityRange(u16 lower, u16 upper);
+void CreateSpecialStageTitleCard(u8 showWord);
 void Task_SpStagePlayerGlide(void);
 void SpStageTransformSprite(struct Sprite *s, struct SpSpriteTransform *tf);
 
@@ -598,8 +602,131 @@ void SpStageScatterRings(void) {
   }
 }
 
-void Task_SpStagePlayerUnk_802B04C(void);
-void Task_SpStagePlayerUnk_802B15C(void);
+/** SpStagePlayerTrick, 0x0802AB70: the player's trick, on the trick's button: it stops across the tunnel and turns for 45
+ *  frames. */
+void SpStagePlayerTrick(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  p->anim = gUnknown_084A6F04[p->character] + 30;
+  p->variant = 0;
+  s->graphics.anim = p->anim;
+  s->variant = p->variant;
+  s->prevVariant = 0xFF;
+
+  p->vx = 0;
+  p->vy = 0;
+  p->ax = 0;
+  p->ay = 0;
+  p->accel = 0;
+  p->state = 3;
+  p->flags |= 0x10;
+  p->trickTime = 45;
+
+  if (gUnknown_03005730 == 0) m4aSongNumStart(149);
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+
+  gCurTask->main = CODE(Task_SpStagePlayerTrick);
+}
+
+/** Task_SpStagePlayerTrick, 0x0802AC20: the player turning in its trick, until its frames are up or something hits it. */
+void Task_SpStagePlayerTrick(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  if (p->window != 0) p->window--;
+  if (SpStagePlayerCheckHits(p)) return;
+
+  if (p->flags & 2) {
+    p->accel = -0x80;
+  } else {
+    p->accel = 0;
+  }
+
+  if (--p->trickTime == 0) {
+    gCurTask->main = CODE(Task_SpStagePlayerFly);
+    p->flags &= ~0x10;
+    p->state = 0;
+    p->cooldown = 12;
+  }
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+}
+
+/** SpStagePlayerBumperTrick, 0x0802ACC0: the trick for the same button just after a spring's ring, which lasts as long as its
+ *  animation. */
+void SpStagePlayerBumperTrick(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  p->anim = gUnknown_084A6F04[p->character] + 31;
+  p->variant = 0;
+  s->graphics.anim = p->anim;
+  s->variant = p->variant;
+  s->prevVariant = 0xFF;
+
+  p->vx = 0;
+  p->vy = 0;
+  p->ax = 0;
+  p->ay = 0;
+  p->accel = 0;
+  p->state = 4;
+  p->flags |= 0x20;
+
+  if (gUnknown_03005730 == 0) m4aSongNumStart(149);
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+
+  gCurTask->main = CODE(Task_SpStagePlayerBumperTrick);
+}
+
+/** Task_SpStagePlayerBumperTrick, 0x0802AD6C: the player in that trick, until its animation ends or something hits it. */
+void Task_SpStagePlayerBumperTrick(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  if (p->window != 0) p->window--;
+  if (SpStagePlayerCheckHits(p)) return;
+
+  if (p->flags & 2) {
+    p->accel = -0x80;
+  } else {
+    p->accel = 0;
+  }
+
+  if (s->frameFlags & 0x4000) {
+    gCurTask->main = CODE(Task_SpStagePlayerFly);
+    p->flags &= ~0x20;
+    p->state = 0;
+    p->cooldown = 12;
+  }
+
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+}
+
+void Task_SpStagePlayerCheer(void);
+void Task_SpStagePlayerWin(void);
 
 /** Task_SpStagePlayerGlide, 0x0802AE10: glides the player through a checkpoint or stage finish and branches on whether
  *  the ring quota was reached. */
@@ -633,7 +760,7 @@ void Task_SpStagePlayerGlide(void) {
         p->timer = 330;
         p->anim = gUnknown_084A6F04[p->character] + 33;
         p->variant = 0;
-        gCurTask->main = CODE(Task_SpStagePlayerUnk_802B04C);
+        gCurTask->main = CODE(Task_SpStagePlayerCheer);
         CreateSpStageMessage(0);
       } else {
         p->timer = 0;
@@ -647,7 +774,7 @@ void Task_SpStagePlayerGlide(void) {
       if (gUnknown_03005070 <= gUnknown_03005078) {
         p->anim = gUnknown_084A6F04[p->character] + 33;
         p->variant = 0;
-        gCurTask->main = CODE(Task_SpStagePlayerUnk_802B15C);
+        gCurTask->main = CODE(Task_SpStagePlayerWin);
         m4aSongNumStart(44);
         CreateSpStageMessage(0);
       } else {
@@ -691,6 +818,87 @@ void Task_SpStagePlayerFall(void) {
     SpStageTransformSprite(s, tf);
     DisplaySprite(s);
   }
+}
+
+/** Task_SpStagePlayerCheer, 0x0802B04C: the player cheers at a checkpoint with enough rings: at 180 frames left the next
+ *  quota and its card come in, and once the last animation ends it flies on. */
+void Task_SpStagePlayerCheer(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+  u32 fast;
+  u8 *flags;
+  s32 zero;
+
+  p->held = 0;
+  p->pressed = 0;
+  p->phase = (p->phase + 16) & 0x3FF;
+  p->lift = gSineTable[p->phase] >> 10;
+
+  fast = p->flags & 2;
+  flags = &p->flags;
+#ifdef MATCHING
+  asm("" : : "r"(flags), "r"(flags), "r"(flags));
+#endif
+  if (fast) {
+    p->accel = -0x100;
+  } else {
+    p->accel = 0;
+  }
+
+  SpStagePlayerSteer(p);
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
+
+  if (p->timer == 180) {
+    gUnknown_03005154 = gUnknown_03005070;
+    TasksDestroyInPriorityRange(0x1180, 0x1181);
+    CreateSpecialStageTitleCard(0);
+  }
+
+  if (p->timer != 0) {
+    if (--p->timer == 0) {
+      p->variant = 1;
+      s->variant = 1;
+      s->prevVariant = 0xFF;
+    }
+  }
+
+  if (s->frameFlags & 0x4000) {
+    gCurTask->main = CODE(Task_SpStagePlayerFly);
+    zero = 0;
+    *flags = zero;
+    p->end = zero;
+    p->cooldown = 12;
+  }
+}
+
+/** Task_SpStagePlayerWin, 0x0802B15C: the player cheers at the stage's end, with enough rings for its Emerald. */
+void Task_SpStagePlayerWin(void) {
+  struct SpStagePlayer *p = &gUnknown_03005690;
+  struct Sprite *s = &gUnknown_030055F0.s;
+  struct SpSpriteTransform *tf = &gUnknown_030055F0.tf;
+
+  p->held = 0;
+  p->pressed = 0;
+  p->phase = (p->phase + 16) & 0x3FF;
+  p->lift = gSineTable[p->phase] >> 10;
+
+  if (p->flags & 2) {
+    p->accel = -0x100;
+  } else {
+    p->accel = 0;
+  }
+
+  SpStagePlayerSteer(p);
+  SpStagePlayerMove(p);
+  SpStagePlayerPlace(p);
+  UpdateSpriteAnimation(s);
+  SpStageTransformSprite(s, tf);
+  DisplaySprite(s);
 }
 
 /** SpStagePlayerArea, 0x0802D2C4: returns which of the nine 3x3 tunnel regions (1..9) the player is in. */
