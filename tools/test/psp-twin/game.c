@@ -160,3 +160,41 @@ void spin(unsigned angle) {
   psp_vfpu(0xD0120002u);
   psp_vfpu(0xD0130003u);
 }
+
+// S, the s-th matrix of the program's 16, in M000, and T, the t-th of the next 16, in M100
+static void load_matrices(unsigned s, unsigned t) {
+  uint32_t from_s = @NANS@u + (s & 15) * 64, from_t = @NANS@u + 1024 + (t & 15) * 64;
+  for (uint32_t c = 0; c < 4; c++) {
+    psp_vfpu_load(0xD8000000u | c << 16 | c * 16, from_s);
+    psp_vfpu_load(0xD8000000u | (4 + c) << 16 | c * 16, from_t);
+  }
+}
+
+/** @SUMS_OF_FOUR@: every sum the vector unit makes of quads, left in it */
+void sums_of_four(unsigned s, unsigned t) {
+  static const uint32_t words[] = {
+    0xF0048088u, 0xF204808Cu,                           // vmmul.q, vmscl.q
+    0x60048090u, 0x64048091u, 0x60848092u, 0x63848093u, // vadd.q, vmul.q, vsub.q, vdiv.q
+    0xF2848094u,                                        // vqmul.q
+    0x64848095u, 0x660480B5u, 0xD04680D5u, 0xD04780F5u, // vdot.q, vhdp.q, vfad.q, vavg.q
+    0xF1848096u, 0xF1848017u,                           // vtfm4.q, vhtfm4.t
+    0x65048098u, 0xD0448099u, 0xD042809Au, 0xD043809Bu, // vscl.q, vocp.q, vbfy1.q, vbfy2.q
+    0xD04A809Cu, 0xD045009Du,                           // vsgn.q, vsocp.p
+  };
+  load_matrices(s, t);
+  for (unsigned i = 0; i < sizeof words / sizeof *words; i++) psp_vfpu(words[i]);
+}
+
+/** @SUMS_OF_FEWER@: the same of triples, pairs and singles */
+void sums_of_fewer(unsigned s, unsigned t) {
+  static const uint32_t words[] = {
+    0xF0048008u, 0xF004008Cu, 0xF2048010u, 0xF2040094u, // vmmul.t, vmmul.p, vmscl.t, vmscl.p
+    0xF1048018u, 0xF0840099u, 0xF104009Au, 0xF084001Bu, // vtfm3.t, vtfm2.p, vhtfm3.p, vhtfm2.s
+    0x6004801Cu, 0x6404801Du, 0x6684801Eu, 0xF284801Fu, // vadd.t, vmul.t, vcrs.t, vcrsp.t
+    0x6484807Cu, 0x6604807Du, 0x670400FEu, 0xD04600FFu, // vdot.t, vhdp.t, vdet.p, vfad.p
+    0x600400CCu, 0x640400CDu, 0xD04200CEu, 0x650400CFu, // vadd.p, vmul.p, vbfy1.p, vscl.p
+    0x60040054u, 0x64040055u, 0x60840056u, 0x63840057u, // vadd.s, vmul.s, vsub.s, vdiv.s
+  };
+  load_matrices(s, t);
+  for (unsigned i = 0; i < sizeof words / sizeof *words; i++) psp_vfpu(words[i]);
+}
