@@ -359,6 +359,8 @@ async function wholeGame(elf, where, sources) {
     writeFileSync(join(gameFolder(VERSION), 'src', 'program.h'), sources['program.h']);
     // a version is there once it has its page
     writeFileSync(join(gameFolder(VERSION), 'index.html'), '<!doctype html>\n');
+    run = dp('proofs', VERSION, '--start');
+    check(run.status === 0, `its proofs start with none: ${run.out.trim().split('\n').at(-1)}`);
     // small.c's functions were built with -G8, as original.json says nothing of them: match tries it and names the file
     run = dp('match', VERSION, 'Bump');
     const proposed = `games/${GAME}/proof/stretches/${hex8(bump.address)}.json`;
@@ -374,6 +376,32 @@ async function wholeGame(elf, where, sources) {
     run = dp('match', VERSION, 'Bump');
     check(run.status === 0 && /\$gp differs.*-G8 didn't settle it/.test(run.out), `when -G8 still differs it says so: ${run.out.trim().split('\n').find(line => line.includes('$gp differs'))}`);
     writeFileSync(join(gameFolder(VERSION), 'src', 'small.c'), withAddresses(sources['small.c'], where));
+    // four different wrong forms of a function's twin: the first three and a repeated third say nothing, and the
+    // fourth says to prove it by the same memory with twin (#2958)
+    const programFile = join(gameFolder(VERSION), 'src', 'program.c');
+    const rightProgram = readFileSync(programFile, 'utf8');
+    const weigh = where.get('Weigh').address, weighAt = `0x${hex8(weigh)}`;
+    const tryWeigh = n => {
+      writeFileSync(programFile, rightProgram.replace('case 0: return x + 2;', `case 0: return x + ${n};`));
+      return dp('match', VERSION, 'Weigh');
+    };
+    for (const [n, which] of [[3, 'the first'], [4, 'the second'], [5, 'the third']]) {
+      run = tryWeigh(n);
+      check(run.status === 0 && !run.out.includes('Use twin'), `${which} wrong form of Weigh differs and doesn't say to use twin`);
+    }
+    run = tryWeigh(5);
+    check(run.status === 0 && !run.out.includes('Use twin'), 'and running the third wrong form again unchanged still doesn\'t');
+    run = tryWeigh(6);
+    const useTwin = `  Use twin  ${weighAt} Weigh: 4 forms of it have differed. When its C does what the original does, stop changing it to get the same bytes, and prove it by the same memory: npm run dp -- twin ${VERSION} ${weighAt}`;
+    check(run.status === 0 && run.out.includes(useTwin), `the fourth wrong form says to use twin: ${run.out.trim().split('\n').find(line => line.includes('Use twin'))}`);
+    writeFileSync(programFile, rightProgram);
+    run = dp('match', VERSION, 'Weigh');
+    check(run.status === 0 && new RegExp(`The same {2}${weighAt} Weigh`).test(run.out) && !run.out.includes('Use twin'), 'the right code is the same, and clears the forms kept');
+    const tries = join(LOCAL, 'match', VERSION, 'tries', `${hex8(weigh)}.json`);
+    check(!existsSync(tries), 'the tries file is gone once the function is the same');
+    run = tryWeigh(7);
+    check(run.status === 0 && !run.out.includes('Use twin'), 'and a new wrong form after that says nothing');
+    writeFileSync(programFile, rightProgram);
     // a stretch that already covers the address is named instead of a second one that overlaps
     mkdirSync(join(proofFolder(GAME), 'stretches'), { recursive: true });
     const earlier = hex8(bump.address - 4);

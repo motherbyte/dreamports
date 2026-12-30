@@ -60,6 +60,7 @@ import { buildCompilers, isCompilerBuilt } from './gba/agbcc.mjs';
 import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, throughOf } from './gba/match.mjs';
 import { readAddresses, versionTwins } from './lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText, originalMarks, stateOf, wroteItself } from './lib/proofs.mjs';
+import { matchTries } from './lib/match-tries.mjs';
 import { rebuildOf } from './lib/rebuild.mjs';
 import { resolve } from './read.mjs';
 import { CONSOLES } from './consoles.mjs';
@@ -150,6 +151,8 @@ export async function run(args) {
   const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
   // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
   const was = codeAsItIs(game);
+  // the different forms of each twin that have differed, for the advice to use twin after several (#2958)
+  const advice = matchTries({ version: game, console: 'gba', was, addresses: Boolean(more) });
   // every twin of the version, by name, as a file calls the others' by theirs, and every name with an address
   const { folder, shifts, files, twinsOf, twinsFrom, twins, named, libraries, givenOf } = versionTwins(game, more ? resolvePath(more) : null);
   // the shared library each of the version's files from the kit is of (lib/libraries.mjs)
@@ -314,7 +317,8 @@ export async function run(args) {
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
       // a twin of a run proves, or fails, each function of it
       const targetKeys = f.run ? f.run.map(each => hex(each.address)) : [hex(f.address)];
-      let matched = f.same;
+      // `found` when --permute has the original's bytes in a file of its own, to put in with --write
+      let matched = f.same, found = false;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
       if (matched) {
         same++;
@@ -324,6 +328,7 @@ export async function run(args) {
         // code map holds as several: only the first is proven until its comment names the run
         const more = !f.run && f.mapped && f.longer > 0 ? `, and its ${count(f.longer)} bytes after are the same as the code map's next functions: name them in its comment, as in 0x${hex(f.address)} to <the last one's address>, to prove them too` : '';
         console.log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${unmapped}${more}`);
+        advice.same(targetKeys[0]);
       } else {
         const length = f.longer > 0 ? `${f.longer} bytes longer` : f.longer < 0 ? `${-f.longer} bytes shorter` : 'the same length';
         const first = f.first < 0 ? '' : `, first at 0x${hex(f.address + f.first)}`;
@@ -385,7 +390,9 @@ export async function run(args) {
                 sameBytes += f.bytes;
                 if (inside && f.mapped) for (const key of targetKeys) proven.push({ key, start: 0 });
                 console.log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (written to ${where})`);
+                advice.same(targetKeys[0]);
               } else {
+                found = true;
                 mkdirSync(dirname(outFile), { recursive: true });
                 writeFileSync(outFile, outcome.sourceText);
                 console.log(`  Permuted  ${at} ${f.name}: matched the original's bytes in ${outcome.triesUsed} tries (${inRepo(outFile)}; add --write to apply)`);
@@ -402,6 +409,13 @@ export async function run(args) {
         }
         if (!matched && inside && f.mapped) {
           for (const key of targetKeys) differing.push({ key, start: !f.run && !f.missing.length ? f.first : 0 });
+        }
+        if (!matched && !found) {
+          const adviceLine = advice.differs({
+            key: targetKeys[0], name: f.name, at, mark: was?.marks.get(targetKeys[0])?.mark,
+            inside, mapped: f.mapped, missing: f.missing.length > 0,
+          });
+          if (adviceLine) console.log(adviceLine);
         }
       }
       for (const name of f.missing) unknown.add(name);
