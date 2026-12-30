@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "language-screen",
+  "recordingFile": "games/sonic-advance/proof/recordings/language-screen.json",
+  "recordingSha1": "2b060a8b8677c182665ab2b1302618a7e3c88c82",
+  "commit": "bb378cb8d86a802b8a539ac36d8fa23fed8c0cda",
+  "base": "31c64bb165a2db5b093f1bdfae14357ee398fba4",
+  "sideBySide": true,
+  "video": "3bea3edbf2f3134acb9488ec33e68e089796b1bc",
+  "measures": {
+    "from": 1990,
+    "to": 2289,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 1,
+    "same": 172,
+    "changed": {
+      "frame": 1930,
+      "why": "where The language screen, from the Options menu starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "31c64bb165a2db5b093f1bdfae14357ee398fba4"
+  }
+}

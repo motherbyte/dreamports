@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2992-language-screen",
+  "commit": "bb378cb8d86a802b8a539ac36d8fa23fed8c0cda",
+  "made": "2026-12-30T22:09:17.965Z",
+  "about": "The language screen from the Options menu, in C"
+}
