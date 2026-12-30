@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asSn, longConstant } from '../ps2/sn.mjs';
+import { asSn, floatBits, longConstant } from '../ps2/sn.mjs';
 
 const said = value => longConstant(value)?.map(({ op, by }) => (op === 'dsll' ? `<<${by}` : op)).join(' ') ?? null;
 const made = steps => steps.reduce((register, { op, by }) => {
@@ -45,4 +45,48 @@ test('the steps make the constant, whatever it is', () => {
 test('only the constants that change are written again in the assembly', () => {
   assert.equal(asSn('\tdli\t$8,0xfffffffc000fffff\t\t# 1048575\n\tand\t$7,$7,$8\n'), '\tlui\t$8,32769\n\tori\t$8,$8,65535\n\tdsll\t$8,$8,3\n\tori\t$8,$8,7\n\tand\t$7,$7,$8\n');
   for (const line of ['\tdli\t$7,0x3fff\t\t# 16383\n', '\tdli\t$8,0xffffffffffffc000\t\t# -16384\n', '\tli\t$2,0x1\n', '\tdli\t$8,sym\n']) assert.equal(asSn(line), line);
+});
+
+test('a float constant is written as SN\'s own assembler wrote it', () => {
+  const written = (value, register = '$f1') => {
+    const bits = floatBits(value);
+    if (bits === 0) return `\tmtc1\t$zero,${register}\n`;
+    const high = bits >>> 16, low = bits & 0xFFFF, out = [];
+    if (high) out.push(`\tlui\t$at,${high}\n`);
+    if (low) out.push(`\tori\t$at,${high ? '$at' : '$zero'},${low}\n`);
+    out.push(`\tmtc1\t$at,${register}\n`);
+    return out.join('');
+  };
+  for (const [value, expected] of [
+    ['1.6', '\tlui\t$at,16332\n\tori\t$at,$at,52429\n\tmtc1\t$at,$f1\n'],
+    ['2', '\tlui\t$at,16384\n\tmtc1\t$at,$f1\n'],
+    ['0', '\tmtc1\t$zero,$f1\n'],
+    ['-0.5', '\tlui\t$at,48896\n\tmtc1\t$at,$f1\n'],
+    ['1e10', '\tlui\t$at,20501\n\tori\t$at,$at,761\n\tmtc1\t$at,$f1\n'],
+    ['1.5', '\tlui\t$at,16320\n\tmtc1\t$at,$f1\n'],
+    ['4', '\tlui\t$at,16512\n\tmtc1\t$at,$f1\n'],
+    ['-0.0', '\tlui\t$at,32768\n\tmtc1\t$at,$f1\n'],
+  ]) {
+    assert.equal(asSn(`\tli.s\t$f1,${value}\n`), expected, value);
+    assert.equal(asSn(`\tli.s\t$f1,${value}\n`), written(value), value);
+  }
+  assert.equal(asSn('\tli.s\t$f2,1.60000002384185791016e0\t# 1.6\n'), '\tlui\t$at,16332\n\tori\t$at,$at,52429\n\tmtc1\t$at,$f2\n');
+  for (const line of ['\tli.s\t$f2,sym\n', '\tli.s\t$f2,sym+4\n']) assert.equal(asSn(line), line);
+});
+
+test('a float is rounded from its decimal once, without a JS number in between', () => {
+  assert.equal(floatBits('1.6'), 0x3FCCCCCD);
+  assert.equal(floatBits('2'), 0x40000000);
+  assert.equal(floatBits('0'), 0);
+  assert.equal(floatBits('-0.0'), 0x80000000);
+  assert.equal(floatBits('1e10'), 0x501502F9);
+  // just above the halfway point between 1 and the next float, which a JS number rounds away:
+  // Math.fround gives 1, while the exact decimal rounds up
+  const above = '1.0000000596046447753906250000000000000001';
+  assert.equal(Math.fround(Number(above)), 1);
+  assert.equal(floatBits(above), 0x3F800001);
+  assert.equal(floatBits('3.4028234663852886e38'), 0x7F7FFFFF);
+  assert.equal(floatBits('3.5e38'), 0x7F800000);
+  assert.equal(floatBits('-1.401298464324817e-45'), 0x80000001);
+  assert.equal(floatBits('not a number'), null);
 });
