@@ -53,7 +53,7 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
-import { variations } from '../lib/call-variations.mjs';
+import { FLOAT_EDGES, likely, numbersIn as sharedNumbersIn, ownNumber, variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { openBuild } from '../gba/twin.mjs';
 import { keyIn } from '../gba/match.mjs';
@@ -121,9 +121,6 @@ const STACK = 0x01FFFF00, BACK = 0x00001000, SAVES = 0x10000;
 const KEPT = [16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30], KEPT_FLOATS = [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
 // the numbers that sit at the edges of what a value can hold
 const EDGES = [0, 1, 2, 3, 4, 7, 8, 0xF, 0x10, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF];
-// floats at the edges of what the EE's FPU holds, as their bits: zeros, ones, the smallest and largest ordinary ones,
-// one tinier than those, and ones whose exponent is all ones, which the FPU takes as its largest
-const FLOAT_EDGES = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x3F000000, 0x40000000, 0x00800000, 0x80800000, 0x7F7FFFFF, 0xFF7FFFFF, 0x00000001, 0x7F800000, 0xFF800000, 0x7FC00000];
 
 const count = n => n.toLocaleString('en-US');
 const inRepo = path => relative(REPO, path).split(sep).join('/');
@@ -175,47 +172,14 @@ export function chooser(seed, free = null) {
     /** A value of so many bytes a function is likely to tell from others: one of `numbers`, those of its own code,
      *  or of `seen`, what a call read, or one beside it, or a float; or any, as `sized` gives. */
     likely(bytes, pointers, numbers, seen) {
-      const from = [numbers, seen, bytes === 4 ? FLOAT_EDGES : [], []][below(4)];
-      if (!from.length) return this.sized(bytes, pointers);
-      const value = from[below(from.length)] + (from === FLOAT_EDGES ? 0 : [0, 0, 0, 0, 1, -1][below(6)]);
-      return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
+      return likely(this, FLOAT_EDGES, bytes, pointers, numbers, seen);
     },
   };
 }
 
-/** The numbers a function's own code has in it, to compare or work with, as 32 bits: each instruction's own, and
- *  the same below 0 for those it adds, as a compiler adds -5 to tell a 5, and those made of two halves. Not where it
- *  loads from or stores to, and not the console's addresses. */
+/** The numbers a function's own code has in it, to compare or work with, as 32 bits (../lib/call-variations.mjs). */
 export function numbersIn(wordAt, f, points = inMemory) {
-  const numbers = new Set(), halves = new Map();
-  // one made of a half and nothing, or of two, unless it's a place
-  const made = value => { if (!points(value >>> 0)) numbers.add(value >>> 0); };
-  for (let offset = 0; offset < f.size; offset += 4) {
-    const word = wordAt(f.address + offset);
-    if (word === null) continue;
-    const op = word >>> 26, rs = (word >>> 21) & 31, rt = (word >>> 16) & 31, low = word & 0xFFFF, signed = (low << 16) >> 16;
-    // ADDI, ADDIU, SLTI, SLTIU, DADDI and DADDIU take theirs with its sign, and ANDI, ORI and XORI without
-    const adds = [0x08, 0x09, 0x18, 0x19].includes(op), tests = op === 0x0A || op === 0x0B, logic = op >= 0x0C && op <= 0x0E;
-    if (op === 0x0F) {
-      halves.set(rt, low * 0x10000);
-      made(low * 0x10000);
-    } else if ((adds || logic || tests) && rs !== 28 && rs !== 29) {
-      if (halves.has(rs) && (adds || op === 0x0D)) made(halves.get(rs) + (adds ? signed : low));
-      else {
-        numbers.add((logic ? low : signed) >>> 0);
-        if (adds) numbers.add(-signed >>> 0);
-      }
-    }
-  }
-  return [...numbers];
-}
-
-/** An argument of a type from the numbers of the function's own code, or one beside it. */
-function ownNumber(type, numbers, choose) {
-  const value = (numbers[choose.below(numbers.length)] + (type.float ? 0 : [0, 0, 0, 0, 1, -1][choose.below(6)])) >>> 0;
-  if (type.bits === 64) return BigInt.asUintN(64, type.signed ? BigInt(value | 0) : BigInt(value));
-  if (type.bits === 32) return value;
-  return (type.signed ? (value << (32 - type.bits)) >> (32 - type.bits) : value & (2 ** type.bits - 1)) >>> 0;
+  return sharedNumbersIn(wordAt, f, points);
 }
 
 /** A call's arguments, one for each of its parameters, each pointer made up knowing those before it. */
