@@ -175,11 +175,67 @@ export function longConstant(value) {
   return steps;
 }
 
-/** The compiler's assembly with each constant it leaves to the assembler, a `dli`, written as SN's own would. */
+/**
+ * The 32 bits of the floating point number a `li.s` line gives, as GCC writes it, decimal, sometimes with an exponent:
+ * exact decimal rounding to the nearest float, to the even one halfway, with no double rounding through a JS number.
+ * Null for what isn't a number.
+ */
+export function floatBits(text) {
+  const parsed = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!parsed) return null;
+  const negative = parsed[1] === '-';
+  const whole = parsed[2] ?? '', fraction = parsed[3] ?? parsed[4] ?? '';
+  const digits = (whole + fraction).replace(/^0+/, '');
+  const power = Number(parsed[5] ?? 0) - fraction.length;
+  if (!Number.isFinite(power)) return power > 0 ? (negative ? 0xFF800000 : 0x7F800000) : (negative ? 0x80000000 : 0);
+  if (!digits) return negative ? 0x80000000 : 0;
+  const magnitude = digits.length + power - 1;
+  if (magnitude > 40) return negative ? 0xFF800000 : 0x7F800000;
+  if (magnitude < -50) return negative ? 0x80000000 : 0;
+  const ten = BigInt(digits);
+  const num = power >= 0 ? ten * 10n ** BigInt(power) : ten;
+  const den = power >= 0 ? 1n : 10n ** BigInt(-power);
+  // the exact power of two at or under the number
+  let e = num.toString(2).length - den.toString(2).length;
+  if (e >= 0 ? num < (den << BigInt(e)) : (num << BigInt(-e)) < den) e--;
+  if (e > 127) return negative ? 0xFF800000 : 0x7F800000;
+  // the number in units of an ulp, rounded to the nearest whole one, the even one halfway
+  const scale = e >= -126 ? 23 - e : 149;
+  const a = scale >= 0 ? num << BigInt(scale) : num;
+  const b = scale >= 0 ? den : den << BigInt(-scale);
+  const q = a / b, r = a % b;
+  let m = r * 2n > b || (r * 2n === b && (q & 1n) === 1n) ? q + 1n : q;
+  let bits;
+  if (e >= -126) {
+    if (m === 1n << 24n) {
+      m >>= 1n;
+      e++;
+    }
+    if (e > 127) return negative ? 0xFF800000 : 0x7F800000;
+    bits = ((e + 127) << 23) | Number(m - (1n << 23n));
+  } else bits = m >= 1n << 23n ? 0x00800000 : Number(m);
+  return (negative ? bits | 0x80000000 : bits) >>> 0;
+}
+
+/**
+ * The compiler's assembly with each constant it leaves to the assembler, a `dli` or a float's `li.s`, written as SN's
+ * own would: a float as `lui $at` with its top 16 bits when there are any, `ori $at` with the bottom 16 when there are
+ * any, then `mtc1 $at`, or one `mtc1 $zero` for zero. The GNU assembler at -G8 puts a float in `.lit4` instead,
+ * reached through $gp, which is not what the original has (#2944).
+ */
 export const asSn = assembly => assembly.replace(/^([ \t]*)dli[ \t]+(\$\w+),[ \t]*(-?)(0x[0-9a-f]+|\d+)\b[^\n]*$/gim, (line, indent, register, minus, digits) => {
   const value = BigInt(digits);
   if (value >> 64n) return line;
   const steps = longConstant(minus ? -value : value);
   if (!steps) return line;
   return steps.map(({ op, by }) => `${indent}${op}\t${register},${op === 'lui' || op === 'li' ? '' : `${register},`}${by}`).join('\n');
+}).replace(/^([ \t]*)li\.s[ \t]+(\$f\d+),[ \t]*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?=[ \t\r#]|$)[^\n]*$/gim, (line, indent, register, value) => {
+  const bits = floatBits(value);
+  if (bits === null) return line;
+  if (bits === 0) return `${indent}mtc1\t$zero,${register}`;
+  const high = bits >>> 16, low = bits & 0xFFFF, out = [];
+  if (high) out.push(`${indent}lui\t$at,${high}`);
+  if (low) out.push(`${indent}ori\t$at,${high ? '$at' : '$zero'},${low}`);
+  out.push(`${indent}mtc1\t$at,${register}`);
+  return out.join('\n');
 });

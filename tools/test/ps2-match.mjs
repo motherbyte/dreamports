@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { arch, platform } from 'node:os';
 import { assembleEe, linkEe } from '../ps2/gcc.mjs';
-import { SN_GCC, WIBO, hasRosetta } from '../ps2/sn.mjs';
+import { SN_GCC, WIBO, hasRosetta, runSnGcc } from '../ps2/sn.mjs';
 import { compileFile, floatSumsIn, loadedOf, matchFile, objectOf } from '../ps2/match.mjs';
 import { sectionsOf } from '../ps2/functions.mjs';
 import { gpOf } from '../ps2/twin.mjs';
@@ -168,6 +168,7 @@ async function main() {
   await withKit(COMPILER, `EE-GCC ${COMPILER.version}`, start, log);
   await withMinMax(COMPILER, start, log);
   await withSn(sources, start, log);
+  await withSnFloats(log);
 }
 
 // ee_min and ee_max of the kit's header, built by each compiler the tools have (#2940): each becomes one min.s or
@@ -261,6 +262,44 @@ async function withSn(sources, start, log) {
     const code = constant.object && objectOf(constant.object).sections.get('.text').bytes, words = code ? Array.from({ length: code.length / 4 }, (_, n) => code.readUInt32LE(n * 4)) : [];
     const at = words.findIndex(word => (word & 0xFFE0FFFF) >>> 0 === 0x3C008001), low = words.slice(at + 1, at + 4).map(word => word & 0xFFFF);
     check(at >= 0 && low[0] === 0xFFFF && (low[1] >>> 6 & 31) === 3 && (low[1] & 63) === 0x38 && low[2] === 7, `and a long constant is written as SN's own assembler wrote it: ${constant.error ?? words.map(hex8).join(' ')}`);
+  }
+}
+
+// A function with a small variable and float constants, built by each of SN Systems' builds of GCC at -G8: the
+// variable is reached through $gp, the constants are in the code as SN's own assembler wrote them, and there is no
+// .lit4 section; at -G0 the object is byte for byte what the compiler's own driver makes without the rewrite (#2944).
+async function withSnFloats(log) {
+  console.log('A small variable and float constants, built by SN Systems\' builds of GCC:');
+  const here = WIBO[`${platform()}-${arch()}`];
+  if (!here || (here.rosetta && !hasRosetta())) {
+    console.log(`  (not tried: wibo, which runs them, isn't for ${platform()} ${arch()}${here?.rosetta ? ' without Rosetta 2' : ''})`);
+    return;
+  }
+  const folder = join(WORK, 'sn-floats');
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, 'mix.c');
+  writeFileSync(file, 'float small = 0.0f;\nfloat Mix(float x) { small = x * 1.6f + 3.14159f; return small + 0.1f; }\n');
+  for (const version of Object.keys(SN_GCC)) {
+    const compiler = { name: 'sn-gcc', version, flags: ['-O2', '-G8'] };
+    const built = await compileFile({ file, compiler, work: join(folder, `g8-${version}`), log });
+    if (built.error) {
+      check(false, `mix.c builds with SN Systems' GCC ${version} -G8: ${built.error}`);
+      continue;
+    }
+    const object = objectOf(built.object), code = object.sections.get('.text').bytes;
+    const words = Array.from({ length: code.length / 4 }, (_, i) => code.readUInt32LE(i * 4));
+    const instructions = words.map((word, i) => decode(word, i * 4));
+    const mtc1At = instructions.filter(d => d?.name === 'mtc1' && d.rt === 1).length;
+    const swc1Gp = instructions.some(d => d?.name === 'swc1' && d.rs === 28);
+    const gprel16 = [...object.sections.get('.text').relocations].some(r => r.kind === 'gprel16' && r.section === '.sdata');
+    check(!object.sections.has('.lit4') && mtc1At >= 3 && !instructions.some(d => d?.name === 'lwc1') && swc1Gp && gprel16,
+      `SN Systems' GCC ${version} -G8: a small variable goes through $gp and floats are in the code, with no .lit4: ${instructions.map(d => d?.name).join(' ')}`);
+    const temporary = join(folder, `tmp-${version}`);
+    mkdirSync(temporary, { recursive: true });
+    const direct = await runSnGcc(version, ['-O2', '-G0', '-c', 'mix.c', '-o', `direct-${version}.o`], { cwd: folder, temporary, log: () => {} });
+    const g0 = await compileFile({ file, compiler: { ...compiler, flags: ['-O2', '-G0'] }, work: join(folder, `g0-${version}`), log });
+    const same = direct.ok && g0.object && existsSync(join(folder, `direct-${version}.o`)) && readFileSync(join(folder, `direct-${version}.o`)).equals(g0.object);
+    check(same, `SN Systems' GCC ${version} -G0 makes the same object as the compiler's own driver${same ? '' : `: ${direct.said || g0.error || 'they differ'}`}`);
   }
 }
 
