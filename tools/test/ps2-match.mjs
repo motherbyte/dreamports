@@ -8,7 +8,8 @@
 // is reached through $gp. Last, `npm run dp -- match` on a made-up game with that program as its copy, which the test
 // removes after. Then the same program built by each of SN Systems' builds of GCC (../ps2/sn.mjs), which many studios
 // used, fetched and run through wibo: match with that build finds every function the same. Each compiler also builds a
-// file that includes the kit's header (ps2-match/floats.c), where a float sum written plainly is told from the kit's.
+// file that includes the kit's header (ps2-match/floats.c), where a float sum written plainly is told from the kit's,
+// and a file of the kit's min and max (ps2-match/minmax.c), each one instruction of the console and a call apart.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -165,8 +166,56 @@ async function main() {
   await wholeGame(elf, where, sources);
   console.log('A file that includes the kit\'s header:');
   await withKit(COMPILER, `EE-GCC ${COMPILER.version}`, start, log);
+  await withMinMax(COMPILER, start, log);
   await withSn(sources, start, log);
   await withSnFloats(log);
+}
+
+// ee_min and ee_max of the kit's header, built by each compiler the tools have (#2940): each becomes one min.s or
+// max.s, the original's bytes, and stays a call with DREAMPORTS_FLOATS_APART
+async function withMinMax(compiler, start, log) {
+  const compilers = [compiler];
+  const here = WIBO[`${platform()}-${arch()}`];
+  if (here && !(here.rosetta && !hasRosetta())) {
+    for (const version of Object.keys(SN_GCC)) compilers.push({ name: 'sn-gcc', version, flags: ['-O2', '-G0'] });
+  }
+  for (const each of compilers) {
+    const name = each.name === 'sn-gcc' ? `SN Systems' GCC ${each.version}` : `EE-GCC ${each.version}`;
+    const folder = join(WORK, `minmax-${each.name}-${each.version}`), file = join(folder, 'minmax.c');
+    mkdirSync(folder, { recursive: true });
+    const text = readFileSync(join(HERE, 'minmax.c'), 'utf8');
+    writeFileSync(file, text);
+    const built = await compileFile({ file, compiler: each, work: join(folder, 'original', 'minmax'), log });
+    check(!built.error, `with ${name}, a file of the kit's min and max builds${built.error ? `: ${built.error}` : ''}`);
+    if (built.error) continue;
+    const linked = await linkEe([{ name: 'start.o', bytes: start.object }, { name: 'minmax.o', bytes: built.object }], { args: ['-Ttext', `0x${hex8(LOAD)}`, '-e', '_start'], log });
+    if (linked.error) {
+      check(false, `Sony's linker makes a program of the min and max: ${linked.error}`);
+      continue;
+    }
+    const elf = linked.program, where = symbolsOf(elf);
+    writeFileSync(file, withAddresses(text, where));
+    const found = byName(await matchFile({
+      file, compiler: each, work: join(folder, 'built', 'minmax'), log, program: loadedOf(elf), gp: gpOf(elf),
+      addressOf: key => where.get(key)?.address ?? null, sizeOf: address => [...where.values()].find(each => each.address === address && each.size)?.size ?? null,
+    }));
+    const instructionsIn = code => Array.from({ length: code.length / 4 }, (_, i) => decode(code.readUInt32LE(i * 4))?.name ?? '');
+    check(found.Low?.same === true && !found.Low.plain && instructionsIn(found.Low.made).includes('min.s'),
+      `${name}: ee_min is min.s, the original's bytes, and not a plain float instruction`);
+    check(found.High?.same === true && !found.High.plain && instructionsIn(found.High.made).includes('max.s'),
+      `${name}: ee_max is max.s, the original's bytes, and not a plain float instruction`);
+    check(found.Mixed?.same === true && found.Mixed.plain === true,
+      `${name}: a plain sum beside ee_min is still told apart`);
+    const apart = await compileFile({ file, compiler: each, work: join(folder, 'apart', 'minmax'), apart: true, log });
+    const made = apart.error ? null : objectOf(apart.object), code = made?.sections.get('.text');
+    const calls = new Set((code?.relocations ?? []).filter(r => r.symbol).map(r => r.symbol));
+    const apartIn = key => {
+      const f = made?.functions.find(each => each.name === key);
+      return Boolean(code && f && !floatSumsIn(code.bytes.subarray(f.at, f.at + f.size)));
+    };
+    check(!apart.error && calls.has('ee_min') && calls.has('ee_max') && apartIn('Low') && apartIn('High'),
+      `${name}: with DREAMPORTS_FLOATS_APART, ee_min and ee_max stay calls${apart.error ? `: ${apart.error}` : ''}`);
+  }
 }
 
 // The same program built by each of SN Systems' builds of GCC, which the tools fetch and run through wibo, and linked

@@ -40,6 +40,24 @@ static int parse_kv(const char *arg, char *key, size_t key_size, char *val, size
   return 1;
 }
 
+static int cmd_rumble(const char *lib) {
+  dp_loaded_module mod;
+  char err[512];
+  if (!dp_loader_open(lib, &mod, err, sizeof err)) {
+    fprintf(stderr, "load failed: %s\n", err);
+    return 1;
+  }
+  if (!mod.rumble_fn) {
+    printf("rumble=none\n");
+  } else {
+    uint8_t small = 0, large = 0;
+    int has = mod.rumble_fn(&small, &large);
+    printf("rumble=%d:%u:%u\n", has ? 1 : 0, (unsigned)small, (unsigned)large);
+  }
+  dp_loader_close(&mod);
+  return 0;
+}
+
 static int cmd_refuse(const char *lib) {
   dp_loaded_module mod;
   char err[512];
@@ -338,8 +356,9 @@ int main(int argc, char **argv) {
   dp_verify_set_global_policy(&vp);
 
   if (argc >= 3 && strcmp(argv[1], "--refuse") == 0) return cmd_refuse(argv[2]);
+  if (argc >= 3 && strcmp(argv[1], "--rumble") == 0) return cmd_rumble(argv[2]);
   if (argc >= 3 && strcmp(argv[1], "--inspect") == 0) return cmd_inspect(argc, argv);
   if (argc >= 2 && strcmp(argv[1], "--run") == 0) return cmd_run(argc, argv);
-  fprintf(stderr, "usage: %s [--allow-unsigned] (--refuse <lib> | --inspect <lib> [...] | --run <lib> ...)\n", argc > 0 ? argv[0] : "test_loader");
+  fprintf(stderr, "usage: %s [--allow-unsigned] (--refuse <lib> | --rumble <lib> | --inspect <lib> [...] | --run <lib> ...)\n", argc > 0 ? argv[0] : "test_loader");
   return 2;
 }

@@ -42,11 +42,13 @@ void kit_module_state_back(void);
  *  says that function's name, as the page says it. */
 void kit_module_missing(const char *name);
 
-/** Which optional proof interfaces this module exports. */
+/** Which optional interfaces this module exports. */
 int kit_module_has_draw_list(void);
 int kit_module_has_sound_list(void);
 int kit_module_has_memory_cards(void);
 int kit_module_has_video_state(void);
+/** Whether the game's module exports dp_rumble, saying what its console's controller motors are doing. */
+int kit_module_has_rumble(void);
 
 /** For a game on a console with the kit's clock, which keeps a frame's instructions as it times them for `prove
  *  --time` (kit/gba/c/clock.c): asks for frame `frame`'s, up to `most`, and gives them, as their number of words and

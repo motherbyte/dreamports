@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, buildModule, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildModule, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 import { buildWasmBeside, cc, compileShared, ext, launcherIn, madeUpKit, runCompile } from './launcher-shared.mjs';
 
@@ -555,7 +555,7 @@ test('a game that stops opens the stopped view in the game, sends its report in 
       }
     `);
     const errMod = join(work, `err${ext}`);
-    const sharedFlags = process.platform === 'win32' ? ['-shared'] : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC'] : ['-shared', '-fPIC'];
+    const sharedFlags = sharedLibFlags();
     const buildErr = (out, ...flags) => runCompile(['-std=c11', '-O2', ...sharedFlags, '-I', LAUNCHER_DIR, '-DDP_MODULE_BUILDING', ...flags, errSrc, '-o', out]);
     buildErr(errMod);
     const errDump = join(work, 'err-stopped.bin');

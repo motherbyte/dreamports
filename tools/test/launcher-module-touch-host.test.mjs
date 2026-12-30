@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { LAUNCHER_DIR, launcherNetLibs, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, launcherNetLibs, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 import { cc, ext, launcherIn, runCompile } from './launcher-shared.mjs';
 
@@ -66,11 +66,7 @@ test('touch controls, button opacity, headless portrait overlay, and android sig
 
     const launcher = launcherIn(work);
     const envDummy = { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' };
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     const rom = Buffer.from([0x12, 0x34, 0x56, 0x78]);
     const sha = createHash('sha1').update(rom).digest('hex');
     const romPath = join(work, 'game.gba');
@@ -367,8 +363,7 @@ DP_MODULE_API const dp_asset_bundle *dp_module_assets(const char *path) {
   return &bundle;
 }
 `);
-    const shared = process.platform === 'win32' ? ['-shared']
-      : process.platform === 'darwin' ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden'] : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-DDP_MODULE_BUILDING', ...shared, '-I', LAUNCHER_DIR, '-o', module, source]);
 
     const W = 384, PULL = 96, X = 190;

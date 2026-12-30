@@ -1183,3 +1183,28 @@ uint32_t dp_pad_repeat_step(uint32_t cur_dir, uint64_t now_ms, uint32_t *held_di
   }
   return 0u;
 }
+
+int dp_rumble_decide(
+  uint8_t was_small,
+  uint8_t was_large,
+  uint8_t small,
+  uint8_t large,
+  uint64_t since_ms,
+  uint16_t *out_low_frequency,
+  uint16_t *out_high_frequency,
+  uint32_t *out_duration_ms
+) {
+  if (out_low_frequency) *out_low_frequency = 0u;
+  if (out_high_frequency) *out_high_frequency = 0u;
+  if (out_duration_ms) *out_duration_ms = 0u;
+  int was_on = was_small != 0u || was_large != 0u;
+  int now_on = small != 0u || large != 0u;
+  if (!was_on && !now_on) return 0;
+  int changed = was_small != small || was_large != large;
+  if (!changed && now_on && since_ms < (uint64_t)DP_RUMBLE_REFRESH_MS) return 0;
+  if (!now_on) return 1;
+  if (out_low_frequency) *out_low_frequency = (uint16_t)((uint32_t)large * 257u);
+  if (out_high_frequency) *out_high_frequency = small ? 0xFFFFu : 0u;
+  if (out_duration_ms) *out_duration_ms = DP_RUMBLE_DURATION_MS;
+  return 1;
+}

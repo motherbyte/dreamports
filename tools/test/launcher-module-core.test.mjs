@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } 
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { gameFolderFor } from '../../launcher/build.mjs';
-import { LAUNCHER_DIR, buildModule, gameModuleMeta, moduleMetaHeader, sdl3Flags } from '../lib/c.mjs';
+import { LAUNCHER_DIR, buildModule, gameModuleMeta, moduleMetaHeader, sharedLibFlags, sdl3Flags } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { readAnyCopy } from '../lib/read-copy.mjs';
 import { cdFrames, madeUpPs2Disc, madeUpSound, toRaw, writeChd, writeChdV4, writeCso } from './made-up-disc.mjs';
@@ -57,11 +57,7 @@ test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_clos
   mkdirSync(work, { recursive: true });
   try {
     const loader = buildTestLoader(work);
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
 
     const cases = [
       {
@@ -95,6 +91,109 @@ test('dp_loader_open enforces DP_MODULE_ABI_VERSION handshake and dp_loader_clos
       assert.ok(run.stdout.includes('refused:'), `${c.name} stdout: ${run.stdout}`);
       assert.ok(run.stdout.includes(c.expectText), `${c.name} expected "${c.expectText}" in: ${run.stdout}`);
     }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('dp_module_rumble is optional: a library exporting it gives its motors, and one without still opens with rumble_fn NULL', async () => {
+  const work = join(LOCAL, 'tmp', `launcher-rumble-${process.pid}`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
+  try {
+    const loader = buildTestLoader(work);
+    const shared = process.platform === 'win32'
+      ? ['-shared']
+      : process.platform === 'darwin'
+        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
+        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const source = withRumble => `
+#include "module.h"
+#include <stddef.h>
+static const char *const BUTTONS[] = { "A" };
+static const dp_module_info INFO = {
+  "rumble-test", "Rumble Test", "made-up", "Made-up console", "direct",
+  64, 48, 1, 60, 44100.0, 0, 0, BUTTONS, 1u, NULL, 0u, NULL, 0u, NULL, 0u
+};
+static uint32_t fb[64 * 48];
+static const dp_module_info *m_info(void) { return &INFO; }
+static int m_save_path(const char *p) { (void)p; return 1; }
+static void m_save_notify(dp_save_notify_fn fn, void *u) { (void)fn; (void)u; }
+static void m_unlock_notify(dp_unlock_notify_fn fn, void *u) { (void)fn; (void)u; }
+static uint32_t m_zero(void) { return 0u; }
+static void m_sp(const char *w) { (void)w; }
+static int m_attach(const char *id, const char *p) { (void)id; (void)p; return 1; }
+static int m_attached(const char *id) { (void)id; return 0; }
+static int m_avail(const char *id) { (void)id; return 0; }
+static int m_eset(const char *id, int on) { (void)id; (void)on; return 1; }
+static void m_srate(int r, int raw) { (void)r; (void)raw; }
+static int m_start(void) { return 1; }
+static int m_step(const dp_input *in) { (void)in; return 1; }
+static int m_draw(dp_frame *out) { out->pixels = fb; out->width = 64; out->height = 48; out->stride_pixels = 64; return 1; }
+static int m_sound(float *l, float *r, int n) { for (int i = 0; i < n; i++) l[i] = r[i] = 0.0f; return 1; }
+static int m_stop(void) { return 0; }
+static const char *m_err(void) { return NULL; }
+static void m_clr(void) {}
+static void m_shut(void) {}
+static const dp_module_api API = {
+  DP_MODULE_ABI_VERSION, sizeof(dp_module_api),
+  m_info, m_save_path, m_save_notify, m_unlock_notify, m_zero, m_zero, m_sp, m_attach, m_attached,
+  m_avail, m_avail, m_eset, m_srate, m_start, m_step, m_draw, m_sound, m_stop, m_err, m_clr, m_shut
+};
+DP_MODULE_API int dp_module_describe(uint32_t hv, uint32_t *mv, const dp_module_api **oa) {
+  if (mv) *mv = DP_MODULE_ABI_VERSION;
+  if (hv != DP_MODULE_ABI_VERSION) { if (oa) *oa = NULL; return 0; }
+  if (oa) *oa = &API;
+  return 1;
+}
+${withRumble ? `DP_MODULE_API int dp_module_rumble(uint8_t *small, uint8_t *large) {
+  if (small) *small = 1u;
+  if (large) *large = 200u;
+  return 1;
+}` : ''}
+`;
+    const build = (name, withRumble) => {
+      const src = join(work, `${name}.c`), lib = join(work, `${name}${ext}`);
+      writeFileSync(src, source(withRumble));
+      runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', lib, src]);
+      return lib;
+    };
+    const withRumble = build('with-rumble', true);
+    const withoutRumble = build('without-rumble', false);
+
+    const got = spawnSync(loader, ['--allow-unsigned', '--rumble', withRumble], { encoding: 'utf8' });
+    assert.equal(got.status, 0, got.stderr);
+    assert.equal(got.stdout.trim(), 'rumble=1:1:200');
+
+    const missing = spawnSync(loader, ['--allow-unsigned', '--rumble', withoutRumble], { encoding: 'utf8' });
+    assert.equal(missing.status, 0, missing.stderr);
+    assert.equal(missing.stdout.trim(), 'rumble=none');
+
+    // the kit's module wrapper and host-launcher's export give the same values to a module built from its wasm
+    const kit = madeUpKit();
+    const gameSrc = join(work, 'rumble_game.c');
+    writeFileSync(gameSrc, `
+#include "console.h"
+#include "page.h"
+EXPORT("dp_rumble") uint32_t dp_rumble(void) { return 1u | (200u << 8); }
+void game_start(void) {}
+void game_step(uint32_t buttons) { (void)buttons; }
+void game_draw(void) { kit_screen(SCREEN_W, SCREEN_H); }
+void game_sound(float *left, float *right, int count) { (void)left; (void)right; (void)count; }
+`);
+    const meta = {
+      gameId: 'rumble-test', title: 'Rumble Test', consoleId: 'made-up', consoleName: 'Made-up console',
+      screenWidth: 64, screenHeight: 48, frameTicks: 1, frameClock: 50, soundRate: 44100,
+      hasTouch: false, usesDisc: false, buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+      copies: [{ id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] }],
+      extras: [], hasExtraSet: false,
+    };
+    const wasm = await buildWasmBeside([gameSrc, ...kit.sources], join(work, 'rumble.wasm'), { ...kit, folders: kit.folders });
+    const moduleLib = join(work, `rumble-module${ext}`);
+    await buildModule(kit.launcherHost.module, moduleLib, { folders: kit.folders, module: wasm, meta });
+    const kitGot = spawnSync(loader, ['--allow-unsigned', '--rumble', moduleLib], { encoding: 'utf8' });
+    assert.equal(kitGot.status, 0, kitGot.stderr);
+    assert.equal(kitGot.stdout.trim(), 'rumble=1:1:200');
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -395,11 +494,7 @@ test('SDL3 launcher binary runs direct C shared library cleanly with dummy video
     const launcher = launcherIn(work);
 
     const badSrc = join(work, 'bad-abi.c'), badLib = join(work, `bad-abi${ext}`);
-    const shared = process.platform === 'win32'
-      ? ['-shared']
-      : process.platform === 'darwin'
-        ? ['-dynamiclib', '-fPIC', '-fvisibility=hidden']
-        : ['-shared', '-fPIC', '-fvisibility=hidden'];
+    const shared = sharedLibFlags();
     writeFileSync(badSrc, '#include "module.h"\nDP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_module_api **api) { if (mod) *mod = 999u; if (api) *api = NULL; (void)host; return 0; }\n');
     runCompile(['-std=c11', '-O2', '-Wall', '-Wextra', '-DDP_MODULE_BUILDING', '-I', LAUNCHER_DIR, ...shared, '-o', badLib, badSrc]);
     const refused = spawnSync(launcher, [badLib, join(work, 'missing.mu'), '--headless', '--allow-unsigned'], {

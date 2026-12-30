@@ -9,6 +9,7 @@
 // BSD licence whose conditions and disclaimer kit/ps2/c/spu2.c carries in full.
 
 #include "ps2-kit.h"
+#include "page.h"
 
 #define PADS 2
 #define ID_DIGITAL 0x41
@@ -235,4 +236,9 @@ uint32_t sio2_dma_out(uint8_t *buffer, uint32_t block_size, uint32_t blocks) {
     for (uint32_t j = 0; j < to_size; j++) buffer[j] = give();
   }
   return blocks;
+}
+
+/** What the first pad's motors are doing now: the small motor in bit 0, the large motor in bits 8 to 15. */
+EXPORT("dp_rumble") uint32_t dp_rumble(void) {
+  return (uint32_t)pads[0].small_motor | ((uint32_t)pads[0].large_motor << 8);
 }
