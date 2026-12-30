@@ -1274,6 +1274,7 @@ static void render_picture_canvas(
         s_viewer_pic.y != sy0 || s_viewer_pic.w != draw_w || s_viewer_pic.h != draw_h) {
       if (draw_w <= 0 || draw_h <= 0) return;
       size_t n = (size_t)draw_w * (size_t)draw_h;
+      dp_canvas_forget(s_viewer_pic.key);
       if (n > s_viewer_pic.cap) {
         uint32_t *grown = (uint32_t *)realloc(s_viewer_pic.pixels, n * sizeof(uint32_t));
         if (!grown) return;

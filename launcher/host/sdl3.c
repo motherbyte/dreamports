@@ -146,7 +146,6 @@ struct dp_host {
   int gpu_direct_h;
   int gpu_direct_active;
   int gpu_direct_flip_v;
-  int gpu_direct_scale_mode;
   uint32_t *gpu_readback_buf;
   size_t gpu_readback_cap;
   int gpu_last_w;
@@ -1878,7 +1877,6 @@ static void clear_gpu_direct_tex(dp_host *host) {
   host->gpu_direct_h = 0;
   host->gpu_direct_active = 0;
   host->gpu_direct_flip_v = 0;
-  host->gpu_direct_scale_mode = -1;
 }
 
 /* the graphics card has lost what it kept, as when a phone puts the launcher away: the next menu is made again */
@@ -1925,7 +1923,6 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
   }
 
   host->tex_scale_mode = -1;
-  host->gpu_direct_scale_mode = -1;
   host->display_index = -1;
   host->screensaver_allowed = 1;
   host->player_count = 1;
@@ -3468,9 +3465,8 @@ static void render_source_texture(dp_host *host, SDL_Texture *src_tex, const SDL
   if (!host || !host->renderer || !src_tex) return;
   if (src_tex == host->texture) {
     set_tex_scale_mode_cached(host, mode);
-  } else if (host->gpu_direct_scale_mode != (int)mode) {
-    SDL_SetTextureScaleMode(src_tex, mode);
-    host->gpu_direct_scale_mode = (int)mode;
+  } else {
+    SDL_SetTextureScaleMode(src_tex, mode); /* a game's own or the menu's list's, either of them new at any time */
   }
   if (host->gpu_direct_active && src_tex == host->gpu_direct_tex && host->gpu_direct_flip_v) {
     SDL_RenderTextureRotated(host->renderer, src_tex, src_rect, dst_rect, 0.0, NULL, SDL_FLIP_VERTICAL);
@@ -3963,7 +3959,6 @@ int dp_host_render_3d_ex(
             host->gpu_direct_w = cw;
             host->gpu_direct_h = ch;
             host->gpu_direct_flip_v = 0;
-            host->gpu_direct_scale_mode = -1;
           }
         }
         if (host->gpu_direct_tex) {
@@ -4033,7 +4028,6 @@ int dp_host_render_3d_ex(
             host->gpu_direct_w = cw;
             host->gpu_direct_h = ch;
             host->gpu_direct_flip_v = 1;
-            host->gpu_direct_scale_mode = -1;
           }
         }
         if (host->gpu_direct_tex) {

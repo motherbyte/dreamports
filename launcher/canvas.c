@@ -398,7 +398,7 @@ static uint32_t over_premul(uint32_t under, uint32_t px, uint32_t opacity) {
 
 void dp_canvas_settle(const uint32_t *fb) {
   if (!dp_canvas_on(fb)) return;
-  uint32_t *kept[DP_CANVAS_SLOTS] = { NULL };
+  uint32_t *kept[DP_CANVAS_SLOTS + 1] = { NULL }; /* and one that a fading group moved past the last */
   size_t row = (size_t)s_w;
   for (int i = 0; i < s_count; i++) {
     const dp_canvas_op *op = &s_ops[i];
@@ -438,7 +438,7 @@ void dp_canvas_settle(const uint32_t *fb) {
       }
     }
   }
-  for (int i = 0; i < DP_CANVAS_SLOTS; i++) free(kept[i]);
+  for (int i = 0; i <= DP_CANVAS_SLOTS; i++) free(kept[i]);
   s_fb = NULL;
   s_count = 0;
 }

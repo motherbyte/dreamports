@@ -141,6 +141,21 @@ static void check_giving_up(void) {
   CHECK(dp_canvas_begin(listed, W, H), "and does afterwards");
   dp_canvas_close(listed);
   CHECK(!dp_canvas_on(listed) && px(1, 1) == 0xABCDEFu, "closed, the pixels stay as they were");
+  CHECK(dp_canvas_begin(listed, W, H), "a list with too much kept at once opens like any other");
+  dp_ui_fill_rect(listed, W, H, 0, 0, 4, 4, 0xFF000000u);
+  for (int i = 0; i < DP_CANVAS_SLOTS - 1; i++) CHECK(dp_canvas_keep(listed, 0, 0, 4, 4), "kept");
+  CHECK(dp_canvas_group_begin(listed) && dp_canvas_keep(listed, 0, 0, 4, 4), "the last one is kept in a group");
+  dp_ui_fill_rect(listed, W, H, 0, 0, 4, 4, 0xFFFFFFFFu);
+  dp_canvas_mix(listed, 0, 0, 4, 4, 255);
+  dp_canvas_drop(listed);
+  dp_ui_fill_rect(listed, W, H, 0, 0, 2, 4, 0xFFFFFFFFu);
+  dp_canvas_group_put(listed, 0, 0, 4, 4, 0, 0, 128);
+  dp_canvas_group_end(listed);
+  for (int i = 0; i < DP_CANVAS_SLOTS - 1; i++) dp_canvas_drop(listed);
+  int count = 0, w = 0, h = 0;
+  CHECK(!dp_canvas_ops(&count, &w, &h), "a group that fades over the last one isn't for the graphics card");
+  dp_canvas_settle(listed);
+  CHECK(px(3, 1) == 0u && px(1, 1) == 0x808080u, "and is drawn right in the pixels");
   dp_canvas_allow(0);
   CHECK(!dp_canvas_begin(listed, W, H) && !dp_canvas_rect(listed, W, H, 0, 0, 1, 1, 0xFFFFFFFFu), "with no graphics card there is no list");
 }
