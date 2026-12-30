@@ -578,6 +578,15 @@ int dp_host_touch_layout(const dp_host *host, dp_touch_layout *out);
  */
 int dp_host_game_behind(dp_host *host, dp_touch_mode mode, int game_w, int game_h, int view_w, int view_h, dp_touch_rect *out);
 
+/** Takes a pending touch button press once, so one press gives one tick. */
+int dp_host_take_touch_press(dp_host *host);
+
+/** Returns 1 where touch buttons can vibrate this device (Android, not headless, with a vibrator). */
+int dp_host_can_touch_haptic(const dp_host *host);
+
+/** Gives a short touch tick at `level` (1 light, 2 strong), or does nothing and returns 0 when unavailable. */
+int dp_host_touch_haptic(dp_host *host, int level);
+
 /** Injects a synthetic touch pointer event (`0.0f..1.0f` window coordinates) for `--headless` testing. */
 void dp_host_inject_touch(
   dp_host *host,

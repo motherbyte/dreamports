@@ -195,6 +195,8 @@ typedef struct dp_touch_ui {
   float stick_x;
   float stick_y;
   int stick_held;
+  int stick_dir_was; /* the last recompute had a stick direction, so moving around ticks once */
+  int press_pending; /* a button or new direction became held since it was last taken */
 } dp_touch_ui;
 
 #define DP_TOUCH_PULL_TRAIL 8u
@@ -288,6 +290,9 @@ void dp_touch_ui_set_game(
 
 /** Clears all held fingers and edges (for example when a physical gamepad connects). */
 void dp_touch_ui_release_all(dp_touch_ui *ui);
+
+/** Returns 1 once when a button or new direction became held, then clears it, for one tick a press. */
+int dp_touch_ui_take_press(dp_touch_ui *ui);
 
 /** Returns the console-appropriate `DP_TOUCH_BTN_*` bitmask for `console_id` (or `DP_TOUCH_BTN_ALL_LEGACY`). */
 uint32_t dp_touch_mask_for_console(const char *console_id);

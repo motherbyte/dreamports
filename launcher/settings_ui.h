@@ -139,6 +139,7 @@ typedef struct dp_settings_view {
   int rumble_level;       /* 0=Off, 1=Low, 2=High */
   int touch_mode;         /* 0=Auto, 1=On, 2=Off */
   int touch_haptics;      /* 0=Off, 1=Light, 2=Strong */
+  int can_touch_haptic;   /* 1 where touch buttons can vibrate this device */
   int auto_check_updates; /* 0/1 */
 } dp_settings_view;
 
@@ -151,6 +152,7 @@ typedef struct dp_settings_ui {
   dp_ui_bg_cache bg_cache;
   int focus;
   int no_fullscreen; /* no Full screen row, where the launcher always fills the screen */
+  int can_touch_haptic; /* show Touch haptics only where the device can vibrate */
   /* how far the page has moved up, in pixels: the title, the box and the note move as one, as the site's do */
   int scroll_px;
   double scroll_vis;

@@ -789,7 +789,7 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
     d_rows[d_cnt++] = STOP_DISP_PERF_HUD;
     d_rows[d_cnt++] = STOP_DISP_TOUCH_MODE;
     if (ui->display.touch_mode != 2) {
-      d_rows[d_cnt++] = STOP_DISP_TOUCH_HAPTICS;
+      if (ui->display.can_touch_haptic) d_rows[d_cnt++] = STOP_DISP_TOUCH_HAPTICS;
       d_rows[d_cnt++] = STOP_OPACITY;
     }
     d_rows[d_cnt++] = STOP_DISP_EDIT_TOUCH;
@@ -1628,6 +1628,7 @@ void dp_pause_ui_set_display(dp_pause_ui *ui, const dp_pause_display_opts *opts)
   ui->display.perf_hud = clamp_int(opts->perf_hud, 0, 2);
   ui->display.touch_mode = clamp_int(opts->touch_mode, 0, 2);
   ui->display.touch_haptics = clamp_int(opts->touch_haptics, 0, 2);
+  ui->display.can_touch_haptic = opts->can_touch_haptic ? 1 : 0;
   ui->display.game_speed = opts->game_speed > 0 ? clamp_speed_pct(opts->game_speed) : clamp_speed_pct(ui->game_speed);
   ui->game_speed = ui->display.game_speed;
 }

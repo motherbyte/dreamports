@@ -483,7 +483,8 @@ static void compute_layout(const dp_settings_ui *ui, settings_layout *lay) {
   for (int b = 0; b < lay->box_count; b++) {
     set_item_id sid = tab_box_sid(tab, b);
     int kind = kind_of_sid(sid);
-    if (ui && ui->no_fullscreen && sid == SID_FULLSCREEN) {
+    if (ui && ((ui->no_fullscreen && sid == SID_FULLSCREEN) ||
+               (!ui->can_touch_haptic && sid == SID_TOUCH_HAPTICS))) {
       lay->box[b] = (set_box){ y, 0, 0, 0 };
       continue;
     }
@@ -1757,6 +1758,7 @@ static int row_shown(const dp_settings_ui *ui, int row) {
   if (sid == SID_NONE) return 0;
   if (sid == SID_FORGET) return settings_forget_visible(ui);
   if (sid == SID_FULLSCREEN) return !ui->no_fullscreen;
+  if (sid == SID_TOUCH_HAPTICS) return ui->can_touch_haptic;
   return 1;
 }
 
@@ -1934,6 +1936,7 @@ void dp_settings_ui_render(
   def_view.touch_opacity = 60;
   const dp_settings_view *v = view ? view : &def_view;
   ui->flow_active = (v->flow_kind != 0) ? 1 : 0;
+  ui->can_touch_haptic = v->can_touch_haptic ? 1 : 0;
   ui->last_pad = v->pad_connected ? 1 : 0;
   ui->input_mode = v->input_mode;
 
@@ -1990,6 +1993,10 @@ void dp_settings_ui_render(
     int tab = active_tab_of(ui);
     if (!settings_forget_visible(ui) && tab_row_sid(tab, ui->focus) == SID_FORGET) {
       int p = tab_focus_of_sid(tab, SID_PRIVACY);
+      if (p >= 0) ui->focus = p;
+    }
+    if (!ui->can_touch_haptic && tab_row_sid(tab, ui->focus) == SID_TOUCH_HAPTICS) {
+      int p = tab_focus_of_sid(tab, SID_TOUCH_MODE);
       if (p >= 0) ui->focus = p;
     }
   }
