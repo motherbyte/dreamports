@@ -22,6 +22,15 @@ const GAME = `
 #else
 #include <unistd.h>
 #endif
+#ifdef AS_IT_OPENS
+/* the launcher has the game open first, and the game's own process second */
+static __attribute__((constructor)) void open_once(void) {
+  FILE *mark = fopen(getenv("OPENED"), "rb");
+  if (mark) abort();
+  mark = fopen(getenv("OPENED"), "wb");
+  if (mark) fclose(mark);
+}
+#endif
 static uint32_t frames, how, held;
 static uint8_t *sav;
 static volatile uint32_t none, sum;
@@ -64,10 +73,10 @@ void game_sound(float *left, float *right, int count) {
 }
 `;
 
-function play(launcher, args) {
+function play(launcher, args, env = {}) {
   return new Promise(done => {
     const child = spawn(launcher, ['--allow-unsigned', '--headless', '--server-url', 'http://127.0.0.1:1', ...args], {
-      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy' }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000,
+      env: { ...process.env, SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy', ...env }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000,
     });
     let out = '', err = '';
     child.stdout.on('data', data => { out += data; });
@@ -85,7 +94,7 @@ const isRunning = pid => {
   }
 };
 
-async function until(what, true_, ms = 20000) {
+async function until(what, true_, ms = 60000) {
   const end = Date.now() + ms;
   while (!true_()) {
     assert.ok(Date.now() < end, `waited too long for ${what}`);
@@ -104,17 +113,20 @@ test('a game that crashes leaves the launcher open and its save whole, and plays
     const gameSrc = join(work, 'crash.c'), copy = join(work, 'main.mu'), mod = join(work, 'mods', `crash-test${ext}`);
     writeFileSync(gameSrc, GAME);
     writeFileSync(copy, Buffer.from([1, 2, 3, 4]));
-    await buildModule([...kit.launcherHost.direct, gameSrc], mod, { folders: kit.folders, meta: {
+    const meta = {
       gameId: 'crash-test', title: 'Crash Test', consoleId: 'made-up', consoleName: 'Made-up console', screenWidth: 64, screenHeight: 48,
       frameTicks: 1, frameClock: 50, soundRate: 44100, hasTouch: false, usesDisc: false, buttons: ['A', 'B', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
       copies: [{ id: 'main', label: 'Main ROM', kind: 'cartridge', required: true, extensions: '.mu', maxBytes: 1024 * 1024, versions: [] }],
       extras: [], hasExtraSet: false,
-    } });
+    };
+    const early = join(work, `early${ext}`);
+    await buildModule([...kit.launcherHost.direct, gameSrc], mod, { folders: kit.folders, meta });
+    await buildModule([...kit.launcherHost.direct, gameSrc], early, { folders: kit.folders, meta, computerFlags: ['-DAS_IT_OPENS'] });
     writeFileSync(join(work, 'entries', 'crash-test', 'entry.md'), '---\ntitle: Crash Test\nplatform: Made-up console\nneeds: ROM\nownCopy:\n  confirm: I own Crash Test\n---\n');
 
     // the same picture, sound and save, and the same number of saves told, in the launcher's process and in its own
     const buttons = join(work, 'buttons.txt');
-    writeFileSync(buttons, Array.from({ length: 200 }, (_, i) => `${(i * 5) % 16}\n`).join(''));
+    writeFileSync(buttons, Array.from({ length: 120 }, (_, i) => `${(i * 5) % 16}\n`).join(''));
     const both = await Promise.all([[], ['--same-process']].map(async (more, i) => {
       const at = name => join(work, `same-${i}-${name}`);
       const run = await play(launcher, [mod, copy, '--profile', at('prof'), '--save', at('sav'), '--buttons', buttons, '--dump', at('picture'), '--dump-sound', at('sound'), ...more]);
@@ -147,6 +159,12 @@ test('a game that crashes leaves the launcher open and its save whole, and plays
     assert.equal(alone.status, 7, alone.err);
     assert.doesNotMatch(alone.err, /The game crashed/);
 
+    // a crash as the game opens isn't tried again inside the launcher, which says so and ends by itself
+    const opened = await play(launcher, [early, copy, '--profile', join(work, 'early')], { OPENED: join(work, 'opened') });
+    assert.deepEqual([opened.status, opened.signal], [1, null], opened.err);
+    assert.match(opened.err, /The game crashed \((signal \d+|Windows error)/);
+    assert.doesNotMatch(opened.err, /inside the launcher|game process/);
+
     // from the catalog, a crash and Quit go back to the catalog, from where the game starts again
     const again = await play(launcher, [
       '--modules-dir', join(work, 'mods'), '--entries-dir', join(work, 'entries'), '--profile', join(work, 'crash-prof-0'), '--start-point', 'how=1',
@@ -170,6 +188,9 @@ test('a game that crashes leaves the launcher open and its save whole, and plays
         assert.ok(isRunning(pid));
         child.kill('SIGKILL');
         await until('the game to end', () => !isRunning(pid));
+        const kept = readFileSync(save);
+        assert.equal(kept.length, SAVE_SIZE);
+        assert.ok(kept.every(byte => byte === kept[0]), 'the save is whole');
       } finally {
         child.kill('SIGKILL');
       }

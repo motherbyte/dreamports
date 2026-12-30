@@ -24,7 +24,8 @@ extern "C" {
  * Starts a process for the game in `module_path`, which the caller has open in `mod`, and turns `mod`'s functions into
  * ones that ask it. `info` and the viewer's assets stay the launcher's own copy of the library, which never plays.
  * Returns 1, or 0 with `mod` untouched and the reason in `error_buf` where a game can't run apart: on Android and
- * handhelds, or when the system says no. `mod` must stay where it is until dp_loader_close(), which ends the process.
+ * handhelds, or when the system says no. Returns -1, with `mod` untouched too, when the game crashed as it was opened,
+ * so it shouldn't be played here either. `mod` must stay where it is until dp_loader_close(), which ends the process.
  *
  * When the process dies, its functions answer as a game that stopped: `step` and the rest give 0, `stopped` 1 and
  * `last_error` a sentence that starts with DP_APART_CRASHED, and `mod` loses its state functions, as there is nothing

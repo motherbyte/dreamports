@@ -6246,6 +6246,10 @@ static int unpack_module_state(
     pos += (size_t)psz;
   }
   mod->state_restored_fn();
+  if (!mod->state_fn) { /* gone with a crash as it took the state in, which the next step tells of */
+    if (err && err_sz > 0u) snprintf(err, err_sz, "The game crashed while loading this save state.");
+    return 0;
+  }
   if (mod->api && mod->api->clear_error) mod->api->clear_error();
   return 1;
 }
@@ -7214,6 +7218,7 @@ static int replay_rewind_to_seconds(
   uint32_t replay = 0u;
   if (part_count <= 0 || !dp_rewind_back(rewind, seconds, parts, part_count, &replay)) return 0;
   mod->state_restored_fn();
+  if (!mod->state_fn) return 0; /* it crashed taking the state in */
   api->clear_error();
   if (rec) dp_report_session_truncate(rec, rewind->frames);
 
@@ -7351,8 +7356,16 @@ static int run_game_module(
     return 1;
   }
   /* a game that crashes takes only its own process with it; where it can't have one, it runs in this one */
-  if (!opts->same_process && !dp_apart_start(&mod, module_path, err, sizeof err)) {
-    fprintf(stderr, "The game runs inside the launcher: %s\n", err);
+  const int only_shown = !opts->show_setup && (opts->viewer_info || opts->show_controls || opts->show_achievements || opts->show_viewer);
+  if (!opts->same_process && !only_shown) {
+    int apart = dp_apart_start(&mod, module_path, err, sizeof err);
+    if (apart < 0) {
+      fprintf(stderr, "%s\n", err);
+      dp_loader_close(&mod);
+      record_game_error(out_err, out_err_size, err);
+      return 1;
+    }
+    if (!apart) fprintf(stderr, "The game runs inside the launcher: %s\n", err);
   }
   const dp_module_api *api = mod.api;
   const dp_module_info *info = api->info();

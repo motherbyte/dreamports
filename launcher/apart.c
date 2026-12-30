@@ -108,6 +108,7 @@ typedef struct shared {
   uint32_t shared_mb;
   uint32_t abi;
   int32_t allow_unsigned;
+  int32_t launcher_pid;
   uint8_t pubkey[32];
   char module_path[TEXT_MOST];
 
@@ -203,6 +204,7 @@ static struct {
   int on;
   int lost;
   int forgiven; /* the crash was shown, so it's no longer news */
+  int crashed; /* it died of a fault, rather than ending by itself */
   int asking;
   dp_loaded_module *mod;
   const dp_module_api *own; /* the launcher's own copy of the library, asked only for its info */
@@ -231,6 +233,7 @@ static void collect(char *out, size_t size) {
     (void)WaitForSingleObject(apart.process, 2000u);
   }
   (void)GetExitCodeProcess(apart.process, &code);
+  apart.crashed = died_of != 0u;
   if (died_of) snprintf(out, size, DP_APART_CRASHED " (Windows error 0x%08lX).", (unsigned long)died_of);
   else snprintf(out, size, DP_APART_CRASHED " (it ended with code %lu).", (unsigned long)code);
 #else
@@ -247,6 +250,7 @@ static void collect(char *out, size_t size) {
     while ((got = waitpid(apart.pid, &status, 0)) < 0 && errno == EINTR) {}
   }
   if (!died_of && got == apart.pid && WIFSIGNALED(status)) died_of = (uint32_t)WTERMSIG(status);
+  apart.crashed = died_of != 0u;
   if (died_of) snprintf(out, size, DP_APART_CRASHED " (signal %u).", (unsigned)died_of);
   else snprintf(out, size, DP_APART_CRASHED " (it ended with code %d).", got == apart.pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1);
 #endif
@@ -516,6 +520,9 @@ static void fill_shared(shared *sh, const char *module_path) {
   sh->abi = DP_MODULE_ABI_VERSION;
   sh->allow_unsigned = policy->allow_unsigned;
   memcpy(sh->pubkey, policy->pubkey, sizeof sh->pubkey);
+#if !defined(_WIN32)
+  sh->launcher_pid = (int32_t)getpid();
+#endif
   snprintf(sh->module_path, sizeof sh->module_path, "%s", module_path);
 }
 
@@ -711,7 +718,7 @@ int dp_apart_start(dp_loaded_module *mod, const char *module_path, char *error_b
     return 0;
   }
   char why[256] = "";
-  int ok = 0;
+  int ok = 0, crashed = 0;
   if (make_shared(why, sizeof why)) {
     apart.sh = (shared *)(void *)apart.base;
     fill_shared(apart.sh, module_path);
@@ -723,7 +730,9 @@ int dp_apart_start(dp_loaded_module *mod, const char *module_path, char *error_b
         char how[160];
         collect(how, sizeof how);
       } else if (!ok) {
-        snprintf(why, sizeof why, "the game's process ended as it started");
+        /* opening the game here again would crash the launcher the same way */
+        crashed = apart.crashed;
+        snprintf(why, sizeof why, "%s", crashed ? apart.crash : "the game's process ended as it started");
       }
     }
   }
@@ -734,7 +743,7 @@ int dp_apart_start(dp_loaded_module *mod, const char *module_path, char *error_b
   if (!ok) {
     say_why(error_buf, error_size, why);
     let_go();
-    return 0;
+    return crashed ? -1 : 0;
   }
   apart.on = 1;
   apart.own = mod->api;
@@ -937,10 +946,9 @@ static void watch_for_crashes(void) {
   for (size_t i = 0; i < sizeof asked / sizeof asked[0]; i++) (void)sigaction(asked[i], &act, NULL);
 #if defined(__linux__)
   /* and a game that never answers again doesn't run on after a launcher that was killed */
-  pid_t launcher = getppid();
   (void)prctl(PR_SET_NAME, "dreamports-game");
   (void)prctl(PR_SET_PDEATHSIG, SIGKILL);
-  if (getppid() != launcher) _exit(0);
+  if ((int32_t)getppid() != here.sh->launcher_pid) _exit(0);
 #endif
 }
 
