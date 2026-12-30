@@ -481,6 +481,32 @@ static void test_ports_strip(void) {
   free(store);
 }
 
+static void test_rumble_decide(void) {
+  uint16_t low = 7u, high = 7u;
+  uint32_t duration = 7u;
+  CHECK(dp_rumble_decide(0u, 0u, 0u, 0u, 0u, &low, &high, &duration) == 0, "idle motors send nothing");
+  CHECK(dp_rumble_decide(0u, 0u, 0u, 0u, 1000u, &low, &high, &duration) == 0, "idle motors never repeat");
+  CHECK(dp_rumble_decide(0u, 0u, 1u, 200u, 0u, &low, &high, &duration) == 1, "motors starting send at once");
+  CHECK(low == 200u * 257u && high == 0xFFFFu && duration == DP_RUMBLE_DURATION_MS,
+        "large maps to SDL's low frequency, small to its high frequency, with a refresh duration");
+  CHECK(dp_rumble_decide(1u, 200u, 1u, 200u, DP_RUMBLE_REFRESH_MS - 1u, &low, &high, &duration) == 0,
+        "the same motors wait for the refresh interval");
+  CHECK(dp_rumble_decide(1u, 200u, 1u, 200u, DP_RUMBLE_REFRESH_MS, &low, &high, &duration) == 1,
+        "the same motors are sent again at the refresh interval");
+  CHECK(low == 200u * 257u && high == 0xFFFFu && duration == DP_RUMBLE_DURATION_MS, "a refresh keeps the same motors");
+  CHECK(dp_rumble_decide(1u, 200u, 0u, 0u, 0u, &low, &high, &duration) == 1, "both motors stopping send at once");
+  CHECK(low == 0u && high == 0u && duration == 0u, "a stop sends zero and no duration");
+  CHECK(dp_rumble_decide(0u, 0u, 0u, 0u, 0u, &low, &high, &duration) == 0, "a stopped game sends no second stop");
+  CHECK(dp_rumble_decide(1u, 0u, 0u, 0u, 0u, &low, &high, &duration) == 1, "the small motor alone can stop them");
+  CHECK(dp_rumble_decide(0u, 255u, 0u, 255u, DP_RUMBLE_REFRESH_MS, &low, &high, &duration) == 1 &&
+        low == 0xFFFFu && high == 0u && duration == DP_RUMBLE_DURATION_MS,
+        "the large motor at full maps to the top frequency with the small motor off");
+  CHECK(dp_rumble_decide(0u, 100u, 0u, 101u, 0u, &low, &high, &duration) == 1 && low == 101u * 257u,
+        "a changed large motor sends at once");
+  CHECK(dp_rumble_decide(0u, 100u, 1u, 0u, 0u, &low, &high, &duration) == 1 && low == 0u && high == 0xFFFFu,
+        "a changed small motor sends at once");
+}
+
 static void test_per_game_and_ports(const char *tmp_dir) {
   dp_profile *prof = (dp_profile *)calloc(1u, sizeof *prof);
   dp_controls_store *store = (dp_controls_store *)calloc(1u, sizeof *store);
@@ -575,6 +601,7 @@ int main(int argc, char **argv) {
   test_labels_and_consoles();
   test_pad_repeat_timing();
   test_ports_strip();
+  test_rumble_decide();
   test_rebind_swap_reset_and_persistence(tmp_dir);
   test_per_game_and_ports(tmp_dir);
   printf("controls tests passed\n");

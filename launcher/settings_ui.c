@@ -1,8 +1,9 @@
 /*
  * The native launcher's Settings screen, drawn as the site's Settings card (src/components/SettingsCard.astro and
  * its rules in src/styles/global.css): a column 760 wide in the middle, its title, then one box with a row for
- * each setting, its name on the left and its switch or choice on the right, with no line of description (#1328).
- * The logo's row shows the logo big with its pose and colour under it. The settings only the launcher has come
+ * each setting, its name on the left and its switch or choice on the right, without a taller description row (#1328);
+ * Rumble adds one short line under its name inside the row it already has. The logo's row shows the logo big with its
+ * pose and colour under it. The settings only the launcher has come
  * after the logo's row, drawn the same way, and under the box are the note and Forget my choices. The top bar
  * keeps the logo and the sound's button, and the bar along the bottom keeps Back, as the site's do while Settings
  * is open. The title, the box and the note move up and down as one, between the two bars.
@@ -345,7 +346,7 @@ static int box_kind(int tab, int box) {
   return kind_of_sid(tab_box_sid(tab, box));
 }
 
-/* Settings rows have no description lines (#1328); Profile and Sync rows live in Profile. */
+/* Settings rows keep their compact height (#1328); Rumble draws one short line inside its row without a taller box. */
 static int box_has_desc(int box) {
   (void)box;
   return 0;
@@ -1244,6 +1245,7 @@ static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, con
     }
     case SID_RUMBLE:
       t->label = "Rumble";
+      snprintf(t->desc, sizeof t->desc, "For games that vibrate.");
       memcpy(t->labels, RUMBLE_LABS, sizeof RUMBLE_LABS);
       t->count = 3;
       t->active = clamp_int(v->rumble_level, 0, 2);
