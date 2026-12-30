@@ -157,16 +157,6 @@ struct dp_host {
   int filter_cache_src_h;
   int filter_cache_dst_w;
   int filter_cache_dst_h;
-  SDL_Texture *yuv_tex;
-  int yuv_src_w;
-  int yuv_src_h;
-  uint32_t yuv_colorspace;
-  int yuv_dst_x;
-  int yuv_dst_y;
-  int yuv_dst_w;
-  int yuv_dst_h;
-  uint8_t yuv_alpha;
-  int yuv_active;
   double sound_rate;
   double output_rate;
   dp_ui_sfx_voice *ui_voices;
@@ -2026,7 +2016,6 @@ int dp_host_reconfigure(dp_host *host, const dp_host_config *config, char *error
   host->native_ui = next_native_ui;
   if (was_native_ui != next_native_ui) {
     host->cover_active = 0;
-    if (!next_native_ui) host->yuv_active = 0;
   }
   host->gpu_direct_active = 0;
   if (host->gpu_mode != config->gpu_mode) {
@@ -3217,81 +3206,6 @@ dp_display_filter dp_host_get_display_filter(const dp_host *host) {
   return host ? host->display_filter : DP_FILTER_SHARP;
 }
 
-int dp_host_set_yuv_video(
-  dp_host *host,
-  const uint8_t *y,
-  int stride_y,
-  const uint8_t *u,
-  int stride_u,
-  const uint8_t *v,
-  int stride_v,
-  int src_w,
-  int src_h,
-  int full_range,
-  int bt601,
-  int dst_x,
-  int dst_y,
-  int dst_w,
-  int dst_h,
-  uint8_t alpha
-) {
-  if (!host) return 0;
-  if (!y || !u || !v || src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0) {
-    host->yuv_active = 0;
-    return 1;
-  }
-  host->yuv_dst_x = dst_x;
-  host->yuv_dst_y = dst_y;
-  host->yuv_dst_w = dst_w;
-  host->yuv_dst_h = dst_h;
-  host->yuv_alpha = alpha;
-  if (!host->renderer) {
-    host->yuv_active = 1;
-    return 1;
-  }
-  uint32_t cs = (uint32_t)(bt601
-    ? (full_range ? SDL_COLORSPACE_BT601_FULL : SDL_COLORSPACE_BT601_LIMITED)
-    : (full_range ? SDL_COLORSPACE_BT709_FULL : SDL_COLORSPACE_BT709_LIMITED));
-  if (!host->yuv_tex || host->yuv_src_w != src_w || host->yuv_src_h != src_h || host->yuv_colorspace != cs) {
-    if (host->yuv_tex) {
-      SDL_DestroyTexture(host->yuv_tex);
-      host->yuv_tex = NULL;
-    }
-    SDL_PropertiesID props = SDL_CreateProperties();
-    if (!props) return 0;
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, (Sint64)SDL_PIXELFORMAT_IYUV);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, (Sint64)SDL_TEXTUREACCESS_STREAMING);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, (Sint64)src_w);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, (Sint64)src_h);
-    SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, (Sint64)cs);
-    host->yuv_tex = SDL_CreateTextureWithProperties(host->renderer, props);
-    SDL_DestroyProperties(props);
-    if (!host->yuv_tex) {
-      host->yuv_active = 0;
-      return 0;
-    }
-    SDL_SetTextureBlendMode(host->yuv_tex, SDL_BLENDMODE_BLEND);
-    SDL_SetTextureScaleMode(host->yuv_tex, SDL_SCALEMODE_LINEAR);
-    host->yuv_src_w = src_w;
-    host->yuv_src_h = src_h;
-    host->yuv_colorspace = cs;
-  }
-  int sy = stride_y > 0 ? stride_y : src_w;
-  int su = stride_u > 0 ? stride_u : (src_w + 1) / 2;
-  int sv = stride_v > 0 ? stride_v : (src_w + 1) / 2;
-  if (!SDL_UpdateYUVTexture(host->yuv_tex, NULL, y, sy, u, su, v, sv)) {
-    host->yuv_active = 0;
-    return 0;
-  }
-  host->yuv_active = 1;
-  return 1;
-}
-
-void dp_host_clear_yuv_video(dp_host *host) {
-  if (!host) return;
-  host->yuv_active = 0;
-}
-
 static uint64_t touch_sig_mix(uint64_t h, uint64_t v) {
   h ^= v;
   h *= 1099511628211ull;
@@ -3664,23 +3578,6 @@ static void draw_display_filter(dp_host *host, SDL_Texture *src_tex, const SDL_F
   if (host->filter_col_tex) SDL_RenderTexture(host->renderer, host->filter_col_tex, NULL, game_dst);
 }
 
-static void draw_yuv_video(dp_host *host) {
-  if (!host || !host->renderer || !host->yuv_active || !host->yuv_tex ||
-      host->yuv_alpha == 0u || host->yuv_dst_w <= 0 || host->yuv_dst_h <= 0) {
-    return;
-  }
-  float k = dp_host_menu_scale(host);
-  SDL_FRect ydst = {
-    (float)host->yuv_dst_x * k,
-    (float)host->yuv_dst_y * k,
-    (float)host->yuv_dst_w * k,
-    (float)host->yuv_dst_h * k
-  };
-  SDL_SetTextureScaleMode(host->yuv_tex, SDL_SCALEMODE_LINEAR);
-  SDL_SetTextureAlphaMod(host->yuv_tex, host->yuv_alpha);
-  SDL_RenderTexture(host->renderer, host->yuv_tex, NULL, &ydst);
-}
-
 static int present_texture(dp_host *host, int show) {
   if (host->in_present) return 1;
   SDL_Texture *src_tex = (host->gpu_direct_active && host->gpu_direct_tex) ? host->gpu_direct_tex : host->texture;
@@ -3817,7 +3714,6 @@ static int present_texture(dp_host *host, int show) {
     SDL_FRect menu_dst;
     menu_picture_rect(host, host->tex_width, host->tex_height, win_w, win_h, &menu_dst);
     render_source_texture(host, src_tex, &tex_src, &menu_dst, menu_scale_mode(dp_host_menu_scale(host)));
-    draw_yuv_video(host);
     draw_window_overlay(host, 0);
     if (covered) draw_cover(host, win_w, win_h);
     if (show) SDL_RenderPresent(host->renderer);
@@ -4837,7 +4733,6 @@ void dp_host_close(dp_host *host) {
     free(host->touch_rgba_buf);
     free(host->edge_col_buf);
     clear_filter_textures(host);
-    if (host->yuv_tex) SDL_DestroyTexture(host->yuv_tex);
     for (int i = 0; i < DP_HUD_SLOT_COUNT; i++) {
       if (host->hud[i].texture) SDL_DestroyTexture(host->hud[i].texture);
     }

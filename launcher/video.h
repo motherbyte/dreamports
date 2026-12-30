@@ -60,13 +60,6 @@ typedef struct dp_video_async_frame {
   int width;
   int height;
   const uint32_t *rgba;  /* R | G<<8 | B<<16 | A<<24, stride == width */
-  const uint8_t *y;      /* luma plane, stride == stride_y */
-  const uint8_t *u;      /* chroma U plane, stride == stride_c */
-  const uint8_t *v;      /* chroma V plane, stride == stride_c */
-  int stride_y;
-  int stride_c;
-  int full_range;        /* 1 = full range [0..255], 0 = limited [16..235] */
-  int matrix;            /* H.264 matrix_coefficients (5 or 6 = BT.601, else BT.709) */
 } dp_video_async_frame;
 
 /**
