@@ -168,27 +168,52 @@ void Task_Spring_Normal_Up(void) {
   i = 0;
   t = &gCurTask;
   func = CODE(Task_8021BC0);
+  TIME(0x08021AB4, 0x08021AD4, 0x08021AD7u, IW, IW, IW);
   do {
     bool32 res;
 
     if (!GRAVITY_IS_INVERTED) {
+      TIME(0x08021AD6, 0x08021AE0, 0x08021AE3u, IW);
+      if (i == 0) TIME(0x08021AE2, 0x08021AE6, 0x08021AEBu);
+      else TIME(0x08021AE2, 0x08021AE8, 0x08021AEBu);
+      TIME(0x08021AEA, 0x08021AF2, 0x08022611u);
       res = sub_8022640(s, me, spring, PLAYER(i));
+      TIME(0x08021AF4, 0x08021AF4, 0x08021B1Fu);
     } else {
+      TIME(0x08021AD6, 0x08021AE0, 0x08021B0Du, IW);
+      if (i == 0) TIME(0x08021B0C, 0x08021B10, 0x08021B15u);
+      else TIME(0x08021B0C, 0x08021B12, 0x08021B15u);
+      TIME(0x08021B14, 0x08021B1C, 0x080227D5u);
       res = sub_8022804(s, me, spring, PLAYER(i));
     }
 
+    TIME(0x08021B1E, 0x08021B20, res ? 0x08021B23u : 0x08021B2Bu);
     if (res) {
       (*t)->main = func;
+      TIME(0x08021B22, 0x08021B28, 0x08021B2Bu, IW, IW);
     }
+    TIME(0x08021B2A, 0x08021B36, i + 1 < (s8)gUnknown_03005088 ? 0x08021AD7u : 0x08021B39u, IW);
   } while (++i < (s8)gUnknown_03005088);
 
+#ifndef MATCHING
+  TIME(0x08021B38, 0x08021B44, (u16)(s->x + 128) > 496 ? 0x08021B5Du : 0x08021B47u, IW);
+  if ((u16)(s->x + 128) <= 496) {
+    TIME(0x08021B46, 0x08021B4E, s->y + 128 < 0 ? 0x08021B5Du : 0x08021B51u, IW);
+    if (s->y + 128 >= 0) TIME(0x08021B50, 0x08021B5A, s->y <= 288 ? 0x08021B7Du : 0x08021B5Du, IW);
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x08021B5C, 0x08021B66, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08021B68, 0x08021B68, 0x08021B83u);
+    TIME(0x08021B82, 0x08021B8C, BACK);
     return;
   }
 
+  TIME(0x08021B7C, 0x08021B80, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08021B82, 0x08021B8C, BACK);
 }
 
 /** Task_8021BC0, 0x08021B90: a frame of a spring that points up while it bounces: the players checked against it the
@@ -704,14 +729,30 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
 #endif
   }
 
+#ifndef MATCHING
+  if (gGameMode != GAME_MODE_MULTI_PLAYER && gGameMode != GAME_MODE_TEAM_PLAY) {
+    TIME(0x08022610, 0x08022662, 0x08022665u, IW, IW, EW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08022664, 0x08022668, 0x080226B3u, IW);
+  }
+  TIME(0x080226B2, 0x080226BA, !(p->moveState & MOVESTATE_IA_OVERRIDE) ? 0x080226C3u : 0x080226BDu);
+  if (p->moveState & MOVESTATE_IA_OVERRIDE) {
+    TIME(0x080226BC, 0x080226BE, otherHeld ? 0x080226C3u : 0x080226C1u);
+    if (!otherHeld) TIME(0x080226C0, 0x080226C0, 0x080227C3u);
+  }
+#endif
   if (!(p->moveState & MOVESTATE_IA_OVERRIDE) || otherHeld) {
+    TIME(0x080226C2, 0x080226D8, 0x080096B1u);
     if (!(sub_80096B0(s, worldX, worldY, p) & ON_TOP)) {
 #ifdef MATCHING
       asm("" ::"r"((s32)worldX));
 #endif
+      TIME(0x080226DA, 0x080226E0, 0x080226E3u);
+      TIME(0x080226E2, 0x080226EC, 0x0800A769u);
       hitWithHammer = Coll_AmyHammer_Spring(s, worldX, worldY, p);
 
+      TIME(0x080226EE, 0x080226F2, hitWithHammer ? 0x080226F5u : 0x080227C3u);
       if (!hitWithHammer) {
+        TIME(0x080227C2, 0x080227D0, BACK);
         return FALSE;
       }
     }
@@ -768,6 +809,7 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
     return TRUE;
   }
 
+  TIME(0x080227C2, 0x080227D0, BACK);
   return FALSE;
 }
 
@@ -1292,5 +1334,7 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
 /** TaskDestructor_Spring, 0x0802313C: a spring gone, its tiles given back. */
 void TaskDestructor_Spring(struct Task *t) {
   struct Spring *spring = TASK_DATA(t);
+  TIME(0x0802313C, 0x0802314A, 0x08006C35u, IW, IW);
   VramFree(spring->s.graphics.dest);
+  TIME(0x0802314C, 0x0802314E, BACK);
 }

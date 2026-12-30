@@ -674,6 +674,10 @@ u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   bool32 hit = FALSE;
 
+  if (p->character != CHARACTER_AMY) {
+    TIME(0x0800A768, 0x0800A78A, 0x0800A843u, IW);
+    TIME(0x0800A842, 0x0800A84C, BACK);
+  }
   if (p->character == CHARACTER_AMY) {
     if (p->unk40 == AMY_HAMMER_FIRST || p->unk40 == AMY_HAMMER_FIRST + 1 || p->unk40 == AMY_HAMMER_FIRST + 2
         || p->unk40 == AMY_HAMMER_LAST) {

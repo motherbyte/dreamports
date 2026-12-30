@@ -288,6 +288,27 @@ void Task_StageGoal(void) {
 #ifndef MATCHING
   if (!IS_MULTI_PLAYER && (gStagePlayer.x >> 8) <= worldX) {
     TIME(0x0801F4A8, 0x0801F4B4, 0x0801F5F1u, IW);
+  } else if (!IS_MULTI_PLAYER) {
+    s32 px = gStagePlayer.x >> 8;
+    s32 py = gStagePlayer.y >> 8;
+    struct Hitbox *body = &gStagePlayer.bodySprite->s.hitboxes[0];
+    TIME(0x0801F4A8, 0x0801F4B2, 0x0801F4B7u, IW);
+    TIME(0x0801F4B6, 0x0801F4BE, gCurrentLevel == LEVEL_ICE_MOUNTAIN_2 ? 0x0801F4C1u : 0x0801F4CDu, IW);
+    if (gCurrentLevel == LEVEL_ICE_MOUNTAIN_2) TIME(0x0801F4C0, 0x0801F4CA, 0x0801F4CDu, IW);
+    TIME(0x0801F4CC, 0x0801F4CE, 0x0801F4E9u);
+    TIME(0x0801F4E8, 0x0801F4EA, gCurrentLevel == LEVEL_EGG_ROCKET ? 0x0801F4EDu : 0x0801F535u);
+    if (gCurrentLevel == LEVEL_EGG_ROCKET) {
+      TIME(0x0801F4EC, 0x0801F4FC, px + body->left > worldX ? 0x0801F535u : 0x0801F4FFu, IW, IW);
+      if (px + body->left <= worldX) {
+        TIME(0x0801F4FE, 0x0801F50C, px + body->right < worldX ? 0x0801F535u : 0x0801F50Fu, IW);
+        if (px + body->right >= worldX) {
+          TIME(0x0801F50E, 0x0801F520, py + body->top > worldY ? 0x0801F535u : 0x0801F523u, IW, IW);
+          if (py + body->top <= worldY) TIME(0x0801F522, 0x0801F532, 0x0801F535u, IW);
+        }
+      }
+    }
+    TIME(0x0801F534, 0x0801F53C, gCurrentLevel == LEVEL_ICE_MOUNTAIN_2 ? 0x0801F5F1u : 0x0801F53Fu, IW);
+    if (gCurrentLevel != LEVEL_ICE_MOUNTAIN_2) TIME(0x0801F53E, 0x0801F540, 0x0801F5F1u);
   }
   TIME(0x0801F5F0, 0x0801F5FE, (u16)(s->x + 128) > 496 ? 0x0801F619u : 0x0801F601u, IW);
   if ((u16)(s->x + 128) <= 496) {
