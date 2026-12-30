@@ -140,6 +140,8 @@ export async function openNativeRunner({ program, copy, start, startSave = null,
 
   const child = spawn(program, ['--prove', copy, start, saveFile], { stdio: ['pipe', 'pipe', 'pipe'] });
   const pipe = new BinaryPipe(child);
+  // a program that is gone already, as after a stop, can't be written to: reading from it says how it ended
+  child.stdin.on('error', () => {});
 
   const initTag = await pipe.u8();
   if (initTag === 69) { // 'E'
