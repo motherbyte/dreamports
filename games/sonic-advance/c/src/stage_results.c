@@ -637,6 +637,11 @@ counted : {
     gStagePlayer.speedGroundX = 0;
 #ifndef MATCHING
     if ((s8)gUnknown_03005088 != 2) TIME(0x08057A42, 0x08057A52, 0x08057A83, IW, IW, IW);
+    else {
+      TIME(0x08057A42, 0x08057A52, 0x08057A55, IW, IW, IW);
+      TIME(0x08057A54, 0x08057A68, ((gStagePartner.x >> 8) - cam->x) > 240 + 64 ? 0x08057A6B : 0x08057A83, IW, IW);
+      if (((gStagePartner.x >> 8) - cam->x) > 240 + 64) TIME(0x08057A6A, 0x08057A80, 0x08057A83, IW, IW, IW, IW, IW, IW);
+    }
 #endif
 
     if ((s8)gUnknown_03005088 == 2) {

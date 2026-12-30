@@ -130,6 +130,17 @@ void Task_ForcedSlide(void) {
 
   i = 0;
   do {
+#ifndef MATCHING
+    if (i != 0 && timed) {
+      TIME(0x080781D4, 0x080781D6, 0x080781D9);
+      TIME(0x080781D8, 0x080781DA, 0x080781EF, IW);
+      TIME(0x080781EE, 0x080781F4, (gStagePartner.moveState & MOVESTATE_DEAD) ? 0x080781F7 : 0x080781F9);
+      if (gStagePartner.moveState & MOVESTATE_DEAD) {
+        TIME(0x080781F6, 0x080781F6, 0x080785B9);
+        TIME(0x080785B8, 0x080785C4, 0x080785C9, IW);
+      }
+    }
+#endif
     if (i != 0) {
       if (gStagePartner.moveState & MOVESTATE_DEAD) continue;
     } else {
@@ -195,7 +206,7 @@ void Task_ForcedSlide(void) {
       outside &= ~(1 << i);
     } else {
 #ifndef MATCHING
-      if (i == 0 && (s8)gUnknown_03005088 == 1 && slide->sliding[0] == 0) {
+      if (i == 0 && slide->sliding[0] == 0) {
         s32 px = gStagePlayer.x >> 8;
         s32 py = gStagePlayer.y >> 8;
         TIME(0x08078184, 0x080781D2, 0x080781D5, IW, IW, IW, IW, IW, (u32)me, IW);
@@ -224,7 +235,36 @@ void Task_ForcedSlide(void) {
         }
         TIME(0x08078552, 0x0807855E, 0x080785B1, IW);
         TIME(0x080785B0, 0x080785B2, 0x080785B9);
+        TIME(0x080785B8, 0x080785C4, (s8)gUnknown_03005088 > 1 ? 0x080785C7 : 0x080785C9, IW);
+        if ((s8)gUnknown_03005088 > 1) TIME(0x080785C6, 0x080785C6, 0x080781D5);
         timed = 1;
+      } else if (i != 0 && timed && slide->sliding[1] == 0) {
+        s32 px = gStagePartner.x >> 8;
+        s32 py = gStagePartner.y >> 8;
+        TIME(0x080781F8, 0x08078202, 0x08078205);
+        TIME(0x08078204, 0x0807820A, x > px ? 0x0807820D : 0x08078219, IW);
+        if (x > px) {
+          TIME(0x0807820C, 0x0807820C, 0x08078553);
+        } else {
+          TIME(0x08078218, 0x08078224, 0x08078227, (u32)me);
+          TIME(0x08078226, 0x0807822C, x + me->d[2] * 8 < px ? 0x0807822F : 0x0807823B, IW);
+          if (x + me->d[2] * 8 < px) {
+            TIME(0x0807822E, 0x0807822E, 0x08078553);
+          } else {
+            TIME(0x0807823A, 0x08078244, 0x08078247);
+            TIME(0x08078246, 0x0807824C, y > py ? 0x0807824F : 0x0807825B, IW);
+            if (y > py) {
+              TIME(0x0807824E, 0x0807824E, 0x08078553);
+            } else {
+              TIME(0x0807825A, 0x08078266, 0x08078269, (u32)me);
+              TIME(0x08078268, 0x0807826E, 0x08078271, IW);
+              TIME(0x08078270, 0x08078270, 0x08078553);
+            }
+          }
+        }
+        TIME(0x08078552, 0x0807855E, 0x080785B1, IW);
+        TIME(0x080785B0, 0x080785B2, 0x080785B9);
+        TIME(0x080785B8, 0x080785C4, 0x080785C9, IW);
       }
 #endif
       if (slide->sliding[i] == 1) {
@@ -242,7 +282,6 @@ void Task_ForcedSlide(void) {
   if (outside & BOTH_CHARACTERS) {
 #ifndef MATCHING
     if (timed) {
-      TIME(0x080785B8, 0x080785C4, 0x080785C9, IW);
       TIME(0x080785C8, 0x080785D0, 0x0807869F);
       TIME(0x0807869E, 0x080786AC, BACK);
     }
