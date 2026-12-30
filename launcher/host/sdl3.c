@@ -4221,12 +4221,13 @@ int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *contro
     lstick_dir = host->port_lstick_dir[port];
   } else if (port == 0 && host->gamepad_count == 0 && host->inj_pad_connected) {
     pad_mask = host->inj_pad_mask;
-  } else {
-    return 0;
   }
+  const int connected = dp_host_gamepad_port_connected(host, port);
+  int numkeys = 0;
+  const bool *keys = SDL_GetKeyboardState(&numkeys);
 
   const dp_console_controls *cc = controls ? controls : host->controls_ref;
-  if (!cc) return 1;
+  if (!cc) return connected;
   int has_stick_btns = 0;
   uint32_t n = cc->button_count > MAX_MAPPED_BUTTONS ? MAX_MAPPED_BUTTONS : cc->button_count;
   for (uint32_t i = 0u; i < n; i++) {
@@ -4241,6 +4242,11 @@ int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *contro
     uint32_t bit = dp_controls_button_bit(cc->console_id, b->name, i);
     int down = 0;
     if (b->pad > DP_PAD_NONE && b->pad < DP_PAD_COUNT && (pad_mask & (1u << (uint32_t)b->pad))) down = 1;
+    if (!down && b->key > DP_KEY_NONE && b->key < DP_KEY_COUNT) {
+      const SDL_Scancode key = sdl_scancode_from_dp(b->key);
+      if (keys && key != SDL_SCANCODE_UNKNOWN && key != host->spent_key && (int)key < numkeys && keys[key]) down = 1;
+      if (host->inj_keys[b->key]) down = 1;
+    }
     if (!down && pad && !has_stick_btns) {
       if (strcmp(b->name, "LEFT") == 0 && (lstick_dir & 0x01u)) down = 1;
       else if (strcmp(b->name, "RIGHT") == 0 && (lstick_dir & 0x02u)) down = 1;
@@ -4250,7 +4256,7 @@ int dp_host_poll_port(dp_host *host, int port, const dp_console_controls *contro
     if (down && bit < 32u) mask |= (1u << bit);
   }
   out_input->buttons = mask;
-  return 1;
+  return connected;
 }
 
 int dp_host_hotplug_event(dp_host *host, dp_host_hotplug *out) {

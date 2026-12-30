@@ -778,6 +778,16 @@ static void two_controllers(void) {
   CHECK(ev.input.buttons == right, "the one left plays as player 1 when a game begins");
   CHECK(!dp_host_poll_port(host, 1, &nes, &second) && second.buttons == 0u, "and not as player 2 as well");
 
+  /* player 2 can play with keys of their own, with no controller */
+  static dp_console_controls keyed;
+  keyed = nes;
+  for (uint32_t i = 0u; i < keyed.button_count; i++) keyed.buttons[i].key = strcmp(keyed.buttons[i].name, "LEFT") == 0 ? DP_KEY_J : DP_KEY_NONE;
+  dp_host_inject_key(host, DP_KEY_J, 1);
+  dp_host_poll(host, &ev);
+  CHECK(!dp_host_poll_port(host, 1, &keyed, &second) && second.buttons == left, "player 2's own key plays as player 2");
+  CHECK(ev.input.buttons == right, "and not as player 1");
+  dp_host_inject_key(host, DP_KEY_J, 0);
+
   SDL_DetachVirtualJoystick(two);
   dp_host_close(host);
   SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
