@@ -1,64 +1,7 @@
 {
   "about": "The same as Tails, whose course select never has the Moon Zone: the row before it stops short.",
-  "frames": 4400,
-  "start": "character=1&unlocked=13&sonic=14&knuckles=13&amy=13&emeralds=127&current=12&started=0&only=126",
-  "onlyInOriginal": [
-    {
-      "at": 3751,
-      "frames": 126,
-      "held": [
-        [50,["RIGHT"]],
-        [53,[]],
-        [69,["A"]],
-        [75,[]]
-      ],
-      "sets": [
-        {
-          "frame": 9,
-          "address": "03005168",
-          "bytes": 2,
-          "value": 14
-        },
-        {
-          "frame": 9,
-          "address": "0300516A",
-          "bytes": 2,
-          "value": 13
-        },
-        {
-          "frame": 9,
-          "address": "0300516C",
-          "bytes": 2,
-          "value": 13
-        },
-        {
-          "frame": 9,
-          "address": "0300516E",
-          "bytes": 2,
-          "value": 13
-        },
-        {
-          "frame": 9,
-          "address": "0300517C",
-          "bytes": 1,
-          "value": 127
-        },
-        {
-          "frame": 9,
-          "address": "0300514C",
-          "bytes": 1,
-          "value": 12
-        },
-        {
-          "frame": 9,
-          "address": "03005124",
-          "bytes": 1,
-          "value": 0
-        }
-      ],
-      "about": "The character select, which the Dreamport does not have yet: A picks Tails, with the save and the levels this recording is about, which leads to the course select."
-    }
-  ],
+  "start": "unlocked=14&tails=13&knuckles=13&amy=13&emeralds=127&current=12&started=0&select=1&given=3760",
+  "frames": 4526,
   "held": [
     [0,[]],
     [150,["A"]],
@@ -67,8 +10,13 @@
     [3606,[]],
     [3700,["A"]],
     [3706,[]],
-    [3880,["DOWN"]],
-    [4240,[]],
-    [4300,["UP"]]
-  ]
+    [3801,["RIGHT"]],
+    [3804,[]],
+    [3820,["A"]],
+    [3826,[]],
+    [4006,["DOWN"]],
+    [4366,[]],
+    [4426,["UP"]]
+  ],
+  "sets": [{"frame":3760,"address":"03005168","bytes":2,"value":14},{"frame":3760,"address":"0300516A","bytes":2,"value":13},{"frame":3760,"address":"0300516C","bytes":2,"value":13},{"frame":3760,"address":"0300516E","bytes":2,"value":13},{"frame":3760,"address":"0300517C","bytes":1,"value":127},{"frame":3760,"address":"0300514C","bytes":1,"value":12},{"frame":3760,"address":"03005124","bytes":1,"value":0}]
 }

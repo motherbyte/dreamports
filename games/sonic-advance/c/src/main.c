@@ -30,9 +30,13 @@ void console_start(void);
 // `?put=F&put-x=X&put-y=Y&put-camera-x=CX&put-camera-y=CY` puts the player and camera there as frame F starts, matching
 // the recording's `sets` (for example placing Amy above Neo Green Hill act 1's special spring).
 // `&sonic=N`, `&tails=N`, `&knuckles=N` and `&amy=N` give the others their progress on that same frame, and
-// `&emeralds=N` the save's Chaos Emeralds, a bit each, for the recordings that open the Moon Zone.
+// `&emeralds=N` the save's Chaos Emeralds, a bit each, for the recordings that open the Moon Zone. `&current=N` and
+// `&started=N` give the level last played and the one the game was started on, which the course select's rule for the
+// Moon Zone reads.
 static int start_unlocked = -1, start_given = -1, start_character = 0;
 static int start_others[NUM_CHARACTERS] = { -1, -1, -1, -1 }, start_emeralds = -1;
+extern s8 gMultiplayerCurrentLevel;
+static int start_current = -1, start_started = -1;
 // the save's Chaos Emeralds, the byte at 0x0300517C, which the header still names for the buttons' setting (egg_x.c)
 #define START_SAVE_CHAOS_EMERALDS (gLoadedSaveGame.btnConfig)
 static int start_put = -1, start_put_x = 0, start_put_y = 0, start_put_cam_x = 0, start_put_cam_y = 0;
@@ -49,6 +53,8 @@ void game_start(void) {
   start_others[2] = (int)gba_start_number("knuckles", -1);
   start_others[3] = (int)gba_start_number("amy", -1);
   start_emeralds = (int)gba_start_number("emeralds", -1);
+  start_current = (int)gba_start_number("current", -1);
+  start_started = (int)gba_start_number("started", -1);
   start_put = (int)gba_start_number("put", -1);
   start_put_x = (int)gba_start_number("put-x", 0);
   start_put_y = (int)gba_start_number("put-y", 0);
@@ -67,6 +73,8 @@ void game_step(uint16_t keys) {
       if (start_others[c] >= 0) gLoadedSaveGame.unlockedLevels[c] = (u16)start_others[c];
     gLoadedSaveGame.unlockedLevels[start_character] = (u16)start_unlocked;
     if (start_emeralds >= 0) START_SAVE_CHAOS_EMERALDS = (u8)start_emeralds;
+    if (start_current >= 0) gCurrentLevel = (s8)start_current;
+    if (start_started >= 0) gMultiplayerCurrentLevel = (s8)start_started;
   }
   if (start_put >= 0 && steps == start_put) {
     gStagePlayer.x = start_put_x << 8;

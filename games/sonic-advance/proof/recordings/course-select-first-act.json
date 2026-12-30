@@ -1,1 +1,24 @@
-{"about":"From power-on with Sonic having cleared Neo Green Hill Zone act 1: to the course select as before, A during the slide, which cuts it short, A as it ends, which only stops the song, then A on act 1 and its first moments, running right.","frames":4600,"start":"unlocked=1&only=126","held":[[0,[]],[150,["A"]],[156,[]],[3600,["START"]],[3606,[]],[3700,["A"]],[3706,[]],[3790,["A"]],[3796,[]],[3860,["A"]],[3866,[]],[4300,["RIGHT"]],[4500,[]]],"onlyInOriginal":[{"at":3751,"frames":126,"held":[[69,["A"]],[75,[]]],"sets":[{"frame":9,"address":"03005168","bytes":1,"value":1}],"about":"The character select, which the address's ?unlocked leaves out of the Dreamport: A picks Sonic, with his progress set, which leads to the course select."}],"clip":{"at":3760,"frames":300}}
+{
+  "about": "From power-on with Sonic having cleared Neo Green Hill Zone act 1: to the course select as before, A during the slide, which cuts it short, A as it ends, which only stops the song, then A on act 1 and its first moments, running right.",
+  "start": "unlocked=1&select=1&given=3760",
+  "frames": 4726,
+  "held": [
+    [0,[]],
+    [150,["A"]],
+    [156,[]],
+    [3600,["START"]],
+    [3606,[]],
+    [3700,["A"]],
+    [3706,[]],
+    [3820,["A"]],
+    [3826,[]],
+    [3916,["A"]],
+    [3922,[]],
+    [3986,["A"]],
+    [3992,[]],
+    [4426,["RIGHT"]],
+    [4626,[]]
+  ],
+  "sets": [{"frame":3760,"address":"03005168","bytes":1,"value":1}],
+  "clip": {"at":3886,"frames":300}
+}
