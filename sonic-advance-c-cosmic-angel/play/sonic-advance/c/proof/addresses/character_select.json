@@ -1,0 +1,31 @@
+{
+  "addresses": {
+    "gTailsEnabled": "03005050",
+    "CreateMainMenu": "0800D8FC",
+    "m4aSongNumStartOrContinue": "0809785C",
+    "gMultiplayerCurrentLevel": "03005124",
+    "sub_801C9D8": "0801C9A8",
+    "CreateCourseSelect": "08061914",
+    "CreateTimeAttackMenu": "08010078",
+    "Task_8059F9C": "08059F69",
+    "Task_805A060": "0805A02D",
+    "Task_805A54C": "0805A519",
+    "Task_805AAF8": "0805AAC5",
+    "Task_805AC00": "0805ABCD",
+    "Task_805ACD8": "0805ACA5",
+    "sub_805ADF0": "0805ADBD",
+    "Task_805AE84": "0805AE51",
+    "Task_805AF24": "0805AEF1",
+    "sub_805AFC4": "0805AF91",
+    "Task_805B11C": "0805B0E9",
+    "Task_805B1E0": "0805B1AD",
+    "sub_805B324": "0805B2F1",
+    "Task_805B52C": "0805B4F9",
+    "sub_805B694": "0805B661",
+    "Task_805B880": "0805B84D",
+    "Task_805B8C0": "0805B88D",
+    "Task_805B930": "0805B8FD",
+    "Task_nullsub_805B980": "0805B94D",
+    "Task_805B984": "0805B951"
+  }
+}

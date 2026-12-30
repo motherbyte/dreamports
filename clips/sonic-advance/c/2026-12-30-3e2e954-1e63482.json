@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-cosmic-angel",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-cosmic-angel.json",
+  "recordingSha1": "85886f7ce6b63449688a698bc7986437539a41f8",
+  "commit": "3e2e954aa201eb86af22cc868b9da6b6fc1a3490",
+  "base": "9963c60b04207f08d8a4375abe1b0a5fb61a037f",
+  "sideBySide": true,
+  "video": "1e63482094c99bca41d1df60da69f82a7b52e689",
+  "measures": {
+    "from": 17666,
+    "to": 17965,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 29,
+    "same": 42,
+    "changed": {
+      "frame": 2277,
+      "why": "where Cosmic Angel Zone starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "9963c60b04207f08d8a4375abe1b0a5fb61a037f"
+  }
+}

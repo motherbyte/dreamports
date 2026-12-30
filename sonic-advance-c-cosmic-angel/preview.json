@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1893-cosmic-angel-c",
+  "commit": "3e2e954aa201eb86af22cc868b9da6b6fc1a3490",
+  "made": "2026-12-30T20:47:47.053Z",
+  "about": "Cosmic Angel Zone in C: its two acts, the Egg Snake and its bridge, the sinking platforms and the zone's background, the same as the original in every frame of Sonic's recording."
+}
