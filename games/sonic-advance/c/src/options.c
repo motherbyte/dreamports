@@ -10,6 +10,9 @@
 #include "task.h"
 #include "time.h"
 #include "ui.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 
 void m4aSongNumStart(u16 n);
 void m4aSongNumStop(u16 n);
@@ -320,6 +323,20 @@ void CreateOptionsMenu(void) {
   sp4.unk28 = 0;
   sp4.unk29 = 0;
   sp4.unk2A = 0x15;
+#ifndef MATCHING
+  {
+    // the original never sets where the background's picture is, so what earlier calls left on the stack there goes on,
+    // in its frame 8 bytes above its eight pushes and its 0x48 bytes of locals (kit/gba/c/stack.h)
+    u32 at = (u32)gba_stack_asm_sp(-0x68 + 8);
+    u32 leftover = (u32)gba_stack_peek(at + 4, 4);
+
+    sp4.unk0.unk4 = (u32)gba_stack_peek(at, 4);
+    sp4.unk0.unk8 = leftover;
+    sp4.unk0.unk9 = leftover >> 8;
+    sp4.unk0.unkA = leftover >> 16;
+    sp4.unk0.unkB = leftover >> 24;
+  }
+#endif
   TIME(0x08010AA4, 0x08010ADC, 0x08052879, IW, IW, IW, IW, IW);
   sub_80528AC(&sp4);
 
