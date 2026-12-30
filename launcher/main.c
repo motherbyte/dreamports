@@ -4047,13 +4047,17 @@ static void settings_look_sync(settings_look_state *st, const dp_profile *profil
 }
 
 typedef struct game_lifecycle_ctx {
+  dp_host *host;
   dp_profile *profile;
   int use_profile;
 } game_lifecycle_ctx;
 
 static void on_game_lifecycle(void *userdata) {
   game_lifecycle_ctx *ctx = (game_lifecycle_ctx *)userdata;
-  if (!ctx || !ctx->use_profile || !ctx->profile) return;
+  if (!ctx) return;
+  /* the app is leaving for the background or closing: stop the game's motors now, before any more frames */
+  if (ctx->host) dp_host_rumble_stop(ctx->host);
+  if (!ctx->use_profile || !ctx->profile) return;
   char lerr[256];
   (void)dp_profile_save_settings(ctx->profile, lerr, sizeof lerr);
 }
@@ -7151,6 +7155,40 @@ static int sound_count(uint64_t frame, double samples_per_frame) {
   return (int)(floor_of((double)(frame + 1u) * samples_per_frame) - floor_of((double)frame * samples_per_frame));
 }
 
+typedef struct game_rumble {
+  uint8_t small;
+  uint8_t large;
+  uint64_t sent_ms;
+  int sent;
+} game_rumble;
+
+/* Stops the controller's motors at once and forgets what the game last asked for, so the next frame asks again. */
+static void game_rumble_stop(dp_host *host, game_rumble *rumble) {
+  dp_host_rumble_stop(host);
+  memset(rumble, 0, sizeof *rumble);
+}
+
+/* Asks the game what its motors do now and sends whatever the controller needs to follow it. */
+static void game_rumble_step(dp_host *host, const dp_loaded_module *mod, game_rumble *rumble) {
+  if (!host || !mod || !mod->rumble_fn || !rumble) return;
+  uint8_t small = 0u, large = 0u;
+  if (!mod->rumble_fn(&small, &large)) {
+    small = 0u;
+    large = 0u;
+  }
+  uint64_t now_ms = dp_host_now_ns() / 1000000ULL;
+  uint64_t since_ms = (rumble->sent && now_ms >= rumble->sent_ms) ? (now_ms - rumble->sent_ms) : 0ULL;
+  uint16_t low = 0u, high = 0u;
+  uint32_t duration_ms = 0u;
+  if (dp_rumble_decide(rumble->small, rumble->large, small, large, since_ms, &low, &high, &duration_ms)) {
+    (void)dp_host_rumble(host, low, high, duration_ms);
+    rumble->sent_ms = now_ms;
+    rumble->sent = 1;
+  }
+  rumble->small = small;
+  rumble->large = large;
+}
+
 /* Rewinds to `seconds` back and silently replays recorded inputs to the exact target frame, pumping host events
    periodically so long replays never freeze the OS window. Returns 1 on success, 0 on game stop/error, -1 on window close. */
 static int replay_rewind_to_seconds(
@@ -7163,6 +7201,7 @@ static int replay_rewind_to_seconds(
   int pump_events
 ) {
   if (!mod || !mod->state_fn || !mod->state_restored_fn || !rewind || seconds <= 0) return 0;
+  if (host) dp_host_rumble_stop(host);
   const dp_module_api *api = mod->api;
   dp_state_part parts[DP_REWIND_MOST_PARTS];
   int part_count = mod->state_fn(parts, DP_REWIND_MOST_PARTS);
@@ -7838,9 +7877,12 @@ static int run_game_module(
   for (int hp = 0; hp < opts->hold_pad_count; hp++) dp_host_inject_pad(host, opts->hold_pads[hp], 1);
 
   game_lifecycle_ctx life_ctx;
+  life_ctx.host = host;
   life_ctx.profile = profile;
   life_ctx.use_profile = use_profile;
   dp_host_set_lifecycle_hook(host, on_game_lifecycle, &life_ctx);
+  game_rumble rumble;
+  memset(&rumble, 0, sizeof rumble);
 
   FILE *pause_dump = opts->dump_pause_path ? fopen(opts->dump_pause_path, "wb") : NULL;
   FILE *stopped_dump = opts->dump_stopped_path ? fopen(opts->dump_stopped_path, "wb") : NULL;
@@ -7865,6 +7907,9 @@ static int run_game_module(
 
     dp_host_events ev;
     dp_host_poll(host, &ev);
+    /* the game plays on behind another window, but the controller then belongs to whatever is in front */
+    const int rumble_away = ev.unfocused || ev.background_requested;
+    if (rumble_away && rumble.sent) game_rumble_stop(host, &rumble);
     dp_ui_set_pad_style(effective_pad_style(ev.pad_style));
     if (!opts->headless) {
       dp_host_hotplug hp;
@@ -7913,6 +7958,7 @@ static int run_game_module(
       break;
     }
     if (ev.sheet_toggle || ev.escape_pressed || ev.menu_pressed) {
+      game_rumble_stop(host, &rumble);
       if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
         dp_frame rb_frame;
         if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
@@ -7979,6 +8025,7 @@ static int run_game_module(
       continue;
     }
     if (ev.report_pressed) {
+      game_rumble_stop(host, &rumble);
       if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
         dp_frame rb_frame;
         if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
@@ -8029,6 +8076,7 @@ static int run_game_module(
       continue;
     }
     if (ev.viewer_pressed) {
+      game_rumble_stop(host, &rumble);
       if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
         dp_frame rb_frame;
         if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
@@ -8187,6 +8235,7 @@ static int run_game_module(
       sound_frame++;
     }
     if (exit_code != 0) break;
+    if (mod.rumble_fn && !rumble_away && !opts->headless && !buttons_file) game_rumble_step(host, &mod, &rumble);
 
     dp_frame frame;
     memset(&frame, 0, sizeof frame);
@@ -8332,6 +8381,7 @@ static int run_game_module(
     continue;
 
   game_stopped: {
+      game_rumble_stop(host, &rumble);
       if (used_3d && !last_frame.pixels && dp_host_gpu_direct_active(host)) {
         dp_frame rb_frame;
         if (dp_host_readback_3d(host, &rb_frame, err, sizeof err) && rb_frame.pixels) {
@@ -8373,6 +8423,7 @@ static int run_game_module(
       last_save_guard_ns = 0ULL;
     }
   }
+  game_rumble_stop(host, &rumble);
   dp_host_set_player_count(host, 1);
   if (rewind) {
     dp_rewind_free(rewind);
@@ -8470,6 +8521,7 @@ cleanup:
   }
   if (api && api->set_unlock_notify) api->set_unlock_notify(NULL, NULL);
   if (host) {
+    dp_host_rumble_stop(host);
     if (!owns_host && !opts->headless) dp_host_set_vsync(host, 1);
     if (!opts->headless) dp_host_set_screensaver(host, 1);
     dp_host_set_lifecycle_hook(host, NULL, NULL);

@@ -159,6 +159,7 @@ int dp_loader_open_with_policy(
     dp_module_draw_list_fn draw_list_fn = NULL;
     dp_module_set_view_fn set_view_fn = NULL;
     dp_module_extras_supported_fn extras_supported_fn = NULL;
+    dp_module_rumble_fn rumble_fn = NULL;
     dp_module_state_fn state_fn = NULL;
     dp_module_state_restored_fn state_restored_fn = NULL;
 #if defined(_WIN32)
@@ -170,6 +171,8 @@ int dp_loader_open_with_policy(
     if (vsym) memcpy(&set_view_fn, &vsym, sizeof set_view_fn);
     FARPROC esym = GetProcAddress((HMODULE)handle, DP_MODULE_EXTRAS_SUPPORT_SYMBOL);
     if (esym) memcpy(&extras_supported_fn, &esym, sizeof extras_supported_fn);
+    FARPROC msym = GetProcAddress((HMODULE)handle, DP_MODULE_RUMBLE_SYMBOL);
+    if (msym) memcpy(&rumble_fn, &msym, sizeof rumble_fn);
     FARPROC ssym = GetProcAddress((HMODULE)handle, DP_MODULE_STATE_SYMBOL);
     if (ssym) memcpy(&state_fn, &ssym, sizeof state_fn);
     FARPROC rsym = GetProcAddress((HMODULE)handle, DP_MODULE_STATE_RESTORED_SYMBOL);
@@ -183,6 +186,8 @@ int dp_loader_open_with_policy(
     if (vsym) memcpy(&set_view_fn, &vsym, sizeof set_view_fn);
     void *esym = dlsym(handle, DP_MODULE_EXTRAS_SUPPORT_SYMBOL);
     if (esym) memcpy(&extras_supported_fn, &esym, sizeof extras_supported_fn);
+    void *msym = dlsym(handle, DP_MODULE_RUMBLE_SYMBOL);
+    if (msym) memcpy(&rumble_fn, &msym, sizeof rumble_fn);
     void *ssym = dlsym(handle, DP_MODULE_STATE_SYMBOL);
     if (ssym) memcpy(&state_fn, &ssym, sizeof state_fn);
     void *rsym = dlsym(handle, DP_MODULE_STATE_RESTORED_SYMBOL);
@@ -192,6 +197,7 @@ int dp_loader_open_with_policy(
     out->draw_list_fn = draw_list_fn;
     out->set_view_fn = set_view_fn;
     out->extras_supported_fn = extras_supported_fn;
+    out->rumble_fn = rumble_fn;
     /* a module with only one of the two can't be put back, so it has neither */
     out->state_fn = (state_fn && state_restored_fn) ? state_fn : NULL;
     out->state_restored_fn = (state_fn && state_restored_fn) ? state_restored_fn : NULL;

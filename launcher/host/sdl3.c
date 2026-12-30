@@ -275,6 +275,7 @@ struct dp_host {
   int touch_present_mode;
 
   int background_requested;
+  int focus_lost; /* told so by the system: a computer with no keyboard never says a window has it */
   dp_host_lifecycle_fn lifecycle_fn;
   void *lifecycle_userdata;
   SDL_EventFilter watch_fn;
@@ -1558,6 +1559,10 @@ static int take_window_event(dp_host *host, const SDL_Event *ev) {
       }
       if (host->touch_controls_active) refresh_touch_layout(host);
       return 1;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+      host->focus_lost = ev->type == SDL_EVENT_WINDOW_FOCUS_LOST;
+      return 1;
     case SDL_EVENT_WINDOW_MOVED:
     case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
       refresh_display_info(host);
@@ -2349,6 +2354,10 @@ int dp_host_rumble_port(dp_host *host, int port, uint16_t low_frequency, uint16_
   return rumble_pad_gated(host, gamepad_for_port(host, port), low_frequency, high_frequency, duration_ms);
 }
 
+void dp_host_rumble_stop(dp_host *host) {
+  (void)dp_host_rumble(host, 0u, 0u, 0u);
+}
+
 void dp_host_set_stick_deadzone(dp_host *host, int percent) {
   if (!host) return;
   if (percent < 5) percent = 5;
@@ -2902,6 +2911,9 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   if (host->background_requested) {
     out->background_requested = 1;
     host->background_requested = 0;
+  }
+  if (!host->headless && host->window) {
+    out->unfocused = host->focus_lost || (SDL_GetWindowFlags(host->window) & SDL_WINDOW_MINIMIZED) != 0;
   }
 
   if (host->renderer) {
