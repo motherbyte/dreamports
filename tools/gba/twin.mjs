@@ -2160,14 +2160,34 @@ function stretchPaths(bytes, address, ran, ruledOut, arm) {
   const seeds = new Set([...ran.keys()].map(where => where - address).filter(offset => offset >= 0 && offset < bytes.length));
   // a way the game never takes isn't followed, so what only it reaches isn't asked for (#1536)
   const never = new Map([...ruledOut].filter(([where]) => where >= address && where < address + bytes.length).map(([where, way]) => [where - address, way]));
+  const wordAt = offset => (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
+  const isArm = arm ?? (bytes.length >= 16 && bytes.length % 4 === 0 && looksLikeArm([0, 4, 8, 12].map(wordAt)));
   let found;
   for (;;) {
     found = instructionsOf(bytes, [...seeds], never, { longJumps: true, arm });
+    const poolLoads = new Set();
+    if (!isArm) {
+      for (const pc of found.instructions) {
+        if (pc + 2 > bytes.length) continue;
+        const op = bytes[pc] | bytes[pc + 1] << 8;
+        if ((op & 0xF800) !== 0x4800) continue;
+        const pool = (((address + pc + 4) & ~3) + ((op & 0xFF) << 2)) - address;
+        if (pool >= 0 && pool + 4 <= bytes.length) poolLoads.add(pool);
+      }
+    }
     const before = seeds.size;
     for (let word = (4 - address % 4) % 4; word + 4 <= bytes.length; word += 4) {
       if (found.instructions.has(word) || found.instructions.has(word + 2)) continue;
-      const target = (((bytes[word] | bytes[word + 1] << 8 | bytes[word + 2] << 16 | bytes[word + 3] << 24) & ~1) >>> 0) - address;
-      if (target > 0 && target < bytes.length && !found.instructions.has(target)) seeds.add(target);
+      const raw = wordAt(word);
+      const target = ((raw & ~1) >>> 0) - address;
+      if (target <= 0 || target >= bytes.length || found.instructions.has(target)) continue;
+      // a literal pool word loaded by pc-relative ldr that points to an aligned word table of in-function addresses
+      // is the switch table's base address, not a case entry (#2611)
+      if (poolLoads.has(word) && (raw & 1) === 0 && ((address + target) & 3) === 0 && target + 4 <= bytes.length) {
+        const entry = (wordAt(target) & ~1) >>> 0;
+        if (entry > address && entry < address + bytes.length) continue;
+      }
+      seeds.add(target);
     }
     if (seeds.size === before) break;
   }
