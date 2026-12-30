@@ -15,15 +15,25 @@
 extern "C" {
 #endif
 
+/** Works `blocks` blocks of 64 bytes, one after another from `data`, into a SHA-1's five words. */
+typedef void (*dp_sha1_blocks_fn)(uint32_t state[5], const uint8_t *data, size_t blocks);
+
 /** Streaming FIPS 180-4 SHA-1 context. */
 typedef struct dp_sha1_ctx {
   uint32_t state[5];
   uint64_t count;
   uint8_t buffer[64];
+  dp_sha1_blocks_fn blocks;
 } dp_sha1_ctx;
 
-/** Initializes a streaming SHA-1 context. */
+/** Initializes a streaming SHA-1 context, to be worked with the processor's own SHA-1 instructions where it has them. */
 void dp_sha1_init(dp_sha1_ctx *ctx);
+
+/** Like dp_sha1_init(), but always worked in plain C, which every processor can. */
+void dp_sha1_init_plain(dp_sha1_ctx *ctx);
+
+/** Which way dp_sha1_init() picks on this processor: "x86", "arm" or "plain". */
+const char *dp_sha1_way(void);
 
 /** Feeds `len` bytes into `ctx`. */
 void dp_sha1_update(dp_sha1_ctx *ctx, const uint8_t *data, size_t len);
