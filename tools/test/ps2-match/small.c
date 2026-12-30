@@ -6,3 +6,9 @@ int Bump(int x) {
   gSmall += x;
   return gSmall;
 }
+
+/* Put, @Put: puts two floats in a pair, which the file keeps in .lit4 at -G8 */
+void Put(float *to) {
+  to[0] = 1.6f;
+  to[1] = 0.8f;
+}

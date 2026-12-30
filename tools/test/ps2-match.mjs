@@ -13,7 +13,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
@@ -130,6 +130,11 @@ async function main() {
   check(functions.Blend.calls.includes(where.get('Weigh').address) && functions.Blend.calls.includes(where.get('Tell').address), 'a call to a function of the same file goes where the original has it');
   const small = byName(await matching('small.c', { compiler: SMALL }));
   check(small.Bump?.same === true && small.Bump.data.some(value => value.name === 'gSmall' && value.address === where.get('gSmall').address), 'a small value is reached through $gp, where the linker put it');
+  check(small.Put?.same === true && small.Put.data.some(value => value.name.startsWith('.lit4') && value.same), 'and a float constant kept in .lit4 is reached through kind 8 and is the same');
+  write('small.c', withAddresses(sources['small.c'], where).replace('1.6f', '1.7f'));
+  const wrongLit = byName(await matching('small.c', { compiler: SMALL }));
+  check(wrongLit.Put?.same === false && wrongLit.Put.differing === 0 && wrongLit.Put.data.some(value => value.name.startsWith('.lit4') && !value.same), 'and a wrong float constant there differs');
+  write('small.c', withAddresses(sources['small.c'], where));
   const noGp = byName(await matching('small.c', { compiler: SMALL, gp: 0 }));
   check(noGp.Bump?.same === false, 'and isn\'t the same when the program says nothing of where $gp points');
   const otherFlags = byName(await matching('small.c'));
@@ -338,9 +343,8 @@ async function wholeGame(elf, where, sources) {
   try {
     const copy = join(WORK, `${GAME}.elf`);
     writeFileSync(copy, elf);
-    // small.c's function is a stretch of its own, built with -G8
-    const bump = where.get('Bump');
-    const compiler = { ...COMPILER, stretches: [{ from: hex8(bump.address), to: hex8(bump.address + bump.size - 4), flags: SMALL.flags }] };
+    const bump = where.get('Bump'), put = where.get('Put');
+    const compiler = { ...COMPILER };
     const original = { console: 'ps2', name: 'Test PlayStation 2 Match (World)', title: GAME, code: '', sha1: createHash('sha1').update(elf).digest('hex'), compiler };
     mkdirSync(proofFolder(GAME), { recursive: true });
     writeFileSync(join(proofFolder(GAME), 'original.json'), `${JSON.stringify(original, null, 2)}\n`);
@@ -355,15 +359,43 @@ async function wholeGame(elf, where, sources) {
     writeFileSync(join(gameFolder(VERSION), 'src', 'program.h'), sources['program.h']);
     // a version is there once it has its page
     writeFileSync(join(gameFolder(VERSION), 'index.html'), '<!doctype html>\n');
+    // small.c's functions were built with -G8, as original.json says nothing of them: match tries it and names the file
+    run = dp('match', VERSION, 'Bump');
+    const proposed = `games/${GAME}/proof/stretches/${hex8(bump.address)}.json`;
+    const contents = `{ "from": "${hex8(bump.address)}", "to": "${hex8(bump.address + bump.size - 1)}", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G8"] }`;
+    check(run.status === 0 && run.out.includes(proposed) && run.out.includes(contents) && run.out.includes(`npm run dp -- match ${VERSION}`),
+      `a -G8 function given as -G0 names the stretch file to write and what to run next: ${run.out.trim().split('\n').find(line => line.includes('$gp differs'))}`);
+    check(/0 of 1 function the same/.test(run.out), 'and it is not counted as the same from the flag match tried');
+    const proofs = join(gameFolder(VERSION), 'proof', 'proofs');
+    const kept = existsSync(proofs) ? readdirSync(proofs).flatMap(name => readFileSync(join(proofs, name), 'utf8')) : [];
+    check(!kept.some(text => text.includes(`"${hex8(bump.address)}"`)), 'and no proof is kept from the flag match tried');
+    // when the other flag still differs, match says $gp differs and that it didn't settle it
+    writeFileSync(join(gameFolder(VERSION), 'src', 'small.c'), withAddresses(sources['small.c'], where).replace('gSmall += x;', 'gSmall += x + 1;'));
+    run = dp('match', VERSION, 'Bump');
+    check(run.status === 0 && /\$gp differs.*-G8 didn't settle it/.test(run.out), `when -G8 still differs it says so: ${run.out.trim().split('\n').find(line => line.includes('$gp differs'))}`);
+    writeFileSync(join(gameFolder(VERSION), 'src', 'small.c'), withAddresses(sources['small.c'], where));
+    // a stretch that already covers the address is named instead of a second one that overlaps
+    mkdirSync(join(proofFolder(GAME), 'stretches'), { recursive: true });
+    const earlier = hex8(bump.address - 4);
+    writeFileSync(join(proofFolder(GAME), 'stretches', `${earlier}.json`), `{ "from": "${earlier}", "to": "${hex8(bump.address + bump.size - 1)}", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G0"] }\n`);
+    run = dp('match', VERSION, 'Bump');
+    const existing = `games/${GAME}/proof/stretches/${earlier}.json`;
+    check(run.status === 0 && run.out.includes(existing) && !run.out.includes(proposed), `a stretch already covering the address is named instead of a second one: ${run.out.trim().split('\n').find(line => line.includes('$gp differs'))}`);
+    rmSync(join(proofFolder(GAME), 'stretches', `${earlier}.json`));
+    // the stretch files match named, written by hand as a person writes them
+    for (const each of [bump, put]) {
+      const from = hex8(each.address), to = hex8(each.address + each.size - 1);
+      writeFileSync(join(proofFolder(GAME), 'stretches', `${from}.json`), `{ "from": "${from}", "to": "${to}", "name": "ee-gcc", "version": "2.9-ee-991111-01", "flags": ["-O2", "-G8"] }\n`);
+    }
     run = dp('match', VERSION);
-    if (run.status !== 0 || !/4 of 4 functions the same/.test(run.out)) console.log(run.out);
-    check(run.status === 0 && /4 of 4 functions the same/.test(run.out), `every twin is the same, each file built its own way: ${run.out.trim().split('\n').filter(line => /functions? the same/.test(line)).join(' ')}`);
+    if (run.status !== 0 || !/5 of 5 functions the same/.test(run.out)) console.log(run.out);
+    check(run.status === 0 && /5 of 5 functions the same/.test(run.out), `every twin is the same, each file built its own way: ${run.out.trim().split('\n').filter(line => /functions? the same/.test(line)).join(' ')}`);
     // a file from outside the version, as one tries a function out before its twin is in it (#2889): small.c's is built
-    // as its stretch of the original was
+    // as its stretches of the original were
     mkdirSync(join(WORK, 'elsewhere'), { recursive: true });
     for (const file of ['program.c', 'program.h', 'small.c']) writeFileSync(join(WORK, 'elsewhere', file), readFileSync(join(gameFolder(VERSION), 'src', file)));
     run = dp('match', VERSION, join(WORK, 'elsewhere', 'program.c'), join(WORK, 'elsewhere', 'small.c'));
-    check(run.status === 0 && /4 of 4 functions the same/.test(run.out), `and so is every one of two files from outside the version: ${run.out.trim().split('\n').at(-1)}`);
+    check(run.status === 0 && /5 of 5 functions the same/.test(run.out), `and so is every one of two files from outside the version: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('match', VERSION, 'Weigh');
     const listing = join(LOCAL, 'match', VERSION, `${hex8(where.get('Weigh').address)}.txt`);
     check(run.status === 0 && new RegExp(`The same {2}0x${hex8(where.get('Weigh').address)} Weigh`).test(run.out) && existsSync(listing) && readFileSync(listing, 'utf8').includes('jr      $ra'),
