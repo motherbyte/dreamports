@@ -2,6 +2,7 @@
 #include "stage_init.h"
 #include "time.h"
 #include "extra_hooks.h"
+#include "wide.h"
 
 int Div(int num, int denom);
 int Mod(int num, int denom);
@@ -271,7 +272,8 @@ void PlayerCollisionHelperA(void) {
 
     ring->velY -= gravity;
 
-    if (screenX + 8 > 0 && screenX + 8 < 256 && screenY > -8 && screenY < 168) {
+    // (the widescreen view's margins, all 0 without it)
+    if (screenX + 8 > -WIDE_LEFT && screenX + 8 < 256 + WIDE_RIGHT && screenY > -8 - WIDE_TOP && screenY < 168 + WIDE_BOTTOM) {
       if (ring->timer > 31 || !(gUnknown_03005120 & 2)) {
         if (!drawn || s->oamBaseIndex == 0xFF) {
           s->oamBaseIndex = 0xFF;
@@ -289,6 +291,9 @@ void PlayerCollisionHelperA(void) {
             copy->attr0 += (screenY - (u16)s->dimensions->offsetY) & 0xFF;
             copy->attr1 &= 0xFE00;
             copy->attr1 += (screenX - (u16)s->dimensions->offsetX) & 0x1FF;
+#ifndef MATCHING
+            WideSpriteAt(screenX - (s16)s->dimensions->offsetX, screenY - (s16)s->dimensions->offsetY);
+#endif
           }
         }
       }
@@ -482,7 +487,8 @@ void PlayerCollisionHelperB(void) {
     }
 #endif
 
-    if (screenX + 8 > 0 && screenX + 8 < 256 && screenY > -8 && screenY < 168) {
+    // (the widescreen view's margins, all 0 without it)
+    if (screenX + 8 > -WIDE_LEFT && screenX + 8 < 256 + WIDE_RIGHT && screenY > -8 - WIDE_TOP && screenY < 168 + WIDE_BOTTOM) {
       if (ring->timer > 31 || !(gUnknown_03005120 & 2)) {
         if (!drawn || s->oamBaseIndex == 0xFF) {
           s->oamBaseIndex = 0xFF;
@@ -502,6 +508,9 @@ void PlayerCollisionHelperB(void) {
             copy->attr0 += (screenY - (u16)s->dimensions->offsetY) & 0xFF;
             copy->attr1 &= 0xFE00;
             copy->attr1 += (screenX - (u16)s->dimensions->offsetX) & 0x1FF;
+#ifndef MATCHING
+            WideSpriteAt(screenX - (s16)s->dimensions->offsetX, screenY - (s16)s->dimensions->offsetY);
+#endif
             TIME(0x0804153C, 0x08041584, 0x08041587u, DMA3, IW, IW, IW, ROM, IW, IW, IW, IW, ROM, IW);
           }
         }

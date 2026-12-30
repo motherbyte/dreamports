@@ -566,7 +566,13 @@ void EggWreckerStartDefeat(void) {
   prevScore = gUnknown_03005030;
   gUnknown_03005030 = prevScore + 1000;
   if (Div(gUnknown_03005030, 50000) != Div(prevScore, 50000) && gGameMode == 0) {
+#ifndef MATCHING
+    // with the bugs fixed the lives stop at 255, where the cartridge's go round to 0 (fixes.js lifeMore)
+    extern int sa_fixes_life_more(int lives);
+    gUnknown_03005024 = sa_fixes_life_more(gUnknown_03005024);
+#else
     gUnknown_03005024++;
+#endif
   }
 
   Task_EggWreckerDefeat();

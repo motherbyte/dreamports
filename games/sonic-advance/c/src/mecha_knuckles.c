@@ -995,7 +995,13 @@ void MKState19Init(struct MechaKnuckles *boss, struct StagePlayer *p) {
   u32 prevScore = gUnknown_03005030;
   gUnknown_03005030 = prevScore + 1000;
   if (Div((s32)(prevScore + 1000), 50000) != Div((s32)prevScore, 50000) && gGameMode == 0) {
+#ifndef MATCHING
+    // with the bugs fixed the lives stop at 255, where the cartridge's go round to 0 (fixes.js lifeMore)
+    extern int sa_fixes_life_more(int lives);
+    gUnknown_03005024 = sa_fixes_life_more(gUnknown_03005024);
+#else
     gUnknown_03005024++;
+#endif
   }
 }
 
@@ -1243,6 +1249,12 @@ bool32 MKDefeatBreakUpdate(struct MechaKnuckles *boss, struct StagePlayer *p) {
     MKSpawnPiece(boss, 2);
     MKSpawnPiece(boss, 3);
     MKSpawnPiece(boss, 4);
+#ifndef MATCHING
+    // with the bugs fixed the sixth piece flies off too, which the table has and the cartridge never makes
+    // (mechaknuckles.js)
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on()) MKSpawnPiece(boss, 5);
+#endif
   }
   return stay;
 }

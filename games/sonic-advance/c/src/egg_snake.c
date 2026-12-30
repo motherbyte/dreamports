@@ -1051,6 +1051,14 @@ void CreateEggSnakeProjectile(void) {
   dx = (gStagePlayer.x >> 8) - ((proj->qOffsetX >> 8) + proj->baseX);
   dy = (gStagePlayer.y >> 8) - ((proj->qOffsetY >> 8) + proj->baseY);
   angle = sa2__sub_8004418(((s16)dy) / 2, ((s16)dx) / 2);
+#ifndef MATCHING
+  {
+    // with the bugs fixed a shot fired from right where the player is keeps the last one's aim, where the cartridge
+    // reads its sine from before the table (eggsnake.js)
+    extern int sa_fixes_egg_snake(int angle, const s8 *hits);
+    angle = sa_fixes_egg_snake(angle, &boss->hits);
+  }
+#endif
 
   proj->speedX = gSineTable[angle + 256] >> 6;
   proj->speedY = gSineTable[angle] >> 6;
@@ -1093,6 +1101,23 @@ void Task_EggSnakeProjectile(void) {
   s->x = wx - gStageCamera.x;
   s->y = wy - gStageCamera.y;
 
+#ifndef MATCHING
+  // with the bugs fixed a shot goes once it's past any side of the screen, and it finds the boss after the laser that
+  // fired it is gone, where the cartridge looks for it through the laser's memory (eggsnake.js)
+  extern int sa_fixes_on(void);
+  extern int sa_fixes_egg_snake(int angle, const s8 *hits);
+  if (sa_fixes_on()) {
+    if ((u16)(s->y + 32) > 208 || s->x > 256 || s->x < -32) {
+      TaskDestroy(cur);
+      return;
+    }
+    if (sa_fixes_egg_snake(0, NULL)) {
+      sub_8017540(wx << 8, wy << 8);
+      TaskDestroy(gCurTask);
+      return;
+    }
+  }
+#endif
   if ((u16)(s->y + 32) > 208) {
     if (proj->speedX >= 0 ? s->x <= 256 : s->x >= -32) {
       goto body;

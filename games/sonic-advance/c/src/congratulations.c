@@ -539,6 +539,14 @@ void Task_CongratulationsFall(void) {
       s->prevVariant = 0xFF;
       s->animSpeed = SPRITE_ANIM_SPEED_1;
       s->palId = 0;
+#ifndef MATCHING
+      // with the bugs fixed the third keeps its own colours, in a row nothing else uses until the close-up, where on
+      // the cartridge the fourth's go over them (congratulations.js)
+      {
+        extern int sa_fixes_on(void);
+        if (sa_fixes_on() && i == 2) s->palId = 2;
+      }
+#endif
       s->hitboxes[0].index = -1;
       s->frameFlags = 0x1000;
       scene->clouds[i] = clouds[i];

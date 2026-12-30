@@ -13,6 +13,24 @@
 #define WIDE_BEAM()
 #endif
 
+#ifndef MATCHING
+/** With the bugs fixed the lines of a beam past the last table don't stay in what follows it in memory, the first row of
+ *  the sprites' colours, the player's, where the cartridge leaves the beam's edges (spotlights.js). */
+static void KeepColours(int keep) {
+  extern int sa_fixes_on(void);
+  static u16 row[16];
+  s32 i;
+  if (!sa_fixes_on()) return;
+  for (i = 0; i < 16; i++) {
+    if (keep) row[i] = gObjPalette[i];
+    else gObjPalette[i] = row[i];
+  }
+}
+#define KEEP_COLOURS(call) do { KeepColours(1); call; KeepColours(0); } while (0)
+#else
+#define KEEP_COLOURS(call) call
+#endif
+
 #define DISPLAY_WIDTH 240
 
 extern const s16 gSineTable[1280];
@@ -126,7 +144,7 @@ void Task_SpotlightBeam(void) {
         gWinRegs[3] = (tri[5] << 8) | DISPLAY_HEIGHT;
       else
         gWinRegs[2] = (tri[5] << 8) | DISPLAY_HEIGHT;
-      sub_8006228(beam->bg, tri[4], tri[5], tri[6], tri[7], 0);
+      KEEP_COLOURS(sub_8006228(beam->bg, tri[4], tri[5], tri[6], tri[7], 0));
       WIDE_BEAM();
       return;
     }
@@ -134,7 +152,7 @@ void Task_SpotlightBeam(void) {
       gWinRegs[3] = (tri[5] << 8) | DISPLAY_HEIGHT;
     else
       gWinRegs[2] = (tri[5] << 8) | DISPLAY_HEIGHT;
-    sub_800724C(beam->bg, (TriParam1 *)tri);
+    KEEP_COLOURS(sub_800724C(beam->bg, (TriParam1 *)tri));
     WIDE_BEAM();
     return;
   }
@@ -146,7 +164,7 @@ void Task_SpotlightBeam(void) {
       gWinRegs[3] = (tri[1] << 8) | DISPLAY_HEIGHT;
     else
       gWinRegs[2] = (tri[1] << 8) | DISPLAY_HEIGHT;
-    sub_80064A8(beam->bg, tri[0], tri[1], tri[2], tri[3], 0);
+    KEEP_COLOURS(sub_80064A8(beam->bg, tri[0], tri[1], tri[2], tri[3], 0));
     WIDE_BEAM();
     return;
   }
@@ -154,7 +172,7 @@ void Task_SpotlightBeam(void) {
     gWinRegs[3] = (tri[1] << 8) | DISPLAY_HEIGHT;
   else
     gWinRegs[2] = (tri[1] << 8) | DISPLAY_HEIGHT;
-  sub_800724C(beam->bg, (TriParam1 *)tri);
+  KEEP_COLOURS(sub_800724C(beam->bg, (TriParam1 *)tri));
   WIDE_BEAM();
 }
 

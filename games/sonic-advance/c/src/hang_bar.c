@@ -31,6 +31,10 @@ extern const s8 gUnknown_086C8CD8[];
 
 #define CHARSTATE_SPIN 5
 #define CHARSTATE_FALLING 18
+#ifndef MATCHING
+#define CHARACTER_AMY 3
+#define CHARSTATE_AMY_THROWN 85
+#endif
 #define CHARSTATE_HANG_IDLE 35
 #define CHARSTATE_HANG_MOVE 36
 
@@ -89,6 +93,14 @@ void Task_HangBar(void) {
         PLAYER_AT(i).unk40 = CHARSTATE_SPIN;
         PLAYER_AT(i).y = (fromY + HANG_RELEASE_Y_OFFSET) << 8;
         PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+#ifndef MATCHING
+        // with the bugs fixed he drops curled up, as his attack goes on, where the cartridge shows him falling
+        // (hangbars.js)
+        extern int sa_fixes_on(void);
+        if (sa_fixes_on())
+          PLAYER_AT(i).unk40 = PLAYER_AT(i).character == CHARACTER_AMY ? CHARSTATE_AMY_THROWN : CHARSTATE_SPIN;
+        else
+#endif
         PLAYER_AT(i).unk40 = CHARSTATE_FALLING;
         PLAYER_AT(i).itemEffect &= ~ITEM_EFFECT_HELD;
 

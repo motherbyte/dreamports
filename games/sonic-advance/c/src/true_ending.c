@@ -343,6 +343,14 @@ void CreateTrueEnding(void) {
     s->prevVariant = -1;
     s->animSpeed = SPRITE_ANIM_SPEED_1;
     s->palId = 0;
+#ifndef MATCHING
+    // with the bugs fixed the third keeps its own colours, in a row nothing else uses, where on the cartridge the
+    // fourth's go over them (trueending.js)
+    {
+      extern int sa_fixes_on(void);
+      if (sa_fixes_on() && j == 2) s->palId = 1;
+    }
+#endif
     s->hitboxes[0].index = -1;
     s->frameFlags = 0x1000;
   }

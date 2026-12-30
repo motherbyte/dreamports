@@ -153,6 +153,12 @@ void Task_SpecialSpringMain(void) {
       if ((s8)gStagePlayer.unk6D[1] == 0) {
         gStagePlayer.moveState |= MOVESTATE_IA_OVERRIDE;
         gStageFlags |= STAGE_FLAG_ACT_START;
+#ifndef MATCHING
+        // with the bugs fixed the camera's own task stays still from here, so the level, its objects and the spring
+        // stay together, where the cartridge moves it each frame and puts it back too late for some (specialspring.js)
+        extern int sa_fixes_on(void);
+        if (sa_fixes_on()) gStageCamera.unk1C = 0x7FFF;
+#endif
       }
 
       s->variant = VARIANT_LAUNCH;
@@ -230,6 +236,26 @@ void Task_TransitionSpStage(void) {
 
     UpdateSpriteAnimation(s);
   } else {
+#ifndef MATCHING
+    // with the bugs fixed a spring that only throws goes on throwing while its launch plays, where on the cartridge
+    // the player falls through it (specialspring.js)
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on() && !(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+      u32 hammer = 0;
+      if ((sub_80096B0(s, worldX, worldY, &gStagePlayer) & ON_TOP)
+          || (hammer = Coll_AmyHammer_Spring(s, worldX, worldY, &gStagePlayer))) {
+        PlayerLand(&gStagePlayer);
+        gStagePlayer.moveState &= ~(MOVESTATE_STOOD_ON_OBJ | MOVESTATE_100);
+        gStagePlayer.moveState |= MOVESTATE_IN_AIR;
+        gStagePlayer.speedAirY = hammer ? LAUNCH_SPEED + (LAUNCH_SPEED >> 1) : LAUNCH_SPEED;
+        gStagePlayer.unk40 = CHARSTATE_SPRING_B;
+        s->variant = VARIANT_LAUNCH;
+        s->prevVariant = 0xFF;
+        STAND_UP(&gStagePlayer);
+        m4aSongNumStart(SE_SPRING);
+      }
+    }
+#endif
     if (UpdateSpriteAnimation(s) == 0) {
       s->prevVariant = 0xFF;
       s->graphics.anim = ANIM_SPECIAL_SPRING;

@@ -50,6 +50,15 @@ bool32 CreateSwimmingBubbles(struct StagePlayer *p) {
     s32 x = (RANDOM() & 0xF00) >> 8;
     s32 y = ((RANDOM() & 0xF00) >> 8) - 8;
 
+#ifndef MATCHING
+    // with the bugs fixed they come out up to 15 pixels from him, where the cartridge moves them by as many 256ths
+    // (player.js swimBubbles)
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on()) {
+      x <<= 8;
+      y = (s32)((u32)y << 8);
+    }
+#endif
     if (!(p->moveState & 1)) x = -x;
     CreateAirBubble(p->x - x, p->y - y, p->speedAirX, (RANDOM() & 0x100) >> 8);
     made = TRUE;

@@ -230,6 +230,12 @@ void CreateSpecialStageHud(void) {
   struct Task *t = TaskCreate(CODE(Task_SpecialStageHud), sizeof(struct SpecialStageHud), 0x1180, 0, NULL);
   ((struct SpecialStageHud *)TASK_DATA(t))->unk40 = 0;
   ((struct SpecialStageHud *)TASK_DATA(t))->frame = 0;
+#ifndef MATCHING
+  // with the bugs fixed the blink of the rings' zero starts from its first frame, where the cartridge never sets it
+  // (special/hud.js)
+  extern int sa_fixes_on(void);
+  if (sa_fixes_on()) ((struct SpecialStageHud *)TASK_DATA(t))->noRingsBlink = 0;
+#endif
   UiGfxStackInit();
   SpecialStageHudLoadGfx();
 }

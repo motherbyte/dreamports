@@ -800,6 +800,14 @@ bool32 sa2__sub_8018300(void) {
             gStagePlayer.itemEffect |= ITEM_SLOW_DOWN;
             gStagePlayer.unk20 = 600;
             gStagePlayer.itemEffect &= ~ITEM_SPEED_UP;
+#ifndef MATCHING
+            // with the bugs fixed the bubble goes to this player, where the cartridge gives it to the player numbered
+            // as this one's character (chaohunt.js)
+            extern int sa_fixes_on(void);
+            if (sa_fixes_on())
+              CreateItemTask_Confusion(SIO_ID());
+            else
+#endif
             CreateItemTask_Confusion(gStagePlayer.character);
             m4aMPlayTempoControl(&gMPlayInfo_BGM, 0x80);
           }

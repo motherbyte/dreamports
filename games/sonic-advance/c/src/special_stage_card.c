@@ -261,6 +261,17 @@ void CreateSpecialStageTitleCard(u8 showWord) {
   if (showWord != 0) {
     sub_80543A4(&card->fade);
   }
+#ifndef MATCHING
+  // with the bugs fixed the band's picture is there from the card's first frame, where the cartridge loads it with the
+  // rest on the second and shows what the memory held (special/card.js)
+  {
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on()) {
+      struct Strc_80528AC gfx;
+      LOAD_CARD_GFX(gfx, 16, 8, 0x77A0, 0x200, 0);
+    }
+  }
+#endif
 }
 
 /** Task_SpStageTitleCardMain, 0x0805C560: steps the title card timer, fade-in, target graphics load, and HUD
@@ -275,6 +286,18 @@ void Task_SpStageTitleCardMain(void) {
     word = TASK_DATA(card->wordTask);
   }
 
+#ifndef MATCHING
+  // with the bugs fixed the card keeps its colours while it shows, where on the cartridge the stage's rings write over
+  // them (special/card.js): the digits', the last of its pictures loaded
+  {
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on() && card->frame >= 4) {
+      s32 i;
+      for (i = 0; i < 16; i++) gObjPalette[6 * 16 + i] = gUiGraphics[32].palette[i];
+      gFlags |= 0x2;
+    }
+  }
+#endif
   band->frame = card->frame;
   stripe->frame = card->frame;
   if (card->showWord != 0) {
