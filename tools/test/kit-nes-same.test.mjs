@@ -34,7 +34,8 @@ test('NES kit random writes match the stored old-kit hashes on normal and PSP in
       assert.equal(build.status, 0, `${cc} failed:\n${build.stderr}`);
       const run = spawnSync(bin, ['2000', '0x2934'], { encoding: 'utf8', maxBuffer: 1 << 24 });
       assert.equal(run.status, 0, `${bin} failed:\n${run.stderr}`);
-      const digest = createHash('sha256').update(run.stdout).digest('hex');
+      // Windows ends a line of text with \r\n, which the stored digest doesn't have.
+      const digest = createHash('sha256').update(run.stdout.replaceAll('\r\n', '\n')).digest('hex');
       assert.equal(digest, OLD_DIGEST, `${fast ? 'PSP integer' : 'normal'} double path differs from the old NES kit`);
     }
   } finally {
