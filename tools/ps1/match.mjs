@@ -495,6 +495,8 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     const root = library ? library.folder : inside ? folder : dirname(file);
     const includes = library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])];
     const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', basename(file, '.c')));
+    let fileText = null;
+    if (!inside) try { fileText = readFileSync(file, 'utf8'); } catch {}
     const result = await on.matchFile({
       file, compiler: fileCompiler, shifts, addressOf, program, gp, given: givenOf(file),
       stretches: library ? [] : compiler.stretches ?? [],
@@ -514,6 +516,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
     if (!shown.length) continue;
     log(where);
     let currentSource = permute && !library ? readFileSync(file, 'utf8') : null;
+    const compared = [];
     for (const f of shown) {
       const at = f.address === null ? null : `0x${hex(f.address)}`;
       if (at === null) {
@@ -544,6 +547,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
         if (inside && f.mapped && !f.plain) for (const key of targetKeys) proven.push({ key });
         log(`  The same  ${at} ${f.name}, ${count(f.bytes)} bytes${run}${values}${unmapped}${f.plain ? '. Not kept as proven: its C does a float sum, a comparison or a conversion plainly, which a Dreamport works out another way than the console. Write it with ee_add and its kin (kit/ps2/c/README.md)' : ''}`);
         advice.same(targetKeys[0]);
+        compared.push({ key: targetKeys[0], name: f.name, at, same: true, found: false, mapped: f.mapped, missing: false, gpSame: false });
       } else {
         const length = f.longer > 0 ? `${f.longer} bytes longer` : f.longer < 0 ? `${-f.longer} bytes shorter` : 'the same length';
         const first = f.first < 0 ? '' : `, first at 0x${hex(f.address + f.first)}`;
@@ -624,6 +628,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
           });
           if (adviceLine) log(adviceLine);
         }
+        compared.push({ key: targetKeys[0], name: f.name, at, same: matched, found, mapped: f.mapped, missing: missing.length > 0, gpSame: Boolean(f.gp?.same) });
       }
       for (const name of f.missing.filter(name => result.unknown.includes(name))) unknown.add(name);
       if (explicit.has(f.address)) {
@@ -634,6 +639,7 @@ export async function matchGameOn(on, { game, what = null, targets = null, more 
         }
       }
     }
+    if (!inside && fileText !== null) for (const line of advice.outside({ text: fileText, functions: compared })) log(line);
   }
   if (unknown.size) log(`No address for ${[...unknown].join(', ')}: give each in games/${game}/proof/addresses/<file>.json, named as the file of C is, or name it by its label, as ${on.labelExample} (tools/README.md, Matching the original's bytes).`);
   if (failed.length && chosen.length > 1) {

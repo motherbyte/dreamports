@@ -424,6 +424,25 @@ async function wholeGame(elf, where, sources) {
     for (const file of ['program.c', 'program.h', 'small.c']) writeFileSync(join(WORK, 'elsewhere', file), readFileSync(join(gameFolder(VERSION), 'src', file)));
     run = dp('match', VERSION, join(WORK, 'elsewhere', 'program.c'), join(WORK, 'elsewhere', 'small.c'));
     check(run.status === 0 && /5 of 5 functions the same/.test(run.out), `and so is every one of two files from outside the version: ${run.out.trim().split('\n').at(-1)}`);
+    // several wrong forms of Weigh under names of their own in one file from outside: one line says to put it in the
+    // version's own files, and none when one of them is the right one (#2972)
+    const formsFile = join(WORK, 'elsewhere', 'forms.c');
+    const weighForm = (name, n) => `/* ${name}, ${weighAt}: a form */\nint ${name}(int kind, int x) {\n  switch (kind) {\n    case 0: return x + ${n};\n    case 1: return x * 5;\n    case 2: return x - gFrame;\n    case 3: return x / 9;\n    case 4: return sWeights[x & 3];\n    default: return 0;\n  }\n}\n`;
+    const formsSource = () => `#include "program.h"\nstatic short sWeights[4] = { 2, 4, 8, 16 };\n${['WeighA', 'WeighB', 'WeighC', 'WeighD'].map((name, i) => weighForm(name, 3 + i)).join('\n')}`;
+    const simpleForm = (name, n) => `/* ${name}, ${weighAt}: a wrong form */\nint ${name}(int kind, int x) {\n  return kind + x + ${n};\n}\n`;
+    const mixedSource = `#include "program.h"\nstatic short sWeights[4] = { 2, 4, 8, 16 };\n${['WeighA', 'WeighB', 'WeighC', 'WeighD'].map((name, i) => name === 'WeighC' ? weighForm(name, 2) : simpleForm(name, 20 + i)).join('\n')}`;
+    // the version's own Weigh must not have a proof that still holds, so its proof is made stale for this check
+    writeFileSync(programFile, rightProgram.replace('case 0: return x + 2;', 'case 0: return x + 9;'));
+    writeFileSync(formsFile, formsSource());
+    run = dp('match', VERSION, formsFile);
+    const twinLines = run.out.split('\n').filter(line => line.includes('Use twin'));
+    check(run.status === 0 && twinLines.length === 1
+      && new RegExp(`^  Use twin  ${weighAt} Weigh[A-D]: 4 forms of it have differed\\. When its C does what the original does, stop changing it to get the same bytes, put it in the version's own files, and prove it by the same memory: npm run dp -- twin ${VERSION} ${weighAt}$`).test(twinLines[0]),
+    `a file from outside with four wrong forms of Weigh under names of their own prints one Use twin line: ${twinLines.join(' | ')}`);
+    writeFileSync(formsFile, mixedSource);
+    run = dp('match', VERSION, formsFile);
+    check(run.status === 0 && !run.out.includes('Use twin') && new RegExp(`The same {2}${weighAt} WeighC`).test(run.out), 'and none when one of its forms is the right one');
+    writeFileSync(programFile, rightProgram);
     run = dp('match', VERSION, 'Weigh');
     const listing = join(LOCAL, 'match', VERSION, `${hex8(where.get('Weigh').address)}.txt`);
     check(run.status === 0 && new RegExp(`The same {2}0x${hex8(where.get('Weigh').address)} Weigh`).test(run.out) && existsSync(listing) && readFileSync(listing, 'utf8').includes('jr      $ra'),
