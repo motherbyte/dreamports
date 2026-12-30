@@ -1923,7 +1923,7 @@ static void draw_clips(dp_catalog_ui *ui, uint32_t *fb, int fb_w, int fb_h, int 
   for (int i = 0; i < 3; i++) {
     dp_ui_clip *c = order[i];
     /* the row's recording, carried with the picture, shows on the page */
-    int here = c->video && c->game == game && (c->page == page || (page && c == &ui->clip_held));
+    int here = clip_active(c) && c->game == game && (c->page == page || (page && c == &ui->clip_held));
     if (!here || c->level <= 0.0f) continue;
     dp_media_frame f;
     if (!clip_frame(c, &f)) continue;
@@ -1932,7 +1932,7 @@ static void draw_clips(dp_catalog_ui *ui, uint32_t *fb, int fb_w, int fb_h, int 
   }
   for (int i = 0; i < 3; i++) {
     dp_ui_clip *c = order[i];
-    if (c->video && c->game == game && c->page == page && c->scan_ms) draw_scan(fb, fb_w, fb_h, sx, sy, sw, sh, c->scan_ms, opacity);
+    if (clip_active(c) && c->game == game && c->page == page && c->scan_ms) draw_scan(fb, fb_w, fb_h, sx, sy, sw, sh, c->scan_ms, opacity);
   }
 }
 
@@ -6130,7 +6130,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
     /* the picture flies back with the game's own still, and what the page played leaves as it lifts off
        (closeView(): endFlight(), stop(showScr), ownStill()) */
     clip_free(&ui->clip_held);
-    if (ui->clip_now.video && ui->clip_now.page) {
+    if (clip_active(&ui->clip_now) && ui->clip_now.page) {
       clip_sleep(&ui->clip_now, CLIP_LIFT_MS);
       clip_move(&ui->clip_old, &ui->clip_now);
     }
@@ -6144,7 +6144,7 @@ static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms)
   int landed = ui->page_phase != 1 || ui->page_ms >= PAGE_HERO_IN_MS;
 
   /* the row's recording, carried with the picture, stops where it lands, and goes once the page's has woken */
-  if (ui->clip_held.video && landed) ui->clip_held.frozen = 1;
+  if (clip_active(&ui->clip_held) && landed) ui->clip_held.frozen = 1;
 
   if (game < 0) {
     if (clip_active(&ui->clip_now)) {
@@ -9998,7 +9998,7 @@ void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat) {
   }
 
   if (prev_cat != cat || (matched_idx >= 0 && matched_idx != old_sel) ||
-      (cat && ui->clip_now.video && (ui->clip_now.game < 0 || (uint32_t)ui->clip_now.game >= cat->count))) {
+      (cat && clip_active(&ui->clip_now) && (ui->clip_now.game < 0 || (uint32_t)ui->clip_now.game >= cat->count))) {
     dp_catalog_ui_clips_off(ui);
     ui->clip_still_game = -1;
   }
