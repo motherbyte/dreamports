@@ -11,6 +11,7 @@
 #include "host.h"
 #include "gles2.h"
 #include "net.h"
+#include "sdl3_canvas.h"
 #include "sdl3_gpu.h"
 
 #include <SDL3/SDL.h>
@@ -137,6 +138,8 @@ struct dp_host {
   int headless;
   dp_gpu_mode gpu_mode;
   dp_gpu_backend *gpu;
+  dp_sdl_canvas *canvas;    /* draws a menu's list (canvas.h) on the graphics card */
+  SDL_Texture *canvas_tex;  /* and the menu it drew last, while that's what the window shows */
   SDL_Texture *gpu_direct_tex;
   void *gpu_direct_handle;
   int gpu_direct_w;
@@ -1606,12 +1609,15 @@ static uint32_t sample_held_keyboard_dir(const bool *keys, int numkeys, uint32_t
   return 0u;
 }
 
+static void take_render_event(dp_host *host, const SDL_Event *ev);
+
 static void sync_held_input_state(dp_host *host) {
   if (!host) return;
   SDL_Event kept[48];
   int kept_count = 0;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
+    take_render_event(host, &ev);
     if (take_window_event(host, &ev)) continue;
     int keep = (ev.type == SDL_EVENT_QUIT ||
                 ev.type == SDL_EVENT_SYSTEM_THEME_CHANGED ||
@@ -1875,6 +1881,13 @@ static void clear_gpu_direct_tex(dp_host *host) {
   host->gpu_direct_scale_mode = -1;
 }
 
+/* the graphics card has lost what it kept, as when a phone puts the launcher away: the next menu is made again */
+static void take_render_event(dp_host *host, const SDL_Event *ev) {
+  if (ev->type != SDL_EVENT_RENDER_TARGETS_RESET && ev->type != SDL_EVENT_RENDER_DEVICE_RESET) return;
+  host->canvas_tex = NULL;
+  dp_sdl_canvas_lost(host->canvas);
+}
+
 static void clear_filter_textures(dp_host *host) {
   if (!host) return;
   if (host->filter_row_tex) {
@@ -1949,6 +1962,11 @@ dp_host *dp_host_open(const dp_host_config *config, char *error_buf, size_t erro
     return NULL;
   }
   if (!host->headless) (void)SDL_EnableScreenSaver();
+  {
+    const char *drawn_by = SDL_GetRendererName(host->renderer);
+    int card = !host->headless && drawn_by && strcmp(drawn_by, SDL_SOFTWARE_RENDERER) != 0;
+    dp_canvas_allow(config->menu_drawing == DP_MENU_DRAWING_AUTO ? card : config->menu_drawing == DP_MENU_DRAWING_CARD);
+  }
 
   host->watch_fn = sdl_lifecycle_watch;
   SDL_AddEventWatch(host->watch_fn, host);
@@ -2498,6 +2516,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
   host->polls++;
   SDL_Event ev;
   while (SDL_PollEvent(&ev)) {
+    take_render_event(host, &ev);
     if (ev.type == SDL_EVENT_QUIT) {
       out->quit = 1;
     } else if (take_window_event(host, &ev)) {
@@ -3254,7 +3273,22 @@ int dp_host_present(dp_host *host, const dp_frame *frame) {
     return present_texture(host, 1);
   }
   host->gpu_direct_active = 0;
-  if (frame->width != host->tex_width || frame->height != host->tex_height) {
+  host->canvas_tex = NULL;
+  if (dp_canvas_on(frame->pixels)) {
+    host->canvas_tex = dp_sdl_canvas_draw(&host->canvas, host->renderer);
+    if (host->canvas_tex) {
+      host->tex_width = frame->width;
+      host->tex_height = frame->height;
+      (void)update_logical_presentation(host);
+      host->has_presented = 1;
+      return present_texture(host, 1);
+    }
+    /* what one card can't draw it won't draw the next time either: the processor does, from here on */
+    dp_canvas_settle(frame->pixels);
+    dp_canvas_allow(0);
+  }
+  if (frame->width != host->tex_width || frame->height != host->tex_height || !host->texture ||
+      frame->width > host->tex_cap_w || frame->height > host->tex_cap_h) {
     if (!apply_presentation(host, frame->width, frame->height)) return 0;
   }
   int stride = frame->stride_pixels > 0 ? frame->stride_pixels : frame->width;
@@ -3580,7 +3614,8 @@ static void draw_display_filter(dp_host *host, SDL_Texture *src_tex, const SDL_F
 
 static int present_texture(dp_host *host, int show) {
   if (host->in_present) return 1;
-  SDL_Texture *src_tex = (host->gpu_direct_active && host->gpu_direct_tex) ? host->gpu_direct_tex : host->texture;
+  SDL_Texture *src_tex = (host->gpu_direct_active && host->gpu_direct_tex) ? host->gpu_direct_tex
+                         : host->canvas_tex ? host->canvas_tex : host->texture;
   if (!src_tex) return 0;
   host->in_present = 1;
   int covered = host->cover_active && host->cover_texture;
@@ -3744,6 +3779,22 @@ static int present_texture(dp_host *host, int show) {
   if (show) SDL_RenderPresent(host->renderer);
   host->in_present = 0;
   return 1;
+}
+
+int dp_host_menu_pixels(dp_host *host, uint32_t *out, int w, int h) {
+  if (!host || !out || !host->canvas_tex || w != host->tex_width || h != host->tex_height) return 0;
+  if (!SDL_SetRenderTarget(host->renderer, host->canvas_tex)) return 0;
+  SDL_Surface *read = SDL_RenderReadPixels(host->renderer, NULL);
+  (void)SDL_SetRenderTarget(host->renderer, NULL);
+  SDL_Surface *rgba = read ? SDL_ConvertSurface(read, SDL_PIXELFORMAT_RGBA32) : NULL;
+  if (read) SDL_DestroySurface(read);
+  int ok = rgba && rgba->w == w && rgba->h == h;
+  for (int y = 0; ok && y < h; y++) {
+    memcpy(out + (size_t)y * (size_t)w, (const uint8_t *)rgba->pixels + (size_t)y * (size_t)rgba->pitch,
+           (size_t)w * sizeof(uint32_t));
+  }
+  if (rgba) SDL_DestroySurface(rgba);
+  return ok;
 }
 
 int dp_host_snapshot(dp_host *host, uint32_t **out_pixels, int *out_w, int *out_h) {
@@ -4722,6 +4773,10 @@ void dp_host_close(dp_host *host) {
     host->gamepad_count = 0;
     /* Destroy wrapped GPU texture BEFORE releasing the GPU backend and its color target. */
     clear_gpu_direct_tex(host);
+    host->canvas_tex = NULL;
+    dp_canvas_allow(0);
+    dp_sdl_canvas_free(&host->canvas);
+    dp_canvas_free();
     dp_gpu_backend_destroy(host->gpu);
     host->gpu = NULL;
     free(host->gpu_readback_buf);

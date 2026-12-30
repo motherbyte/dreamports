@@ -1513,6 +1513,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'labels_bg.c'),
       join(LAUNCHER_DIR, 'label_scenes.c'),
       join(LAUNCHER_DIR, 'setup_ui.c'),
@@ -1529,6 +1530,7 @@ export function buildLauncher(out, { extraObjects = [], rpaths = null } = {}) {
       join(LAUNCHER_DIR, 'host', 'gles2.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3_gpu.c'),
       join(LAUNCHER_DIR, 'host', 'sdl3.c'),
+      join(LAUNCHER_DIR, 'host', 'sdl3_canvas.c'),
       ...resolvedExtra,
       ...libs,
     ]);

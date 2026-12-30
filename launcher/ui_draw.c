@@ -6,6 +6,7 @@
  */
 
 #include "ui_draw.h"
+#include "canvas.h"
 #include "font.h"
 #include "systems_icons.h"
 #include "pixel_icons.h"
@@ -140,6 +141,7 @@ void dp_ui_blend_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int w, int
   if (!fb || fb_w <= 0 || fb_h <= 0 || w <= 0 || h <= 0) return;
   uint32_t a = (rgba >> 24) & 0xFFu;
   if (a == 0u) return;
+  if (dp_canvas_rect(fb, fb_w, fb_h, x, y, w, h, rgba)) return;
 
   int x0 = x, y0 = y, x1 = x + w, y1 = y + h;
   clip_rect(fb_w, fb_h, &x0, &y0, &x1, &y1);
@@ -197,6 +199,8 @@ void dp_ui_draw_dashed_rect(uint32_t *fb, int fb_w, int fb_h, int x, int y, int 
 
 void dp_ui_bg_cache_free(dp_ui_bg_cache *cache) {
   if (!cache) return;
+  dp_canvas_forget(cache->canvas_key);
+  cache->canvas_key = 0u;
   free(cache->pixels);
   cache->pixels = NULL;
   cache->width = 0;
@@ -265,6 +269,8 @@ const uint32_t *dp_ui_page_bg_ensure(
   dp_contrast_mode contrast = dp_theme_get_contrast();
   if (!cache->valid || !cache->pixels || cache->width != w || cache->height != h ||
       cache->mode != mode || cache->contrast != contrast) {
+    dp_canvas_forget(cache->canvas_key);
+    cache->canvas_key = dp_canvas_key();
     uint32_t *buf = (uint32_t *)realloc(cache->pixels, n * sizeof(uint32_t));
     if (!buf) return NULL;
     cache->pixels = buf;
@@ -278,6 +284,12 @@ const uint32_t *dp_ui_page_bg_ensure(
   return cache->pixels;
 }
 
+int dp_ui_page_bg_canvas(uint32_t *fb, int w, int h, const dp_ui_bg_cache *cache) {
+  if (!dp_canvas_on(fb)) return 0;
+  const dp_canvas_pic pic = { cache->canvas_key, 0u, DP_CANVAS_KEPT, w, h, w, cache->pixels, NULL };
+  return dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, 255);
+}
+
 void dp_ui_draw_page_bg(
   uint32_t *fb,
   int w,
@@ -289,9 +301,10 @@ void dp_ui_draw_page_bg(
   if (!fb || w <= 0 || h <= 0 || !pal) return;
   const uint32_t *cached = dp_ui_page_bg_ensure(w, h, pal, mode, cache);
   if (cached) {
-    memcpy(fb, cached, (size_t)w * (size_t)h * sizeof(uint32_t));
+    if (!dp_ui_page_bg_canvas(fb, w, h, cache)) memcpy(fb, cached, (size_t)w * (size_t)h * sizeof(uint32_t));
     return;
   }
+  dp_canvas_settle(fb);
   render_page_bg(fb, w, h, pal, mode);
 }
 
@@ -769,6 +782,7 @@ typedef struct sys_icon_cache_slot {
   uint32_t mk_b3;
   uint32_t *pixels; /* straight RGBA: (a << 24) | (b << 16) | (g << 8) | r */
   uint64_t use_tick;
+  uint64_t canvas_key;
 } sys_icon_cache_slot;
 
 static sys_icon_cache_slot s_sys_icon_cache[SYS_ICON_CACHE_SLOTS];
@@ -858,8 +872,10 @@ static int rasterize_system_icon(
 }
 
 static void composite_system_icon(
+  uint64_t canvas_key,
   uint32_t *fb,
   int fb_w,
+  int fb_h,
   int x,
   int y,
   int size,
@@ -870,6 +886,8 @@ static void composite_system_icon(
   const uint32_t *icon_rgba,
   int opacity
 ) {
+  const dp_canvas_pic pic = { canvas_key, 0u, 0, size, size, size, icon_rgba, NULL };
+  if (dp_canvas_pic_at(fb, fb_w, fb_h, x, y, &pic, 0, 0, size, size, 0u, opacity)) return;
   uint32_t op = (uint32_t)opacity;
   int span = x1 - x0;
   for (int dy = y0; dy < y1; dy++) {
@@ -924,7 +942,7 @@ int dp_ui_draw_system_icon_opacity(
       if (s->pixels && s->entry == entry && s->size == size &&
           s->mk_b1 == b1 && s->mk_b2 == b2 && s->mk_b3 == b3) {
         s->use_tick = ++s_sys_icon_cache_tick;
-        composite_system_icon(fb, fb_w, x, y, size, x0, y0, x1, y1, s->pixels, opacity);
+        composite_system_icon(s->canvas_key, fb, fb_w, fb_h, x, y, size, x0, y0, x1, y1, s->pixels, opacity);
         return 1;
       }
       if (!s->pixels) {
@@ -954,14 +972,15 @@ int dp_ui_draw_system_icon_opacity(
     slot->mk_b2 = b2;
     slot->mk_b3 = b3;
     slot->use_tick = ++s_sys_icon_cache_tick;
-    composite_system_icon(fb, fb_w, x, y, size, x0, y0, x1, y1, slot->pixels, opacity);
+    slot->canvas_key = dp_canvas_key();
+    composite_system_icon(slot->canvas_key, fb, fb_w, fb_h, x, y, size, x0, y0, x1, y1, slot->pixels, opacity);
     return 1;
   }
 
   uint32_t *tmp = (uint32_t *)malloc((size_t)size * (size_t)size * sizeof(uint32_t));
   if (!tmp) return 0;
   int ok = rasterize_system_icon(entry, size, b1, b2, b3, tmp);
-  if (ok) composite_system_icon(fb, fb_w, x, y, size, x0, y0, x1, y1, tmp, opacity);
+  if (ok) composite_system_icon(dp_canvas_key(), fb, fb_w, fb_h, x, y, size, x0, y0, x1, y1, tmp, opacity);
   free(tmp);
   return ok;
 }
@@ -1667,7 +1686,7 @@ void dp_ui_fade_buf_free(dp_ui_fade_buf *buf) {
 
 void dp_ui_fade_capture(
   dp_ui_fade_buf *buf,
-  const uint32_t *fb,
+  uint32_t *fb,
   int fb_w,
   int fb_h,
   int x,
@@ -1716,6 +1735,12 @@ void dp_ui_fade_capture(
   buf->w = cw;
   buf->top_h = tp;
   buf->bot_h = bp;
+  if (dp_canvas_on(fb)) {
+    /* what is under the whole of it: only its two edges are brought back */
+    buf->kept = (uint8_t)dp_canvas_keep((uint32_t *)fb, x0, y0, cw, ch);
+    return;
+  }
+  buf->kept = 0u;
   for (int r = 0; r < tp; r++) {
     memcpy(buf->pixels + (size_t)r * (size_t)cw,
            fb + (size_t)(y0 + r) * (size_t)fb_w + x0,
@@ -1729,7 +1754,7 @@ void dp_ui_fade_capture(
 }
 
 void dp_ui_fade_apply(
-  const dp_ui_fade_buf *buf,
+  dp_ui_fade_buf *buf,
   uint32_t *fb,
   int fb_w,
   int fb_h,
@@ -1752,6 +1777,13 @@ void dp_ui_fade_apply(
 
   int tp = buf->top_h;
   int bp = buf->bot_h;
+  if (buf->kept) {
+    for (int r = 0; r < tp; r++) dp_canvas_mix(fb, x0, y0 + r, cw, 1, 255 - ((r * 2 + 1) * 255 + tp) / (tp * 2));
+    for (int r = 0; r < bp; r++) dp_canvas_mix(fb, x0, y1 - 1 - r, cw, 1, 255 - ((r * 2 + 1) * 255 + bp) / (bp * 2));
+    dp_canvas_drop(fb);
+    buf->kept = 0u;
+    return;
+  }
   for (int r = 0; r < tp; r++) {
     int ry = y0 + r;
     if (ry < 0 || ry >= fb_h) continue;

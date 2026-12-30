@@ -385,6 +385,7 @@ test('copy verification, streaming SHA-1 across cartridges and discs, and store 
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'theme.c'),
       '-lm',
     ]);

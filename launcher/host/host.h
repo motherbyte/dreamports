@@ -25,6 +25,14 @@ extern "C" {
 typedef struct dp_host dp_host;
 
 /** Startup configuration handed to dp_host_open(). */
+/** Who draws the menus: the graphics card in a window that has one, and the processor otherwise; or either, asked for
+ *  by hand (`--draw-menus`), with SDL's own renderer standing in for the card in a test. */
+typedef enum dp_menu_drawing {
+  DP_MENU_DRAWING_AUTO = 0,
+  DP_MENU_DRAWING_PROCESSOR = 1,
+  DP_MENU_DRAWING_CARD = 2
+} dp_menu_drawing;
+
 typedef struct dp_host_config {
   const char *title;
   int screen_width;
@@ -44,6 +52,7 @@ typedef struct dp_host_config {
   const dp_console_controls *controls;
   uint32_t clear_rgba;
   dp_gpu_mode gpu_mode;
+  dp_menu_drawing menu_drawing;
   dp_touch_mode touch_mode;
   int touch_opacity;
   int touch_controls_active;
@@ -156,6 +165,12 @@ int dp_host_present_again(dp_host *host);
  * transition's night is (never mutating `frame->pixels`).
  */
 int dp_host_set_cover(dp_host *host, const dp_frame *cover);
+
+/**
+ * Reads the menu the graphics card drew last (canvas.h) into `out`, `w` by `h`, for tests. Returns 0 when the last one
+ * wasn't drawn by it, or isn't that size: then the frame's own pixels are the menu.
+ */
+int dp_host_menu_pixels(dp_host *host, uint32_t *out, int w, int h);
 
 /**
  * Draws the last framebuffer again with all that lies over it and hands back what the window then shows, as

@@ -112,6 +112,7 @@ function buildIconDumper(workDir) {
     '-o', bin,
     join(HERE, 'icon_dump.c'),
     join(LAUNCHER_DIR, 'mark.c'),
+    join(LAUNCHER_DIR, 'canvas.c'),
     join(LAUNCHER_DIR, 'media.c'),
     join(LAUNCHER_DIR, 'theme.c'),
     '-lm',

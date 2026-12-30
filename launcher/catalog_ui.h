@@ -42,6 +42,8 @@ typedef struct dp_catalog_thumb_slot {
   int dst_h;
   int corner_radius;
   uint32_t last_used;
+  uint64_t canvas_key; /* the graphics card's name for it, and how often it was filled (canvas.h) */
+  uint32_t canvas_gen;
   uint32_t pixels[DP_CATALOG_THUMB_MAX_W * DP_CATALOG_THUMB_MAX_H];
 } dp_catalog_thumb_slot;
 
@@ -49,6 +51,8 @@ typedef struct dp_catalog_glow_slot {
   int rx;
   int ry;
   int max_alpha;
+  uint64_t canvas_key; /* as a still's */
+  uint32_t canvas_gen;
   uint8_t alpha[DP_CATALOG_GLOW_MAX_W * DP_CATALOG_GLOW_MAX_H];
 } dp_catalog_glow_slot;
 
@@ -125,6 +129,7 @@ typedef struct dp_ui_clip {
   char name[96];       /* the recording, as dp_catalog_game.clip */
   uint32_t *rgba;      /* the frame on show, as pixels */
   int rgba_frame;      /* which frame those pixels are, -1 none yet */
+  uint32_t rgba_gen;   /* a number for those pixels no other frame of any recording has */
   uint64_t t_ms;       /* how long it has played */
   float level;         /* how much of it shows over the still, 0 to 1 */
   uint32_t fade_ms;    /* how long a fade takes, in or out */

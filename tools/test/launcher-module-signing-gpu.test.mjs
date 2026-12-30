@@ -134,6 +134,7 @@ DP_MODULE_API int dp_module_describe(uint32_t host, uint32_t *mod, const dp_modu
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'verify.c'),
       join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'net.c'),
@@ -1165,7 +1166,7 @@ test("The host's cover lies over a running game, and each transition's half over
       '-I', LAUNCHER_DIR,
       ...sdl.cflags,
       '-o', out,
-      ...['test_cover.c', 'host/sdl3.c', 'host/sdl3_gpu.c', 'host/gles2.c', 'gpu.c', 'mark.c', 'media.c', 'audio.c', 'controls.c', 'theme.c', 'touch_ui.c']
+      ...['test_cover.c', 'canvas.c', 'host/sdl3.c', 'host/sdl3_canvas.c', 'host/sdl3_gpu.c', 'host/gles2.c', 'gpu.c', 'mark.c', 'media.c', 'audio.c', 'controls.c', 'theme.c', 'touch_ui.c']
         .map(file => join(LAUNCHER_DIR, ...file.split('/'))),
       ...sdl.libs,
       '-lm',

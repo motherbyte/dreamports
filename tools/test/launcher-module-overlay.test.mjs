@@ -47,6 +47,7 @@ test('launcher overlay UIs and Inspect ViewBar render at native 1280x760 with Mo
       join(LAUNCHER_DIR, 'report_ui.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'mark.c'),
       join(LAUNCHER_DIR, 'loader.c'),

@@ -9,6 +9,7 @@
  */
 
 #include "catalog_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -1563,6 +1564,8 @@ static void draw_glow_halo(
     slot->rx = rx;
     slot->ry = ry;
     slot->max_alpha = max_alpha;
+    if (!slot->canvas_key) slot->canvas_key = dp_canvas_key();
+    slot->canvas_gen++;
     for (int oy = -ry; oy <= ry; oy++) {
       float dy = (float)oy / (float)ry;
       uint8_t *arow = slot->alpha + (size_t)(oy + ry) * (size_t)gw;
@@ -1580,6 +1583,8 @@ static void draw_glow_halo(
       }
     }
   }
+  const dp_canvas_pic pic = { slot->canvas_key, slot->canvas_gen, 0, gw, ry * 2 + 1, gw, NULL, slot->alpha };
+  if (dp_canvas_pic_at(fb, w, h, cx - rx, cy - ry, &pic, 0, 0, gw, ry * 2 + 1, glow_col, (level * 255 + 128) / 256)) return;
   for (int y = y0; y <= y1; y++) {
     const uint8_t *arow = slot->alpha + (size_t)(y - (cy - ry)) * (size_t)gw;
     uint32_t *row = fb + (size_t)y * (size_t)w;
@@ -1588,6 +1593,70 @@ static void draw_glow_halo(
       if (a > 0u) row[x] = blend_over(row[x], glow_col, a);
     }
   }
+}
+
+/* Pictures at the size they show, for the graphics card: a recording's frame, and a still too large for the slots below.
+   One to a picture, made again as its size or its frame changes. */
+#define SCALED_PICS 6
+static struct {
+  const uint32_t *src;
+  int sw, sh, dw, dh;
+  uint32_t src_gen;
+  uint32_t used;
+  uint64_t key;
+  uint32_t gen;
+  uint32_t *px;
+  size_t cap;
+} s_scaled[SCALED_PICS];
+static uint32_t s_scaled_tick;
+
+static void scaled_forget(void) {
+  for (int i = 0; i < SCALED_PICS; i++) {
+    free(s_scaled[i].px);
+    memset(&s_scaled[i], 0, sizeof s_scaled[i]);
+  }
+}
+
+/* draws `src` at `dw` by `dh` on a picture whose list is open (canvas.h), sample for sample as it's drawn by hand;
+   `opaque` as a recording's frame is. Returns 0 when it isn't open. */
+static int canvas_scaled(uint32_t *fb, int fb_w, int fb_h, int dx, int dy, int dw, int dh, const dp_media_frame *src,
+                         uint32_t src_gen, int opaque, int opacity) {
+  if (!dp_canvas_on(fb)) return 0;
+  if (src->width <= 0 || src->height <= 0 || dx >= fb_w || dy >= fb_h || dx + dw <= 0 || dy + dh <= 0) return 1;
+  int at = 0;
+  for (int i = 0; i < SCALED_PICS; i++) {
+    if (s_scaled[i].src == src->pixels) {
+      at = i;
+      break;
+    }
+    if (s_scaled[i].used < s_scaled[at].used) at = i;
+  }
+  s_scaled[at].used = ++s_scaled_tick;
+  if (s_scaled[at].src != src->pixels || s_scaled[at].sw != src->width || s_scaled[at].sh != src->height ||
+      s_scaled[at].dw != dw || s_scaled[at].dh != dh || s_scaled[at].src_gen != src_gen) {
+    size_t n = (size_t)dw * (size_t)dh;
+    if (n > s_scaled[at].cap) {
+      uint32_t *px = (uint32_t *)realloc(s_scaled[at].px, n * sizeof(uint32_t));
+      if (!px) return 1;
+      s_scaled[at].px = px;
+      s_scaled[at].cap = n;
+    }
+    for (int y = 0; y < dh; y++) {
+      const uint32_t *srow = src->pixels + (size_t)((y * src->height) / dh) * (size_t)src->width;
+      uint32_t *drow = s_scaled[at].px + (size_t)y * (size_t)dw;
+      for (int x = 0; x < dw; x++) drow[x] = srow[(x * src->width) / dw] | (opaque ? 0xFF000000u : 0u);
+    }
+    if (!s_scaled[at].key) s_scaled[at].key = dp_canvas_key();
+    s_scaled[at].gen++;
+    s_scaled[at].src = src->pixels;
+    s_scaled[at].sw = src->width;
+    s_scaled[at].sh = src->height;
+    s_scaled[at].dw = dw;
+    s_scaled[at].dh = dh;
+    s_scaled[at].src_gen = src_gen;
+  }
+  const dp_canvas_pic pic = { s_scaled[at].key, s_scaled[at].gen, 0, dw, dh, dw, s_scaled[at].px, NULL };
+  return dp_canvas_pic_at(fb, fb_w, fb_h, dx, dy, &pic, 0, 0, dw, dh, 0u, opacity);
 }
 
 static const dp_catalog_thumb_slot *get_cached_thumb(
@@ -1624,6 +1693,8 @@ static const dp_catalog_thumb_slot *get_cached_thumb(
     slot->dst_w = dw;
     slot->dst_h = dh;
     slot->corner_radius = 0;
+    if (!slot->canvas_key) slot->canvas_key = dp_canvas_key();
+    slot->canvas_gen++;
     for (int ry = 0; ry < dh; ry++) {
       int sy = (ry * src->height) / dh;
       if (sy >= src->height) sy = src->height - 1;
@@ -1660,6 +1731,7 @@ static void blit_thumb_opacity(
   int y1 = dy + dh > fb_h ? fb_h : dy + dh;
   if (!slot) {
     if (src->width <= 0 || src->height <= 0) return;
+    if (canvas_scaled(fb, fb_w, fb_h, dx, dy, dw, dh, src, 0u, 0, opacity)) return;
     for (int y = y0; y < y1; y++) {
       int sy = ((y - dy) * src->height) / dh;
       if (sy >= src->height) sy = src->height - 1;
@@ -1677,6 +1749,8 @@ static void blit_thumb_opacity(
     }
     return;
   }
+  const dp_canvas_pic pic = { slot->canvas_key, slot->canvas_gen, 0, dw, dh, dw, slot->pixels, NULL };
+  if (dp_canvas_pic_at(fb, fb_w, fb_h, dx, dy, &pic, 0, 0, dw, dh, 0u, opacity)) return;
   for (int y = y0; y < y1; y++) {
     const uint32_t *srow = slot->pixels + (size_t)(y - dy) * (size_t)dw;
     uint32_t *drow = fb + (size_t)y * (size_t)fb_w;
@@ -1713,6 +1787,8 @@ static int clip_has_frame(const dp_ui_clip *c) {
   if (c->async_video) return c->async_ready ? 1 : 0;
   return c->video && dp_video_current(c->video) >= 0;
 }
+
+static uint32_t s_clip_gen;
 
 static void clip_free(dp_ui_clip *c) {
   dp_video_close(c->video);
@@ -1810,6 +1886,7 @@ static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
       }
       if (c->rgba && c->rgba_frame != af.frame_index) {
         memcpy(c->rgba, af.rgba, need * sizeof(uint32_t));
+        c->rgba_gen = ++s_clip_gen;
         c->rgba_frame = af.frame_index;
       }
       if (c->rgba) c->async_ready = 1;
@@ -1840,6 +1917,7 @@ static const dp_media_frame *clip_frame(dp_ui_clip *c, dp_media_frame *out) {
   if (c->rgba_frame != cur) {
     dp_video_to_rgba(c->video, c->rgba, dp_video_width(c->video));
     c->rgba_frame = cur;
+    c->rgba_gen = ++s_clip_gen;
   }
   out->pixels = c->rgba;
   out->width = dp_video_width(c->video);
@@ -1849,8 +1927,9 @@ static const dp_media_frame *clip_frame(dp_ui_clip *c, dp_media_frame *out) {
 
 /* draws a frame as blit_thumb_opacity() draws a still in the same place, sample for sample, so it sits on its still */
 static void blit_live(uint32_t *fb, int fb_w, int fb_h, int dx, int dy, int dw, int dh, const dp_media_frame *src,
-                      int opacity) {
+                      uint32_t src_gen, int opacity) {
   if (!src || !src->pixels || dw <= 0 || dh <= 0 || opacity <= 0) return;
+  if (canvas_scaled(fb, fb_w, fb_h, dx, dy, dw, dh, src, src_gen, 1, opacity)) return;
   int x0 = dx < 0 ? 0 : dx;
   int y0 = dy < 0 ? 0 : dy;
   int x1 = dx + dw > fb_w ? fb_w : dx + dw;
@@ -1912,6 +1991,7 @@ static void draw_scan(uint32_t *fb, int fb_w, int fb_h, int sx, int sy, int sw, 
     double a = f < 0.9 ? 0.34 * (f / 0.9) : 0.9;
     int ai = (int)(a * alpha * (double)opacity + 0.5);
     if (ai <= 0) continue;
+    if (dp_canvas_rect(fb, fb_w, fb_h, x0, y, x1 - x0, 1, 0x00FFFFFFu | ((uint32_t)(ai > 255 ? 255 : ai) << 24))) continue;
     uint32_t *row = fb + (size_t)y * (size_t)fb_w;
     for (int x = x0; x < x1; x++) row[x] = blend_over(row[x], 0xFFFFFFFFu, (uint8_t)(ai > 255 ? 255 : ai));
   }
@@ -1929,7 +2009,7 @@ static void draw_clips(dp_catalog_ui *ui, uint32_t *fb, int fb_w, int fb_h, int 
     dp_media_frame f;
     if (!clip_frame(c, &f)) continue;
     dp_media_frame view = cover ? cover_view(&f, sw, sh) : f;
-    blit_live(fb, fb_w, fb_h, sx, sy, sw, sh, &view, (int)(c->level * (float)opacity + 0.5f));
+    blit_live(fb, fb_w, fb_h, sx, sy, sw, sh, &view, c->rgba_gen, (int)(c->level * (float)opacity + 0.5f));
   }
   for (int i = 0; i < 3; i++) {
     dp_ui_clip *c = order[i];
@@ -2951,7 +3031,11 @@ static double inside_shift(const dp_catalog_ui *ui) {
 #define FADE_BOX_H 64
 static uint32_t s_fade_under[FADE_BOX_W * FADE_BOX_H];
 
-static void fade_box_keep(const uint32_t *fb, int fw, int fh, int x, int y, int w, int h) {
+static void fade_box_keep(uint32_t *fb, int fw, int fh, int x, int y, int w, int h) {
+  if (dp_canvas_on(fb)) {
+    (void)dp_canvas_keep(fb, x, y, w, h);
+    return;
+  }
   for (int j = 0; j < h && j < FADE_BOX_H; j++) {
     for (int i = 0; i < w && i < FADE_BOX_W; i++) {
       int px = x + i, py = y + j;
@@ -2962,6 +3046,11 @@ static void fade_box_keep(const uint32_t *fb, int fw, int fh, int x, int y, int 
 
 static void fade_box_mix(uint32_t *fb, int fw, int fh, int x, int y, int w, int h, int opacity) {
   if (opacity >= 255) return;
+  if (dp_canvas_on(fb)) {
+    dp_canvas_mix(fb, x, y, w, h, 255 - opacity);
+    dp_canvas_drop(fb);
+    return;
+  }
   for (int j = 0; j < h && j < FADE_BOX_H; j++) {
     for (int i = 0; i < w && i < FADE_BOX_W; i++) {
       int px = x + i, py = y + j;
@@ -5895,6 +5984,9 @@ void dp_catalog_ui_set_quit_confirm(dp_catalog_ui *ui, int enabled) {
 
 void dp_catalog_ui_free(dp_catalog_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
+  scaled_forget();
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap_px = 0;
@@ -6001,6 +6093,7 @@ void dp_catalog_ui_set_size(dp_catalog_ui *ui, int width, int height) {
     return;
   }
   if ((int)need > ui->dyn_cap_px) {
+    dp_canvas_close(ui->dyn_pixels);
     uint32_t *nbuf = (uint32_t *)realloc(ui->dyn_pixels, need * sizeof(uint32_t));
     if (!nbuf) return;
     ui->dyn_pixels = nbuf;
@@ -6870,6 +6963,7 @@ static void draw_bar_scrims(uint32_t *fb, int W, int H, int top_h, int bot_h, ui
                           : ((212 * level * (t_end - y)) / (256 * t_fade));
     if (a <= 0) continue;
     if (a > 255) a = 255;
+    if (dp_canvas_rect(fb, W, H, 0, y, W, 1, rgba_with_alpha(page_col, (uint8_t)a))) continue;
     uint32_t ua = (uint32_t)a;
     uint32_t inv = 255u - ua;
     uint32_t pr = p_r * ua, pg = p_g * ua, pb = p_b * ua;
@@ -6893,6 +6987,7 @@ static void draw_bar_scrims(uint32_t *fb, int W, int H, int top_h, int bot_h, ui
                           : ((196 * level * (y - b_start + 1)) / (256 * b_fade));
     if (a <= 0) continue;
     if (a > 255) a = 255;
+    if (dp_canvas_rect(fb, W, H, 0, y, W, 1, rgba_with_alpha(page_col, (uint8_t)a))) continue;
     uint32_t ua = (uint32_t)a;
     uint32_t inv = 255u - ua;
     uint32_t pr = p_r * ua, pg = p_g * ua, pb = p_b * ua;
@@ -7159,7 +7254,12 @@ static void render_scene(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb,
       int clip_x1 = px + pw - 4; if (clip_x1 > W) clip_x1 = W;
       int clip_y0 = py_box + 2; if (clip_y0 < 0) clip_y0 = 0;
       int clip_y1 = py_box + ph - 2; if (clip_y1 > H) clip_y1 = H;
-      if (clip_x1 > clip_x0 && clip_y1 > clip_y0) {
+      if (clip_x1 > clip_x0 && clip_y1 > clip_y0 && dp_canvas_on(fb)) {
+        dp_canvas_clip(fb, clip_x0, clip_y0, clip_x1 - clip_x0, clip_y1 - clip_y0);
+        draw_nameplate_lines(fb, W, H, tx, ty, lay.np_text_w, lay.np_l1_lines,
+                             lay.np_key_w > 0, l1, l2, l3, np_ink, np_dim, np_blue);
+        dp_canvas_unclip(fb);
+      } else if (clip_x1 > clip_x0 && clip_y1 > clip_y0) {
         int bx0 = tx < clip_x0 ? tx : clip_x0; if (bx0 < 0) bx0 = 0;
         int bx1 = tx + lay.np_text_w + 16; if (bx1 < clip_x1) bx1 = clip_x1; if (bx1 > W) bx1 = W;
         int by0 = ty - 4; if (by0 > clip_y0) by0 = clip_y0; if (by0 < 0) by0 = 0;
@@ -7430,9 +7530,10 @@ static void page_layer(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, i
     return;
   }
 
-  uint32_t *S = ui->page_s;
+  int listed = dp_canvas_group_begin(fb);
+  uint32_t *S = listed ? fb : ui->page_s;
   int bw = bx1 - bx0;
-  for (int y = by0; y < by1; y++) {
+  for (int y = by0; y < by1 && !listed; y++) {
     int sy = y + dy < 0 ? 0 : (y + dy >= H ? H - 1 : y + dy);
     const uint32_t *src = fb + (size_t)sy * (size_t)W;
     uint32_t *dst = S + (size_t)y * (size_t)W;
@@ -7451,6 +7552,12 @@ static void page_layer(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t *fb, i
   if (parts & (PAGE_HERO | PAGE_GATE | PAGE_WORDS)) render_inspect_view(ui, cat, &lay, pal, S, parts, from, flown);
   if (parts & PAGE_BACK) render_page_back(ui, &lay, pal, S);
   page_state_back(ui, &was);
+
+  if (listed) {
+    dp_canvas_group_put(fb, bx0, by0, bw, by1 - by0, dx, dy, opacity);
+    dp_canvas_group_end(fb);
+    return;
+  }
 
   uint8_t a = (uint8_t)(opacity > 255 ? 255 : opacity);
   int dst_y0 = by0 + dy; if (dst_y0 < 0) dst_y0 = 0;
@@ -7512,10 +7619,11 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
   uint32_t *fb = NULL;
   int W = 0, H = 0;
   canvas_dims(ui, &fb, &W, &H);
+  int listed = dp_canvas_begin(fb, W, H);
 
   /* the page coming or going is put together from layers, which need two more pictures the size of the window */
   int moving = ui->page_phase != 0 && ui->managed_allocs && cat && ui->page_game >= 0 && (uint32_t)ui->page_game < cat->count;
-  if (moving && ui->page_cap_px < W * H) {
+  if (moving && !listed && ui->page_cap_px < W * H) {
     uint32_t *a = (uint32_t *)realloc(ui->page_a, (size_t)W * (size_t)H * sizeof(uint32_t));
     if (a) ui->page_a = a;
     uint32_t *sb = (uint32_t *)realloc(ui->page_s, (size_t)W * (size_t)H * sizeof(uint32_t));
@@ -7542,12 +7650,16 @@ void dp_catalog_ui_render(dp_catalog_ui *ui, const dp_catalog *cat, dp_frame *ou
       ui->pane = pane;
     }
     if (m < 1.0) {
-      uint32_t *ground = m > 0.0 ? ui->page_a : fb;
+      uint32_t *ground = m > 0.0 && !listed ? ui->page_a : fb;
+      if (listed && m > 0.0) (void)dp_canvas_keep(fb, 0, 0, W, H);
       page_state was;
       page_state_put(ui, &was);
       render_scene(ui, cat, ground, W, H, 0, -1);
       page_state_back(ui, &was);
-      if (m > 0.0) {
+      if (listed && m > 0.0) {
+        dp_canvas_mix(fb, 0, 0, W, H, (int)(m * 255.0 + 0.5));
+        dp_canvas_drop(fb);
+      } else if (m > 0.0) {
         uint8_t a = (uint8_t)(m * 255.0 + 0.5);
         size_t n = (size_t)W * (size_t)H;
         for (size_t i = 0; i < n; i++) {
@@ -9977,6 +10089,7 @@ void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat) {
 
   ui->cat = cat;
 
+  scaled_forget();
   /* Invalidate thumbnail slots whose source pixel pointers are no longer present in `cat` */
   for (int i = 0; i < DP_CATALOG_THUMB_SLOTS; i++) {
     const uint32_t *sp = ui->thumb_cache[i].src_pixels;

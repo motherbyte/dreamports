@@ -6,6 +6,7 @@
  */
 
 #include "mark.h"
+#include "canvas.h"
 #include "mark_poses_data.h"
 #include "tokens.h"
 
@@ -831,6 +832,8 @@ struct dp_mark_morph {
   uint8_t *body_mask;
   int scratch_side;
   int scratch_valid;
+  uint64_t canvas_key; /* the graphics card's name for the picture, and how often it was drawn anew (canvas.h) */
+  uint32_t canvas_gen;
   dp_logo_pose cached_pose;
   dp_logo_colour cached_colour;
   dp_theme_mode cached_mode;
@@ -1653,6 +1656,8 @@ static void mm_rasterize_look(
 
 /* Composite premultiplied scratch canvas onto dst with calm_alpha */
 static void mm_composite_premul(
+  uint64_t canvas_key,
+  uint32_t canvas_gen,
   const uint32_t *scratch,
   int size,
   float calm_alpha,
@@ -1665,6 +1670,8 @@ static void mm_composite_premul(
   uint32_t ca = (uint32_t)(calm_alpha * 255.0f + 0.5f);
   if (ca == 0u) return;
   if (ca > 255u) ca = 255u;
+  const dp_canvas_pic pic = { canvas_key, canvas_gen, DP_CANVAS_PREMUL, size, size, size, scratch, NULL };
+  if (dp_canvas_pic_at(dst, dst_w, dst_h, x, y, &pic, 0, 0, size, size, 0u, (int)ca)) return;
   int sy0 = (y < 0) ? -y : 0;
   int sx0 = (x < 0) ? -x : 0;
   int sy1 = (y + size > dst_h) ? (dst_h - y) : size;
@@ -1715,6 +1722,7 @@ typedef struct mark_cache_slot {
   int mode;
   int alone;
   uint64_t use_tick;
+  uint64_t canvas_key;
 } mark_cache_slot;
 
 static mark_cache_slot s_mark_cache[DP_MARK_CACHE_SLOTS];
@@ -1784,7 +1792,7 @@ void dp_mark_draw(
       mark_cache_slot *e = &s_mark_cache[i];
       if (e->pixels && e->size == size && e->pose == pi && e->colour == ci && e->mode == mi && e->alone == ai) {
         e->use_tick = ++s_mark_cache_tick;
-        mm_composite_premul(e->pixels, size, 1.0f, dst, dst_w, dst_h, x, y);
+        mm_composite_premul(e->canvas_key, 0u, e->pixels, size, 1.0f, dst, dst_w, dst_h, x, y);
         return;
       }
       if (!e->pixels) {
@@ -1812,7 +1820,8 @@ void dp_mark_draw(
         slot->mode = mi;
         slot->alone = ai;
         slot->use_tick = ++s_mark_cache_tick;
-        mm_composite_premul(slot->pixels, size, 1.0f, dst, dst_w, dst_h, x, y);
+        slot->canvas_key = dp_canvas_key();
+        mm_composite_premul(slot->canvas_key, 0u, slot->pixels, size, 1.0f, dst, dst_w, dst_h, x, y);
         return;
       }
       if (buf != slot->pixels) free(buf);
@@ -1826,7 +1835,7 @@ void dp_mark_draw(
   uint32_t *scratch = (uint32_t *)malloc(npx * sizeof(uint32_t));
   if (scratch) {
     if (mm_rasterize_into(&s_pose_looks[pi], &mp, ai, scratch, size)) {
-      mm_composite_premul(scratch, size, 1.0f, dst, dst_w, dst_h, x, y);
+      mm_composite_premul(dp_canvas_key(), 0u, scratch, size, 1.0f, dst, dst_w, dst_h, x, y);
     }
     free(scratch);
   }
@@ -1871,6 +1880,8 @@ void dp_mark_morph_draw(
                     m->cached_colour != m->target_colour ||
                     m->cached_mode != m->target_mode;
   if (need_raster) {
+    if (!m->canvas_key) m->canvas_key = dp_canvas_key();
+    m->canvas_gen++;
     mm_rasterize_look(&m->now, &m->pal_now, 0,
                       m->scratch, m->cov_buf, m->body_mask, m->fluke_pts, size);
     if (!active) {
@@ -1883,5 +1894,5 @@ void dp_mark_morph_draw(
     }
   }
 
-  mm_composite_premul(m->scratch, size, m->calm_alpha, dst, dst_w, dst_h, x, y);
+  mm_composite_premul(m->canvas_key, m->canvas_gen, m->scratch, size, m->calm_alpha, dst, dst_w, dst_h, x, y);
 }

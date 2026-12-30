@@ -42,6 +42,7 @@ export function verifyRealSeeds({ work = join(LOCAL, 'tmp', `radicle-seed-${proc
       join(LAUNCHER_DIR, 'media.c'),
       join(LAUNCHER_DIR, 'font.c'),
       join(LAUNCHER_DIR, 'ui_draw.c'),
+      join(LAUNCHER_DIR, 'canvas.c'),
       join(LAUNCHER_DIR, 'verify.c'),
       join(LAUNCHER_DIR, 'ed25519.c'),
       join(LAUNCHER_DIR, 'net.c'),

@@ -81,6 +81,7 @@ typedef struct dp_ui_bg_cache {
   dp_theme_mode mode;
   dp_contrast_mode contrast;
   int valid;
+  uint64_t canvas_key; /* the graphics card's name for it (canvas.h) */
 } dp_ui_bg_cache;
 
 void dp_ui_bg_cache_free(dp_ui_bg_cache *cache);
@@ -102,6 +103,10 @@ const uint32_t *dp_ui_page_bg_ensure(
   dp_theme_mode mode,
   dp_ui_bg_cache *cache
 );
+
+/** Draws `cache`, as dp_ui_page_bg_ensure() left it, over a picture whose list is open (canvas.h). Returns 0 when it
+ *  isn't. */
+int dp_ui_page_bg_canvas(uint32_t *fb, int w, int h, const dp_ui_bg_cache *cache);
 
 /**
  * Fills `fb` (`w x h`) with `pal->page` plus the CSS radial `--page-glow` gradient.
@@ -508,6 +513,7 @@ typedef struct dp_ui_fade_buf {
   int w;
   int top_h;
   int bot_h;
+  uint8_t kept; /* what was under it is kept by the graphics card's list (canvas.h), not here */
 } dp_ui_fade_buf;
 
 /** Frees heap memory owned by `buf`. */
@@ -519,7 +525,7 @@ void dp_ui_fade_buf_free(dp_ui_fade_buf *buf);
  */
 void dp_ui_fade_capture(
   dp_ui_fade_buf *buf,
-  const uint32_t *fb,
+  uint32_t *fb,
   int fb_w,
   int fb_h,
   int x,
@@ -535,7 +541,7 @@ void dp_ui_fade_capture(
  * toward the background captured in `buf`, matching CSS `mask-image: linear-gradient(...)`.
  */
 void dp_ui_fade_apply(
-  const dp_ui_fade_buf *buf,
+  dp_ui_fade_buf *buf,
   uint32_t *fb,
   int fb_w,
   int fb_h,
