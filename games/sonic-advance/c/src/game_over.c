@@ -13,6 +13,9 @@
 #include "time.h"
 #include "ui_draw.h"
 #include "game_over.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 
 struct SpriteTurn;
 void TransformSprite(struct Sprite *s, struct SpriteTurn *turn);
@@ -853,15 +856,33 @@ void Task_GameOverLeave(void) {
   gBldRegs.bldCnt = 0xFF;
   gBldRegs.bldY = 0x10;
 
+  TIME(0x08056A94, 0x08056AD4, (player->status & PLAYER_TRACKS) == 0 ? 0x08056ADD : 0x08056AD7, IW, IW, ROM, ROM, IW, IW,
+       IW);
+#ifndef MATCHING
+  if ((player->status & PLAYER_TRACKS) != 0) {
+    TIME(0x08056AD6, 0x08056AD8, (player->status & PLAYER_PAUSED) ? 0x08056ADD : 0x08056ADB);
+    if (!(player->status & PLAYER_PAUSED)) TIME(0x08056ADA, 0x08056ADA, 0x08056C5B);
+  }
+#endif
   if ((player->status & PLAYER_TRACKS) == 0 || (player->status & PLAYER_PAUSED)) {
-    u16 irqEnable, irqMasterEnable, dispStat;
+    u16 irqEnable;
+    // (words, as the registers that hold them, which the save's writing leaves on the stack)
+    u32 irqMasterEnable, dispStat;
 
+    TIME(0x08056ADC, 0x08056ADE, 0x08097919);
     m4aMPlayAllStop();
+    TIME(0x08056AE0, 0x08056AE2, 0x08097DE9);
     m4aSoundVSyncOff();
 
     gFlags |= FLAGS_8000;
     irqEnable = REG_READ16(REG_IE);
+#ifndef MATCHING
+    // (the original keeps it on the stack)
+    gba_stack_store(4, irqEnable, 4);
+#endif
     irqMasterEnable = REG_READ16(REG_IME);
+    // (for the console's time: the instructions before DISPSTAT's read, whose H-blank bit the time decides)
+    TIME(0x08056AE4, 0x08056AFC, 0x08056AFF, IW, 0x04000200, IW, 0x04000208);
     dispStat = REG_READ16(REG_DISPSTAT);
     REG_WRITE16(REG_IE, 0);
     REG_READ16(REG_IE);
@@ -875,6 +896,11 @@ void Task_GameOverLeave(void) {
     DMA_SLOW_STOP(1);
     DMA_SLOW_STOP(2);
     DMA_SLOW_STOP(3);
+    TIME(0x08056AFE, 0x08056B7C, 0x08012D4D, 0x04000004, 0x04000200, 0x04000200, 0x04000208, 0x04000208, 0x04000004,
+         0x04000004, IW, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA, 0x040000BA,
+         0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6, 0x040000C6,
+         0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2, 0x040000D2,
+         0x040000DE, 0x040000DE, 0x040000DE, 0x040000DE, 0x040000DE, 0x040000DE, 0x040000DE);
     WriteSaveGame();
 
     REG_WRITE16(REG_IE, irqEnable);
@@ -884,18 +910,26 @@ void Task_GameOverLeave(void) {
     REG_WRITE16(REG_DISPSTAT, dispStat);
     REG_READ16(REG_DISPSTAT);
 
+    TIME(0x08056B7E, 0x08056B96, 0x08097E65, IW, 0x04000200, 0x04000200, 0x04000208, 0x04000208, 0x04000004, 0x04000004);
     m4aSoundVSyncOn();
     gFlags &= ~FLAGS_8000;
     gDispCnt &= ~DISPCNT_WINDOWS;
 
+    TIME(0x08056B98, 0x08056BB8, screen->goesOn ? 0x08056BBB : 0x08056C39, IW, IW, IW, IW, IW);
     if (screen->goesOn) {
+      TIME(0x08056BBA, 0x08056BC0, 0x08001955);
       LEAVE_THE_ACT();
+      TIME(0x08056BC2, 0x08056BDA, 0x0803DBA1, IW, IW, IW, IW, IW);
       ApplyGameStageSettingsAndStart();
+      TIME(0x08056BDC, 0x08056BDC, 0x08056C5B);
     } else {
+      TIME(0x08056C38, 0x08056C3E, 0x08001955);
       LEAVE_THE_ACT();
+      TIME(0x08056C40, 0x08056C58, 0x0800CFB9, IW, IW, IW, IW, IW);
       CreateSegaLogo();
     }
   }
+  TIME(0x08056C5A, 0x08056C68, BACK);
 }
 
 /** TaskDestructor_GameOverScreen, 0x08056C80: the words' tiles given back, and the screen left white. */

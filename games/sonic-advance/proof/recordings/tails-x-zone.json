@@ -1,7 +1,7 @@
 {
   "about": "From power-on with Tails having reached level 12: to the course select, down to that level and A on it, then running right and jumping, until the boss takes Tails' last life: the game over, and back to the SEGA logo once its song ends.",
   "start": "unlocked=0&tails=12&select=1&given=1710",
-  "frames": 7826,
+  "frames": 7980,
   "held": [
     [0,[]],
     [150,["A"]],
@@ -127,5 +127,5 @@
     [7478,["RIGHT"]]
   ],
   "sets": [{"frame":1710,"address":"0300516A","bytes":2,"value":12}],
-  "clip": {"at":7166,"frames":300}
+  "clip": {"at":7680,"frames":300}
 }
