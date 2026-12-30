@@ -1791,7 +1791,8 @@ static void clip_step(dp_ui_clip *c, uint32_t dt_ms) {
       dp_video_async_advance(c->async_video, c->t_ms);
     }
     dp_video_async_frame af;
-    int pr = dp_video_async_poll_frame(c->async_video, &af);
+    /* stopped, it stays on the frame it had, though the one it was after may only be ready now */
+    int pr = c->frozen && c->async_ready ? 0 : dp_video_async_poll_frame(c->async_video, &af);
     if (pr < 0) {
       clip_free(c);
       return;
@@ -6091,7 +6092,18 @@ static void clips_want(dp_catalog_ui *ui, const dp_catalog *cat, int *game, int 
 }
 
 static void clips_tick(dp_catalog_ui *ui, const dp_catalog *cat, uint32_t dt_ms) {
+  int game_was = ui->clip_now.game, page_was = ui->clip_now.page, playing = clip_active(&ui->clip_now);
+  char name_was[sizeof ui->clip_now.name];
+  memcpy(name_was, ui->clip_now.name, sizeof name_was);
   clip_step(&ui->clip_now, dt_ms);
+  if (playing && !clip_active(&ui->clip_now)) {
+    /* decoded off this thread, a recording this launcher can't play is only found out now: its still stays */
+    clip_free(&ui->clip_held);
+    ui->clip_want_game = game_was;
+    ui->clip_want_page = page_was;
+    snprintf(ui->clip_want_name, sizeof ui->clip_want_name, "%s", name_was);
+    ui->clip_wait_ms = CLIP_NONE;
+  }
   clip_step(&ui->clip_old, dt_ms);
   clip_step(&ui->clip_held, dt_ms);
   if (!cat || !cat->count) return;

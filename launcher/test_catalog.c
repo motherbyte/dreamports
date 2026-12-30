@@ -568,18 +568,35 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
     dp_catalog_ui_tick(ui, catp, 16u);
     CHECK(ui->clip_held.async_video && ui->clip_held.level >= 1.0f, "the row's goes along to the page");
     CHECK(clip_pixels(ui, catp, &ui->clip_held) > 1000u, "drawn on the picture that flies there");
-    int frozen = 0;
+    for (int i = 0; i < 5000 && !ui->clip_held.frozen; i++) tick_off_thread(ui, catp);
+    CHECK(ui->clip_held.frozen, "the row's stops as the picture lands");
+    int stopped_at = ui->clip_held.rgba_frame;
     for (int i = 0; i < 5000 && !ui->clip_now.awake; i++) {
       tick_off_thread(ui, catp);
-      frozen |= ui->clip_held.frozen;
+      CHECK(!ui->clip_held.async_video || ui->clip_held.rgba_frame == stopped_at, "on the frame it had");
     }
-    CHECK(ui->clip_now.awake && frozen, "the row's stops as the picture lands, and the page's wakes");
+    CHECK(ui->clip_now.awake, "and the page's wakes");
     for (int i = 0; i < 16; i++) tick_off_thread(ui, catp);
     CHECK(!ui->clip_held.async_video && ui->clip_now.level >= 1.0f, "which covers it");
     CHECK(clip_pixels(ui, catp, &ui->clip_now) > 1000u, "and it's drawn on the page");
     press(ui, catp, DP_UI_BACK);
     dp_catalog_ui_tick(ui, catp, 16u);
     CHECK(!ui->clip_now.async_video && ui->clip_old.async_video && !ui->clip_old.awake, "closing the page, it fades out");
+
+    /* one that can't be played is found out off the thread too: tried once, it leaves the still */
+    for (int i = 0; i < 5000 && ui->clip_now.level < 1.0f; i++) tick_off_thread(ui, catp);
+    CHECK(ui->clip_now.async_video && !ui->clip_now.page, "the card wakes again");
+    snprintf(catp->games[0].clip, sizeof catp->games[0].clip, "%s", "no-such-recording");
+    press(ui, catp, DP_UI_ACTIVATE);
+    dp_catalog_ui_tick(ui, catp, 16u);
+    CHECK(ui->clip_held.async_video && ui->clip_now.page, "a page whose recording is missing opens with the row's");
+    for (int i = 0; i < 5000 && ui->clip_now.async_video; i++) tick_off_thread(ui, catp);
+    CHECK(!ui->clip_now.async_video && !ui->clip_held.async_video, "which goes once the page's turns out missing");
+    for (int i = 0; i < 60; i++) {
+      tick_off_thread(ui, catp);
+      CHECK(!ui->clip_now.async_video && ui->clip_wait_ms == 0xFFFFFFFFu, "and it isn't tried again and again");
+    }
+    press(ui, catp, DP_UI_BACK);
     dp_catalog_ui_clips_off(ui);
     dp_catalog_ui_set_async_video(ui, 0);
     while (ui->page_phase != 0) dp_catalog_ui_tick(ui, catp, 16u);
