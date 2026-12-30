@@ -1,8 +1,7 @@
 // Twins of ten functions of The Sims's boot program, SLUS_205.73, that switching on and the logos run from
 // 0x00334B48 to 0x00335420: the film library's functions that average rows of a picture, in the console's 128-bit
 // instructions, which the kit has a word for each of (kit/ps2/c/mmi.h). Each is named by its address in the comment
-// above it. Some average into the rows already there, and some stop their rounding towards a sign, as the original's
-// halfword comparisons do.
+// above it. Some average into the rows already there, and three of those round up only a sum above 0.
 
 #include "mmi.h"
 
@@ -31,7 +30,7 @@ typedef struct {
   (sum) = ee_psrlh(ee_paddh(sum, halved_bias), 1); \
 } while (0)
 
-/** 0x00334B48: each row's bytes beside a row's, made halfwords in two quads and averaged, a pair at a time */
+/** 0x00334B48: sixteen bytes of each row, made halfwords in two quads, averaged with the row after, rounded up */
 void blend_rows_00334B48(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -64,8 +63,8 @@ void blend_rows_00334B48(const volatile averaging *how) {
   } while (more);
 }
 
-/** 0x00334C00: eight bytes of each row beside the next eight, averaged with the row before, and the same 64 bytes on
- *  for a second stretch after 128 bytes */
+/** 0x00334C00: eight bytes of each row, made halfwords, averaged with the row before, rounded up, and the same again
+ *  64 bytes on, with its answers 128 bytes on */
 void blend_halves_00334C00(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -103,7 +102,8 @@ void blend_halves_00334C00(const volatile averaging *how) {
   }
 }
 
-/** 0x00334CD0: each row beside the next, its bytes and the bytes a half row along, made halfwords and averaged */
+/** 0x00334CD0: sixteen bytes of each row, made halfwords in two quads, each averaged with the byte after it, rounded
+ *  up */
 void mix_halves_00334CD0(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -136,8 +136,8 @@ void mix_halves_00334CD0(const volatile averaging *how) {
   } while (more);
 }
 
-/** 0x00334D80: eight bytes of each row beside the next eight, the two halves averaged, and the same 64 bytes on for a
- *  second stretch after 128 bytes */
+/** 0x00334D80: eight bytes of each row, made halfwords, each averaged with the byte after it, rounded up, and the
+ *  same again 64 bytes on, with its answers 128 bytes on */
 void blend_eights_00334D80(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -175,8 +175,8 @@ void blend_eights_00334D80(const volatile averaging *how) {
   }
 }
 
-/** 0x00334E38: each row's bytes made halfwords in two quads, each pair of rows summed and the sum added to the pair
- *  before, then divided by four with two added */
+/** 0x00334E38: sixteen bytes of each row, made halfwords in two quads, each averaged with the byte after it and the
+ *  same two of the row before: the four summed, two added, and divided by four */
 void blend_fours_00334E38(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -220,8 +220,9 @@ void blend_fours_00334E38(const volatile averaging *how) {
   } while (more);
 }
 
-/** 0x00334F30: eight bytes of each row beside the next eight, each pair of rows summed and the sum added to the row
- *  before, then divided by four with two added, and the same 64 bytes on for a second stretch after 128 bytes */
+/** 0x00334F30: eight bytes of each row, made halfwords, each averaged with the byte after it and the same two of the
+ *  row before: the four summed, two added, and divided by four, and the same again 64 bytes on, with its answers 128
+ *  bytes on */
 void blend_pairs_00334F30(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -269,8 +270,8 @@ void blend_pairs_00334F30(const volatile averaging *how) {
   }
 }
 
-/** 0x00335030: each row's bytes beside the next row's, made halfwords in two quads, added to the quads already where
- *  the answer goes and averaged */
+/** 0x00335030: sixteen bytes of each row, made halfwords in two quads, averaged with the quads already where the
+ *  answers go, rounded up */
 void add_rows_00335030(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -300,8 +301,8 @@ void add_rows_00335030(const volatile averaging *how) {
   } while (more);
 }
 
-/** 0x003350D0: eight bytes of each row beside the next eight made halfwords, added to the quad already where the
- *  answer goes and halved towards a sign, and the same 64 bytes on for a second stretch after 128 bytes */
+/** 0x003350D0: eight bytes of each row, made halfwords, averaged with the quad already where the answer goes, rounded
+ *  up, and the same again 64 bytes on, with its answers 128 bytes on */
 void add_eights_003350D0(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -336,8 +337,8 @@ void add_eights_003350D0(const volatile averaging *how) {
   }
 }
 
-/** 0x00335260: eight bytes of each row beside the next eight averaged with the row before, added to the quad already
- *  where the answer goes and halved towards a sign, and the same 64 bytes on for a second stretch after 128 bytes */
+/** 0x00335260: eight bytes of each row, made halfwords and averaged with the row before, then with the quad already
+ *  where the answer goes, both rounded up, and the same again 64 bytes on, with its answers 128 bytes on */
 void add_halves_00335260(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
@@ -378,8 +379,8 @@ void add_halves_00335260(const volatile averaging *how) {
   }
 }
 
-/** 0x00335420: eight bytes of each row beside the next eight, the two halves averaged, added to the quad already
- *  where the answer goes and halved towards a sign, and the same 64 bytes on for a second stretch after 128 bytes */
+/** 0x00335420: eight bytes of each row, made halfwords, each averaged with the byte after it, then with the quad
+ *  already where the answer goes, both rounded up, and the same again 64 bytes on, with its answers 128 bytes on */
 void add_pairs_00335420(const volatile averaging *how) {
   uint32_t from = how->from, next = how->from_next, apart = how->apart, to = how->to;
   uint32_t across = how->across;
