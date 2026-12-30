@@ -1,0 +1,20 @@
+{
+  "functions": [
+    ["0801FF94","bytes","231ba264f6a9cc84","4fa5a0c2b71a8cf5"],
+    ["08020080","bytes","bc85492e94cc47b5","67d0361128cc5e80"],
+    ["08020160","bytes","c1e625636252d7bf","bb84bcbf0bafe41f"],
+    ["0802032C","bytes","b99e55f88db21150","6f65a3f620088cbf"],
+    ["080204F8","bytes","6a7daef33cc58154","68556727b74ed0a0"],
+    ["08020500","bytes","6a7daef33cc58154","7ed004c4f9cfef38"],
+    ["08020614","bytes","5e344062aff8855d","1d9d013d49aecd92"],
+    ["08020928","bytes","26acdde5116badbf","d8219f9549f8ba57"],
+    ["08020A1C","bytes","c45fa92c18cd4bac","b7b2a38dc61fd90d"],
+    ["08020B1C","bytes","9a764fe04f1a42ab","9768927e92128ecd"],
+    ["08020C14","bytes","053722141a2ed2a5","8746ca8d1c0a7a41"],
+    ["08020D14","bytes","4633bd12a8ed4832","0c3e999f7931cb5a"],
+    ["08020E68","bytes","cd2b4e1c5c076ef7","edfc8ebb72b19928"],
+    ["08020EFC","bytes","131864b214eac178","be510132d76e0ed7"],
+    ["080211D8","bytes","e0bdaf57bbef2cd7","3dfbf55ba28ab4a4"],
+    ["080214A8","bytes","18bcdbd7366c3895","2a0110e6aaf41f71"]
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "tails-ice-mountain",
+  "recordingFile": "games/sonic-advance/proof/recordings/tails-ice-mountain.json",
+  "recordingSha1": "68ad8556c8213041042bbdf36d5506314a6f24d6",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "692f8af97414562a98087bb73862c2d23dfab932",
+  "measures": {
+    "from": 2440,
+    "to": 2739,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

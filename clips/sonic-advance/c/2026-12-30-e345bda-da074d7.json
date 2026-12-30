@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "character-select-to-course",
+  "recordingFile": "games/sonic-advance/proof/recordings/character-select-to-course.json",
+  "recordingSha1": "5ad0834764032985cfe41297b637e495ba713efc",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "da074d71dff361d7042e0c143738372e1d0ae5c9",
+  "measures": {
+    "from": 2000,
+    "to": 2299,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 4,
+    "same": 63,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-special-stage",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-special-stage.json",
+  "recordingSha1": "33c77bc8be2e32b745ff9699c30e9fd29825d717",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "d33be9e677f6b32014cfe6b03223dc063d446131",
+  "measures": {
+    "from": 0,
+    "to": 299,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 64,
+    "same": 222,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  },
+  "also": [
+    "angel-island-act-2-opening",
+    "course-select-an-emerald-short",
+    "course-select-as-tails",
+    "course-select-the-moon-beaten-elsewhere",
+    "course-select-the-moon-beaten",
+    "course-select-the-moon-open",
+    "knuckles-special-stage",
+    "neo-green-hill-act-2-opening",
+    "neo-green-hill-act-2-run",
+    "secret-base-act-1-first-frames",
+    "secret-base-act-2-first",
+    "sonic-egg-rocket",
+    "tails-special-stage",
+    "x-zone-an-emerald-short",
+    "x-zone-first-frames",
+    "x-zone-the-moon-beaten",
+    "x-zone-the-normal-ending"
+  ]
+}

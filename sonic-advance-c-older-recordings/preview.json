@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/2978-recordings-play-the-menus",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "made": "2026-12-30T20:06:55.120Z",
+  "about": "Sonic Advance's older recordings play the menus in both games, and X Zone is proven from start to end"
+}

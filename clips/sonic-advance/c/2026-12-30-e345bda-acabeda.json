@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-egg-rocket",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-egg-rocket.json",
+  "recordingSha1": "f9ca1292653ed6a1ea77ac0cd8cc83639762f065",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "acabedafaf1c2f84ab702d6c22f58f747a88702d",
+  "measures": {
+    "from": 2576,
+    "to": 2875,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-cosmic-angel",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-cosmic-angel.json",
+  "recordingSha1": "0ad2bb073a3cd917d8bf5f6b34740a45b5a6f51f",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "11e48ca1ed44425022bbfeaa7db809f06f6ee7c1",
+  "measures": {
+    "from": 2600,
+    "to": 2899,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

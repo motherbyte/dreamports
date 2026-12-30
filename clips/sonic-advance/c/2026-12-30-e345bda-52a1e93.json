@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-ice-mountain",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-ice-mountain.json",
+  "recordingSha1": "407ba35f0a26d820dc65b6006156610dd70619c3",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "52a1e93302846de546bb2b684d7fe9fa36ba1754",
+  "measures": {
+    "from": 2480,
+    "to": 2779,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

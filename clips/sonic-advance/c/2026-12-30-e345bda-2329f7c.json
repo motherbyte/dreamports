@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "neo-green-hill-act-2-slope",
+  "recordingFile": "games/sonic-advance/proof/recordings/neo-green-hill-act-2-slope.json",
+  "recordingSha1": "7ef6a34f705b7222450cf0d5dc1b7ab0cfcaaecd",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "2329f7c1681d1042ec0e9c953fb9dfabdde8e0b0",
+  "measures": {
+    "from": 4629,
+    "to": 4928,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

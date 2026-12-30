@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "course-select-all-rows",
+  "recordingFile": "games/sonic-advance/proof/recordings/course-select-all-rows.json",
+  "recordingSha1": "81ead40848307d24a989eacf49c0ec40a5fa0749",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "53280ed4fd424b7050e982f3049960fb303db3e6",
+  "measures": {
+    "from": 4006,
+    "to": 4305,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 210,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

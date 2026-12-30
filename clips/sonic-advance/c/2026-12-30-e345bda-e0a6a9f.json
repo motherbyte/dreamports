@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "x-zone-the-moon-opens",
+  "recordingFile": "games/sonic-advance/proof/recordings/x-zone-the-moon-opens.json",
+  "recordingSha1": "ae145f8d78eb5e325cd3aa89a78ded994ddee4ff",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "e0a6a9f07650b32844211182dce9061abfe58275",
+  "measures": {
+    "from": 9736,
+    "to": 10035,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 1,
+    "same": 5,
+    "changed": {
+      "frame": 2299,
+      "why": "where X Zone starts, a part main didn't prove"
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}

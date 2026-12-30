@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "casino-2-opening",
+  "recordingFile": "games/sonic-advance/proof/recordings/casino-2-opening.json",
+  "recordingSha1": "ad9195d9686dcfe9eb853882f631472378bd7475",
+  "commit": "e345bda447829c2025f0ab950340cc04eb8e77c2",
+  "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354",
+  "sideBySide": true,
+  "video": "db374bfd12c11cf0eb4777670830b686445f732b",
+  "measures": {
+    "from": 5138,
+    "to": 5437,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "1abffc5b8757c0f071c55b2d02b7ac15d7e9b354"
+  }
+}
