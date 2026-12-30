@@ -7,6 +7,7 @@
  */
 
 #include "viewer_ui.h"
+#include "canvas.h"
 #include "font.h"
 #include "tokens.h"
 
@@ -14,6 +15,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void viewer_picture_forget(void);
 
 #define TITLE_LINE 32
 #define SUB_LINE 20
@@ -368,6 +371,7 @@ static uint32_t *viewer_fb(dp_viewer_ui *ui, int *out_w, int *out_h) {
   }
   int need = w * h;
   if (!ui->dyn_pixels || ui->dyn_cap < need) {
+    dp_canvas_close(ui->dyn_pixels);
     free(ui->dyn_pixels);
     ui->dyn_pixels = (uint32_t *)calloc((size_t)need, sizeof(uint32_t));
     if (!ui->dyn_pixels) {
@@ -861,6 +865,9 @@ void dp_viewer_ui_init(dp_viewer_ui *ui, const dp_viewer_doc *doc) {
 
 void dp_viewer_ui_free(dp_viewer_ui *ui) {
   if (!ui) return;
+  dp_canvas_close(ui->dyn_pixels);
+  dp_canvas_close(ui->pixels);
+  viewer_picture_forget();
   free(ui->dyn_pixels);
   ui->dyn_pixels = NULL;
   ui->dyn_cap = 0;
@@ -1199,8 +1206,30 @@ static int volume_pct_for_x(const viewer_layout *lay, int mouse_x) {
   return snapped;
 }
 
+/* What shows of the picture, at the size it is shown, for the graphics card: made again only when the picture, its zoom,
+   the part that shows, or a tile sheet's palette, depth or page changes. */
+static struct {
+  const uint32_t *src;
+  int sw, sh, zoom;
+  int x, y, w, h;
+  const dp_viewer_doc *doc;
+  int palette_idx, bpp_mode;
+  uint32_t offset_page;
+  uint64_t key;
+  uint32_t gen;
+  uint32_t *pixels;
+  size_t cap;
+} s_viewer_pic;
+
+static void viewer_picture_forget(void) {
+  dp_canvas_forget(s_viewer_pic.key);
+  free(s_viewer_pic.pixels);
+  memset(&s_viewer_pic, 0, sizeof s_viewer_pic);
+}
+
 static void render_picture_canvas(
   dp_viewer_ui *ui,
+  const dp_viewer_doc *doc,
   const viewer_layout *lay,
   const dp_viewer_picture *pic,
   const dp_theme_palette *pal,
@@ -1234,15 +1263,57 @@ static void render_picture_canvas(
   int draw_w = scaled_w < (vw - 8) ? scaled_w : (vw - 8);
   int draw_h = scaled_h < (vh - 8) ? scaled_h : (vh - 8);
 
-  for (int dy = 0; dy < draw_h; dy++) {
-    int sy = (sy0 + dy) / zoom;
-    if (sy >= pic->height) break;
-    uint32_t *out_row = fb + (dst_y0 + dy) * lay->w + dst_x0;
-    const uint32_t *in_row = pic->pixels + (size_t)sy * (size_t)pic->width;
-    for (int dx = 0; dx < draw_w; dx++) {
-      int sx = (sx0 + dx) / zoom;
-      if (sx >= pic->width) break;
-      out_row[dx] = in_row[sx];
+  if (dp_canvas_on(fb)) {
+    int is_sheet = pic->is_builtin_sheet ? 1 : 0;
+    int palette_idx = is_sheet ? ui->palette_idx : 0;
+    int bpp_mode = is_sheet ? ui->bpp_mode : 0;
+    uint32_t offset_page = is_sheet ? ui->offset_page : 0u;
+    if (s_viewer_pic.src != pic->pixels || s_viewer_pic.sw != pic->width || s_viewer_pic.sh != pic->height ||
+        s_viewer_pic.zoom != zoom || s_viewer_pic.doc != doc || s_viewer_pic.palette_idx != palette_idx ||
+        s_viewer_pic.bpp_mode != bpp_mode || s_viewer_pic.offset_page != offset_page || s_viewer_pic.x != sx0 ||
+        s_viewer_pic.y != sy0 || s_viewer_pic.w != draw_w || s_viewer_pic.h != draw_h) {
+      if (draw_w <= 0 || draw_h <= 0) return;
+      size_t n = (size_t)draw_w * (size_t)draw_h;
+      if (n > s_viewer_pic.cap) {
+        uint32_t *grown = (uint32_t *)realloc(s_viewer_pic.pixels, n * sizeof(uint32_t));
+        if (!grown) return;
+        s_viewer_pic.pixels = grown;
+        s_viewer_pic.cap = n;
+      }
+      for (int y = 0; y < draw_h; y++) {
+        const uint32_t *in_row = pic->pixels + (size_t)((sy0 + y) / zoom) * (size_t)pic->width;
+        uint32_t *out_row = s_viewer_pic.pixels + (size_t)y * (size_t)draw_w;
+        for (int x = 0; x < draw_w; x++) out_row[x] = in_row[(sx0 + x) / zoom];
+      }
+      if (!s_viewer_pic.key) s_viewer_pic.key = dp_canvas_key();
+      s_viewer_pic.gen++;
+      s_viewer_pic.src = pic->pixels;
+      s_viewer_pic.sw = pic->width;
+      s_viewer_pic.sh = pic->height;
+      s_viewer_pic.zoom = zoom;
+      s_viewer_pic.doc = doc;
+      s_viewer_pic.palette_idx = palette_idx;
+      s_viewer_pic.bpp_mode = bpp_mode;
+      s_viewer_pic.offset_page = offset_page;
+      s_viewer_pic.x = sx0;
+      s_viewer_pic.y = sy0;
+      s_viewer_pic.w = draw_w;
+      s_viewer_pic.h = draw_h;
+    }
+    const dp_canvas_pic shown = { s_viewer_pic.key, s_viewer_pic.gen, DP_CANVAS_KEPT,
+                                  draw_w, draw_h, draw_w, s_viewer_pic.pixels, NULL };
+    (void)dp_canvas_pic_at(fb, lay->w, lay->h, dst_x0, dst_y0, &shown, 0, 0, draw_w, draw_h, 0u, 255);
+  } else {
+    for (int dy = 0; dy < draw_h; dy++) {
+      int sy = (sy0 + dy) / zoom;
+      if (sy >= pic->height) break;
+      uint32_t *out_row = fb + (dst_y0 + dy) * lay->w + dst_x0;
+      const uint32_t *in_row = pic->pixels + (size_t)sy * (size_t)pic->width;
+      for (int dx = 0; dx < draw_w; dx++) {
+        int sx = (sx0 + dx) / zoom;
+        if (sx >= pic->width) break;
+        out_row[dx] = in_row[sx];
+      }
     }
   }
 
@@ -1374,12 +1445,14 @@ void dp_viewer_ui_render(
   if (!ui) return;
   int W = 0, H = 0;
   uint32_t *fb = viewer_fb(ui, &W, &H);
+  (void)dp_canvas_begin(fb, W, H);
   viewer_layout lay;
   compute_layout(ui, doc, &lay);
   clamp_state(ui, doc, &lay);
 
   const dp_theme_palette *pal = dp_theme_palette_for(ui->theme_mode);
-  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode, (ui->vp_w > 0 && ui->vp_h > 0) ? &ui->bg_cache : NULL);
+  dp_ui_draw_page_bg(fb, W, H, pal, ui->theme_mode,
+                     ((ui->vp_w > 0 && ui->vp_h > 0) || dp_canvas_on(fb)) ? &ui->bg_cache : NULL);
 
   uint32_t *dst = dp_ui_view_anim_begin_frame(&ui->view_anim, fb, W, H);
   if (dst) {
@@ -1768,7 +1841,7 @@ void dp_viewer_ui_render(
         }
 
         render_sheet_telemetry(ui, doc, &lay, pal, dst);
-        render_picture_canvas(ui, &lay, pic, pal, dst);
+        render_picture_canvas(ui, doc, &lay, pic, pal, dst);
         if (det_content_foc) {
           dp_ui_draw_outline(dst, W, H, lay.canvas_x, lay.canvas_y, lay.canvas_w, lay.canvas_h,
                              DP_TOK_FOCUS_OFFSET_TIGHT, DP_TOK_FOCUS_THICK, pal->blue);

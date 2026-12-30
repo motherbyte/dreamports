@@ -566,6 +566,16 @@ typedef struct dp_ui_view_anim {
   uint32_t *layer;
   int layer_cap;
   int replacing;      /* it took another view's place: the bars stay, and the body comes in at once */
+  uint64_t underlay_key; /* the graphics card's name for the underlay (canvas.h) */
+  uint32_t underlay_gen;
+  uint64_t scaled_key;   /* and for the underlay scaled to the window, when its size changed */
+  uint32_t scaled_gen;
+  uint32_t *underlay_scaled;
+  int underlay_scaled_w;
+  int underlay_scaled_h;
+  int underlay_scaled_src_w;
+  int underlay_scaled_src_h;
+  uint32_t underlay_scaled_src_gen;
 } dp_ui_view_anim;
 
 /**

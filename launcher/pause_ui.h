@@ -108,6 +108,18 @@ typedef struct dp_pause_extra_item {
   int enabled;
 } dp_pause_extra_item;
 
+/* a scaled thumbnail at the size shown, for the graphics card's list */
+typedef struct dp_pause_thumb_pic {
+  uint64_t key;
+  uint32_t gen;
+  uint32_t *pixels;
+  int cap;
+  int w, h;
+  const uint32_t *src;
+  int sw, sh, stride;
+  uint32_t src_gen;
+} dp_pause_thumb_pic;
+
 typedef struct dp_pause_ui {
   uint32_t pixels[DP_PAUSE_WIDTH * DP_PAUSE_HEIGHT];
   int vp_w;
@@ -243,6 +255,28 @@ typedef struct dp_pause_ui {
   int confirm_delete_choice; /* 0 = Cancel, 1 = Delete */
   dp_pause_display_opts display;
   int game_speed;            /* synced with display.game_speed: 50, 100, 200, 300 */
+
+  /* the graphics card's names for what is made once and shown again (canvas.h) */
+  uint64_t bg_sharp_key;
+  uint32_t bg_sharp_gen;
+  uint64_t bg_blurred_key;
+  uint32_t bg_blurred_gen;
+  uint64_t cover_key;
+  uint32_t cover_gen;
+  uint64_t shadow_key;
+  uint32_t shadow_gen;
+  uint32_t *shadow_px;
+  size_t shadow_cap;
+  int shadow_valid;
+  int shadow_x, shadow_y, shadow_w, shadow_h;
+  int shadow_sx, shadow_sy, shadow_sw, shadow_sh, shadow_dark;
+  float shadow_alpha;
+  uint64_t scaled_key;
+  uint32_t scaled_gen;
+  uint32_t *scaled_px;
+  size_t scaled_cap;
+  uint32_t thumb_src_gen[DP_PAUSE_STATE_SLOTS];
+  dp_pause_thumb_pic thumb_pic[DP_PAUSE_STATE_SLOTS];
 } dp_pause_ui;
 
 /** Initializes in-game Settings sheet state cleanly. */

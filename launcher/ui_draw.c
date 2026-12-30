@@ -1958,10 +1958,23 @@ void dp_ui_view_underlay_mix(uint32_t *fb, const uint32_t *full, const uint32_t 
 
 void dp_ui_view_anim_free(dp_ui_view_anim *a) {
   if (!a) return;
+  dp_canvas_forget(a->underlay_key);
+  dp_canvas_forget(a->scaled_key);
   free(a->underlay);
   a->underlay = NULL;
   a->underlay_w = 0;
   a->underlay_h = 0;
+  a->underlay_key = 0u;
+  a->underlay_gen = 0u;
+  free(a->underlay_scaled);
+  a->underlay_scaled = NULL;
+  a->underlay_scaled_w = 0;
+  a->underlay_scaled_h = 0;
+  a->underlay_scaled_src_w = 0;
+  a->underlay_scaled_src_h = 0;
+  a->underlay_scaled_src_gen = 0u;
+  a->scaled_key = 0u;
+  a->scaled_gen = 0u;
   free(a->layer);
   a->layer = NULL;
   a->layer_cap = 0;
@@ -1978,15 +1991,27 @@ void dp_ui_view_anim_begin_open(
   dp_motion_pref motion
 ) {
   if (!a) return;
+  dp_canvas_settle(underlay);
   a->phase = 1;
   a->ms = 0u;
   a->open_ms = 0u;
   a->motion = motion;
   a->replacing = 0;
+  dp_canvas_forget(a->underlay_key);
+  dp_canvas_forget(a->scaled_key);
   free(a->underlay);
   a->underlay = NULL;
   a->underlay_w = 0;
   a->underlay_h = 0;
+  free(a->underlay_scaled);
+  a->underlay_scaled = NULL;
+  a->underlay_scaled_w = 0;
+  a->underlay_scaled_h = 0;
+  a->underlay_scaled_src_w = 0;
+  a->underlay_scaled_src_h = 0;
+  a->underlay_scaled_src_gen = 0u;
+  a->scaled_key = 0u;
+  a->scaled_gen = 0u;
   if (underlay && w > 0 && h > 0) {
     size_t n = (size_t)w * (size_t)h;
     a->underlay = (uint32_t *)malloc(n * sizeof(uint32_t));
@@ -1994,6 +2019,8 @@ void dp_ui_view_anim_begin_open(
       memcpy(a->underlay, underlay, n * sizeof(uint32_t));
       a->underlay_w = w;
       a->underlay_h = h;
+      if (!a->underlay_key) a->underlay_key = dp_canvas_key();
+      a->underlay_gen++;
     }
   }
 }
@@ -2065,14 +2092,50 @@ static double view_bar_open_alpha(uint32_t ms, dp_motion_pref motion, int replac
   return ui_bezier(0.2, 0.9, 0.25, 1.0, ub);
 }
 
+/* the underlay at the size of the window, in its own buffer, made again only when it or the window changes */
+static uint32_t *view_underlay_scaled(dp_ui_view_anim *a, int w, int h) {
+  if (a->underlay_scaled && a->underlay_scaled_w == w && a->underlay_scaled_h == h &&
+      a->underlay_scaled_src_w == a->underlay_w && a->underlay_scaled_src_h == a->underlay_h &&
+      a->underlay_scaled_src_gen == a->underlay_gen) {
+    return a->underlay_scaled;
+  }
+  dp_canvas_forget(a->scaled_key);
+  size_t n = (size_t)w * (size_t)h;
+  uint32_t *buf = (uint32_t *)realloc(a->underlay_scaled, n * sizeof(uint32_t));
+  if (!buf) return NULL;
+  a->underlay_scaled = buf;
+  int uw = a->underlay_w;
+  int uh = a->underlay_h;
+  for (int y = 0; y < h; y++) {
+    int sy = (int)(((int64_t)y * uh) / h);
+    if (sy >= uh) sy = uh - 1;
+    const uint32_t *urow = a->underlay + (size_t)sy * (size_t)uw;
+    uint32_t *drow = buf + (size_t)y * (size_t)w;
+    for (int x = 0; x < w; x++) {
+      int sx = (int)(((int64_t)x * uw) / w);
+      if (sx >= uw) sx = uw - 1;
+      drow[x] = urow[sx];
+    }
+  }
+  if (!a->scaled_key) a->scaled_key = dp_canvas_key();
+  a->scaled_gen++;
+  a->underlay_scaled_w = w;
+  a->underlay_scaled_h = h;
+  a->underlay_scaled_src_w = a->underlay_w;
+  a->underlay_scaled_src_h = a->underlay_h;
+  a->underlay_scaled_src_gen = a->underlay_gen;
+  return buf;
+}
+
 uint32_t *dp_ui_view_anim_begin_frame(dp_ui_view_anim *a, uint32_t *fb, int w, int h) {
   if (!fb || w <= 0 || h <= 0) return NULL;
   if (!dp_ui_view_anim_active(a)) return fb;
 
   int need = w * h;
   int calm = (a->motion == DP_MOTION_CALM);
-  if (a->underlay && a->underlay_w > 0 && a->underlay_h > 0) {
-    double m_alpha = 0.0;
+  double m_alpha = 0.0;
+  int has_underlay = a->underlay && a->underlay_w > 0 && a->underlay_h > 0;
+  if (has_underlay) {
     if (a->phase == 1) {
       m_alpha = view_underlay_open_alpha(a->ms, calm);
     } else if (a->phase == 2) {
@@ -2086,31 +2149,38 @@ uint32_t *dp_ui_view_anim_begin_frame(dp_ui_view_anim *a, uint32_t *fb, int w, i
     } else {
       m_alpha = 1.0;
     }
-    uint8_t ma = (uint8_t)(m_alpha * 255.0 + 0.5);
-    if (ma > 0u) {
+  }
+  uint8_t ma = (uint8_t)(m_alpha * 255.0 + 0.5);
+
+  if (dp_canvas_on(fb)) {
+    if (has_underlay && ma > 0u) {
       if (a->underlay_w == w && a->underlay_h == h) {
-        if (ma == 255u) {
-          memcpy(fb, a->underlay, (size_t)need * sizeof(uint32_t));
-        } else {
-          for (int i = 0; i < need; i++) {
-            fb[i] = ui_blend_opaque(fb[i], a->underlay[i], ma);
-          }
-        }
+        if (!a->underlay_key) a->underlay_key = dp_canvas_key();
+        const dp_canvas_pic pic = { a->underlay_key, a->underlay_gen, DP_CANVAS_KEPT, w, h, w, a->underlay, NULL };
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, ma);
+      } else if (view_underlay_scaled(a, w, h)) {
+        const dp_canvas_pic pic = { a->scaled_key, a->scaled_gen, DP_CANVAS_KEPT, w, h, w, a->underlay_scaled, NULL };
+        (void)dp_canvas_pic_at(fb, w, h, 0, 0, &pic, 0, 0, w, h, 0u, ma);
+      }
+    }
+    if (a->phase == 3) return NULL;
+    (void)dp_canvas_group_begin(fb);
+    return fb;
+  }
+
+  if (has_underlay && ma > 0u) {
+    if (a->underlay_w == w && a->underlay_h == h) {
+      if (ma == 255u) {
+        memcpy(fb, a->underlay, (size_t)need * sizeof(uint32_t));
       } else {
-        /* Window resized while view was open: scale underlay cleanly instead of dropping to blank. */
-        int uw = a->underlay_w;
-        int uh = a->underlay_h;
-        for (int y = 0; y < h; y++) {
-          int sy = (int)(((int64_t)y * uh) / h);
-          if (sy >= uh) sy = uh - 1;
-          const uint32_t *urow = a->underlay + (size_t)sy * (size_t)uw;
-          uint32_t *drow = fb + (size_t)y * (size_t)w;
-          for (int x = 0; x < w; x++) {
-            int sx = (int)(((int64_t)x * uw) / w);
-            if (sx >= uw) sx = uw - 1;
-            drow[x] = (ma == 255u) ? urow[sx] : ui_blend_opaque(drow[x], urow[sx], ma);
-          }
+        for (int i = 0; i < need; i++) {
+          fb[i] = ui_blend_opaque(fb[i], a->underlay[i], ma);
         }
+      }
+    } else if (view_underlay_scaled(a, w, h)) {
+      /* Window resized while view was open: scale underlay cleanly instead of dropping to blank. */
+      for (int i = 0; i < need; i++) {
+        fb[i] = (ma == 255u) ? a->underlay_scaled[i] : ui_blend_opaque(fb[i], a->underlay_scaled[i], ma);
       }
     }
   }
@@ -2134,7 +2204,7 @@ void dp_ui_view_anim_end_frame(
   int top_h,
   int bot_h
 ) {
-  if (!a || !fb || !a->layer || w <= 0 || h <= 0) return;
+  if (!a || !fb || w <= 0 || h <= 0) return;
   if (a->phase != 1 && a->phase != 2) return;
 
   int calm = (a->motion == DP_MOTION_CALM);
@@ -2164,6 +2234,21 @@ void dp_ui_view_anim_end_frame(
   if (top_h > h) top_h = h;
   int bot_y = h - (bot_h > 0 ? bot_h : 0);
   if (bot_y < top_h) bot_y = top_h;
+
+  if (dp_canvas_on(fb)) {
+    int body_y0 = top_h + (dy < 0 ? -dy : 0);
+    int body_y1 = bot_y - (dy > 0 ? dy : 0);
+    if (abody > 0u && body_y1 > body_y0) {
+      dp_canvas_group_put(fb, 0, body_y0, w, body_y1 - body_y0, 0, dy, abody);
+    }
+    if (abar > 0u) {
+      if (top_h > 0) dp_canvas_group_put(fb, 0, 0, w, top_h, 0, 0, abar);
+      if (bot_y < h) dp_canvas_group_put(fb, 0, bot_y, w, h - bot_y, 0, 0, abar);
+    }
+    dp_canvas_group_end(fb);
+    return;
+  }
+  if (!a->layer) return;
 
   /* Body band: iterate so sy = y - dy always reads untouched fb[sy]. */
   if (abody > 0u) {
