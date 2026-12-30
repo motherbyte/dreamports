@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2993-x-zone-save",
+  "commit": "8fdce8eeef7c271be1a62f0413585556642867b9",
+  "made": "2026-12-30T22:57:11.108Z",
+  "about": "Tails's X Zone in Sonic Advance's C version is the original's as the game writes its save"
+}

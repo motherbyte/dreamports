@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tails-x-zone",
+  "recordingFile": "games/sonic-advance/proof/recordings/tails-x-zone.json",
+  "recordingSha1": "7c6e19cbcba0fe9aa0e22bb39430c3ac10e5b437",
+  "commit": "8fdce8eeef7c271be1a62f0413585556642867b9",
+  "base": "ee34782f486501ba2b5e50804401cf52c9ce2fd8",
+  "sideBySide": true,
+  "video": "a84ac292b6a5019a898a086601f7cc3617e8af29",
+  "measures": {
+    "from": 7680,
+    "to": 7979,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 22,
+    "same": 240,
+    "changed": {
+      "frame": 7644,
+      "why": "where the original first runs code main's proof doesn't count, at 08056C80"
+    },
+    "newFrames": 300,
+    "base": "ee34782f486501ba2b5e50804401cf52c9ce2fd8"
+  }
+}
