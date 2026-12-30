@@ -129,9 +129,9 @@ int toint(double x) {
 }
 
 /** @pairs@: the two singles at a and the two at b added and multiplied by a's, a pair at a time, to out, each pair read
- *  before any is written, as the paired singles' loads come before their store */
+ *  before any is written, as the paired singles' loads come before their store, which makes one too small zero */
 void pairs(const float *a, const float *b, float *out) {
   float a0 = a[0], a1 = a[1], b0 = b[0], b1 = b[1];
-  out[0] = gc_muls(gc_adds(a0, b0), a0);
-  out[1] = gc_muls(gc_adds(a1, b1), a1);
+  out[0] = gc_psq_float(gc_muls(gc_adds(a0, b0), a0));
+  out[1] = gc_psq_float(gc_muls(gc_adds(a1, b1), a1));
 }

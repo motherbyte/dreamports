@@ -109,8 +109,8 @@ try {
 
   console.log('A line changed, a twin at a time:');
   // each change checks the twin it's in alone, as the twins as they are were all checked above
-  const wrong = async (name, changes, kind, what, pattern = null) => {
-    const run = await tried(changes, { only: functions[name].address });
+  const wrong = async (name, changes, kind, what, pattern = null, options = {}) => {
+    const run = await tried(changes, { only: functions[name].address, ...options });
     const f = run[name];
     check(f?.kind === kind && (!pattern || pattern.test(f.line)) && Object.keys(run).length === 1, `${what}: ${f?.kind} ${f?.line}`);
   };
@@ -130,6 +130,7 @@ try {
   await wrong('mix', own(0), 'differs', 'an x86 computer\'s own sum and product of singles, which make a NaN of its own sign', /the twin gave back .* and the original/);
   await wrong('mix', own(1), 'differs', 'an ARM computer\'s own sum and product of singles, which give a signaling NaN before a quiet one', /the twin gave back .* and the original/);
   await wrong('scale', [['return gc_madds(a, b, c);', 'return a * b + c;']], 'differs', 'a multiply and an add each rounded, where the processor rounds once');
+  await wrong('pairs', [['out[1] = gc_psq_float(gc_muls(gc_adds(a1, b1), a1));', 'out[1] = gc_muls(gc_adds(a1, b1), a1);']], 'differs', 'a single too small to be an ordinary number kept, where a paired store makes it zero', /in the console's memory/, { calls: 2000 });
   await wrong('toint', [['return gc_tointz(x);', 'return (int)x;']], 'differs', 'C\'s whole number of a double, which saturates as WebAssembly does and gives 0 for what isn\'t a number');
   await wrong('compare', [['int compare(int a, int b) {\n', 'int compare(int a, int b) {\n  if (a == b) for (;;) {}\n']], 'never', 'a twin that never comes back is stopped after its second', /was still going after 1 second/);
 } finally {

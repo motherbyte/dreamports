@@ -27,7 +27,9 @@
 // What a function is given decides which of its paths run, so the check learns as it goes, as the PlayStation's does:
 // later calls change a few of the values earlier ones read, mostly to numbers at the edges of what a value holds, and
 // give pointers it read as arguments, but never a word that points back into the function's own code, which is a
-// switch's table. A function counts as proven only when every instruction ran and each branch went both ways.
+// switch's table. About half of the calls go on from one before them, kept for each way through the function any took,
+// with a little of it changed (../lib/call-variations.mjs). A function counts as proven only when every instruction
+// ran and each branch went both ways.
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -42,6 +44,7 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { likely, likelyArgument, numbersIn as sharedNumbersIn, variations, withinWord } from '../lib/call-variations.mjs';
 import { decode } from '../lib/mips.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { KEPT_FROM, openBuild } from '../gba/twin.mjs';
@@ -81,6 +84,8 @@ const EDGES = [0, 1, 2, 3, 4, 7, 8, 0xF, 0x10, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 
 // ordinary ones, infinities and a number that isn't one, and doubles the same
 const FLOAT_EDGES = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x00800000, 0x7F7FFFFF, 0x7F800000, 0xFF800000, 0x7FC00000, 0x3F000000, 0x40490FDB];
 const DOUBLE_EDGES = [0n, 0x8000000000000000n, 0x3FF0000000000000n, 0xBFF0000000000000n, 0x0010000000000000n, 0x7FEFFFFFFFFFFFFFn, 0x7FF0000000000000n, 0x7FF8000000000000n, 0x400921FB54442D18n];
+// and the same as a word of memory has them, a double as its high word
+const WORD_EDGES = [...FLOAT_EDGES, ...DOUBLE_EDGES.map(bits => Number(bits >> 32n))];
 
 const count = n => n.toLocaleString('en-US');
 const inRepo = path => relative(REPO, path).split(sep).join('/');
@@ -111,6 +116,7 @@ export function chooser(seed) {
     /** An argument of a type, { bits, signed, pointer, float }: a number, or a BigInt for 64 bits. */
     value(type, pointers) {
       if (type.pointer) return place(pointers);
+      if (type.boolean) return below(2);
       if (type.float && type.bits === 32) return [() => FLOAT_EDGES[below(FLOAT_EDGES.length)], next, () => (0x3E000000 + below(0x2000000)) >>> 0][below(3)]() >>> 0;
       if (type.float) return [() => DOUBLE_EDGES[below(DOUBLE_EDGES.length)], () => (BigInt(next()) << 32n) | BigInt(next()), () => (BigInt(0x3FC00000 + below(0x800000)) << 32n) | BigInt(next())][below(3)]();
       if (type.bits === 64) return BigInt.asUintN(64, (BigInt(number()) << 32n) | BigInt(number()));
@@ -175,6 +181,12 @@ export function instructionsOf(cartridge, f) {
     if (found.kind === 'branch') branches.add(offset);
   }
   return { instructions, branches };
+}
+
+/** The numbers a function's own code has in it, to compare or work with, as 32 bits (../lib/call-variations.mjs). */
+export function numbersIn(cartridge, f) {
+  const { load, text } = programOf(cartridge);
+  return sharedNumbersIn(address => (address >= load && address + 4 <= load + text.length ? text.readUInt32BE(address - load) : null), f, inMemory);
 }
 
 /** The image every call starts from: the code the cartridge starts, where its boot code puts it, and nothing else. */
@@ -249,8 +261,9 @@ class Runner {
  * Answers what the check came to: { compared, aside, ran, result }, `result` null while every call compared was the
  * same, or what wasn't.
  */
-async function checkFunction({ f, original, runner, gp, options, choose }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+export async function checkFunction({ f, original, runner, gp, options, choose }) {
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {};
+  const numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const places = placesOf(f.params), words = places.reduce((most, place) => Math.max(most, place.word + place.words), 0);
   // the original's own saves below its stack, and what's above it that the call is given and may change: its
   // arguments' words, 16 bytes at least, and those on the stack
@@ -263,18 +276,25 @@ async function checkFunction({ f, original, runner, gp, options, choose }) {
   let compared = 0, number = 0;
   while (compared < options.calls && number < options.calls * TRIES) {
     number++;
-    const args = f.params.map(type => choose.value(type, pointers));
-    const changes = [];
-    if (pool.size && choose.below(2)) {
+    const earlier = before.next();
+    const varied = earlier && before.vary(earlier, {
+      argument: k => likelyArgument(choose, f.params[k], pointers, numbers, earlier),
+      value: (bytes, { reads }, was) => withinWord(choose, was, likely(choose, WORD_EDGES, bytes, pointers, numbers, reads.map(([, , value]) => value))),
+    });
+    const args = varied ? varied.args : f.params.map(type => choose.value(type, pointers));
+    const changes = varied ? varied.changes : [];
+    if (!varied && pool.length && choose.below(2)) {
       // half the time the places a pointer it's given points near, as what a function reads through a pointer is
       // where its paths and its sums are decided
-      const near = [...pool].filter(([address]) => f.params.some((type, k) => type.pointer && address >= args[k] && address < args[k] + 0x40));
-      const places = near.length && choose.below(2) ? near : [...pool];
+      const near = pool.filter(([address]) => f.params.some((type, k) => type.pointer && address >= args[k] && address < args[k] + 0x40));
+      const places = near.length && choose.below(2) ? near : pool;
       for (let k = 1 + choose.below(3); k; k--) {
         const [address, bytes] = places[choose.below(places.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    // what was put in memory for it, before what a caller puts on the stack
+    const put = [...changes], reads = [];
     // every register any 32-bit value, spread to 64 bits by its sign as o32 code keeps every value, but what a call
     // gives: the stack, where it comes back to, gp, and the arguments
     const registers = REGISTERS.map((name, i) => (i === 0 ? 0n : spread(choose.next())));
@@ -298,10 +318,15 @@ async function checkFunction({ f, original, runner, gp, options, choose }) {
     for (const { address, value } of answer.reads) {
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || (value >= f.code.from && value < f.code.to)) continue;
-      pool.set((address | 0x80000000) >>> 0, 4);
+      const here = (address | 0x80000000) >>> 0;
+      reads.push([here, 4, value]);
+      if (!pooled.has(here)) {
+        pooled.add(here);
+        pool.push([here, 4]);
+      }
       // a pointer it read, and the place it read, which a later call may be given as a pointer, so the values later
       // calls change there are the ones it reads
-      for (const place of [value >>> 0, (address | 0x80000000) >>> 0]) if (inMemory(place) && pointers.length < 256 && !pointers.includes(place)) pointers.push(place);
+      for (const place of [value >>> 0, here]) if (inMemory(place) && pointers.length < 256 && !pointers.includes(place)) pointers.push(place);
     }
     const reason = answer.end === CAME_BACK ? null
       : answer.end === ELSEWHERE ? (inCartridge(answer.detail) ? 'cartridge' : 'elsewhere')
@@ -342,6 +367,7 @@ async function checkFunction({ f, original, runner, gp, options, choose }) {
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { ...addressAt(twin.differs.at), ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   return { compared, aside, ran, result: null };
 }
@@ -426,6 +452,7 @@ export async function checkFile({ cartridge, build, file, only = null, addressOf
         continue;
       }
       const f = { ...call, params: types.slice(0, call.params.length), returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
+      f.numbers = numbersIn(cartridge, f);
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose });
       const { kind, line } = outcome(f, checked, all);
       const { total, left } = waysLeft(instructionsOf(cartridge, f), f.address, checked.ran, ruledOut);

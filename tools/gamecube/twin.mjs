@@ -23,8 +23,10 @@
 //
 // What a function is given decides which of its paths run, so the check learns as it goes, as the other consoles' do:
 // later calls change a few of the values earlier ones read and give pointers it read as arguments, but never a word that
-// points back into the function's own code, which is a switch's table. A function counts as proven only when every
-// instruction ran and each branch went both ways.
+// points back into the function's own code, which is a switch's table. About half of the calls go on from one before
+// them, kept for each way through the function any took, with a little of it changed (../lib/call-variations.mjs), to
+// the numbers the function's own code has in it among others (numbers.mjs). A function counts as proven only when
+// every instruction ran and each branch went both ways.
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -39,10 +41,12 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { likely, likelyArgument, variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { KEPT_FROM, openBuild } from '../gba/twin.mjs';
 import { signatureOf, wrapOf } from '../ps2/twin.mjs';
 import { decode } from './ppc.mjs';
+import { numbersIn } from './numbers.mjs';
 import { gamecubeResolve } from './read.mjs';
 import { codeOf, findFunctions, gamecubeCode } from './functions.mjs';
 import { dolHeader } from '../../kit/copy/gcm.js';
@@ -86,6 +90,8 @@ const DOUBLE_EDGES = [0n, 0x8000000000000000n, 0x3FF0000000000000n, 0xBFF0000000
 // operand that is a NaN, made quiet; a computer's own sums don't all do that, an ARM processor's giving a signaling
 // one before a quiet one, and an x86's a NaN of its own sign, so a twin with them is caught on either
 const SINGLE_EDGES = [0, 0x80000000, 0x3F800000, 0xBF800000, 0x00800000, 0x7F7FFFFF, 0x7F800000, 0x7FC00000, 0x7FA00000, 0xFF800001];
+// and the same as a word of memory has them, a double as its high word
+const WORD_EDGES = [...SINGLE_EDGES, ...DOUBLE_EDGES.map(bits => Number(bits >> 32n))];
 
 const count = n => n.toLocaleString('en-US');
 const inRepo = path => relative(REPO, path).split(sep).join('/');
@@ -132,6 +138,7 @@ export function chooser(seed) {
      *  double's bits. */
     value(type, pointers) {
       if (type.pointer) return place(pointers);
+      if (type.boolean) return below(2);
       if (type.float && type.bits === 32) return doubleOf([() => SINGLE_EDGES[below(SINGLE_EDGES.length)], next, () => (0x3E000000 + below(0x2000000)) >>> 0][below(3)]() >>> 0);
       if (type.float) return [() => DOUBLE_EDGES[below(DOUBLE_EDGES.length)], () => (BigInt(next()) << 32n) | BigInt(next()), () => (BigInt(0x3FC00000 + below(0x800000)) << 32n) | BigInt(next())][below(3)]();
       if (type.bits === 64) return BigInt.asUintN(64, (BigInt(number()) << 32n) | BigInt(number()));
@@ -206,6 +213,15 @@ export function instructionsOf(dol, f) {
   }
   return { instructions, branches };
 }
+
+// the word of the program at an address, or null
+const wordIn = dol => {
+  const { sections } = codeOf(dol);
+  return address => {
+    const section = sections.find(s => address >= s.address && address + 4 <= s.address + s.bytes.length);
+    return section ? section.bytes.readUInt32BE(address - section.address) : null;
+  };
+};
 
 /** The image every call starts from: the program's sections where the DOL puts them, and nothing else. */
 export function imageOf(dol) {
@@ -288,8 +304,9 @@ const doubleAt = (state, n) => (BigInt(state[32 + n * 2]) << 32n) | BigInt(state
  * Answers what the check came to: { compared, aside, ran, result }, `result` null while every call compared was the
  * same, or what wasn't.
  */
-async function checkFunction({ f, original, runner, anchors, options, choose }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+export async function checkFunction({ f, original, runner, anchors, options, choose }) {
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {};
+  const numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const places = placesOf(f.params);
   // the original's own saves below its stack, which a twin keeps in its own stack, and the word above it where a
   // function keeps the link register for its caller, as the embedded ABI has every function do
@@ -300,24 +317,35 @@ async function checkFunction({ f, original, runner, anchors, options, choose }) 
   let compared = 0, number = 0;
   while (compared < options.calls && number < options.calls * TRIES && (compared || number < GIVE_UP)) {
     number++;
-    const args = f.params.map(type => choose.value(type, pointers));
+    const earlier = before.next();
+    const varied = earlier && before.vary(earlier, {
+      argument: k => {
+        // the processor has no float in its code, only in memory, and a single is given as the double its register keeps
+        const { float, bits } = f.params[k], own = float && earlier.reads.length ? earlier.reads.map(([, , value]) => value) : numbers;
+        const value = likelyArgument(choose, f.params[k], pointers, own, earlier);
+        return float && bits === 32 && typeof value === 'number' ? doubleOf(value) : value;
+      },
+      value: (bytes, { reads }) => likely(choose, WORD_EDGES, bytes, pointers, numbers, reads.map(([, , value]) => value)),
+    });
+    const args = varied ? varied.args : f.params.map(type => choose.value(type, pointers));
     // now and then an argument the same as an earlier one of its type, as whether two are the same is what many a
     // branch asks
-    if (args.length > 1 && !choose.below(8)) {
+    if (!varied && args.length > 1 && !choose.below(8)) {
       const k = 1 + choose.below(args.length - 1), j = choose.below(k);
       if (JSON.stringify(f.params[j]) === JSON.stringify(f.params[k])) args[k] = args[j];
     }
-    const changes = [];
-    if (pool.size && choose.below(2)) {
+    const changes = varied ? varied.changes : [];
+    if (!varied && pool.length && choose.below(2)) {
       // half the time the places a pointer it's given points near, as what a function reads through a pointer is
       // where its paths and its sums are decided
-      const near = [...pool].filter(([address]) => f.params.some((type, k) => type.pointer && address >= args[k] && address < args[k] + 0x40));
-      const from = near.length && choose.below(2) ? near : [...pool];
+      const near = pool.filter(([address]) => f.params.some((type, k) => type.pointer && address >= args[k] && address < args[k] + 0x40));
+      const from = near.length && choose.below(2) ? near : pool;
       for (let k = 1 + choose.below(3); k; k--) {
         const [address, bytes] = from[choose.below(from.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    const put = [...changes], reads = [];
     // every register any value, but what a call gives: the stack, the anchors, and the arguments
     const state = Array.from({ length: STATE }, () => choose.next());
     for (let n = 0; n < 32; n++) putDouble(state, n, (BigInt(choose.next()) << 32n) | BigInt(choose.next()));
@@ -336,10 +364,16 @@ async function checkFunction({ f, original, runner, anchors, options, choose }) 
       } else state[place.gpr] = Number(value & 0xFFFFFFFFn);
     });
     const answer = await original.call({ address: f.address, span: f.size, limit: options.limit, state, changes });
-    for (const { address, bytes, value } of answer.reads) {
+    // a double is read whole, and changed a word at a time
+    const words = answer.reads.flatMap(({ address, bytes, value, high }) => (bytes === 8 ? [{ address, bytes: 4, value: high }, { address: address + 4, bytes: 4, value }] : [{ address, bytes, value }]));
+    for (const { address, bytes, value } of words) {
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || bytes > 4 || (value >= f.code.from && value < f.code.to)) continue;
-      pool.set(address >>> 0, bytes);
+      reads.push([address >>> 0, bytes, value]);
+      if (!pooled.has(address)) {
+        pooled.add(address);
+        pool.push([address >>> 0, bytes]);
+      }
       // a pointer it read, and the place it read, which a later call may be given as a pointer
       for (const place of [value >>> 0, address >>> 0]) if (inMemory(place) && pointers.length < 256 && !pointers.includes(place)) pointers.push(place);
     }
@@ -385,6 +419,7 @@ async function checkFunction({ f, original, runner, anchors, options, choose }) 
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { ...addressAt(twin.differs.at), ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   return { compared, aside, ran, result: null };
 }
@@ -454,7 +489,7 @@ export async function checkFile({ dol, build, file, only = null, addressOf, size
     const image = imageOf(dol);
     await original.image(image);
     await runner.set(image);
-    const choose = chooser(all.seed), anchors = anchorsOf(dol);
+    const choose = chooser(all.seed), anchors = anchorsOf(dol), wordAt = wordIn(dol);
     for (const call of linked.calls) {
       const size = sizeOf(call.address);
       if (!size) {
@@ -473,6 +508,7 @@ export async function checkFile({ dol, build, file, only = null, addressOf, size
         continue;
       }
       const f = { ...call, params, returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
+      f.numbers = numbersIn(wordAt, f, inMemory);
       const checked = await checkFunction({ f, original, runner, anchors, options: all, choose });
       const { kind, line } = outcome(f, checked, all);
       const { total, left } = waysLeft(instructionsOf(dol, f), f.address, checked.ran, ruledOut);
