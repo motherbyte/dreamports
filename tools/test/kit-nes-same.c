@@ -75,7 +75,11 @@ static void random_write(void) {
     }
   } else if (kind < 95) drv_write(0x4016, (uint8_t)rnd());
   else if (kind < 98) nes_mirroring(rnd() & 3);
-  else nes_chr_bank(rnd() & 7, nes_chr + (rnd() % 4) * 0x400);
+  else {
+    // one at a time: C leaves open which of a call's arguments is worked out first
+    int bank = (int)(rnd() & 7);
+    nes_chr_bank(bank, nes_chr + (rnd() % 4) * 0x400);
+  }
 }
 
 static void random_read(void) {

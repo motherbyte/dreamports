@@ -661,7 +661,7 @@ static void mix_frame_audio(dp_handheld_state *hh) {
     done += now;
   }
 #else
-  /* Plain kits mix at the console's own rate; resample to the device's rate with integer arithmetic. */
+  /* Plain kits mix at the console's own rate; resample to the device's rate, its place kept in whole numbers so it never drifts. */
   int source_rate = DP_HH_SOUND_RATE;
   uint64_t src_num = (uint64_t)source_rate * (uint64_t)ft;
   uint64_t out_num = (uint64_t)rate * (uint64_t)ft;

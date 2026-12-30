@@ -11,7 +11,7 @@ import { COMPUTER_FLAGS, cKit } from '../lib/c.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 
 const cc = process.env.CC || (process.platform === 'win32' ? 'gcc' : 'cc');
-const OLD_DIGEST = '82dc991541f6083ca6429f9f4024420edffcfd8852a8d8fd19445ab3e944a6c0';
+const OLD_DIGEST = 'a71766fa8d57b3e7e8761fb786b148f8b29c44d1c389871a0ab64d3979ae0689';
 
 test('NES kit random writes match the stored old-kit hashes on normal and PSP integer double paths', () => {
   const work = join(LOCAL, 'tmp', `kit-nes-same-${process.pid}`);
