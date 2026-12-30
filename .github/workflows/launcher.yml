@@ -89,6 +89,10 @@ jobs:
     needs: stack
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('launcher-linux-{0}-{1}', matrix.arch, github.run_id) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -193,6 +197,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-mac-3' || format('launcher-mac-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -271,6 +279,10 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 30
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-windows-4' || format('launcher-windows-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -345,6 +357,10 @@ jobs:
     needs: stack
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('launcher-android-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -389,6 +405,10 @@ jobs:
     needs: stack
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('launcher-handhelds-{0}-{1}', matrix.target, github.run_id) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:

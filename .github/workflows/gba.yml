@@ -207,6 +207,10 @@ jobs:
     needs: stack
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-linux-2' || format('gba-linux-{0}-{1}', matrix.arch, github.run_id) }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -256,6 +260,10 @@ jobs:
     needs: stack
     runs-on: macos-latest
     timeout-minutes: 60
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-mac-4' || format('gba-mac-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -374,6 +382,10 @@ jobs:
     needs: stack
     runs-on: windows-latest
     timeout-minutes: 60
+    # on main it waits its turn with the other long tests, so pull requests always find computers free (#2925)
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'main-windows-4' || format('gba-windows-{0}', github.run_id) }}
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
