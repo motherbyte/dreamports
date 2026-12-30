@@ -1,5 +1,5 @@
 /*
- * PlayStation Portable host backend for single-game Dreamports GBA builds.
+ * PlayStation Portable host backend for single-game Dreamports GBA and NES builds.
  * Renders 480x272 (512-pixel stride) double-buffered 8888 frames with D-cache
  * writeback, reads analog/digital controls + Home exit callback, and plays
  * 44.1 kHz stereo PCM audio via sceAudio.
@@ -13,12 +13,13 @@
 #include <pspctrl.h>
 #include <pspdisplay.h>
 #include <pspkernel.h>
+#include <psppower.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #if defined(__psp__) || defined(PSP)
-PSP_MODULE_INFO("dreamports_gba", 0, 1, 0);
+PSP_MODULE_INFO("dreamports_" DP_HH_STR(DP_HH_CONSOLE_ID), 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER | THREAD_ATTR_VFPU);
 PSP_HEAP_SIZE_KB(-1024);
 #endif
@@ -48,28 +49,29 @@ static int psp_cb_thread(SceSize args, void *argp) {
   return 0;
 }
 
-static uint32_t map_psp_gba_buttons(const SceCtrlData *pad) {
-  uint32_t g = 0u;
-  if (pad->Buttons & (PSP_CTRL_CROSS | PSP_CTRL_TRIANGLE)) g |= 0x001u;
-  if (pad->Buttons & (PSP_CTRL_CIRCLE | PSP_CTRL_SQUARE)) g |= 0x002u;
-  if (pad->Buttons & PSP_CTRL_SELECT) g |= 0x004u;
-  if (pad->Buttons & PSP_CTRL_START) g |= 0x008u;
-  if (pad->Buttons & PSP_CTRL_RIGHT) g |= 0x010u;
-  if (pad->Buttons & PSP_CTRL_LEFT) g |= 0x020u;
-  if (pad->Buttons & PSP_CTRL_UP) g |= 0x040u;
-  if (pad->Buttons & PSP_CTRL_DOWN) g |= 0x080u;
-  if (pad->Buttons & PSP_CTRL_RTRIGGER) g |= 0x100u;
-  if (pad->Buttons & PSP_CTRL_LTRIGGER) g |= 0x200u;
-  if (pad->Lx > 168u) g |= 0x010u;
-  if (pad->Lx < 88u) g |= 0x020u;
-  if (pad->Ly < 88u) g |= 0x040u;
-  if (pad->Ly > 168u) g |= 0x080u;
-  return g;
+static uint32_t map_psp_buttons(const SceCtrlData *pad) {
+  uint32_t b = 0u;
+  if (pad->Buttons & (PSP_CTRL_CROSS | PSP_CTRL_TRIANGLE)) b |= DP_HH_BTN_A;
+  if (pad->Buttons & (PSP_CTRL_CIRCLE | PSP_CTRL_SQUARE)) b |= DP_HH_BTN_B;
+  if (pad->Buttons & PSP_CTRL_SELECT) b |= DP_HH_BTN_SELECT;
+  if (pad->Buttons & PSP_CTRL_START) b |= DP_HH_BTN_START;
+  if (pad->Buttons & PSP_CTRL_RIGHT) b |= DP_HH_BTN_RIGHT;
+  if (pad->Buttons & PSP_CTRL_LEFT) b |= DP_HH_BTN_LEFT;
+  if (pad->Buttons & PSP_CTRL_UP) b |= DP_HH_BTN_UP;
+  if (pad->Buttons & PSP_CTRL_DOWN) b |= DP_HH_BTN_DOWN;
+  if (pad->Buttons & PSP_CTRL_RTRIGGER) b |= DP_HH_BTN_R;
+  if (pad->Buttons & PSP_CTRL_LTRIGGER) b |= DP_HH_BTN_L;
+  if (pad->Lx > 168u) b |= DP_HH_BTN_RIGHT;
+  if (pad->Lx < 88u) b |= DP_HH_BTN_LEFT;
+  if (pad->Ly < 88u) b |= DP_HH_BTN_UP;
+  if (pad->Ly > 168u) b |= DP_HH_BTN_DOWN;
+  return b;
 }
 
 int dp_handheld_main_psp(const dp_module_info *info, void (*extra_set)(uint32_t, int32_t)) {
   if (!info) return 1;
   g_psp_running = 1;
+  scePowerSetClockFrequency(333, 333, 166);
 
   int thid = sceKernelCreateThread("dp_cb_thread", psp_cb_thread, 0x11, 0xFA0, 0, NULL);
   if (thid >= 0) sceKernelStartThread(thid, 0, NULL);
@@ -125,6 +127,7 @@ int dp_handheld_main_psp(const dp_module_info *info, void (*extra_set)(uint32_t,
 
   int16_t pcm[PSP_AUDIO_GRAIN * 2];
   int fb_idx = 0;
+  int fb_cleared[2] = { 0, 0 }, fb_sw[2] = { -1, -1 }, fb_sh[2] = { -1, -1 }, fb_si[2] = { -1, -1 };
 
   while (g_psp_running) {
 #if defined(DP_HANDHELD_MOCK)
@@ -136,7 +139,7 @@ int dp_handheld_main_psp(const dp_module_info *info, void (*extra_set)(uint32_t,
 
     dp_handheld_input hin;
     memset(&hin, 0, sizeof hin);
-    hin.gba_buttons = map_psp_gba_buttons(&pad);
+    hin.buttons = map_psp_buttons(&pad);
     const uint32_t chord = PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT | PSP_CTRL_START;
     hin.menu_chord = (pad.Buttons & chord) == chord;
     hin.ui_up = (pad.Buttons & PSP_CTRL_UP) != 0u;
@@ -150,11 +153,14 @@ int dp_handheld_main_psp(const dp_module_info *info, void (*extra_set)(uint32_t,
 
     int src_w = 0, src_h = 0;
     const uint32_t *src = dp_handheld_video_rgba(hh, &src_w, &src_h);
-    dp_handheld_blit_rgba8888(
+    int iscale = dp_handheld_get_integer_scale(hh);
+    int clear = !fb_cleared[fb_idx] || fb_sw[fb_idx] != src_w || fb_sh[fb_idx] != src_h || fb_si[fb_idx] != iscale;
+    dp_handheld_blit_rgba8888_ex(
       src, src_w, src_h,
       fbs[fb_idx], PSP_W, PSP_H, PSP_STRIDE,
-      dp_handheld_get_integer_scale(hh)
+      iscale, clear
     );
+    fb_cleared[fb_idx] = 1; fb_sw[fb_idx] = src_w; fb_sh[fb_idx] = src_h; fb_si[fb_idx] = iscale;
     sceKernelDcacheWritebackRange(fbs[fb_idx], (unsigned int)(plane_words * sizeof(uint32_t)));
     sceDisplaySetFrameBuf(fbs[fb_idx], PSP_STRIDE, PSP_DISPLAY_PIXEL_FORMAT_8888, PSP_DISPLAY_SETBUF_NEXTFRAME);
     fb_idx ^= 1;

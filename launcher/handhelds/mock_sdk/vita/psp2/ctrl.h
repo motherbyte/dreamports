@@ -26,7 +26,9 @@ static inline int sceCtrlPeekBufferPositive(int port, SceCtrlData *pad, int coun
   dp_mock_hh_state *m = dp_mock_hh_get();
   int idx = m->frames_rendered < m->seq_len ? m->frames_rendered : (m->seq_len > 0 ? m->seq_len - 1 : 0);
   pad->buttons = m->seq_len > 0 ? m->held_buttons_sequence[idx] : 0u;
-  pad->lx = 128u; pad->ly = 128u; pad->rx = 128u; pad->ry = 128u;
+  pad->lx = (m->seq_len > 0 && m->lx_sequence[idx]) ? m->lx_sequence[idx] : 128u;
+  pad->ly = (m->seq_len > 0 && m->ly_sequence[idx]) ? m->ly_sequence[idx] : 128u;
+  pad->rx = 128u; pad->ry = 128u;
   return 1;
 }
 #endif

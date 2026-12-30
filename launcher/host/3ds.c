@@ -1,5 +1,5 @@
 /*
- * Nintendo 3DS host backend for single-game Dreamports GBA builds.
+ * Nintendo 3DS host backend for single-game Dreamports GBA and NES builds.
  * Drives dual-screen GSP BGR8 framebuffers (400x240 top, 320x240 bottom touch
  * status/extras/scaling panel), Circle Pad + D-pad inputs, and 32768 Hz stereo
  * NDSP audio with silent fallback when DSP firmware is unavailable.
@@ -27,23 +27,23 @@ static float ctr_drc_rate(int avail) {
   return (float)CTR_AUDIO_RATE * (1.0f + skew);
 }
 
-static uint32_t map_3ds_gba_buttons(u32 k_held, const circlePosition *cpad) {
-  uint32_t g = 0u;
-  if (k_held & (KEY_A | KEY_X)) g |= 0x001u;
-  if (k_held & (KEY_B | KEY_Y)) g |= 0x002u;
-  if (k_held & KEY_SELECT) g |= 0x004u;
-  if (k_held & KEY_START) g |= 0x008u;
-  if (k_held & KEY_DRIGHT) g |= 0x010u;
-  if (k_held & KEY_DLEFT) g |= 0x020u;
-  if (k_held & KEY_DUP) g |= 0x040u;
-  if (k_held & KEY_DDOWN) g |= 0x080u;
-  if (k_held & KEY_R) g |= 0x100u;
-  if (k_held & KEY_L) g |= 0x200u;
-  if (cpad->dx > 40) g |= 0x010u;
-  if (cpad->dx < -40) g |= 0x020u;
-  if (cpad->dy > 40) g |= 0x040u;
-  if (cpad->dy < -40) g |= 0x080u;
-  return g;
+static uint32_t map_3ds_buttons(u32 k_held, const circlePosition *cpad) {
+  uint32_t b = 0u;
+  if (k_held & (KEY_A | KEY_X)) b |= DP_HH_BTN_A;
+  if (k_held & (KEY_B | KEY_Y)) b |= DP_HH_BTN_B;
+  if (k_held & KEY_SELECT) b |= DP_HH_BTN_SELECT;
+  if (k_held & KEY_START) b |= DP_HH_BTN_START;
+  if (k_held & KEY_DRIGHT) b |= DP_HH_BTN_RIGHT;
+  if (k_held & KEY_DLEFT) b |= DP_HH_BTN_LEFT;
+  if (k_held & KEY_DUP) b |= DP_HH_BTN_UP;
+  if (k_held & KEY_DDOWN) b |= DP_HH_BTN_DOWN;
+  if (k_held & KEY_R) b |= DP_HH_BTN_R;
+  if (k_held & KEY_L) b |= DP_HH_BTN_L;
+  if (cpad->dx > 40) b |= DP_HH_BTN_RIGHT;
+  if (cpad->dx < -40) b |= DP_HH_BTN_LEFT;
+  if (cpad->dy > 40) b |= DP_HH_BTN_UP;
+  if (cpad->dy < -40) b |= DP_HH_BTN_DOWN;
+  return b;
 }
 
 int dp_handheld_main_3ds(const dp_module_info *info, void (*extra_set)(uint32_t, int32_t)) {
@@ -124,7 +124,7 @@ int dp_handheld_main_3ds(const dp_module_info *info, void (*extra_set)(uint32_t,
 
     dp_handheld_input hin;
     memset(&hin, 0, sizeof hin);
-    hin.gba_buttons = map_3ds_gba_buttons(k_held, &cpad);
+    hin.buttons = map_3ds_buttons(k_held, &cpad);
     const u32 chord = KEY_L | KEY_R | KEY_SELECT | KEY_START;
     hin.menu_chord = (k_held & chord) == chord;
     hin.ui_up = (k_held & KEY_DUP) != 0u;
