@@ -89,9 +89,11 @@ test('a copy keeps one name, eight digits', t => {
 
 test('while tools run, the time of a folder\'s claim is written again once an hour, until its task is closed', async t => {
   const dir = folder(t), started = [], start = file => started.push(file), at = Date.now();
-  const kept = process.env.DREAMPORTS_SESSION;
+  // as in a session of its own, and not in one of the tools' own tests, which run these with a stand-in for GitHub
+  const kept = { DREAMPORTS_SESSION: process.env.DREAMPORTS_SESSION, DREAMPORTS_GH: process.env.DREAMPORTS_GH };
+  t.after(() => Object.entries(kept).forEach(([name, value]) => (value === undefined ? delete process.env[name] : (process.env[name] = value))));
   process.env.DREAMPORTS_SESSION = 'one';
-  t.after(() => (kept === undefined ? delete process.env.DREAMPORTS_SESSION : (process.env.DREAMPORTS_SESSION = kept)));
+  delete process.env.DREAMPORTS_GH;
   assert.equal(sayAtWork({ dir, start }), false, 'no task here');
   sessions({ dir }).take('stand-in/one', 5);
   assert.equal(sayAtWork({ dir, start }), false, 'nor a claim');
@@ -111,6 +113,9 @@ test('while tools run, the time of a folder\'s claim is written again once an ho
   site.state = 'closed';
   await sayAgain(started[0], site);
   assert.deepEqual([edits.length, existsSync(started[0])], [1, false]);
+  process.env.DREAMPORTS_GH = 'a stand-in';
+  noteClaim(site, 5, { comment: '7', copy: A }, { dir, now: at });
+  assert.equal(existsSync(started[0]), false, 'and a claim on a stand-in for the forge is never kept');
 });
 
 test('how long ago is said in words', () => {
