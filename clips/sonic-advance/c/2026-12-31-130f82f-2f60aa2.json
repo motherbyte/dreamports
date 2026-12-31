@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "title-demos",
+  "recordingFile": "games/sonic-advance/proof/recordings/title-demos.json",
+  "recordingSha1": "5397ccebed056346986811401f8ac8002a9062a0",
+  "commit": "130f82fd96da0ffeeda5aeccc32ea7198523ca97",
+  "base": "9ffdf9ac113d74749acccf45da7b043b37cd596d",
+  "sideBySide": true,
+  "video": "2f60aa27f0b21c538f0ebeaf855103c15230d9cc",
+  "measures": {
+    "from": 4500,
+    "to": 4799,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 4378,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "9ffdf9ac113d74749acccf45da7b043b37cd596d"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "Task_TimeOverTimer": "0805BB15",
+    "Task_TimeOverWords": "0805BBCD",
+    "TaskDestructor_TimeOverWords": "0805BC2D",
+    "TaskDestructor_TimeOverTimer": "0805BC5D"
+  }
+}

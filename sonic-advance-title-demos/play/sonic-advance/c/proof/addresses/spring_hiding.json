@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "CreateEntity_Spring_Hiding": "08094CD8",
+    "Task_Spring_Hiding": "08094DCD",
+    "Task_Spring_Hiding_Launch": "08094E61",
+    "SpringHidingLaunchPlayers": "08094F2C",
+    "TaskDestructor_Spring_Hiding": "08095191"
+  }
+}

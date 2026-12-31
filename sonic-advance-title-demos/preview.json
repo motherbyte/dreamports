@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3012-title-demos",
+  "commit": "130f82fd96da0ffeeda5aeccc32ea7198523ca97",
+  "made": "2026-12-31T01:16:55.645Z",
+  "about": "The title screen's demos play in C, with the hidden level select, the to be continued screens and the flash memory's screen beside them"
+}
