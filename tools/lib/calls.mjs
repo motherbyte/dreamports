@@ -70,26 +70,76 @@ export function writeCalls(game, calls) {
   return true;
 }
 
+/** The most functions that call each other in a circle that are taken as one piece: as many as the smallest task has
+ *  (LEAST_IN_TASK in lib/proofs.mjs), so a task always has room for a whole circle. */
+export const MOST_IN_CIRCLE = 10;
+
+/**
+ * The circles of functions that call each other, however far around (#3026): [[key, ...]], each with two or more, in
+ * the order of `functions`. None of a circle's can be proven before the others, so they're written and proven together.
+ */
+export function circlesOf(functions) {
+  // Tarjan's way of finding them, with a list of its own for where it is, as a game's calls go too deep for the stack
+  const found = new Map(), low = new Map(), open = [], isOpen = new Set(), circles = [];
+  const enter = key => {
+    found.set(key, found.size);
+    low.set(key, found.get(key));
+    open.push(key);
+    isOpen.add(key);
+    return { key, calls: functions.get(key)?.calls ?? [], next: 0 };
+  };
+  for (const start of functions.keys()) {
+    if (found.has(start)) continue;
+    const path = [enter(start)];
+    while (path.length) {
+      const at = path.at(-1), { key } = at;
+      if (at.next < at.calls.length) {
+        const call = at.calls[at.next++];
+        if (!found.has(call)) path.push(enter(call));
+        else if (isOpen.has(call)) low.set(key, Math.min(low.get(key), found.get(call)));
+        continue;
+      }
+      path.pop();
+      if (path.length) low.set(path.at(-1).key, Math.min(low.get(path.at(-1).key), low.get(key)));
+      if (low.get(key) !== found.get(key)) continue;
+      const circle = open.splice(open.lastIndexOf(key));
+      for (const each of circle) isOpen.delete(each);
+      if (circle.length > 1) circles.push(circle);
+    }
+  }
+  const order = new Map([...functions.keys()].map((key, at) => [key, at]));
+  return circles.map(circle => circle.sort((a, b) => order.get(a) - order.get(b))).sort((a, b) => order.get(a[0]) - order.get(b[0]));
+}
+
 /**
  * The functions that wait on nothing that's missing, by key, each with its turn: 1 for one that calls none, and one
- * more than the last of those it calls for any other. A function isn't there when it has a reason to wait, when
- * anything it calls does, however far down, or when it's in a ring of functions that call each other, as none of
- * those can be the first proven. One that only calls itself is there.
+ * more than the last of those it calls for any other. Those of a circle, up to MOST_IN_CIRCLE of them, are one piece
+ * with one turn, after all they call outside it. A function isn't there when it has a reason to wait, when anything it
+ * calls does, however far down, or when it's in a bigger circle. One that only calls itself is there.
  */
-export function turnsOf(functions) {
-  const callers = new Map(), left = new Map(), turns = new Map();
-  for (const [key, { calls, why }] of functions) {
-    if (why) continue;
-    const others = new Set(calls.filter(call => call !== key));
-    left.set(key, others.size);
-    for (const call of others) callers.set(call, [...callers.get(call) ?? [], key]);
+export function turnsOf(functions, circles = circlesOf(functions)) {
+  // each function's piece, by the key of its first: itself, or its circle
+  const pieces = new Map([...functions.keys()].map(key => [key, [key]])), pieceOf = new Map();
+  for (const circle of circles) {
+    for (const key of circle) pieces.delete(key);
+    if (circle.length > MOST_IN_CIRCLE) continue;
+    pieces.set(circle[0], circle);
+    for (const key of circle) pieceOf.set(key, circle[0]);
   }
-  let next = [...left.keys()].filter(key => !left.get(key));
+  const callers = new Map(), left = new Map(), turns = new Map();
+  for (const [piece, keys] of pieces) {
+    if (keys.some(key => functions.get(key).why)) continue;
+    const others = new Set(keys.flatMap(key => functions.get(key).calls).map(call => pieceOf.get(call) ?? call));
+    others.delete(piece);
+    left.set(piece, others.size);
+    for (const call of others) callers.set(call, [...callers.get(call) ?? [], piece]);
+  }
+  let next = [...left.keys()].filter(piece => !left.get(piece));
   for (let turn = 1; next.length; turn++) {
-    for (const key of next) turns.set(key, turn);
     const freed = [];
-    for (const key of next) {
-      for (const caller of callers.get(key) ?? []) {
+    for (const piece of next) {
+      for (const key of pieces.get(piece)) turns.set(key, turn);
+      for (const caller of callers.get(piece) ?? []) {
         left.set(caller, left.get(caller) - 1);
         if (!left.get(caller)) freed.push(caller);
       }

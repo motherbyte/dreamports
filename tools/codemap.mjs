@@ -262,7 +262,7 @@ async function keepCalls(game, original, path) {
   const functions = await CALLERS[original.console](path, readCodeMap(game));
   const wrote = writeCalls(game, { original: original.sha1, functions }), whys = [...functions.values()].filter(f => f.why).length;
   const count = n => n.toLocaleString('en');
-  console.log(`games/${game}/proof/${CALLS}: ${wrote ? '' : 'the same as before, '}what ${count(functions.size)} functions call. ${count(turnsOf(functions).size)} wait on nothing that's missing, ${count(whys)} can't be proven yet by themselves, and the rest stand on one of those or call each other.`);
+  console.log(`games/${game}/proof/${CALLS}: ${wrote ? '' : 'the same as before, '}what ${count(functions.size)} functions call. ${count(turnsOf(functions).size)} wait on nothing that's missing, ${count(whys)} can't be proven yet by themselves, and the rest stand on one of those or on a circle too big for one task.`);
   return 0;
 }
 
