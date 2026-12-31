@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assemble } from '../gba/thumb.mjs';
-import { addressFinder, addressIn, compilerAt, readCompiler, runIn, throughIn, twinsIn, withLibraries } from '../gba/match.mjs';
+import { addressFinder, addressIn, compilerAt, readCompiler, runIn, runSize, throughIn, twinsIn, withLibraries } from '../gba/match.mjs';
 import { formatListing, readAddresses } from '../match.mjs';
 
 const fixture = name => readFileSync(new URL(`./match/${name}`, import.meta.url), 'utf8');
@@ -222,6 +222,18 @@ test('a twin of one routine the code map holds as several functions names the ru
   assert.equal(runIn(functions, 0x08000110, 0x08000140), null);
   assert.equal(runIn(functions, 0x08000100, 0x08000118), null);
   assert.equal(runIn(functions, 0x08000104, 0x08000120), null);
+  // the end of the last one, as a function of its own that ends with it, is in the run, which is no longer for it
+  const ended = [...functions.slice(0, 3), { address: 0x08000124, size: 4, key: '08000124' }];
+  assert.deepEqual(runIn(ended, 0x08000110, 0x08000124).map(f => f.key), ['08000110', '08000120', '08000124']);
+  assert.equal(runSize(runIn(ended, 0x08000110, 0x08000124)), 24);
+  assert.equal(runIn([functions[0], { address: 0x08000104, size: 4, key: '08000104' }], 0x08000100, 0x08000104), null);
+  // a packed program's routine whose start is the same as one of the cartridge's, which the map has as a copy that ends
+  // where the rest of the routine starts (#3039)
+  const packed = [{ address: 0x02000120, size: 24, key: '02000120/0102030405060708' }], copy = { ram: 0x02000100, cartridge: 0x08000100, size: 32 };
+  assert.deepEqual(runIn(packed, 0x02000110, 0x02000120, [copy]), [{ address: 0x02000110, size: 16, key: null }, packed[0]]);
+  assert.equal(runIn(packed, 0x02000110, 0x02000120), null);
+  assert.equal(runIn(packed, 0x02000110, 0x02000120, [{ ...copy, size: 28 }]), null);
+  assert.equal(runIn(packed, 0x02000110, 0x02000120, [{ ...copy, packed: 'lz77' }]), null);
 });
 
 test('a stretch of the cartridge a library was built in has its own compiler', () => {
@@ -274,4 +286,9 @@ test('a file that takes a shared library a second time is built with the library
   assert.equal(files['shared libraries'].m4a['m4a.h'], 'text');
   assert.equal(files.src, own.files.src);
   assert.deepEqual(includes, ['/game/src', join('/game', 'shared libraries', 'm4a')]);
+});
+
+test('a shared library\'s function taken a second time names the run it\'s the twin of', () => {
+  const [mixer] = twinsIn('/** Second_Mixer, 0x08000110 to 0x08000120: the library\'s Mixer. */\n#define Mixer Second_Mixer\n');
+  assert.deepEqual([mixer.name, mixer.renames, mixer.address, mixer.through], ['Second_Mixer', 'Mixer', 0x08000110, 0x08000120]);
 });

@@ -1,5 +1,10 @@
 {
   "functions": [
-    ["02003F20/F0B557464E464546","bytes","73ed564369aabfed","41a94e53c820fe3c"]
+    ["02003F20/F0B557464E464546","bytes","73ed564369aabfed","41a94e53c820fe3c"],
+    ["02004BD6/F07D0130F075AEE2","bytes","73ed564369aabfed","4555aa1bdb46753f"],
+    ["020050F2/301C00F094F820E0","bytes","73ed564369aabfed","e94876e9f4f08e59"],
+    ["0200510C/0020F07514E00000","bytes","73ed564369aabfed","bd83ec0651d50523"],
+    ["0200513C/F189F07F081A3076","bytes","73ed564369aabfed","bc88ce279374b617"],
+    ["02005162/02B038BC9846A146","bytes","73ed564369aabfed","04584f3dcbdfe1cb"]
   ]
 }

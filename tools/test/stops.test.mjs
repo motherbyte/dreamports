@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STOP, namesAndStops } from '../portmap.mjs';
-import { isBeingMade, leftToDo, portedFunctions, proofOf, stoppedFunctions } from '../../src/lib/entries.mjs';
+import { isBeingMade, leftToDo, portedFunctions, proofOf, share, stoppedFunctions } from '../../src/lib/entries.mjs';
 
 const names = line => [...line.matchAll(/0x0?([238][0-9A-F]{6})/g)].map(([name, digits]) => [name, parseInt(digits, 16), false]);
 
@@ -82,4 +82,11 @@ test('a Dreamport is done only with both numbers whole, no stop, every function 
   assert.equal(isBeingMade({ screen: 'x.webm' }, { ...whole, ported: { percent: 100, stops: 1, unnamed: 0 } }), true);
   assert.equal(isBeingMade({}, { ported: { percent: 5 }, gameplay: { percent: 0 } }), false, 'not before its card has a capture');
   assert.deepEqual(leftToDo(null), ['code ported is not measured yet', 'gameplay proven is not measured yet']);
+});
+
+test('a share short of the whole never says 100%', () => {
+  assert.equal(share(684112, 684116), 99.99);
+  assert.equal(share(684116, 684116), 100);
+  assert.equal(share(1, 3), 33.33);
+  assert.equal(share(0, 0), 0);
 });

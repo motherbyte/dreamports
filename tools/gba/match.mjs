@@ -133,13 +133,29 @@ function namedBase(text, name, console) {
 }
 
 /** Those of `functions` from `from` through the one at `through`, each { address, size, key }, when each starts
- *  where the one before ends, as one routine's do; or null when they don't, or no function starts at either end. */
-export function runIn(functions, from, through) {
+ *  where the one before ends, as one routine's do; or null when they don't, or no function starts at either end.
+ *  A packed program's routine can start with the same bytes as one of the cartridge's and go on with its own: the code
+ *  map has its start as one of `copies`, the cartridge's code found in memory, and its rest as a function. The run then
+ *  starts with that piece, { address, size, key: null }, which is no function of the code map's (#3039). And the end of
+ *  a function can be one of its own too, where a recording ran it with other bytes before it: one that ends where the
+ *  run has got to is part of it. */
+export function runIn(functions, from, through, copies = []) {
   const run = functions.filter(f => f.address >= from && f.address <= through).sort((a, b) => a.address - b.address);
-  if (!run.length || run[0].address !== from || run.at(-1).address !== through) return null;
-  for (let i = 1; i < run.length; i++) if (run[i].address !== run[i - 1].address + run[i - 1].size) return null;
+  if (!run.length || run.at(-1).address !== through) return null;
+  if (run[0].address !== from) {
+    if (!copies.some(copy => !copy.packed && copy.ram <= from && copy.ram + copy.size === run[0].address)) return null;
+    run.unshift({ address: from, size: run[0].address - from, key: null });
+  }
+  let end = run[0].address + run[0].size;
+  for (const f of run.slice(1)) {
+    if (f.address === end) end += f.size;
+    else if (f.address + f.size !== end) return null;
+  }
   return run;
 }
+
+/** How many bytes a run holds, from its first function's start to its last's end. */
+export const runSize = run => run.at(-1).address + run.at(-1).size - run[0].address;
 
 // a name that is a label and nothing else
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0?[238][0-9A-Fa-f]{6}$/;
@@ -210,14 +226,15 @@ export const twinsIn = (text, shifts = [], given = null, console = 'gba') => (co
 // A shared library's function taken a second time (#3020): a program the cartridge keeps packed can have a copy of its
 // own of a library the game has, at other addresses. A file of the version gives each of the library's functions there a
 // name of its own and then includes the library's C, and the comment right above such a #define heads that twin as it
-// would its definition: its new name, and the address of the original's
+// would its definition: its new name, and the address of the original's, or the run of them it is the twin of
 function takenAgain(text, comments, line, define, shifts, console) {
   const [, renames, name] = /^#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)\s*$/.exec(define) ?? [];
   const above = name && comments.findLast(comment => comment.to <= line);
   if (!above || !above.text.startsWith(`/** ${name}, 0x`) || !/^[ \t]*\n[ \t]*$/.test(text.slice(above.to, line))) return null;
   const address = addressIn(above.text, shifts, console);
   if (address === null) return null;
-  return { name, address, renames, line: text.slice(0, line).split('\n').length, own: false, code: define.replace(/\s+/g, ' ').trim() };
+  const through = throughIn(above.text, shifts, console, address);
+  return { name, address, renames, ...(through === null ? {} : { through }), line: text.slice(0, line).split('\n').length, own: false, code: define.replace(/\s+/g, ' ').trim() };
 }
 
 /** A file of C in pieces: the `functions` it defines, as twinsIn gives them, and the `rest`, everything it holds
@@ -518,14 +535,14 @@ export async function matchFile({ file, root = dirname(file), includes = [dirnam
     // its bytes, with every address filled in, for the whole cartridge rebuilt (../lib/rebuild.mjs)
     f.made = Buffer.from(code.subarray(f.at, f.at + f.length));
     if (f.address === null) continue;
+    // a twin of a run is compared with all of the run's functions together, as long as they are
+    f.run = f.through === null ? null : runOf(f.address, f.through);
     // in the console's memory, only what the cartridge keeps packed can be compared, which the code map names (sizeOf)
-    if (f.address < CARTRIDGE && sizeOf(f.address) === null) {
+    if (f.address < CARTRIDGE && !f.run && sizeOf(f.address) === null) {
       f.elsewhere = true;
       continue;
     }
-    // a twin of a run is compared with all of the run's functions together, as long as they are
-    f.run = f.through === null ? null : runOf(f.address, f.through);
-    const mapped = f.run ? f.run.reduce((sum, each) => sum + each.size, 0) : f.through === null ? sizeOf(f.address) : null;
+    const mapped = f.run ? runSize(f.run) : f.through === null ? sizeOf(f.address) : null;
     f.mapped = mapped !== null;
     const theirs = original(f.address, Math.max(f.length, mapped ?? 0));
     // how long the original's is: as the code map has it, less the zeros that line up the function after it

@@ -1002,8 +1002,10 @@ static int proof_ported(proof_functions *fns, const char *port_map_path, size_t 
   }
   if (out_stops) *out_stops = stops;
   if (out_unnamed) *out_unnamed = unnamed;
-  /* share() rounds as JavaScript's Math.round does */
-  return total > 0.0 ? (int)(ported / total * 10000.0 + 0.5) : 0;
+  /* as share() in entries.mjs has it: rounded as JavaScript's Math.round does, and short of the whole, however little,
+   * 99.99% at most (#3039) */
+  int share = total > 0.0 ? (int)(ported / total * 10000.0 + 0.5) : 0;
+  return share == 10000 && ported < total ? 9999 : share;
 }
 
 static int proof_path(char *out, const char *game_dir, const char *file) {

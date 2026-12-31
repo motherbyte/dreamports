@@ -407,7 +407,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
       // a twin of a run (gba/match.mjs, throughOf) is the twin of each function of it, and one whose run isn't one, which
       // neither check compares, of its own alone: it would take every proof between its two addresses with it (#2910)
       const through = throughOf(twin, byAddress);
-      if (through) for (const f of runIn(byAddress, twin.address, through) ?? []) keep(f.address, twin, file, more);
+      if (through) for (const f of runIn(byAddress, twin.address, through, codeMap.copies) ?? []) keep(f.address, twin, file, more);
     }
   }
   return marked();

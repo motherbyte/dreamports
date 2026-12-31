@@ -83,7 +83,7 @@ export async function rebuild(version) {
       work: join(LOCAL, 'rebuilt', version, library ? join('lib', library.id) : '', relative(root, file).replace(/\.c$/, '')),
       // nothing of the original is here to compare with but the marks
       original: (_, bytes) => ({ bytes: Buffer.alloc(bytes) }), sizeOf,
-      runOf: (address, through) => runIn(namedByAddress(codeMap), address, through),
+      runOf: (address, through) => runIn(namedByAddress(codeMap), address, through, codeMap.copies),
       runEnd: (address, runBytes) => throughOf({ address, runBytes }, namedByAddress(codeMap)),
     });
     if (result.error) errors.push(`${relative(REPO, file).split(sep).join('/')} didn't build: ${result.error.split('\n')[0]}`);

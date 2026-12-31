@@ -26,6 +26,11 @@
 //     function `by` bytes earlier in the copy
 // }
 //
+// A twin's comment can name a run, `0x0807B13C to 0x0807B96C`, or a shared library's twin say how long its routine is,
+// `dp:run 422`: one routine the code map holds as several functions, each running on into the next. The twin is each
+// one's, so the run's every function is named by it (#3039). So is the function at an address code uses as the base of
+// others, 0x08000000, by the twin whose comment names it.
+//
 // A stop is the words dp:stop in a line of the code, in a comment where the path would be, and after them the
 // address in the original of what isn't ported, written as a name is: `// dp:stop 0x0800486C`. Every name after the
 // words on that line is a stop, and none of them a name. The address can be anywhere in the function, such as the
@@ -49,8 +54,8 @@ import { dirname, join, relative, sep } from 'node:path';
 import { HERE } from './lib/files.mjs';
 import { gameFolder, LOCAL, proofFolder, REPO } from './lib/paths.mjs';
 import { versionLibraries } from './lib/libraries.mjs';
-import { twinsIn } from './gba/match.mjs';
-import { parseCodeMap, proofVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
+import { runIn, throughOf, twinsIn } from './gba/match.mjs';
+import { namedByAddress, parseCodeMap, proofVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { LANGUAGES, OTHER_LANGUAGES, TRIALS, versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { nesNames } from './nes/functions.mjs';
 import { cartOfLayout, mapOf } from './snes/cartridge.mjs';
@@ -86,6 +91,8 @@ export function namesOf(console) {
   if (console === 'psp') return { pattern: PSP_NAME, bases: new Set([0x08800000]), address: digits => parseInt(digits, 16) };
   return { pattern: NAME, bases: BASES, address: digits => parseInt(digits, 16) & ~1 };
 }
+// the consoles whose twins name their originals by the address the code runs at, as namesOf reads it
+const LIKE_C = new Set(['gba', 'ps1', 'n64', 'gamecube', 'ps2', 'psp']);
 // the words that mark a stop, in any language's code
 export const STOP = /\bdp:stop\b/;
 
@@ -193,7 +200,14 @@ export function portMap(game, from = HERE) {
   const language = writtenIn(versionOf(game).language), folder = `games/${game}/`;
   const files = here ? codeFiles(gameFolder(game), language).map(file => relative(gameFolder(game), file).split(sep).join('/'))
     : from.all(folder.slice(0, -1)).map(path => path.slice(folder.length)).filter(path => isCodeFile(path, language)).sort();
+  // a twin's own function and those of the run it names, each named by the twin where no line names it by itself
+  const byAddress = namedByAddress(codeMap), ofRuns = [];
+  const runOf = (twin, where) => {
+    const through = throughOf(twin, byAddress), run = through === null ? null : runIn(byAddress, twin.address, through, codeMap.copies);
+    for (const f of run ?? byAddress.filter(each => each.address === twin.address)) if (f.key) ofRuns.push([f.key, `${where}:${twin.line}`]);
+  };
   for (const where of files) {
+    if (where.endsWith('.c') && LIKE_C.has(original.console)) for (const twin of twinsIn(from.read(`${folder}${where}`), shifts, null, original.console)) if (twin.address !== null) runOf(twin, where);
     from.read(`${folder}${where}`).split('\n').forEach((line, i) => {
       const [named, stopped] = namesAndStops(line, names);
       // a stop, in each function of the original its address is in, or in none the code map has
@@ -219,6 +233,7 @@ export function portMap(game, from = HERE) {
       const where = relative(REPO, file).split(sep).join('/'), text = from.read(where);
       const twins = twinsIn(text, [], library.functions).sort((a, b) => a.line - b.line);
       for (const twin of twins.filter(each => each.address !== null)) {
+        runOf(twin, where);
         const found = starts.get(twin.address);
         if (!found && !inside(twin.address)) continue;
         for (const key of found ? found.map(f => f.key) : [twin.name]) {
@@ -236,6 +251,7 @@ export function portMap(game, from = HERE) {
       });
     }
   }
+  for (const [key, where] of ofRuns) if (!functions.has(key)) functions.set(key, where);
   return {
     original: original.sha1,
     from: `The original's functions that games/${game}/ names, found by npm run dp -- portmap${game.includes('/') ? ` ${game}` : ''}`,

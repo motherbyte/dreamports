@@ -5,7 +5,7 @@
 
 /** Garden_umul3232H32, 0x0200B94C: the library's umul3232H32. */
 #define umul3232H32 Garden_umul3232H32
-/** Garden_SoundMain, 0x0200B95C: the library's SoundMain. */
+/** Garden_SoundMain, 0x0200B95C to 0x0200B96E: the library's SoundMain. */
 #define SoundMain Garden_SoundMain
 /** Garden_SoundMainRAM, 0x0200B9E0: the library's SoundMainRAM. */
 #define SoundMainRAM Garden_SoundMainRAM
