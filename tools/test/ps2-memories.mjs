@@ -98,7 +98,7 @@ console.log('The same starts, in the check\'s own processor:');
     mkdirSync(join(proofFolder(NAME), 'recordings'), { recursive: true });
     const original = { console: 'ps2', name: 'Test PlayStation 2 Memories (World)', title: 'memories', code: '', sha1: createHash('sha1').update(elf).digest('hex') };
     writeFileSync(join(proofFolder(NAME), 'original.json'), `${JSON.stringify(original, null, 2)}\n`);
-    writeFileSync(join(proofFolder(NAME), 'addresses.json'), `${JSON.stringify({ addresses: Object.fromEntries(['values', 'buffer', 'functions', 'mode', 'lock', 'total', 'flag'].map(name => [name, labels[name].toString(16).toUpperCase().padStart(8, '0')])) }, null, 2)}\n`);
+    writeFileSync(join(proofFolder(NAME), 'addresses.json'), `${JSON.stringify({ addresses: Object.fromEntries(['values', 'buffer', 'functions', 'mode', 'lock', 'total'].map(name => [name, labels[name].toString(16).toUpperCase().padStart(8, '0')])) }, null, 2)}\n`);
     writeFileSync(join(proofFolder(NAME), 'recordings', 'power-on.json'), `${JSON.stringify({ about: 'Power-on, and the program runs by itself.', frames: FRAMES, held: [[0, []]] }, null, 2)}\n`);
     mkdirSync(join(gameFolder(VERSION), 'src'), { recursive: true });
     writeFileSync(join(gameFolder(VERSION), 'index.html'), startingFiles(NAME, original, { language: 'c' })['index.html']);

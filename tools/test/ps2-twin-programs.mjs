@@ -77,7 +77,7 @@ try {
   mkdirSync(proofFolder(NAME), { recursive: true });
   const original = { console: 'ps2', name: 'Test PlayStation 2 Programs (World)', title: 'MADE_UP', code: '', sha1: createHash('sha1').update(disc).digest('hex') };
   writeFileSync(join(proofFolder(NAME), 'original.json'), `${JSON.stringify(original, null, 2)}\n`);
-  const named = ['values', 'buffer', 'functions', 'mode', 'lock', 'total', 'flag'].map(name => [name, boot.labels[name].toString(16).toUpperCase().padStart(8, '0')]);
+  const named = ['values', 'buffer', 'functions', 'mode', 'lock', 'total'].map(name => [name, boot.labels[name].toString(16).toUpperCase().padStart(8, '0')]);
   writeFileSync(join(proofFolder(NAME), 'addresses.json'), `${JSON.stringify({ addresses: Object.fromEntries(named) }, null, 2)}\n`);
   mkdirSync(join(gameFolder(VERSION), 'src'), { recursive: true });
   writeFileSync(join(gameFolder(VERSION), 'index.html'), startingFiles(NAME, original, { language: 'c' })['index.html']);

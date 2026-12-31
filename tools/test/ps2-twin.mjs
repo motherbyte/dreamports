@@ -44,7 +44,7 @@ mkdirSync(work, { recursive: true });
 const { elf, labels, functions } = madeUpElf();
 const game = readFileSync(GAME, 'utf8');
 const sizes = new Map(functions.map(f => [f.address, f.size]));
-const named = new Map(['values', 'buffer', 'functions', 'mode', 'lock', 'total', 'flag'].map(name => [name, labels[name]]));
+const named = new Map(['values', 'buffer', 'functions', 'mode', 'lock', 'total'].map(name => [name, labels[name]]));
 const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0', 'highest', 'first', 'run', 'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until'];
 
 console.log('The twins name the program\'s functions:');
@@ -178,7 +178,8 @@ try {
   asked('quiet', [['if (on) ee_ei();', 'ee_ei();']], 'interrupts turned on where they were off to begin with', /a request more than the original's 1, interrupts on/);
   asked('maker', [['asked[1] = most;\n  asked[2] = first;', 'asked[1] = first;\n  asked[2] = most;']], 'a structure on the stack with two of its words the wrong way round', /points at a structure whose word at 4 is/);
   asked('maker', [['if (id >= 0) lock', 'lock']], 'a refusal kept as if it were a semaphore', /answered 0x[89A-F]/);
-  asked('until', [['while (flag == 0) ee_syscall(50);\n  return flag;', 'int now = flag;\n  if (now == 0) ee_syscall(50), now = flag;\n  return now;']], 'a wait that looks only twice', /came back without making request 2/);
+  asked('until', [['while (of->left == 0) {', 'if (of->left == 0) {']], 'a wait that looks only once', /came back without making request 2/);
+  asked('until', [['  while (of->left == 0) {', '  int left = of->left;\n  while (left == 0) {'], ['of->semaphore);\n  }', 'of->semaphore);\n    left = of->waiting;\n  }']], 'a wait that looks at the wrong word after it was woken', /request/);
   await tryAll();
 
   console.log('A call that writes over the original\'s code:');
