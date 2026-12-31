@@ -146,3 +146,24 @@ export function effectiveAssignees(issue, comments = [], opts = {}) {
   const state = resolveClaim(issue, comments, opts);
   return state.holder ? [{ login: state.holder }] : [];
 }
+
+/**
+ * Who holds a task that has more than one open issue, `twins`, as two people who open a game's tasks at the same moment
+ * each open them (#3069). Their claims count together, so the first on any of them has the task, whichever issue it's
+ * on. `commentsOf(issue)` gives an issue's comments. Returns what resolveClaim does, with `issue`, the one that stands
+ * for the task: the one the holder claimed, or the first opened while nobody has.
+ */
+export function resolveTogether(twins, commentsOf, opts = {}) {
+  const inOrder = [...twins].sort(byNumber);
+  // a stable sort by time comes after, so claims of the same second go by which issue was opened first, for everyone
+  const comments = inOrder.map(issue => ({ issue, comments: commentsOf(issue) ?? [] }));
+  const state = resolveClaim({ ...inOrder[0], assignees: inOrder.flatMap(issue => issue.assignees ?? []) }, comments.flatMap(each => each.comments), opts);
+  const theirs = person => state.holder !== null && loginOf(person)?.toLowerCase() === state.holder.toLowerCase();
+  const claims = comments.flatMap(each => each.comments
+    .filter(c => parseClaimCommand(c.body) === 'claim' && theirs(c.user ?? c.author))
+    .map(c => ({ issue: each.issue, at: timeOf(c.created_at ?? c.createdAt ?? c.timestamp) }))).sort((a, b) => a.at - b.at);
+  return { ...state, issue: claims[0]?.issue ?? inOrder.find(issue => (issue.assignees ?? []).some(theirs)) ?? inOrder[0] };
+}
+
+/** Issues in the order they were opened: by number, or by id on a forge that has none. */
+export const byNumber = (a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number)));

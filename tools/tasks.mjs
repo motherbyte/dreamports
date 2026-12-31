@@ -8,9 +8,10 @@
 // one for every foundation and part the version hasn't proven, as a version proves each part again (src/lib/pieces.mjs).
 // Every version is written from the original, so its tasks wait on nothing in another language (#965). One run opens a game's
 // tasks at a time on this computer, as a run takes minutes and a second one started meanwhile would open each again, and
-// a task already open under its title is used as it is (#679). With a game's name alone, it opens the tasks of every
-// version the game has, C's first, as it's the default language, so no part gets a task in one language and not the
-// other (#757).
+// a task already open under its title is used as it is (#679). Two people's runs, on two computers, can't
+// see each other's file: the one that opens a task second stops, and closes its own (overtaken, closeTwins, #3069). With
+// a game's name alone, it opens the tasks of every version the game has, C's first, as it's the default language, so no
+// part gets a task in one language and not the other (#757).
 //
 // Once every part of a version is played through, its tasks come from what gameplay proven still leaves untouched
 // (lib/played.mjs, docs/STANDARD.md#done): a task for what's left of each part, the functions its recording ran with
@@ -44,7 +45,8 @@ import { nameKey, pieceOf, planOf, stretchName, stretchOf, taskTitle } from '../
 import { LANGUAGES, playOrder, versionName, versionOf } from '../src/lib/languages.mjs';
 import { UPSTREAM, api } from './lib/github.mjs';
 import { createForge } from './lib/forge.mjs';
-import { field, readClaims } from './lib/claims.mjs';
+import { field, readClaims, twinsOf } from './lib/claims.mjs';
+import { byNumber, resolveTogether } from '../src/lib/claims-state.mjs';
 import { kindText, readSorted } from './untouched.mjs';
 import { readOriginal } from './lib/proof-files.mjs';
 import { asksForProofs, groupNamed, KEEPS_PROOFS, LEAST_IN_TASK, MOST_IN_TASK, stateOf, stateText } from './lib/proofs.mjs';
@@ -90,6 +92,9 @@ function trackerOf(repo, claims) {
         forge.ensureLabel({ name: game });
         return forge.createIssue({ title, body, labels: [game] });
       },
+      comments: number => forge.listComments(number),
+      comment: (number, body) => forge.addComment(number, body),
+      close: number => forge.updateIssue(number, { state: 'closed' }),
       update: (number, patch) => forge.updateIssue(number, patch),
     };
   }
@@ -97,8 +102,50 @@ function trackerOf(repo, claims) {
     repo,
     listOpen: openIssues(page => api(`repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=${PAGE}&page=${page}`) ?? []),
     create: (title, body, game) => api(`repos/${repo}/issues`, { method: 'POST', body: { title, body, labels: [game] } }),
+    comments: number => api(`repos/${repo}/issues/${number}/comments?per_page=${PAGE}`) ?? [],
+    comment: (number, body) => api(`repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body } }),
+    close: number => api(`repos/${repo}/issues/${number}`, { method: 'PATCH', body: { state: 'closed', state_reason: 'not_planned' } }),
     update: (number, patch) => api(`repos/${repo}/issues/${number}`, { method: 'PATCH', body: patch }),
   };
+}
+
+/**
+ * Closes those of `opened`, the issues this run opened, that somebody else opened too meanwhile (#3069): holdGame keeps
+ * runs apart on one computer only, and two people who start a game at the same moment each open its tasks. Everyone
+ * keeps the same one of each, the one somebody claimed first or else the one opened first (resolveTogether), and closes
+ * only their own. Answers how many it closed.
+ */
+export function closeTwins(tracker, opened, say = console.log) {
+  if (!opened.length) return 0;
+  const open = tracker.listOpen();
+  let closed = 0;
+  for (const issue of opened) {
+    const twins = twinsOf(issue, open);
+    if (twins.length < 2) continue;
+    const { issue: kept } = resolveTogether(twins, each => tracker.comments(each.id ?? each.number));
+    if (kept === issue) continue;
+    const number = each => each.number ?? each.id;
+    tracker.comment(number(issue), `This is the same task as #${number(kept)}, which somebody else opened at the same time, so this one is closed.`);
+    tracker.close(number(issue));
+    closed++;
+    say(`#${number(issue)} is the same task as #${number(kept)}, which somebody else opened at the same time, so it was closed again`);
+  }
+  return closed;
+}
+
+/** Whether somebody else opened the last of `opened` before this run did, among the `open` issues: they're opening a
+ *  game's tasks now, so this run stops there and leaves the rest to them (#3069). */
+export function overtaken(opened, open) {
+  const last = opened.at(-1);
+  if (!last || twinsOf(last, open).sort(byNumber)[0] === last) return false;
+  console.log('Somebody else is opening this game\'s tasks right now, so this run leaves the rest to them: ask find again.');
+  return true;
+}
+
+// how a run ends: what it opened, less what somebody else had opened too
+function openedText(tracker, opened, where, later = '') {
+  const kept = opened.length - closeTwins(tracker, opened);
+  return `\nOpened ${kept} task${kept === 1 ? '' : 's'} with ${where}.${later}`;
 }
 
 export async function run(args) {
@@ -154,12 +201,14 @@ async function openTasks(version, repo, yes, update = false, tier = null) {
   const numbers = new Map(pieces.filter(p => pieceOf(p).language === language).map(p => [nameKey(pieceOf(p).name), p.number]));
   const named = name => ({ name: language === 'js' ? name : `${name} in ${LANGUAGES[language].name}`, number: numbers.get(nameKey(name)) });
   const release = holdGame(game);
-  let opened = 0;
+  const opened = [];
   try {
     for (const part of wanted) {
       const before = part.foundation ? null : parts[parts.findIndex(p => p.name === part.name) - 1];
       const title = taskTitle(part.name, language);
-      const already = taskTitled(tracker.listOpen(), title, game);
+      const openNow = tracker.listOpen();
+      if (overtaken(opened, openNow)) break;
+      const already = taskTitled(openNow, title, game);
       if (already) {
         numbers.set(nameKey(part.name), already.number);
         console.log(`#${already.number} ${part.name}: open already, so it wasn't opened again`);
@@ -167,13 +216,13 @@ async function openTasks(version, repo, yes, update = false, tier = null) {
       }
       const issue = tracker.create(title, taskText(version, part, before && named(before.name), part.needs.map(named), main), game);
       numbers.set(nameKey(part.name), issue.number);
-      opened++;
+      opened.push(issue);
       console.log(`#${issue.number} ${part.name}`);
     }
   } finally {
     release();
   }
-  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} with ${where}.`);
+  console.log(openedText(tracker, opened, where));
   return 0;
 }
 
@@ -382,23 +431,25 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
     return 0;
   }
   const release = holdGame(game);
-  let opened = 0;
+  const opened = [];
   try {
     for (const group of wanted) {
       const title = taskTitle(group.name, language);
-      const already = taskTitled(tracker.listOpen(), title, game);
+      const openNow = tracker.listOpen();
+      if (overtaken(opened, openNow)) break;
+      const already = taskTitled(openNow, title, game);
       if (already) {
         console.log(`#${already.number} ${group.name}: open already, so it wasn't opened again`);
         continue;
       }
       const issue = tracker.create(title, functionTaskText(version, group, states), game);
-      opened++;
+      opened.push(issue);
       console.log(`#${issue.number} ${group.name}`);
     }
   } finally {
     release();
   }
-  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} with ${where}.${later}`);
+  console.log(openedText(tracker, opened, where, later));
   return 0;
 }
 
@@ -423,17 +474,24 @@ async function openLeftovers({ version, repo, tracker, yes, update, parts, where
     return 0;
   }
   const release = holdGame(game);
-  let opened = 0;
+  const opened = [];
   try {
     for (const piece of wanted) {
+      const openNow = tracker.listOpen();
+      if (overtaken(opened, openNow)) break;
+      const already = taskTitled(openNow, taskTitle(piece.name, language), game);
+      if (already) {
+        console.log(`#${already.number} ${piece.name}: open already, so it wasn't opened again`);
+        continue;
+      }
       const issue = tracker.create(taskTitle(piece.name, language), leftoverText(version, piece, sorted), game);
-      opened++;
+      opened.push(issue);
       console.log(`#${issue.number} ${piece.name}`);
     }
   } finally {
     release();
   }
-  console.log(`\nOpened ${opened} task${opened === 1 ? '' : 's'} with ${where}.`);
+  console.log(openedText(tracker, opened, where));
   return 0;
 }
 
