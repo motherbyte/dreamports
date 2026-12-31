@@ -392,7 +392,7 @@ void Task_RingResultsWait(void) {
   s32 val2 = 0;
   u8 val = FALSE;
   struct RingResults *results = TASK_DATA(gCurTask);
-  union SioPacket *packet;
+  union SioPacket *packet, *sent;
 
   gMultiplayerConnections = ((gMultiSioStatusFlags & SIO_ALL_CONNECTED) >> 8);
   packet = &gSioRecv[0];
@@ -445,15 +445,19 @@ void Task_RingResultsWait(void) {
         }
       }
     }
-    packet = &gSioSend;
-    packet->menu.kind = 0x10;
+    sent = &gSioSend;
+    sent->menu.kind = 0x10;
+#ifdef MATCHING
+    // the packet's address, which the original keeps in r5
+    asm("" : : : "r2", "r3", "r4");
+#endif
     if (gMultiSioStatusFlags & SIO_PARENT) {
-      packet->menu.unk3 = gLoadedSaveGame.uiLanguage;
+      sent->menu.unk3 = gLoadedSaveGame.uiLanguage;
     }
 
     if ((gMultiSioStatusFlags & SIO_PARENT && gPressedKeys & START_BUTTON && !val && val2 > 1) || results->leaving) {
       results->leaving = 1;
-      packet->menu.kind = 0x12;
+      sent->menu.kind = 0x12;
     }
   }
 }

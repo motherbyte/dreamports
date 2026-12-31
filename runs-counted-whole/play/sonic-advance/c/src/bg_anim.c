@@ -210,9 +210,18 @@ u32 sub_80031E8(void *dest, const void *font, u16 x, u16 y, u8 bg, const u8 *tex
   u8 i = 0;
   u16 cnt = gBgCntRegs[bg];
   void *tiles = (void *)VRAM + ((cnt & 0xC) << 12);
-  u16 *map = (void *)VRAM + ((cnt & 0x1F00) << 3);
+  u32 screen = 0x1F00;
+  u16 *map;
 
-  map = &map[y * 32] + x;
+  // where the background's map is, a step at a time, as the original's compiler had it
+  screen &= cnt;
+  screen <<= 3;
+  screen += VRAM;
+  screen += y * 64;
+  map = (u16 *)(screen + x * 2);
+#ifdef MATCHING
+  asm("" ::"r"(map));
+#endif
 
   for (; text[i] != 0; i++) {
     void *tile = dest + i * 32;
@@ -220,7 +229,7 @@ u32 sub_80031E8(void *dest, const void *font, u16 x, u16 y, u8 bg, const u8 *tex
     CpuFastSet(font + text[i] * 32, tile, 8);
     // the tile's number among the background's, kept where the background's control was
     cnt = (u32)(tile - tiles) / 32;
-    map[i] = cnt | (palette << 12);
+    *(u16 *)((void *)map + (i << 1)) = cnt | (palette << 12);
   }
   return i * 32;
 }
