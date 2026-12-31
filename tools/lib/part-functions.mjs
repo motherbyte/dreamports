@@ -27,7 +27,7 @@
 // (smallGroups), cut in the code map's order from this file, which every computer has, and each names its part (`of`).
 // The part's own task stays, for its recording and then for its frames, and waits while its functions are being
 // proven (`divided`). The functions no recorded part runs are cut the same way and come last, and wait for no
-// recording: a part recorded later takes those it runs, and an open task is still the one its first function is in.
+// recording: a part recorded later takes those it runs, but for what an open task lists, which stays that task's (#3070).
 //
 // A twin is proven with what it calls, so where the game keeps which functions each calls (calls.mjs, #2807), its small
 // tasks go by that and not by the code map's order alone: first the functions that wait on nothing missing, those that
@@ -137,44 +137,94 @@ export function partsRanIn(parts, frames, codeMap, records, find) {
  * With `calls`, which functions each calls (calls.mjs, the Map parseCalls gives), a big game's small tasks go by them,
  * as the start of this file says, and each has them as its `calls`, for waitsFor, and the circles in it as `circles`. A part's have the functions its own
  * call and it doesn't run too, `added` saying how many of a task's are.
+ *
+ * `held` is what the open tasks list as theirs (held.mjs, #3070). One of functions keeps them as they are, and what a
+ * part's task lists is in no other task, and such a part isn't divided. Each has its issue's number as `open`. The rest is cut as if those weren't there.
  */
-export function partGroups(parts, ran, codeMap, calls = null) {
+export function partGroups(parts, ran, codeMap, calls = null, held = []) {
   const byKey = new Map(codeMap.functions.map(f => [f.key, f]));
-  const taken = new Set();
+  const kept = heldGroups(codeMap, held), holder = new Map(held.flatMap(task => task.keys.map(key => [key, task])));
+  // whether an open task of functions has one
+  const elsewhere = f => holder.has(f.key) && !holder.get(f.key).part;
+  // a big game is one by what its parts run, whoever has what
+  const taken = new Set(), counted = new Set();
+  let big = false;
   const groups = parts.map(({ name }) => {
-    const keys = ran.get(name);
+    const keys = ran.get(name), own = task => task?.part && task.name.toLowerCase() === name.toLowerCase();
+    const first = (keys ?? []).filter(key => byKey.has(key) && !beyondProof(codeMap, byKey.get(key)) && !counted.has(key));
+    for (const key of first) counted.add(key);
+    big ||= first.length > BIGGEST_PART;
     // a program at a time on a PlayStation 2 disc, as a group of functions is, so a module's are together and in order
-    const functions = inProgramOrder(codeMap, (keys ?? []).map(key => byKey.get(key)).filter(f => f && !beyondProof(codeMap, f) && !taken.has(f.key)));
+    const functions = inProgramOrder(codeMap, (keys ?? []).map(key => byKey.get(key)).filter(f => f && !beyondProof(codeMap, f) && !taken.has(f.key) && (!holder.get(f.key)?.part || own(holder.get(f.key)))));
     for (const f of functions) taken.add(f.key);
-    return { name, part: true, recorded: Boolean(keys), first: functions[0]?.key ?? null, functions };
+    const number = held.find(own)?.number;
+    return { name, part: true, recorded: Boolean(keys), first: functions[0]?.key ?? null, functions, ...(number ? { open: number } : {}) };
   });
   const rest = codeMap.functions.filter(f => !taken.has(f.key));
-  if (groups.some(group => group.functions.length > BIGGEST_PART)) {
+  if (big) {
     // the functions no task has yet: those of the parts, and those no part runs
-    const cut = cutter(codeMap, calls), left = new Set([...groups.flatMap(group => group.functions), ...rest.filter(f => !beyondProof(codeMap, f))]);
+    const cut = cutter(codeMap, calls), left = new Set([...groups.flatMap(group => group.functions), ...rest.filter(f => !beyondProof(codeMap, f))].filter(f => !holder.has(f.key)));
+    const open = new Set(kept), inOpen = new Set(kept.flatMap(group => group.functions));
     const divided = groups.flatMap(group => {
-      const own = group.functions.filter(f => left.has(f));
+      const own = group.functions.filter(f => left.has(f)), whole = group.functions.length > MOST_IN_TASK && !group.open;
       for (const f of group.functions) left.delete(f);
-      if (group.functions.length <= MOST_IN_TASK) return [group];
-      const needed = new Set(cut.neededBy(own, left));
+      // the open tasks with something the part runs, or that what it runs calls, come first among its own
+      const called = whole ? cut.neededBy(group.functions, new Set([...left, ...inOpen])) : [], runs = new Set(group.functions), reached = new Set([...group.functions, ...called]);
+      const needed = new Set(own.length ? cut.neededBy(own, left) : []);
+      const theirs = [...open].filter(task => task.functions.some(f => reached.has(f)));
+      for (const task of theirs) open.delete(task);
+      const mine = theirs.map(task => ({ ...cut.whole(task), of: group.name, ...(called.length ? { added: task.functions.filter(f => !runs.has(f)).length } : {}) }));
+      if (!whole) return [...mine, without(group, elsewhere)];
       for (const f of needed) left.delete(f);
       const added = small => (needed.size ? { added: small.functions.filter(f => needed.has(f)).length } : {});
-      return [...cut.tasks([...own, ...needed]).map(small => ({ ...small, of: group.name, ...added(small) })), { ...group, divided: true }];
+      return [...mine, ...cut.tasks([...own, ...needed]).map(small => ({ ...small, of: group.name, ...added(small) })), { ...group, divided: true }];
     });
-    return [...divided, ...cut.tasks([...left])];
+    return [...divided, ...[...open].map(cut.whole), ...cut.tasks([...left])];
   }
-  if (!groups.every(group => group.recorded)) return groups;
-  return [...groups, ...groupsOf({ ...codeMap, functions: rest })];
+  const parted = groups.map(group => without(group, elsewhere));
+  if (!groups.every(group => group.recorded)) return [...parted, ...kept];
+  return [...parted, ...aroundHeld({ ...codeMap, functions: codeMap.functions.filter(f => !taken.has(f.key) || elsewhere(f)) }, held)];
 }
 
-// how a big game's functions are cut into small tasks: `tasks(functions)` gives them, and `neededBy(functions, others)`
-// those of `others` that the ones of `functions` which wait on nothing missing call, however far down
+// a part without those of its functions that `gone` says are somebody else's
+function without(group, gone) {
+  if (!group.functions.some(gone)) return group;
+  const functions = group.functions.filter(f => !gone(f));
+  return { ...group, first: functions[0]?.key ?? null, functions };
+}
+
+// the open tasks of functions, as groups: each with the functions its issue lists, whatever the cut is now. One whose
+// functions are all another's keeps its name, with none, so it's done and nobody is handed it
+function heldGroups(codeMap, held) {
+  const byKey = new Map(codeMap.functions.map(f => [f.key, f]));
+  return held.filter(task => !task.part).map(({ number, name, keys }) => {
+    const functions = keys.map(key => byKey.get(key)).filter(f => f && !beyondProof(codeMap, f));
+    return { name, first: functions[0]?.key ?? null, functions, open: number };
+  });
+}
+
+/** The groups of a code map's functions (groupsOf), with those the open tasks `held` as they are, in the code map's order. */
+export function aroundHeld(codeMap, held) {
+  if (!held.length) return groupsOf(codeMap);
+  const holding = new Set(held.flatMap(task => task.keys)), place = new Map(inProgramOrder(codeMap, codeMap.functions).map((f, n) => [f.key, n]));
+  return [...heldGroups(codeMap, held), ...groupsOf({ ...codeMap, functions: codeMap.functions.filter(f => !holding.has(f.key)) })]
+    .sort((a, b) => (place.get(a.first) ?? Infinity) - (place.get(b.first) ?? Infinity) || 0);
+}
+
+// how a big game's functions are cut into small tasks: `tasks(functions)` gives them, `whole(group)` one that's cut already
+// with what calls what, and `neededBy(functions, others)` those of `others` that the ones of `functions` which wait on
+// nothing missing call, however far down
 function cutter(codeMap, calls) {
-  if (!calls) return { tasks: functions => smallGroups(codeMap, functions), neededBy: () => [] };
+  if (!calls) return { tasks: functions => smallGroups(codeMap, functions), neededBy: () => [], whole: group => group };
   const all = circlesOf(calls), turns = turnsOf(calls, all);
   const circles = all.filter(circle => turns.has(circle[0])), circleOf = new Map(circles.flatMap(circle => circle.map(key => [key, circle])));
   const free = functions => functions.filter(f => turns.has(f.key));
+  const whole = group => {
+    const own = new Set(group.functions.map(f => f.key)), inside = circles.filter(circle => circle.every(key => own.has(key)));
+    return { ...group, calls, ...(inside.length ? { circles: inside } : {}) };
+  };
   return {
+    whole,
     tasks(functions) {
       const ordered = inProgramOrder(codeMap, functions);
       // a circle's functions come together, where the first of them is
@@ -186,10 +236,7 @@ function cutter(codeMap, calls) {
       // a stable sort, so those of one turn stay in the code map's order
       const first = [...pieces.values()].sort(([a], [b]) => turns.get(a.key) - turns.get(b.key)), later = ordered.filter(f => !turns.has(f.key));
       const together = f => pieces.get(circleOf.get(f.key) ?? f).length;
-      return [...smallGroups(codeMap, first.flat(), { asGiven: true, together }), ...smallGroups(codeMap, later)].map(group => {
-        const own = new Set(group.functions.map(f => f.key)), whole = circles.filter(circle => circle.every(key => own.has(key)));
-        return { ...group, calls, ...(whole.length ? { circles: whole } : {}) };
-      });
+      return [...smallGroups(codeMap, first.flat(), { asGiven: true, together }), ...smallGroups(codeMap, later)].map(whole);
     },
     neededBy(functions, others) {
       const reached = reachedFrom(free(functions).map(f => f.key), calls);
@@ -234,10 +281,11 @@ export const waitsOnTasks = (group, states) => Boolean(group?.divided) && leftOf
 /**
  * A version's tasks, for one that keeps its proofs: its game's parts, each with the functions it runs, where the game
  * keeps them (partGroups), and otherwise the groups of its code map's functions (groupsOf). `proven` says whether a
- * part of that name is proven by its recording in this version, for `left`.
+ * part of that name is proven by its recording in this version, for `left`. `held` is what its open tasks hold
+ * (held.mjs), which stays theirs.
  */
-export function tasksOf(version, codeMap, { parts = readParts(versionOf(version).game), kept = readPartFunctions(versionOf(version).game), calls = readCalls(versionOf(version).game) } = {}) {
-  return kept && parts.length ? partGroups(parts, kept.parts, codeMap, calls?.functions) : groupsOf(codeMap);
+export function tasksOf(version, codeMap, { parts = readParts(versionOf(version).game), kept = readPartFunctions(versionOf(version).game), calls = readCalls(versionOf(version).game), held = [] } = {}) {
+  return kept && parts.length ? partGroups(parts, kept.parts, codeMap, calls?.functions, held) : aroundHeld(codeMap, held);
 }
 
 /**

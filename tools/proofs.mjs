@@ -52,6 +52,7 @@ import { copyWith } from './lib/copies.mjs';
 import { HEADER } from './gba/header.mjs';
 import { readProof } from './readme.mjs';
 import { PART_FUNCTIONS, startPartFunctions, tasksOf, waitsFor } from './lib/part-functions.mjs';
+import { heldNoted } from './lib/held.mjs';
 import { standsText } from './tasks.mjs';
 import { readParts, readRecordings } from './lib/proof-files.mjs';
 import { percentText } from '../src/lib/entries.mjs';
@@ -123,7 +124,7 @@ function read(version) {
   const { game } = versionOf(version), codeMap = readCodeMap(version);
   if (!codeMap) throw new Error(`games/${game}/proof/ has no code map yet: npm run dp -- codemap ${game} makes one.`);
   if (!asksForProofs(version)) throw new Error(`${version} keeps no proofs: it's made a part at a time, and its tasks are its parts (npm run dp -- find ${game}). npm run dp -- proofs ${version} --start makes it a version made a function at a time, which is its lead's to decide.`);
-  return { codeMap, states: new Map(stateOf(version, { codeMap }).map(state => [state.key, state])), groups: tasksOf(version, codeMap) };
+  return { codeMap, states: new Map(stateOf(version, { codeMap }).map(state => [state.key, state])), groups: tasksOf(version, codeMap, { held: heldNoted(version) }) };
 }
 
 /**
@@ -269,6 +270,7 @@ function show(version, group, states) {
   if (group.part && !group.recorded) return console.log(`${group.name} of ${version} is a part of the game with no recording of the original yet, so nothing says which functions it runs: tools/README.md#proving-a-part, then npm run dp -- prove ${version}.`);
   console.log(`${group.name} of ${version}, ${plural(group.functions.length, 'function')}${group.part ? ' the original runs in it that no part before it does' : group.of ? ` of ${group.of}` : ''}, ${count(proven)} proven:`);
   for (const line of groupLines(group, states)) console.log(line);
+  if (group.open) console.log(`Its task is #${group.open}, which is open, so these are for whoever has it.`);
   // whether it can be finished with what's proven now, in a game that keeps what calls what (lib/calls.mjs)
   if (group.calls && proven < group.functions.length) console.log(standsText(version, group, states, { all: true }));
 }
@@ -276,14 +278,17 @@ function show(version, group, states) {
 /**
  * What `proofs <version> <address>` says of a function no task has yet (#1919), as lines, or null when `named` isn't
  * the address of one: a function no part's recording runs, while a part of the game still has no list, and one
- * neither proof reaches. `groups` are the version's tasks and `states` its functions' by key.
+ * neither proof reaches, or of one that only an open task has (`held`, lib/held.mjs), as a part's recorded in another
+ * folder. `groups` are the version's tasks and `states` its functions' by key.
  */
-export function aloneLines(version, named, codeMap, states, groups) {
+export function aloneLines(version, named, codeMap, states, groups, held = []) {
   const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1];
   if (!digits) return null;
   const address = parseInt(digits, 16);
   const f = namedByAddress(codeMap).find(each => address >= each.address && address < each.address + each.size);
   if (!f || groups.some(group => group.functions.includes(f))) return null;
+  const theirs = held.find(task => task.keys.includes(f.key));
+  if (theirs) return [`0x${hex(f.address)} of ${version} is in #${theirs.number}, ${theirs.name}, which is open, so it's for whoever has it:`, ...groupLines({ functions: [f] }, states)];
   const state = states.get(f.key), waiting = groups.filter(group => group.part && !group.recorded).length;
   const why = state.beyond ? 'which neither proof reaches yet'
     : `as no part's recording runs it so far, and ${plural(waiting, 'part')} of the game ${waiting === 1 ? 'has' : 'have'} no recording of the original yet. If none of those runs it either, it comes after the parts, in a group of the functions no recording ran`;
@@ -295,7 +300,7 @@ export function aloneLines(version, named, codeMap, states, groups) {
 }
 
 function showAlone(version, named, codeMap, states, groups) {
-  const lines = aloneLines(version, named, codeMap, states, groups);
+  const lines = aloneLines(version, named, codeMap, states, groups, heldNoted(version));
   for (const line of lines ?? []) console.log(line);
   return Boolean(lines);
 }

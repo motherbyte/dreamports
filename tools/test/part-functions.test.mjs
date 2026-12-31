@@ -5,6 +5,7 @@ import { strict as assert } from 'node:assert';
 import { BIGGEST_PART, formatPartFunctions, leftOf, parsePartFunctions, partGroups, partsRanIn, waitsOnTasks } from '../lib/part-functions.mjs';
 import { finderOf } from '../lib/played.mjs';
 import { aloneLines } from '../proofs.mjs';
+import { PROVEN_TOO } from '../lib/held.mjs';
 import { groupNamed, LEAST_IN_TASK, MOST_IN_TASK, smallGroups } from '../lib/proofs.mjs';
 import { functionTasks, functionTaskText, homesOf, PART_LISTS, partTaskText } from '../tasks.mjs';
 import { field } from '../lib/claims.mjs';
@@ -75,13 +76,14 @@ test('a part\'s task lists what\'s left of it, and one with no recording says wh
   const text = partTaskText('made-up/c', logos, proven([key(0)]));
   assert.equal(field(text, 'Game folder'), 'made-up');
   assert.match(field(text, 'What it is'), /runs 40 functions in it that no part before it runs, from its recording, and 39 have no proof yet/);
-  assert.equal(text.includes(`\`${key(0)}\``), false, 'a proven one isn\'t listed');
+  assert.equal(text.includes(`- \`${key(0)}\``), false, 'a proven one has no line of its own');
+  assert.ok(text.includes(`${PROVEN_TOO}\`${key(0)}\`.`), 'and is named as the task\'s all the same');
   assert.equal(text.includes(`\`${key(39)}\``), true);
   assert.match(field(text, 'Done when'), /ready made-up\/c --task "The logos"` says each .* and the part is proven/);
   assert.match(text, /- \[ \] I'm taking this task myself\./);
   const none = partTaskText('made-up/c', menu, proven([]));
   assert.match(field(none, 'What it is'), /no recording of the original yet, which is where its task starts/);
-  assert.equal(PART_LISTS >= 40, true);
+  assert.ok(PART_LISTS >= BIGGEST_PART, 'every one is listed');
 });
 
 test('the file is a part to a line, each part\'s functions in order, and only as prove writes it', () => {

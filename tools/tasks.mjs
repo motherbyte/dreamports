@@ -43,14 +43,15 @@ import { leftoverPieces, readPlayed, untouchedOf } from './lib/played.mjs';
 import { LOCAL } from './lib/paths.mjs';
 import { nameKey, pieceOf, planOf, stretchName, stretchOf, taskTitle } from '../src/lib/pieces.mjs';
 import { LANGUAGES, playOrder, versionName, versionOf } from '../src/lib/languages.mjs';
-import { UPSTREAM, api } from './lib/github.mjs';
+import { UPSTREAM, api, signedInAs } from './lib/github.mjs';
 import { createForge } from './lib/forge.mjs';
 import { field, readClaims, twinsOf } from './lib/claims.mjs';
 import { byNumber, resolveTogether } from '../src/lib/claims-state.mjs';
 import { kindText, readSorted } from './untouched.mjs';
 import { readOriginal } from './lib/proof-files.mjs';
 import { asksForProofs, groupNamed, KEEPS_PROOFS, LEAST_IN_TASK, MOST_IN_TASK, stateOf, stateText } from './lib/proofs.mjs';
-import { atHand, leftOf, readPartFunctions, tasksOf, waitsFor, waitsOnTasks } from './lib/part-functions.mjs';
+import { atHand, BIGGEST_PART, leftOf, readPartFunctions, tasksOf, waitsFor, waitsOnTasks } from './lib/part-functions.mjs';
+import { heldIn, heldNow, listedIn, PROVEN_TOO } from './lib/held.mjs';
 import { WHYS } from './lib/calls.mjs';
 import { dreamports } from './readme.mjs';
 
@@ -92,6 +93,7 @@ function trackerOf(repo, claims) {
         forge.ensureLabel({ name: game });
         return forge.createIssue({ title, body, labels: [game] });
       },
+      who: () => forge.signedInAs(),
       comments: number => forge.listComments(number),
       comment: (number, body) => forge.addComment(number, body),
       close: number => forge.updateIssue(number, { state: 'closed' }),
@@ -102,6 +104,7 @@ function trackerOf(repo, claims) {
     repo,
     listOpen: openIssues(page => api(`repos/${repo}/issues?state=open&sort=created&direction=desc&per_page=${PAGE}&page=${page}`) ?? []),
     create: (title, body, game) => api(`repos/${repo}/issues`, { method: 'POST', body: { title, body, labels: [game] } }),
+    who: signedInAs,
     comments: number => api(`repos/${repo}/issues/${number}/comments?per_page=${PAGE}`) ?? [],
     comment: (number, body) => api(`repos/${repo}/issues/${number}/comments`, { method: 'POST', body: { body } }),
     close: number => api(`repos/${repo}/issues/${number}`, { method: 'PATCH', body: { state: 'closed', state_reason: 'not_planned' } }),
@@ -337,8 +340,9 @@ export function homesOf(groups, versionHome, stretches) {
   return parts && others ? `${versionHome} for the game's parts, and ${stretches} for the groups of functions` : parts ? versionHome : stretches;
 }
 
-/** As many of a part's functions as its task lists by name, those with no proof first: `proofs` lists them all. */
-export const PART_LISTS = 120;
+/** As many of a part's functions with no proof as its task lists by name: all of them, as they're its own while
+ *  somebody has it (lib/held.mjs), unless a recording made since found more than a task is given. */
+export const PART_LISTS = BIGGEST_PART;
 
 /**
  * The Task issue for a part of the game in a version made a function at a time (lib/part-functions.mjs), under the
@@ -364,6 +368,7 @@ export function partTaskText(version, group, states) {
     `${group.name}, one of the game's parts. The original runs ${count(group.functions.length)} function${group.functions.length === 1 ? '' : 's'} in it that no part before it runs, from its recording, and ${done === group.functions.length ? 'each has its proof' : `${count(left.length)} ${left.length === 1 ? 'has' : 'have'} no proof yet`}. Each needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`). The part plays as its functions come in, and it can go out in more than one pull request, each with the proofs it adds and naming this task with \`Refs\` until the last. ${NAMED_ONLY(version)}`,
     ...(left.length ? ['', ...left.slice(0, PART_LISTS).map(line)] : []),
     ...(left.length > PART_LISTS ? ['', `And ${count(left.length - PART_LISTS)} more with no proof yet: \`npm run dp -- proofs ${version} ${named}\` lists every one.`] : []),
+    ...(done && left.length ? ['', `${PROVEN_TOO}${group.functions.filter(f => states.get(f.key)?.kind).map(f => `\`${f.key}\``).join(', ')}.`] : []),
     '',
     `\`npm run dp -- read ${game} <address>\` prints a function from your own copy. \`npm run dp -- match ${version} <address>\` says whether its twin comes out as the original's bytes, and \`npm run dp -- twin ${version} <address>\` whether it leaves the same memory as the original's. Each keeps the proof it finds in \`games/${version}/proof/proofs.json\`, and nothing else writes that file.`,
   ];
@@ -394,14 +399,21 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
   if (startsByPart(readPartsFile(game).parts ?? [], readPartFunctions(game), language, pieces)) {
     throw new Error(`${version} has no task yet, and a new game's tasks are its parts, each with the functions it runs: run npm run dp -- proofs ${version} --parts, commit the file it writes, and run this again, which then opens a task for each part.`);
   }
-  const groups = tasksOf(version, codeMap), byPart = groups.some(group => group.part);
+  const held = heldNow(version, pieces), groups = tasksOf(version, codeMap, { held }), byPart = groups.some(group => group.part);
   const played = new Set((dreamport?.language === language ? dreamport.proof : dreamport?.versions.find(v => v.language === language)?.proof)?.gameplay?.parts?.filter(part => part.proven).map(part => part.name) ?? []);
   const { open, wanted, waiting } = functionTasks(groups, states, pieces, language, FREE_AT_ONCE, played, claims.reviewing());
   if (update) {
-    // each open task with the group it's for now, which its title names again when the group ends elsewhere
+    // each open task with the group it's for now, which its title names again when the group ends elsewhere. A task
+    // somebody else has keeps its list, as only their folder may have the recording it's from (#3070)
+    const me = pieces.some(piece => piece.assignees?.length) ? tracker.who()?.toLowerCase() : null;
+    const keepsList = ({ group, issue, body }) => {
+      const now = listedIn(body), loses = listedIn(issue.body).some(key => !now.includes(key));
+      return loses && ((group.part && !group.recorded) || (issue.assignees?.length && !issue.assignees.some(({ login }) => login.toLowerCase() === me)));
+    };
     const changed = pieces.filter(piece => piece.state === 'open' && pieceOf(piece).language === language).map(issue => ({ issue, group: groupNamed(groups, pieceOf(issue).name) })).filter(({ group }) => group)
       .map(({ group, issue }) => ({ group, issue, title: taskTitle(group.name, language), body: keepTaking(functionTaskText(version, group, states), issue.body ?? '') }))
-      .filter(({ issue, title, body }) => body !== (issue.body ?? '').replace(/\r\n/g, '\n') || title !== issue.title);
+      .filter(({ issue, title, body }) => body !== (issue.body ?? '').replace(/\r\n/g, '\n') || title !== issue.title)
+      .filter(each => !keepsList(each));
     if (!changed.length) {
       console.log(`Every open task of ${version}'s functions says where they stand now already.`);
       return 0;
@@ -440,6 +452,12 @@ async function openFunctionTasks(version, repo, yes, update, tier = null) {
       const already = taskTitled(openNow, title, game);
       if (already) {
         console.log(`#${already.number} ${group.name}: open already, so it wasn't opened again`);
+        continue;
+      }
+      // somebody whose main is another can have opened a task with some of these meanwhile, by another name (#3070)
+      const theirs = heldIn(openNow.filter(issue => field(issue.body, 'Game folder')?.replace(/`/g, '').trim() === game), language).find(task => group.functions.some(f => task.keys.includes(f.key)));
+      if (theirs && !group.part) {
+        console.log(`#${theirs.number} has some of ${group.name} already, so it wasn't opened`);
         continue;
       }
       const issue = tracker.create(title, functionTaskText(version, group, states), game);
