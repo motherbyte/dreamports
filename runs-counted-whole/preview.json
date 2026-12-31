@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3039-runs-counted-whole",
+  "commit": "ffb0dd007411f4e412e1f1d1ee59e7d28669ce72",
+  "made": "2026-12-31T10:29:26.558Z",
+  "about": "A routine in several pieces counts whole once its twin is proven"
+}
