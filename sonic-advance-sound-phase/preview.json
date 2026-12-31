@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3011-egg-rocket-sound",
+  "commit": "645f05fbc79bd44862f348cdda4c97180fd59470",
+  "made": "2026-12-31T01:04:00.928Z",
+  "about": "Sonic's Egg Rocket sounds the same on every frame: the sound library's song commands, the spikes, the rings and the course select say the time the original's take."
+}

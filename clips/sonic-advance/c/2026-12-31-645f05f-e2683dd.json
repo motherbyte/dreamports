@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "sonic-egg-rocket",
+  "recordingFile": "games/sonic-advance/proof/recordings/sonic-egg-rocket.json",
+  "recordingSha1": "d3cf9acaf8181bccdc395acdd8979e2ef9c34492",
+  "commit": "645f05fbc79bd44862f348cdda4c97180fd59470",
+  "base": "9ffdf9ac113d74749acccf45da7b043b37cd596d",
+  "sideBySide": true,
+  "video": "e2683dddcd989cf26b73f12d0ba211921e7f7212",
+  "measures": {
+    "from": 4166,
+    "to": 4465,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 4226,
+      "why": "the first whose sound differed on main and matches now",
+      "heard": true
+    },
+    "newFrames": 240,
+    "base": "9ffdf9ac113d74749acccf45da7b043b37cd596d"
+  }
+}

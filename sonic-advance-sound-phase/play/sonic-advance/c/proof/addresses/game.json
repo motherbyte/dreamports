@@ -1,0 +1,21 @@
+{
+  "addresses": {
+    "gRefSpriteTables": "03002034",
+    "gSpriteTables": "080D868C",
+    "gUnknown_0300502C": "0300502C",
+    "gDummyTask": "030058BC",
+    "gPlayer": "03005A20",
+    "gPartner": "03005AB0",
+    "gCamera": "030059D0",
+    "gDustEffectBrakingTask": "03005A10",
+    "gWater": "03006080",
+    "gUnknown_03005018": "03005018",
+    "gEntitiesManagerTask": "03005068",
+    "gSmallAirBubbleCount": "03005C78",
+    "gDemoPlayCounter": "03005054",
+    "gDestroySpotlights": "0300506C",
+    "gTask_03006240": "03006240",
+    "ShowSinglePakResults": "0800FE80",
+    "CreateEditLanguageScreen": "0806A700"
+  }
+}
