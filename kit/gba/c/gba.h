@@ -351,7 +351,8 @@ void gba_sound_vsync_on(void);
 /** The game's own copy of the registers, by how far each is from 0x04000000, 0x400 bytes, and what runs its interrupt
  *  function for the interrupts in `flags`, as IF has them, between two frames. */
 void gba_link_port(uint16_t *registers, void (*interrupt)(uint16_t flags));
-/** SIOCNT as the processor reads it, when the game's copy of it holds `kept`: `kept` itself with no cable. */
+/** SIOCNT as the processor reads it, when the game's copy of it holds `kept`: in the multi-player mode, the
+ *  bits the port itself sets are the cable's, or an empty port's. */
 uint16_t gba_link_control(uint16_t kept);
 /** Whether this console is on a cable, which then runs timer 3's interrupt as well as the port's: a game that tells the
  *  clock what it writes (clock.h) leaves timer 3 out while it is. */

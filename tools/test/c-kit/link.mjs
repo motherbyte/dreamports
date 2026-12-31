@@ -51,5 +51,7 @@ export async function linkChecks({ work, check }) {
 
   const { game } = open();
   for (let frame = 1; frame <= 3; frame++) game.dp_step(0);
-  check(game.link_transfers() === 0 && game.link_control() === game.link_kept(), 'a console with no cable: no transfer, and the port reads as the game left it');
+  check(game.link_transfers() === 0 && game.link_control() === ((game.link_kept() & ~0x7C) | 0xC), 'a console with no cable: no transfer, and the port says all are ready and another console is the parent');
+  game.link_away(1);
+  check(game.link_control() === game.link_kept(), 'a console with no cable: the port in another use reads as the game left it');
 }
