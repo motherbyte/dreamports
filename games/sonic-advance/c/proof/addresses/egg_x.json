@@ -6,10 +6,6 @@
     "gEggXAttackWeightsGroundFar": "084A5E2C",
     "gEggXAttackWeightsAirFar": "084A5E34",
     "Coll_Player_Box": "0800C1E8",
-    "Player_UpdatePartnerPose": "08047278",
-    "EggXStartDrillAttack": "0803964C",
-    "EggXReleaseGrabbedPlayer": "0803A140",
-    "Task_EggXArmDefeat": "0803A43D",
     "CreateEggXNormalClear": "0803A564"
   }
 }

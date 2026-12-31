@@ -7,6 +7,7 @@
 #include "task.h"
 #include "panel_gate.h"
 
+u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_Player_Gate(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, u32 hit);
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void VramFree(void *addr);
@@ -317,4 +318,106 @@ bool32 PanelGate_Horizontal_MeetPlayers(struct PanelGate *gate, struct Sprite *s
 void TaskDestructor_PanelGate(struct Task *t) {
   struct PanelGate *gate = TASK_DATA(t);
   VramFree(gate->s.graphics.dest);
+}
+
+/** Task_PanelGate_Vertical2, 0x08081300: a frame of the gate standing up, open: a wall only to a character who comes
+ *  back through it. It shuts once its frames are over, and goes when far off. */
+void Task_PanelGate_Vertical2(void) {
+  struct PanelGate *gate = TASK_DATA(gCurTask);
+  struct Sprite *s = &gate->s;
+  struct MapEntity *me = gate->base.me;
+  s16 worldX, worldY;
+  s32 i;
+
+  worldX = TO_WORLD_POS(gate->base.meX, gate->base.regionX);
+  worldY = TO_WORLD_POS(me->y, gate->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, gate->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  i = 0;
+  do {
+    if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      if (s->frameFlags & SPRITE_FLAG_X_FLIP) {
+        u32 res = Coll_Player_Entity_Intersection(s, worldX - 6, worldY, &PLAYER_AT(i));
+        if (res) {
+          if (PLAYER_AT(i).speedAirX > 0) {
+            Coll_Player_Gate(s, worldX, worldY, &PLAYER_AT(i), 0);
+          }
+        }
+      } else {
+        u32 res = Coll_Player_Entity_Intersection(s, worldX + 6, worldY, &PLAYER_AT(i));
+        if (res) {
+          if (PLAYER_AT(i).speedAirX < 0) {
+            Coll_Player_Gate(s, worldX, worldY, &PLAYER_AT(i), 0);
+          }
+        }
+      }
+    }
+  } while (++i < (s8)gUnknown_03005088);
+
+  if (--gate->openFrames == 0) {
+    s->variant = VARIANT_SIDEWAYS_SHUT;
+    gCurTask->main = CODE(Task_PanelGate_Vertical);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_PanelGate_Horizontal2, 0x08081710: a frame of the gate lying down, open: a floor only to a character who
+ *  comes back through it. It shuts once its frames are over, and goes when far off. */
+void Task_PanelGate_Horizontal2(void) {
+  struct PanelGate *gate = TASK_DATA(gCurTask);
+  struct Sprite *s = &gate->s;
+  struct MapEntity *me = gate->base.me;
+  s16 worldX, worldY;
+  s32 i;
+
+  worldX = TO_WORLD_POS(gate->base.meX, gate->base.regionX);
+  worldY = TO_WORLD_POS(me->y, gate->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+
+  if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, gate->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  i = 0;
+  do {
+    if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      if (s->frameFlags & SPRITE_FLAG_Y_FLIP) {
+        u32 res = Coll_Player_Entity_Intersection(s, worldX, worldY + 5, &PLAYER_AT(i));
+        if (res) {
+          if (PLAYER_AT(i).speedAirY > 0) {
+            sub_80096B0(s, worldX, worldY, &PLAYER_AT(i));
+          }
+        }
+      } else {
+        u32 res = Coll_Player_Entity_Intersection(s, worldX, worldY - 5, &PLAYER_AT(i));
+        if (res) {
+          if (PLAYER_AT(i).speedAirY < 0) {
+            sub_80096B0(s, worldX, worldY, &PLAYER_AT(i));
+          }
+        }
+      }
+    }
+  } while (++i < (s8)gUnknown_03005088);
+
+  if (--gate->openFrames == 0) {
+    s->variant = VARIANT_UPDOWN_SHUT;
+    gCurTask->main = CODE(Task_PanelGate_Horizontal);
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
 }

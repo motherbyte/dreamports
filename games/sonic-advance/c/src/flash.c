@@ -342,6 +342,32 @@ u32 VerifyFlashSector_Core(u8 *src, u8 *tgt, u32 size) {
   return 0;
 }
 
+/** VerifyFlashSector, 0x08099060: where a whole sector first differs from `src`, or 0, by VerifyFlashSector_Core run from
+ *  the stack. The game never asks for it, as it checks as many bytes as it wrote (VerifyFlashSectorNBytes). */
+u32 VerifyFlashSector(u16 sectorNum, u8 *src) {
+  u16 i;
+  u16 verifyFlashSector_Core_Buffer[0x80];
+  u16 *funcSrc;
+  u16 *funcDest;
+  u8 *tgt;
+  u16 size;
+  u32 (*verifyFlashSector_Core)(u8 *, u8 *, u32);
+
+  REG_WRITE16(REG_WAITCNT, (REG_READ16(REG_WAITCNT) & ~3) | 3);
+  funcSrc = (u16 *)CODE(VerifyFlashSector_Core);
+  funcSrc = (u16 *)((s32)funcSrc ^ 1);
+  funcDest = verifyFlashSector_Core_Buffer;
+  i = ((s32)CODE(VerifyFlashSector) - (s32)CODE(VerifyFlashSector_Core)) >> 1;
+  while (i != 0) {
+    *funcDest++ = *funcSrc++;
+    i--;
+  }
+  verifyFlashSector_Core = (u32(*)(u8 *, u8 *, u32))((s32)verifyFlashSector_Core_Buffer + 1);
+  tgt = FLASH_BASE + (sectorNum << DefaultFlash512K.type.sector.shift);
+  size = DefaultFlash512K.type.sector.size;
+  return CALL(verifyFlashSector_Core)(src, tgt, size);
+}
+
 /** VerifyFlashSectorNBytes, 0x080990D4: where a sector's first `n` bytes first differ from `src`, or 0, by
  *  VerifyFlashSector_Core run from the stack. */
 u32 VerifyFlashSectorNBytes(u16 sectorNum, u8 *src, u32 n) {
