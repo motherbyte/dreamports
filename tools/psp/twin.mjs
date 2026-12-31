@@ -23,8 +23,9 @@
 // original's own saves below its stack aren't compared, as a twin keeps those in its own stack.
 //
 // What a function is given decides which of its paths run, so the check learns as it goes: the original says what each
-// call read, and later calls change a few of those values. A function counts as proven only when every instruction ran
-// and each branch went both ways (../lib/played.mjs). A call that reaches one of the system's functions ends there, as
+// call read, and later calls change a few of those values. About half of them go on from one before them, kept for each
+// way through the function any took, with a little of it changed (../lib/call-variations.mjs). A function counts as
+// proven only when every instruction ran and each branch went both ways (../lib/played.mjs). A call that reaches one of the system's functions ends there, as
 // a twin asks the kit for those, and isn't compared.
 
 import { existsSync } from 'node:fs';
@@ -40,6 +41,7 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { likely, likelyArgument, numbersIn as sharedNumbersIn, variations } from '../lib/call-variations.mjs';
 import { decode } from '../lib/mips.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { KEPT_FROM, openBuild } from '../gba/twin.mjs';
@@ -156,6 +158,16 @@ export function instructionsOf(program, f) {
   return { instructions, branches };
 }
 
+/** The numbers a function's own code has in it, to compare or work with, as 32 bits (../lib/call-variations.mjs). The
+ *  Allegrex has its vector unit's instructions where the shared reading has an addition of 64 bits. */
+export function numbersIn(program, f) {
+  const { load, text } = program;
+  return sharedNumbersIn(address => {
+    const word = address >= load && address + 4 <= load + text.length ? text.readUInt32LE(address - load) : null;
+    return word === null || [0x18, 0x19].includes(word >>> 26) ? null : word;
+  }, f, value => value >= GAME && value < GAME + 0x04000000);
+}
+
 /** The image every call starts from: the program where it loads, and nothing else. */
 export function imageOf(program, regions) {
   const size = regions.reduce((sum, r) => sum + r.bytes, 0), image = new Uint8Array(size);
@@ -220,8 +232,9 @@ class Runner {
   }
 }
 
-async function checkFunction({ f, original, runner, program, regions, options, choose, chooseVectors }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+export async function checkFunction({ f, original, runner, program, regions, options, choose, chooseVectors }) {
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {};
+  const numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const top = RAM + regions[0].bytes, stack = (top - 0x100) >>> 0;
   const inMemory = address => (address >>> 0) >= GAME && (address >>> 0) < top;
   const stops = program.imports.map(({ address }) => address);
@@ -231,15 +244,20 @@ async function checkFunction({ f, original, runner, program, regions, options, c
   let compared = 0, number = 0;
   while (compared < options.calls && number < options.calls * TRIES) {
     number++;
-    const args = f.params.map(type => choose.value(type, pointers));
-    const changes = [];
-    if (pool.size && choose.below(2)) {
-      const places = [...pool];
+    const earlier = before.next();
+    const varied = earlier && before.vary(earlier, {
+      argument: k => likelyArgument(choose, f.params[k], pointers, numbers, earlier),
+      value: (bytes, { reads }) => likely(choose, FLOAT_EDGES, bytes, pointers, numbers, reads.map(([, , value]) => value)),
+    });
+    const args = varied ? varied.args : f.params.map(type => choose.value(type, pointers));
+    const changes = varied ? varied.changes : [];
+    if (!varied && pool.length && choose.below(2)) {
       for (let k = 1 + choose.below(3); k; k--) {
-        const [address, bytes] = places[choose.below(places.length)];
+        const [address, bytes] = pool[choose.below(pool.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    const put = [...changes], reads = [];
     // whole numbers and pointers in a0 on, floats in f12 on, each in the order it's taken
     const integers = [], floats = [];
     f.params.forEach((type, i) => (type.float ? floats : integers).push(args[i]));
@@ -260,7 +278,11 @@ async function checkFunction({ f, original, runner, program, regions, options, c
     for (const { address, bytes, value } of answer.reads) {
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || (bytes === 4 && value >= f.code.from && value < f.code.to)) continue;
-      pool.set(address, bytes);
+      reads.push([address, bytes, value]);
+      if (!pooled.has(address)) {
+        pooled.add(address);
+        pool.push([address, bytes]);
+      }
       if (bytes === 4 && inMemory(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
     }
     const reason = answer.end === CAME_BACK ? null : answer.end === SYSTEM ? 'system' : answer.end === ELSEWHERE ? 'elsewhere'
@@ -302,6 +324,7 @@ async function checkFunction({ f, original, runner, program, regions, options, c
     if (word >= 0) return { compared, aside, ran, result: { kind: 'differs', vector: { name: vectorName(word), ours: ours[word] >>> 0, theirs: theirs[word] >>> 0 }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   return { compared, aside, ran, result: null };
 }
@@ -385,6 +408,7 @@ export async function checkFile({ elf, build, file, only = null, addressOf, size
         continue;
       }
       const f = { ...call, params, returns, size, code: { from: call.address, to: call.address + size } };
+      f.numbers = numbersIn(program, f);
       const checked = await checkFunction({ f, original, runner, program, regions, options: all, choose, chooseVectors });
       const { kind, line } = outcome(f, checked, all);
       const { total, left } = waysLeft(instructionsOf(program, f), f.address, checked.ran, ruledOut);

@@ -39,7 +39,8 @@ export function variations(below) {
       return from === 0 ? last : from === 1 ? kept.get(newest) ?? last : [...kept.values()][below(kept.size)];
     },
     /** `call` with a little of it changed, as { args, changes }: one argument, `argument(k, args)` giving its new
-     *  value, a few of the places it read, `value(bytes, call)` giving theirs, or both. */
+     *  value, a few of the places it read, `value(bytes, call, was)` giving theirs, `was` what's there in the call, or
+     *  both. */
     vary(call, { argument, value }) {
       const args = [...call.args], changes = new Map(call.changes.map(change => [change[0], change]));
       const way = !args.length ? 1 : !call.reads.length ? 0 : below(3);
@@ -50,8 +51,8 @@ export function variations(below) {
       if (way !== 0) {
         // mostly one to three places, and now and then about half of them, as a sum of many values takes
         const few = Array.from({ length: 1 + below(3) }, () => call.reads[below(call.reads.length)]);
-        for (const [address, bytes] of below(4) ? few : [few[0], ...call.reads.filter(() => below(2))]) {
-          changes.set(address, [address, bytes, value(bytes, call)]);
+        for (const [address, bytes, was] of below(4) ? few : [few[0], ...call.reads.filter(() => below(2))]) {
+          changes.set(address, [address, bytes, value(bytes, call, was)]);
         }
       }
       return { args, changes: [...changes.values()].slice(-MOST_CHANGES) };
@@ -95,10 +96,31 @@ export function numbersIn(wordAt, f, points) {
   return [...numbers];
 }
 
-/** An argument of a type from the numbers of the function's own code, or one beside it. */
+/** An argument of a type from the numbers of the function's own code, or one beside it, and a double from its high
+ *  word, as a compiler makes one. */
 export function ownNumber(type, numbers, choose) {
   const value = (numbers[choose.below(numbers.length)] + (type.float ? 0 : [0, 0, 0, 0, 1, -1][choose.below(6)])) >>> 0;
+  if (type.bits === 64 && type.float) return BigInt(value) << 32n;
   if (type.bits === 64) return BigInt.asUintN(64, type.signed ? BigInt(value | 0) : BigInt(value));
   if (type.bits === 32) return value;
   return (type.signed ? (value << (32 - type.bits)) >> (32 - type.bits) : value & (2 ** type.bits - 1)) >>> 0;
+}
+
+/** An argument of a type for a call that goes on from `call`: any, as `choose.value` gives, half the time, and
+ *  otherwise a number of the function's own code, or one that call read, as a function often asks whether what it's
+ *  given is what it finds in memory. A pointer is always a place, and what's true or false one of the two. */
+export function likelyArgument(choose, type, pointers, numbers, call) {
+  if (type.pointer || type.boolean || choose.below(2)) return choose.value(type, pointers);
+  const seen = call.reads.length && !choose.below(3) ? [call.reads[choose.below(call.reads.length)][2]] : numbers;
+  return ownNumber(type, seen, choose);
+}
+
+/** `value` put in a word that holds `was`: in all of it, or where it fits, with its sign or without, in one half or in
+ *  one byte, as a function that reads a byte of a word is only told to have read the word. */
+export function withinWord(choose, was, value) {
+  const fits = bits => value < 2 ** bits || value >= 2 ** 32 - 2 ** (bits - 1);
+  const bits = (fits(8) ? [32, 16, 8, 8] : fits(16) ? [32, 32, 16, 16] : [32, 32, 32, 32])[choose.below(4)];
+  if (bits === 32) return value;
+  const at = choose.below(32 / bits) * bits, mask = (2 ** bits - 1) * 2 ** at;
+  return ((was & ~mask) | ((value * 2 ** at) & mask)) >>> 0;
 }

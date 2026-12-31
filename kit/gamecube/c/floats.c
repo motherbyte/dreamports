@@ -4,7 +4,7 @@
 // third operand of a multiply to 25 bits first, fuses a multiply with an add and rounds once, keeps a NaN's bits as
 // it goes, giving the first of its operands that is one, made quiet, and turns a number into a whole one by its own
 // rule at the ends. Each of these does that, with the floating-point unit as games set it: rounding to the nearest,
-// no exception taken and NI off, so nothing is flushed to zero.
+// no exception taken and NI off, so nothing is flushed to zero but by psq_st.
 //
 // WebAssembly doesn't promise which NaN a sum of a NaN gives, or which bits a NaN keeps when a single becomes a double,
 // so every NaN here is worked out from its bits, as the processor keeps them.
@@ -105,6 +105,13 @@ float gc_madds(float a, float c, float b) {
   if (is_nan(z)) return narrowed(quiet(z));
   if (is_nan(y)) return narrowed(quiet(y));
   return narrowed(PPC_NAN);
+}
+
+// a single as psq_st leaves it in memory when its quantization register names a float as it is, as Dolphin's
+// ConvertToSingleFTZ has it: one too small to be an ordinary number is zero, with its sign, where stfs keeps it
+float gc_psq_float(float f) {
+  uint32_t u = single_bits_of(f);
+  return single_bits(u & 0x7F800000u ? u : u & 0x80000000u);
 }
 
 int32_t gc_tointz(double x) {

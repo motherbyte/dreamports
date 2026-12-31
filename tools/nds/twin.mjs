@@ -32,7 +32,9 @@
 // What a function is given decides which of its paths run, so the check learns as it goes, as the PlayStation's does:
 // the original says what each call read, and later calls change a few of those values, mostly to numbers at the edges
 // of what a value holds, and give pointers it read as arguments, but never a value an instruction read from beside
-// itself, which is the compiler's own, kept after a function's code. The same memory is a proof of the paths the calls
+// itself, which is the compiler's own, kept after a function's code. About half of the calls go on from one before
+// them, kept for each way through the function any took, with a little of it changed (../lib/call-variations.mjs), to
+// the numbers the function's own code has in it among others (numbers.mjs). The same memory is a proof of the paths the calls
 // took, and of no other, so the original also says which of its instructions ran, which way each Thumb branch went and,
 // in ARM code, where any instruction can have a condition, whether each one's held, and a function counts as proven
 // only when every instruction ran and each condition both held and didn't (../lib/played.mjs).
@@ -50,8 +52,10 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { likely, likelyArgument, variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { KEPT_FROM, openBuild } from '../gba/twin.mjs';
+import { numbersIn } from './numbers.mjs';
 import { bytesAt, findFunctions, ndsCartridge } from './functions.mjs';
 import { buildCaller, CAME_BACK, COPROCESSOR, ELSEWHERE, endText, IMAGE, inBios, inImage, inMemory, MEMORY, MEMORY_END, Original, OUT_OF_STEPS, RAM } from './original.mjs';
 
@@ -100,6 +104,9 @@ const inRepo = path => relative(REPO, path).split(sep).join('/');
 const at = address => `0x${hex(address >>> 0)}`;
 // an address of the main memory as its first 4 MB have it
 const first = address => (MEMORY | ((address >>> 0) & (RAM - 1))) >>> 0;
+// a number that's a place in the main memory, on a word: an ARM processor turns round a word read from anywhere else,
+// which C leaves to the compiler, so a right twin given one differs
+const onWord = value => (inMemory(value) ? (value & ~3) >>> 0 : value);
 
 /** What makes up arguments and values, the same from the same seed: `places` is where its pointers point. */
 export function chooser(seed, places = PLACES_AT) {
@@ -122,12 +129,12 @@ export function chooser(seed, places = PLACES_AT) {
     value(type, pointers) {
       if (type.pointer) return place(pointers);
       const value = number();
-      if (type.bits === 32) return value;
+      if (type.bits === 32) return onWord(value);
       return (type.signed ? (value << (32 - type.bits)) >> (32 - type.bits) : value & (2 ** type.bits - 1)) >>> 0;
     },
     /** A value of so many bytes for a place a call read. */
     sized(bytes, pointers) {
-      const value = bytes === 4 && below(4) === 0 ? place(pointers) : number();
+      const value = bytes === 4 && below(4) === 0 ? place(pointers) : onWord(number());
       return bytes === 4 ? value >>> 0 : value & (2 ** (bytes * 8) - 1);
     },
   };
@@ -288,8 +295,9 @@ class Runner {
  * a few values changed. `f` is { name, address, size, thumb, arm7, params, returns, call }. Answers what the check
  * came to: { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
  */
-async function checkFunction({ f, original, runner, options, choose }) {
-  const pool = new Map(), pointers = [], ran = new Map(), aside = {};
+export async function checkFunction({ f, original, runner, options, choose }) {
+  const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {};
+  const numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const extra = Math.max(0, f.params.length - 4);
   // the original's own saves below its stack, and what's above it that the call is given and may change, its
   // arguments past the fourth, as places in the image
@@ -299,15 +307,23 @@ async function checkFunction({ f, original, runner, options, choose }) {
   let compared = 0, number = 0;
   while (compared < options.calls && number < options.calls * TRIES) {
     number++;
-    const args = f.params.map(type => choose.value(type, pointers));
-    const changes = [];
-    if (pool.size && choose.below(2)) {
-      const places = [...pool];
+    const earlier = before.next();
+    // a place it read stays as it was, and one made beside it goes on a word
+    const seen = earlier?.reads.map(([, , value]) => value), given = value => (seen.includes(value) || pointers.includes(value) ? value : onWord(value));
+    const varied = earlier && before.vary(earlier, {
+      argument: k => given(likelyArgument(choose, f.params[k], pointers, numbers, earlier)),
+      value: bytes => given(likely(choose, [], bytes, pointers, numbers, seen)),
+    });
+    const args = varied ? varied.args : f.params.map(type => choose.value(type, pointers));
+    const changes = varied ? varied.changes : [];
+    if (!varied && pool.length && choose.below(2)) {
       for (let k = 1 + choose.below(3); k; k--) {
-        const [address, bytes] = places[choose.below(places.length)];
+        const [address, bytes] = pool[choose.below(pool.length)];
         changes.push([address, bytes, choose.sized(bytes, pointers)]);
       }
     }
+    // what was put in memory for it, before what a caller puts on the stack
+    const put = [...changes], reads = [];
     args.slice(4).forEach((value, i) => changes.push([STACK + 4 * i, 4, value]));
     // r0 to r3 the arguments, or anything; r4 to r12 anything; sp, lr, and the flags, anything
     const registers = Array.from({ length: 16 }, (_, i) => (i < 4 ? args[i] ?? choose.next() : i === 13 ? STACK : i === 14 ? (BACK | (f.thumb ? 1 : 0)) >>> 0 : i === 15 ? (choose.next() & 0xF0000000) >>> 0 : choose.next()));
@@ -316,7 +332,11 @@ async function checkFunction({ f, original, runner, options, choose }) {
       // a value an instruction read from beside itself is the compiler's, and so is a word that points back into the
       // function's own code, a switch's table
       if (beside || !read(address) || (bytes === 4 && inMemory(value) && inCode(value))) continue;
-      pool.set(address, bytes);
+      reads.push([address, bytes, value]);
+      if (!pooled.has(address)) {
+        pooled.add(address);
+        pool.push([address, bytes]);
+      }
       if (bytes === 4 && inMemory(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
     }
     const reason = answer.end === CAME_BACK ? null
@@ -355,6 +375,7 @@ async function checkFunction({ f, original, runner, options, choose }) {
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { at: twin.differs.at, ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 2, (ran.get(f.address + i * 2) ?? 0) | ways); });
+    before.keep({ args, changes: put, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   return { compared, aside, ran, result: null };
 }
@@ -448,6 +469,7 @@ export async function checkFile({ code, program = null, build, file, only = null
         continue;
       }
       const f = { ...call, size: found.size, thumb: found.mode === 'thumb', arm7: program === 'ARM7' || /^OVERLAY7_/.test(program ?? '') };
+      f.numbers = numbersIn(bytes, f.thumb, instructionsOf(bytes, f.thumb).instructions, inMemory);
       const checked = await checkFunction({ f, original, runner, options: all, choose });
       const { kind, line } = outcome(f, checked, all);
       const within = Object.assign(Buffer.from(bytes), { address: f.address });
