@@ -9,17 +9,28 @@
 // the picture of a Chao sitting, and the tiles it takes
 #define ANIM_CHAO_SITTING 704
 #define TILES_CHAO_SITTING 16
+// facing the screen half turned, turning around, thrown up, and flying
+#define ANIM_CHAO_FACE_DIAGONAL_R 702
+#define ANIM_CHAO_TURN 703
+#define ANIM_CHAO_SHOCKED 698
+#define ANIM_CHAO_FLY 699
 // the sound of a Chao caught
 #define SE_CHAO_CAUGHT 163
 // a Chao with nobody
 #define NOBODY 0xFF
-// a sprite upside down
+// a sprite facing the other way, and upside down
+#define SPRITE_FLIP_X 0x400
 #define SPRITE_FLIP_Y 0x800
 // the first course of the Chao Hunt, and its last, where the last three places are on a ceiling
 #define LEVEL_CHAO_HUNT_A 14
 #define LEVEL_CHAO_HUNT_D 17
 #define SPAWN_PLACES 8
 #define FIRST_PLACE_ON_CEILING 5
+
+#define ABS(value) ((value) >= 0 ? (value) : -(value))
+// the sine table, a quarter of a turn further on for the cosine
+#define SIN(angle) (gSineTable[(angle)])
+#define COS(angle) (gSineTable[(angle) + 0x100])
 
 /** A Chao's task: its sprite, where it is and how fast it goes, how far the player it follows is and which way, its
  *  number, and the player it follows now and the one it followed the frame before. */
@@ -39,12 +50,23 @@ struct Chao {
 
 // the places a Chao can appear in, for each course
 extern const u16 gUnknown_080B8570[][SPAWN_PLACES][2];
+extern const s16 gSineTable[];
+extern const u16 gPlayerCharacterIdleAnims[];
+
+s32 sa2__sub_801F100(s32 y, s32 x, s32 layer, s32 step, s32 (*func)(s32, s32, s32));
+s32 sa2__sub_801EC3C(s32 y, s32 x, s32 layer);
+s16 sa2__sub_8004418(s16 y, s16 x);
+u16 Sqrt(u32 n);
 
 struct Task *CreateMultiplayerChao(u8 place, u8 id);
 void Task_802816C(void);
 void Task_FirstChaoFollows(void);
 void Task_SecondChaoFollows(void);
 void Task_ThirdChaoFollows(void);
+void ChaoLetGo(void);
+void Task_ChaoFalls(void);
+void Task_ChaoLands(void);
+bool32 ChaoFlyTo(s16 playerX, s16 playerY);
 void TaskDestructor_Chao(struct Task *t);
 
 // two boxes that touch, each with the place it's measured from: either's near edge is inside the other
@@ -162,6 +184,383 @@ void Task_802816C(void) {
   s->x = (chao->qWorldX >> 8) - gStageCamera.x;
   s->y = (chao->qWorldY >> 8) - gStageCamera.y;
   DisplaySprite(s);
+}
+
+/** Task_FirstChaoFollows, 0x08028358: the first Chao following its player: 20 pixels behind them and 28 over their middle,
+ *  bobbing, flying while it catches up. Given to another player it jumps off first. */
+void Task_FirstChaoFollows(void) {
+  s32 theta;
+  struct MpPlayer *mpp;
+  u16 worldX;
+  u16 worldY;
+  u32 angle;
+  s32 sinVal;
+
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct Sprite *s;
+
+  if (chao->player != chao->playerBefore) {
+    chao->playerBefore = chao->player;
+    ChaoLetGo();
+    return;
+  }
+  chao->playerBefore = chao->player;
+  mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
+  s = &chao->s;
+  angle = gUnknown_03005120 * 0x10;
+  chao->angle = angle;
+  if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+#ifdef MATCHING
+    register u32 r0 asm("r0");
+    register u32 mask asm("r3");
+#else
+    u32 r0;
+    u32 mask;
+#endif
+    s->frameFlags |= SPRITE_FLIP_Y;
+    worldY = mpp->y + 28;
+    theta = (angle + 0x200);
+    mask = 0x3FF;
+
+#ifdef MATCHING
+    asm("mov %0, %1" : "=r"(r0) : "r"(mask));
+#else
+    r0 = mask;
+#endif
+    theta &= r0;
+  } else {
+    s->frameFlags &= ~SPRITE_FLIP_Y;
+    worldY = mpp->y - 28;
+    theta = angle & 0x3FF;
+  }
+
+  if (mpp->s.frameFlags & SPRITE_FLIP_X) {
+    worldX = mpp->x - 20;
+  } else {
+    worldX = mpp->x + 20;
+  }
+
+  if ((s16)worldX == ((s32)chao->qWorldX >> 8)) {
+    s32 charAnim = (mpp->s.graphics.anim - (s16)gPlayerCharacterIdleAnims[(s8)gMultiplayerCharacters[mpp->unk56]]);
+    if (charAnim == 1) {
+      s->graphics.anim = ANIM_CHAO_TURN;
+      s->variant = 0;
+    } else {
+      s->graphics.anim = ANIM_CHAO_FACE_DIAGONAL_R;
+      s->variant = 0;
+    }
+  } else {
+    s->graphics.anim = ANIM_CHAO_FLY;
+    s->variant = 0;
+  }
+  ChaoFlyTo(worldX, worldY);
+  s->x = (chao->qWorldX >> 8) - gStageCamera.x;
+  s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_SecondChaoFollows, 0x080284E8: the second Chao following its player, right over their head: it sits there once it
+ *  has reached them. */
+void Task_SecondChaoFollows(void) {
+  s32 theta;
+  struct MpPlayer *mpp;
+  s16 worldX, worldY;
+  u32 angle;
+  s32 sinVal;
+
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct Sprite *s;
+
+  if (chao->player != chao->playerBefore) {
+    chao->playerBefore = chao->player;
+    ChaoLetGo();
+    return;
+  }
+  chao->playerBefore = chao->player;
+  mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
+  s = &chao->s;
+  if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+    s->frameFlags |= SPRITE_FLIP_Y;
+    worldY = mpp->y + mpp->s.hitboxes[0].bottom + 16;
+    theta = chao->angle & 0x3FF;
+  } else {
+    s->frameFlags &= ~SPRITE_FLIP_Y;
+    worldY = mpp->y + mpp->s.hitboxes[0].top - 16;
+    theta = chao->angle & 0x3FF;
+  }
+
+  worldX = mpp->x;
+
+  if (mpp->x == ((s32)chao->qWorldX >> 8)) {
+    s32 charAnim = (mpp->s.graphics.anim - (s16)gPlayerCharacterIdleAnims[(s8)gMultiplayerCharacters[mpp->unk56]]);
+    if (charAnim == 1) {
+      s->graphics.anim = ANIM_CHAO_TURN;
+      s->variant = 0;
+    } else {
+      s->graphics.anim = ANIM_CHAO_FACE_DIAGONAL_R;
+      s->variant = 0;
+    }
+  } else {
+    s->graphics.anim = ANIM_CHAO_FLY;
+    s->variant = 0;
+  }
+
+  if (ChaoFlyTo(worldX, worldY)) {
+    s->graphics.anim = ANIM_CHAO_SITTING;
+    s->variant = 0;
+    s->x = (chao->qWorldX >> 8) - gStageCamera.x;
+    s->y = (chao->qWorldY >> 8) - gStageCamera.y;
+  } else {
+    s->x = (chao->qWorldX >> 8) - gStageCamera.x;
+    s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
+  }
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_ThirdChaoFollows, 0x08028680: the third Chao following its player, behind them at the height of their middle: it
+ *  sits there if the first Chao is theirs too. */
+void Task_ThirdChaoFollows(void) {
+  s32 theta;
+  struct Chao *firstChao;
+  struct MpPlayer *mpp;
+  u16 worldX;
+  u16 worldY;
+  u32 angle;
+  s32 sinVal;
+
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct Sprite *s;
+
+  if (chao->player != chao->playerBefore) {
+    chao->playerBefore = chao->player;
+    ChaoLetGo();
+    return;
+  }
+  chao->playerBefore = chao->player;
+  mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
+  s = &chao->s;
+  angle = gUnknown_03005120 * 0x10;
+  chao->angle = angle;
+  if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+#ifdef MATCHING
+    register u32 r0 asm("r0");
+    register u32 mask asm("r3");
+#else
+    u32 r0;
+    u32 mask;
+#endif
+    s->frameFlags |= SPRITE_FLIP_Y;
+    worldY = mpp->y + 16;
+    theta = (angle + 0x200);
+    mask = 0x3FF;
+
+#ifdef MATCHING
+    asm("mov %0, %1" : "=r"(r0) : "r"(mask));
+#else
+    r0 = mask;
+#endif
+    theta &= r0;
+  } else {
+    s->frameFlags &= ~SPRITE_FLIP_Y;
+    worldY = mpp->y - 16;
+    theta = angle & 0x3FF;
+  }
+
+  if (mpp->s.frameFlags & SPRITE_FLIP_X) {
+    worldX = mpp->x - 20;
+  } else {
+    worldX = mpp->x + 20;
+  }
+
+  if ((s16)worldX == ((s32)chao->qWorldX >> 8)) {
+    s32 charAnim = (mpp->s.graphics.anim - (s16)gPlayerCharacterIdleAnims[(s8)gMultiplayerCharacters[mpp->unk56]]);
+    if (charAnim == 1) {
+      s->graphics.anim = ANIM_CHAO_TURN;
+      s->variant = 0;
+    } else {
+      s->graphics.anim = ANIM_CHAO_FACE_DIAGONAL_R;
+      s->variant = 0;
+    }
+  } else {
+    s->graphics.anim = ANIM_CHAO_FLY;
+    s->variant = 0;
+  }
+
+  firstChao = TASK_DATA((struct Task *)gUnknown_03004FF0[0]);
+
+  if (ChaoFlyTo(worldX, worldY) && (firstChao->player == chao->player)) {
+    s->graphics.anim = ANIM_CHAO_SITTING;
+    s->variant = 0;
+    s->x = (chao->qWorldX >> 8) - gStageCamera.x;
+    s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
+  } else {
+    s->x = (chao->qWorldX >> 8) - gStageCamera.x;
+    s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
+  }
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** ChaoLetGo, 0x0802885C: a Chao whose player has just changed thrown up and away from where it was. */
+void ChaoLetGo(void) {
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct Sprite *s = &chao->s;
+  struct MpPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
+
+  if (chao->s.frameFlags & SPRITE_FLIP_X) {
+    chao->qSpeedX = -384;
+  } else {
+    chao->qSpeedX = +384;
+  }
+
+  if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+    chao->qSpeedY = +768;
+  } else {
+    chao->qSpeedY = -768;
+  }
+
+  s->graphics.anim = ANIM_CHAO_SHOCKED;
+  s->variant = 0;
+  gCurTask->main = CODE(Task_ChaoFalls);
+}
+
+/** Task_ChaoFalls, 0x080288E0: a Chao falling until it reaches the ground, or the ceiling while its player is upside
+ *  down. */
+void Task_ChaoFalls(void) {
+  s32 res;
+
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct Sprite *s = &chao->s;
+  struct MpPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
+
+  if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+    chao->qSpeedY -= 0x28;
+  } else {
+    chao->qSpeedY += 0x28;
+  }
+  chao->qWorldX += chao->qSpeedX;
+  chao->qWorldY += chao->qSpeedY;
+
+  if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+    res = sa2__sub_801F100((chao->qWorldY >> 8), (chao->qWorldX >> 8), (mpp->unk54 >> 7) % 2u, -8, sa2__sub_801EC3C);
+    if (res < 0) {
+      chao->qWorldY -= res << 8;
+      s->graphics.anim = ANIM_CHAO_SHOCKED;
+      s->variant = 2;
+      gCurTask->main = CODE(Task_ChaoLands);
+    }
+  } else {
+    res = sa2__sub_801F100((chao->qWorldY >> 8), (chao->qWorldX >> 8), (mpp->unk54 >> 7) % 2u, +8, sa2__sub_801EC3C);
+    if (res < 0) {
+      chao->qWorldY += res << 8;
+      s->graphics.anim = ANIM_CHAO_SHOCKED;
+      s->variant = 2;
+      gCurTask->main = CODE(Task_ChaoLands);
+    }
+  }
+  s->x = (chao->qWorldX >> 8) - gStageCamera.x;
+  s->y = (chao->qWorldY >> 8) - gStageCamera.y;
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** Task_ChaoLands, 0x080289EC: a Chao dazed where it fell, which follows its player again once that ends. */
+void Task_ChaoLands(void) {
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct Sprite *s = &chao->s;
+
+  chao->s.x = (chao->qWorldX >> 8) - gStageCamera.x;
+  chao->s.y = (chao->qWorldY >> 8) - gStageCamera.y;
+
+  if (UpdateSpriteAnimation(s) == 0) {
+    if (chao->player != NOBODY) {
+      if (chao->id == 0) {
+        gCurTask->main = CODE(Task_FirstChaoFollows);
+      } else if (chao->id == 1) {
+        gCurTask->main = CODE(Task_SecondChaoFollows);
+      } else {
+        gCurTask->main = CODE(Task_ThirdChaoFollows);
+      }
+    } else {
+      gCurTask->main = CODE(Task_802816C);
+    }
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+}
+
+/** ChaoFlyTo, 0x08028A7C: a Chao flown up to two pixels towards a place, facing the way it goes. TRUE once it is
+ *  there. */
+bool32 ChaoFlyTo(s16 playerX, s16 playerY) {
+  s16 dy;
+  s16 dx;
+  s16 dirX;
+  s16 dirY;
+  s16 angle;
+  s32 qDistance;
+
+  struct Chao *chao = TASK_DATA(gCurTask);
+  struct MpPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
+  struct Sprite *s = &chao->s;
+
+  dx = playerX - (chao->qWorldX >> 8);
+  dy = playerY - (chao->qWorldY >> 8);
+  if ((dx > 0) || ((dx == 0) && (mpp->s.frameFlags & SPRITE_FLIP_X))) {
+    s->frameFlags |= SPRITE_FLIP_X;
+  } else {
+    s->frameFlags &= ~SPRITE_FLIP_X;
+  }
+  if ((dx == 0) && (dy == 0)) {
+    return 1;
+  }
+
+  dirX = dx;
+  dirY = dy;
+  if ((dx != 0) && (dy != 0)) {
+    while ((ABS(dirX) > 0x7F) || (ABS(dirY) > 0x7F)) {
+      dirX /= 2;
+      dirY /= 2;
+      if ((ABS(dirX) <= 1) || ABS(dirY) <= 1) {
+        break;
+      }
+    }
+  }
+
+  if ((ABS(dirX) <= 1) && (ABS(dirY) > 1)) {
+    if (dirY > 0) {
+      angle = 0x100;
+    } else {
+      angle = 0x300;
+    }
+  } else {
+    if ((ABS(dirY) <= 1) && (ABS(dirX) > 1)) {
+      if (dirX > 0) {
+        angle = 0;
+      } else {
+        angle = 0x200;
+      }
+    } else {
+      angle = (u16)sa2__sub_8004418(dirY, dirX);
+    }
+  }
+
+  qDistance = (Sqrt((dx * dx) + (dy * dy))) << 8;
+
+  if (qDistance > 512) {
+    qDistance = 512;
+  } else if (qDistance == 0) {
+    qDistance = 1;
+  }
+  chao->qDistanceToPlayer = qDistance;
+
+  if (chao->qDistanceToPlayer != 0) {
+    chao->qWorldX += (chao->qDistanceToPlayer * COS(angle)) >> 14;
+    chao->qWorldY += (chao->qDistanceToPlayer * SIN(angle)) >> 14;
+  }
+  return 0;
 }
 
 /** TaskDestructor_Chao, 0x08028C40: the Chao's tiles given back. */

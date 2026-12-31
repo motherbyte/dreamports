@@ -218,6 +218,137 @@ void RingsScatterMultipak_NormalGravity(void) {
   }
 }
 
+/** RingsScatterMultipak_FlippedGravity, 0x080415C0: the same in flipped gravity: the rings fall upward, and bounce on the
+ *  ceiling and, when the task says so, on the floor. */
+void RingsScatterMultipak_FlippedGravity(void) {
+  struct RingsScatterTask *rs = TASK_DATA(gCurTask);
+  struct ScatterRing *ring = &rs->rings[0];
+  struct Sprite *s = &rs->s;
+  s32 gravity = rs->gravity;
+  s32 catchable = rs->catchable;
+  s32 drawn = 0;
+  s32 i;
+
+  UpdateSpriteAnimation(s);
+
+  for (i = 0; i < SCATTERED_RINGS; i++) {
+    s32 ringX, ringY, screenX, screenY;
+    struct StagePlayer *p;
+    struct PlayerSpriteInfo *body;
+
+    if (ring->timer == 0) {
+      ring++;
+      continue;
+    }
+
+    ring->x += ring->velX;
+    ring->y += ring->velY;
+    ringX = ring->x >> 8;
+    ringY = ring->y >> 8;
+    screenX = ringX - gStageCamera.x;
+    screenY = ringY - gStageCamera.y;
+
+    p = &gStagePlayer;
+    body = p->bodySprite;
+    if (PLAYER_CAN_CATCH(p, ring)) {
+      struct HitboxSides *sides = (struct HitboxSides *)&body->s.hitboxes[0].left;
+
+      if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
+        CATCH_RING(ring, ringX, ringY);
+        ring++;
+        continue;
+      }
+    }
+
+    if ((s8)gUnknown_03005088 == 2) {
+      p = &gStagePartner;
+      body = p->bodySprite;
+      if (PLAYER_CAN_CATCH(p, ring)) {
+        struct HitboxSides *sides = (struct HitboxSides *)&body->s.hitboxes[0].left;
+
+        if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
+          CATCH_RING(ring, ringX, ringY);
+          ring++;
+          continue;
+        }
+      }
+    }
+
+    // the other consoles' players: whoever touches it, its own console counts it
+    if (ring->timer <= catchable) {
+      u8 id;
+
+      for (id = 0; id < MAX_PLAYERS; id++) {
+        if (id != SIO_ID() && gMultiplayerPlayerTasks[id] != NULL) {
+          struct MpPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[id]);
+          u8 pose;
+
+          if (gGameMode == GAME_MODE_COLLECT_RINGS) {
+            pose = mpp->s.graphics.anim;
+          } else {
+            pose = mpp->s.graphics.anim - gPlayerCharacterIdleAnims[(s8)gMultiplayerCharacters[mpp->unk56]];
+          }
+
+          // not one just hurt
+          if ((pose != 19 && pose != 21) || !(mpp->unk54 & 4)) {
+            if (HITBOX_TOUCHES_RING(mpp->x, mpp->y, ringX, ringY, (struct HitboxSides *)&mpp->s.hitboxes[0].left)) {
+              CreateCollectRingEffect(ringX, ringY);
+              ring->timer = 0;
+              goto next;
+            }
+          }
+        }
+      }
+    }
+
+    // the ceiling is this gravity's floor
+    if (ring->velY < 0) {
+      s32 res = sa2__sub_801F100(ringY - 16, ringX, ring->layer, -8, CODE(sa2__sub_801EC3C));
+      if (res <= 0) {
+        ring->y -= res << 8;
+        ring->velY = (ring->velY >> 2) - ring->velY;
+      }
+    }
+
+    if ((rs->flags & 1) && ring->velY > 0) {
+      s32 res = sa2__sub_801F100(ringY, ringX, ring->layer, 8, CODE(sa2__sub_801EC3C));
+      if (res <= 0) {
+        ring->y += res << 8;
+        ring->velY = (ring->velY >> 2) - ring->velY;
+      }
+    }
+
+    ring->velY -= gravity;
+
+    if (screenX + 8 > 0 && screenX + 8 < 256 && screenY > -8 && screenY < 168) {
+      if (ring->timer > 31 || !(gUnknown_03005120 & 2)) {
+        if (!drawn || s->oamBaseIndex == 0xFF) {
+          s->oamBaseIndex = 0xFF;
+          s->x = screenX;
+          s->y = screenY;
+          DisplaySprite(s);
+          drawn = 1;
+        } else {
+          struct OamData *first = &gOamMallocBuffer[s->oamBaseIndex];
+          struct OamData *copy = OamMalloc((s->oamFlags & 0x7C0) >> 6);
+
+          if (iwram_end != copy) {
+            DMA3_COPY16(first, copy, 6);
+            copy->attr0 &= 0xFF00;
+            copy->attr0 += (screenY - (u16)s->dimensions->offsetY) & 0xFF;
+            copy->attr1 &= 0xFE00;
+            copy->attr1 += (screenX - (u16)s->dimensions->offsetX) & 0x1FF;
+          }
+        }
+      }
+    }
+
+    ring->timer--;
+  next:
+    ring++;
+  }
+}
+
 /** Task_RingsScatter_MP_Multipak, 0x08041FCC: the scattered rings of a multiplayer game, a frame on, by which way
  *  gravity pulls. */
 void Task_RingsScatter_MP_Multipak(void) {
