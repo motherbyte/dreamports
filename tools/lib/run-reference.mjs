@@ -6,14 +6,19 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, statfsSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, isAbsolute, join, relative } from 'node:path';
-import { LOCAL } from './paths.mjs';
+import { LOCAL, REPO } from './paths.mjs';
 import { samplesHash } from './sound.mjs';
+import { mainRepoOf } from './workspace.mjs';
 
-const REF_CACHE_DIR = join(LOCAL, 'reference');
+/** Where the original's kept plays are for the copy of the repository in `folder`: the main folder's, which every linked
+ *  worktree shares, however it was made. */
+export const keptPlaysOf = folder => join(mainRepoOf(folder), '.dreamports', 'reference');
+
+const REF_CACHE_DIR = keptPlaysOf(REPO);
 const REF_CACHE_DAYS = 14;
 // a whole proof of the longest game here takes about 13 GB, and every folder of the repository shares them: they take
 // no more than this, and leave the disk at least this much, looked at again each time so much more has been written
-const REF_CACHE_BYTES = 40e9, REF_DISK_FREE = 40e9, REF_LOOK_AGAIN = 4e9;
+const REF_CACHE_BYTES = 80e9, REF_DISK_FREE = 40e9, REF_LOOK_AGAIN = 4e9;
 const REF_CACHE_VERSION = 'REF_CACHE_V2';
 // what asks a program to write a file of its own too, which a kept play wouldn't
 const WRITES_ITS_OWN = ['DP_TIME', 'DP_TIME_CLOCK', 'DP_STARTS', 'DP_DRAW_DUMP', 'DP_WHY'];
