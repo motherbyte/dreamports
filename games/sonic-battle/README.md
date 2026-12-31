@@ -8,7 +8,7 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 
 <!-- dreamports-status -->
 
-![Sonic Battle Dreamport’s progress in C. Code ported: 31.27% (102,098/326,492 bytes). Gameplay proven: 9.12% (56,423/128,052 instructions and branch ways, 7/20 parts).](../../docs/progress/sonic-battle-c.svg)
+![Sonic Battle Dreamport’s progress in C. Code ported: 31.44% (102,646/326,492 bytes). Gameplay proven: 9.12% (56,423/128,052 instructions and branch ways, 7/20 parts).](../../docs/progress/sonic-battle-c.svg)
 
 <details>
 <summary>JavaScript version: code ported 32.2%, gameplay proven 7.81%</summary>
@@ -19,7 +19,7 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 
 | Version | Folder | Code ported | Gameplay proven |
 | :--- | :--- | :--- | :--- |
-| C | [`c/`](c/) | 31.27% | 9.12% (7 of 20 parts) |
+| C | [`c/`](c/) | 31.44% | 9.12% (7 of 20 parts) |
 | JavaScript | `./` | 32.2% | 7.81% (6 of 20 parts) |
 
 Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-battle/) · [Tracking issue #123](https://github.com/motherbyte/dreamports/issues/123) · [All Dreamports](../../docs/STATUS.md)
