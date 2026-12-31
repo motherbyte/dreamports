@@ -152,3 +152,52 @@ unsigned *run(const unsigned *from, const unsigned *end, unsigned *to) {
   while (from != end) *to++ = *from++;
   return to;
 }
+
+extern int lock, total, flag;
+
+/** 0x001002E4: the console's system signals a semaphore */
+int signal(int id) {
+  return ee_syscall(66, id);
+}
+
+/** 0x001002F4: the console's system waits for one */
+int waitFor(int id) {
+  return ee_syscall(68, id);
+}
+
+/** 0x00100304: a number added to the total by whoever holds the semaphore */
+int locked(int more) {
+  int now;
+  waitFor(lock);
+  now = total += more;
+  signal(lock);
+  return now;
+}
+
+/** 0x00100354: one more in the total, with interrupts off, and on again only if they were */
+int quiet(void) {
+  unsigned on = ee_mfc0(12) & EE_STATUS_EIE;
+  int now;
+  if (on) do ee_di(); while (ee_mfc0(12) & EE_STATUS_EIE);
+  now = ++total;
+  if (on) ee_ei();
+  return now;
+}
+
+/** 0x001003A4: a semaphore made, and kept unless it was refused */
+int maker(int most, int first) {
+  int asked[6];
+  int id;
+  asked[1] = most;
+  asked[2] = first;
+  asked[5] = 0;
+  id = ee_syscall(64, asked);
+  if (id >= 0) lock = id;
+  return id;
+}
+
+/** 0x001003DC: asleep until the flag is set */
+int until(void) {
+  while (flag == 0) ee_syscall(50);
+  return flag;
+}

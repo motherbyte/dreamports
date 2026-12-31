@@ -48,8 +48,16 @@ test('a PlayStation 2 function\'s calls are read from its code, with what keeps 
   // each once, in the code map's order, a jump that goes on to one with the calls, and none for its own branches
   assert.deepEqual(calls('jal 0x300000', 'nop', 'jal 0x300000', 'nop', 'beqz $v0, 0x100000', 'nop', 'j 0x200000', 'nop'), line(['00200000', '00300000']));
   assert.deepEqual(calls('jal 0x100000', 'nop', ...back), line(), 'one inside it is its own');
-  assert.equal(calls('syscall', ...back).why, 'kernel');
-  assert.equal(calls('ei', ...back).why, 'kernel');
+  // what the console's system is asked for, when the function check answers it: a system call by its number, 66 a
+  // semaphore's and 60 one that sets the program's stack, interrupts, and a system register
+  assert.equal(calls('syscall', ...back).why, 'kernel', 'with no number to go by');
+  assert.equal(calls('addiu $v1, $zero, 66', 'syscall', ...back).why, null);
+  assert.equal(calls('addiu $v1, $zero, -67', 'syscall', ...back).why, null, 'as an interrupt\'s own code makes it');
+  assert.equal(calls('addiu $v1, $zero, 60', 'syscall', ...back).why, 'kernel');
+  assert.equal(calls('addiu $v1, $zero, 66', 'addu $v1, $a0, $a1', 'syscall', ...back).why, 'kernel', 'a number worked out');
+  assert.equal(calls('di', 'mfc0 $v0, $12', 'ei', ...back).why, null);
+  assert.equal(calls('eret').why, 'kernel');
+  assert.equal(calls('beqz $a0, 0x100000', 'mfc0 $v0, $12', ...back).why, 'kernel', 'one just after a branch, which the check doesn\'t see');
   assert.equal(calls('jalr $v0', 'nop', ...back).why, 'pointer');
   assert.equal(calls('jr $v0', 'nop').why, 'pointer', 'a call that comes back to its caller');
   assert.equal(calls('sltiu $v1, $a0, 6', 'jr $v0', 'nop').why, null, 'a switch, which looks how far its table goes');

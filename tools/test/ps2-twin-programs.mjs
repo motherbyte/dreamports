@@ -77,7 +77,7 @@ try {
   mkdirSync(proofFolder(NAME), { recursive: true });
   const original = { console: 'ps2', name: 'Test PlayStation 2 Programs (World)', title: 'MADE_UP', code: '', sha1: createHash('sha1').update(disc).digest('hex') };
   writeFileSync(join(proofFolder(NAME), 'original.json'), `${JSON.stringify(original, null, 2)}\n`);
-  const named = ['values', 'buffer', 'functions', 'mode'].map(name => [name, boot.labels[name].toString(16).toUpperCase().padStart(8, '0')]);
+  const named = ['values', 'buffer', 'functions', 'mode', 'lock', 'total', 'flag'].map(name => [name, boot.labels[name].toString(16).toUpperCase().padStart(8, '0')]);
   writeFileSync(join(proofFolder(NAME), 'addresses.json'), `${JSON.stringify({ addresses: Object.fromEntries(named) }, null, 2)}\n`);
   mkdirSync(join(gameFolder(VERSION), 'src'), { recursive: true });
   writeFileSync(join(gameFolder(VERSION), 'index.html'), startingFiles(NAME, original, { language: 'c' })['index.html']);
@@ -100,7 +100,7 @@ try {
   check(/Not checked  0x000000B4@MADE_UP\.IRX ask: no call could be compared: the original called function 12 of sysclib, another module/.test(run.out), `a function that calls another module says so: ${line(run, ' ask')}`);
   check(/The same memory  0x00300000@OTHER\.ELF other_sum,/.test(run.out), `the second EE program's twin is checked against its own program: ${line(run, 'other_sum')}`);
   for (const program of unit.programs) check(new RegExp(`The same memory  0x${program.at.toString(16).toUpperCase().padStart(8, '0')}@DATA/UNIT\\.BIN~vu ${program.name}, 200 calls`).test(run.out), `a vector unit program's twin in C leaves the same registers, flags, memory and packets, and stops where it does: ${line(run, ` ${program.name}`).trim()}`);
-  check(/33 of 36 functions left the same memory/.test(run.out) && (run.out.match(/The same memory/g) ?? []).length === 33, `beside the boot program's, in one run: ${line(run, 'functions left the same memory')}`);
+  check(/39 of 42 functions left the same memory/.test(run.out) && (run.out.match(/The same memory/g) ?? []).length === 39, `beside the boot program's, in one run: ${line(run, 'functions left the same memory')}`);
   check(!run.out.split('\n').some(each => /No address/.test(each) && [...module.functions.map(f => f.name), 'other_sum'].some(name => each.includes(` ${name},`))), 'and no twin named by a key is said to have no address');
 
   run = dp('twin', VERSION, '78@MADE_UP.IRX', '--calls', '200');

@@ -148,6 +148,38 @@ uint32_t ee_cfc1(int reg);
 /** CTC1: only FCSR, register 31, takes a write, and only in the bits EE_FCSR_WRITTEN names. */
 void ee_ctc1(int reg, uint32_t value);
 
+// What a game asks the console's own system for, as the EE's code does with SYSCALL, DI, EI, MFC0, MTC0 and CACHE
+// (ee-kernel.c). Each is one of the original's instructions, so a twin asks in the same order, and the function check
+// answers both the same.
+/** A system call: its number, as the original has it in v1, below zero in an interrupt's own code, and up to six
+ *  arguments, numbers or pointers. As in `ee_syscall(66, id)`, SignalSema. It gives what v0 holds after it. */
+#ifdef MATCHING
+// the compilers of 1999 that `match` builds a twin with have no macro of any number of arguments
+int ee_syscall();
+#else
+#define ee_syscall(...) EE_CALL_(__VA_ARGS__, EE_CALL_6_, EE_CALL_5_, EE_CALL_4_, EE_CALL_3_, EE_CALL_2_, EE_CALL_1_, EE_CALL_0_, 0)(__VA_ARGS__)
+#define EE_CALL_(number, a, b, c, d, e, f, with, ...) with
+#define EE_CALL_0_(n) ee_system_call(n, 0, 0, 0, 0, 0, 0, 0)
+#define EE_CALL_1_(n, a) ee_system_call(n, 1, EE_GIVEN_(a), 0, 0, 0, 0, 0)
+#define EE_CALL_2_(n, a, b) ee_system_call(n, 2, EE_GIVEN_(a), EE_GIVEN_(b), 0, 0, 0, 0)
+#define EE_CALL_3_(n, a, b, c) ee_system_call(n, 3, EE_GIVEN_(a), EE_GIVEN_(b), EE_GIVEN_(c), 0, 0, 0)
+#define EE_CALL_4_(n, a, b, c, d) ee_system_call(n, 4, EE_GIVEN_(a), EE_GIVEN_(b), EE_GIVEN_(c), EE_GIVEN_(d), 0, 0)
+#define EE_CALL_5_(n, a, b, c, d, e) ee_system_call(n, 5, EE_GIVEN_(a), EE_GIVEN_(b), EE_GIVEN_(c), EE_GIVEN_(d), EE_GIVEN_(e), 0)
+#define EE_CALL_6_(n, a, b, c, d, e, f) ee_system_call(n, 6, EE_GIVEN_(a), EE_GIVEN_(b), EE_GIVEN_(c), EE_GIVEN_(d), EE_GIVEN_(e), EE_GIVEN_(f))
+#define EE_GIVEN_(x) ((unsigned long long)(x))
+#endif
+int ee_system_call(int number, int given, unsigned long long a, unsigned long long b, unsigned long long c, unsigned long long d, unsigned long long e, unsigned long long f);
+/** DI and EI: interrupts off, and on again. One raised while they're off waits until they're on. */
+void ee_di(void);
+void ee_ei(void);
+/** MFC0 and MTC0: a system register read and written. Register 12 is Status, whose EE_STATUS_EIE says whether
+ *  interrupts are on, and register 9 Count. */
+uint32_t ee_mfc0(int reg);
+void ee_mtc0(int reg, uint32_t value);
+enum { EE_STATUS_IE = 1 << 0, EE_STATUS_EIE = 1 << 16 };
+/** CACHE: an operation on a line of the caches, by its number and an address. The kit has no caches. */
+void ee_cache(int operation, uint32_t address);
+
 // The console's memory, for a game that keeps it where the console does, for the proof tools to compare after every
 // frame (ps2.c): `memory` is PS2_EE, PS2_IOP or PS2_SPU2, `address` where the stretch starts in that memory, as the
 // console's own addresses go (main memory from 0, the scratchpad at 0x70000000, vector unit 1's data at 0x1100C000),

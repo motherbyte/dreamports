@@ -5,9 +5,12 @@
 
 import { functionKey, inBootProgram } from '../lib/proof-files.mjs';
 import { decode } from './ee.mjs';
+import { requestOf, systemCall } from './requests.mjs';
 
-// the opcodes of the processor's own system registers, with turning interrupts on and off, and of its caches
-const SYSTEM = 0x10, CACHE = 0x2F;
+// v1, which has a system call's number, and the ways it's given one outright: ADDIU and ORI of nothing
+const V1 = 3, GIVES = [0x09, 0x0D];
+// what goes somewhere after the instruction that follows it
+const BRANCHES = ['branch', 'jump', 'call', 'jr', 'switch'];
 
 /**
  * What the function `f` of a code map calls, from its `bytes`: { calls, why }, `calls` the keys of those functions in
@@ -16,13 +19,19 @@ const SYSTEM = 0x10, CACHE = 0x2F;
  */
 export function callsOf(f, bytes, starts) {
   const goes = new Set();
-  let why = null, bounded = false, through = false;
+  let why = null, bounded = false, through = false, v1 = null, branched = false;
   const because = reason => { why ??= reason; };
   for (let at = 0; at + 3 < bytes.length; at += 4) {
     const word = bytes.readUInt32LE(at), made = decode(word, f.address + at);
     if (!made) continue;
     const name = made.text.split(' ')[0], opcode = word >>> 26;
-    if (name === 'syscall' || opcode === SYSTEM || opcode === CACHE) because('kernel');
+    // a request of the console's system the check doesn't answer (requests.mjs), or one just after a branch, which it
+    // doesn't see. A system call's number is what v1 was last given, when that's a number
+    const asks = requestOf(word);
+    if (asks && (branched || asks.kind === null || (name === 'syscall' && (v1 === null || !systemCall(v1))))) because('kernel');
+    if (GIVES.includes(opcode) && ((word >>> 21) & 31) === 0 && ((word >>> 16) & 31) === V1) v1 = (word << 16) >> 16;
+    else if (made.writes === V1) v1 = null;
+    branched = BRANCHES.includes(made.kind);
     if (name === 'sltiu') bounded = true;
     if (made.kind === 'switch') through = true;
     if (name === 'jalr') because('pointer');

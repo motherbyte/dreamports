@@ -76,7 +76,7 @@ export const REGISTERS = ['zero', 'at', 'v0', 'v1', 'a0', 'a1', 'a2', 'a3', 't0'
   's0', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 't8', 't9', 'k0', 'k1', 'gp', 'sp', 'fp', 'ra'];
 
 /** How a call ended, in words. */
-export const CAME_BACK = 0, OUT_OF_STEPS = 1, EXCEPTION = 2, ELSEWHERE = 3, KERNEL = 4, MISALIGNED = 5, VU = 6, SYSCALL = 7, REWROTE = 8;
+export const CAME_BACK = 0, OUT_OF_STEPS = 1, EXCEPTION = 2, ELSEWHERE = 3, KERNEL = 4, MISALIGNED = 5, VU = 6, SYSCALL = 7, REWROTE = 8, SYSTEM = 9, REQUESTS = 10;
 const EXCEPTIONS = { 4: 'a return from an exception', 5: 'a breakpoint', 6: 'the TLB' };
 
 export const hex = n => (n >>> 0).toString(16).toUpperCase().padStart(8, '0');
@@ -92,6 +92,8 @@ export function endText({ end, detail, pc }) {
   if (end === MISALIGNED) return `read or wrote 0x${hex(detail)}, where none of its size starts, which the console stops at`;
   if (end === VU) return `started a microprogram of vector unit 0, at 0x${hex(detail)}`;
   if (end === REWROTE) return `ran code it had written itself, at 0x${hex(detail)}`;
+  if (end === SYSTEM) return `ran an instruction of the console's system the check doesn't answer, at ${at}`;
+  if (end === REQUESTS) return `asked the console's system for more than ${detail} things`;
   return `ended in a way the tools don't know (${end})`;
 }
 
@@ -297,6 +299,17 @@ export class Original {
     return Array.from({ length: count }, (_, i) => bytes.readUInt32LE(i * 4));
   }
 
+  // the 256s of the image it says were written, a count and then each
+  async chunks() {
+    const [count] = await this.words(1);
+    const chunks = [];
+    for (let i = 0; i < count; i++) {
+      const [index] = await this.words(1);
+      chunks.push({ at: index * CHUNK, bytes: Uint8Array.from(await this.take(CHUNK)) });
+    }
+    return chunks;
+  }
+
   /** Sets the image every call starts from: as many bytes as the processor's image has. */
   async image(bytes) {
     const size = KINDS[this.kind].image;
@@ -325,23 +338,26 @@ export class Original {
    * of addresses, also `starts`: for each of them its 1st, 3rd, 9th start and so on as the processor reached it,
    * { address, number, steps, registers, pages }, `pages` the image's 4 KB pages written since the start before, each
    * { page, bytes }, and every page that isn't zeros for the first.
+   *
+   * On the EE, `answers` says how the console's system answers it, { status, numbers, slots, meanwhile }: the Status
+   * register as it starts, the system calls that are answered, the answers in turn, each null for what the request was
+   * given first or a value, and what changes while a request is made, each [which request, address, bytes, value].
+   * Then `requests` is each it made, { kind, number, answer, given, chunks }: `given` two words for each of six
+   * arguments, `chunks` what was written since the one before.
    */
-  async call({ address, span, limit = 1000000, registers, changes = [], watch = [] }) {
+  async call({ address, span, limit = 1000000, registers, changes = [], watch = [], answers = null }) {
     const count = WORDS[this.kind];
     if (registers.length !== count) throw new Error(`A call on the ${this.kind} is given ${count} words of registers, and this one ${registers.length}.`);
-    this.child.stdin.write(Buffer.concat([Buffer.from('C'), words([address, span, limit, ...registers, changes.length, ...changes.flat(), watch.length, ...watch])]));
+    this.child.stdin.write(Buffer.concat([Buffer.from('C'), words([address, span, limit, ...registers, changes.length, ...changes.flat(), watch.length, ...watch,
+      answers?.status ?? 0, answers?.numbers.length ?? 0, ...answers?.numbers ?? [], answers?.slots.length ?? 0, ...(answers?.slots ?? []).flatMap(value => (value === null ? [0, 0] : [1, value])),
+      answers?.meanwhile.length ?? 0, ...(answers?.meanwhile ?? []).flat()])]));
     const [end, detail, pc, steps, hardware, flags] = await this.words(6);
     const left = await this.words(count);
     const ran = Uint8Array.from(await this.take(Math.floor(span / KINDS[this.kind].step)));
     const [readCount] = await this.words(1);
     const flat = await this.words(readCount * 3);
     const reads = Array.from({ length: readCount }, (_, i) => ({ address: flat[i * 3], bytes: flat[i * 3 + 1], value: flat[i * 3 + 2] }));
-    const [chunkCount] = await this.words(1);
-    const chunks = [];
-    for (let i = 0; i < chunkCount; i++) {
-      const [index] = await this.words(1);
-      chunks.push({ at: index * CHUNK, bytes: Uint8Array.from(await this.take(CHUNK)) });
-    }
+    const chunks = await this.chunks();
     const [kickCount] = await this.words(1);
     const kicks = [];
     for (let i = 0; i < kickCount; i++) {
@@ -361,7 +377,13 @@ export class Original {
       }
       starts.push({ address: at, number, steps: when, registers: held, pages });
     }
-    return { end, detail, pc, steps, hardware, vu0: Boolean(flags & 1), registers: left, ran, reads, chunks, kicks, starts };
+    const [requestCount] = await this.words(1);
+    const requests = [];
+    for (let i = 0; i < requestCount; i++) {
+      const [kind, number, answer, ...given] = await this.words(3 + 2 * 6);
+      requests.push({ kind, number: number | 0, answer, given, chunks: await this.chunks() });
+    }
+    return { end, detail, pc, steps, hardware, vu0: Boolean(flags & 1), registers: left, ran, reads, chunks, kicks, starts, requests };
   }
 
   close() {

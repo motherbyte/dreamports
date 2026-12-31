@@ -8,6 +8,11 @@
 
 /** Gives the GS its memory, once. */
 void gs_power(void);
+/** The console's own system (ee-kernel.c): its semaphores none and interrupts on, as a program finds it. */
+void ee_kernel_power(void);
+/** Whether interrupts are on, and with them off, that `raised`, an interrupt's own code, runs once they're on again. */
+int ee_interrupts_on(void);
+void ee_interrupt_waits(void (*raised)(void));
 /** Starts a frame: its draw list again, and the V-blank it starts with, CSR's VSINT and its field and the interrupt
  *  they raise. */
 void gs_list_start(void);

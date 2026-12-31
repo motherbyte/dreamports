@@ -22,6 +22,11 @@
 //                       kit's own memory for it, and it answers what the call left there, `memory`, and each
 //                       packet the call sent with XGKICK, `kicks`, { at, memory }: where it starts and the
 //                       unit's data memory as it was sent.
+//                       With `requests`, what the original asked the console's system for as original.mjs gives it,
+//                       and `meanwhile`, what changed as it asked, the twin's requests are held to them, each as
+//                       it's made, with the memory then, and answered the same. Where they part it stops there and
+//                       answers { asked }, what it asked for and what the original did, or, where only the
+//                       memory was other, { differs, asked: { at } }, the request it was made for.
 //
 // Besides the image there's a stretch where the table sends every address the console has nothing at, `nowhere`, which
 // a twin must leave as it was given, empty, as the original would have stopped had it gone there. The module marks each
@@ -29,17 +34,30 @@
 // the original wrote, rather than all 34 MB after every call.
 
 import { parentPort, workerData } from 'node:worker_threads';
+import { letsOthersRun, takenBy } from './requests.mjs';
 
 const { table, tableAt, written, nowhere, image: size } = workerData;
 // the map of pages a call wrote, a byte each, and the byte after it, set when a copy or a fill reached too many to mark
 const PAGE = 4096, PAGES = 0x10000;
 class Unbuilt extends Error {}
+// the twin asked the console's system for something the original didn't, or with other memory
+class Parted extends Error {
+  constructor(answer) {
+    super('parted');
+    this.answer = answer;
+  }
+}
+// what answers the twin's requests of the console's system in the call being made, or null
+let answering = null;
 
 const module = new WebAssembly.Module(workerData.module);
 const imports = {};
 for (const { module: from, name, kind: what } of WebAssembly.Module.imports(module)) {
   if (what !== 'function') throw new Error(`The twins' module takes ${name} from outside, which isn't a function.`);
-  (imports[from] ??= {})[name] = name === workerData.noCode
+  (imports[from] ??= {})[name] = name === 'twin_request' ? (...asked) => {
+    if (!answering) throw new Unbuilt('the console\'s system');
+    return answering(...asked);
+  } : name === workerData.noCode
     ? address => { throw new Unbuilt(`0x${(address >>> 0).toString(16).toUpperCase().padStart(8, '0')}`); }
     : () => { throw new Unbuilt(name); };
 }
@@ -61,6 +79,10 @@ const stack = exports.__stack_pointer?.value;
 const own = exports.__data_end ? { from: exports.__global_base?.value ?? 0, to: exports.__data_end.value } : null;
 const before = own && memory.slice(own.from, own.to);
 let image = new Uint8Array(size);
+// the memory as the original leaves it, as far as the call has been followed: the image, but for `laidPages`, the pages
+// where it's been changed or the original wrote
+let expected = new Uint8Array(size);
+const laidPages = new Set();
 // where the last call left the memory other than the image, which is put back before the next
 let touched = [];
 const zeros = new Uint8Array(nowhere.bytes);
@@ -77,16 +99,81 @@ function firstDifference(ours, theirs, at) {
   return { at: at + i, ours: ours[i], theirs: theirs[i] };
 }
 
+// lays bytes over the memory as the original has it
+function lay(at, bytes) {
+  expected.set(bytes, at);
+  for (let page = Math.floor(at / PAGE); page * PAGE < at + bytes.length; page++) laidPages.add(page);
+}
+
+// a value of 1, 2 or 4 bytes put at an address for the twin and the original alike, unless the console has nothing there
+function put(address, bytes, value) {
+  const at = fold(address >>> 0);
+  if (at + bytes > size) return;
+  const made = Uint8Array.from({ length: bytes }, (_, i) => (value >>> (8 * i)) & 0xFF);
+  memory.set(made, at);
+  lay(at, made);
+}
+
+// the first place the memory differs from the original's, among the pages the twin or the original wrote, but in the
+// `skip` stretches
+function difference(skip) {
+  for (const [start, end] of writtenPages(laidPages)) {
+    let from = start;
+    for (const [out, back] of [...skip, [end, end]]) {
+      if (back < from) continue;
+      const to = Math.min(end, out);
+      if (to > from) {
+        const differs = firstDifference(memory.subarray(from, to), start >= nowhere.at ? given(from, to) : expected.subarray(from, to), from);
+        if (differs) return differs;
+      }
+      from = Math.max(from, back);
+      if (from >= end) break;
+    }
+  }
+  return null;
+}
+
+// Holds each of the twin's requests of the console's system to the original's, in turn, and answers it as that was.
+// `own` is what the original's processor writes without saying, which is only compared as the call ends.
+function answers(requests, meanwhile, skip, own) {
+  let made = 0;
+  const apart = [...skip, ...own].sort(([a], [b]) => a - b);
+  // the original's structures are on its own stack, as it left it, and the twin's wherever it keeps them
+  const at = (view, address) => { const place = fold(address >>> 0); return place + 4 <= view.length ? new DataView(view.buffer, view.byteOffset).getUint32(place, true) : 0; };
+  const answer = (kind, number, count, ...values) => {
+    views();
+    const which = made++, theirs = requests[which], ours = { kind, number, args: values.slice(0, count).map(value => Number(BigInt.asUintN(32, value))) };
+    if (!theirs) throw new Parted({ asked: { which, ours, theirs: null } });
+    const { takes, points, wide } = takenBy(theirs), given = Array.from({ length: 6 }, (_, n) => theirs.given[n * 2]);
+    for (const chunk of theirs.chunks) lay(chunk.at, chunk.bytes);
+    // what it takes, and anything else the twin says it's given
+    const parts = kind !== theirs.kind || number !== theirs.number || count < takes || values.some((value, n) => n < Math.max(takes, count) && !(n === 0 && points) && BigInt.asUintN(32, value) !== BigInt(given[n]))
+      || (wide && BigInt.asUintN(64, values[0]) !== (BigInt(theirs.given[1]) << 32n | BigInt(given[0])));
+    if (parts) throw new Parted({ asked: { which, ours, theirs: { kind: theirs.kind, number: theirs.number, args: given } } });
+    if (points) {
+      const other = points(given).find(offset => at(memory, ours.args[0] + offset) !== at(expected, given[0] + offset));
+      if (other !== undefined) throw new Parted({ asked: { which, ours, theirs: { kind, number, args: given }, word: { offset: other, ours: at(memory, ours.args[0] + other), theirs: at(expected, given[0] + other) } } });
+    }
+    const differs = difference(apart);
+    if (differs) throw new Parted({ differs, asked: { which, ours, theirs: { kind, number, args: given } } });
+    for (const [n, address, bytes, value] of meanwhile) if (n === which && letsOthersRun(kind)) put(address, bytes, value);
+    return theirs.answer | 0;
+  };
+  return { answer, made: () => made };
+}
+
 // The stretches of the image and of `nowhere` a call may have left other than they were: the pages the map says it
-// wrote, joined where they touch, or all of both when it wrote too many to say.
-function writtenPages() {
+// wrote, and those of `more`, joined where they touch, or all of both when it wrote too many to say.
+function writtenPages(more = new Set()) {
   const map = memory.subarray(written, written + PAGES + 1);
   if (map[PAGES]) return [[0, size], [nowhere.at, nowhere.at + nowhere.bytes]];
-  const pages = [];
-  for (const [from, to] of [[0, size], [nowhere.at, nowhere.at + nowhere.bytes]]) {
-    for (let page = Math.floor(from / PAGE); page * PAGE < to; page++) {
-      if (!map[page]) continue;
+  // found by the marks, each a 1, as a call that asks the console's system for much is compared at each request
+  const marked = new Set(more), pages = [];
+  for (let page = map.indexOf(1); page >= 0; page = map.indexOf(1, page + 1)) marked.add(page);
+  for (const page of [...marked].sort((a, b) => a - b)) {
+    for (const [from, to] of [[0, size], [nowhere.at, nowhere.at + nowhere.bytes]]) {
       const start = Math.max(from, page * PAGE), end = Math.min(to, (page + 1) * PAGE);
+      if (start >= end) continue;
       if (pages.length && pages.at(-1)[1] === start) pages.at(-1)[1] = end;
       else pages.push([start, end]);
     }
@@ -99,6 +186,8 @@ parentPort.on('message', message => {
     image = message.set;
     views();
     memory.set(image, 0);
+    expected.set(image, 0);
+    laidPages.clear();
     memory.fill(0, nowhere.at, nowhere.at + nowhere.bytes);
     memory.fill(0, written, written + PAGES + 1);
     touched = [];
@@ -112,21 +201,19 @@ parentPort.on('message', message => {
   views();
   // the image back as it was where the last call left it otherwise, the module's own values and its stack
   for (const [from, to] of touched) memory.set(given(from, to), from);
+  for (const page of laidPages) {
+    const to = Math.min(size, (page + 1) * PAGE), was = image.subarray(page * PAGE, to);
+    memory.set(was, page * PAGE);
+    expected.set(was, page * PAGE);
+  }
+  touched = [];
+  laidPages.clear();
   memory.fill(0, written, written + PAGES + 1);
   if (own) memory.set(before, own.from);
   if (stack !== undefined) exports.__stack_pointer.value = stack;
-  // the changes, and what the original left: the image with them and what it wrote laid over it
-  const laid = [];
-  for (const [where, bytes, value] of message.changes) {
-    const at = fold(where >>> 0);
-    if (at + bytes > size) continue;
-    if (bytes === 1) view.setUint8(at, value);
-    else if (bytes === 2) view.setUint16(at, value, true);
-    else view.setUint32(at, value, true);
-    laid.push([at, at + bytes, Uint8Array.from({ length: bytes }, (_, i) => (value >>> (8 * i)) & 0xFF)]);
-  }
-  for (const chunk of message.chunks) laid.push([chunk.at, chunk.at + chunk.bytes.length, chunk.bytes]);
-  touched = laid.map(([from, to]) => [from, to]);
+  for (const [where, bytes, value] of message.changes) put(where, bytes, value);
+  const skip = [...message.skip].sort(([a], [b]) => a - b), requests = message.requests ?? [];
+  const asked = answers(requests, message.meanwhile ?? [], skip, message.own ?? []);
   // a vector unit's registers, as the kit keeps them for a twin
   const registersAt = set => exports.vu_registers(message.unit.number, set) >>> 0;
   if (message.unit && exports.vu_registers) {
@@ -141,35 +228,29 @@ parentPort.on('message', message => {
     }
   }
   let gave;
+  answering = message.requests ? asked.answer : null;
   try {
     gave = BigInt.asUintN(64, exports[message.call](...message.args.map(value => BigInt.asUintN(64, BigInt(value)))));
   } catch (error) {
     views();
     touched.push([0, size], [nowhere.at, nowhere.at + nowhere.bytes]);
-    if (error instanceof Unbuilt) parentPort.postMessage({ stopped: 'unbuilt', unbuilt: error.message });
+    if (error instanceof Parted) parentPort.postMessage(error.answer);
+    else if (error instanceof Unbuilt) parentPort.postMessage({ stopped: 'unbuilt', unbuilt: error.message });
     else if (error instanceof WebAssembly.RuntimeError && /signature mismatch/.test(error.message)) parentPort.postMessage({ stopped: 'mismatch' });
     else parentPort.postMessage({ stopped: String(error.message ?? error) });
     return;
   }
   views();
-  // what may differ: what the twin wrote and what the original wrote, a stretch at a time between their edges, each the
-  // original's where it wrote there, the later over the earlier, but the stretches left out
-  const pages = writtenPages();
-  touched.push(...pages);
-  const compared = [...pages, ...laid.map(([from, to]) => [from, to])];
-  const marks = [...new Set([...compared.flat(), ...message.skip.flat()])].sort((x, y) => x - y);
-  let differs = null;
-  for (let k = 0; k + 1 < marks.length && !differs; k++) {
-    const from = marks[k], to = marks[k + 1];
-    if (!compared.some(([start, end]) => start <= from && end >= to) || message.skip.some(([start, end]) => start <= from && end >= to)) continue;
-    const covering = laid.filter(([start, end]) => start <= from && end >= to);
-    let theirs = given(from, to);
-    if (covering.length) {
-      theirs = Uint8Array.from(theirs);
-      for (const [start, , bytes] of covering) theirs.set(bytes.subarray(from - start, to - start));
-    }
-    differs = firstDifference(memory.subarray(from, to), theirs, from);
+  touched.push(...writtenPages());
+  // a twin that came back without asking for all the original did
+  if (asked.made() < requests.length) {
+    const theirs = requests[asked.made()];
+    parentPort.postMessage({ asked: { which: asked.made(), ours: null, theirs: { kind: theirs.kind, number: theirs.number, args: Array.from({ length: 6 }, (_, n) => theirs.given[n * 2]) } } });
+    return;
   }
+  // what may differ: what the twin wrote and what the original wrote
+  for (const chunk of message.chunks) lay(chunk.at, chunk.bytes);
+  const differs = difference(skip);
   let unit = null;
   if (message.unit && exports.vu_registers) {
     const at = registersAt(0);

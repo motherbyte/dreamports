@@ -7,13 +7,16 @@
 // along, a 64-bit sum cut to 32, a product rounded as a computer rounds, one that clamps a float the console takes as a number, a
 // quadword copied from where the console doesn't, an argument in t3 left out, one on the stack left out, a switch with a case too many, a GS
 // register four bytes off, a twin that never comes back, one that takes a struct as it is, and one that calls what
-// nothing built is. Then memories of play: each function's start as the program's own play reaches it, a path only
+// nothing built is. And the twins of what asks the console's system for something: a semaphore never given back, given
+// back too soon or read past, interrupts left off or turned on when they weren't, a structure's words the wrong way
+// round, a refusal missed and a wait that gives up. Then memories of play: each function's start as the program's own play reaches it, a path only
 // play's memory takes, and a slip on it that is found from a memory and not without. Last, the same
 // program as a game of its own, through the tool everyone runs, npm run dp -- twin.
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
@@ -41,8 +44,8 @@ mkdirSync(work, { recursive: true });
 const { elf, labels, functions } = madeUpElf();
 const game = readFileSync(GAME, 'utf8');
 const sizes = new Map(functions.map(f => [f.address, f.size]));
-const named = new Map(['values', 'buffer', 'functions', 'mode'].map(name => [name, labels[name]]));
-const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0', 'highest', 'first', 'run'];
+const named = new Map(['values', 'buffer', 'functions', 'mode', 'lock', 'total', 'flag'].map(name => [name, labels[name]]));
+const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0', 'highest', 'first', 'run', 'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until'];
 
 console.log('The twins name the program\'s functions:');
 {
@@ -78,10 +81,11 @@ console.log('The program\'s gp:');
   check(gpOf(startWith([lui(A0), move(GP, A0, 0x2D), 0])) === 0, 'an upper half alone isn\'t taken as gp');
 }
 
-const original = new Original(await buildCaller(), 'ee');
+const caller = await buildCaller(), original = new Original(caller, 'ee');
 let tries = 0;
-// the twins with `changes` made, each [what's there, what goes there instead], built and checked: every result by name
-async function tried(changes = [], options = {}, memories = null) {
+// the twins with `changes` made, each [what's there, what goes there instead], built and checked, or `only` the one of
+// that name: every result by name
+async function tried(changes = [], { only = null, ...options } = {}, memories = null, on = original) {
   let text = game;
   for (const [from, to] of changes) {
     if (!text.includes(from)) throw new Error(`ps2-twin/game.c has no "${from}" for the test to change.`);
@@ -92,7 +96,7 @@ async function tried(changes = [], options = {}, memories = null) {
   const file = join(root, 'game.c');
   writeFileSync(file, text);
   const build = openPs2Build({ root, files: [file], includes: [root] });
-  const result = await checkFile({ elf, build, file, addressOf: name => named.get(name) ?? null, sizeOf: address => sizes.get(address) ?? null, original, memories, options: { calls: CALLS, seconds: 1, ...options } });
+  const result = await checkFile({ elf, build, file, only: only && labels[only], addressOf: name => named.get(name) ?? null, sizeOf: address => sizes.get(address) ?? null, original: on, memories, options: { calls: CALLS, seconds: 1, ...options } });
   if (result.error) throw new Error(result.error);
   return Object.fromEntries(result.functions.map(f => [f.name, f]));
 }
@@ -106,7 +110,7 @@ try {
   const whole = same.filter(name => name !== 'moded');
   check(whole.every(name => right[name]?.whole), `each over every instruction and both ways of each branch (${whole.filter(name => !right[name]?.whole).map(name => `${name}: ${right[name]?.left?.map(([at, how]) => `${at.toString(16)} ${how}`).join(', ')}`).join('; ')})`);
   check(right.moded?.kind === 'same' && !right.moded.whole && right.moded.left.some(([, how]) => how === 'always taken'), `but the one whose other way needs what only play sets up: ${right.moded?.left?.map(([at, how]) => `${at.toString(16)} ${how}`).join(', ')}`);
-  check(right.kernel?.kind === 'unchecked' && /called the console's kernel \(syscall 60\)/.test(right.kernel.line), `a function whose original calls the kernel isn't checked, and says so: ${right.kernel?.line}`);
+  check(right.kernel?.kind === 'unchecked' && /called the console's kernel \(syscall 60\)/.test(right.kernel.line), `a function whose original asks the console's system for what the check doesn't answer isn't checked, and says so: ${right.kernel?.line}`);
   check(right.misaligned?.kind === 'unchecked' && /where none of its size starts/.test(right.misaligned.line), `nor one whose original reads where no word starts: ${right.misaligned?.line}`);
   check(right.vu0?.kind === 'same' && right.vu0.whole, `one that works on vector unit 0 in macro mode is compared, registers and all: ${right.vu0?.line}`);
   check(right.first?.whole && right.first.dead.join() === [labels.firstLeft, labels.firstLeft + 4].join(), `the jump nothing leads to isn't waited for, and is named: ${right.first?.dead?.map(at => at.toString(16)).join(', ')}`);
@@ -116,30 +120,66 @@ try {
   console.log('A line changed, a twin at a time:');
   // the twins that call each, which a change to it changes too
   const callers = { sum: ['twice', 'game_main'], twice: ['game_main'], fill: ['game_main'], lookup: ['game_main'], wide: ['game_main'], likely: ['game_main'], pick: ['game_main'], shine: ['game_main'] };
-  const wrong = async (name, changes, kind, what, pattern = null, options = {}) => {
-    const run = await tried(changes, options);
+  // each is tried on its own, a few at once, and said in the order they're written
+  const waiting = [];
+  const wrong = (...one) => waiting.push(one);
+  const tryAll = async () => {
+    const results = [];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, async () => {
+      const own = new Original(caller, 'ee');
+      try {
+        while (next < waiting.length) {
+          const n = next++, [, changes, , , , options = {}] = waiting[n];
+          results[n] = await tried(changes, options, null, own);
+        }
+      } finally {
+        own.close();
+      }
+    }));
+    waiting.forEach((one, n) => say(results[n], ...one));
+    waiting.length = 0;
+  };
+  const say = (run, name, changes, kind, what, pattern = null) => {
     const f = run[name], others = Object.values(run).filter(other => other.name !== name && same.includes(other.name) && !callers[name]?.includes(other.name));
     check(f?.kind === kind && (!pattern || pattern.test(f.line)) && others.every(other => other.kind === 'same'), `${what}: ${f?.kind} ${f?.line}${others.some(other => other.kind !== 'same') ? `, and ${others.filter(other => other.kind !== 'same').map(other => other.name).join(', ')} with it` : ''}`);
   };
-  await wrong('sum', [['return a + b;', 'return a - b;']], 'differs', 'a difference instead of a sum', /the twin gave back .* and the original/);
-  await wrong('fill', [['while (count != 0) {', 'while (count-- >= 0) {\n    count++;']], 'differs', 'a byte too many', /in the console's memory, the twin left 0x/);
-  await wrong('vu0', [['vu0_macro(0x4BE108A8);', 'vu_add(vu0_vf(2), vu0_vf(1), vu0_vf(1), VU_XYZW);']], 'differs', 'a sum on vector unit 0 that leaves its flags as they were, where VADD sets them', /in vector unit 0's (status|MAC) flag the twin left/);
-  await wrong('vu0', [['*at = *vu0_vf(2);', '*at = *vu0_vf(2);\n  *vu0_vf(3) = *at;']], 'differs', 'a register of vector unit 0 the original leaves alone', /in vector unit 0's VF3\.[xyzw] the twin left/);
-  await wrong('lookup', [['return values[index];', 'return values[index + 1];']], 'differs', 'the value one along');
-  await wrong('wide', [['return a + b;\n}\n\n// a product', 'return (int)a + b;\n}\n\n// a product']], 'differs', 'a 64-bit sum with one of its numbers cut to 32 bits', /gave back 0x[0-9A-F]{16}/);
-  await wrong('scale', [['return ee_mul(a, b);', 'return a * b;']], 'differs', 'a product rounded to the nearest, as a computer rounds, where the EE cuts', /as floats' bits/);
-  await wrong('scale', [['return ee_mul(a, b);', 'unsigned x;\n  __builtin_memcpy(&x, &a, 4);\n  if ((x & 0x7F800000u) == 0x7F800000u) x = (x & 0x80000000u) | 0x7F7FFFFFu;\n  __builtin_memcpy(&a, &x, 4);\n  return ee_mul(a, b);']], 'differs', 'a product of a float clamped first, as a computer would need, where the console takes it as a number');
-  await wrong('copy16', [['*(unsigned __int128 *)((unsigned)to & ~15u) = *(const unsigned __int128 *)((unsigned)from & ~15u);', '*to = *from;']], 'differs', 'a quadword copied from where the address says, where LQ and SQ leave its low bits out');
-  await wrong('eight', [['+ g + h;', '+ g;']], 'differs', 'the eighth argument, in t3, left out');
-  await wrong('ten', [['+ i + j;', '+ i;']], 'differs', 'the tenth argument, the second on the stack, left out');
-  await wrong('pick', [['case THIRD: return 30;', 'case THIRD: return 30;\n  case 3: return 40;']], 'differs', 'a case too many, which only 3, at the edge of what the original takes, meets', /pick\(0x00000003\)/);
-  await wrong('hardware', [['0x12000070', '0x12000074']], 'differs', 'a register of the GS four bytes off', /in the GS's registers/);
-  await wrong('shine', [['  return 1;\n}\n\n/** 0x001001F0', '  for (;;) {}\n  return 1;\n}\n\n/** 0x001001F0']], 'never', 'a twin that never comes back is stopped after its second', /was still going after 1 second/);
-  await wrong('shine', [['/** 0x001001E8', 'struct pair { int a, b; };\n\n/** 0x001001E8'], ['int shine(int a) {', 'int shine(struct pair a) {']], 'unchecked', 'a twin that takes a struct as it is isn\'t called, and says so', /no register carries/);
-  await wrong('highest', [['a >>= 1) place++;', 'a >>= 1) place = place < 2 ? place + 1 : place;']], 'differs', 'a loop that ends with a branch likely, its count stopped at 2');
-  await wrong('first', [['at == 0 ? 7 : *at', 'at == 0 ? 8 : *at']], 'differs', 'a pointer to nothing given another value', /first\(0x00000000\)/);
-  await wrong('run', [['return to;', 'return (unsigned *)from == to ? to + 1 : to;']], 'differs', 'a run copied onto itself said to end a word later');
-  await wrong('twice', [['return sum(a, a);', 'extern int nowhere(int);\n  return nowhere(a);']], 'unchecked', 'a twin that calls what nothing built is the twin of', /nowhere, which nothing built is the twin of/);
+  wrong('sum', [['return a + b;', 'return a - b;']], 'differs', 'a difference instead of a sum', /the twin gave back .* and the original/);
+  wrong('fill', [['while (count != 0) {', 'while (count-- >= 0) {\n    count++;']], 'differs', 'a byte too many', /in the console's memory, the twin left 0x/);
+  wrong('vu0', [['vu0_macro(0x4BE108A8);', 'vu_add(vu0_vf(2), vu0_vf(1), vu0_vf(1), VU_XYZW);']], 'differs', 'a sum on vector unit 0 that leaves its flags as they were, where VADD sets them', /in vector unit 0's (status|MAC) flag the twin left/);
+  wrong('vu0', [['*at = *vu0_vf(2);', '*at = *vu0_vf(2);\n  *vu0_vf(3) = *at;']], 'differs', 'a register of vector unit 0 the original leaves alone', /in vector unit 0's VF3\.[xyzw] the twin left/);
+  wrong('lookup', [['return values[index];', 'return values[index + 1];']], 'differs', 'the value one along');
+  wrong('wide', [['return a + b;\n}\n\n// a product', 'return (int)a + b;\n}\n\n// a product']], 'differs', 'a 64-bit sum with one of its numbers cut to 32 bits', /gave back 0x[0-9A-F]{16}/);
+  wrong('scale', [['return ee_mul(a, b);', 'return a * b;']], 'differs', 'a product rounded to the nearest, as a computer rounds, where the EE cuts', /as floats' bits/);
+  wrong('scale', [['return ee_mul(a, b);', 'unsigned x;\n  __builtin_memcpy(&x, &a, 4);\n  if ((x & 0x7F800000u) == 0x7F800000u) x = (x & 0x80000000u) | 0x7F7FFFFFu;\n  __builtin_memcpy(&a, &x, 4);\n  return ee_mul(a, b);']], 'differs', 'a product of a float clamped first, as a computer would need, where the console takes it as a number');
+  wrong('copy16', [['*(unsigned __int128 *)((unsigned)to & ~15u) = *(const unsigned __int128 *)((unsigned)from & ~15u);', '*to = *from;']], 'differs', 'a quadword copied from where the address says, where LQ and SQ leave its low bits out');
+  wrong('eight', [['+ g + h;', '+ g;']], 'differs', 'the eighth argument, in t3, left out');
+  wrong('ten', [['+ i + j;', '+ i;']], 'differs', 'the tenth argument, the second on the stack, left out');
+  wrong('pick', [['case THIRD: return 30;', 'case THIRD: return 30;\n  case 3: return 40;']], 'differs', 'a case too many, which only 3, at the edge of what the original takes, meets', /pick\(0x00000003\)/);
+  wrong('hardware', [['0x12000070', '0x12000074']], 'differs', 'a register of the GS four bytes off', /in the GS's registers/);
+  wrong('shine', [['  return 1;\n}\n\n/** 0x001001F0', '  for (;;) {}\n  return 1;\n}\n\n/** 0x001001F0']], 'never', 'a twin that never comes back is stopped after its second', /was still going after 1 second/);
+  wrong('shine', [['/** 0x001001E8', 'struct pair { int a, b; };\n\n/** 0x001001E8'], ['int shine(int a) {', 'int shine(struct pair a) {']], 'unchecked', 'a twin that takes a struct as it is isn\'t called, and says so', /no register carries/);
+  wrong('highest', [['a >>= 1) place++;', 'a >>= 1) place = place < 2 ? place + 1 : place;']], 'differs', 'a loop that ends with a branch likely, its count stopped at 2');
+  wrong('first', [['at == 0 ? 7 : *at', 'at == 0 ? 8 : *at']], 'differs', 'a pointer to nothing given another value', /first\(0x00000000\)/);
+  wrong('run', [['return to;', 'return (unsigned *)from == to ? to + 1 : to;']], 'differs', 'a run copied onto itself said to end a word later');
+  wrong('twice', [['return sum(a, a);', 'extern int nowhere(int);\n  return nowhere(a);']], 'unchecked', 'a twin that calls what nothing built is the twin of', /nowhere, which nothing built is the twin of/);
+
+  await tryAll();
+
+  console.log('Requests of the console\'s system:');
+  const asked = (name, changes, what, pattern) => wrong(name, changes, 'differs', what, pattern, { only: name });
+  asked('signal', [['return ee_syscall(66, id);', 'return ee_syscall(67, id);']], 'another system call than the original\'s', /request 1 of the console's system was SignalSema\(0x[0-9A-F]{8}\), system call 67, in the twin, and SignalSema/);
+  asked('waitFor', [['return ee_syscall(68, id);', 'ee_syscall(68, id);\n  return id;']], 'the answer to one left out, where it isn\'t what was asked for', /the twin gave back .* and the original/);
+  asked('locked', [['  signal(lock);\n  return now;', '  return now;']], 'a semaphore never given back', /came back without making request 2 of the original's, SignalSema/);
+  asked('locked', [['  now = total += more;\n  signal(lock);', '  signal(lock);\n  now = total += more;']], 'the total written after it\'s given back', /as request 2 was made, .* the twin had left/);
+  asked('locked', [['  waitFor(lock);\n  now = total += more;', '  now = total;\n  waitFor(lock);\n  now = total = now + more;']], 'the total read before the semaphore is held, which another thread may change meanwhile', /with 0x[0-9A-F]{8} set to 0x[0-9A-F]+ as request 1 was made/);
+  asked('quiet', [['  if (on) ee_ei();\n', '']], 'interrupts never turned on again', /came back without making request \d+ of the original's, interrupts on/);
+  asked('quiet', [['if (on) do ee_di(); while (ee_mfc0(12) & EE_STATUS_EIE);', 'if (on) ee_di(), ee_mfc0(12);']], 'interrupts taken to be off without a second try', /in the twin, and interrupts off \(di\), in the original/);
+  asked('quiet', [['if (on) ee_ei();', 'ee_ei();']], 'interrupts turned on where they were off to begin with', /a request more than the original's 1, interrupts on/);
+  asked('maker', [['asked[1] = most;\n  asked[2] = first;', 'asked[1] = first;\n  asked[2] = most;']], 'a structure on the stack with two of its words the wrong way round', /points at a structure whose word at 4 is/);
+  asked('maker', [['if (id >= 0) lock', 'lock']], 'a refusal kept as if it were a semaphore', /answered 0x[89A-F]/);
+  asked('until', [['while (flag == 0) ee_syscall(50);\n  return flag;', 'int now = flag;\n  if (now == 0) ee_syscall(50), now = flag;\n  return now;']], 'a wait that looks only twice', /came back without making request 2/);
+  await tryAll();
 
   console.log('A call that writes over the original\'s code:');
   {
@@ -213,10 +253,10 @@ try {
     let run = dp('rom', copy);
     check(run.status === 0 && run.out.includes(NAME), 'rom knows the program\'s copy');
     run = dp('codemap', NAME);
-    check(run.status === 0 && /25 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
+    check(run.status === 0 && /31 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('twin', VERSION, '--calls', String(CALLS));
-    check(run.status === 0 && /20 of 22 functions left the same memory/.test(run.out) && /19 of those 20 took every path/.test(run.out), `every twin of the version is checked, and it ends with 0: ${run.out.trim().split('\n').slice(-2).join(' ')}`);
-    check((run.out.match(/The same memory/g) ?? []).length === 20 && (run.out.match(/Not checked/g) ?? []).length === 2, 'a line for each twin');
+    check(run.status === 0 && /26 of 28 functions left the same memory/.test(run.out) && /25 of those 26 took every path/.test(run.out), `every twin of the version is checked, and it ends with 0: ${run.out.trim().split('\n').slice(-2).join(' ')}`);
+    check((run.out.match(/The same memory/g) ?? []).length === 26 && (run.out.match(/Not checked/g) ?? []).length === 2, 'a line for each twin');
     run = dp('twin', '--seed', '9', VERSION, 'func_00100158', '--calls', '200');
     check(run.status === 0 && /1 of 1 function left the same memory/.test(run.out), `one function, by its label, with an option before the version: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('twin', NAME, 'lookup', '--calls', '200');
@@ -231,7 +271,7 @@ try {
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0, `and its proof holds, the original's side read from the program twin kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION);
-    check(run.status === 0 && /1 of 25 functions proven, 0 by the same bytes and 1 by the same memory/.test(run.out), `proofs says where the version stands: ${run.out.trim().split('\n')[0]}`);
+    check(run.status === 0 && /1 of 31 functions proven, 0 by the same bytes and 1 by the same memory/.test(run.out), `proofs says where the version stands: ${run.out.trim().split('\n')[0]}`);
     writeFileSync(join(gameFolder(VERSION), 'src', 'game.c'), game.replace('return a + b;', 'return a - b;'));
     run = dp('proofs', VERSION, '--check');
     check(run.status !== 0 && /sum/.test(run.out) && /changed/.test(run.out), `a twin changed since its proof makes the check fail: ${run.out.trim().split('\n').find(line => /sum/.test(line))}`);
