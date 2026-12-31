@@ -49,15 +49,16 @@ export function agoText(at, now = Date.now()) {
 }
 
 const fileOf = (repository, number, dir) => join(dir, `claim-${String(repository).replace(/[^\w.-]/g, '-')}-${number}.json`);
+// the tools' own tests claim on a stand-in for the forge, whose tasks are nobody's
 const standIn = () => Boolean(process.env.DREAMPORTS_GH);
 
 /** Keeps which comment has this copy's claim on a task, so its time can be written again: `claim` is { comment, copy,
  *  from }, on `forge`. One whose comments can't be changed keeps the time of the claim. */
 export function noteClaim(forge, number, claim, { dir = notesFolder(), now = Date.now() } = {}) {
-  if (!forge.editComment || !claim.comment) return;
+  if (standIn() || !forge.editComment || !claim.comment) return;
   try {
     mkdirSync(dir, { recursive: true });
-    writeWhole(fileOf(forge.repo, number, dir), JSON.stringify({ tier: forge.id, repository: forge.repo, number, ...claim, at: now, standIn: standIn() }));
+    writeWhole(fileOf(forge.repo, number, dir), JSON.stringify({ tier: forge.id, repository: forge.repo, number, ...claim, at: now }));
   } catch {
     // the claim is made, and its time stays the one it was made at
   }
@@ -65,11 +66,12 @@ export function noteClaim(forge, number, claim, { dir = notesFolder(), now = Dat
 
 /** Starts writing the time of this folder's task again, when its session runs a tool and it's an hour old. */
 export function sayAtWork({ dir, now = Date.now(), start = begin } = {}) {
+  if (standIn()) return false;
   try {
     const folder = dir ?? notesFolder(), note = noteHere(folder);
     if (!note || (note.session && note.session !== sessionId())) return false;
     const file = fileOf(note.repository, note.number, folder), claim = JSON.parse(read(file) ?? 'null');
-    if (!claim || claim.standIn !== standIn() || now - claim.at < SAID_AGAIN) return false;
+    if (!claim || now - claim.at < SAID_AGAIN) return false;
     // first, so the tools that start meanwhile don't each write it
     writeWhole(file, JSON.stringify({ ...claim, at: now }));
     start(file);
