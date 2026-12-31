@@ -3,7 +3,7 @@
 // page is the cable (link.js): once every console has run its frame, the page carries the frame's transfers one by one,
 // each a halfword from every console to every console, with the game's own interrupt function run after each. The game
 // keeps the port's registers as it keeps the rest of its hardware's and hands them over (gba_link_port); what the port
-// itself decides of them is here. A console with no cable never has any of it run.
+// itself decides of them is here. A console with no cable has none of it run but the port's own answer.
 //
 // What the port does follows mGBA 0.10.5's lockstep driver (src/gba/sio/lockstep.c), which the original is played in,
 // and GBATEK's SIO Multi-Player Mode: the console with number 0 is the parent, the only one that starts a transfer; the
@@ -13,7 +13,7 @@
 
 enum {
   AT_IE = 0x200, AT_IF = 0x202, AT_IME = 0x208, AT_TM3CNT = 0x10E, AT_MULTI = 0x120, AT_SIOCNT = 0x128, AT_SEND = 0x12A, AT_RCNT = 0x134,
-  CNT_CHILD = 0x0004, CNT_ALL_READY = 0x0008, CNT_NUMBER = 0x0030, CNT_START = 0x0080, CNT_IRQ = 0x4000,
+  CNT_CHILD = 0x0004, CNT_ALL_READY = 0x0008, CNT_NUMBER = 0x0030, CNT_ERROR = 0x0040, CNT_START = 0x0080, CNT_IRQ = 0x4000,
   IRQ_TIMER3 = 0x0040, IRQ_SERIAL = 0x0080, TIMER_ON = 0x0080, TIMER_IRQ = 0x0040,
 };
 
@@ -33,10 +33,12 @@ static int in_mode(void) { return port && !(port[AT_RCNT >> 1] & 0x8000) && (por
 int gba_linked(void) { return consoles >= 2; }
 
 /** SIOCNT as the processor reads it, when the game's copy of it holds `kept`: on a cable in the multi-player mode, the
- *  bits the port itself sets are the cable's. */
+ *  bits the port itself sets are the cable's. With no cable in that mode, it says all are ready, number 0, and that
+ *  another console is the parent, as mGBA 0.10.5's port with nothing in it does (src/gba/sio.c). */
 uint16_t gba_link_control(uint16_t kept) {
-  if (!gba_linked() || !in_mode()) return kept;
-  return (uint16_t)((kept & ~(CNT_CHILD | CNT_ALL_READY | CNT_NUMBER | 0x0040)) | (me ? CNT_CHILD : 0) | (all_ready ? CNT_ALL_READY : 0) | number << 4);
+  if (!in_mode()) return kept;
+  if (!gba_linked()) return (uint16_t)((kept & ~(CNT_NUMBER | CNT_ERROR)) | CNT_CHILD | CNT_ALL_READY);
+  return (uint16_t)((kept & ~(CNT_CHILD | CNT_ALL_READY | CNT_NUMBER | CNT_ERROR)) | (me ? CNT_CHILD : 0) | (all_ready ? CNT_ALL_READY : 0) | number << 4);
 }
 
 static void interrupt(uint16_t flag) {

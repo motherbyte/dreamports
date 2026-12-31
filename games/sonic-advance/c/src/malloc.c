@@ -190,7 +190,13 @@ void VramFree(void *addr) {
 
   if (gVramHeapNone != addr) {
     segment = (u32)((u8 *)addr - gVramHeapStartAddr) / VRAM_HEAP_SEGMENT_SIZE;
+#ifdef MATCHING
     gVramHeapState[segment] = 0;
+#else
+    // tiles before the heap's start, which a small bubble taken for a big one gives back (air_bubbles.c), come out 64 KB
+    // of segments too far, where the console's work memory repeats: the same place as so many before the first
+    gVramHeapState[(s16)segment] = 0;
+#endif
     TIME(0x08006C34, 0x08006C52, BACK, EW, IW, IW);
   }
 #ifndef MATCHING
