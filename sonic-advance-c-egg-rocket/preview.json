@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3008-egg-rocket-save",
+  "commit": "1cc22427b7a46c2bfd1b7cb033aba8f4971587d7",
+  "made": "2026-12-31T00:26:53.540Z",
+  "about": "Sonic Advance in C, with Egg Rocket Zone the same as the original to the end, its save included."
+}
