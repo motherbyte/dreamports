@@ -1,0 +1,16 @@
+{
+  "addresses": {
+    "gGameStageTask": "030058C0",
+    "gOamMallocCopiedOrder": "03001FB0",
+    "PlayerApplySlopeForce": "08046F78",
+    "PlayerUpdatePosition": "080470B4",
+    "PlayerWallCollision": "08043C64",
+    "PlayerClampToStageBounds": "08043E8C",
+    "PlayerCheckCrouchOrRoll": "0804421C",
+    "PlayerAirGravity": "0804456C",
+    "PlayerApplyGravity": "08047100",
+    "PlayerUpdateAirRotation": "080471F0",
+    "PlayerAirCollision": "08042E08",
+    "PlayerLookUpDown": "0804489C"
+  }
+}

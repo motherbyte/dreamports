@@ -1,0 +1,32 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-casino-paradise-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-casino-paradise-act-1.json",
+  "recordingSha1": "336b89bc85e73c47b11993deb5021e779848a3fe",
+  "commit": "cb774875917fcc1d943b3bd28543cb9e747ab74c",
+  "base": "22ab033d193838312ad8ba4a187e2839d81de03d",
+  "sideBySide": true,
+  "video": "d33be9e677f6b32014cfe6b03223dc063d446131",
+  "measures": {
+    "from": 0,
+    "to": 299,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 64,
+    "same": 222,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "22ab033d193838312ad8ba4a187e2839d81de03d"
+  },
+  "also": [
+    "amy-ice-mountain-act-1",
+    "knuckles-casino-paradise-act-1",
+    "tails-ice-mountain-act-1"
+  ]
+}

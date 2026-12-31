@@ -1,0 +1,39 @@
+{
+  "about": "The rest of the console's compiler's own helpers for floats and doubles, in C the compiler gives the original's bytes back from: sums, products, quotients, comparisons, signs turned round and a float made a double and back. gba/libgcc has the ones they call",
+  "compilers": {
+    "gba": {
+      "name": "agbcc",
+      "flags": [
+        "-O2"
+      ]
+    }
+  },
+  "functions": [
+    ["_fpadd_parts_d",620,"libgcc-more.c"],
+    ["__adddf3",48,"libgcc-more.c"],
+    ["__subdf3",56,"libgcc-more.c"],
+    ["__divdf3",392,"libgcc-more.c"],
+    ["__cmpdf2",42,"libgcc-more.c"],
+    ["__eqdf2",74,"libgcc-more.c"],
+    ["__nedf2",74,"libgcc-more.c"],
+    ["__gedf2",76,"libgcc-more.c"],
+    ["__ltdf2",74,"libgcc-more.c"],
+    ["__ledf2",74,"libgcc-more.c"],
+    ["__negdf2",38,"libgcc-more.c"],
+    ["__make_dp",38,"libgcc-more.c"],
+    ["__truncdfsf2",68,"libgcc-more.c"],
+    ["__addsf3",44,"libgcc-more.c"],
+    ["__mulsf3",356,"libgcc-more.c"],
+    ["__divsf3",234,"libgcc-more.c"],
+    ["__cmpsf2",38,"libgcc-more.c"],
+    ["__eqsf2",70,"libgcc-more.c"],
+    ["__nesf2",70,"libgcc-more.c"],
+    ["__gtsf2",72,"libgcc-more.c"],
+    ["__gesf2",72,"libgcc-more.c"],
+    ["__lesf2",70,"libgcc-more.c"],
+    ["__negsf2",36,"libgcc-more.c"],
+    ["__make_fp",22,"libgcc-more.c"],
+    ["__extendsfdf2",44,"libgcc-more.c"],
+    ["__negdi2",22,"libgcc-more.c"]
+  ]
+}

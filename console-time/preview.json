@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "enh/3049-console-time",
+  "commit": "cb774875917fcc1d943b3bd28543cb9e747ab74c",
+  "made": "2026-12-31T13:42:59.688Z",
+  "about": "Seven more acts of Sonic Advance in C, the original's in every frame"
+}

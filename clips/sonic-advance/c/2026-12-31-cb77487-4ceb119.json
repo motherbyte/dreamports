@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "knuckles-ice-mountain-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/knuckles-ice-mountain-act-1.json",
+  "recordingSha1": "4eb350579c7308a518b2b7bdf35777de1d7632bb",
+  "commit": "cb774875917fcc1d943b3bd28543cb9e747ab74c",
+  "base": "22ab033d193838312ad8ba4a187e2839d81de03d",
+  "sideBySide": true,
+  "video": "4ceb119484222a046621a8945a3bdc53f25ac066",
+  "measures": {
+    "from": 5346,
+    "to": 5645,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 5406,
+      "why": "where the original first runs code main's proof doesn't count, at 080492B0"
+    },
+    "newFrames": 240,
+    "base": "22ab033d193838312ad8ba4a187e2839d81de03d"
+  }
+}

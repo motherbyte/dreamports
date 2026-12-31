@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tails-casino-paradise-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/tails-casino-paradise-act-1.json",
+  "recordingSha1": "dd3287971687d379d1656f5824fc18f1eda097a1",
+  "commit": "cb774875917fcc1d943b3bd28543cb9e747ab74c",
+  "base": "22ab033d193838312ad8ba4a187e2839d81de03d",
+  "sideBySide": true,
+  "video": "fe245def3070445538cc7f8bbd78220a702f9e0c",
+  "measures": {
+    "from": 3335,
+    "to": 3634,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 3395,
+      "why": "where the original first runs code main's proof doesn't count, at 08081710"
+    },
+    "newFrames": 240,
+    "base": "22ab033d193838312ad8ba4a187e2839d81de03d"
+  }
+}

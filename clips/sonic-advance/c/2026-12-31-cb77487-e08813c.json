@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "knuckles-angel-island-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/knuckles-angel-island-act-1.json",
+  "recordingSha1": "513e77f243dbbec661711c324b8ef8f5c4f252ae",
+  "commit": "cb774875917fcc1d943b3bd28543cb9e747ab74c",
+  "base": "22ab033d193838312ad8ba4a187e2839d81de03d",
+  "sideBySide": true,
+  "video": "e08813cc8b2d0cfc4d51eacd345e256d8cbce72a",
+  "measures": {
+    "from": 9173,
+    "to": 9472,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 9233,
+      "why": "where the original first runs code main's proof doesn't count, at 08046D1C"
+    },
+    "newFrames": 240,
+    "base": "22ab033d193838312ad8ba4a187e2839d81de03d"
+  }
+}
