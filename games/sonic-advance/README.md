@@ -615,18 +615,18 @@ The project's own code, documentation and artwork are licensed under [GPL-3.0-or
 
 <!-- dreamports-status -->
 
-![Sonic Advance Dreamport’s progress in C. Code ported: 80.23% (548,980/684,228 bytes). Gameplay proven: 63.23% (218,967/321,528 instructions and branch ways, 37/40 parts).](../../docs/progress/sonic-advance-c.svg)
+![Sonic Advance Dreamport’s progress in C. Code ported: 88.96% (608,698/684,228 bytes). Gameplay proven: 67.93% (229,438/321,578 instructions and branch ways, 39/40 parts).](../../docs/progress/sonic-advance-c.svg)
 
 <details>
 <summary>JavaScript version: code ported 32.75%, gameplay proven 61.16%</summary>
 
-![Sonic Advance Dreamport’s progress in JavaScript. Code ported: 32.75% (224,086/684,228 bytes). Gameplay proven: 61.16% (205,300/321,438 instructions and branch ways, 17/40 parts).](../../docs/progress/sonic-advance.svg)
+![Sonic Advance Dreamport’s progress in JavaScript. Code ported: 32.75% (224,086/684,228 bytes). Gameplay proven: 61.16% (205,300/321,437 instructions and branch ways, 17/40 parts).](../../docs/progress/sonic-advance.svg)
 
 </details>
 
 | Version | Folder | Code ported | Gameplay proven |
 | :--- | :--- | :--- | :--- |
-| C | [`c/`](c/) | 80.23% | 63.23% (37 of 40 parts) |
+| C | [`c/`](c/) | 88.96% | 67.93% (39 of 40 parts) |
 | JavaScript | `./` | 32.75% | 61.16% (17 of 40 parts) |
 
 Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance/) · [Tracking issue #146](https://github.com/motherbyte/dreamports/issues/146) · [All Dreamports](../../docs/STATUS.md)
