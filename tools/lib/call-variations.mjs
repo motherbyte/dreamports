@@ -52,7 +52,10 @@ export function variations(below) {
         // mostly one to three places, and now and then about half of them, as a sum of many values takes
         const few = Array.from({ length: 1 + below(3) }, () => call.reads[below(call.reads.length)]);
         for (const [address, bytes, was] of below(4) ? few : [few[0], ...call.reads.filter(() => below(2))]) {
-          changes.set(address, [address, bytes, value(bytes, call, was)]);
+          // the newest last, so it's the one that holds where two are of the same bytes
+          const change = [address, bytes, value(bytes, call, was)];
+          changes.delete(address);
+          changes.set(address, change);
         }
       }
       return { args, changes: [...changes.values()].slice(-MOST_CHANGES) };
