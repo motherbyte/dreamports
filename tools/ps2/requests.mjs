@@ -4,8 +4,14 @@
 // was, and gives it a made-up answer (call.cpp); the twin asks through the kit (kit/ps2/c/ps2.h, ee_syscall), and has
 // to ask for the same, in the same order, with the same memory, and is given the same answers (twin-worker.mjs).
 
+//
+// A call through a register to a function the check has no twin of is answered the same way (#3032): its number is the
+// address called, and it's given a0 to a3 and t0 to t3, then f12 to f19, and then where the call is.
+
 /** The kinds of request, in call.cpp's order and the kit's. */
-export const REQUEST = { syscall: 0, di: 1, ei: 2, mfc0: 3, mtc0: 4, cache: 5 };
+export const REQUEST = { syscall: 0, di: 1, ei: 2, mfc0: 3, mtc0: 4, cache: 5, call: 6 };
+/** Which pair of words of what a call through a register is given says where the call is. */
+export const CALLED_FROM = 16;
 
 // The system calls the check answers: those that come back to who made them, and that write nothing in the caller's
 // memory, by what the PlayStation 2's free SDK says of each, as [name, how many of its arguments count]. `points` are
@@ -49,9 +55,9 @@ export function takenBy({ kind, number }) {
   return { takes: kind === REQUEST.mtc0 || kind === REQUEST.cache ? 1 : 0, points: null, wide: false };
 }
 
-/** Whether another thread, or an interrupt's own code, may run before the request is over: any system call, and
- *  interrupts turned on. */
-export const letsOthersRun = kind => kind === REQUEST.syscall || kind === REQUEST.ei;
+/** Whether another thread, an interrupt's own code or the function called may change memory before the request is over:
+ *  any system call, interrupts turned on, and a call through a register. */
+export const letsOthersRun = kind => kind === REQUEST.syscall || kind === REQUEST.ei || kind === REQUEST.call;
 
 const word = value => `0x${(Number(value) >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
 
@@ -61,6 +67,7 @@ export function requestText({ kind, number, args = [] }) {
   if (kind === REQUEST.ei) return 'interrupts on (ei)';
   if (kind === REQUEST.mfc0) return `system register ${number}`;
   if (kind === REQUEST.mtc0) return `system register ${number} set to ${word(args[0] ?? 0)}`;
+  if (kind === REQUEST.call) return `a call through a pointer to ${word(number)}${args.length ? `, given ${args.map(word).join(', ')}` : ''}`;
   if (kind === REQUEST.cache) return `cache operation ${number} at ${word(args[0] ?? 0)}`;
   const { name = 'a system call', takes } = systemCall(number) ?? { takes: 0 };
   return `${name}(${args.slice(0, takes).map(word).join(', ')}), system call ${number | 0}`;

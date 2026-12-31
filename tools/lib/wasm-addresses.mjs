@@ -221,6 +221,17 @@ function callsThroughPointers(bytes, from, to) {
   return scanBody(bytes, from, to).indirectOffsets;
 }
 
+// a 32-bit constant put on the stack, as i32.const takes it
+function constant(value) {
+  const out = [0x41];
+  for (let v = value | 0; ;) {
+    const byte = v & 0x7F;
+    v >>= 7;
+    if ((v === 0 && !(byte & 0x40)) || (v === -1 && byte & 0x40)) return [...out, byte];
+    out.push(byte | 0x80);
+  }
+}
+
 /** Each function type of a module, as its bytes. */
 export function parseTypeSlices(bytes, section) {
   const out = [];
@@ -522,10 +533,12 @@ export function namesOf(object) {
  *   translate: the name of the module's exported function that turns an address of the original into the function's
  *     number in the module's table, which every call through a pointer then goes through
  *   own(name): whether a function keeps the table's numbers as they are, as the one that does the turning has to
+ *   typed: whether that function also takes which of the module's types the call is of, by its number, so whoever runs
+ *     the module can answer a call to an address nothing in it is the twin of
  * Answers { module, missing, imports }: the module as a browser or Node.js runs it, the names of values with no
  * address, which were left at 0, and the functions the module takes from outside.
  */
-export function placeAddresses({ module, addressOf, codeOf = () => null, translate = null, own = () => false }) {
+export function placeAddresses({ module, addressOf, codeOf = () => null, translate = null, typed = false, own = () => false }) {
   const bytes = Uint8Array.from(module);
   const sections = sectionsOf(bytes);
   const { imported, exported } = importsAndExports(bytes, sections);
@@ -596,12 +609,14 @@ export function placeAddresses({ module, addressOf, codeOf = () => null, transla
     const call = Uint8Array.from([0x10, ...leb(turn)]);
     for (const body of bodies) {
       const calls = own(body.name ?? '') ? [] : callsThroughPointers(bytes, body.from, body.to);
-      parts.push(Uint8Array.from(leb(body.to - body.from + calls.length * call.length)));
+      // a call through a pointer names its type just after its opcode
+      const turns = calls.map(where => (typed ? Uint8Array.from([...constant(reader(bytes, where + 1).u32()), ...call]) : call));
+      parts.push(Uint8Array.from(leb(body.to - body.from + turns.reduce((sum, turned) => sum + turned.length, 0))));
       let at = body.from;
-      for (const where of calls) {
-        parts.push(bytes.subarray(at, where), call);
+      calls.forEach((where, n) => {
+        parts.push(bytes.subarray(at, where), turns[n]);
         at = where;
-      }
+      });
       parts.push(bytes.subarray(at, body.to));
     }
     const size = parts.reduce((sum, part) => sum + part.length, 0);

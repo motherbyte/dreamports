@@ -37,6 +37,8 @@
 //   'R' range   where the code a call may run is, two words, from and to: a call that goes outside it, but back to
 //               where it came from, ends as one the check can't follow. With none, anywhere the processor has code.
 //               Answers 'k'.
+//   'T' twins   the addresses of the functions the check has twins of, a count and then each, which a call through a
+//               pointer runs. Answers 'k'.
 //   'Q'         ends the program.
 //
 // How the console's system answers a call of the EE's, the last a call is given: the Status register as it starts; the
@@ -47,7 +49,9 @@
 // and di, ei, mfc0, mtc0 and cache are the emulator's own. With some, each of those and each system call is a request,
 // kept with the memory written since the one before it: a system call's answer goes to v0; di's says whether it took,
 // 0 for not yet, as the console's sometimes hasn't by the next instruction; mfc0 gives Status as it stands, Count a
-// little on or as its answer says, and any other register what was written to it, or its answer.
+// little on or as its answer says, and any other register what was written to it, or its answer. And a call through a
+// register, JALR, to a function the check has no twin of is a request too, answered as a function made up here answers
+// it, in v0 and in f0, with every register a function doesn't keep for its caller left as something else.
 //
 // What a call answers, in words but for the bytes of what ran and of the memory:
 //   end         0 came back, 1 ran out of instructions, 2 an exception, 3 went where the check can't follow, 4 went into
@@ -74,9 +78,10 @@
 //               number and bytes; the first has every page that isn't zeros. It's how a made-up program's play gives
 //               the memories a function really starts from (twin-memories.mjs)
 //   requests    a count, then each request of the console's system: its kind (0 a system call, 1 di, 2 ei, 3 mfc0,
-//               4 mtc0, 5 cache), its number (the system call's, the register's or the operation's), its answer, what
-//               it was given, two words for each of six, and the 256s of the image written since the one before, as
-//               the chunks are
+//               4 mtc0, 5 cache, 6 a call through a register), its number (the system call's, the register's, the
+//               operation's or the address called), its answer, what it was given, two words for each of 17, a system
+//               call's six arguments, or for a call a0 to a3 and t0 to t3, f12 to f19, and where the JALR is, and the
+//               256s of the image written since the one before, as the chunks are
 
 #include <algorithm>
 #include <cfenv>
@@ -109,8 +114,8 @@
 
 enum Kind { EE, IOP, VU1 };
 enum { END_BACK, END_STEPS, END_EXCEPTION, END_ELSEWHERE, END_KERNEL, END_MISALIGNED, END_VU, END_SYSCALL, END_REWROTE, END_SYSTEM, END_REQUESTS };
-enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096, MOST_REQUESTS = 512, GIVEN = 6 };
-enum Asks { ASK_SYSCALL, ASK_DI, ASK_EI, ASK_MFC0, ASK_MTC0, ASK_CACHE };
+enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096, MOST_REQUESTS = 512, SYSTEM_GIVEN = 6, GIVEN = 17 };
+enum Asks { ASK_SYSCALL, ASK_DI, ASK_EI, ASK_MFC0, ASK_MTC0, ASK_CACHE, ASK_CALL };
 
 // Where each memory of a processor is in the image: its place there, its address as the processor sees it, its size.
 struct Region { uint32 at, address, bytes; bool hardware; };
@@ -201,6 +206,8 @@ static std::vector<Request> requests;
 static bool answering;
 static std::vector<uint8> sinceMarked;
 static std::vector<uint32> since;
+// the functions the check has twins of ('T'), in order
+static std::vector<uint32> twins;
 
 [[noreturn]] static void stop(uint32 how, uint32 what) {
   ended = how;
@@ -382,6 +389,9 @@ static bool isRequest(uint32 opcode) {
   return (op == 0 && (opcode & 0x3F) == 0x0C) || (op == 0x10 && ((opcode >> 21) & 0x1F) != 8) || op == 0x2F;
 }
 
+// whether an EE instruction calls the address a register holds
+static bool isJalr(uint32 opcode) { return opcode >> 26 == 0 && (opcode & 0x3F) == 0x09; }
+
 // The EE's blocks, as the emulator makes them for a game with no settings of its own in its GameConfig.xml, which is
 // every game as the tools run the emulator: it looks for that file in its resources folder, and the tools give it none.
 // A block ends before a request of the console's system, so the check sees each as it comes.
@@ -549,6 +559,14 @@ int main(int argc, char **argv) {
       fflush(stdout);
       continue;
     }
+    if(command == 'T') {
+      twins.assign(word(), 0);
+      if(!twins.empty()) readExactly(twins.data(), twins.size() * 4);
+      std::sort(twins.begin(), twins.end());
+      putchar('k');
+      fflush(stdout);
+      continue;
+    }
     if(command != 'C') {
       fprintf(stderr, "Unknown command %d.\n", command);
       return 1;
@@ -679,12 +697,57 @@ int main(int argc, char **argv) {
       starts.push_back(std::move(kept));
     };
 
+    // a request kept with what was written since the one before, and what another thread, an interrupt's own code or
+    // the function called changes before it's over, when it lets `others` run
+    auto keepRequest = [&](Request &&asked, bool others) {
+      size_t which = requests.size();
+      for(uint32 c : since) {
+        asked.chunks.push_back({c, std::vector<uint8>(image + c * CHUNK, image + (c + 1) * CHUNK)});
+        sinceMarked[c] = 0;
+      }
+      since.clear();
+      requests.push_back(std::move(asked));
+      for(size_t n = 0; n < meanwhile.size(); n += 4) {
+        if(!others || meanwhile[n] != which) continue;
+        uint32 at = place(meanwhile[n + 1], meanwhile[n + 2]);
+        memcpy(image + at, &meanwhile[n + 3], meanwhile[n + 2]);
+        wrote(at, meanwhile[n + 2]);
+      }
+    };
+
+    // a call through the register of the JALR at `from`, to a function the check has no twin of, answered as a
+    // made-up one answers it, and the processor back after it
+    auto askCall = [&](uint32 from, uint32 to, uint32 onward) {
+      if(requests.size() == MOST_REQUESTS) stop(END_REQUESTS, MOST_REQUESTS);
+      auto &gpr = cpu->m_State.nGPR;
+      size_t slot = requests.size() % (answers.size() / 2) * 2;
+      Request asked{};
+      asked.kind = ASK_CALL;
+      asked.number = to;
+      asked.answer = answers[slot] ? answers[slot + 1] : gpr[4].nV[0];
+      for(uint32 n = 0; n < 8; n++) memcpy(asked.given[n], &gpr[4 + n], 8);
+      for(uint32 n = 0; n < 8; n++) asked.given[8 + n][0] = cpu->m_State.nCOP1[12 + n];
+      asked.given[16][0] = from;
+      uint32 answer = asked.answer;
+      keepRequest(std::move(asked), true);
+      // what a function doesn't keep for its caller: at, v1, the arguments and t0 to t9, and f0 to f19
+      for(uint32 n = 1; n < 26; n++) {
+        if(n < 16 || n > 23) for(uint32 w = 0; w < 4; w++) gpr[n].nV[w] = 0x5A5A0000u | n << 8 | w;
+      }
+      for(uint32 n = 1; n < 20; n++) cpu->m_State.nCOP1[n] = 0x5A5A0000u | n;
+      for(uint32 w = 0; w < 2; w++) cpu->m_State.nHI[w] = cpu->m_State.nLO[w] = cpu->m_State.nHI1[w] = cpu->m_State.nLO1[w] = 0x5A5A5A00u | w;
+      gpr[2].nV[0] = answer;
+      gpr[2].nV[1] = answer & 0x80000000u ? 0xFFFFFFFFu : 0;
+      cpu->m_State.nCOP1[0] = answer;
+      cpu->m_State.nPC = onward;
+    };
+
     // a request of the console's system, answered as the check says, and the processor past it
     auto ask = [&](uint32 pc, uint32 opcode) {
       if(requests.size() == MOST_REQUESTS) stop(END_REQUESTS, MOST_REQUESTS);
       uint32 op = opcode >> 26, field = (opcode >> 21) & 0x1F, rt = (opcode >> 16) & 0x1F, rd = (opcode >> 11) & 0x1F;
       auto &gpr = cpu->m_State.nGPR;
-      size_t which = requests.size(), slot = which % (answers.size() / 2) * 2;
+      size_t slot = requests.size() % (answers.size() / 2) * 2;
       bool own = answers[slot] != 0;
       uint32 value = answers[slot + 1];
       Request asked{};
@@ -698,7 +761,7 @@ int main(int argc, char **argv) {
         asked.number = gpr[3].nV[0];
         uint32 plain = asked.number & 0x80000000u ? 0u - asked.number : asked.number;
         if(std::find(answered.begin(), answered.end(), plain) == answered.end()) stop(END_SYSCALL, asked.number);
-        for(uint32 n = 0; n < GIVEN; n++) memcpy(asked.given[n], &gpr[4 + n], 8);
+        for(uint32 n = 0; n < SYSTEM_GIVEN; n++) memcpy(asked.given[n], &gpr[4 + n], 8);
         asked.answer = own ? value : gpr[4].nV[0];
         set(2, asked.answer);
       } else if(op == 0x2F) {
@@ -729,20 +792,8 @@ int main(int argc, char **argv) {
       } else {
         stop(END_SYSTEM, opcode);
       }
-      for(uint32 c : since) {
-        asked.chunks.push_back({c, std::vector<uint8>(image + c * CHUNK, image + (c + 1) * CHUNK)});
-        sinceMarked[c] = 0;
-      }
-      since.clear();
-      requests.push_back(std::move(asked));
       // another thread, or an interrupt's own code, may run as a system call is made and as interrupts come on
-      bool others = op == 0 || opcode == 0x42000038;
-      for(size_t n = 0; n < meanwhile.size(); n += 4) {
-        if(!others || meanwhile[n] != which) continue;
-        uint32 at = place(meanwhile[n + 1], meanwhile[n + 2]);
-        memcpy(image + at, &meanwhile[n + 3], meanwhile[n + 2]);
-        wrote(at, meanwhile[n + 2]);
-      }
+      keepRequest(std::move(asked), op == 0 || opcode == 0x42000038);
       if(pc >= start && pc - start < span) ran[(pc - start) / 4] |= 1;
       steps++;
       cpu->m_State.nPC = pc + 4;
@@ -836,7 +887,12 @@ int main(int argc, char **argv) {
         }
         uint32 exception = cpu->m_State.nHasException & ~MIPS_EXCEPTION_STATUS_QUOTADONE;
         cpu->m_State.nHasException = 0;
-        if(exception == MIPS_EXCEPTION_NONE || exception == MIPS_EXCEPTION_IDLE || exception == MIPS_EXCEPTION_CHECKPENDINGINT) continue;
+        if(exception == MIPS_EXCEPTION_NONE || exception == MIPS_EXCEPTION_IDLE || exception == MIPS_EXCEPTION_CHECKPENDINGINT) {
+          // a call through a register, once its delay slot has run. The emulator takes a jump to 1 for none at all, and
+          // goes on after it, where a call to 1 is as made up as any other.
+          if(answering && branch != MIPS_INVALID_PC && isJalr(cpu->m_pMemoryMap->GetInstruction(branch)) && !std::binary_search(twins.begin(), twins.end(), next)) askCall(branch, next == branch + 8 ? MIPS_INVALID_PC : next, branch + 8);
+          continue;
+        }
         if(kind == VU1 && exception == MIPS_EXCEPTION_VU_EBIT) break;
         // the T and D bits stop a unit only when the EE asks for it, which nothing does here
         if(kind == VU1 && (exception == MIPS_EXCEPTION_VU_TBIT || exception == MIPS_EXCEPTION_VU_DBIT)) continue;

@@ -72,7 +72,9 @@ test('a PlayStation 2 function\'s calls are read from its code, with what keeps 
   assert.equal(calls('di', 'mfc0 $v0, $12', 'ei', ...back).why, null);
   assert.equal(calls('eret').why, 'kernel');
   assert.equal(calls('beqz $a0, 0x100000', 'mfc0 $v0, $12', ...back).why, 'kernel', 'one just after a branch, which the check doesn\'t see');
-  assert.equal(calls('jalr $v0', 'nop', ...back).why, 'pointer');
+  // a call through a pointer, which the check answers but where it's given a place on the function's own stack
+  assert.equal(calls('jalr $v0', 'nop', ...back).why, null);
+  assert.equal(calls('jalr $v0', 'addiu $a1, $sp, 16', ...back).why, 'pointer');
   assert.equal(calls('jr $v0', 'nop').why, 'pointer', 'a call that comes back to its caller');
   assert.equal(calls('sltiu $v1, $a0, 6', 'jr $v0', 'nop').why, null, 'a switch, which looks how far its table goes');
   assert.deepEqual(calls('jal 0x200010', 'nop', ...back), line([], 'outside'));

@@ -39,6 +39,10 @@
 // proof of the paths the calls took, and of no other, so the original also says which of its instructions ran and
 // which way each branch went, and a function counts as proven only when every instruction ran and each branch went
 // both ways (../lib/played.mjs).
+//
+// A call through a pointer to a function with no twin is answered by one made up, on both sides alike, as a request of
+// the console's system is (requests.mjs), and the twin's is held to the original's (#3032). The function called may
+// change anything, so such a call is made again a few times with something it read changed meanwhile.
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -58,6 +62,7 @@ import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { openBuild } from '../gba/twin.mjs';
 import { keyIn } from '../gba/match.mjs';
 import { findFunctions, findModuleFunctions, programOf as discProgram, ps2Program } from './functions.mjs';
+import { pointerCalls } from './pointer-calls.mjs';
 import { leadsOf, reachedIn } from './reached.mjs';
 import { keepPiece, keepProgram, programReader } from './original-program.mjs';
 import { iopMachine, LOAD, loadModule } from './twin-iop.mjs';
@@ -71,6 +76,8 @@ import { addressAt, buildCaller, CAME_BACK, EE_REGISTERS, ELSEWHERE, endText, EX
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
 // what openBuild names the function a call through a pointer meets when nothing built is the twin of its address
 const NO_CODE = '__twin_no_code';
+// and the function every call through a pointer asks first (#3032)
+const CALLED = '__twin_called';
 // what the function that says a twin's types is called, after the twin's own call
 export const TYPES = '__types';
 const IMAGE = KINDS.ee.image;
@@ -370,16 +377,17 @@ export function imageOf(elf) {
 
 // The thread that runs the twins of one module, started again when a twin doesn't come back in time.
 class Runner {
-  constructor(module, seconds, { table = foldTable(), image = IMAGE } = {}) {
+  constructor(module, seconds, { table = foldTable(), image = IMAGE, twins = [] } = {}) {
     this.module = module;
     this.seconds = seconds;
     this.table = table;
     this.size = image;
+    this.twins = twins;
     this.image = null;
   }
 
   async start() {
-    this.worker = new Worker(WORKER, { workerData: { module: this.module, table: this.table, tableAt: TABLE, written: WRITTEN, nowhere: NOWHERE, image: this.size, noCode: NO_CODE } });
+    this.worker = new Worker(WORKER, { workerData: { module: this.module, table: this.table, tableAt: TABLE, written: WRITTEN, nowhere: NOWHERE, image: this.size, noCode: NO_CODE, called: CALLED, twins: this.twins } });
     this.waiting = null;
     this.worker.on('message', message => this.waiting?.(message));
     this.worker.on('error', error => this.waiting?.({ stopped: String(error.message ?? error) }));
@@ -410,7 +418,8 @@ class Runner {
   }
 
   /** A twin's call: { gave, differs }, { stopped }, or { never: true } when it was still going after its seconds. With
-   *  `asked`, { requests, meanwhile, own }, its requests of the console's system are held to the original's. */
+   *  `asked`, { requests, meanwhile, own, needs }, its requests of the console's system, and its calls through a pointer
+   *  to what has no twin, are held to the original's. */
   async call(name, args, changes, chunks, skip, unit = null, asked = null) {
     let timer;
     const late = new Promise(resolve => { timer = setTimeout(() => resolve({ never: true }), this.seconds * 1000); });
@@ -522,10 +531,12 @@ const EIE = 0x00010000, RUNNING = 0x70030C01;
 /** What the console's system may answer a call, { status, numbers, slots, meanwhile }, as original.mjs takes it: the
  *  Status register mostly as a game finds it, with interrupts on or off; each answer what the request was given first,
  *  as a semaphore's is, half the time, and otherwise mostly nothing, a refusal or a small number; and now and then a
- *  value another thread or an interrupt changes meanwhile, at one of `places`, each [address, bytes]. */
-export function answersOf(choose, places) {
+ *  value another thread or an interrupt changes meanwhile, at one of `places`, each [address, bytes]. For a function that
+ *  calls through a pointer, `gives()` says what a made-up function gives back instead, or null for what it was given
+ *  first, as one that gives back the object it's called on does. */
+export function answersOf(choose, places, gives = null) {
   const status = [RUNNING, RUNNING, (RUNNING & ~EIE) >>> 0, choose.next()][choose.below(4)];
-  const slots = Array.from({ length: ANSWERS_KEPT }, () => (choose.below(2) ? null : [0, 0xFFFFFFFF, choose.below(256), choose.next()][choose.below(4)]));
+  const slots = Array.from({ length: ANSWERS_KEPT }, () => (gives ? gives() : choose.below(2) ? null : [0, 0xFFFFFFFF, choose.below(256), choose.next()][choose.below(4)]));
   return { status, numbers: ANSWERED, slots, meanwhile: meanwhileOf(choose, places) };
 }
 function meanwhileOf(choose, places) {
@@ -539,12 +550,23 @@ function meanwhileOf(choose, places) {
 // A call that went on asking and never came back, made again: one of the words it read, `reads`, changes as one of its
 // first requests is made, as another thread changes what the call waits for (#3027). Null when none of its requests lets
 // another thread run, or it read nothing.
-const WAITS = 6, WAITED = 16;
+const WAITS = 6, WAITED = 16, EXTRAS = 8, BESIDE = 0x400;
 function waitOver(choose, requests, reads) {
   const which = requests.slice(0, WAITED).flatMap(({ kind }, n) => (letsOthersRun(kind) ? [n] : []));
   if (!which.length || !reads.length) return null;
   const [address, bytes] = reads[choose.below(reads.length)];
   return [[which[choose.below(which.length)], address, bytes, choose.sized(bytes, [])]];
+}
+
+// What a function called through a pointer may change, for a call to be made again with (#3032): one of the words it
+// read, `reads`, [address, bytes, value], as one of its first `count` requests is made, to a value `likely(bytes)`
+// gives. A word that points at something points now and then at another beside it, given likely values where the call
+// read the first, as a place nothing is at is all 0 and says little of which was used.
+function changedBy(choose, count, reads, likely, inMemory) {
+  const which = choose.below(Math.min(count, WAITED)), [address, bytes, was] = reads[choose.below(reads.length)];
+  if (bytes !== 4 || !inMemory(was) || !choose.below(3)) return [[which, address, bytes, likely(bytes)]];
+  const by = BESIDE * (1 + choose.below(8)), of = reads.filter(([at]) => at >= was && at < was + BESIDE).slice(0, 16);
+  return [[which, address, 4, (was + by) >>> 0], ...of.map(([at, size]) => [which, at + by, size, likely(size)])];
 }
 
 /** `answers` with what `changes` has for them, and the changes that are the memory's. */
@@ -563,7 +585,7 @@ function answersRead(requests, status) {
   const kept = requests.slice(0, ANSWERS_KEPT);
   return [
     ...(kept.some(({ kind, number }) => kind === REQUEST.mfc0 && number === 12) ? [[STATUS, 4, status]] : []),
-    ...kept.flatMap(({ kind, number, answer }, n) => (kind === REQUEST.syscall || kind === REQUEST.di || (kind === REQUEST.mfc0 && number !== 12) ? [[ANSWERS + 8 * n, 4, answer]] : [])),
+    ...kept.flatMap(({ kind, number, answer }, n) => (kind === REQUEST.syscall || kind === REQUEST.di || kind === REQUEST.call || (kind === REQUEST.mfc0 && number !== 12) ? [[ANSWERS + 8 * n, 4, answer]] : [])),
   ];
 }
 
@@ -576,6 +598,11 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
   // what the console's system answers comes from numbers of its own, so a function that asks it nothing is given the
   // same calls as ever
   const asking = machine.asks ? chooser((options.seed ^ 0x5EED5EED) >>> 0) : null;
+  // what a function made up for a call through a pointer gives back: nothing or one, as a test does, a place in memory,
+  // as what looks a thing up does, or a number the function's own code is likely to ask for
+  const gives = () => [() => null, () => asking.below(2), () => asking.sized(4, pointers), () => asking.likely(4, pointers, numbers, [])][asking.below(4)]();
+  // whether it calls through a pointer, itself or in a function it calls
+  let through = Boolean(f.calls?.size);
   const pool = [], pooled = new Set(), pointers = [], ran = new Map(), aside = {}, numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const { places, room } = machine.places(f.params), placed = address => inImage(address, machine.kind);
   // Where the calls start from: the function's own memories of play, a share of the calls from each, one after
@@ -585,7 +612,15 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
   let compared = 0, number = 0, source = -1, made = 0, from = null;
   // a call that waited for another thread and is made again, { args, changes, answers, tries }, which isn't one of the tries
   let again = null, repeats = 0;
+  // the last call that called through a pointer, for those made again from it, `left` more, and how many were compared
+  let changing = null, extras = 0;
   while (compared < options.calls && number - repeats < options.calls * TRIES) {
+    if (!again && changing?.left && extras < compared) {
+      const { count: asked, reads: were, left: _, ...call } = changing;
+      changing.left--;
+      repeats++;
+      again = { ...call, answers: { ...call.answers, meanwhile: changedBy(asking, asked, were, bytes => asking.likely(bytes, pointers, numbers, were.map(([, , value]) => value)), machine.inMemory) }, tries: WAITS, extra: true };
+    }
     number++;
     const turn = Math.floor((number - 1) * sources.length / options.calls) % sources.length;
     if (turn !== source) {
@@ -594,7 +629,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       from = sources[source];
       made = 0;
       before.clear();
-      again = null;
+      again = changing = null;
       // the image only when it's another than the last call started from
       if (runner.image !== (from?.image ?? image)) {
         await original.image(from?.image ?? image);
@@ -619,7 +654,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       value: (bytes, { reads }) => choose.likely(bytes, pointers, numbers, reads.map(([, , value]) => value)),
     }));
     const args = varied ? [...varied.args] : asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
-    let answers = again ? again.answers : asking && (earlier?.answers ? { ...earlier.answers, meanwhile: asking.below(4) ? earlier.answers.meanwhile : meanwhileOf(asking, pool) } : answersOf(asking, pool));
+    let answers = again ? again.answers : asking && (earlier?.answers ? { ...earlier.answers, meanwhile: asking.below(4) ? earlier.answers.meanwhile : meanwhileOf(asking, pool) } : answersOf(asking, pool, through ? gives : null));
     let changes = varied ? [...varied.changes] : [];
     if (answers) ({ answers, changes } = answersChanged(answers, changes));
     if (!asPlayed && !varied && pool.length && choose.below(2)) {
@@ -655,6 +690,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       again = meanwhile && { args, changes: put, answers: { ...answers, meanwhile }, tries: tries + 1 };
       continue;
     }
+    const extra = again?.extra ?? false;
     again = null;
     const left = answer.registers;
     const unkept = machine.kept(left, registers);
@@ -664,7 +700,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       continue;
     }
     // vector unit 0's registers, which the EE's code reaches in macro mode, as the call starts
-    const twin = await runner.call(f.call, args, changes, answer.chunks, skip, machine.unit ? { number: 0, words: machine.unit(registers) } : null, answers && { requests, meanwhile: answers.meanwhile, own: machine.own });
+    const twin = await runner.call(f.call, args, changes, answer.chunks, skip, machine.unit ? { number: 0, words: machine.unit(registers) } : null, answers && { requests, meanwhile: answers.meanwhile, own: machine.own, needs: f.calls });
     const call = { number, args, changes, requests, meanwhile: answers?.meanwhile.filter(([n]) => n < requests.length && letsOthersRun(requests[n].kind)) ?? [], hardware: answer.hardware, ...(from ? { from: { play: from.play, number: from.number, asPlayed } } : {}) };
     if (twin.never) return { compared, aside, ran, result: { kind: 'never', ...call } };
     if (twin.stopped === 'unbuilt') {
@@ -672,8 +708,8 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       aside.unbuiltText ??= twin.unbuilt;
       continue;
     }
-    if (twin.stopped === 'mismatch') {
-      aside.mismatch = (aside.mismatch ?? 0) + 1;
+    if (twin.stopped === 'mismatch' || twin.stopped === 'stack') {
+      aside[twin.stopped] = (aside[twin.stopped] ?? 0) + 1;
       continue;
     }
     if (twin.stopped) return { compared, aside, ran, result: { kind: 'stopped', why: twin.stopped, ...call } };
@@ -689,7 +725,16 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       if (k >= 0) return { compared, aside, ran, result: { kind: 'differs', register: { name: unitRegister(k), ours: twin.unit[k] >>> 0, theirs: theirs[k] >>> 0 }, ...call } };
     }
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: { ...addressAt(twin.differs.at, machine.kind), ours: twin.differs.ours, theirs: twin.differs.theirs }, ...call } };
-    compared++;
+    // One that called through a pointer is made again a few times, each with something it read changed meanwhile, as the
+    // function called may change anything: a twin that keeps an old value differs. They're beside the calls asked for,
+    // and no more than those.
+    if (extra) extras++;
+    else {
+      compared++;
+      const calls = requests.some(({ kind }) => kind === REQUEST.call);
+      through ||= calls;
+      changing = calls && reads.length ? { args, changes: put, answers, count: requests.length, reads, left: EXTRAS } : null;
+    }
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
     before.keep({ args, changes: put, reads: [...answersRead(requests, answers?.status), ...reads], answers }, Buffer.from(answer.ran).toString('latin1'));
   }
@@ -704,18 +749,23 @@ export function callText(name, { number, args, changes, from, requests = [], mea
   const set = changes.length ? `, after ${changes.map(([address, bytes, value]) => `${at(address)} was set to 0x${(value >>> 0).toString(16).toUpperCase().padStart(bytes * 2, '0')}`).join(' and ')}` : '';
   const played = from ? `, ${from.asPlayed ? 'as play made it, ' : ''}from the memory of ${from.play} at its start ${count(from.number)}` : '';
   const others = meanwhile.map(([n, address, bytes, value]) => `, with ${at(address)} set to 0x${(value >>> 0).toString(16).toUpperCase().padStart(bytes * 2, '0')} as request ${n + 1} was made`).join('');
-  const shown = requests.slice(0, 4).map(({ kind, answer, number: which, given }) => (kind === REQUEST.syscall || kind === REQUEST.mfc0 ? `${requestText({ kind, number: which, args: [0, 2, 4, 6, 8, 10].map(n => given[n]) })}, answered ${at(answer)}` : requestText({ kind, number: which, args: [given[0]] })));
-  const asked = shown.length ? `, which asked the console's system for ${shown.join('; ')}${requests.length > shown.length ? `; and ${count(requests.length - shown.length)} more` : ''}` : '';
+  const shown = requests.slice(0, 4).map(({ kind, answer, number: which, given }) => (kind === REQUEST.call ? `${requestText({ kind, number: which })}, answered ${at(answer)}` : kind === REQUEST.syscall || kind === REQUEST.mfc0 ? `${requestText({ kind, number: which, args: [0, 2, 4, 6, 8, 10].map(n => given[n]) })}, answered ${at(answer)}` : requestText({ kind, number: which, args: [given[0]] })));
+  const asked = shown.length ? `, which ${requests.every(({ kind }) => kind === REQUEST.call) ? 'made' : 'asked the console\'s system for'} ${shown.join('; ')}${requests.length > shown.length ? `; and ${count(requests.length - shown.length)} more` : ''}` : '';
   return `call ${count(number)}, ${name}(${args.map(argText).join(', ')})${set}${played}${asked}${others}`;
 }
 
 // where a twin's requests of the console's system part from the original's
-function askedText({ which, ours, theirs, word, differs }) {
+function askedText({ which, ours, theirs, word, differs, short }) {
+  // a call through a pointer that's given less than the original's code gives it
+  if (short) {
+    const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`, both = ({ integers, floats }) => [integers || !floats ? many(integers, 'whole number') : null, floats ? many(floats, 'float') : null].filter(Boolean).join(' and ');
+    return `the original gives the function it calls at ${at(theirs.number)} at least ${both(short)}, and the twin gives it ${both(short.given)}`;
+  }
   if (!ours) return `the twin came back without making request ${which + 1} of the original's, ${requestText(theirs)}`;
   if (!theirs) return `the twin made a request more than the original's ${count(which)}, ${requestText(ours)}`;
   if (differs) return `as request ${which + 1} was made, ${requestText(theirs)}, the twin had left 0x${differs.ours.toString(16).toUpperCase().padStart(2, '0')} at ${at(differs.address)}, in ${differs.name}, and the original 0x${differs.theirs.toString(16).toUpperCase().padStart(2, '0')}`;
   if (word) return `request ${which + 1}, ${requestText(theirs)}, points at a structure whose word at ${word.offset} is ${at(word.ours)} in the twin and ${at(word.theirs)} in the original`;
-  return `request ${which + 1} of the console's system was ${requestText(ours)}, in the twin, and ${requestText(theirs)}, in the original`;
+  return `request ${which + 1}${[ours, theirs].some(({ kind }) => kind === REQUEST.call) ? '' : ' of the console\'s system'} was ${requestText(ours)}, in the twin, and ${requestText(theirs)}, in the original`;
 }
 
 /** What a function's check came to, as { kind, line }: `kind` is 'same', 'differs', 'never', 'stopped', 'few' or
@@ -747,6 +797,7 @@ export function outcome(f, { compared, aside, result }, { calls, seconds }) {
     kept: `the original changed ${aside.keptText}, which a function keeps for its caller`,
     unbuilt: `the twin calls ${aside.unbuiltText}, which nothing built is the twin of`,
     code: 'the original wrote its own code memory, which a program in C can\'t follow',
+    stack: 'a call through a pointer was given an address of the function\'s own stack, or more than the registers hold, which the check can\'t compare',
     mismatch: 'a call through a pointer met a function that takes or gives something else, which WebAssembly stops',
   }).filter(([key]) => aside[key]).sort(([a], [b]) => aside[b] - aside[a]).map(([key, text]) => `${text} (${count(aside[key])} calls)`).join(', and ');
   if (!compared) return { kind: 'unchecked', line: `no call could be compared: ${why}.` };
@@ -758,7 +809,7 @@ const LABELS = { same: 'The same memory', differs: 'Differs', never: 'Never came
 
 /** The twins of a version, ready to be built for the check a file at a time (../gba/twin.mjs). */
 export function openPs2Build({ root, files, shifts, givenOf, includes, placed, own = LAYOUT.own, more = '' }) {
-  return openBuild({ more, kitNames: ['vu_registers', 'vu_data'], root, files, shifts, givenOf, console: 'ps2', layout: { ...LAYOUT, own }, includes, signature: signatureOf, wrap: wrapOf, ...(placed ? { placed } : {}) });
+  return openBuild({ called: true, more, kitNames: ['vu_registers', 'vu_data'], root, files, shifts, givenOf, console: 'ps2', layout: { ...LAYOUT, own }, includes, signature: signatureOf, wrap: wrapOf, ...(placed ? { placed } : {}) });
 }
 
 /**
@@ -782,10 +833,11 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
     }
     if (linked.unit.unknown.includes(twin.name)) functions.push({ name: twin.name, address: twin.address, kind: 'unchecked', line: 'it takes or gives a type its file never completes, so the check can\'t call it' });
   }
-  const runner = new Runner(foldAddresses(linked.module, { table: TABLE, written: WRITTEN }), all.seconds, { table: machine.table(), image: KINDS[machine.kind].image });
+  const runner = new Runner(foldAddresses(linked.module, { table: TABLE, written: WRITTEN }), all.seconds, { table: machine.table(), image: KINDS[machine.kind].image, twins: linked.twins });
   try {
     const { image, gp } = program;
     await original.image(image);
+    if (machine.asks) await original.twins(linked.twins);
     await runner.set(image);
     const choose = chooser(all.seed, machine.free ?? null);
     for (const call of linked.calls) {
@@ -802,6 +854,8 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
       }
       const f = { ...call, params: types.slice(0, call.params.length), returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
       f.numbers = numbersIn(program.wordAt, f, machine.inMemory);
+      // its calls through a pointer, and how much each is surely given
+      if (machine.asks) f.calls = pointerCalls(program.wordAt, f);
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose, image, memories: memories?.of(f.address) ?? [], machine });
       const { kind, line } = outcome(f, checked, all);
       // jumps and nops nothing leads to never run, so no call is asked to (#2824): a module's for the IOP all count

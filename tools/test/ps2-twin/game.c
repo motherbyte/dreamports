@@ -206,3 +206,43 @@ int until(struct counted *of) {
   }
   return --of->left;
 }
+
+// a table of a class's own functions as the EE's C++ compiler makes one: for each, how far to move the object, and
+// where it is
+struct entry { short move, unused; void *code; };
+struct thing { const struct entry *table; int count; };
+
+/** 0x00100418: a function of a thing's own told a number and the total, and what it gives back counted */
+int told(struct thing *of, int number) {
+  const struct entry *entry = &of->table[1];
+  int gave = ((int (*)(void *, int, int))entry->code)((char *)of + entry->move, number + 1, total);
+  of->count += gave;
+  return gave;
+}
+
+/** 0x00100464: twice the float a function of a thing's own gives for a product of two */
+f32 weighed(struct thing *of, f32 a, f32 b) {
+  f32 gave = ((f32 (*)(struct thing *, f32))of->table[0].code)(of, ee_mul(a, b));
+  return ee_add(gave, gave);
+}
+
+/** 0x0010048C: how many things a list has, each asked for the next */
+int chain(struct thing *of) {
+  int many = 0;
+  while (of) {
+    many++;
+    of = ((struct thing *(*)(struct thing *))of->table[0].code)(of);
+  }
+  return many;
+}
+
+/** 0x001004CC: a function of a thing's own given a place on the stack */
+int handed(struct thing *of, int number) {
+  return ((int (*)(struct thing *, int *))of->table[0].code)(of, &number);
+}
+
+/** 0x001004F4: what told gives back, and the thing's count after it */
+int around(struct thing *of, int number) {
+  int gave = told(of, number);
+  return gave + of->count;
+}
