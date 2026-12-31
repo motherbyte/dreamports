@@ -790,6 +790,28 @@ void SpStageResultsDrawContinuesNumber(void) {
       TURNED(p)->y = 126;
       TURNED(p)->length = 1;
       TURNED(p)->x = 179 - slide;
+#ifndef MATCHING
+      // with the bugs fixed a number of two or three digits shows them all, the first after its +N in the labels'
+      // picture, which has one of each, and the rest in the numbers' font, where the cartridge shows the first alone
+      // (special/results.js)
+      extern int sa_fixes_on(void);
+      if (sa_fixes_on() && first < 6) {
+        u8 more = 6 - first, i;
+        u16 slot = TURNED(p)->slot, palette = TURNED(p)->palette;
+        TURNED(p)->x -= more * 8;
+        sub_8052F78((const char *)&p->digits[first], &p->box);
+        for (i = first + 1; i < 7; i++) {
+          if (p->digits[i] >= 0x2B) p->digits[i] -= 11;
+        }
+        TURNED(p)->slot = 6;
+        TURNED(p)->palette = 9;
+        TURNED(p)->length = more;
+        TURNED(p)->x += 16;
+        sub_8052F78((const char *)&p->digits[first + 1], &p->box);
+        TURNED(p)->slot = slot;
+        TURNED(p)->palette = palette;
+      } else
+#endif
       sub_8052F78((const char *)&p->digits[first], &p->box);
     } else {
       s32 lower = Div((u16)TURNED(p)->scaleY, 25);

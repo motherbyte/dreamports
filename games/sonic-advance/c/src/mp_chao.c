@@ -488,6 +488,11 @@ void Task_ChaoLands(void) {
     }
   }
 
+#ifndef MATCHING
+  // with the bugs fixed its landing plays at its own speed, where the cartridge steps it twice a frame (chao.js)
+  extern int sa_fixes_on(void);
+  if (!sa_fixes_on())
+#endif
   UpdateSpriteAnimation(s);
   DisplaySprite(s);
 }

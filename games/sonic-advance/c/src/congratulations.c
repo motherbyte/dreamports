@@ -1169,9 +1169,27 @@ void Task_CongratsCloseUpWait(void) {}
 /** Task_CongratsCloseUpStill, 0x08067020: the close-up, held on its animation's first frame. */
 void Task_CongratsCloseUpStill(void) {
   struct Sprite *s = &((struct CongratsActor *)TASK_DATA(gCurTask))->s;
+#ifndef MATCHING
+  // the close-up's 256 colours go over the clouds' own two rows, which no close-up uses: with the bugs fixed they stay
+  // as they were (congratulations.js)
+  extern int sa_fixes_on(void);
+  u16 kept[2][16];
+  int c;
+
+  for (c = 0; c < 16; c++) {
+    kept[0][c] = gObjPalette[12 * 16 + c];
+    kept[1][c] = gObjPalette[14 * 16 + c];
+  }
+#endif
 
   s->prevVariant = 0xFF;
   UpdateSpriteAnimation(s);
+#ifndef MATCHING
+  for (c = 0; sa_fixes_on() && c < 16; c++) {
+    gObjPalette[12 * 16 + c] = kept[0][c];
+    gObjPalette[14 * 16 + c] = kept[1][c];
+  }
+#endif
   DisplaySprite(s);
 }
 
