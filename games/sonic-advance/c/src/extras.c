@@ -3413,6 +3413,19 @@ static void tricks_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
 // Extra 4: Bug fixes (fixes.on)
 int sa_fixes_on(void) { return extras_initialized && extra_on[EXTRA_BUG_FIXES]; }
 int sa_fixes_life_more(int lives) { return sa_fixes_on() ? (lives + 1 > 255 ? 255 : lives + 1) : ((lives + 1) & 0xFF); }
+// the Egg Snake's shots (eggsnake.js): the angle a new one goes at, the last one's when it's fired from right where the
+// player is, keeping where the boss at `hits` counts its hits; and with no boss given, whether that boss is beaten, which
+// a shot asks for after the laser that fired it is gone
+int sa_fixes_egg_snake(int angle, const s8 *hits) {
+  static int last;
+  static const s8 *boss;
+  if (!hits) return boss && *boss > 7;
+  if (!sa_fixes_on()) return angle;
+  if (hits != boss) last = 0;
+  boss = hits;
+  if (angle < 0) angle = last;
+  return last = angle;
+}
 // (the lives that stop at 255 are fixed where each life is added, by sa_fixes_life_more)
 static void fixes_step(struct StagePlayer *p) {
   if (!extra_on[EXTRA_BUG_FIXES]) return;

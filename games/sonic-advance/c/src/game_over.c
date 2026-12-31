@@ -355,6 +355,21 @@ void CreateGameOverScreen(u8 cause) {
     }
   }
 
+#ifndef MATCHING
+  // with the bugs fixed the HUD keeps its colours on this frame too, where on the cartridge the count's pictures put
+  // theirs in the same row until the words load the row's next (gameover.js hudPalette)
+  {
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on()) {
+      u16 row[16];
+      s32 i;
+      for (i = 0; i < 16; i++) row[i] = gObjPalette[6 * 16 + i];
+      GameOverLoadGfx(&vram);
+      for (i = 0; i < 16; i++) gObjPalette[6 * 16 + i] = row[i];
+      return;
+    }
+  }
+#endif
   GameOverLoadGfx(&vram);
 }
 

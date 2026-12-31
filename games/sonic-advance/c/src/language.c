@@ -254,8 +254,16 @@ void Task_EditLanguageScreenInit(void) {
   struct StrcUi_805423C *unk180 = &screen->unk180;
   u8 language = screen->unk18D;
   u32 inputMask;
+#ifndef MATCHING
+  extern int sa_fixes_on(void);
+  u32 faded;
+#endif
 
-  if (sub_805423C(unk180)) {
+  if ((
+#ifndef MATCHING
+          faded =
+#endif
+              sub_805423C(unk180))) {
     if (gRepeatedKeys & DPAD_DOWN) {
       m4aSongNumStart(SE_MENU_CURSOR_MOVE);
       if (language != 0) language = 0;
@@ -267,6 +275,15 @@ void Task_EditLanguageScreenInit(void) {
     }
   }
   screen->unk18D = language;
+
+#ifndef MATCHING
+  // with the bugs fixed the buttons wait for the fade in too, where on the cartridge a press before its end turns the
+  // screen at once to fading out, from full brightness (language.js)
+  if (sa_fixes_on() && !faded) {
+    sub_806AD44();
+    return;
+  }
+#endif
 
   inputMask = (screen->unk18C != 0) ? (A_BUTTON | START_BUTTON) : A_BUTTON;
   if (gPressedKeys & inputMask) {

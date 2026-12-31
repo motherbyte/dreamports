@@ -133,6 +133,12 @@ void Task_802816C(void) {
 
       mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
       if (!(mpp->unk54 & 4)) {
+#ifndef MATCHING
+        // with the bugs fixed a player with no box out touches nothing, where the cartridge tests the box it had last
+        // (chao.js)
+        extern int sa_fixes_on(void);
+        if (sa_fixes_on() && mpp->s.hitboxes[0].index == -1) continue;
+#endif
         if (BOXES_TOUCH(chao->qWorldX >> 8, chao->qWorldY >> 8, s->hitboxes[0], mpp->x, mpp->y, mpp->s.hitboxes[0])) {
           mpp->unk5C |= 0x10000 << chao->id;
           chao->player = i;

@@ -227,6 +227,14 @@ void Task_SpikedBarrel(void) {
       p->y += 0x100 + movedY;
     }
 
+#ifndef MATCHING
+    // with the bugs fixed it's solid where it's drawn, where the cartridge's two sums are a pixel apart to the left of
+    // and above its place (spikedbarrel.js)
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on())
+      Coll_Player_PlatformCrumbling(s, Div(barrel->qOffsetX, 0x100) + worldX, Div(barrel->qOffsetY, 0x100) + worldY, p);
+    else
+#endif
     Coll_Player_PlatformCrumbling(s, (barrel->qOffsetX >> 8) + worldX, (barrel->qOffsetY >> 8) + worldY, p);
 
     if ((barrel->turn == 0) || (barrel->turn == 2)) {

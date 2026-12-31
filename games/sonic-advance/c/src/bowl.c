@@ -292,6 +292,20 @@ void Task_BowlRotating(void) {
   } while (++i < (s8)gUnknown_03005088);
 
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+#ifndef MATCHING
+    // with the bugs fixed whoever it holds is let go as it goes, where the cartridge leaves them held by nothing
+    // (bowls.js)
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on()) {
+      for (i = 0; i < (s8)gUnknown_03005088; i++) {
+        if (HOLDS(bowl, i) && !(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+          PLAYER_AT(i).moveState &= ~MOVESTATE_IA_OVERRIDE;
+          PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
+          PLAYER_AT(i).itemEffect &= ~ITEM_EFFECT_TELEPORT;
+        }
+      }
+    }
+#endif
     SET_MAP_ENTITY_NOT_INITIALIZED(me, bowl->base.meX);
     TaskDestroy(gCurTask);
     return;

@@ -291,6 +291,12 @@ void Task_LeonLash(void) {
 
   if (++leon->frames == LASH_FRAMES) {
     s->variant = POSE_WALK;
+#ifndef MATCHING
+    // with the bugs fixed the tongue's box goes with the tongue, where the cartridge keeps it for the next lash's
+    // first frames (enemies.js)
+    extern int sa_fixes_on(void);
+    if (sa_fixes_on()) leon->tongue.index = HITBOX_INACTIVE;
+#endif
     gCurTask->main = CODE(Task_LeonInit);
   }
 

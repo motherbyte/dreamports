@@ -141,6 +141,11 @@ void Task_BreakableWall(void) {
         TIME(0x08027B9A, 0x08027BA0, 0x08027BA3u);
         TIME(0x08027BA2, 0x08027BA6, 0x080977E5u);
         m4aSongNumStart(SE_CRUMBLING_PLATFORM);
+#ifndef MATCHING
+        // the Rush boost breaking it shakes the screen (breakablewalls.js)
+        extern void sa_rush_broke(struct StagePlayer *p);
+        sa_rush_broke(&PLAYER_AT(i));
+#endif
         gCurTask->main = CODE(Task_BreakableWall2);
         wall->timer = 0;
         TIME(0x08027BA8, 0x08027BB6, i == 0 ? 0x08027BD1u : 0x08027BB9u, IW, IW, IW);
