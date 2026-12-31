@@ -1,0 +1,6 @@
+{
+  "addresses": {
+    "gSio32MultiLoadArea": "03004FB0",
+    "MultiSioStart": "080070A8"
+  }
+}

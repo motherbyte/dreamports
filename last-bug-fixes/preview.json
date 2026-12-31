@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2505-last-fixes",
+  "commit": "440c60641c6bf0facaa0f53f667ce7b2dc81b9aa",
+  "made": "2026-12-31T11:46:20.120Z",
+  "about": "The last bugs of the original fixed in C with Bug fixes on, and the ending's clouds in their own colours"
+}
