@@ -159,8 +159,8 @@ void Task_PlatformThin(void) {
     asm("" ::"r"(diff));
 #endif
     movedX = diff;
-    TIME(0x08024184, 0x080241B0, 0x080241B3u, IW, IW, IW, IW,
-         (u32)&gSineTable[platform->rateX * ((gStageTime + platform->phase) & 0xFF) & 0x3FF], IW);
+    TIME(0x08024184, 0x080241B0, 0x080241B3u, IW, EW, IW, IW, (gStageTime + platform->phase) & 0xFF, ROM,
+         SIN(platform->rateX * ((gStageTime + platform->phase) & 0xFF) & 0x3FF), IW);
   }
 
   TIME(0x080241B2, 0x080241BC, platform->rateY != 0 ? 0x080241BFu : 0x080241EFu, IW);
@@ -177,8 +177,8 @@ void Task_PlatformThin(void) {
     asm("" ::"r"(diff));
 #endif
     movedY = diff;
-    TIME(0x080241BE, 0x080241EC, 0x080241EFu, IW, IW, IW, IW,
-         (u32)&gSineTable[platform->rateY * ((gStageTime + platform->phase) & 0xFF) & 0x3FF], IW);
+    TIME(0x080241BE, 0x080241EC, 0x080241EFu, IW, EW, IW, IW, (gStageTime + platform->phase) & 0xFF, ROM,
+         SIN(platform->rateY * ((gStageTime + platform->phase) & 0xFF) & 0x3FF), IW);
   }
 
   worldX = TO_WORLD_POS(platform->base.meX, platform->base.regionX);

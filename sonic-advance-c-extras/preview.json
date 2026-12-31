@@ -3,8 +3,8 @@
   "title": "Sonic Advance Dreamport in C",
   "author": "NahuelGenchi",
   "repository": "motherbyte/dreamports",
-  "branch": "fix/2505-sonic-advance-extras",
-  "commit": "fe84b697de573975c773b00a19f623ef9dfe978a",
-  "made": "2026-12-31T00:03:36.098Z",
-  "about": "Sonic Advance's Bug fixes, Rush boost and wide view in its C version, in the parts they missed."
+  "branch": "fix/3018-uncalled-functions",
+  "commit": "971d0ad1f5bf4cb4fda6ca1608839f00660ecbea",
+  "made": "2026-12-31T02:30:36.857Z",
+  "about": "The parts of the game no recording asked for are now in C, from the versus results of a single cartridge to the functions the game keeps and never calls."
 }

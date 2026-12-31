@@ -690,7 +690,7 @@ extern struct MP2KSongHeader gUnknown_087B66AC;
 /** CreateCollectRingEffect, 0x0801E43C: a caught ring's sparkle where it was, up to eight at once, and its jingle, on the
  *  left for every other ring and on the right for the rest. */
 void CreateCollectRingEffect(s16 x, s16 y) {
-  TIME(0x0801E43C, gUnknown_03004FFC <= 7 ? 0x0801E466 : 0x0801E452, gUnknown_03004FFC <= 7 ? 0x08001589u : 0x0801E54Fu,
+  TIME(0x0801E43C, gUnknown_03004FFC <= 7 ? 0x0801E468 : 0x0801E452, gUnknown_03004FFC <= 7 ? 0x08001589u : 0x0801E54Fu,
        IW);
   if (gUnknown_03004FFC <= 7) {
     struct Task *t = TaskCreate(CODE(Task_CollectRingEffect), sizeof(struct CollectRingEffect), 0x2000, 0, NULL);

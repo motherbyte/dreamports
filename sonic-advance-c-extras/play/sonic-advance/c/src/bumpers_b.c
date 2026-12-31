@@ -10,7 +10,9 @@
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
 s16 sa2__sub_8004418(s16 x, s16 y);
-// each bumper shaking after a hit, which are not twins yet
+extern const s16 gSineTable[];
+#define SIN(angle) (gSineTable[(angle)])
+#define COS(angle) (gSineTable[(angle) + 256])
 void Task_BumperTriVertical2(void);
 void Task_BumperTriBig2(void);
 
@@ -445,4 +447,72 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
   } while (++i < (s8)gUnknown_03005088);
 
   return result;
+}
+
+/** Task_BumperTriVertical2, 0x0807A5CC: an upright bumper that was hit, which shakes over 8 frames and still throws
+ *  whoever touches it. */
+void Task_BumperTriVertical2(void) {
+  struct TriangleBumper *bumper = TASK_DATA(gCurTask);
+  struct Sprite *s = &bumper->s;
+  struct MapEntity *me = bumper->base.me;
+  s16 worldX, worldY;
+
+  if (++bumper->shakeFrames > 8) {
+    gCurTask->main = CODE(Task_BumperTriVertical);
+  }
+
+  worldX = TO_WORLD_POS(bumper->base.meX, bumper->base.regionX);
+  worldY = TO_WORLD_POS(me->y, bumper->base.regionY);
+
+  BumperCheckCollAndPosC2(bumper, s, worldX, worldY);
+
+  if (s->frameFlags & SPRITE_FLAG_X_FLIP) {
+    s->x = worldX - gStageCamera.x + (COS(bumper->shakeFrames * 128) >> 12);
+  } else {
+    s->x = worldX - gStageCamera.x - (COS(bumper->shakeFrames * 128) >> 12);
+  }
+
+  s->y = worldY - gStageCamera.y + (SIN(bumper->shakeFrames * 128) >> 12);
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, bumper->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  DisplaySprite(s);
+}
+
+/** Task_BumperTriBig2, 0x0807A81C: a big bumper that was hit, which shakes over 8 frames and still throws whoever
+ *  touches it. */
+void Task_BumperTriBig2(void) {
+  struct TriangleBumper *bumper = TASK_DATA(gCurTask);
+  struct Sprite *s = &bumper->s;
+  struct MapEntity *me = bumper->base.me;
+  s16 worldX, worldY;
+
+  if (++bumper->shakeFrames > 8) {
+    gCurTask->main = CODE(Task_BumperTriBig);
+  }
+
+  worldX = TO_WORLD_POS(bumper->base.meX, bumper->base.regionX);
+  worldY = TO_WORLD_POS(me->y, bumper->base.regionY);
+
+  if (s->frameFlags & SPRITE_FLAG_X_FLIP) {
+    s->x = worldX - gStageCamera.x + (COS(bumper->shakeFrames * 128) >> 12);
+  } else {
+    s->x = worldX - gStageCamera.x - (COS(bumper->shakeFrames * 128) >> 12);
+  }
+
+  s->y = worldY - gStageCamera.y + (SIN(bumper->shakeFrames * 128) >> 12);
+
+  BumperCheckCollAndPosC3(bumper, s, worldX, worldY);
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, bumper->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  DisplaySprite(s);
 }

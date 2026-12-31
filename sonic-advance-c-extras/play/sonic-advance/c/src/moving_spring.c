@@ -8,6 +8,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 #include "moving_spring.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -210,18 +211,65 @@ void Task_MovingSpringMain(void) {
   s->x = worldX - gStageCamera.x + (spring->qOffsetX >> 8);
   s->y = worldY - gStageCamera.y + (spring->qOffsetY >> 8);
 
+#ifndef MATCHING
+  TIME(0x0808B130, 0x0808B15A, spring->speedX != 0 ? 0x0808B15Du : 0x0808B189u, IW, IW, IW, IW);
+  if (spring->speedX != 0) {
+    TIME(0x0808B15C, 0x0808B186, 0x0808B189u, EW, IW, IW, IW, (gStageTime + spring->phase) & 0xFF, ROM,
+         SIN((spring->speedX * ((gStageTime + spring->phase) & 0xFF)) & (SIN_PERIOD - 1)), IW);
+  }
+  TIME(0x0808B188, 0x0808B192, spring->speedY != 0 ? 0x0808B195u : 0x0808B1C1u, IW);
+  if (spring->speedY != 0) {
+    TIME(0x0808B194, 0x0808B1BE, 0x0808B1C1u, EW, IW, IW, IW, (gStageTime + spring->phase) & 0xFF, ROM,
+         SIN((spring->speedY * ((gStageTime + spring->phase) & 0xFF)) & (SIN_PERIOD - 1)), IW);
+  }
+  TIME(0x0808B1C0, 0x0808B206, 0x0808B4A9u, IW, IW, EW, IW, IW, IW, IW, IW, IW, IW);
+#endif
   if (MovingSpringMeetPlayers(spring, s, worldX, worldY)) {
     gCurTask->main = CODE(Task_MovingSpringSprung);
+    TIME(0x0808B208, 0x0808B212, 0x0808B215u, IW, IW);
   }
+#ifndef MATCHING
+  else {
+    TIME(0x0808B208, 0x0808B20A, 0x0808B215u);
+  }
+
+  {
+    s32 far = 1;
+    TIME(0x0808B214, 0x0808B222, worldX > gStageCamera.x + 368 ? 0x0808B245u : 0x0808B225u, IW);
+    if (worldX <= gStageCamera.x + 368) {
+      TIME(0x0808B224, 0x0808B22A, worldX < gStageCamera.x - 128 ? 0x0808B245u : 0x0808B22Du);
+      if (worldX >= gStageCamera.x - 128) {
+        TIME(0x0808B22C, 0x0808B23A, worldY > gStageCamera.y + 288 ? 0x0808B245u : 0x0808B23Du, IW);
+        if (worldY <= gStageCamera.y + 288) {
+          far = worldY < gStageCamera.y - 128;
+          TIME(0x0808B23C, 0x0808B242, far ? 0x0808B245u : 0x0808B299u);
+        }
+      }
+    }
+    if (far) {
+      TIME(0x0808B244, 0x0808B250, (u16)(s->x + 128) > 496 ? 0x0808B269u : 0x0808B253u, IW);
+      if ((u16)(s->x + 128) <= 496) {
+        TIME(0x0808B252, 0x0808B25A, s->y + 128 < 0 ? 0x0808B269u : 0x0808B25Du, IW);
+        if (s->y + 128 >= 0) TIME(0x0808B25C, 0x0808B266, s->y <= 288 ? 0x0808B299u : 0x0808B269u, IW);
+      }
+    }
+  }
+#endif
 
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x0808B268, 0x0808B274, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0808B276, 0x0808B276, 0x0808B2A5u);
+    TIME(0x0808B2A4, 0x0808B2B0, BACK);
     return;
   }
 
+  TIME(0x0808B298, 0x0808B29C, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0808B29E, 0x0808B2A2, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0808B2A4, 0x0808B2B0, BACK);
 }
 
 /** Task_MovingSpringSprung, 0x0808B2B4, Task_808B5AC in the decompilation: a frame of the spring just sprung. It
@@ -275,6 +323,31 @@ void Task_MovingSpringSprung(void) {
 bool32 MovingSpringMeetPlayers(struct MovingSpring *spring, struct Sprite *s, s32 worldX, s32 worldY) {
   bool32 result = FALSE;
   s32 i = 0;
+#ifndef MATCHING
+  // (for the console's time, which is said for one character)
+  s32 one = gNumSingleplayerCharacters == 1;
+  if (one) {
+    TIME(0x0808B4A8, 0x0808B4CA, 0x0808B4DDu);
+    TIME(0x0808B4DC, 0x0808B4E4, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x0808B4E7u : 0x0808B4E9u, IW);
+    if (gStagePlayer.moveState & MOVESTATE_DEAD) {
+      TIME(0x0808B4E6, 0x0808B4E6, 0x0808B823u);
+    } else {
+      TIME(0x0808B4E8, 0x0808B4EC, 0x0808B4F5u);
+      TIME(0x0808B4F4, 0x0808B502, 0x0808B50Bu, IW, IW);
+      TIME(0x0808B50A, 0x0808B518, 0x0808B521u, IW, IW);
+      TIME(0x0808B520, 0x0808B52C, 0x0808B535u, IW, IW);
+      TIME(0x0808B534, 0x0808B546, 0x0809B2C5u, IW, IW);
+      TIME(0x0809B2C4, 0x0809B2CE, 0x0809B305u);
+      TIME(0x0809B304, 0x0809B31C, 0x0809B311u, IW, IW);
+      TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+      TIME(0x0809B310, 0x0809B31C, 0x0809B311u, IW, IW);
+      TIME(0x0809B310, 0x0809B31C, 0x0809B31Fu, IW, IW);
+      TIME(0x0809B31E, 0x0809B320, BACK);
+      TIME(0x0808B548, 0x0808B566, 0x0808B56Bu, IW, IW);
+      TIME(0x0808B56A, 0x0808B56E, 0x0800A769u);
+    }
+  }
+#endif
 
   do {
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
@@ -282,6 +355,22 @@ bool32 MovingSpringMeetPlayers(struct MovingSpring *spring, struct Sprite *s, s3
       s32 hammer = Coll_AmyHammer_Spring(s, worldX + (spring->qOffsetX >> 8), worldY + (spring->qOffsetY >> 8),
                                          &PLAYER_AT(i));
       s32 prevX;
+
+#ifndef MATCHING
+      if (one) {
+        s32 stood = gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ;
+        TIME(0x0808B570, 0x0808B574, 0x0808B58Du);
+        TIME(0x0808B58C, 0x0808B594, stood ? 0x0808B597u : 0x0808B5A7u, IW);
+        if (stood) {
+          TIME(0x0808B596, 0x0808B598, 0x0808B5A1u);
+          TIME(0x0808B5A0, 0x0808B5A4, gStagePlayer.unk28 == (u32)s ? 0x0808B5ADu : 0x0808B5A7u, IW);
+        }
+        if (!stood || gStagePlayer.unk28 != (u32)s) {
+          TIME(0x0808B5A6, 0x0808B5A8, hammer ? 0x0808B5ADu : 0x0808B5ABu);
+          if (!hammer) TIME(0x0808B5AA, 0x0808B5AA, 0x0808B6B3u);
+        }
+      }
+#endif
 
       if (((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && (PLAYER_AT(i).unk28 == (u32)s)) || hammer) {
         u8 zone = LEVEL_TO_ZONE(gCurrentLevel);
@@ -314,12 +403,37 @@ bool32 MovingSpringMeetPlayers(struct MovingSpring *spring, struct Sprite *s, s3
 
       prevX = PLAYER_AT(i).x;
 
+#ifndef MATCHING
+      if (one) {
+        TIME(0x0808B6B2, 0x0808B6B4, 0x0808B6BDu);
+        TIME(0x0808B6BC, 0x0808B6D6, 0x0808B6DFu, IW, IW, IW);
+        TIME(0x0808B6DE, 0x0808B6E4, 0x0808B84Du);
+      }
+#endif
       MovingSpringPushBeside(s, worldX + (spring->qOffsetX >> 8), worldY + (spring->qOffsetY >> 8),
                              (struct Box *)body, &PLAYER_AT(i));
 
+#ifndef MATCHING
+      if (one) {
+        TIME(0x0808B6E6, 0x0808B706, 0x0808B70Bu, IW, IW);
+        TIME(0x0808B70A, 0x0808B70E, 0x080096B1u);
+      }
+#endif
       {
         s32 coll = sub_80096B0(s, worldX + (spring->qOffsetX >> 8), worldY + (spring->qOffsetY >> 8), &PLAYER_AT(i));
 
+#ifndef MATCHING
+        if (one) {
+          s32 sprung = (s8)gStagePlayer.unk40 == CHARSTATE_SPRING;
+          TIME(0x0808B710, 0x0808B714, 0x0808B731u);
+          TIME(0x0808B730, 0x0808B738, sprung ? 0x0808B73Bu : 0x0808B74Bu, IW);
+          if (sprung) {
+            TIME(0x0808B73A, 0x0808B73C, 0x0808B749u);
+            TIME(0x0808B748, 0x0808B748, 0x0808B74Bu, IW);
+          }
+          TIME(0x0808B74A, 0x0808B752, (coll & SOLID_SIDES) ? 0x0808B755u : 0x0808B7BDu);
+        }
+#endif
         if ((s8)PLAYER_AT(i).unk40 == CHARSTATE_SPRING) {
           PLAYER_AT(i).x = prevX;
         }
@@ -331,6 +445,15 @@ bool32 MovingSpringMeetPlayers(struct MovingSpring *spring, struct Sprite *s, s3
           PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
         }
 
+#ifndef MATCHING
+        if (one) {
+          TIME(0x0808B7BC, 0x0808B7C2, (coll & SOLID_PUSHED) ? 0x0808B823u : 0x0808B7C5u);
+          if (!(coll & SOLID_PUSHED)) {
+            TIME(0x0808B7C4, 0x0808B7C6, 0x0808B7D5u);
+            TIME(0x0808B7D4, 0x0808B7DA, (gStagePlayer.moveState & MOVESTATE_20) ? 0x0808B7DDu : 0x0808B823u, IW);
+          }
+        }
+#endif
         if (!(coll & SOLID_PUSHED)) {
           if (PLAYER_AT(i).moveState & MOVESTATE_20) {
             PLAYER_AT(i).moveState &= ~MOVESTATE_20;
@@ -342,6 +465,12 @@ bool32 MovingSpringMeetPlayers(struct MovingSpring *spring, struct Sprite *s, s3
     }
   } while (++i < gNumSingleplayerCharacters);
 
+#ifndef MATCHING
+  if (one) {
+    TIME(0x0808B822, 0x0808B82E, 0x0808B833u, IW);
+    TIME(0x0808B832, 0x0808B842, BACK);
+  }
+#endif
   return result;
 }
 
@@ -357,6 +486,40 @@ bool32 MovingSpringPushBeside(struct Sprite *s, s32 worldX, s32 worldY, struct B
 #else
   s32 qBeside;
   s32 near;
+#endif
+
+#ifndef MATCHING
+  // (for the console's time: the original's tests of the two boxes, in its order)
+  {
+    s32 l = worldX + s->hitboxes[0].left, t = worldY + s->hitboxes[0].top;
+    s32 r = worldX + s->hitboxes[0].right, b = worldY + s->hitboxes[0].bottom;
+    s32 pl = (p->x >> 8) + box->left, pt = (p->y >> 8) + box->top;
+    s32 pr = (p->x >> 8) + box->right, pb = (p->y >> 8) + box->bottom;
+    int across, meet = 0;
+    TIME(0x0808B84C, 0x0808B872, l > pl ? 0x0808B88Bu : 0x0808B875u, IW, IW, IW);
+    if (l <= pl) TIME(0x0808B874, 0x0808B884, r >= pl ? 0x0808B897u : 0x0808B887u, IW);
+    across = l <= pl && r >= pl;
+    if (!across) {
+      if (l <= pl) TIME(0x0808B886, 0x0808B888, l < pl ? 0x0808B975u : 0x0808B88Bu);
+      if (l >= pl) {
+        across = pr >= l;
+        TIME(0x0808B88A, 0x0808B894, across ? 0x0808B897u : 0x0808B975u, IW);
+      }
+    }
+    if (across) {
+      TIME(0x0808B896, 0x0808B8AE, t > pt ? 0x0808B8C7u : 0x0808B8B1u, IW, IW, IW);
+      if (t <= pt) TIME(0x0808B8B0, 0x0808B8C0, b >= pt ? 0x0808B8D3u : 0x0808B8C3u, IW);
+      meet = t <= pt && b >= pt;
+      if (!meet) {
+        if (t <= pt) TIME(0x0808B8C2, 0x0808B8C4, t < pt ? 0x0808B975u : 0x0808B8C7u);
+        if (t >= pt) {
+          meet = pb >= t;
+          TIME(0x0808B8C6, 0x0808B8D0, meet ? 0x0808B8D3u : 0x0808B975u, IW);
+        }
+      }
+    }
+    if (!meet) TIME(0x0808B974, 0x0808B980, BACK);
+  }
 #endif
 
   if (((worldX + s->hitboxes[0].left <= (p->x >> 8) + box->left
@@ -414,5 +577,7 @@ bool32 MovingSpringPushBeside(struct Sprite *s, s32 worldX, s32 worldY, struct B
 /** TaskDestructor_MovingSpring, 0x0808B984: the spring's tiles given back. */
 void TaskDestructor_MovingSpring(struct Task *t) {
   struct MovingSpring *spring = TASK_DATA(t);
+  TIME(0x0808B984, 0x0808B992, 0x08006C35u, IW, IW);
   VramFree(spring->s.graphics.dest);
+  TIME(0x0808B994, 0x0808B996, BACK);
 }
