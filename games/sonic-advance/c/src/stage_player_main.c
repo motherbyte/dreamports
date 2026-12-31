@@ -120,9 +120,12 @@ void Task_PlayerMain(void) {
           TIME(0x080455EC, 0x080455EC, 0x080455FDu);
           break;
         case 2:
+          TIME(0x080455EE, 0x080455F2, 0x08048FCDu);
           PlayerKnucklesMove(p);
+          TIME(0x080455F4, 0x080455F4, 0x080455FDu);
           break;
         case 3:
+          TIME(0x080455F6, 0x080455FA, 0x08049779u);
           PlayerAmyMove(p);
           break;
       }

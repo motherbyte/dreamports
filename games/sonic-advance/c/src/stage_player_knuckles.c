@@ -94,16 +94,27 @@ bool32 CreateSwimmingBubbles(struct StagePlayer *p);
     (p)->moveState &= ~1;   \
   }
 
-/** Under water in his jump's fall, he comes to float. */
-#define FLOAT_IF_IN_WATER(p)                               \
-  if ((p)->moveState & 0x1000) {                           \
-    if (((p)->moveState & 0x40) && (p)->speedAirY >= 0) {  \
-      (p)->unk3D = AIR_FLOAT;                              \
-      (p)->moveState &= ~0x14;                             \
-      (p)->unk40 = POSE_FLOAT;                             \
-      CreateFloatSplash(p);                                \
-    }                                                      \
+/** Under water in his jump's fall, he comes to float. Its instructions are from `at` to the call at `last`. */
+#define FLOAT_IF_IN_WATER(p, at, last)                                                       \
+  TIME((at), (at) + 0xA, ((p)->moveState & 0x1000) ? (at) + 0xD : (last) + 5, IW);           \
+  if ((p)->moveState & 0x1000) {                                                             \
+    TIME((at) + 0xC, (at) + 0x12, ((p)->moveState & 0x40) ? (at) + 0x15 : (last) + 5);       \
+    FLOAT_TIME_FALLING(p, at, last);                                                         \
+    if (((p)->moveState & 0x40) && (p)->speedAirY >= 0) {                                    \
+      (p)->unk3D = AIR_FLOAT;                                                                \
+      (p)->moveState &= ~0x14;                                                               \
+      (p)->unk40 = POSE_FLOAT;                                                               \
+      TIME((at) + 0x1C, (last) + 2, 0x080492B1u, IW, IW, IW, IW);                            \
+      CreateFloatSplash(p);                                                                  \
+    }                                                                                        \
   }
+#ifdef MATCHING
+#define FLOAT_TIME_FALLING(p, at, last)
+#else
+#define FLOAT_TIME_FALLING(p, at, last)                                                      \
+  if ((p)->moveState & 0x40)                                                                 \
+  TIME((at) + 0x14, (at) + 0x1A, (p)->speedAirY < 0 ? (last) + 5 : (at) + 0x1D, IW)
+#endif
 
 /** PlayerGlideLand, 0x08042E90: Knuckles on the ground out of his glide or off a wall: his box back to its full size,
  *  his feet kept where they were if he was curled up, and his air moves over. */
@@ -967,15 +978,35 @@ void PlayerKnucklesGlideSpeed(struct StagePlayer *p) {
 bool32 PlayerKnucklesPunch(struct StagePlayer *p) {
   s32 speed;
 
+#ifndef MATCHING
+  TIME(0x08048AA8, 0x08048AB4, (p->moveState & 0x400) ? 0x08048AD5u : 0x08048AB7u, IW);
+  if (!(p->moveState & 0x400)) {
+    TIME(0x08048AB6, 0x08048ABE, (s8)(p->unk14 + 64) <= 0 ? 0x08048AD5u : 0x08048AC1u, IW);
+    if ((s8)(p->unk14 + 64) > 0) {
+      TIME(0x08048AC0, 0x08048AC6, (p->moveState & 0x20) ? 0x08048AD5u : 0x08048AC9u);
+      if (!(p->moveState & 0x20)) {
+        TIME(0x08048AC8, 0x08048AD2, (p->unk3A & ATTACK_BUTTON) ? 0x08048ADDu : 0x08048AD5u, IW, IW);
+      }
+    }
+  }
+#endif
   if ((p->moveState & 0x400) || (s8)(p->unk14 + 64) <= 0 || (p->moveState & 0x20) || !(p->unk3A & ATTACK_BUTTON)) {
+    TIME(0x08048AD4, 0x08048AD6, 0x08048B03u);
+    TIME(0x08048B02, 0x08048B02, BACK);
     return FALSE;
   }
 
+  TIME(0x08048ADC, 0x08048AE6, (p->moveState & 1) ? 0x08048AE9u : 0x08048AEBu);
+#ifndef MATCHING
+  if (p->moveState & 1) TIME(0x08048AE8, 0x08048AE8, 0x08048AEBu);
+#endif
   speed = 0x300;
   if (p->moveState & 1) speed = -speed;
   p->speedGroundX += speed;
   p->unk3E++;
   p->unk40 = POSE_PUNCH;
+  TIME(0x08048AEA, 0x08048B00, 0x08048B03u, IW, IW, IW, IW, IW);
+  TIME(0x08048B02, 0x08048B02, BACK);
   return TRUE;
 }
 
@@ -1026,58 +1057,163 @@ bool32 PlayerKnucklesUppercut(struct StagePlayer *p) {
 /** PlayerKnucklesAttack, 0x08048C08: his punches by how far into them he is, a press during one kept for the next.
  *  Gives how far into them he is, 0 when he isn't. */
 s32 PlayerKnucklesAttack(struct StagePlayer *p) {
+#ifndef MATCHING
+  s32 punch = (s8)p->unk3E;
+
+  TIME(0x08048C08, 0x08048C16, punch == 1 ? 0x08048C39u : 0x08048C19u, IW);
+  if (punch > 1) {
+    TIME(0x08048C18, 0x08048C1A, 0x08048C23u);
+    TIME(0x08048C22, 0x08048C24, punch == 2 ? 0x08048C51u : 0x08048C27u);
+    if (punch != 2) TIME(0x08048C26, 0x08048C28, punch == 3 ? 0x08048C6Du : 0x08048C2Bu);
+    if (punch > 3) TIME(0x08048C2A, 0x08048C2A, 0x08048C75u);
+  } else if (punch < 1) {
+    TIME(0x08048C18, 0x08048C1A, 0x08048C1Du);
+    TIME(0x08048C1C, 0x08048C1E, punch == 0 ? 0x08048C2Du : 0x08048C21u);
+    if (punch < 0) TIME(0x08048C20, 0x08048C20, 0x08048C75u);
+  }
+#endif
   switch ((s8)p->unk3E) {
     case 0:
+      TIME(0x08048C2C, 0x08048C30, 0x08048AA9u);
       PlayerKnucklesPunch(p);
+      TIME(0x08048C32, 0x08048C36, 0x08048C77u, IW);
+      TIME(0x08048C76, 0x08048C7A, BACK);
       return (s8)p->unk3E;
     case 1:
-      if (p->unk3A & ATTACK_BUTTON) p->unk3F = 1;
+      TIME(0x08048C38, 0x08048C42, (p->unk3A & ATTACK_BUTTON) ? 0x08048C45u : 0x08048C33u, IW, IW);
+      if (p->unk3A & ATTACK_BUTTON) {
+        p->unk3F = 1;
+        TIME(0x08048C44, 0x08048C4A, 0x08048C33u, IW);
+      }
+      TIME(0x08048C32, 0x08048C36, 0x08048C77u, IW);
+      TIME(0x08048C76, 0x08048C7A, BACK);
       return (s8)p->unk3E;
     case 2:
-      if (p->unk3A & ATTACK_BUTTON) p->unk3F = 1;
+      TIME(0x08048C50, 0x08048C5A, (p->unk3A & ATTACK_BUTTON) ? 0x08048C5Du : 0x08048C33u, IW, IW);
+      if (p->unk3A & ATTACK_BUTTON) {
+        p->unk3F = 1;
+        TIME(0x08048C5C, 0x08048C64, 0x08048C33u, IW);
+      }
+      TIME(0x08048C32, 0x08048C36, 0x08048C77u, IW);
+      TIME(0x08048C76, 0x08048C7A, BACK);
       return (s8)p->unk3E;
     case 3:
+      TIME(0x08048C6C, 0x08048C70, 0x08048B05u);
       PlayerKnucklesUppercut(p);
+      TIME(0x08048C72, 0x08048C72, 0x08048C33u);
+      TIME(0x08048C32, 0x08048C36, 0x08048C77u, IW);
+      TIME(0x08048C76, 0x08048C7A, BACK);
       return (s8)p->unk3E;
   }
+  TIME(0x08048C74, 0x08048C74, 0x08048C77u);
+  TIME(0x08048C76, 0x08048C7A, BACK);
   return 0;
 }
 
 /** PlayerKnucklesGroundMove, 0x08048C7C: his step on the ground: running, or in his punches, his run easing off by 96
  *  a frame and the walls stopping him. In a game of mode 6 he has no punches. */
 void PlayerKnucklesGroundMove(struct StagePlayer *p) {
+  TIME(0x08048C7C, 0x08048C8A, (s8)p->unk3E != 0 ? 0x08048CDDu : 0x08048C8Du, IW);
   if ((s8)p->unk3E == 0) {
+    TIME(0x08048C8C, 0x08048C92, gGameMode == 6 ? 0x08048C9Fu : 0x08048C95u, IW);
+#ifndef MATCHING
+    if (gGameMode != 6) TIME(0x08048C94, 0x08048C98, 0x08048C09u);
+#endif
     if (gGameMode == 6 || PlayerKnucklesAttack(p) == 0) {
-      if (PlayerCheckJump(p) || PlayerCheckCrouchOrRoll(p)) return;
+#ifndef MATCHING
+      if (gGameMode != 6) TIME(0x08048C9A, 0x08048C9C, 0x08048C9Fu);
+#endif
+      TIME(0x08048C9E, 0x08048CA2, 0x08044071u);
+      if (PlayerCheckJump(p)) {
+        TIME(0x08048CA4, 0x08048CA6, 0x08048D3Bu);
+        TIME(0x08048D3A, 0x08048D3E, BACK);
+        return;
+      }
+      TIME(0x08048CA4, 0x08048CA6, 0x08048CA9u);
+      TIME(0x08048CA8, 0x08048CAC, 0x0804421Du);
+      if (PlayerCheckCrouchOrRoll(p)) {
+        TIME(0x08048CAE, 0x08048CB0, 0x08048D3Bu);
+        TIME(0x08048D3A, 0x08048D3E, BACK);
+        return;
+      }
+      TIME(0x08048CAE, 0x08048CB0, 0x08048CB3u);
+      TIME(0x08048CB2, 0x08048CB6, 0x08046F79u);
       PlayerApplySlopeForce(p);
+      TIME(0x08048CB8, 0x08048CBC, 0x08044F49u);
       PlayerGroundAccel(p);
     }
+#ifndef MATCHING
+    else {
+      TIME(0x08048C9A, 0x08048C9C, 0x08048CBFu);
+    }
+#endif
+    TIME(0x08048CBE, 0x08048CC2, 0x08043E8Du);
     PlayerClampToStageBounds(p);
+    TIME(0x08048CC4, 0x08048CC8, 0x080470B5u);
     PlayerUpdatePosition(p);
+    TIME(0x08048CCA, 0x08048CCE, 0x0804386Du);
     PlayerFloorCollision(p);
+    TIME(0x08048CD0, 0x08048CD4, 0x080471A1u);
     PlayerCheckSlopeFall(p);
+    TIME(0x08048CD6, 0x08048CD6, 0x08048D3Bu);
   } else {
+    TIME(0x08048CDC, 0x08048CE0, 0x08046F79u);
     PlayerApplySlopeForce(p);
+    TIME(0x08048CE2, 0x08048CE8, gGameMode == 6 ? 0x08048D23u : 0x08048CEBu, IW);
+#ifndef MATCHING
+    if (gGameMode != 6) TIME(0x08048CEA, 0x08048CEE, 0x08048C09u);
+#endif
     if (gGameMode != 6 && PlayerKnucklesAttack(p) != 3) {
       s32 speed = p->speedGroundX;
 
+      TIME(0x08048CF0, 0x08048CF2, 0x08048CF5u);
+      TIME(0x08048CF4, 0x08048CFA, speed > 0 ? 0x08048CFDu : 0x08048D09u, IW);
       if (speed > 0) {
         speed -= 96;
+        TIME(0x08048CFC, 0x08048D00, speed < 0 ? 0x08048D03u : 0x08048D15u);
+#ifndef MATCHING
+        if (speed < 0) TIME(0x08048D02, 0x08048D02, 0x08048D13u);
+        if (speed < 0) TIME(0x08048D12, 0x08048D12, 0x08048D15u);
+#endif
         if (speed < 0) speed = 0;
         p->speedGroundX = speed;
+        TIME(0x08048D14, 0x08048D14, 0x08048D17u, IW);
       } else if (speed < 0) {
         speed += 96;
+        TIME(0x08048D08, 0x08048D0A, 0x08048D0Du);
+        TIME(0x08048D0C, 0x08048D10, speed > 0 ? 0x08048D13u : 0x08048D15u);
+#ifndef MATCHING
+        if (speed > 0) TIME(0x08048D12, 0x08048D12, 0x08048D15u);
+#endif
         if (speed > 0) speed = 0;
         p->speedGroundX = speed;
+        TIME(0x08048D14, 0x08048D14, 0x08048D17u, IW);
       }
+#ifndef MATCHING
+      else {
+        TIME(0x08048D08, 0x08048D0A, 0x08048D17u);
+      }
+#endif
+      TIME(0x08048D16, 0x08048D1A, 0x08047079u);
       PlayerSetSpeedFromGround(p);
+      TIME(0x08048D1C, 0x08048D20, 0x08043D0Du);
       PlayerGroundCollisionWall(p);
     }
+#ifndef MATCHING
+    else if (gGameMode != 6) {
+      TIME(0x08048CF0, 0x08048CF2, 0x08048D23u);
+    }
+#endif
+    TIME(0x08048D22, 0x08048D26, 0x08043E8Du);
     PlayerClampToStageBounds(p);
+    TIME(0x08048D28, 0x08048D2C, 0x080470B5u);
     PlayerUpdatePosition(p);
+    TIME(0x08048D2E, 0x08048D32, 0x0804386Du);
     PlayerFloorCollision(p);
+    TIME(0x08048D34, 0x08048D38, 0x080471A1u);
     PlayerCheckSlopeFall(p);
   }
+  TIME(0x08048D3A, 0x08048D3E, BACK);
 }
 
 /** PlayerKnucklesFloat, 0x08048D40: a frame of his float: up to the water's surface and held there, his air back to
@@ -1119,96 +1255,188 @@ void PlayerKnucklesFloat(struct StagePlayer *p) {
 /** PlayerKnucklesAirMove, 0x08048E00: his step in the air, uncurled, by what he does there: falling, gliding,
  *  sliding, on a wall, or floating, which he comes to as he falls under water. */
 void PlayerKnucklesAirMove(struct StagePlayer *p) {
+  TIME(0x08048E00, 0x08048E0E, (s8)p->unk3D != AIR_JUMP ? 0x08048EC9u : 0x08048E11u, IW);
+#ifndef MATCHING
+  if ((s8)p->unk3D != AIR_JUMP) TIME(0x08048EC8, 0x08048ECA, (s8)p->unk3D < AIR_FLOAT ? 0x08048ECDu : 0x08048F85u);
+#endif
   if ((s8)p->unk3D == AIR_JUMP) {
+    TIME(0x08048E10, 0x08048E14, 0x08047239u);
     PlayerUpdateAirInput(p);
+    TIME(0x08048E16, 0x08048E1A, 0x0804724Du);
     PlayerUpdateAirTimer(p);
+    TIME(0x08048E1C, 0x08048E28, (s8)p->unk3E != 0 ? 0x08048E71u : 0x08048E2Bu, IW);
     if ((s8)p->unk3E == 0) {
+      TIME(0x08048E2A, 0x08048E2E, 0x0804463Du);
       PlayerAirControl(p);
-      FLOAT_IF_IN_WATER(p);
+      FLOAT_IF_IN_WATER(p, 0x08048E30u, 0x08048E64u);
+      TIME(0x08048E68, 0x08048E6C, 0x0804456Du);
       PlayerAirGravity(p);
+      TIME(0x08048E6E, 0x08048E6E, 0x08048EA9u);
     } else {
-      FLOAT_IF_IN_WATER(p);
+      FLOAT_IF_IN_WATER(p, 0x08048E70u, 0x08048EA4u);
     }
+    TIME(0x08048EA8, 0x08048EAC, 0x08043E8Du);
     PlayerClampToStageBounds(p);
+    TIME(0x08048EAE, 0x08048EB2, 0x080470B5u);
     PlayerUpdatePosition(p);
+    TIME(0x08048EB4, 0x08048EB8, 0x08047101u);
     PlayerApplyGravity(p);
+    TIME(0x08048EBA, 0x08048EBE, 0x080471F1u);
     PlayerUpdateAirRotation(p);
+    TIME(0x08048EC0, 0x08048EC4, 0x08042E09u);
     PlayerAirCollision(p);
+    TIME(0x08048EC6, 0x08048EC6, 0x08048FC7u);
   } else if ((s8)p->unk3D < AIR_FLOAT) {
+    TIME(0x08048ECC, 0x08048ED0, 0x08047239u);
     PlayerUpdateAirInput(p);
+    TIME(0x08048ED2, 0x08048ED6, 0x0804724Du);
     PlayerUpdateAirTimer(p);
+    TIME(0x08048ED8, 0x08048EDE, (s8)p->unk3D != AIR_FALL ? 0x08048F19u : 0x08048EE1u, IW);
     if ((s8)p->unk3D == AIR_FALL) {
-      FLOAT_IF_IN_WATER(p);
+      FLOAT_IF_IN_WATER(p, 0x08048EE0u, 0x08048F14u);
     }
+    TIME(0x08048F18, 0x08048F1C, 0x0804894Du);
     PlayerKnucklesGlideSpeed(p);
+    TIME(0x08048F1E, 0x08048F22, 0x08043E8Du);
     PlayerClampToStageBounds(p);
+    TIME(0x08048F24, 0x08048F28, 0x080470B5u);
     PlayerUpdatePosition(p);
+#ifndef MATCHING
+    TIME(0x08048F2A, 0x08048F36, (u8)p->unk3D > 6 ? 0x08048FC7u : 0x08048F39u, IW);
+    if ((u8)p->unk3D <= 6) {
+      static const u32 cases[] = { 0x08048FC7, 0x08048F65, 0x08048F6D, 0x08048F75, 0x08048F7D, 0x08048FC7, 0x08048FC7 };
+      TIME(0x08048F38, 0x08048F40, cases[(u8)p->unk3D], ROM);
+    }
+#endif
     switch ((s8)p->unk3D) {
       case AIR_JUMP:
         break;
       case AIR_GLIDE:
+        TIME(0x08048F64, 0x08048F68, 0x080481FDu);
         PlayerKnucklesGlide(p);
+        TIME(0x08048F6A, 0x08048F6A, 0x08048FC7u);
         break;
       case AIR_FALL:
+        TIME(0x08048F6C, 0x08048F70, 0x08048499u);
         PlayerKnucklesGlideFall(p);
+        TIME(0x08048F72, 0x08048F72, 0x08048FC7u);
         break;
       case AIR_SLIDE:
+        TIME(0x08048F74, 0x08048F78, 0x08048599u);
         PlayerKnucklesSlide(p);
+        TIME(0x08048F7A, 0x08048F7A, 0x08048FC7u);
         break;
       case AIR_CLIMB:
+        TIME(0x08048F7C, 0x08048F80, 0x080486B5u);
         PlayerKnucklesClimb(p);
+        TIME(0x08048F82, 0x08048F82, 0x08048FC7u);
         break;
       case AIR_CLIMB_OVER:
         break;
       case 6:
         break;
     }
-  } else if (PlayerCheckCrouchOrRoll(p)) {
-    p->speedAirY >>= 1;
-    p->unk3D = AIR_JUMP;
   } else {
-    PlayerAirGravity(p);
-    PlayerClampToStageBounds(p);
-    PlayerUpdatePosition(p);
-    PlayerKnucklesFloat(p);
-    PlayerApplyGravity(p);
-    PlayerUpdateAirRotation(p);
-    PlayerAirCollision(p);
+    TIME(0x08048F84, 0x08048F88, 0x0804421Du);
+    if (PlayerCheckCrouchOrRoll(p)) {
+      p->speedAirY >>= 1;
+      p->unk3D = AIR_JUMP;
+      TIME(0x08048F8A, 0x08048F8C, 0x08048F8Fu);
+      TIME(0x08048F8E, 0x08048F9A, 0x08048FC7u, IW, IW, IW);
+    } else {
+      TIME(0x08048F8A, 0x08048F8C, 0x08048F9Du);
+      TIME(0x08048F9C, 0x08048FA0, 0x0804456Du);
+      PlayerAirGravity(p);
+      TIME(0x08048FA2, 0x08048FA6, 0x08043E8Du);
+      PlayerClampToStageBounds(p);
+      TIME(0x08048FA8, 0x08048FAC, 0x080470B5u);
+      PlayerUpdatePosition(p);
+      TIME(0x08048FAE, 0x08048FB2, 0x08048D41u);
+      PlayerKnucklesFloat(p);
+      TIME(0x08048FB4, 0x08048FB8, 0x08047101u);
+      PlayerApplyGravity(p);
+      TIME(0x08048FBA, 0x08048FBE, 0x080471F1u);
+      PlayerUpdateAirRotation(p);
+      TIME(0x08048FC0, 0x08048FC4, 0x08042E09u);
+      PlayerAirCollision(p);
+    }
   }
+  TIME(0x08048FC6, 0x08048FCA, BACK);
 }
 
 /** PlayerKnucklesMove, 0x08048FCC: a frame of Knuckles's movement by whether he's in the air and whether he's curled
  *  up: on the ground, in the air, rolling, and jumping, out of which he comes to float under water. */
 void PlayerKnucklesMove(struct StagePlayer *p) {
+#ifndef MATCHING
+  u32 step = p->moveState & 6;
+
+  TIME(0x08048FCC, 0x08048FD8, step == 2 ? 0x08048FF7u : 0x08048FDBu, IW);
+  if (step == 0) {
+    TIME(0x08048FDA, 0x08048FDC, 0x08048FDFu);
+    TIME(0x08048FDE, 0x08048FE0, 0x08048FEFu);
+  } else if (step != 2) {
+    TIME(0x08048FDA, 0x08048FDC, 0x08048FE5u);
+    TIME(0x08048FE4, 0x08048FE6, step == 4 ? 0x08048FFFu : 0x08048FE9u);
+    if (step == 6) TIME(0x08048FE8, 0x08048FEA, 0x0804903Bu);
+  }
+#endif
   switch (p->moveState & 6) {
     case 0:
+      TIME(0x08048FEE, 0x08048FF2, 0x08048C7Du);
       PlayerKnucklesGroundMove(p);
+      TIME(0x08048FF4, 0x08048FF4, 0x080490ADu);
       break;
     case 2:
+      TIME(0x08048FF6, 0x08048FFA, 0x08048E01u);
       PlayerKnucklesAirMove(p);
+      TIME(0x08048FFC, 0x08048FFC, 0x080490ADu);
       break;
     case 4:
+      TIME(0x08048FFE, 0x08049002, 0x08047239u);
       PlayerUpdateAirInput(p);
+      TIME(0x08049004, 0x08049008, 0x0804724Du);
       PlayerUpdateAirTimer(p);
-      if (PlayerCheckCrouchOrRoll(p)) break;
+      TIME(0x0804900A, 0x0804900E, 0x0804421Du);
+      if (PlayerCheckCrouchOrRoll(p)) {
+        TIME(0x08049010, 0x08049012, 0x080490ADu);
+        break;
+      }
+      TIME(0x08049010, 0x08049012, 0x08049015u);
+      TIME(0x08049014, 0x08049018, 0x08046FE5u);
       PlayerRollSlopeForce(p);
+      TIME(0x0804901A, 0x0804901E, 0x08043DA9u);
       PlayerRollDecel(p);
+      TIME(0x08049020, 0x08049024, 0x08043E8Du);
       PlayerClampToStageBounds(p);
+      TIME(0x08049026, 0x0804902A, 0x080470B5u);
       PlayerUpdatePosition(p);
+      TIME(0x0804902C, 0x08049030, 0x0804386Du);
       PlayerFloorCollision(p);
+      TIME(0x08049032, 0x08049036, 0x080471A1u);
       PlayerCheckSlopeFall(p);
+      TIME(0x08049038, 0x08049038, 0x080490ADu);
       break;
     case 6:
+      TIME(0x0804903A, 0x0804903E, 0x08047239u);
       PlayerUpdateAirInput(p);
+      TIME(0x08049040, 0x08049044, 0x0804724Du);
       PlayerUpdateAirTimer(p);
+      TIME(0x08049046, 0x0804904A, 0x0804463Du);
       PlayerAirControl(p);
-      FLOAT_IF_IN_WATER(p);
+      FLOAT_IF_IN_WATER(p, 0x0804904Cu, 0x08049084u);
+      TIME(0x08049088, 0x0804908C, 0x0804456Du);
       PlayerAirGravity(p);
+      TIME(0x0804908E, 0x08049092, 0x08043E8Du);
       PlayerClampToStageBounds(p);
+      TIME(0x08049094, 0x08049098, 0x080470B5u);
       PlayerUpdatePosition(p);
+      TIME(0x0804909A, 0x0804909E, 0x08047101u);
       PlayerApplyGravity(p);
+      TIME(0x080490A0, 0x080490A4, 0x080471F1u);
       PlayerUpdateAirRotation(p);
+      TIME(0x080490A6, 0x080490AA, 0x08042E09u);
       PlayerAirCollision(p);
       break;
   }
+  TIME(0x080490AC, 0x080490B0, BACK);
 }

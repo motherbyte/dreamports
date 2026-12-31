@@ -6,7 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "spring.h"
-#include "time.h"
+#include "time_objects.h"
 #include "extra_hooks.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -535,23 +535,36 @@ void Task_Spring_Big_Up(void) {
   s32 i;
 
   i = 0;
+  TIME(0x08022290, 0x080222A4, 0x080222A7u, IW, IW, IW);
   do {
     bool32 res;
 
+    TIME_PICK(i, 0x080222A6, 0x080222AA);
+    TIME(0x080222AE, 0x080222B6, 0x08022A85u);
     res = sub_8022AB4(s, me, spring, PLAYER(i));
 
+    TIME(0x080222B8, 0x080222BA, res ? 0x080222BDu : 0x080222C5u);
     if (res) {
       gCurTask->main = CODE(Task_8022354);
+      TIME(0x080222BC, 0x080222C2, 0x080222C5u, IW, IW);
     }
+    TIME(0x080222C4, 0x080222D0, i + 1 < (s8)gUnknown_03005088 ? 0x080222A7u : 0x080222D3u, IW);
   } while (++i < (s8)gUnknown_03005088);
 
+  TIME(0x080222D2, 0x080222DE, (u16)(s->x + 128) > 240 + 256 ? 0x080222F7u : 0x080222E1u, IW);
+  TIME_RANGE(s->x, s->y, 0x080222E0, 0x080222E8, 1, 0x080222EA, 0x080222F4, 1, 0x080222F7u, 0x08022319u);
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x080222F6, 0x08022300, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08022302, 0x08022302, 0x0802231Fu);
+    TIME(0x0802231E, 0x08022322, BACK);
     return;
   }
 
+  TIME(0x08022318, 0x0802231C, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0802231E, 0x08022322, BACK);
 }
 
 /** Task_8022354, 0x08022324: a frame of a big spring on a slope while it bounces, at rest again once it's over. */

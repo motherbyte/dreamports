@@ -8,6 +8,8 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "marble_track.h"
+#include "time_marble_track.h"
+#include "time_objects.h"
 
 s32 Div(s32 num, s32 denom);
 void VramFree(void *addr);
@@ -154,6 +156,26 @@ void CreateEntity_MarbleTrack_Dir(struct MapEntity *me, u16 regionX, u16 regionY
   SET_MAP_ENTITY_INITIALIZED(me);
 }
 
+// (for the console's time: what each choice of a turn's task came to for the character `i`, and what it multiplies)
+#define TURN_TIME(i, ...)                                                                                            \
+  TIME_WALK(marbleTurnRuns, at,                                                                                      \
+            TIME_IF(TIME_FIRST, (i) == 0) | TIME_IF(TIME_MORE, (i) + 1 < (s8)gUnknown_03005088)                      \
+             | TIME_IF(MARBLE_TURN_DEAD, PLAYER_AT(i).moveState & MOVESTATE_DEAD)                                    \
+             | TIME_IF(MARBLE_TURN_CARRIED, GET_BIT(dir->carrying, i))                                               \
+             | TIME_IF(MARBLE_TURN_SAME, (s8)PLAYER_AT(i).unk6D[0] == dir->number)                                   \
+             | TIME_IF(MARBLE_TURN_ENDED, dir->frame[i] >= dir->frames)                                              \
+             | TIME_IF(MARBLE_TURN_LATER, (s8)PLAYER_AT(i).unk6D[0] > dir->number)                                   \
+             | TIME_IF(MARBLE_TURN_HELD, PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)                             \
+             | TIME_IF(MARBLE_TURN_EARLIER, (s8)PLAYER_AT(i).unk6D[0] < dir->number)                                 \
+             | TIME_IF(MARBLE_TURN_NUMBERED, dir->number != 0)                                                       \
+             | TIME_IF(MARBLE_TURN_IN_LEFT, atX - DIR_REACH_X <= (PLAYER_AT(i).x >> 8))                           \
+             | TIME_IF(MARBLE_TURN_IN_RIGHT, atX + DIR_REACH_X >= (PLAYER_AT(i).x >> 8))                          \
+             | TIME_IF(MARBLE_TURN_IN_TOP, atY - DIR_REACH_Y <= (PLAYER_AT(i).y >> 8))                            \
+             | TIME_IF(MARBLE_TURN_IN_BOTTOM, atY + DIR_REACH_Y >= (PLAYER_AT(i).y >> 8))                         \
+             | TIME_IF(MARBLE_TURN_BUSY, dir->carrying & 0x3)                                                        \
+             | TIME_IF(TIME_OFF_ACROSS, (u16)(screenX + 128) > 240 + 256)                                            \
+             | TIME_IF(TIME_OFF_UP, screenY + 128 < 0) | TIME_IF(TIME_OFF_DOWN, screenY > 160 + 128), ##__VA_ARGS__)
+
 /** Task_MarbleTrack_Dir, 0x08081F60: the turn carrying each character alive it has, still in its run's piece, along
  *  its line from where it caught them, a step each frame, until its frames are over, when it gives them their
  *  controls back, stopped, and lets them go; one a later piece has taken it lets go of. It catches a character an
@@ -173,14 +195,23 @@ void Task_MarbleTrack_Dir(void) {
   screenX = worldX - gStageCamera.x;
   screenY = worldY - gStageCamera.y;
 
+#ifndef MATCHING
+  // (for the macro of the console's time, as the console's stack can't move a local that a macro names)
+  s32 atX = worldX, atY = worldY;
+#endif
+  TIME_WALK_FROM(at, 0x08081F60);
   i = 0;
   do {
+    TURN_TIME(i, dir->distance[0]);
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       if (GET_BIT(dir->carrying, i)) {
         if ((s8)PLAYER_AT(i).unk6D[0] == dir->number) {
           s32 x, y;
 
+          TIME_DIV(dir->distance[0] * dir->frame[i], dir->frames);
           x = Div(dir->distance[0] * dir->frame[i], dir->frames);
+          TURN_TIME(i, dir->distance[1]);
+          TIME_DIV(dir->distance[1] * dir->frame[i], dir->frames);
           y = Div(dir->distance[1] * dir->frame[i], dir->frames);
 
           PLAYER_AT(i).x = (dir->startX[i] + x) << 8;
@@ -190,6 +221,7 @@ void Task_MarbleTrack_Dir(void) {
           PLAYER_AT(i).speedAirY = PLAYER_AT(i).y - dir->lastY[i];
 
           if ((++dir->frame[i] >= dir->frames) || ((s8)PLAYER_AT(i).unk6D[0] > dir->number)) {
+            TURN_TIME(i);
             if ((s8)PLAYER_AT(i).unk6D[0] == dir->number) {
               PLAYER_AT(i).moveState &= ~MOVESTATE_IGNORE_INPUT;
               PLAYER_AT(i).unk38 |= (BUTTON_JUMP | BUTTON_ATTACK);
@@ -201,6 +233,7 @@ void Task_MarbleTrack_Dir(void) {
             }
             CLEAR_BIT(dir->carrying, i);
           } else {
+            TURN_TIME(i);
             PLAYER_AT(i).moveState |= MOVESTATE_IGNORE_INPUT;
             PLAYER_AT(i).unk38 |= (BUTTON_JUMP | BUTTON_ATTACK);
             PLAYER_AT(i).moveState |= MOVESTATE_IA_OVERRIDE;
@@ -209,6 +242,7 @@ void Task_MarbleTrack_Dir(void) {
             PLAYER_AT(i).unk38 = 0;
             PLAYER_AT(i).unk3A = 0;
             SET_HEIGHT(&PLAYER_AT(i), 6, 14);
+            TURN_TIME(i);
             SET_BIT(dir->carrying, i);
           }
 
@@ -238,8 +272,10 @@ void Task_MarbleTrack_Dir(void) {
             PLAYER_AT(i).unk3A = 0;
 
             SET_HEIGHT(&PLAYER_AT(i), 6, 14);
+            TURN_TIME(i);
 
             m4aSongNumStart(SE_SPRING);
+            TURN_TIME(i);
 
             SET_BIT(dir->carrying, i);
 
@@ -251,10 +287,12 @@ void Task_MarbleTrack_Dir(void) {
     }
   } while (++i < (s8)gUnknown_03005088);
 
+  TURN_TIME(0);
   if (!(dir->carrying & 0x3)) {
     if (IS_OUT_OF_CAM_RANGE(screenX, screenY)) {
       SET_MAP_ENTITY_NOT_INITIALIZED(me, dir->base.meX);
       TaskDestroy(gCurTask);
+      TURN_TIME(0);
       return;
     }
   }
@@ -476,6 +514,23 @@ void CreateEntity_MarbleTrack_Exit(struct MapEntity *me, u16 regionX, u16 region
   UpdateSpriteAnimation(s);
 }
 
+// (for the console's time: what each choice of an end's task came to for the character `i`, `small` whether they'd shrink too far)
+#define EXIT_TIME(i, small)                                                                                \
+  TIME_WALK(marbleExitRuns, at,                                                                            \
+            TIME_IF(TIME_FIRST, (i) == 0) | TIME_IF(TIME_MORE, (i) + 1 < (s8)gUnknown_03005088)            \
+             | TIME_IF(MARBLE_EXIT_LEFT, end->left != 0)                                                   \
+             | TIME_IF(MARBLE_EXIT_DEAD, PLAYER_AT(i).moveState & MOVESTATE_DEAD)                          \
+             | TIME_IF(MARBLE_EXIT_CARRIED, GET_BIT(end->carrying, i)) | TIME_IF(MARBLE_EXIT_SMALL, small) \
+             | TIME_IF(MARBLE_EXIT_FALLING, PLAYER_AT(i).speedAirY > 0)                                    \
+             | TIME_IF(MARBLE_EXIT_TRACKED, (s8)PLAYER_AT(i).unk6D[0] != MARBLE_NONE)                      \
+             | TIME_IF(MARBLE_EXIT_IN_LEFT, fromX <= (PLAYER_AT(i).x >> 8))                     \
+             | TIME_IF(MARBLE_EXIT_IN_RIGHT, fromX + EXIT_REACH >= (PLAYER_AT(i).x >> 8))       \
+             | TIME_IF(MARBLE_EXIT_IN_TOP, atY - EXIT_REACH <= (PLAYER_AT(i).y >> 8))                   \
+             | TIME_IF(MARBLE_EXIT_IN_BOTTOM, atY + EXIT_REACH >= (PLAYER_AT(i).y >> 8))                \
+             | TIME_IF(MARBLE_EXIT_IGNORING, PLAYER_AT(i).moveState & MOVESTATE_IGNORE_INPUT)              \
+             | TIME_IF(TIME_OFF_ACROSS, (u16)(screenX + 128) > 240 + 256)                                  \
+             | TIME_IF(TIME_OFF_UP, screenY + 128 < 0) | TIME_IF(TIME_OFF_DOWN, screenY > 160 + 128))
+
 /** Task_MarbleTrack_Exit, 0x080834F8: the end throwing each character alive it has up, slowing as they rise, where
  *  it caught them across, shrinking to 176/256 of their size, until they start to fall, when they're curled up, no
  *  longer flying or boosting, at their full size, with their controls back, and it lets them go. It catches a
@@ -506,6 +561,11 @@ void Task_MarbleTrack_Exit(void) {
     boxFrom = 0;
   }
 
+#ifndef MATCHING
+  // (for the macro of the console's time, as the console's stack can't move a local that a macro names)
+  s32 fromX = worldX + boxFrom, atY = worldY;
+#endif
+  TIME_WALK_FROM(at, 0x080834F8);
   i = 0;
   do {
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
@@ -517,6 +577,7 @@ void Task_MarbleTrack_Exit(void) {
         PLAYER_AT(i).x = end->thrownX[i];
         PLAYER_AT(i).unk54 -= SCALE_STEP;
 
+        EXIT_TIME(i, (s16)PLAYER_AT(i).unk54 < SCALE_IN_TRACK);
         if ((s16)PLAYER_AT(i).unk54 < SCALE_IN_TRACK) {
           PLAYER_AT(i).unk54 = SCALE_IN_TRACK;
         }
@@ -527,6 +588,7 @@ void Task_MarbleTrack_Exit(void) {
 
         if (PLAYER_AT(i).speedAirY > 0) {
           Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+          EXIT_TIME(i, FALSE);
           PLAYER_AT(i).unk40 = CHARSTATE_SPINATTACK;
           PLAYER_AT(i).moveState &= ~MOVESTATE_IGNORE_INPUT;
           PLAYER_AT(i).unk38 |= (BUTTON_JUMP | BUTTON_ATTACK);
@@ -537,6 +599,7 @@ void Task_MarbleTrack_Exit(void) {
           PLAYER_AT(i).itemEffect &= ~ITEM_EFFECT_TELEPORT;
         }
       } else {
+        EXIT_TIME(i, FALSE);
         if ((s8)PLAYER_AT(i).unk6D[0] != MARBLE_NONE) {
           if ((worldX + boxFrom <= (PLAYER_AT(i).x >> 8)) && (worldX + boxFrom + EXIT_REACH >= (PLAYER_AT(i).x >> 8))
               && (worldY - EXIT_REACH <= (PLAYER_AT(i).y >> 8)) && (worldY + EXIT_REACH >= (PLAYER_AT(i).y >> 8))) {
@@ -546,6 +609,7 @@ void Task_MarbleTrack_Exit(void) {
             }
 
             Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+            EXIT_TIME(i, FALSE);
 
             PLAYER_AT(i).moveState &= ~MOVESTATE_100;
             PLAYER_AT(i).moveState |= MOVESTATE_FLIP_WITH_MOVE_DIR;
@@ -561,8 +625,10 @@ void Task_MarbleTrack_Exit(void) {
             PLAYER_AT(i).unk3A = 0;
 
             SET_HEIGHT(&PLAYER_AT(i), 6, 14);
+            EXIT_TIME(i, FALSE);
 
             m4aSongNumStart(SE_SPRING);
+            EXIT_TIME(i, FALSE);
 
             PLAYER_AT(i).unk6D[0] = MARBLE_NONE;
 
@@ -574,14 +640,25 @@ void Task_MarbleTrack_Exit(void) {
 
         if (!(PLAYER_AT(i).moveState & MOVESTATE_IGNORE_INPUT)) {
           sub_80096B0(s, worldX, worldY, &PLAYER_AT(i));
+          EXIT_TIME(i, FALSE);
         }
       }
     }
+#ifndef MATCHING
+    else {
+      EXIT_TIME(i, FALSE);
+    }
+#endif
   } while (++i < (s8)gUnknown_03005088);
 
+#ifndef MATCHING
+  i = 0;
+  EXIT_TIME(i, FALSE);
+#endif
   if (IS_OUT_OF_CAM_RANGE(screenX, screenY)) {
     s32 i = 0;
     do {
+      EXIT_TIME(i, FALSE);
       if (GET_BIT(end->carrying, i)) {
         PLAYER_AT(i).moveState &= ~MOVESTATE_IGNORE_INPUT;
         PLAYER_AT(i).unk38 |= (BUTTON_JUMP | BUTTON_ATTACK);
@@ -591,11 +668,14 @@ void Task_MarbleTrack_Exit(void) {
 
     SET_MAP_ENTITY_NOT_INITIALIZED(me, end->base.meX);
     TaskDestroy(gCurTask);
+    EXIT_TIME(0, FALSE);
     return;
   }
 
   UpdateSpriteAnimation(s);
+  EXIT_TIME(0, FALSE);
   DisplaySprite(s);
+  EXIT_TIME(0, FALSE);
 }
 
 /** TaskDestructor_MarbleTrack_Exit, 0x08083B68: the end gone, its sprite's tiles given back. */

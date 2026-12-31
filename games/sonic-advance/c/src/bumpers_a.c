@@ -10,6 +10,8 @@
 #include "task.h"
 #include "bumpers_a.h"
 #include "extra_hooks.h"
+#include "time_bumpers_a.h"
+#include "time_objects.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
@@ -396,17 +398,35 @@ void Task_BumperRound_LinearMov(void) {
   s->x = worldX - gStageCamera.x + (bumper->qOffsetX >> 8);
   s->y = worldY - gStageCamera.y + (bumper->qOffsetY >> 8);
 
+  TIME_WALK_FROM(at, 0x08078FA0);
+#ifndef MATCHING
+  {
+    // what each swing multiplies, across and then down, or down alone when it doesn't swing across
+    u32 turn = (gStageTime + bumper->phase) & 0xFF;
+    u32 across = SIN(bumper->rateX * turn & 0x3FF), down = SIN(bumper->rateY * turn & 0x3FF);
+
+    TIME_WALK(bumperRoundTaskRuns, at,
+              TIME_IF(BUMPER_ROUND_TASK_SWINGS_X, bumper->rateX != 0)
+                  | TIME_IF(BUMPER_ROUND_TASK_SWINGS_Y, bumper->rateY != 0),
+              turn, bumper->rateX != 0 ? across : down, turn, down);
+  }
+#endif
   if (BumperCheckCollAndPosA2(bumper, s, worldX, worldY)) {
     gCurTask->main = CODE(Task_BumperRound_LinearMov2);
   }
 
+  TIME_WALK(bumperRoundTaskRuns, at,
+            TIME_IF(BUMPER_ROUND_TASK_HIT, gCurTask->main != CODE(Task_BumperRound_LinearMov))
+                | TIME_PLACE(worldX, worldY, s->x, s->y));
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, bumper->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(bumperRoundTaskRuns, at, 0);
     return;
   }
 
   DisplaySprite(s);
+  TIME_WALK(bumperRoundTaskRuns, at, 0);
 }
 
 /** Task_BumperRound_LinearMov2, 0x0807911C: a frame of the round bumper shaking, for 8 frames after a throw: still
@@ -456,6 +476,25 @@ void Task_BumperRound_LinearMov2(void) {
   DisplaySprite(s);
 }
 
+// (for the console's time: what each choice came to for the character `i`: `touched` is what its check
+// gave, and `life` whether its points are worth a life)
+#define ROUND_TIME(i, touched, life)                                                                       \
+  TIME_WALK(bumperRoundRuns, at,                                                                           \
+            TIME_IF(TIME_FIRST, (i) == 0) | TIME_IF(TIME_MORE, (i) + 1 < gNumSingleplayerCharacters)       \
+             | TIME_IF(BUMPER_ROUND_HELD, PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)                  \
+             | TIME_IF(BUMPER_ROUND_HIT, touched)                                                          \
+             | TIME_IF(BUMPER_ROUND_TAILS, PLAYER_AT(i).character == CHARACTER_TAILS)                      \
+             | TIME_IF(BUMPER_ROUND_KNUCKLES, PLAYER_AT(i).character == CHARACTER_KNUCKLES)                \
+             | TIME_IF(BUMPER_ROUND_FLYING, (s8)PLAYER_AT(i).unk3D != 0)                                   \
+             | TIME_IF(BUMPER_ROUND_STILL, PLAYER_AT(i).speedAirX == 0) | TIME_IF(BUMPER_ROUND_LIFE, life) \
+             | TIME_IF(BUMPER_ROUND_SINGLE, gGameMode == 0))
+// (and that one touches, kept for it once the check has said so)
+#ifdef MATCHING
+#define ROUND_TOUCHED 1
+#else
+#define ROUND_TOUCHED (touched = TRUE)
+#endif
+
 /** BumperCheckCollAndPosA2, 0x080792CC: each character touching the round bumper where it is, unless held by an
  *  object, thrown straight away from its middle, a fifteenth of the sine table's highest, about 4.3 pixels a frame,
  *  with its speed on the ground the same as across, and never quite 0 across. Tails or Knuckles flying or gliding
@@ -466,17 +505,27 @@ bool32 BumperCheckCollAndPosA2(struct BumperA *bumper, struct Sprite *s, s32 wor
   s32 i;
   bool32 result = FALSE;
   s32 rot;
+#ifndef MATCHING
+  bool32 touched;
+#endif
 
+  TIME_WALK_FROM(at, 0x080792CC);
   i = 0;
   do {
     s32 qTempPlayerX = PLAYER_AT(i).x;
 
+    ROUND_TIME(i, FALSE, FALSE);
+#ifndef MATCHING
+    touched = FALSE;
+#endif
     if (Coll_Player_Entity_Intersection(s, worldX + (bumper->qOffsetX >> 8), worldY + (bumper->qOffsetY >> 8),
                                         &PLAYER_AT(i))
-        && !(PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)) {
+        && ROUND_TOUCHED && !(PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)) {
+      ROUND_TIME(i, TRUE, FALSE);
       if ((PLAYER_AT(i).character == CHARACTER_TAILS || PLAYER_AT(i).character == CHARACTER_KNUCKLES)
           && (s8)PLAYER_AT(i).unk3D != 0) {
         Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+        ROUND_TIME(i, TRUE, FALSE);
         PLAYER_AT(i).unk40 = CHARSTATE_SPINATTACK;
       }
 
@@ -491,9 +540,16 @@ bool32 BumperCheckCollAndPosA2(struct BumperA *bumper, struct Sprite *s, s32 wor
       rot = sa2__sub_8004418((PLAYER_AT(i).y >> 8) - worldY - (bumper->qOffsetY >> 8),
                              (PLAYER_AT(i).x >> 8) - worldX - (bumper->qOffsetX >> 8));
 
+      ROUND_TIME(i, TRUE, FALSE);
+      TIME_DIV(COS(rot), ROUND_DIVISOR);
       PLAYER_AT(i).speedAirX = Div(COS(rot), ROUND_DIVISOR);
+      ROUND_TIME(i, TRUE, FALSE);
+      TIME_DIV(COS(rot), ROUND_DIVISOR);
       PLAYER_AT(i).speedGroundX = Div(COS(rot), ROUND_DIVISOR);
+      ROUND_TIME(i, TRUE, FALSE);
+      TIME_DIV(SIN(rot), ROUND_DIVISOR);
       PLAYER_AT(i).speedAirY = Div(SIN(rot), ROUND_DIVISOR);
+      ROUND_TIME(i, TRUE, FALSE);
 
       if (PLAYER_AT(i).speedAirX == 0) {
         PLAYER_AT(i).speedAirX = ROUND_LEAST_X;
@@ -502,6 +558,10 @@ bool32 BumperCheckCollAndPosA2(struct BumperA *bumper, struct Sprite *s, s32 wor
       {
         s32 before = gLevelScore;
         gLevelScore += ROUND_SCORE;
+        TIME_DIV(gLevelScore, SCORE_PER_LIFE);
+        ROUND_TIME(i, TRUE, FALSE);
+        TIME_DIV(before, SCORE_PER_LIFE);
+        ROUND_TIME(i, TRUE, Div(gLevelScore, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE));
         if (Div(gLevelScore, SCORE_PER_LIFE) != Div(before, SCORE_PER_LIFE) && gGameMode == 0) {
 #ifndef MATCHING
           // with the bugs fixed the lives stop at 255, where the cartridge goes round to 0 (game.js addScore)
@@ -513,10 +573,16 @@ bool32 BumperCheckCollAndPosA2(struct BumperA *bumper, struct Sprite *s, s32 wor
       }
 
       m4aSongNumStart(SE_BUMPER);
+      ROUND_TIME(i, TRUE, FALSE);
 
       bumper->shakeFrames = 0;
       result = TRUE;
     }
+#ifndef MATCHING
+    else {
+      ROUND_TIME(i, touched, FALSE);
+    }
+#endif
 
     PLAYER_AT(i).x = qTempPlayerX;
   } while (++i < gNumSingleplayerCharacters);

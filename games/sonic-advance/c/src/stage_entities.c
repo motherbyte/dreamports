@@ -1,6 +1,9 @@
 // The entities manager: what the act places on its map, made as the camera comes near it, in C.
 #include "stage_init.h"
 #include "time.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 
 // A place on the map, as the act's lists keep it, 7 bytes each with nothing between: within its region, in steps of 8
 // pixels, then which kind it is and what it needs.
@@ -229,6 +232,17 @@ void Task_EntitiesManager(void) {
     interactables++;
     perRow = (u16)*interactables++;
     rows = (u16)*interactables++;
+#ifndef MATCHING
+    // what the original keeps of these in its frame, which stays on the console's stack: a boulder that finds no ground
+    // later takes one of its bytes for a slope (boulder_spawner.c)
+    gba_stack_store(16, perRow, 4);
+    gba_stack_store(20, rows, 4);
+    gba_stack_store(28, gba_stack_address((uint32_t)(uintptr_t)interactables), 4);
+    if (gGameMode != 6) {
+      gba_stack_store(32, gba_stack_address((uint32_t)(uintptr_t)itemBoxes), 4);
+      gba_stack_store(36, gba_stack_address((uint32_t)(uintptr_t)enemies), 4);
+    }
+#endif
 
     // the strip the camera came to across, as tall as the screen and 128 pixels more each way
     if (gStageCamera.x > em->prevCamX) {
@@ -271,42 +285,33 @@ void Task_EntitiesManager(void) {
     TIME(0x08008E22, 0x08008E36, 0x08008E39u, IW, IW, IW);
 
 #ifndef MATCHING
-#define EM_CLAMP_LOW(v, a, b, c)                                     \
-  do {                                                               \
-    if ((v) < 0) {                                                   \
-      TIME((a), (b), (c), IW);                                       \
-      TIME((b) + 2, (c) - 1, (c) + 1, IW);                           \
-    } else {                                                         \
-      TIME((a), (b), (c) + 1, IW);                                   \
-    }                                                                \
+#define EM_CLAMP(out, from, to, next)                  \
+  do {                                                 \
+    TIME((from), (to), ((out) ? (to) + 2 : (next)) + 1, IW); \
+    if (out) TIME((to) + 2, (next)-2, (next) + 1, IW); \
   } while (0)
-#define EM_CLAMP_HI(v, lim, a, b, c)                                 \
-  do {                                                               \
-    if ((u32)(v) >= (lim)) {                                         \
-      TIME((a), (b), (b) + 3, IW);                                   \
-      TIME((b) + 2, (c) - 1, (c) + 1, IW);                           \
-    } else {                                                         \
-      TIME((a), (b), (c) + 1, IW);                                   \
-    }                                                                \
-  } while (0)
-    EM_CLAMP_LOW(across[0], 0x08008E38, 0x08008E40, 0x08008E45u);
-    EM_CLAMP_LOW(across[1], 0x08008E46, 0x08008E4E, 0x08008E53u);
-    EM_CLAMP_LOW(across[2], 0x08008E54, 0x08008E5C, 0x08008E61u);
-    EM_CLAMP_LOW(across[3], 0x08008E62, 0x08008E6A, 0x08008E6Fu);
+// a side below 0, which goes to 0, and one past the map, which goes to its last place
+#define EM_CLAMP_LOW(v, from, to, next) EM_CLAMP((v) < 0, from, to, next)
+#define EM_CLAMP_HI(v, limit, from, to, next) EM_CLAMP((v) >= 0 && (u32)(v) >= (limit), from, to, next)
+    EM_CLAMP_LOW(across[0], 0x08008E38, 0x08008E40, 0x08008E46);
+    EM_CLAMP_LOW(across[1], 0x08008E46, 0x08008E4E, 0x08008E54);
+    EM_CLAMP_LOW(across[2], 0x08008E54, 0x08008E5C, 0x08008E62);
+    EM_CLAMP_LOW(across[3], 0x08008E62, 0x08008E6A, 0x08008E70);
     width = MAP_POS(0, perRow);
     height = MAP_POS(0, rows);
-    EM_CLAMP_HI(across[0], width, 0x08008E70, 0x08008E7C, 0x08008E83u);
-    EM_CLAMP_HI(across[1], height, 0x08008E84, 0x08008E90, 0x08008E97u);
-    EM_CLAMP_HI(across[2], width, 0x08008E98, 0x08008EA0, 0x08008EA7u);
-    EM_CLAMP_HI(across[3], height, 0x08008EA8, 0x08008EB0, 0x08008EB7u);
-    EM_CLAMP_LOW(down[0], 0x08008EB8, 0x08008EC0, 0x08008EC3u);
-    EM_CLAMP_LOW(down[1], 0x08008EC4, 0x08008ECC, 0x08008ECFu);
-    EM_CLAMP_LOW(down[2], 0x08008ED0, 0x08008ED6, 0x08008EDBu);
-    EM_CLAMP_LOW(down[3], 0x08008EDC, 0x08008EE2, 0x08008EE7u);
-    EM_CLAMP_HI(down[0], width, 0x08008EE8, 0x08008EEE, 0x08008EF3u);
-    EM_CLAMP_HI(down[1], height, 0x08008EF4, 0x08008EFA, 0x08008EFFu);
-    EM_CLAMP_HI(down[2], width, 0x08008F00, 0x08008F06, 0x08008F0Bu);
-    EM_CLAMP_HI(down[3], height, 0x08008F0C, 0x08008F12, 0x08008F17u);
+    EM_CLAMP_HI(across[0], width, 0x08008E70, 0x08008E7C, 0x08008E84);
+    EM_CLAMP_HI(across[1], height, 0x08008E84, 0x08008E90, 0x08008E98);
+    EM_CLAMP_HI(across[2], width, 0x08008E98, 0x08008EA0, 0x08008EA8);
+    EM_CLAMP_HI(across[3], height, 0x08008EA8, 0x08008EB0, 0x08008EB8);
+    EM_CLAMP_LOW(down[0], 0x08008EB8, 0x08008EC0, 0x08008EC4);
+    EM_CLAMP_LOW(down[1], 0x08008EC4, 0x08008ECC, 0x08008ED0);
+    EM_CLAMP_LOW(down[2], 0x08008ED0, 0x08008ED6, 0x08008EDC);
+    EM_CLAMP_LOW(down[3], 0x08008EDC, 0x08008EE2, 0x08008EE8);
+    EM_CLAMP_HI(down[0], width, 0x08008EE8, 0x08008EEE, 0x08008EF4);
+    EM_CLAMP_HI(down[1], height, 0x08008EF4, 0x08008EFA, 0x08008F00);
+    EM_CLAMP_HI(down[2], width, 0x08008F00, 0x08008F06, 0x08008F0C);
+    EM_CLAMP_HI(down[3], height, 0x08008F0C, 0x08008F12, 0x08008F18);
+#undef EM_CLAMP
 #undef EM_CLAMP_LOW
 #undef EM_CLAMP_HI
 #endif

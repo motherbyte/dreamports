@@ -3,7 +3,7 @@
 #include "core.h"
 #include "stage_objects.h"
 #include "task.h"
-#include "time.h"
+#include "time_objects.h"
 #include "spring.h"
 #include "extra_hooks.h"
 
@@ -69,8 +69,12 @@ void Task_GrindRailStart(void) {
   s16 worldX, worldY;
 
   if (gStagePlayer.character == CHARACTER_TAILS || gStagePlayer.character == CHARACTER_KNUCKLES) {
+    TIME(0x08023AD8, 0x08023AF6, 0x08023AF9u, IW);
+    TIME(0x08023AF8, 0x08023AF8, 0x08023C41u);
+    TIME(0x08023C40, 0x08023C4C, BACK);
     return;
   }
+  TIME(0x08023AD8, 0x08023AF6, 0x08023AFBu, IW);
 
   rail = TASK_DATA(gCurTask);
   me = rail->me;
@@ -81,11 +85,43 @@ void Task_GrindRailStart(void) {
   worldX = TO_WORLD_POS(meX, regionX);
   worldY = TO_WORLD_POS(me->y, regionY);
 
+  TIME(0x08023AFA, 0x08023B3C, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x08023B3Fu : 0x08023B41u, IW, IW, IW, IW,
+       IW, IW, EW, IW);
+#ifndef MATCHING
+  if (gStagePlayer.moveState & MOVESTATE_DEAD) TIME(0x08023B3E, 0x08023B3E, 0x08023C41u);
+#endif
   if (!(gStagePlayer.moveState & MOVESTATE_DEAD)) {
+#ifndef MATCHING
+    s32 x = gStagePlayer.x >> 8, y = gStagePlayer.y >> 8;
+
+    TIME(0x08023B40, 0x08023B50, worldX > x ? 0x08023BFBu : 0x08023B53u, IW);
+    if (worldX <= x) {
+      TIME(0x08023B52, 0x08023B5A, worldX + me->d[2] * 8 < x ? 0x08023BFBu : 0x08023B5Du, EW);
+      if (worldX + me->d[2] * 8 >= x) {
+        TIME(0x08023B5C, 0x08023B64, worldY > y ? 0x08023BFBu : 0x08023B67u, IW);
+        if (worldY <= y) {
+          TIME(0x08023B66, 0x08023B6E, worldY + me->d[3] * 8 < y ? 0x08023BFBu : 0x08023B71u, EW);
+          if (worldY + me->d[3] * 8 >= y) {
+            TIME(0x08023B70, 0x08023B7A, (gStagePlayer.moveState & MOVESTATE_GRINDING) ? 0x08023BFBu : 0x08023B7Du);
+            if (!(gStagePlayer.moveState & MOVESTATE_GRINDING)) {
+              TIME(0x08023B7C, 0x08023B82, gStagePlayer.speedAirY < 0 ? 0x08023BFBu : 0x08023B85u, IW);
+              if (gStagePlayer.speedAirY >= 0) {
+                TIME(0x08023B84, 0x08023B8C, gStagePlayer.speedAirX <= 0 ? 0x08023BFBu : 0x08023B8Fu, IW, IW);
+              }
+            }
+          }
+        }
+      }
+    }
+#endif
     // the start's left and top numbers aren't read: a start is always at the left of its rail
     if ((worldX <= (gStagePlayer.x >> 8)) && (worldX + me->d[2] * 8 >= (gStagePlayer.x >> 8))
         && (worldY <= (gStagePlayer.y >> 8)) && (worldY + me->d[3] * 8 >= (gStagePlayer.y >> 8))
         && !(gStagePlayer.moveState & MOVESTATE_GRINDING) && (gStagePlayer.speedAirY >= 0) && (gStagePlayer.speedAirX > 0)) {
+      TIME(0x08023B8E, 0x08023B90, gStagePlayer.speedAirX >= GRIND_SPEED_MIN ? 0x08023B95u : 0x08023B93u);
+#ifndef MATCHING
+      if (gStagePlayer.speedAirX < GRIND_SPEED_MIN) TIME(0x08023B92, 0x08023B92, 0x08023B95u);
+#endif
       gStagePlayer.speedAirX = gStagePlayer.speedAirX > GRIND_SPEED_MIN ? gStagePlayer.speedAirX : GRIND_SPEED_MIN;
 
       gStagePlayer.moveState |= MOVESTATE_GRINDING;
@@ -94,12 +130,18 @@ void Task_GrindRailStart(void) {
       gUnknown_03005BE0.s.frameFlags |= SPRITE_PRIORITY(1);
       gStagePlayer.itemEffect |= ITEM_EFFECT_GRINDING;
 
+      TIME(0x08023B94, 0x08023BCA, gStagePlayer.character == CHARACTER_AMY ? 0x08023BCDu : 0x08023BF1u, IW, IW, IW, IW,
+           IW, IW, IW, IW);
       if (gStagePlayer.character == CHARACTER_AMY) {
+        TIME(0x08023BCC, 0x08023BD0, 0x080977E5u);
         m4aSongNumStart(SE_AMY_GRINDING);
+        TIME(0x08023BD2, 0x08023BD2, 0x08023BF7u);
       } else {
+        TIME(0x08023BF0, 0x08023BF4, 0x080977E5u);
         m4aSongNumStart(SE_GRINDING);
       }
 
+      TIME(0x08023BF6, 0x08023BF8, 0x0804088Du);
       CreateGrindEffect();
     }
 
@@ -107,12 +149,17 @@ void Task_GrindRailStart(void) {
     worldX -= gStageCamera.x;
     worldY -= gStageCamera.y;
 
+    TIME(0x08023BFA, 0x08023C1E, (u16)(worldX + 128) > 240 + 256 ? 0x08023C35u : 0x08023C21u, IW, IW);
+    TIME_RANGE(worldX, worldY, 0x08023C20, 0x08023C2A, 0, 0x08023C2C, 0x08023C32, 0, 0x08023C35u, 0x08023C41u);
     if (IS_OUT_OF_CAM_RANGE(worldX, worldY)) {
       SET_MAP_ENTITY_NOT_INITIALIZED(me, meX);
+      TIME(0x08023C34, 0x08023C3E, 0x08001621u, EW, IW);
       TaskDestroy(gCurTask);
+      TIME(0x08023C40, 0x08023C4C, BACK);
       return;
     }
   }
+  TIME(0x08023C40, 0x08023C4C, BACK);
 }
 
 /** Task_GrindRailEnd, 0x08023C58: Sonic or Amy grinding inside the rail's end, as wide and high as its entity's numbers

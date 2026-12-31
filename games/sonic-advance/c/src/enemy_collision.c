@@ -4,7 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "extra_hooks.h"
-#include "time.h"
+#include "time_objects.h"
 
 #define MOVESTATE_DEAD 0x80
 #define ITEM_EFFECT_INVINCIBLE 0x02
@@ -270,25 +270,41 @@ u32 Coll_Player_Projectile(struct Sprite *s, s16 sx, s16 sy) {
   u32 result = 0;
   s32 i;
 
+  TIME(0x0800B798, 0x0800B7B8, s->hitboxes[0].index == -1 ? 0x0800B897u : 0x0800B7BBu, IW);
   if (s->hitboxes[0].index != -1) {
     i = 0;
+    TIME(0x0800B7BA, 0x0800B7C8, 0x0800B7CBu);
     do {
+      TIME_PICK(i, 0x0800B7CA, 0x0800B7D0);
       p = PLAYER(i);
       {
         sprPlayer = &p->bodySprite->s;
 
+        TIME(0x0800B7D4, 0x0800B7E4, (p->moveState & MOVESTATE_DEAD) ? 0x0800B887u : 0x0800B7E7u, IW, IW);
+#ifndef MATCHING
+        if (!(p->moveState & MOVESTATE_DEAD))
+          TIME(0x0800B7E6, 0x0800B7EE, sprPlayer->hitboxes[0].index == -1 ? 0x0800B887u : 0x0800B7F1u, IW);
+#endif
         if ((p->moveState & MOVESTATE_DEAD) || sprPlayer->hitboxes[0].index == -1) {
+          TIME(0x0800B886, 0x0800B894, i + 1 < (s8)gUnknown_03005088 ? 0x0800B7CBu : 0x0800B897u, IW);
           continue;
         }
 
+        TIME_BOXES(0x0800B7F0, 0x1C, 0x1C, 0x0800B887u, sx, sy, s->hitboxes[0], p->x >> 8, p->y >> 8,
+                   sprPlayer->hitboxes[0]);
         if (BOXES_TOUCH(sx, sy, s->hitboxes[0], p->x >> 8, p->y >> 8, sprPlayer->hitboxes[0])) {
+          TIME(0x0800B87C, 0x0800B880, 0x0800C559u);
           Coll_DamagePlayer(p);
           result = 1;
+          TIME(0x0800B882, 0x0800B884, 0x0800B887u);
         }
       }
-    } while (++i < (s8)gUnknown_03005088);
+      TIME(0x0800B886, 0x0800B894, i + 1 < (s8)gUnknown_03005088 ? 0x0800B7CBu : 0x0800B897u, IW);
+      // (stepped with `=`, so the console's stack has it at Coll_DamagePlayer's call: tools/README.md)
+    } while (i = i + 1, i < (s8)gUnknown_03005088);
   }
 
+  TIME(0x0800B896, 0x0800B8A6, BACK);
   return result;
 }
 
@@ -346,7 +362,13 @@ u32 Coll_Player_Boss_1(struct Sprite *s, s16 sx, s16 sy, struct StagePlayer *p) 
  *  most in a ring race, and with none dies, outside a demo and the two modes nobody dies in; a shield is lost in
  *  their place. In a multiplayer game the other consoles are told of the rings. */
 u32 Coll_DamagePlayer(struct StagePlayer *p) {
+  TIME(0x0800C558, 0x0800C562, (s16)p->unk1E > 0 ? 0x0800C56Du : 0x0800C565u, IW);
+#ifndef MATCHING
+  if ((s16)p->unk1E <= 0) TIME(0x0800C564, 0x0800C56A, (s16)p->unk1C > 0 ? 0x0800C56Du : 0x0800C571u, IW);
+#endif
   if ((s16)p->unk1E > 0 || (s16)p->unk1C > 0) {
+    TIME(0x0800C56C, 0x0800C56E, 0x0800C70Du);
+    TIME(0x0800C70C, 0x0800C710, BACK);
     return 0;
   }
 
@@ -356,17 +378,27 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
 #endif
   p->unk1C = HURT_SAFE_FRAMES;
 
+  TIME(0x0800C570, 0x0800C57C, p->speedAirX < 0 ? 0x0800C58Bu : 0x0800C57Fu, IW, IW, IW);
+#ifndef MATCHING
+  if (p->speedAirX >= 0) TIME(0x0800C57E, 0x0800C580, p->speedAirX != 0 ? 0x0800C591u : 0x0800C583u);
+  if (p->speedAirX == 0)
+    TIME(0x0800C582, 0x0800C588, (p->moveState & MOVESTATE_FACING_LEFT) ? 0x0800C58Bu : 0x0800C591u);
+#endif
   if ((p->speedAirX < 0) || (p->speedAirX == 0 && (p->moveState & MOVESTATE_FACING_LEFT))) {
     p->speedAirX = +0x180;
+    TIME(0x0800C58A, 0x0800C58E, 0x0800C593u);
   } else {
     p->speedAirX = -0x180;
+    TIME(0x0800C590, 0x0800C590, 0x0800C593u);
   }
 
   p->speedAirY = -0x300;
 
+  TIME(0x0800C592, 0x0800C5A0, (p->moveState & MOVESTATE_IN_WATER) ? 0x0800C5A3u : 0x0800C5B1u, IW, IW);
   if (p->moveState & MOVESTATE_IN_WATER) {
     p->speedAirY = p->speedAirY >> 1;
     p->speedAirX = p->speedAirX >> 1;
+    TIME(0x0800C5A2, 0x0800C5AE, 0x0800C5B1u, IW, IW, IW);
   }
 
   p->moveState &= ~MOVESTATE_STOOD_ON_OBJ;
@@ -379,6 +411,7 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
 
   p->unk40 = CHARSTATE_HURT;
 
+  TIME(0x0800C5B0, 0x0800C5DE, 0x08045139u, IW, IW);
   PlayerSetHeight(p, 14);
   p->unkE = 6;
   p->unkF = 14;
@@ -397,12 +430,18 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
   p->unk3E = 0;
 #endif
 
+  TIME(0x0800C5E0, 0x0800C602, (p->moveState & MOVESTATE_1000000) ? 0x0800C605u : 0x0800C659u, IW, IW, IW, IW, IW);
   if (p->moveState & MOVESTATE_1000000) {
     p->unk27 ^= 1;
 
+    TIME(0x0800C604, 0x0800C61C, 0x08043AA5u, IW, IW, IW);
     if (PlayerCastCeilingSensor(p->unk14 + 0x80, p) < 4) {
       p->unk27 ^= 1;
+      TIME(0x0800C61E, 0x0800C620, 0x0800C623u);
+      TIME(0x0800C622, 0x0800C628, 0x0800C659u, IW, IW);
     } else {
+      TIME(0x0800C61E, 0x0800C620, 0x0800C639u);
+      TIME(0x0800C638, 0x0800C656, 0x0800C659u, IW, IW, IW, IW, IW, IW, IW);
       p->moveState &= ~MOVESTATE_1000000;
       p->itemEffect &= ~ITEM_EFFECT_HELD;
       p->bodySprite->s.frameFlags &= ~0x3000;
@@ -412,11 +451,23 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
 
   p->itemEffect &= ~ITEM_EFFECT_HELD;
 
+  TIME(0x0800C658, 0x0800C66E, p->playerId != 0 ? 0x0800C70Bu : 0x0800C671u, IW, IW, IW);
   if (p->playerId == 0) {
+    TIME(0x0800C670, 0x0800C676,
+         (p->itemEffect & (ITEM_EFFECT_SHIELD | ITEM_EFFECT_MAGNET_SHIELD)) ? 0x0800C6FDu : 0x0800C679u);
     if (!(p->itemEffect & (ITEM_EFFECT_SHIELD | ITEM_EFFECT_MAGNET_SHIELD))) {
+      TIME(0x0800C678, 0x0800C67E, gRingCount == 0 ? 0x0800C6D1u : 0x0800C681u, IW);
       if (gRingCount != 0) {
         u32 rings = gRingCount;
 
+        TIME(0x0800C680, 0x0800C688, gGameMode != GAME_MODE_RING_RACE ? 0x0800C695u : 0x0800C68Bu, IW);
+#ifndef MATCHING
+        if (gGameMode == GAME_MODE_RING_RACE) {
+          TIME(0x0800C68A, 0x0800C68E, rings > 10 ? 0x0800C691u : 0x0800C693u);
+          if (rings > 10) TIME(0x0800C690, 0x0800C690, 0x0800C693u);
+          TIME(0x0800C692, 0x0800C692, 0x0800C695u);
+        }
+#endif
         if (gGameMode == GAME_MODE_RING_RACE) {
 #ifdef MATCHING
           register u32 rings2 asm("r0") = rings;
@@ -430,31 +481,48 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
           rings = rings2;
         }
 
+        TIME(0x0800C694, 0x0800C6A0, 0x08040ADDu, IW, IW);
         InitScatteringRings(p->x >> 8, p->y >> 8, rings);
 
+        TIME(0x0800C6A2, 0x0800C6A8, gGameMode > 1 ? 0x0800C6ABu : 0x0800C6B5u, IW);
         if (gGameMode > 1) {
-          struct RoomEventRings *roomEvent = CreateRoomEvent();
+          struct RoomEventRings *roomEvent;
+          TIME(0x0800C6AA, 0x0800C6AC, 0x080182B1u);
+          roomEvent = CreateRoomEvent();
           roomEvent->type = ROOMEVENT_RING_LOSS;
           roomEvent->ringCount = rings;
+          TIME(0x0800C6AE, 0x0800C6B2, 0x0800C6B5u, IW, IW);
         }
 
         gRingCount -= rings;
-      } else if (!(gStageFlags & STAGE_FLAG_DEMO)) {
-        if (gGameMode == 4) {
-          return 1;
-        }
+        TIME(0x0800C6B4, 0x0800C6BC, 0x0800C70Bu, IW, IW);
+      } else {
+        TIME(0x0800C6D0, 0x0800C6DA, (gStageFlags & STAGE_FLAG_DEMO) ? 0x0800C70Bu : 0x0800C6DDu, IW);
+        if (!(gStageFlags & STAGE_FLAG_DEMO)) {
+          TIME(0x0800C6DC, 0x0800C6E2, gGameMode == 4 ? 0x0800C70Bu : 0x0800C6E5u, IW);
+          if (gGameMode == 4) {
+            TIME(0x0800C70A, 0x0800C710, BACK);
+            return 1;
+          }
 
-        if (gGameMode == 5) {
-          return 1;
-        }
+          TIME(0x0800C6E4, 0x0800C6E6, gGameMode == 5 ? 0x0800C70Bu : 0x0800C6E9u);
+          if (gGameMode == 5) {
+            TIME(0x0800C70A, 0x0800C710, BACK);
+            return 1;
+          }
 
-        p->moveState |= MOVESTATE_DEAD;
+          p->moveState |= MOVESTATE_DEAD;
+          TIME(0x0800C6E8, 0x0800C6F0, 0x0800C70Bu, IW, IW);
+        }
       }
     } else {
+      TIME(0x0800C6FC, 0x0800C700, 0x080977E5u);
       m4aSongNumStart(SE_SHIELD_LOST);
       p->itemEffect &= ~(ITEM_EFFECT_MAGNET_SHIELD | ITEM_EFFECT_SHIELD);
+      TIME(0x0800C702, 0x0800C708, 0x0800C70Bu, IW, IW);
     }
   }
 
+  TIME(0x0800C70A, 0x0800C710, BACK);
   return 1;
 }

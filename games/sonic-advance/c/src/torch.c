@@ -8,6 +8,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "torch.h"
+#include "time_objects.h"
 
 // Angel Island's torch, and Cosmic Angel's single light and pair of lights, each with the tiles it takes
 #define ANIM_TORCH 558
@@ -87,14 +88,23 @@ void Task_TorchMain(void) {
   s->x = x - gStageCamera.x;
   s->y = y - gStageCamera.y;
 
+  TIME(0x0808EEF4, 0x0808EF3C, (u16)(s->x + 128) > 240 + 256 ? 0x0808EF53u : 0x0808EF3Fu, IW, IW, IW, IW, IW, EW, IW,
+       IW, IW, IW, IW);
+  TIME_RANGE(s->x, s->y, 0x0808EF3E, 0x0808EF46, 1, 0x0808EF48, 0x0808EF50, 0, 0x0808EF53u, 0x0808EF69u);
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, torch->base.meX);
+    TIME(0x0808EF52, 0x0808EF5A, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0808EF5C, 0x0808EF5C, 0x0808EF75u);
+    TIME(0x0808EF74, 0x0808EF78, BACK);
     return;
   }
 
+  TIME(0x0808EF68, 0x0808EF6C, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0808EF6E, 0x0808EF72, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0808EF74, 0x0808EF78, BACK);
 }
 
 /** TaskDestructor_Torch, 0x0808EF7C: the torch's tiles given back. */
