@@ -139,6 +139,11 @@ void Task_Flipper_SmallBlue(void) {
       if (GET_BIT(flipper->held, i)) {
         if ((flipper->upFrames[i] != 0) && (--flipper->upFrames[i] == 0)) {
           s->graphics.anim = ANIM_FLIPPER;
+#ifndef MATCHING
+          // with the bugs fixed it keeps its own picture, where the cartridge gives it the big flippers' (flippers.js)
+          extern int sa_fixes_on(void);
+          if (sa_fixes_on()) s->graphics.anim = ANIM_BLUE_FLIPPER;
+#endif
           s->variant = 0;
           s->prevVariant = -1;
         }
