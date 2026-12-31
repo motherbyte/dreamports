@@ -6,6 +6,8 @@
 #include "malloc.h"
 #include "stage_init.h"
 
+int Div(int num, int denom);
+
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -86,6 +88,36 @@ struct RoomEvent_MysteryItemBoxBreak {
 };
 #define ROOMEVENT_TYPE_MYSTERY_ITEMBOX_BREAK 5
 
+/** What a console tells the others when an item does something to them: which one. */
+struct RoomEvent_ItemEffect {
+  /* 0x00 */ u8 type;
+  /* 0x01 */ u8 effect;
+};
+#define ROOMEVENT_TYPE_ITEM_EFFECT 6
+
+/** How many rings a box gives, one of six. */
+extern const s8 ItemBox_RingAmountTable[6];
+
+#define SE_RINGS 117
+#define LEVEL_THE_MOON 13
+#define PseudoRandom32() (gPseudoRandom = (gPseudoRandom * 0x196225) + 0x3C6EF35F)
+/** Rings for the player, with a life for each hundred in a game for one. */
+#define GIVE_RINGS(count)                                          \
+  {                                                                \
+    s32 hundredsBefore, hundreds;                                  \
+    u16 before = gUnknown_03004FEC;                                       \
+    gUnknown_03004FEC = before + (count);                                 \
+    if (gCurrentLevel != LEVEL_THE_MOON) {                         \
+      hundreds = Div(gUnknown_03004FEC, 100);                             \
+      hundredsBefore = Div(before, 100);                           \
+      if (hundreds != hundredsBefore && gGameMode == 0) {          \
+        u16 lives = gUnknown_03005024 + 1;                         \
+        gUnknown_03005024 = lives;                                 \
+        gUnknown_03005040[3] = 0x10;                               \
+      }                                                            \
+    }                                                              \
+  }
+
 // each item's picture, and each item's in the game of collecting rings
 extern const u8 gUnknown_080B84D8[4];
 extern const u8 gUnknown_080B84DC[4];
@@ -99,6 +131,7 @@ void Task_MysteryItemBox_Hidden(void);
 void Task_MysteryItemBox_Open(void);
 void Task_MysteryItemBox_Item(void);
 void Task_MysteryItemBox_ItemElsewhere(void);
+void Task_801C3A0(void);
 void Task_801C420(void);
 void Task_801C4EC(void);
 void sub_801C5C4(void);
@@ -325,6 +358,117 @@ void Task_MysteryItemBox_Open(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y + itembox->offsetY;
   DisplaySprite(s);
+}
+
+/** Task_MysteryItemBox_Item, 0x0801C100: a frame of the item of a box this console's player broke: it rises a point a
+ *  frame, and after a second does what it does, to the others or to the player, or gives rings. */
+void Task_MysteryItemBox_Item(void) {
+  struct Sprite *s;
+  struct RoomEvent_ItemEffect *event;
+  s16 worldX, worldY;
+  struct MysteryItemBox *itembox = TASK_DATA(gCurTask);
+  struct MapEntity *me = itembox->base.me;
+
+  itembox->offsetY--;
+  itembox->falling++;
+  worldX = TO_WORLD_POS(itembox->base.meX, itembox->base.regionX);
+  worldY = TO_WORLD_POS(me->y, itembox->base.regionY) + itembox->offsetY;
+
+  if (itembox->falling > 59) {
+    if (gGameMode != GAME_MODE_COLLECT_RINGS) {
+      u8 kind = itembox->kind;
+      switch (kind) {
+        default:
+        case 0:
+          event = CreateRoomEvent();
+          event->type = ROOMEVENT_TYPE_ITEM_EFFECT;
+          event->effect = 0;
+          break;
+        case 1:
+          event = CreateRoomEvent();
+          event->type = ROOMEVENT_TYPE_ITEM_EFFECT;
+          event->effect = 1;
+          break;
+        case 2:
+          gStagePlayer.itemEffect |= 0x20;
+          gStagePlayer.unk24 = 600;
+          break;
+      }
+    } else {
+      u16 rings;
+
+      switch (itembox->kind) {
+        case 2:
+        case 0:
+          rings = ItemBox_RingAmountTable[(u32)PseudoRandom32() % 6];
+          GIVE_RINGS(rings);
+          if (gGameMode == GAME_MODE_COLLECT_RINGS && (u32)gUnknown_03004FEC > 0xFF) {
+            gUnknown_03004FEC = 0xFF;
+          }
+          m4aSongNumStart(SE_RINGS);
+          break;
+        case 1:
+        case 3:
+          event = CreateRoomEvent();
+          event->type = ROOMEVENT_TYPE_ITEM_EFFECT;
+          event->effect = 3;
+          break;
+      }
+    }
+    gCurTask->main = CODE(Task_801C3A0);
+    itembox->falling = 0;
+  }
+
+  s = &itembox->item;
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+  DisplaySprite(s);
+}
+
+/** Task_MysteryItemBox_ItemElsewhere, 0x0801C2CC: the same of a box another console's player broke, which does nothing
+ *  here. */
+void Task_MysteryItemBox_ItemElsewhere(void) {
+  struct Sprite *s;
+  struct MysteryItemBox *itembox = TASK_DATA(gCurTask);
+  struct MapEntity *me = itembox->base.me;
+  s16 worldX, worldY;
+
+  itembox->offsetY--;
+  itembox->falling++;
+
+  worldX = TO_WORLD_POS(itembox->base.meX, itembox->base.regionX);
+  worldY = TO_WORLD_POS(me->y, itembox->base.regionY) + itembox->offsetY;
+
+  if (itembox->falling >= 60) {
+    gCurTask->main = CODE(Task_801C3A0);
+    itembox->falling = 0;
+  }
+
+  s = &itembox->item;
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y;
+  DisplaySprite(s);
+}
+
+/** Task_801C3A0, 0x0801C370: the item still for half a second, then its place has no box. */
+void Task_801C3A0(void) {
+  struct Sprite *s;
+  struct MysteryItemBox *itembox = TASK_DATA(gCurTask);
+  struct MapEntity *me = itembox->base.me;
+
+  if (++itembox->falling > 30) {
+    gCurTask->main = CODE(Task_MysteryItemBox_Hidden);
+  } else {
+    s16 worldX, worldY;
+
+    worldX = TO_WORLD_POS(itembox->base.meX, itembox->base.regionX);
+    worldY = TO_WORLD_POS(me->y, itembox->base.regionY) + itembox->offsetY;
+
+    s = &itembox->item;
+    s->x = worldX - gStageCamera.x;
+    s->y = worldY - gStageCamera.y;
+    DisplaySprite(s);
+  }
 }
 
 /** Task_801C420, 0x0801C3F0: the box's first frame as it appears: a new item drawn, and the box and its item flat, to

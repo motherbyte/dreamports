@@ -1,0 +1,9 @@
+{
+  "functions": [
+    ["08017BB8","bytes","3b90f0a31873660a","545cd3b0c14352cb"],
+    ["08017EC4","memory","37068b8ee1ee7c2e","55ac4898ebccd135",5000]
+  ],
+  "starts": [
+    ["08017EC4","37068b8ee1ee7c2e","55ac4898ebccd135",20]
+  ]
+}
