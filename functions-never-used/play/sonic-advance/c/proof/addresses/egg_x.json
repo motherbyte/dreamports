@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "__modsi3": "08099918",
+    "gEggXAttackWeightsGroundNear": "084A5E1C",
+    "gEggXAttackWeightsAirNear": "084A5E24",
+    "gEggXAttackWeightsGroundFar": "084A5E2C",
+    "gEggXAttackWeightsAirFar": "084A5E34",
+    "Coll_Player_Box": "0800C1E8",
+    "CreateEggXNormalClear": "0803A564"
+  }
+}

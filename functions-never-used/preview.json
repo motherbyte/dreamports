@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "enh/3038-functions-never-used",
+  "commit": "956cbc98bbf80ab4212a8daf3ce32a074a8a3093",
+  "made": "2026-12-31T09:52:06.509Z",
+  "about": "The 130 functions Sonic Advance's cartridge has and never uses, in C, each proven against the original"
+}

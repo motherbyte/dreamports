@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "InitPlayer": "080421E8",
+    "CreateStageRingsManager": "08007D30",
+    "CreateEntitiesManager": "08008784",
+    "PlayerCollisionDispatch": "08041FAD",
+    "PlayerResetSpriteBuffers": "080423F4",
+    "CreateRingsScatterTask": "080409C4",
+    "Task_RingsScatterMulti": "08041FCD"
+  }
+}
