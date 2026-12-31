@@ -25,6 +25,8 @@ import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
 
 const CALL = fileURLToPath(new URL('./call.cpp', import.meta.url));
 const CHUNK = 256;
+// how many pairs of words a request says it was given (call.cpp, GIVEN)
+const GIVEN = 17;
 /** How long a page of an image is, as the starts a call is watched for give them. */
 export const PAGE = 4096;
 
@@ -328,6 +330,14 @@ export class Original {
     if (answer[0] !== 0x6B) throw new Error('The program that calls the PlayStation 2\'s functions didn\'t take where its code is.');
   }
 
+  /** Says which functions the check has twins of, by address: a call through a register to one of them runs it, and to
+   *  any other is answered as a request (call.cpp). */
+  async twins(addresses) {
+    this.child.stdin.write(Buffer.concat([Buffer.from('T'), words([addresses.length, ...addresses])]));
+    const answer = await this.take(1);
+    if (answer[0] !== 0x6B) throw new Error('The program that calls the PlayStation 2\'s functions didn\'t take which have twins.');
+  }
+
   /**
    * Runs the function at `address`, `span` bytes long, from the image with `changes`, each [address, bytes, value],
    * and with `registers`, the words of its processor's registers (EE_REGISTERS, IOP_REGISTERS, VU_REGISTERS), ra the
@@ -343,7 +353,8 @@ export class Original {
    * register as it starts, the system calls that are answered, the answers in turn, each null for what the request was
    * given first or a value, and what changes while a request is made, each [which request, address, bytes, value].
    * Then `requests` is each it made, { kind, number, answer, given, chunks }: `given` two words for each of six
-   * arguments, `chunks` what was written since the one before.
+   * arguments, or for a call through a register its sixteen and where it was made (call.cpp), `chunks` what was written
+   * since the one before.
    */
   async call({ address, span, limit = 1000000, registers, changes = [], watch = [], answers = null }) {
     const count = WORDS[this.kind];
@@ -380,7 +391,7 @@ export class Original {
     const [requestCount] = await this.words(1);
     const requests = [];
     for (let i = 0; i < requestCount; i++) {
-      const [kind, number, answer, ...given] = await this.words(3 + 2 * 6);
+      const [kind, number, answer, ...given] = await this.words(3 + 2 * GIVEN);
       requests.push({ kind, number: number | 0, answer, given, chunks: await this.chunks() });
     }
     return { end, detail, pc, steps, hardware, vu0: Boolean(flags & 1), registers: left, ran, reads, chunks, kicks, starts, requests };

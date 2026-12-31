@@ -26,7 +26,10 @@
 //                       and `meanwhile`, what changed as it asked, the twin's requests are held to them, each as
 //                       it's made, with the memory then, and answered the same. Where they part it stops there and
 //                       answers { asked }, what it asked for and what the original did, or, where only the
-//                       memory was other, { differs, asked: { at } }, the request it was made for.
+//                       memory was other, { differs, asked: { at } }, the request it was made for. A call through a
+//                       pointer to a function with no twin, `twins` the addresses of those that have one, is a request
+//                       too (#3032), with `needs` as `answers` below has it. Where it's given an address of the
+//                       original's own stack, or more than the registers hold, it answers { stopped: 'stack' }.
 //
 // Besides the image there's a stretch where the table sends every address the console has nothing at, `nowhere`, which
 // a twin must leave as it was given, empty, as the original would have stopped had it gone there. The module marks each
@@ -34,9 +37,10 @@
 // the original wrote, rather than all 34 MB after every call.
 
 import { parentPort, workerData } from 'node:worker_threads';
-import { letsOthersRun, takenBy } from './requests.mjs';
+import { F32, F64, I64, madeUpFunction, typesOf } from '../lib/wasm-called.mjs';
+import { CALLED_FROM, letsOthersRun, REQUEST, takenBy } from './requests.mjs';
 
-const { table, tableAt, written, nowhere, image: size } = workerData;
+const { table, tableAt, written, nowhere, image: size, called = null, twins = [] } = workerData;
 // the map of pages a call wrote, a byte each, and the byte after it, set when a copy or a fill reached too many to mark
 const PAGE = 4096, PAGES = 0x10000;
 class Unbuilt extends Error {}
@@ -47,7 +51,10 @@ class Parted extends Error {
     this.answer = answer;
   }
 }
-// what answers the twin's requests of the console's system in the call being made, or null
+// the call can't be compared, and why, as `stopped` says it
+class Aside extends Error {}
+// what answers the twin's requests of the console's system in the call being made, and its calls through a pointer, or
+// null: { answer, called, next }, `next` the address the original's next request calls, or null for one of another kind
 let answering = null;
 
 const module = new WebAssembly.Module(workerData.module);
@@ -56,12 +63,29 @@ for (const { module: from, name, kind: what } of WebAssembly.Module.imports(modu
   if (what !== 'function') throw new Error(`The twins' module takes ${name} from outside, which isn't a function.`);
   (imports[from] ??= {})[name] = name === 'twin_request' ? (...asked) => {
     if (!answering) throw new Unbuilt('the console\'s system');
-    return answering(...asked);
-  } : name === workerData.noCode
+    return answering.answer(...asked);
+  } : name === called ? (address, type) => madeUp(address >>> 0, type)
+    : name === workerData.noCode
     ? address => { throw new Unbuilt(`0x${(address >>> 0).toString(16).toUpperCase().padStart(8, '0')}`); }
     : () => { throw new Unbuilt(name); };
 }
 const { exports } = new WebAssembly.Instance(module, imports);
+// A call the module makes through a pointer (#3032): one to a function that has a twin here, or to one of the module's
+// own by its number, goes on as it is, and any other is held to the original's and answered, by a function of the
+// call's type put in the module's table the first time one is needed. GOES_ON says to the module that it's the former.
+const GOES_ON = 0xFFFFFFFF, functions = exports.__indirect_function_table, numbers = functions?.length ?? 0, built = new Set(twins), made = new Map();
+const types = called === null ? [] : typesOf(workerData.module);
+let calling = 0;
+function madeUp(address, type) {
+  if (!answering || built.has(address) || (address < numbers && functions.get(address) && answering.next() !== address)) return GOES_ON;
+  if (!made.has(type)) {
+    const place = functions.grow(1);
+    functions.set(place, madeUpFunction(types[type], (...args) => answering.called(calling, types[type], args)));
+    made.set(type, place);
+  }
+  calling = address;
+  return made.get(type);
+}
 // the memory's views, taken again whenever a call has made it grow
 let memory, view;
 const views = () => {
@@ -134,8 +158,10 @@ function difference(skip) {
 }
 
 // Holds each of the twin's requests of the console's system to the original's, in turn, and answers it as that was.
-// `own` is what the original's processor writes without saying, which is only compared as the call ends.
-function answers(requests, meanwhile, skip, own) {
+// `own` is what the original's processor writes without saying, which is only compared as the call ends, `needs` how
+// many arguments each call through a pointer is surely given, a Map by where the call is, and `stack` the original's own
+// stretch of the stack in the image.
+function answers(requests, meanwhile, skip, own, needs, stack) {
   let made = 0;
   const apart = [...skip, ...own].sort(([a], [b]) => a - b);
   // the original's structures are on its own stack, as it left it, and the twin's wherever it keeps them
@@ -154,12 +180,41 @@ function answers(requests, meanwhile, skip, own) {
       const other = points(given).find(offset => at(memory, ours.args[0] + offset) !== at(expected, given[0] + offset));
       if (other !== undefined) throw new Parted({ asked: { which, ours, theirs: { kind, number, args: given }, word: { offset: other, ours: at(memory, ours.args[0] + other), theirs: at(expected, given[0] + other) } } });
     }
-    const differs = difference(apart);
-    if (differs) throw new Parted({ differs, asked: { which, ours, theirs: { kind, number, args: given } } });
-    for (const [n, address, bytes, value] of meanwhile) if (n === which && letsOthersRun(kind)) put(address, bytes, value);
+    over(which, ours, { kind, number, args: given });
     return theirs.answer | 0;
   };
-  return { answer, made: () => made };
+  // the memory as a request is made, held to the original's, and what changes before it's over
+  const over = (which, ours, theirs) => {
+    const differs = difference(apart);
+    if (differs) throw new Parted({ differs, asked: { which, ours, theirs } });
+    for (const [n, address, bytes, value] of meanwhile) if (n === which && letsOthersRun(theirs.kind)) put(address, bytes, value);
+  };
+  // A call through a pointer: to the same address, given the same in the registers its type says it's given them in,
+  // eight whole numbers and eight floats at most, and no fewer than the original's code surely gives. An argument the
+  // original's code doesn't surely give, and the twin's type hasn't, isn't compared.
+  const called = (address, { params }, args) => {
+    views();
+    const which = made++, theirs = requests[which], numbers = args.map(value => Number(BigInt.asUintN(32, BigInt(value))));
+    const ours = { kind: REQUEST.call, number: address, args: numbers };
+    if (!theirs) throw new Parted({ asked: { which, ours, theirs: null } });
+    for (const chunk of theirs.chunks) lay(chunk.at, chunk.bytes);
+    let integers = 0, floats = 0;
+    const places = params.map(kind => (kind === F32 ? 8 + floats++ : integers++)), given = places.map(place => theirs.given[place * 2]);
+    const original = { kind: theirs.kind, number: theirs.number, args: theirs.kind === REQUEST.call ? given : Array.from({ length: 6 }, (_, n) => theirs.given[n * 2]) };
+    if (theirs.kind !== REQUEST.call || theirs.number >>> 0 !== address) throw new Parted({ asked: { which, ours, theirs: original } });
+    if (integers > 8 || floats > 8) throw new Aside('stack');
+    const others = params.map((kind, n) => (kind === I64 || kind === F64 ? BigInt.asUintN(64, BigInt(args[n])) !== (BigInt(theirs.given[places[n] * 2 + 1]) << 32n | BigInt(given[n])) : numbers[n] !== given[n]));
+    if (others.includes(true)) {
+      // an address of the original's own stack is another in the twin's, and nothing says how much of what's there counts
+      if (others.some((other, n) => other && params[n] !== F32 && fold(given[n]) >= stack[0] && fold(given[n]) < stack[1])) throw new Aside('stack');
+      throw new Parted({ asked: { which, ours, theirs: original } });
+    }
+    const need = needs.get(theirs.given[CALLED_FROM * 2]);
+    if (need && (need.integers > integers || need.floats > floats)) throw new Parted({ asked: { which, ours, theirs: original, short: { ...need, given: { integers, floats } } } });
+    over(which, ours, original);
+    return BigInt(theirs.answer | 0);
+  };
+  return { answer, called, next: () => (requests[made]?.kind === REQUEST.call ? requests[made].number >>> 0 : null), made: () => made };
 }
 
 // The stretches of the image and of `nowhere` a call may have left other than they were: the pages the map says it
@@ -213,7 +268,7 @@ parentPort.on('message', message => {
   if (stack !== undefined) exports.__stack_pointer.value = stack;
   for (const [where, bytes, value] of message.changes) put(where, bytes, value);
   const skip = [...message.skip].sort(([a], [b]) => a - b), requests = message.requests ?? [];
-  const asked = answers(requests, message.meanwhile ?? [], skip, message.own ?? []);
+  const asked = answers(requests, message.meanwhile ?? [], skip, message.own ?? [], message.needs ?? new Map(), message.skip[0]);
   // a vector unit's registers, as the kit keeps them for a twin
   const registersAt = set => exports.vu_registers(message.unit.number, set) >>> 0;
   if (message.unit && exports.vu_registers) {
@@ -228,13 +283,14 @@ parentPort.on('message', message => {
     }
   }
   let gave;
-  answering = message.requests ? asked.answer : null;
+  answering = message.requests ? asked : null;
   try {
     gave = BigInt.asUintN(64, exports[message.call](...message.args.map(value => BigInt.asUintN(64, BigInt(value)))));
   } catch (error) {
     views();
     touched.push([0, size], [nowhere.at, nowhere.at + nowhere.bytes]);
     if (error instanceof Parted) parentPort.postMessage(error.answer);
+    else if (error instanceof Aside) parentPort.postMessage({ stopped: error.message });
     else if (error instanceof Unbuilt) parentPort.postMessage({ stopped: 'unbuilt', unbuilt: error.message });
     else if (error instanceof WebAssembly.RuntimeError && /signature mismatch/.test(error.message)) parentPort.postMessage({ stopped: 'mismatch' });
     else parentPort.postMessage({ stopped: String(error.message ?? error) });
@@ -245,7 +301,7 @@ parentPort.on('message', message => {
   // a twin that came back without asking for all the original did
   if (asked.made() < requests.length) {
     const theirs = requests[asked.made()];
-    parentPort.postMessage({ asked: { which: asked.made(), ours: null, theirs: { kind: theirs.kind, number: theirs.number, args: Array.from({ length: 6 }, (_, n) => theirs.given[n * 2]) } } });
+    parentPort.postMessage({ asked: { which: asked.made(), ours: null, theirs: { kind: theirs.kind, number: theirs.number, args: theirs.kind === REQUEST.call ? [] : Array.from({ length: 6 }, (_, n) => theirs.given[n * 2]) } } });
     return;
   }
   // what may differ: what the twin wrote and what the original wrote

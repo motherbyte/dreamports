@@ -70,7 +70,7 @@ import { asWritten, byteStores, STORE8_C } from './twin-bytes.mjs';
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
 // the names the check adds to a module: what calls a twin, what finds the twin of an address, and what's called for an
 // address with no twin
-const CALL = '__twin_call_', CODE = '__twin_code', NO_CODE = '__twin_no_code';
+const CALL = '__twin_call_', CODE = '__twin_code', NO_CODE = '__twin_no_code', CODE_AS = '__twin_code_as', CALLED = '__twin_called';
 // the module's own values and stack go above everything the console has, so they're never in its way
 const OWN_BASE = 0x0A000000;
 // How a twin is built: as the game's own build builds C, with what its console's compiler takes for granted, which
@@ -627,9 +627,12 @@ const GBA_LAYOUT = { base: OWN_BASE, memory: null, code: address => address | 1 
  *   stacked: for a version built with the console's stack, the copy of each file its build takes, with the stack's
  *     calls in (../lib/c.mjs stackedCopies), built in the file's place, so a twin keeps its locals and its pushes where
  *     the console does, or null
+ *   called: whether whoever runs the module answers its calls through a pointer, those to an address nothing built is the
+ *     twin of, through a function the module takes from outside, __twin_called(address, type) (../ps2/twin-worker.mjs)
  *   bytes: whether a byte the C writes through a pointer it followed lands in the palette, the video memory and the
  *     sprites' list as the console lands it there (twin-bytes.mjs), as on the Game Boy Advance unless said
- * Answers { unit(file), link({ file, only, addressOf }), stacked }.
+ * Answers { unit(file), link({ file, only, addressOf }), stacked }, and what link answers has `twins`, the addresses of
+ * the twins in the module.
  */
 // Flatten a virtual compiler tree into a Map<path, Buffer> and rebuild a minimal subset for a unit's reached includes.
 function flattenUnitTree(tree, prefix = '', out = new Map()) {
@@ -652,7 +655,7 @@ function subsetUnitTree(paths, flat) {
   return tree;
 }
 
-export function openBuild({ root, includes = [root], files = [], definedIn = null, restWordsOf = null, macroDefFiles = null, console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, bytes = id === 'gba' }) {
+export function openBuild({ root, includes = [root], files = [], definedIn = null, restWordsOf = null, macroDefFiles = null, console: id = 'gba', shifts = [], givenOf = () => null, layout = GBA_LAYOUT, signature: signatureFor = signatureOf, wrap = null, placed: placedAt = twin => twin.address, kitNames = [], more = '', stacked = null, called = false, bytes = id === 'gba' }) {
   const inRoot = path => relative(root, path).split(sep).join('/') || '.';
   const inside = folder => !inRoot(folder).startsWith('..') && !isAbsolute(inRoot(folder));
   const source = treeOf(root), elsewhere = {}, placed = new Map();
@@ -854,23 +857,28 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
       ...linked.map(each => `  if ((twin = ${CODE}_${each.n}(address))) return twin;`),
       `  return ${NO_CODE}(address);`,
       '}',
+      // with `called`, whoever runs the module is asked first of each call through a pointer, with its address and its
+      // type, and answers a number of the table's, or none to go on as above (#3032)
+      ...(called ? [`unsigned ${CALLED}(unsigned address, unsigned type);`, `void *${CODE_AS}(unsigned address, unsigned type) {`,
+        `  unsigned number = ${CALLED}(address, type);`, `  return number == 0xFFFFFFFFu ? ${CODE}(address) : (void *)number;`, '}'] : []),
       // for C that names a twin by its address itself, with the build's twins.h, when the file with its table isn't here
-      `__attribute__((weak)) void *kit_twin(unsigned address) { return ${CODE}(address); }`, more, bytes ? STORE8_C : '', '',
+      `__attribute__((weak)) void *kit_twin(unsigned address) { return ${called ? '(void *)address' : `${CODE}(address)`}; }`, more, bytes ? STORE8_C : '', '',
     ].join('\n');
     const calls = first.calls.filter(call => matchesOnly(only, call.address));
     const objects = Object.fromEntries(linked.map(each => [`__twin_unit${each.n}.o`, each.object]));
     const built = await compile([...kit.flags, '-Wl,--no-entry', '-Wl,--allow-undefined', '-Wl,--emit-relocs', `-Wl,--global-base=${layout.base}`, '-Wl,-z,stack-size=1048576',
       ...(layout.memory ? [`-Wl,--initial-memory=${layout.memory}`] : []),
-      ...[CODE, '__stack_pointer', ...calls.map(({ call }) => call)].map(name => `-Wl,--export=${name}`), ...[...KIT_NAMES, ...kitNames].map(name => `-Wl,--export-if-defined=${name}`),
+      ...(called ? ['-Wl,--export-table', '-Wl,--growable-table'] : []),
+      ...[CODE, ...(called ? [CODE_AS] : []), '__stack_pointer', ...calls.map(({ call }) => call)].map(name => `-Wl,--export=${name}`), ...[...KIT_NAMES, ...kitNames].map(name => `-Wl,--export-if-defined=${name}`),
       '__twin_code.c', ...Object.keys(objects), ...Object.keys(kit.objects)], { '__twin_code.c': Buffer.from(code), ...objects, ...kit.objects }, 'twins.wasm');
     if (built.error) return { error: built.error };
     // a function's address as the original keeps it, odd for Thumb on the Game Boy Advance
     const codeOf = name => (addresses.has(name) ? layout.code(addresses.get(name)) : null);
     const reachHashes = new Map(calls.map(c => [c.call, wasmReachableHash(built.made, c.call, { addressOf, codeOf, indirectRoot: CODE })]));
     return {
-      unit: first, calls, reachHashes,
+      unit: first, calls, reachHashes, twins: [...addresses.values()],
       ...placeAddresses({
-        module: built.made, addressOf, translate: CODE, own: name => name.startsWith(CODE),
+        module: built.made, addressOf, translate: called ? CODE_AS : CODE, typed: called, own: name => name.startsWith(CODE),
         codeOf,
       }),
     };

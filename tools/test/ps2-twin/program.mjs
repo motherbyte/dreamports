@@ -39,6 +39,12 @@
 //   maker      makes a semaphore from a structure on its stack, and keeps it as the program's unless it was refused
 //   until      waits on the semaphore of the lock a0 points at until one is left of what it counts, takes it, and gives
 //              how many are left
+//   told       calls the second function of a0's own table, where a C++ class keeps those of its own, with a0 moved
+//              as the table says, one more than a1, and the program's total, and adds what it gives back to a0's count
+//   weighed    calls the first of them with a0 and the product of f12 and f13, and gives back twice the float it gives
+//   chain      follows a list from a0, asking each thing on it for the next through its table, and gives how many
+//   handed     calls the first of them with a place on its own stack
+//   around     calls told, and gives what it gives back and a0's count then
 // and after them the program's values, the switch's table, the table of functions, a buffer, its mode, its semaphore
 // and its total.
 
@@ -71,6 +77,7 @@ const mfc0 = (rt, reg) => ((0x10 << 26) | (R[rt] << 16) | (reg << 11)) >>> 0;
 const and = (rd, rs, rt) => r(rs, rt, rd, 0, 0x24);
 const slti = (rt, rs, imm) => i(10, rs, rt, imm);
 const lw = (rt, offset, base) => i(0x23, base, rt, offset);
+const lh = (rt, offset, base) => i(0x21, base, rt, offset);
 const sw = (rt, offset, base) => i(0x2B, base, rt, offset);
 const sb = (rt, offset, base) => i(0x28, base, rt, offset);
 const lbu = (rt, offset, base) => i(0x24, base, rt, offset);
@@ -80,6 +87,8 @@ const lq = (rt, offset, base) => i(0x1E, base, rt, offset);
 const sq = (rt, offset, base) => i(0x1F, base, rt, offset);
 // the FPU's product of two floats: fd = fs * ft
 const mulS = (fd, fs, ft) => ((0x11 << 26) | (16 << 21) | (ft << 16) | (fs << 11) | (fd << 6) | 2) >>> 0;
+// and a sum of two: fd = fs + ft
+const addS = (fd, fs, ft) => ((0x11 << 26) | (16 << 21) | (ft << 16) | (fs << 11) | (fd << 6)) >>> 0;
 // MMI's PMAXW, the larger of each of four words
 const pmaxw = (rd, rs, rt) => ((0x1C << 26) | (R[rs] << 21) | (R[rt] << 16) | (R[rd] << 11) | (3 << 6) | 0x08) >>> 0;
 // vector unit 0 in macro mode: a register to and from one of its vectors, and VADD.xyzw
@@ -170,13 +179,25 @@ const PROGRAM = [
   here('untilLook'), lw('v0', 16, 'a1'), bne('v0', 'zero', 'untilOut'), nop, lw('v0', 12, 'a1'), addiu('v0', 'v0', 1), sw('v0', 12, 'a1'),
   lw('a0', 4, 'a1'), addiu('v1', 'zero', 68), syscall, b('untilLook'), nop,
   here('untilOut'), addiu('v0', 'v0', -1), jr('ra'), sw('v0', 16, 'a1'),
+  here('told'), addiu('sp', 'sp', -32), sd('ra', 0, 'sp'), sd('s0', 8, 'sp'), daddu('s0', 'a0', 'zero'), lw('v0', 0, 'a0'), addiu('a1', 'a1', 1),
+  hi('a2', 'total'), lwLo('a2', 'a2', 'total'), lh('a0', 8, 'v0'), lw('v0', 12, 'v0'), jalr('v0'), addu('a0', 's0', 'a0'),
+  lw('v1', 4, 's0'), addu('v1', 'v1', 'v0'), sw('v1', 4, 's0'), ld('ra', 0, 'sp'), ld('s0', 8, 'sp'), jr('ra'), addiu('sp', 'sp', 32),
+  here('weighed'), addiu('sp', 'sp', -16), sd('ra', 0, 'sp'), lw('v0', 0, 'a0'), lw('v0', 4, 'v0'), jalr('v0'), mulS(12, 12, 13),
+  ld('ra', 0, 'sp'), addS(0, 0, 0), jr('ra'), addiu('sp', 'sp', 16),
+  here('chain'), addiu('sp', 'sp', -32), sd('ra', 0, 'sp'), sd('s0', 8, 'sp'), beq('a0', 'zero', 'chainOut'), daddu('s0', 'zero', 'zero'),
+  here('chainLoop'), lw('v0', 0, 'a0'), lw('v0', 4, 'v0'), jalr('v0'), addiu('s0', 's0', 1), bne('v0', 'zero', 'chainLoop'), daddu('a0', 'v0', 'zero'),
+  here('chainOut'), daddu('v0', 's0', 'zero'), ld('ra', 0, 'sp'), ld('s0', 8, 'sp'), jr('ra'), addiu('sp', 'sp', 32),
+  here('handed'), addiu('sp', 'sp', -32), sd('ra', 0, 'sp'), sw('a1', 16, 'sp'), lw('v0', 0, 'a0'), lw('v0', 4, 'v0'), jalr('v0'), addiu('a1', 'sp', 16),
+  ld('ra', 0, 'sp'), jr('ra'), addiu('sp', 'sp', 32),
+  here('around'), addiu('sp', 'sp', -16), sd('ra', 0, 'sp'), sd('s0', 8, 'sp'), jal('told'), daddu('s0', 'a0', 'zero'),
+  lw('v1', 4, 's0'), ld('ra', 0, 'sp'), addu('v0', 'v0', 'v1'), ld('s0', 8, 'sp'), jr('ra'), addiu('sp', 'sp', 16),
   here('end'),
 ];
 
 /** The program's functions, in order, each from its label to the next one's. */
 export const FUNCTIONS = ['start', 'main', 'sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick',
   'hardware', 'kernel', 'forever', 'misaligned', 'vu0', 'shine', 'ten', 'moded', 'play', 'highest', 'first', 'run',
-  'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until'];
+  'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until', 'told', 'weighed', 'chain', 'handed', 'around'];
 
 /** The program's words where it loads, every label's address, and each function's { name, address, size }. */
 export function madeUpProgram() {

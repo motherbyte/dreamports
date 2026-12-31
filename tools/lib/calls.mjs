@@ -12,7 +12,8 @@
 //
 // Each line is a function's key in the code map, the keys of those it calls or goes on to, and, when something in it
 // keeps it from being proven yet, what does: 'kernel' for one that asks the console's own system for something the
-// function check doesn't answer, 'pointer' for one that calls an address it works out, and
+// function check doesn't answer, 'pointer' for one that calls an address it works out in a way
+// the check can't compare, as with a place on its own stack, and
 // 'outside' for one that goes where no function of the code map starts. It's addresses alone, as the code map is, and
 // nothing of the game's code. Only `npm run dp -- codemap <game> --calls` writes it, from the player's own copy, so a
 // computer without one cuts the same tasks. A function with no line, such as one of a disc's other programs, is one
@@ -26,7 +27,7 @@ export const CALLS = 'calls.json';
 /** What keeps a function from being proven yet, by the word its line has, as people read it. */
 export const WHYS = {
   kernel: 'asks the console\'s own system for something the tools don\'t answer yet',
-  pointer: 'calls an address it works out as it runs',
+  pointer: 'calls an address it works out as it runs, in a way the tools can\'t compare yet',
   outside: 'goes on to code the code map has no function for',
 };
 const FROM = 'Which functions each function calls, read from the copy by npm run dp -- codemap --calls: nothing else writes it';

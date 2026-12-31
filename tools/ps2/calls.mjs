@@ -5,6 +5,7 @@
 
 import { functionKey, inBootProgram } from '../lib/proof-files.mjs';
 import { decode } from './ee.mjs';
+import { INTEGERS, pointerCalls } from './pointer-calls.mjs';
 import { requestOf, systemCall } from './requests.mjs';
 
 // v1, which has a system call's number, and the ways it's given one outright: ADDIU and ORI of nothing
@@ -34,11 +35,14 @@ export function callsOf(f, bytes, starts) {
     branched = BRANCHES.includes(made.kind);
     if (name === 'sltiu') bounded = true;
     if (made.kind === 'switch') through = true;
-    if (name === 'jalr') because('pointer');
     if (made.target === undefined || (made.target >= f.address && made.target < f.address + f.size)) continue;
     if (starts.has(made.target)) goes.add(made.target);
     else because('outside');
   }
+  // a call through a register that the check can't compare: one given an address of the function's own stack, or as many
+  // arguments as the registers hold, as more would be on the stack
+  const wordAt = address => (address >= f.address && address + 4 <= f.address + bytes.length ? bytes.readUInt32LE(address - f.address) : null);
+  if ([...pointerCalls(wordAt, { address: f.address, size: bytes.length }).values()].some(({ integers, stack }) => stack || integers === INTEGERS)) because('pointer');
   // a jump through a register is a switch's where the function first checks how far into its table it goes, and
   // otherwise it's a call through a pointer that comes back to this function's caller
   if (through && !bounded) because('pointer');

@@ -9,7 +9,8 @@
 // register four bytes off, a twin that never comes back, one that takes a struct as it is, and one that calls what
 // nothing built is. And the twins of what asks the console's system for something: a semaphore never given back, given
 // back too soon or read past, interrupts left off or turned on when they weren't, a structure's words the wrong way
-// round, a refusal missed and a wait that gives up. Then memories of play: each function's start as the program's own play reaches it, a path only
+// round, a refusal missed and a wait that gives up. And the twins of what calls through a pointer: another function of a
+// table, an object not moved, an argument left out or another given, a value kept across the call, and a list left early. Then memories of play: each function's start as the program's own play reaches it, a path only
 // play's memory takes, and a slip on it that is found from a memory and not without. Last, the same
 // program as a game of its own, through the tool everyone runs, npm run dp -- twin.
 
@@ -45,7 +46,7 @@ const { elf, labels, functions } = madeUpElf();
 const game = readFileSync(GAME, 'utf8');
 const sizes = new Map(functions.map(f => [f.address, f.size]));
 const named = new Map(['values', 'buffer', 'functions', 'mode', 'lock', 'total'].map(name => [name, labels[name]]));
-const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0', 'highest', 'first', 'run', 'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until'];
+const TWINS = ['sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick', 'hardware', 'shine', 'ten', 'moded', 'game_main', 'kernel', 'misaligned', 'vu0', 'highest', 'first', 'run', 'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until', 'told', 'weighed', 'chain', 'handed', 'around'];
 
 console.log('The twins name the program\'s functions:');
 {
@@ -104,7 +105,7 @@ async function tried(changes = [], { only = null, ...options } = {}, memories = 
 try {
   console.log('The twins as they are:');
   const right = await tried();
-  const same = TWINS.filter(name => !['kernel', 'misaligned'].includes(name));
+  const same = TWINS.filter(name => !['kernel', 'misaligned', 'handed'].includes(name));
   check(same.every(name => right[name]?.kind === 'same' && right[name].compared === CALLS), `${same.join(', ')}: the same memory on all ${CALLS} calls (${same.filter(name => right[name]?.kind !== 'same').map(name => `${name} ${right[name]?.line}`).join('; ')})`);
   // moded's other way needs the mode only play sets
   const whole = same.filter(name => name !== 'moded');
@@ -112,6 +113,7 @@ try {
   check(right.moded?.kind === 'same' && !right.moded.whole && right.moded.left.some(([, how]) => how === 'always taken'), `but the one whose other way needs what only play sets up: ${right.moded?.left?.map(([at, how]) => `${at.toString(16)} ${how}`).join(', ')}`);
   check(right.kernel?.kind === 'unchecked' && /called the console's kernel \(syscall 60\)/.test(right.kernel.line), `a function whose original asks the console's system for what the check doesn't answer isn't checked, and says so: ${right.kernel?.line}`);
   check(right.misaligned?.kind === 'unchecked' && /where none of its size starts/.test(right.misaligned.line), `nor one whose original reads where no word starts: ${right.misaligned?.line}`);
+  check(right.handed?.kind === 'unchecked' && /given an address of the function's own stack/.test(right.handed.line), `nor one that gives a function it calls through a pointer a place on its stack: ${right.handed?.line}`);
   check(right.vu0?.kind === 'same' && right.vu0.whole, `one that works on vector unit 0 in macro mode is compared, registers and all: ${right.vu0?.line}`);
   check(right.first?.whole && right.first.dead.join() === [labels.firstLeft, labels.firstLeft + 4].join(), `the jump nothing leads to isn't waited for, and is named: ${right.first?.dead?.map(at => at.toString(16)).join(', ')}`);
   check(same.every(name => name === 'first' || !right[name]?.dead?.length), 'and no other function has any');
@@ -119,7 +121,7 @@ try {
 
   console.log('A line changed, a twin at a time:');
   // the twins that call each, which a change to it changes too
-  const callers = { sum: ['twice', 'game_main'], twice: ['game_main'], fill: ['game_main'], lookup: ['game_main'], wide: ['game_main'], likely: ['game_main'], pick: ['game_main'], shine: ['game_main'] };
+  const callers = { sum: ['twice', 'game_main'], twice: ['game_main'], fill: ['game_main'], lookup: ['game_main'], wide: ['game_main'], likely: ['game_main'], pick: ['game_main'], shine: ['game_main'], told: ['around'] };
   // each is tried on its own, a few at once, and said in the order they're written
   const waiting = [];
   const wrong = (...one) => waiting.push(one);
@@ -180,6 +182,21 @@ try {
   asked('maker', [['if (id >= 0) lock', 'lock']], 'a refusal kept as if it were a semaphore', /answered 0x[89A-F]/);
   asked('until', [['while (of->left == 0) {', 'if (of->left == 0) {']], 'a wait that looks only once', /came back without making request 2/);
   asked('until', [['  while (of->left == 0) {', '  int left = of->left;\n  while (left == 0) {'], ['of->semaphore);\n  }', 'of->semaphore);\n    left = of->waiting;\n  }']], 'a wait that looks at the wrong word after it was woken', /request/);
+  await tryAll();
+
+  console.log('Calls through a pointer:');
+  asked('told', [['(char *)of + entry->move, number + 1, total)', '(char *)of, number + 1, total)']], 'an object that isn\'t moved as its table says', /request 1 was a call through a pointer to 0x[0-9A-F]{8}, given .*, in the twin, and a call through a pointer/);
+  asked('told', [['&of->table[1]', '&of->table[0]']], 'the function before it in the table', /was a call through a pointer/);
+  asked('told', [['(int (*)(void *, int, int))entry->code)((char *)of + entry->move, number + 1, total)', '(int (*)(void *, int))entry->code)((char *)of + entry->move, number + 1)']], 'the last of its arguments left out', /the original gives the function it calls at 0x[0-9A-F]{8} at least 3 whole numbers, and the twin gives it 2 whole numbers/);
+  asked('told', [['  int gave = (', '  int count = of->count, gave = ('], ['of->count += gave;', 'of->count = count + gave;']], 'a count read before the call, which the function called may change', /set to 0x[0-9A-F]+ as request 1 was made/);
+  asked('told', [['  int gave = (', '  of->count++;\n  int gave = ('], ['of->count += gave;', 'of->count += gave - 1;']], 'a count changed before the call and put right after it', /as request 1 was made, .* the twin had left/);
+  asked('around', [['  int gave = told(of, number);\n  return gave + of->count;', '  int count = of->count, gave = told(of, number);\n  return gave + count + gave;']], 'a count kept across a function that calls through a pointer itself', /set to 0x[0-9A-F]+ as request 1 was made/);
+  asked('weighed', [['(of, ee_mul(a, b))', '(of, ee_mul(a, a))']], 'another float given', /was a call through a pointer/);
+  asked('weighed', [['(f32 (*)(struct thing *, f32))of->table[0].code)(of, ee_mul(a, b))', '(f32 (*)(struct thing *))of->table[0].code)(of)']], 'the float left out', /at least 0 whole numbers and 1 float|at least 1 float/);
+  asked('weighed', [['return ee_add(gave, gave);', 'return gave;']], 'the float it gives back taken once', /as floats' bits/);
+  asked('chain', [['  while (of) {', '  if (of) {']], 'a list left after its first', /came back without making request 2 of the original's, a call through a pointer/);
+  asked('chain', [['  while (of) {', '  while (of && many < 3) {']], 'a list never followed past its third', /came back without making request 4/);
+  asked('shine', [['int shine(int a) {\n', 'int shine(int a) {\n  if (a == 3) ((void (*)(void))0x00300000)();\n']], 'a call the original doesn\'t make', /a request more than the original's 0, a call through a pointer to 0x00300000/);
   await tryAll();
 
   console.log('A call that writes over the original\'s code:');
@@ -254,10 +271,10 @@ try {
     let run = dp('rom', copy);
     check(run.status === 0 && run.out.includes(NAME), 'rom knows the program\'s copy');
     run = dp('codemap', NAME);
-    check(run.status === 0 && /31 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
+    check(run.status === 0 && /36 functions/.test(run.out), `its code map is made from the copy: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('twin', VERSION, '--calls', String(CALLS));
-    check(run.status === 0 && /26 of 28 functions left the same memory/.test(run.out) && /25 of those 26 took every path/.test(run.out), `every twin of the version is checked, and it ends with 0: ${run.out.trim().split('\n').slice(-2).join(' ')}`);
-    check((run.out.match(/The same memory/g) ?? []).length === 26 && (run.out.match(/Not checked/g) ?? []).length === 2, 'a line for each twin');
+    check(run.status === 0 && /30 of 33 functions left the same memory/.test(run.out) && /29 of those 30 took every path/.test(run.out), `every twin of the version is checked, and it ends with 0: ${run.out.trim().split('\n').slice(-2).join(' ')}`);
+    check((run.out.match(/The same memory/g) ?? []).length === 30 && (run.out.match(/Not checked/g) ?? []).length === 3, 'a line for each twin');
     run = dp('twin', '--seed', '9', VERSION, 'func_00100158', '--calls', '200');
     check(run.status === 0 && /1 of 1 function left the same memory/.test(run.out), `one function, by its label, with an option before the version: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('twin', NAME, 'lookup', '--calls', '200');
@@ -272,7 +289,7 @@ try {
     run = dp('proofs', VERSION, '--check');
     check(run.status === 0, `and its proof holds, the original's side read from the program twin kept: ${run.out.trim().split('\n').at(-1)}`);
     run = dp('proofs', VERSION);
-    check(run.status === 0 && /1 of 31 functions proven, 0 by the same bytes and 1 by the same memory/.test(run.out), `proofs says where the version stands: ${run.out.trim().split('\n')[0]}`);
+    check(run.status === 0 && /1 of 36 functions proven, 0 by the same bytes and 1 by the same memory/.test(run.out), `proofs says where the version stands: ${run.out.trim().split('\n')[0]}`);
     writeFileSync(join(gameFolder(VERSION), 'src', 'game.c'), game.replace('return a + b;', 'return a - b;'));
     run = dp('proofs', VERSION, '--check');
     check(run.status !== 0 && /sum/.test(run.out) && /changed/.test(run.out), `a twin changed since its proof makes the check fail: ${run.out.trim().split('\n').find(line => /sum/.test(line))}`);
