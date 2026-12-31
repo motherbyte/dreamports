@@ -6,7 +6,8 @@
 @ the other way round, three square roots, two arc tangents and eight of a point's angle, two on an axis and one in each
 @ of the six ways the BIOS picks, each for as long as the emulator stalls for its numbers, its run-length unpacking into
 @ the slow work memory and into video memory, which the emulator does at once, its LZ77 unpacking into the slow work
-@ memory and into the fast, from the cartridge, where the test says the data is, then a loop that waits for nothing, long
+@ memory, into the fast and into video memory, from the cartridge, where the test says the data is, its CpuFastSet copying
+@ and filling words that aren't a multiple of eight, and none at all either way, then a loop that waits for nothing, long
 @ enough for the test to leave a frame of it untimed. After it come the interrupts: a handler of the program's own,
 @ which the BIOS reaches through ARM instructions the test puts in the cartridge (../clock.mjs), as a dispatcher; the
 @ V-blank's interrupt taken out of the BIOS's VBlankIntrWait; repeating H-blank DMA 0 and V-blank DMA 2 started;
@@ -143,6 +144,22 @@ main:
 	ldr r0, .Llz_at
 	ldr r1, .Lunpacked_fast
 	swi 17
+	ldr r0, .Llz_at
+	ldr r1, .Lunpacked_vram
+	swi 18
+	ldr r0, .Lwords
+	ldr r1, .Lunpacked_vram
+	mov r2, #43
+	swi 12
+	ldr r0, .Llz_at
+	ldr r1, .Lunpacked
+	ldr r2, .Lfast_fill
+	swi 12
+	mov r2, #0
+	swi 12
+	mov r2, #1
+	lsl r2, r2, #24
+	swi 12
 	ldr r0, .Lidle
 .Lwait:
 	sub r0, #1
@@ -251,6 +268,7 @@ interrupt:
 .Lfill_halfwords: .word 0x01006000
 .Lwords_copy: .word 0x02028000
 .Lcopy_words: .word 0x04002000
+.Lfast_fill: .word 0x01000048
 .Lhalfwords_copy: .word 0x02038000
 .Lcopy_halfwords: .word 0x00002000
 .Ldma0: .word 0x040000B0

@@ -580,6 +580,7 @@ void Task_800DE44(void) {
 
   menu->unk1B0 += 0x55;
 
+  TIME(0x0800DE44, 0x0800DE64, menu->unk1B0 >= Q(16) ? 0x0800DE67 : 0x0800DE9B, IW, IW, IW, IW);
   if (menu->unk1B0 >= Q(16)) {
     menu->unk1B0 = Q(16);
 
@@ -597,13 +598,18 @@ void Task_800DE44(void) {
     gBgSprites_Unknown2[2][3] = 0x20;
 
     gFlags &= ~FLAGS_EXECUTE_HBLANK_COPY;
+    TIME(0x0800DE66, 0x0800DE98, 0x0800DE9B, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   }
 
   gBldRegs.bldY = I(menu->unk1B0);
+  TIME(0x0800DE9A, 0x0800DEA4, 0x0800DEA7, IW, IW);
 
   for (i = 0; i < NUM_MAIN_MENU_ITEMS; i++) {
+    TIME(0x0800DEA6, 0x0800DEB2, 0x08004159);
     DisplaySprite(&menu->items[i]);
+    TIME(0x0800DEB4, 0x0800DEBC, i + 1 < NUM_MAIN_MENU_ITEMS ? 0x0800DEA7 : 0x0800DEBF);
   }
+  TIME(0x0800DEBE, 0x0800DEC2, BACK);
 }
 
 /** Task_800DEE4, 0x0800DEE4: the menu is left for what was chosen. Its lines give their tiles back, its task ends,
@@ -617,25 +623,39 @@ void Task_800DEE4(void) {
 
   selectedItem = menu->selectedItem;
 
+  TIME(0x0800DEE4, 0x0800DEF6, 0x0800DEF9, IW, IW, IW);
   for (i = 0; i < NUM_MAIN_MENU_ITEMS; i++) {
+    TIME(0x0800DEF8, 0x0800DF04, 0x08006C35, IW);
     VramFree(menu->items[i].graphics.dest);
+    TIME(0x0800DF06, 0x0800DF0E, i + 1 < NUM_MAIN_MENU_ITEMS ? 0x0800DEF9 : 0x0800DF11);
   }
 
+  TIME(0x0800DF10, 0x0800DF16, 0x08001621, IW);
   TaskDestroy(gCurTask);
+  TIME(0x0800DF18, 0x0800DF1C, 0x080977E5);
   m4aSongNumStart(MUS_BOSS_FIGHT);
+  TIME(0x0800DF1E, 0x0800DF22, 0x080979D5);
   m4aMPlayImmInit(&gMPlayInfo_BGM);
+  TIME(0x0800DF24, 0x0800DF28, 0x080978B1);
   m4aSongNumStop(MUS_BOSS_FIGHT);
 
+  TIME(0x0800DF2A, 0x0800DF2C, selectedItem == 0 ? 0x0800DF2F : 0x0800DF51);
   if (selectedItem == 0) {
     gGameMode = GAME_MODE_SINGLE_PLAYER;
+    TIME(0x0800DF2E, 0x0800DF36, 0x080597A9, IW);
     CreateCharacterSelectionScreen(0);
+    TIME(0x0800DF38, 0x0800DF38, 0x0800DF71);
+    TIME(0x0800DF70, 0x0800DF74, BACK);
     return;
   }
 
   gDispCnt &= ~(DISPCNT_WIN0_ON | DISPCNT_WIN1_ON);
   gBldRegs.bldCnt = 0;
   gBldRegs.bldY = 0;
+  TIME(0x0800DF50, 0x0800DF6E, 0x08099845, IW, IW, IW, IW, ROM);
+  TIME(0x08099844, 0x08099844, (u32)sMainMenuSecondaryItems[selectedItem - 1]);
   CALL(sMainMenuSecondaryItems[selectedItem - 1])();
+  TIME(0x0800DF70, 0x0800DF74, BACK);
 }
 
 /** Task_SwitchToDemoInit, 0x0800DF88: from the title screen to the next of its four demos, an act of the one player

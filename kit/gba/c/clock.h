@@ -51,12 +51,14 @@ void gba_clock_arm(uint32_t pc, uint32_t op, uint32_t next, uint32_t cpsr, uint3
  *  arguments, and back to the instruction after. Div (6) takes `r0` divided by `r1`, DivArm (7) `r1` by `r0`, Sqrt
  *  (8) and ArcTan (9) `r0`, and ArcTan2 (10) the point (`r0`, `r1`), each for as long as the emulator stalls for it,
  *  which its numbers decide, through the BIOS's stall loop or, for a stall under 18 cycles, in the swi. The LZ77
- *  decompression into the work memory (17), of the data at `r0` to `r1`, is the same, by the data it walks. CpuSet (11) calls `unit` for each halfword or word it fills or
- *  copies, as its store runs, for the game to do that work then. Halt (2), IntrWait (4) and VBlankIntrWait (5) halt
+ *  decompressions into the work memory (17) and the video memory (18), of the data at `r0` to `r1`, are the same, by
+ *  the data they walk. CpuSet (11) calls `unit` for each halfword or word it fills or copies, as its store runs, for
+ *  the game to do that work then, and CpuFastSet (12) for each word of the eight its block's store does. Halt (2), IntrWait (4) and VBlankIntrWait (5) halt
  *  the processor until an interrupt wakes it, the frames that end meanwhile ended and the game's handler run from
  *  inside the call, and the two waits go on until the handler has acknowledged one they wait for (gba_clock_on_wait);
  *  they leave IME on. BgAffineSet (14), ObjAffineSet (15), BitUnPack (16), the Huffman (19) and run-length (20, 21)
- *  decompressions and the unfilters (22 to 24) the emulator does at once, the swi taking all their time, and the game
+ *  decompressions and the unfilters (22 to 24) the emulator does at once, SoftReset (0), with where the program it
+ *  starts is in `r0`, and RegisterRamReset (1) too, the swi taking all their time, and the game
  *  does their work around the call. Before it, what the game wrote to the registers in work it didn't time, which no run will
  *  take, takes effect as the register's state: a DMA it started at once has copied already. Gives 0, or -1 for a call
  *  the clock doesn't know. */

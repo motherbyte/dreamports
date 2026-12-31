@@ -154,7 +154,7 @@ export function parseProofs(found, where = PROOFS) {
   const functions = new Map(lines.map(([key, kind, twin, original, calls, runs]) => [key, { kind, twin, original, ...(calls ? { calls } : {}), ...(runs ? { runs } : {}) }]));
   if (functions.size !== lines.length) throw new Error(`${where} lists a function twice: only npm run dp -- match and npm run dp -- twin write it.`);
   const started = found.starts ?? [];
-  const goodStart = line => Array.isArray(line) && line.length === 4 && /^[0-9A-F]{8}$/.test(line[0]) && MARK.test(line[1]) && MARK.test(line[2]) && Number.isInteger(line[3]) && line[3] > 0;
+  const goodStart = line => Array.isArray(line) && line.length === 4 && KEY.test(line[0]) && MARK.test(line[1]) && MARK.test(line[2]) && Number.isInteger(line[3]) && line[3] > 0;
   if (!Array.isArray(started) || !started.every(goodStart)) throw new Error(`${where} isn't as npm run dp -- match writes it: only it writes which functions start as the original's do, so take your changes to it back and run it again.`);
   const starts = new Map(started.map(([key, twin, original, bytes]) => [key, { twin, original, bytes }]));
   const out = found.removed ?? [], removed = new Set(Array.isArray(out) ? out : []);
@@ -324,7 +324,10 @@ export function wroteItself(version, was, keys) {
  *  when the files aren't the computer's own. A library's file is named as the repository has it, kit/... */
 export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null, read = onDisk }) {
   const marks = new Map();
-  const folders = [join(folder, 'src'), folder].filter(path => read !== onDisk || existsSync(path));
+  const own = [join(folder, 'src'), folder].filter(path => read !== onDisk || existsSync(path));
+  // a file that takes a shared library a second time includes the library's C (../gba/match.mjs, takenAgain)
+  const again = [...own, ...new Set(files.filter(givenOf).map(file => dirname(file)))];
+  const foldersOf = file => (twinsOf.get(file)?.some(twin => twin.renames) ? again : own);
   // a function by where it is: its address in the program the game boots, and its whole key in another program or a
   // vector unit's (../gba/match.mjs, keyIn)
   const byAddress = namedByAddress(codeMap);
@@ -338,7 +341,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
     return textCache.get(path);
   };
   const built = file => {
-    if (!around.has(file)) around.set(file, [piecesIn(readCached(file) ?? '').rest.map(piece => piece.text).join('\n'), ...headersOf(file, folders, readCached, new Map(), headerCodeCache).values()].join('\n'));
+    if (!around.has(file)) around.set(file, [piecesIn(readCached(file) ?? '').rest.map(piece => piece.text).join('\n'), ...headersOf(file, foldersOf(file), readCached, new Map(), headerCodeCache).values()].join('\n'));
     return around.get(file);
   };
   // the mark of each twin found, once every one is: of its own code and what it's built with, and of the helpers it
@@ -355,7 +358,7 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
     };
     const reached = helpersOf(files.map(file => ({
       file, pieces: piecesIn(readCached(file) ?? '', [], givenOf(file), codeMap.console),
-      headers: [...headersOf(file, folders, readCached, new Map(), headerCodeCache).keys()].map(inHeader),
+      headers: [...headersOf(file, foldersOf(file), readCached, new Map(), headerCodeCache).keys()].map(inHeader),
     })), (file, name) => twins.has(`${file}\n${name}`));
     for (const { key, file, twin, more } of found) {
       const helpers = reached(file, twin.name, `${more}${twin.code}`), code = helpers.filter(helper => helper.code !== null).map(helper => helper.code);

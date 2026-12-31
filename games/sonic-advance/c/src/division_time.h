@@ -68,6 +68,45 @@ static inline void UmodsiTime(u32 num, u32 den) {
   TIME(from, 0x08099B14, BACK);
 }
 
+// (__modsi3's path, the remainder of `num` by `den`, from where its code starts, `at`)
+static inline void ModsiTime(u32 at, s32 num, s32 den) {
+  u32 r0 = (u32)num, r1 = (u32)den, r2 = 0, r3 = 1, r4, r12 = 0, from = at;
+
+  if ((s32)r1 >= 0) REMAINDER_GOES(at + 0x06, at + 0x0A);
+  else r1 = 0u - r1;
+  if ((s32)r0 >= 0) REMAINDER_GOES(at + 0x10, at + 0x14);
+  else r0 = 0u - r0;
+  if (r0 < r1) {
+    REMAINDER_GOES(at + 0x16, at + 0xB8);
+  } else {
+    for (r4 = 1u << 28;;) {
+      if (r1 >= r4) { REMAINDER_GOES(at + 0x1E, at + 0x2A); break; }
+      if (r1 >= r0) { REMAINDER_GOES(at + 0x22, at + 0x2A); break; }
+      r1 <<= 4, r3 <<= 4;
+      REMAINDER_GOES(at + 0x28, at + 0x1C);
+    }
+    for (r4 <<= 3;;) {
+      if (r1 >= r4) { REMAINDER_GOES(at + 0x2E, at + 0x3A); break; }
+      if (r1 >= r0) { REMAINDER_GOES(at + 0x32, at + 0x3A); break; }
+      r1 <<= 1, r3 <<= 1;
+      REMAINDER_GOES(at + 0x38, at + 0x2C);
+    }
+    REMAINDER_LOOP(at + 0x3A)
+    // what the last step took off too much, put back
+    r2 &= 0xE0000000u;
+    if (!r2) {
+      REMAINDER_GOES(at + 0x8C, at + 0xB8);
+    } else {
+      if (!(r2 & ROR32(r12, 3))) REMAINDER_GOES(at + 0x96, at + 0x9C);
+      if (!(r2 & ROR32(r12, 2))) REMAINDER_GOES(at + 0xA4, at + 0xAA);
+      if (!(r2 & ROR32(r12, 1))) REMAINDER_GOES(at + 0xB2, at + 0xB8);
+    }
+  }
+  // the sign of the number divided, given to the remainder
+  if (num >= 0) REMAINDER_GOES(at + 0xBC, at + 0xC0);
+  TIME(from, at + 0xC2, BACK);
+}
+
 // (__udivsi3's path, `num` divided by `den`, both unsigned, from where its code starts in the original)
 static inline void UdivsiTime(u32 num, u32 den) {
   u32 r0 = num, r1 = den, r3 = 1, r4, from = 0x080999E8;

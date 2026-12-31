@@ -95,4 +95,11 @@ u16 EraseFlashSector_LE(u16 sectorNum);
 u16 ProgramByte(u8 *src, u8 *dest);
 u16 ProgramFlashSector_MX(u16 sectorNum, void *src);
 
+#ifndef MATCHING
+/** Where the copy of ReadFlash_Core or VerifyFlashSector_Core that's running is, for its time: the stack, where its
+ *  caller puts it. One for the cartridge's library and the garden's, whose copies hold the same bytes, so that either's
+ *  is run by the cartridge's twin. */
+extern u32 flash_core_at;
+#endif
+
 #endif

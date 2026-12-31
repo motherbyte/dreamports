@@ -69,8 +69,7 @@ void DrawBackground(struct Background *background) {
 u32 sub_8004010(void) {
   u8 bg;
 
-  // (timed for a background with nothing to clear, a tiled one's clearing and the loop's step on; the fill's tile is on
-  // the stack, as the original's is)
+  // (the fill's tile is on the stack, as the original's is)
   for (bg = 0; bg < 4; bg++) {
 #ifndef MATCHING
     if (gBgSprites_Unknown2[bg][1] == gBgSprites_Unknown2[bg][3] && gBgSprites_Unknown2[bg][0] == gBgSprites_Unknown2[bg][2])
@@ -93,15 +92,25 @@ u32 sub_8004010(void) {
         u16 width;
         map += x;
         width = 16 << (cnt >> 14);
+        TIME(0x08003002, 0x08003014, gBgSprites_Unknown2[bg][3] == 0xFF ? 0x08003017 : 0x0800306D);
         if (gBgSprites_Unknown2[bg][3] == 0xFF) {
           u16 tile = gBgSprites_Unknown1[bg];
           tile |= tile << 8;
           DMA3_FILL16(tile, map + y * width, (gBgSprites_Unknown2[bg][3] - y) * width);
+          TIME(0x08003016, 0x0800304E, 0x08003135, IW, y, IW, 0x040000D4, 0x040000D8, IW, gBgSprites_Unknown2[bg][3] - y,
+               0x040000DC, 0x040000DC);
+          TIME(0x08003134, 0x08003138, 0x080031A1);
         } else {
+          TIME(0x0800306C, 0x08003076, y <= gBgSprites_Unknown2[bg][3] ? 0x0800307B : 0x08003079);
+          if (y <= gBgSprites_Unknown2[bg][3]) TIME(0x0800307A, 0x0800308A, 0x0800308D);
+          else TIME(0x08003078, 0x08003078, 0x080031A1);
           for (; y <= gBgSprites_Unknown2[bg][3]; y++) {
             u16 tile = gBgSprites_Unknown1[bg];
             tile |= tile << 8;
             DMA3_FILL16(tile, map + y * width, (gBgSprites_Unknown2[bg][2] - x + 1) >> 1);
+            TIME(0x0800308C, 0x080030CC, (u8)(y + 1) <= gBgSprites_Unknown2[bg][3] ? 0x0800308D : 0x080030CF, IW, y, IW, 0x040000D4,
+                 0x040000D8, IW, 0x040000DC, 0x040000DC, IW);
+            if ((u8)(y + 1) > gBgSprites_Unknown2[bg][3]) TIME(0x080030CE, 0x080030CE, 0x080031A1);
           }
         }
       } else {

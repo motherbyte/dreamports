@@ -356,6 +356,14 @@ void console_vblank_dma3(void) { if ((dma[3].control & 0xB000) == 0x9000) dma_ru
 // from gIntrTable, one after another while any is left and the master switch is on.
 static const u16 intr_order[13] = { 0x00C0, IRQ_VBLANK, IRQ_HBLANK, IRQ_VCOUNT, 0x0008, 0x0010, 0x0020, 0x0100, 0x0200, 0x0400, 0x0800, 0x1000, 0x2000 };
 
+// Whether the console runs Tiny Chao Garden's program, which the game unpacks to the work memory and soft resets into: it
+// has an interrupt handler of its own, with an order and a table of its own (garden_crt0.c), and says itself when the
+// V-blank's has run, where the cartridge's leaves that to the function it calls.
+static int console_garden;
+static const u16 garden_order[9] = { 0x0080, IRQ_VBLANK, 0x0020, IRQ_HBLANK, IRQ_VCOUNT, 0x0010, 0x0100, 0x0800, 0x1000 };
+extern void (*gUnknown_03002F90[])(void);
+static void console_intr_checked(u16 value);
+
 // With the console's time going, its clock raises the display's and the timers' interrupts and takes them where the
 // console does, and the cartridge's code runs from it (console_intr_main): these are for a build without it.
 void console_interrupt(u16 flags) {
@@ -365,11 +373,17 @@ void console_interrupt(u16 flags) {
     u16 pending = console_io[IO_IE >> 1] & console_io[IO_IF >> 1];
     u32 i;
     if (!(console_io[IO_IME >> 1] & 1) || !pending) return;
-    for (i = 0; i < 12 && !(pending & intr_order[i]); i++) {}
-    console_io[IO_IF >> 1] &= ~(pending & intr_order[i]);
+    if (console_garden) {
+      for (i = 0; i < 8 && !(pending & garden_order[i]); i++) {}
+      console_io[IO_IF >> 1] &= ~(pending & garden_order[i]);
+      if (i == 1) console_intr_checked(IRQ_VBLANK);
+    } else {
+      for (i = 0; i < 12 && !(pending & intr_order[i]); i++) {}
+      console_io[IO_IF >> 1] &= ~(pending & intr_order[i]);
+    }
     console_handling++;
     gba_stack_interrupt(CONSOLE_IRQ_STACK, GBA_CLOCK_BIOS_BACK);
-    TWIN(gIntrTable[i])();
+    TWIN(console_garden ? gUnknown_03002F90[i] : gIntrTable[i])();
     gba_stack_interrupted();
     console_handling--;
   }
@@ -393,6 +407,41 @@ static void console_intr_main(void) {
   console_handling++;
   gba_stack_interrupt(CONSOLE_IRQ_STACK, GBA_CLOCK_BIOS_BACK);
   TWIN(gIntrTable[i])();
+  gba_stack_interrupted();
+  console_handling--;
+}
+
+// The same of the garden's, from its copy at 0x03000000: three instructions for each interrupt too, but one more after
+// the first, for the cartridge's own, and one more for the V-blank, which it says it has seen to.
+static void console_garden_intr_main(void) {
+  static const u32 reaches_ie = 0x04000200, reaches_check = 0x03FFFFF8;
+  static const u8 ends[9] = { 0x24, 0x34, 0x40, 0x4C, 0x58, 0x64, 0x70, 0x7C, 0x84 };
+  u16 pending = console_io[IO_IE >> 1] & gba_clock_interrupts(), seen;
+  u32 i, at[2];
+  for (i = 0; i < 8 && !(pending & garden_order[i]); i++) {}
+  gba_clock_run_arm(0x03000000, 0x03000014, 0x03000018, &reaches_ie, 1);
+  gba_clock_arm_skip(0x03000018);
+  if (i == 0) {
+    gba_clock_run_arm(0x0300001C, 0x03000024, 0x03000088, NULL, 0);
+  } else {
+    gba_clock_run_arm(0x0300001C, 0x0300002C, 0x03000030, NULL, 0);
+    if (i == 1) {
+      console_intr_checked(IRQ_VBLANK);
+      gba_clock_run_arm(0x03000030, 0x03000034, 0x03000088, &reaches_check, 1);
+    } else {
+      gba_clock_arm_skip(0x03000030);
+      gba_clock_run_arm(0x03000034, 0x03000000 + ends[i], 0x03000088, NULL, 0);
+    }
+  }
+  seen = pending & garden_order[i];
+  console_io[IO_IF >> 1] &= ~seen;
+  gba_clock_written(0x04000000u + IO_IF, seen);
+  at[0] = 0x04000000u + IO_IF;
+  at[1] = (u32)(uintptr_t)&gUnknown_03002F90[i];
+  gba_clock_run_arm(0x03000088, 0x03000098, (u32)(uintptr_t)gUnknown_03002F90[i], at, 2);
+  console_handling++;
+  gba_stack_interrupt(CONSOLE_IRQ_STACK, GBA_CLOCK_BIOS_BACK);
+  TWIN(gUnknown_03002F90[i])();
   gba_stack_interrupted();
   console_handling--;
 }
@@ -465,6 +514,15 @@ static void console_frame_inside(void) {
   console_vblank();
 }
 
+// the stubs of the calls the console's time knows, the cartridge's and the garden's program's own (garden_calls.h), whose
+// way back the stub says here for the garden
+#define WAIT_STUB 0x0809981Cu
+#define GARDEN_WAIT_STUB 0x0200DB28u
+#define CPU_SET_STUB 0x080997E0u
+#define GARDEN_CPU_SET_STUB 0x0200DB08u
+#define CPU_FAST_SET_STUB 0x080997DCu
+#define GARDEN_CPU_FAST_SET_STUB 0x0200DB04u
+
 void console_vblank_intr_wait(void) {
   // from the game's first wait on, a frame ends at its wait, or inside its work where the console's time says
   gba_clock_on_frame_end(console_frame_inside);
@@ -473,8 +531,10 @@ void console_vblank_intr_wait(void) {
   if (gba_clock_running()) {
     // the stub's swi: the BIOS halts the processor until the V-blank's interrupt has run and said so, the frames that
     // end meanwhile ending the Dreamport's, and its function run from inside the wait, as the console's time says
-    gba_clock_run(0x0809981C, 0x0809981C, 0x0809981F, NULL, 0);
-    gba_clock_swi(0x0809981E, 5, 0, 0, 0, NULL);
+    u32 stub = console_garden ? GARDEN_WAIT_STUB : WAIT_STUB;
+    gba_clock_run(stub, stub, stub + 3, NULL, 0);
+    gba_clock_swi(stub + 2, 5, 0, 0, 0, NULL);
+    if (console_garden) gba_clock_run(stub + 4, stub + 4, GBA_CLOCK_BACK, NULL, 0);
     console_io[IO_IME >> 1] = 1;
     return;
   }
@@ -516,9 +576,6 @@ static void cpu_set_unit(u32 i) {
   for (b = 0; b < cpu_set.wide; b++) out[b] = in[b];
 }
 
-// the cartridge's stub for CpuSet: swi 0x0B, then back
-#define CPU_SET_STUB 0x080997E0u
-
 void console_cpu_set(const void *src, void *dest, u32 control) {
   u32 count = control & 0x1FFFFF, i;
   cpu_set.wide = control >> 26 & 1 ? 4 : 2;
@@ -527,7 +584,10 @@ void console_cpu_set(const void *src, void *dest, u32 control) {
   cpu_set.to = (u32)dest & ~(cpu_set.wide - 1);
   // in the console's time, from the console's addresses: a value of the Dreamport's own, as a fill's, which the C keeps
   // on its own stack outside the console's memory, is where the console's function has its stack
-  if (gba_clock_swi(CPU_SET_STUB, 0x0B, console_memory((u32)src) ? (u32)src : 0x03007F00u, (u32)dest, control, cpu_set_unit) == 0) return;
+  if (gba_clock_swi(console_garden ? GARDEN_CPU_SET_STUB : CPU_SET_STUB, 0x0B, console_memory((u32)src) ? (u32)src : 0x03007F00u, (u32)dest, control, cpu_set_unit) == 0) {
+    if (console_garden) gba_clock_run(GARDEN_CPU_SET_STUB + 2, GARDEN_CPU_SET_STUB + 2, GBA_CLOCK_BACK, NULL, 0);
+    return;
+  }
   for (i = 0; i < count; i++) cpu_set_unit(i);
 }
 
@@ -537,8 +597,7 @@ static int own_value(u32 address) {
   return address >= (u32)&__global_base && address < (u32)&__heap_base;
 }
 
-/** CpuFastSet's work: words alone, as many as `control` says rounded up to eight, the BIOS's blocks. (Not in the
- *  console's time yet: the kit's clock has no swi 0x0C, and no recording asks for it.) */
+/** CpuFastSet's work: words alone, as many as `control` says rounded up to eight, the BIOS's blocks. */
 void console_cpu_fast_set(const void *src, void *dest, u32 control) {
   u32 count = ((control & 0x1FFFFF) + 7) & ~7u, i;
   // the BIOS copies nothing from its own memory, which is every address below the work memory. A value of the
@@ -550,6 +609,11 @@ void console_cpu_fast_set(const void *src, void *dest, u32 control) {
   cpu_set.fixed = control >> 24 & 1;
   cpu_set.from = (u32)src & ~3u;
   cpu_set.to = (u32)dest & ~3u;
+  // in the console's time, as console_cpu_set
+  if (gba_clock_swi(console_garden ? GARDEN_CPU_FAST_SET_STUB : CPU_FAST_SET_STUB, 0x0C, console_memory((u32)src) ? (u32)src : 0x03007F00u, (u32)dest, control, cpu_set_unit) == 0) {
+    if (console_garden) gba_clock_run(GARDEN_CPU_FAST_SET_STUB + 2, GARDEN_CPU_FAST_SET_STUB + 2, GBA_CLOCK_BACK, NULL, 0);
+    return;
+  }
   for (i = 0; i < count; i++) cpu_set_unit(i);
 }
 
@@ -582,35 +646,52 @@ void console_start(void) {
   console_cartridge(0);
 }
 
-/** SoftReset, with the link cable's registers set as the console starts them first, as Sonic Advance asks: the top
- *  of the fast work memory cleared, as the BIOS clears its stacks and its flags there, and the cartridge from its
- *  start. It never comes back. */
-void SoftReset(u32 flags) {
-  static const u32 master[] = { 0x04000208 };
+/** Tiny Chao Garden's start, ARM code at 0x02000000, as console_cartridge is the cartridge's: its interrupt handler's
+ *  address where the BIOS looks for it, and then its main loop, which never comes back. */
+void GardenMain(void);
+static void console_garden_start(void) {
+  static const u32 vector[] = { 0x03007FFC };
+  gba_clock_run_arm(0x02000000, 0x02000000, 0x02000020, NULL, 0);
+  gba_clock_run_arm(0x02000020, 0x0200004C, 0x02000105, vector, 1);
+  *(u32 *)0x03007FFC = 0x0200005C;
+  gba_stack_addresses(console_address);
+  gba_stack_reset(0x03007F00);
+  gba_stack_reg(0, 0x0200005C);
+  gba_stack_reg(1, 0x02000105);
+  gba_stack_call(0x02000050);
+  GardenMain();
+}
+
+/** The BIOS's two calls that start the console again, from the library's stub whose first is at `swi`: the registers
+ *  `flags` says put back, with the link cable's as the console starts them first, as Sonic Advance asks, the top of the
+ *  fast work memory cleared, as the BIOS clears its stacks and its flags there, and the program from its start, the
+ *  cartridge's or, with `garden`, the one in the work memory. `r2` and `r3` are what the stub leaves in them. It never
+ *  comes back. */
+void console_soft_reset(u32 swi, u32 flags, int garden, u32 r2, u32 r3) {
   u32 *at;
-  // in the console's time: the BIOS library's stub, whose two swis put the registers back and then start again
-  gba_clock_run(0x08099800, 0x08099808, 0x0809980B, master, 1);
-  gba_clock_swi(0x0809980A, 1, flags, 0, 0, NULL);
+  gba_clock_swi(swi, 1, flags, 0, 0, NULL);
   // the BIOS blanks the display whatever it's asked to put back
   console_write16(0, 0x0080);
   if (flags & 0x20) {
     console_io[IO_SIOCNT >> 1] = 0;
     console_io[IO_RCNT >> 1] = 0x8000;
   }
-  gba_clock_swi(0x0809980C, 0, 0, 0, 0, NULL);
+  gba_clock_swi(swi + 2, 0, garden ? 0x02000000 : 0x08000000, 0, 0, NULL);
   for (at = (u32 *)0x03007E00; at < (u32 *)0x03008000; at++) *at = 0;
-  // the cartridge's call clears the master switch through r3 and r2 before the BIOS's
-  gba_stack_reg(2, 0);
-  gba_stack_reg(3, 0x04000208);
-  // the console starts again, its time as from power-on until the game's first wait, and no interrupt seen to
+  gba_stack_reg(2, r2);
+  gba_stack_reg(3, r3);
+  // the console starts again, its time as from power-on until the program's first wait, and no interrupt seen to
   console_timed = 1;
   console_handling = 0;
   console_blank_timed = 0;
   console_in_vblank = 0;
   gba_clock_on_frame_end(console_frame_end);
+  console_garden = garden;
+  gba_clock_on_interrupt(garden ? 0x03000000 : 0x030004B0, garden ? console_garden_intr_main : console_intr_main);
   // (the widescreen view's screens before an act start over, as the game does)
   sa_wide_front_reset();
-  console_cartridge(1);
+  if (garden) console_garden_start();
+  else console_cartridge(1);
 }
 
 // A frame of the console's time over: the Dreamport's frame f is the console's f + 1, whose picture shows frame f's

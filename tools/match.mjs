@@ -237,6 +237,9 @@ export async function run(args) {
     if (!rootTrees.has(root)) rootTrees.set(root, filesIn(root));
     return rootTrees.get(root);
   };
+  // the game's folder with its shared libraries' in it, for a file that takes one a second time
+  const TAKEN = 'shared libraries';
+  const withLibraries = root => ({ ...treeFor(root), [TAKEN]: Object.fromEntries(libraries.map(each => [basename(each.library.folder), treeFor(each.library.folder)])) });
   const metas = chosen.map(file => {
     const library = libraryOf.get(file)?.library ?? null;
     const inside = library !== null || (!relative(folder, file).startsWith('..') && !isAbsolute(relative(folder, file)));
@@ -244,10 +247,13 @@ export async function run(args) {
     const fileCompiler = builtWith.get(file);
     const root = library ? library.folder : inside ? folder : dirname(file);
     const includes = library ? [library.folder] : [dirname(file), ...(inside && existsSync(join(folder, 'src')) ? [join(folder, 'src')] : [])];
+    // a file that takes a shared library a second time includes the library's C (gba/match.mjs, takenAgain), which the
+    // compiler finds in a folder beside the game's own
+    const again = !library && inside && twinsFrom(file).some(twin => twin.renames);
     const work = join(LOCAL, 'match', game, library ? join('lib', ...library.id.split('/'), basename(file, '.c')) : inside ? relative(folder, file).replace(/\.c$/, '') : join('elsewhere', relative(dirname(file), file).replace(/\.c$/, '')));
     let fileText = null;
     if (!inside) try { fileText = readFileSync(file, 'utf8'); } catch {}
-    return { file, library, inside, where, fileCompiler, root, includes, work, fileText };
+    return { file, library, inside, where, fileCompiler, root, includes: again ? [...includes, ...libraries.map(each => join(root, TAKEN, basename(each.library.folder)))] : includes, again, work, fileText };
   });
   const compiledResults = new Array(chosen.length);
   const runIndices = metas.map((_, idx) => idx).filter(idx => !unbuilt.has(metas[idx].file) && !mixed.has(metas[idx].file));
@@ -256,7 +262,7 @@ export async function run(args) {
     // a library's file is built from its own folder alone, as it's the same in every game that has it
     compiledResults[idx] = await matchFile({
       file: meta.file, compiler: meta.fileCompiler, shifts, addressOf, original: fastRead, given: givenOf(meta.file),
-      root: meta.root, files: treeFor(meta.root), includes: meta.includes, work: meta.work,
+      root: meta.root, files: meta.again ? withLibraries(meta.root) : treeFor(meta.root), includes: meta.includes, work: meta.work,
       sizeOf: address => sizes.get(address) ?? null,
       runOf: (address, through) => runIn(byAddress, address, through),
       // a shared library's twin names its run by its length, dp:run, as it names no address (#1727)

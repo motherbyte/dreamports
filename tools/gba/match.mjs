@@ -203,8 +203,22 @@ export const codeOf = text => lex(text).kept.replace(/\s+/g, ' ').trim();
  *  it is a proof of (../lib/proofs.mjs). A file of a shared library names no address: `given`, a Map of its twins'
  *  names to where the version's copy has each (../lib/libraries.mjs), says them instead. On the Super Nintendo a twin
  *  is what a contract line calls, `dp:twin` and the original's function, as the 65816's functions take their values in
- *  registers C can't name (../snes/contracts.mjs). */
+ *  registers C can't name (../snes/contracts.mjs). A #define can be a twin too, one of a shared library's function under
+ *  another name, `renames`, for a second copy of the library (takenAgain). */
 export const twinsIn = (text, shifts = [], given = null, console = 'gba') => (console === 'snes' ? snesTwinsIn(text) : piecesIn(text, shifts, given, console).functions);
+
+// A shared library's function taken a second time (#3020): a program the cartridge keeps packed can have a copy of its
+// own of a library the game has, at other addresses. A file of the version gives each of the library's functions there a
+// name of its own and then includes the library's C, and the comment right above such a #define heads that twin as it
+// would its definition: its new name, and the address of the original's
+function takenAgain(text, comments, line, define, shifts, console) {
+  const [, renames, name] = /^#[ \t]*define[ \t]+([A-Za-z_]\w*)[ \t]+([A-Za-z_]\w*)\s*$/.exec(define) ?? [];
+  const above = name && comments.findLast(comment => comment.to <= line);
+  if (!above || !above.text.startsWith(`/** ${name}, 0x`) || !/^[ \t]*\n[ \t]*$/.test(text.slice(above.to, line))) return null;
+  const address = addressIn(above.text, shifts, console);
+  if (address === null) return null;
+  return { name, address, renames, line: text.slice(0, line).split('\n').length, own: false, code: define.replace(/\s+/g, ' ').trim() };
+}
 
 /** A file of C in pieces: the `functions` it defines, as twinsIn gives them, and the `rest`, everything it holds
  *  outside them, in order, each { text, pre }: a line for the preprocessor, with `pre`, or a declaration up to its ;,
@@ -231,6 +245,8 @@ export function piecesIn(text, shifts = [], given = null, console = 'gba') {
       const line = i;
       while (i < code.length && !(code[i] === '\n' && code[i - 1] !== '\\')) i++;
       if (!depth) {
+        const again = given ? null : takenAgain(text, comments, line, kept.slice(line, i), shifts, console);
+        if (again) twins.push(again);
         piece(from, line);
         piece(line, i, true);
         from = i;

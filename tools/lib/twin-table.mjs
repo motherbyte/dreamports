@@ -46,8 +46,8 @@ function declaredIn(text) {
 function definitionsIn(text) {
   const found = new Map();
   for (const each of [asTheGameReads(text), text]) {
-    for (const { name, own, code } of piecesIn(each).functions) {
-      if (!own && !found.has(name)) found.set(name, `${code.slice(0, code.indexOf('{')).replace(/\b(?:extern|inline)\s+/g, '').trim()};`);
+    for (const { name, own, code, renames } of piecesIn(each).functions) {
+      if (!own && !renames && !found.has(name)) found.set(name, `${code.slice(0, code.indexOf('{')).replace(/\b(?:extern|inline)\s+/g, '').trim()};`);
     }
   }
   return found;
@@ -69,6 +69,16 @@ export function twinTable(listed, sources, headers) {
     for (const each of has) left.delete(each);
   }
   const copied = [], needed = [];
+  // a shared library's function under a second name (../gba/match.mjs, takenAgain) is declared as the library defines it
+  const again = [...sources.values()].flatMap(text => piecesIn(text).functions.filter(({ name, renames }) => renames && left.has(name)));
+  for (const text of again.length ? sources.values() : []) {
+    const defined = definitionsIn(text), found = again.filter(({ name, renames }) => left.has(name) && defined.has(renames));
+    for (const { name, renames } of found) {
+      copied.push(defined.get(renames).replace(new RegExp(`\\b${renames}\\b(?=\\s*\\()`), name));
+      left.delete(name);
+    }
+    if (found.length) needed.push(...includesOf(text));
+  }
   for (const [, text] of [...sources].sort(([a], [b]) => (basename(a) < basename(b) ? -1 : 1))) {
     const found = [...definitionsIn(text)].filter(([name]) => left.has(name));
     if (!found.length) continue;

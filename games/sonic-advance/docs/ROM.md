@@ -578,7 +578,7 @@ Frames are counted as mGBA draws them from power-on, the first being frame 0. Wi
 
 **Not built yet.** These are still to come, so the game goes on where they would start:
 
-- *Tiny Chao Garden:* A on it does nothing. The original plays the select sound and fades out to it as it does for Game Start.
+- *Tiny Chao Garden:* A on it does nothing in this version, and starts the garden in the one in C (#3020). The original plays the select sound and fades out to it as it does for Game Start.
 - *Race and Single-Pak:* see [The VS menus](#the-vs-menus).
 - *Time Attack:* A opens [its menu](#time-attack), fading out as it does for Game Start. On a copy of another version where one of Time Attack's pictures can't be found, A does nothing here, and the rest of the game still plays.
 

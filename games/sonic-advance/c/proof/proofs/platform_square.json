@@ -7,11 +7,11 @@
     ["0807DE72","bytes","cec15deef9542c29","c15155370da40cd9"],
     ["0807DFE6","bytes","cec15deef9542c29","89dfe900c01d6715"],
     ["0807E090","bytes","21c921ab0bb070a7","eaa4a82968eb16c1"],
-    ["0807E190","memory","fc5b2658f9a78e6e","ce9e2aac71b449f2",2000],
+    ["0807E190","memory","be8d01056026c1e7","ce9e2aac71b449f2",40000],
     ["0807E61C","bytes","0ad8afed4220f413","daf0447e8a0d7498"],
     ["0807E778","bytes","8a3fc0e5d171df20","022d7c93b385778d"]
   ],
   "starts": [
-    ["0807E190","fc5b2658f9a78e6e","ce9e2aac71b449f2",138]
+    ["0807E190","be8d01056026c1e7","ce9e2aac71b449f2",138]
   ]
 }
