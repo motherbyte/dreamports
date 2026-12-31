@@ -458,13 +458,23 @@ function emitTargetScript({ target, plan, workDir, artifactOut, inContainer }) {
   });
 
   const elf = join(workDir, `${plan.meta.gameId}-${target}.elf`);
-  lines.push(`${cc} -o ${shQuote(toContainer(elf))} ${objs.map(shQuote).join(' ')} ${lflags}`);
+  const link = (extra = '') => `${cc} -o ${shQuote(toContainer(elf))} ${objs.map(shQuote).join(' ')} ${extra}${lflags}`;
+  lines.push(link());
 
   if (target === 'vita') {
     const velf = join(workDir, `${plan.meta.gameId}.velf`);
+    const room = join(workDir, 'room');
     const eboot = join(workDir, 'eboot.bin');
     lines.push(
-      `vita-elf-create ${shQuote(toContainer(elf))} ${shQuote(toContainer(velf))}`,
+      // it writes a table of its own after the code, which finds no room when the code ends just before the 64 KB line the
+      // data starts at: 4 KB more of it, never read, take it past that line (it crashes then, so no core file is kept)
+      'ulimit -c 0',
+      `if ! vita-elf-create ${shQuote(toContainer(elf))} ${shQuote(toContainer(velf))}; then`,
+      `  echo '__attribute__((used)) static const char room[4096] = {1};' > ${shQuote(toContainer(room))}.c`,
+      `  ${cc} ${cflags} -c ${shQuote(toContainer(room))}.c -o ${shQuote(toContainer(room))}.o`,
+      `  ${link(`${shQuote(toContainer(room))}.o `)}`,
+      `  vita-elf-create ${shQuote(toContainer(elf))} ${shQuote(toContainer(velf))}`,
+      'fi',
       `vita-make-fself -s ${shQuote(toContainer(velf))} ${shQuote(toContainer(eboot))}`
     );
   } else if (target === 'psp') {
