@@ -78,9 +78,10 @@ extern struct Sio32MultiLoadArea gSio32MultiLoadArea;
 #define SIO_INTR_OFF() REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) & ~SIO_INTR_ENABLE)
 #define SIO_SEND_START() REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) | SIO_ENABLE)
 // The console's cycles, which decide what a transfer that comes meanwhile is part of: from the main loop's call to where
-// the packets that came in change places, and from there to where the next one is ready, longer with each whole packet.
-#define CYCLES_TO_CHECK 220
-#define CYCLES_TO_READY(whole) (2400 + ((whole) ? 90 : 0) + 240 * (whole))
+// the packets that came in change places, and from there to where the next one is ready, longer with each whole packet
+// and in the lead, which has its timer to start again.
+#define CYCLES_TO_CHECK 170
+#define CYCLES_TO_READY(whole, leads) (2396 + ((whole) ? 90 : 0) + 240 * (whole) + ((leads) ? 8 : 0))
 #endif
 
 void MultiSioSendDataSet(void *send, u32 loadRequest);
@@ -141,7 +142,7 @@ void MultiSioSendDataSet(void *send, u32 loadRequest) {
   for (i = 0; i < PACKET_HALFWORDS; ++i) checkSum += gMultiSioArea.nextSendBufp[i];
   PACKET(gMultiSioArea.nextSendBufp)->checkSum = ~checkSum;
 #ifndef MATCHING
-  gba_link_wait_on(CYCLES_TO_READY(__builtin_popcount(gMultiSioArea.recvSuccessFlags)));
+  gba_link_wait_on(CYCLES_TO_READY(__builtin_popcount(gMultiSioArea.recvSuccessFlags), gMultiSioArea.type));
 #endif
   if (gMultiSioArea.type) REG_WRITE16(REG_TM3CNT_H, 0);
   gMultiSioArea.sendBufCounter = -1;
