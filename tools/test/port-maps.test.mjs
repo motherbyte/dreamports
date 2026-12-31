@@ -12,6 +12,7 @@ import { proofVersions } from '../lib/proof-files.mjs';
 import { commitReader, proofAt } from '../lib/pull-request.mjs';
 import { currentPortMap, localPortMap, portMap } from '../portmap.mjs';
 import { readProof } from '../readme.mjs';
+import { readProofs } from '../lib/proofs.mjs';
 
 test('a port map comes out the same from the files here and from files read by their paths, as a commit\'s are', () => {
   const versions = proofVersions().filter(version => currentPortMap(version));
@@ -19,6 +20,14 @@ test('a port map comes out the same from the files here and from files read by t
   // not HERE itself, so each file is found by its path in the repository
   const byPath = { ...HERE };
   for (const version of versions) assert.deepEqual(portMap(version, byPath), portMap(version), version);
+});
+
+test('a function proven as part of a routine\'s run is named in the port map as the routine is', () => {
+  // a function with a name of its own beside its address, as an IOP module's, is named by that alone
+  for (const version of proofVersions().filter(each => currentPortMap(each) && readProofs(each))) {
+    const map = portMap(version), named = new Set([...map.functions, ...map.stops].map(([key]) => key));
+    assert.deepEqual([...readProofs(version).functions.keys()].filter(key => !key.includes('@') && !named.has(key)), [], version);
+  }
 });
 
 test('a commit\'s numbers come from its own code, whatever port map it keeps', () => {

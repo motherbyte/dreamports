@@ -6,7 +6,7 @@
 #define CHAO_LIFE 216000
 #define GROUND(node) gUnknown_02019D50[((node)->onScreenY >> 3) * 22 + ((node)->onScreenX >> 3)]
 
-/** Node_ChaoRun, 0x02003F20. */
+/** Node_ChaoRun, 0x02003F20 to 0x02005162. */
 void Node_ChaoRun(struct Node *node) {
   u8 width, height;
   s32 i, value;

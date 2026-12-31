@@ -261,7 +261,7 @@ export async function run(args) {
       file: meta.file, compiler: meta.fileCompiler, shifts, addressOf, original: fastRead, given: givenOf(meta.file),
       root: meta.root, files: meta.files ?? treeFor(meta.root), includes: meta.includes, work: meta.work,
       sizeOf: address => sizes.get(address) ?? null,
-      runOf: (address, through) => runIn(byAddress, address, through),
+      runOf: (address, through) => runIn(byAddress, address, through, codeMap.copies),
       // a shared library's twin names its run by its length, dp:run, as it names no address (#1727)
       runEnd: (address, runBytes) => throughOf({ address, runBytes }, byAddress),
     });
@@ -327,7 +327,7 @@ export async function run(args) {
       bytes += f.bytes;
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
       // a twin of a run proves, or fails, each function of it
-      const targetKeys = f.run ? f.run.map(each => each.key) : [keys.get(f.address) ?? hex(f.address)];
+      const targetKeys = f.run ? f.run.filter(each => each.key).map(each => each.key) : [keys.get(f.address) ?? hex(f.address)];
       // `found` when --permute has the original's bytes in a file of its own, to put in with --write
       let matched = f.same, found = false;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
@@ -384,7 +384,7 @@ export async function run(args) {
                   file: scratch, compiler, shifts, addressOf, original: fastRead, given: givenOf(file),
                   root: candRoot, files: candFiles, includes, work: candWork,
                   sizeOf: address => sizes.get(address) ?? null,
-                  runOf: (address, through) => runIn(byAddress, address, through),
+                  runOf: (address, through) => runIn(byAddress, address, through, codeMap.copies),
                   runEnd: (address, runBytes) => throughOf({ address, runBytes }, byAddress),
                 });
                 if (trial.error) return { error: trial.error };

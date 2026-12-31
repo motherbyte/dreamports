@@ -20,8 +20,9 @@ export const mapOf = game => `docs/progress/${game.replaceAll('/', '-')}.svg`;
 /** A GitHub account's name, as a lead or a member of a team writes it. */
 export const GITHUB_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
-/** A share in hundredths of a percent, as every % here is written. */
-const share = (part, whole) => (whole ? Math.round(part / whole * 10000) / 100 : 0);
+/** A share in hundredths of a percent, as every % here is written: short of the whole, however little, it's 99.99% at
+ *  most, as 100% says nothing is left (#3039). */
+export const share = (part, whole) => (whole ? Math.min(Math.round(part / whole * 10000), part < whole ? 9999 : Infinity) / 100 : 0);
 
 /**
  * The % a code map makes with the functions proven in recorded play: the size of the functions proven over the
