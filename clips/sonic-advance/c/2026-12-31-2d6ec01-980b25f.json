@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-cards-lost",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-cards-lost.json",
+  "recordingSha1": "f801365485d06b8ddb2b1331713265c1baa8c279",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "980b25f3d6f323f5796df3cdd37fb6f32735a5d5",
+  "measures": {
+    "from": 3700,
+    "to": 3999,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 227,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}

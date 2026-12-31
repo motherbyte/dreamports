@@ -1,0 +1,29 @@
+{
+  "addresses": {
+    "StageInit": "0803CF68",
+    "gUnknown_08681554": "08681554",
+    "gUnknown_08681560": "08681560",
+    "gUnknown_08681580": "08681580",
+    "gUnknown_08681584": "08681584",
+    "gUnknown_08681588": "08681588",
+    "gUnknown_0868158C": "0868158C",
+    "gUnknown_08681590": "08681590",
+    "gUnknown_08681594": "08681594",
+    "gUnknown_08681598": "08681598",
+    "SpStageResultsFormatDigits": "0805C8CC",
+    "SpStageResultsLoadGfx": "0805C960",
+    "Task_SpStageResultsMain": "0805D4BD",
+    "Task_SpStageResultsBand": "0805D651",
+    "Task_SpStageResultsStripe": "0805D6ED",
+    "SpStageResultsDrawContinuesNumber": "0805D7E8",
+    "Task_SpStageResultsContinues": "0805D8B9",
+    "SpStageResultsDrawTotalNumber": "0805D9B0",
+    "Task_SpStageResultsTotal": "0805DAD1",
+    "SpStageResultsDrawBonusNumber": "0805DBBC",
+    "Task_SpStageResultsBonus": "0805DCDD",
+    "SpStageResultsDrawRingsNumber": "0805DDD8",
+    "Task_SpStageResultsRings": "0805DEF9",
+    "Task_SpStageResultsEmeralds": "0805DFE5",
+    "TaskDestructor_SpStageResults": "0805E1B1"
+  }
+}

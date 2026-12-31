@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-hand",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-hand.json",
+  "recordingSha1": "8b2991a3e476f7f00fa054c201de583dacc62af7",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "1bca0e8d31c5f8ef24cef516621f232bfcd5139b",
+  "measures": {
+    "from": 1790,
+    "to": 2089,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 135,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3020-garden-code",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "made": "2026-12-31T08:04:41.493Z",
+  "about": "Sonic Advance in C has the Tiny Chao Garden"
+}

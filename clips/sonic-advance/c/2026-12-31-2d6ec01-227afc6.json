@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-hatches",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-hatches.json",
+  "recordingSha1": "2f2cbdbfefc6a854ec1ab760683d33e9996e645f",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "227afc6b498500b5ac3f5bc4101c3240a21f0d16",
+  "measures": {
+    "from": 3540,
+    "to": 3839,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 175,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}

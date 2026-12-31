@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "Task_IceBlock": "080914F9",
+    "CreateIceBlockShards": "08091781",
+    "Task_IceBlockShards": "08091949",
+    "TaskDestructor_IceBlockShards": "08091F09"
+  }
+}

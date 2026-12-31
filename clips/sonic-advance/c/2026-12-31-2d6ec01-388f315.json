@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-moods",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-moods.json",
+  "recordingSha1": "66e958b28bb5d8b023ef4d0a26ea2f8a66143cbf",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "388f31573aea6e6f74e0eb7f254013726a7e4cc1",
+  "measures": {
+    "from": 10750,
+    "to": 11049,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 115,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-janken",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-janken.json",
+  "recordingSha1": "a78d27f078aeb12ad3294be0dd84cf2be2692f22",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "c601d7630cf4c0e5e63f5d9502f149d940c89c22",
+  "measures": {
+    "from": 1990,
+    "to": 2289,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}

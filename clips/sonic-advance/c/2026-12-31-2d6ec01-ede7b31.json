@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-garden",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-garden.json",
+  "recordingSha1": "2a0d36af38fd087e0918a5e84e058b60acd8b787",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "ede7b31b3f213b087c4ad8193ca0e120e78b72bd",
+  "measures": {
+    "from": 1700,
+    "to": 1999,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 30,
+    "same": 236,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 270,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tiny-chao-cards",
+  "recordingFile": "games/sonic-advance/proof/recordings/tiny-chao-cards.json",
+  "recordingSha1": "28d459783257a303f4e7ef89fe126a73f60955a5",
+  "commit": "2d6ec01c9bc6aea81ec37071e8d71730542bac2b",
+  "base": "762f381809a499da60e2d7910822bbd9af7968e2",
+  "sideBySide": true,
+  "video": "213b136b059b3ddc8b07f4863a79842f16a1d443",
+  "measures": {
+    "from": 3260,
+    "to": 3559,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 193,
+    "changed": {
+      "frame": 1730,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "762f381809a499da60e2d7910822bbd9af7968e2"
+  }
+}
