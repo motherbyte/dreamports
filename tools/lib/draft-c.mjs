@@ -674,7 +674,8 @@ function liftMips({ key, name, address, text, resolver }) {
           const sym = resolver.resolve(resolved, { isCall: false });
           return { stmts: [`${rd} = (uint32_t)(uintptr_t)&${sym.name};`], writes: [rd] };
         }
-        const imm = parseNum(args[2]);
+        // $a0 to $a3 are registers here, where parseNum would read a 6502's hexadecimal numbers
+        const imm = args[2].startsWith('$') ? null : parseNum(args[2]);
         const rt = imm !== null ? fmtImm(imm, { signed: imm < 0 && !/i$|^ori$|^andi$|^xori$/.test(op), hex: Math.abs(imm) >= 0x100 }) : touchReg(args[2]);
         let expr;
         if (op === 'addiu' || op === 'addu' || op === 'add') expr = rs === '0' ? rt : `${rs} + ${rt}`;
