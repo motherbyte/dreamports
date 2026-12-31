@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3016-versus-games",
+  "commit": "cbdabe1eb084f126c03b0be6c6bf03dd1198b096",
+  "made": "2026-12-31T02:06:57.196Z",
+  "about": "Sonic Advance in C plays its versus games on two, three and four consoles as the original does, and each of those recordings is the same on every frame."
+}

@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-2-players-chase",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-2-players-chase.json",
+  "recordingSha1": "80092a1d490926c85bc08cb6aa2a30f388923ee2",
+  "commit": "cbdabe1eb084f126c03b0be6c6bf03dd1198b096",
+  "base": "d08fd5622b152247ce7efeaf4645607c5ac0f784",
+  "sideBySide": true,
+  "video": "cbed82911ca7bd84aa450f4365c3faea8856bfcb",
+  "measures": {
+    "from": 5800,
+    "to": 6099,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 4476,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "d08fd5622b152247ce7efeaf4645607c5ac0f784"
+  }
+}

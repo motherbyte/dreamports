@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-multipak-3-players",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-multipak-3-players.json",
+  "recordingSha1": "fe432fd9a5495fd047f7a8f014f40e4397c13ff5",
+  "commit": "cbdabe1eb084f126c03b0be6c6bf03dd1198b096",
+  "base": "d08fd5622b152247ce7efeaf4645607c5ac0f784",
+  "sideBySide": true,
+  "video": "7ca512f2b482a41e0466d3ecc919ae2fd8e7445f",
+  "measures": {
+    "from": 3860,
+    "to": 4159,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 1,
+    "same": 247,
+    "changed": {
+      "frame": 3699,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "d08fd5622b152247ce7efeaf4645607c5ac0f784"
+  }
+}

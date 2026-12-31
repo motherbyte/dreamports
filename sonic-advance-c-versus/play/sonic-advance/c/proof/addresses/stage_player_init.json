@@ -1,0 +1,16 @@
+{
+  "addresses": {
+    "gStageColCacheX": "03000408",
+    "gStageColCacheY": "03000418",
+    "gStageBrakingDust": "03005A10",
+    "InitPlayerSprite": "08041FF8",
+    "CreateBrakingDustTask": "080405B0",
+    "Task_BrakingDustDummy": "08040611",
+    "Task_SuperSonicMain": "08049865",
+    "Task_PartnerMain": "08045B05",
+    "InputRecorderReset": "0804CC78",
+    "InitPlayerBodySprite": "080420D0",
+    "InitPlayerTailSprite": "08042178",
+    "SuperSonicInit": "0804A184"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "addresses": {
+    "gMultiSioEnabled": "03001214",
+    "gWinRegs": "03001B30",
+    "MultiSioInit": "08006C60",
+    "gMultiplayerRanks": "03005048",
+    "CreateTitleScreen": "0800D4E0",
+    "gUiGraphics": "08680A38",
+    "sub_8018538": "080184EC",
+    "CreateMultiplayerContinueScreen": "0806ACA8",
+    "MultiSioStop": "080070C0",
+    "CreateMultiplayerResultsScreen": "0803A920"
+  }
+}
