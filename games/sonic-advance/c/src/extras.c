@@ -197,14 +197,8 @@ static uint16_t sa_level_tile_at(int bg_index, int tile_x, int tile_y, int *out_
   return bg->layout[idx];
 }
 
-// Temporary OAM hiding state used during active SA2 mid-air trick replacement
-typedef struct {
-  int saved_count;
-  uint8_t indices[16];
-  uint16_t attr0[16];
-} OamHideState;
-static OamHideState oam_hide;
-static uint16_t oam_before[512];
+// the sprites' list as the game left it when a frame's drawing starts, and as the extras drew it
+static uint16_t oam_before[512], oam_drawn[512];
 static int oam_kept;
 static int sa_trick_should_hide_sonic(void);
 static void rush_mask_sonic(void);
@@ -759,13 +753,9 @@ static void sa_wide_front(GbaWideView *view, int w, int h) {
   if (!hold_maybe) held_valid = 0;
 }
 
-static void sa_wide_prepare(GbaWideView *view) {
-  // the list as the game left it, put back once the frame is drawn (sa_post_draw)
-  for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
-  oam_kept = 1;
+static void wide_prepare(GbaWideView *view) {
   rush_mask_sonic();
   // Temporarily hide Sonic's GBA OAM pieces during an active SA2 trick animation
-  oam_hide.saved_count = 0;
   if (sa_trick_should_hide_sonic() && gGameStageTask && gStagePlayer.bodySprite) {
     const struct PlayerSprite2 *ps = &gStagePlayer.bodySprite->s;
     uint8_t base = ps->oamBaseIndex;
@@ -777,9 +767,6 @@ static void sa_wide_prepare(GbaWideView *view) {
         // (the sprite keeps its parts' places as OamMalloc gave them; the list that goes to the console has them here)
         uint8_t idx = gOamMallocCopiedOrder[base + i];
         if (idx >= 128) continue;
-        oam_hide.indices[oam_hide.saved_count] = idx;
-        oam_hide.attr0[oam_hide.saved_count] = gba_oam[idx * 4];
-        oam_hide.saved_count++;
         gba_oam[idx * 4] = (gba_oam[idx * 4] & ~0x0100u) | 0x0200u;
       }
     }
@@ -1080,6 +1067,14 @@ static void sa_wide_prepare(GbaWideView *view) {
   // otherwise this frame is the one kept for when the act's tasks go (sa_post_draw)
   stage_drawn = 1;
   hold_maybe = hold_before && held_valid && w == held_w && h == held_h;
+}
+
+static void sa_wide_prepare(GbaWideView *view) {
+  // the list as the game left it, put back once the frame is drawn (sa_post_draw)
+  for (int i = 0; i < 512; i++) oam_before[i] = gba_oam[i];
+  wide_prepare(view);
+  for (int i = 0; i < 512; i++) oam_drawn[i] = gba_oam[i];
+  oam_kept = 1;
 }
 
 static int sa_on_view_set(int w, int h) {
@@ -3482,13 +3477,11 @@ static void hold_keep(const uint32_t *out, int w, int h) {
 // -----------------------------------------------------------------------------------------------------------------
 // Composite hook called by gba.c after hardware rendering completes
 static void sa_post_draw(uint32_t *out, int w, int h, int ox, int oy) {
-  // Restore any temporarily hidden Sonic body OAM entries right away
-  for (int i = 0; i < oam_hide.saved_count; i++) {
-    gba_oam[oam_hide.indices[i] * 4] = oam_hide.attr0[i];
-  }
-  oam_hide.saved_count = 0;
+  // what the extras changed of the sprites' list, back as it was. A frame that ends in the middle of the game's work, as
+  // Tiny Chao Garden's games' first do, is drawn while the game writes its next list, which stays
   if (oam_kept) {
-    for (int i = 0; i < 512; i++) gba_oam[i] = oam_before[i];
+    for (int i = 0; i < 512; i++)
+      if (gba_oam[i] == oam_drawn[i]) gba_oam[i] = oam_before[i];
     oam_kept = 0;
   }
   rush_shake_done();

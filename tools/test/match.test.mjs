@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assemble } from '../gba/thumb.mjs';
-import { addressFinder, addressIn, compilerAt, readCompiler, runIn, throughIn, twinsIn } from '../gba/match.mjs';
+import { addressFinder, addressIn, compilerAt, readCompiler, runIn, throughIn, twinsIn, withLibraries } from '../gba/match.mjs';
 import { formatListing, readAddresses } from '../match.mjs';
 
 const fixture = name => readFileSync(new URL(`./match/${name}`, import.meta.url), 'utf8');
@@ -133,6 +133,32 @@ test('a function is the twin of the address the comment just above it names, or 
   ]);
 });
 
+test('a #define is the twin of a shared library\'s function taken a second time, when the comment above it says so (#3020)', () => {
+  const text = [
+    '/** Second_Mix, 0x02000100: the library\'s Mix. */',
+    '#define Mix Second_Mix',
+    '',
+    '/** Second_Play, 0x02000200: a blank line between them makes it no twin. */',
+    '',
+    '#define Play Second_Play',
+    '/** Other, 0x02000300: nor one of another name. */',
+    '#define Stop Second_Stop',
+    '/** Second_Rate, 0x02000400: nor a number. */',
+    '#define Second_Rate 4',
+    '#include "library.c"',
+  ].join('\n');
+  assert.deepEqual(twinsIn(text), [{ name: 'Second_Mix', address: 0x02000100, renames: 'Mix', line: 2, own: false, code: '#define Mix Second_Mix' }]);
+  assert.deepEqual(twinsIn(text, [], new Map()), [], 'and a library\'s own file takes none again');
+});
+
+test('a name .set to another is that one\'s place, for a branch and a value (#3020)', () => {
+  const same = name => ['.text', '.align 2, 0', '.globl Main', '.type Main, %function', '.thumb_func', 'Main:', `\tbl ${name}`, '\tldr r0, .Lat', '\tbx lr', '\t.align 2, 0', '.Lat:', `\t.word ${name}`].join('\n');
+  const plain = assemble(`${same('Library_Divide')}\n`), renamed = assemble(`.set Divide, Library_Divide\n${same('Divide')}\n`);
+  assert.deepEqual(renamed.relocations.map(each => each.name), plain.relocations.map(each => each.name));
+  assert.equal(renamed.relocations.length, 2);
+  assert.deepEqual(renamed.sections['.text'].bytes, plain.sections['.text'].bytes);
+});
+
 test('a label is moved as the game\'s names.json says, and a name finds its address', () => {
   const shifts = [{ from: 0x08001000, to: 0x08002000, by: 0x30 }];
   assert.equal(addressIn('sub_8001588', shifts), 0x08001558);
@@ -240,4 +266,12 @@ test('match listing folds long matching stretches by default and keeps every ins
   assert.ok(full.includes(' 08001000  2000 2000'));
   assert.ok(full.includes('! 08001018  200C 2001'));
   assert.ok(full.includes(' 0800102E  2017 2017'));
+});
+
+test('a file that takes a shared library a second time is built with the library\'s C beside the game\'s', () => {
+  const own = { files: { src: {} }, includes: ['/game/src'] };
+  const { files, includes } = withLibraries('/game', own, [{ folder: '/kit/lib/m4a', files: { 'm4a.h': 'text' } }]);
+  assert.equal(files['shared libraries'].m4a['m4a.h'], 'text');
+  assert.equal(files.src, own.files.src);
+  assert.deepEqual(includes, ['/game/src', join('/game', 'shared libraries', 'm4a')]);
 });

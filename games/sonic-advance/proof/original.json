@@ -8,6 +8,8 @@
     "name": "agbcc",
     "flags": ["-mthumb-interwork", "-O2", "-fprologue-bugfix"],
     "stretches": [
+      { "from": "0200B94C", "to": "0200DAFF", "name": "old_agbcc", "flags": ["-mthumb-interwork", "-O2"] },
+      { "from": "0200DB4C", "to": "0200E6CF", "name": "agbcc", "flags": ["-mthumb-interwork", "-O1", "-fprologue-bugfix"] },
       { "from": "08098C54", "to": "080997D7", "name": "agbcc", "flags": ["-mthumb-interwork", "-O1", "-fprologue-bugfix"] }
     ]
   },

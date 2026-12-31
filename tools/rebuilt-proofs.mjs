@@ -19,7 +19,7 @@ import { asksForProofs, markOf, readProofs } from './lib/proofs.mjs';
 import { versionTwins } from './lib/twins.mjs';
 import { withBuildTools } from './gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from './gba/agbcc.mjs';
-import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, throughOf } from './gba/match.mjs';
+import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, throughOf, withLibraries } from './gba/match.mjs';
 
 /**
  * Which proofs by the same bytes don't come out of the build any more, as [{ key, name, why }].
@@ -27,13 +27,15 @@ import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, thr
  * @param {{ name: string, address: number, made: Buffer, missing: string[], run?: { address: number, size: number }[] | null }[]} built
  *   each twin as matchFile built it
  * @param {(address: number) => number | null} sizeOf how long the code map says the function at an address is
+ * @param {(address: number) => string} [keyOf] the key its proof is kept by, which for a function of a program the game
+ *   unpacks into its work memory is its address and first bytes (lib/proof-files.mjs, namedByAddress)
  */
-export function notTheSame(kept, built, sizeOf) {
+export function notTheSame(kept, built, sizeOf, keyOf = hex) {
   const found = new Map();
   for (const f of built) {
     // a twin of a run is the twin of each function of it
     for (const { address, size } of f.run ?? [{ address: f.address, size: sizeOf(f.address) }]) {
-      const key = hex(address), line = kept.get(key);
+      const key = keyOf(address), line = kept.get(key);
       if (line?.kind !== 'bytes' || size === null || found.get(key)?.same) continue;
       // the mark is of the function as long as the code map has it, with the zeros that line up the one after it
       const bytes = Buffer.alloc(size), from = address - f.address;
@@ -52,6 +54,7 @@ export async function rebuild(version) {
   const original = readOriginal(version), codeMap = readCodeMap(version), compiler = readCompiler(original, 'original.json');
   const kept = readProofs(version).functions;
   const sizes = new Map(namedByAddress(codeMap).map(f => [f.address, f.size])), sizeOf = address => sizes.get(address) ?? null;
+  const keys = new Map(namedByAddress(codeMap).map(f => [f.address, f.key])), keyOf = address => keys.get(address) ?? hex(address);
   const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(version, null);
   const libraryOf = new Map(libraries.flatMap(({ library, files: its }) => its.map(file => [file, library])));
   const addressOf = addressFinder({ named, twins, shifts, startsFunction: address => sizes.has(address) });
@@ -71,8 +74,12 @@ export async function rebuild(version) {
   const treeFor = root => trees.get(root) ?? trees.set(root, filesIn(root)).get(root);
   const one = async ({ file, library, compiler: way }) => {
     const root = library?.folder ?? folder;
+    const own = { files: treeFor(root), includes: library ? [root] : [dirname(file), join(folder, 'src')] };
+    // as match does: a file that takes a shared library a second time includes the library's C
+    const again = !library && twinsOf.get(file).some(twin => twin.renames);
+    const from = again ? withLibraries(root, own, libraries.map(each => ({ folder: each.library.folder, files: treeFor(each.library.folder) }))) : own;
     const result = await matchFile({
-      file, root, files: treeFor(root), includes: library ? [root] : [dirname(file), join(folder, 'src')], compiler: way, shifts, addressOf, given: givenOf(file),
+      file, root, ...from, compiler: way, shifts, addressOf, given: givenOf(file),
       work: join(LOCAL, 'rebuilt', version, library ? join('lib', library.id) : '', relative(root, file).replace(/\.c$/, '')),
       // nothing of the original is here to compare with but the marks
       original: (_, bytes) => ({ bytes: Buffer.alloc(bytes) }), sizeOf,
@@ -85,7 +92,7 @@ export async function rebuild(version) {
   await Promise.all(Array.from({ length: hardwareJobs({ wanted: jobs.length, max: 8, bytesEach: 150 * 1024 * 1024 }) }, async () => {
     while (queue.length) await one(queue.shift());
   }));
-  return { count: [...kept.values()].filter(line => line.kind === 'bytes').length, wrong: notTheSame(kept, built, sizeOf), errors };
+  return { count: [...kept.values()].filter(line => line.kind === 'bytes').length, wrong: notTheSame(kept, built, sizeOf, keyOf), errors };
 }
 
 async function run(asked) {

@@ -127,6 +127,23 @@ test('the table\'s file takes in the headers that declare a twin, and copies the
   assert.equal(twinTable(LISTED, new Map([...some('.c')].reverse()), new Map([...some('.h')].reverse())), text, 'whatever order the files are read in');
 });
 
+test('a shared library\'s function taken a second time is declared as the library defines it (#3020)', () => {
+  const sources = new Map([
+    ['/kit/library.c', '#include "library.h"\nint Mix(struct Player *player, int many) { return many; }\n'],
+    ['/game/src/second.c', '/** Second_Mix, 0x02000100 */\n#define Mix Second_Mix\n#include "library.c"\n'],
+  ]);
+  const text = twinTable(['Mix', 'Second_Mix'], sources, new Map([['/kit/library.h', '#ifndef LIBRARY_H\n#define LIBRARY_H\nstruct Player { int volume; };\n#endif\n']]));
+  assert.match(text, /^int Second_Mix\(struct Player \*player, int many\);$/m);
+  assert.match(text, /^int Mix\(struct Player \*player, int many\);$/m);
+  assert.match(text, /^#include "library\.h"$/m);
+});
+
+test('a function of a program unpacked into the slow work memory is Thumb code too, and a value there is where it is (#3020)', () => {
+  const twins = [{ name: 'Unpacked', address: 0x02000100, own: false }];
+  assert.match(twinsHeader(twins, new Map(), () => null, true), /ADDRESS_Unpacked\b.*0x0*2000101/i);
+  assert.match(twinsHeader(twins, new Map(), () => null), /ADDRESS_Unpacked\b.*0x0*2000100/i);
+});
+
 test('and it builds, with every twin called through its address', async () => {
   const folder = join(work, 'written');
   rmSync(folder, { recursive: true, force: true });

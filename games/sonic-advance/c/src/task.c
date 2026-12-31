@@ -182,41 +182,32 @@ void TasksExec(void) {
   if (!(gFlags & FLAGS_PAUSED)) {
     while (gCurTask != TASK_AT(0)) {
       gNextTask = TASK_AT(gCurTask->next);
-#ifdef MATCHING
-      if (!(gCurTask->flags & TASK_INACTIVE)) CALL(gCurTask->main)();
-      gCurTask = gNextTask;
-      if (gExecSoundMain != 0) {
-        m4aSoundMain();
-        gExecSoundMain = 0;
-      }
-#else
-      // (timed for tasks that run, with no sound asked for in the middle)
+      // (timed for tasks that run, with no sound asked for in the middle; its two calls are the same lines in both
+      // builds, so what its registers hold at each is known for the console's stack)
       if (!(gCurTask->flags & TASK_INACTIVE)) {
+#ifndef MATCHING
         if (gCurTask == gTaskPtrs[0]) TIME(0x080016AC, 0x080016EE, 0x08099845, IW, IW, IW, IW, IW, IW, IW, IW);
         else TIME(0x080016D8, 0x080016EE, 0x08099845, IW, IW, IW, IW, IW);
         TIME(0x08099844, 0x08099844, (u32)gCurTask->main);
+#endif
         CALL(gCurTask->main)();
-        gCurTask = gNextTask;
-        if (gExecSoundMain == 0) {
-          TIME(0x080016F0, 0x080016FA, 0x08001705, IW, IW, IW);
-          if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
-          else TIME(0x08001704, 0x0800170E, 0x08001765, IW);
-        }
-      } else {
-        if (gCurTask == gTaskPtrs[0]) TIME(0x080016AC, 0x080016E8, 0x080016F1, IW, IW, IW, IW, IW, IW, IW);
-        else TIME(0x080016D8, 0x080016E8, 0x080016F1, IW, IW, IW, IW);
-        gCurTask = gNextTask;
-        if (gExecSoundMain == 0) {
-          TIME(0x080016F0, 0x080016FA, 0x08001705, IW, IW, IW);
-          if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
-          else TIME(0x08001704, 0x0800170E, 0x08001765, IW);
-        }
       }
+#ifndef MATCHING
+      else if (gCurTask == gTaskPtrs[0]) TIME(0x080016AC, 0x080016E8, 0x080016F1, IW, IW, IW, IW, IW, IW, IW);
+      else TIME(0x080016D8, 0x080016E8, 0x080016F1, IW, IW, IW, IW);
+#endif
+      gCurTask = gNextTask;
+#ifndef MATCHING
+      if (gExecSoundMain == 0) {
+        TIME(0x080016F0, 0x080016FA, 0x08001705, IW, IW, IW);
+        if (gCurTask != TASK_AT(0)) TIME(0x08001704, 0x08001708, 0x080016D9, IW);
+        else TIME(0x08001704, 0x0800170E, 0x08001765, IW);
+      }
+#endif
       if (gExecSoundMain != 0) {
         m4aSoundMain();
         gExecSoundMain = 0;
       }
-#endif
     }
 #ifndef MATCHING
     TIME(0x08001764, 0x08001776, BACK, IW, IW);

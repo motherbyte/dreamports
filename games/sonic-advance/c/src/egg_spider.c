@@ -255,47 +255,6 @@ struct EggSpiderPiece {
   /* 0x48 */ s16 unk48;
 };
 
-#ifndef MATCHING
-// (__modsi3's path, the remainder of `num` by `den`, from where its code starts in the original)
-static void ModsiTime(s32 num, s32 den) {
-  u32 r0 = (u32)num, r1 = (u32)den, r2 = 0, r3 = 1, r4, r12 = 0, from = 0x08099918;
-
-  if ((s32)r1 >= 0) REMAINDER_GOES(0x0809991E, 0x08099922);
-  else r1 = 0u - r1;
-  if ((s32)r0 >= 0) REMAINDER_GOES(0x08099928, 0x0809992C);
-  else r0 = 0u - r0;
-  if (r0 < r1) {
-    REMAINDER_GOES(0x0809992E, 0x080999D0);
-  } else {
-    for (r4 = 1u << 28;;) {
-      if (r1 >= r4) { REMAINDER_GOES(0x08099936, 0x08099942); break; }
-      if (r1 >= r0) { REMAINDER_GOES(0x0809993A, 0x08099942); break; }
-      r1 <<= 4, r3 <<= 4;
-      REMAINDER_GOES(0x08099940, 0x08099934);
-    }
-    for (r4 <<= 3;;) {
-      if (r1 >= r4) { REMAINDER_GOES(0x08099946, 0x08099952); break; }
-      if (r1 >= r0) { REMAINDER_GOES(0x0809994A, 0x08099952); break; }
-      r1 <<= 1, r3 <<= 1;
-      REMAINDER_GOES(0x08099950, 0x08099944);
-    }
-    REMAINDER_LOOP(0x08099952)
-    // what the last step took off too much, put back
-    r2 &= 0xE0000000u;
-    if (!r2) {
-      REMAINDER_GOES(0x080999A4, 0x080999D0);
-    } else {
-      if (!(r2 & ROR32(r12, 3))) REMAINDER_GOES(0x080999AE, 0x080999B4);
-      if (!(r2 & ROR32(r12, 2))) REMAINDER_GOES(0x080999BC, 0x080999C2);
-      if (!(r2 & ROR32(r12, 1))) REMAINDER_GOES(0x080999CA, 0x080999D0);
-    }
-  }
-  // the sign of the number divided, given to the remainder
-  if (num >= 0) REMAINDER_GOES(0x080999D4, 0x080999D8);
-  TIME(from, 0x080999DA, BACK);
-}
-#endif
-
 /** Eggman's look back to sitting once his laugh or his wince has ended. */
 static inline void ResetEggmanLook(void) {
   struct EggSpider *boss = TASK_DATA(gCurTask);
@@ -769,7 +728,7 @@ void sub_8030EE4(void) {
       if (boss->qOffsetX == boss->qTargetX) {
         TIME(0x08031056, 0x0803105C, 0x08099919u);
 #ifndef MATCHING
-        ModsiTime(stop + STOP_INSTEAD, STOPS);
+        ModsiTime(0x08099918, stop + STOP_INSTEAD, STOPS);
 #endif
         boss->qTargetX = Q(gEggSpiderStops[(stop + STOP_INSTEAD) % STOPS]);
         TIME(0x0803105E, 0x08031068, 0x0803106Bu, ROM, IW);
@@ -860,7 +819,7 @@ void sub_8030EE4(void) {
         // (for the console's time: the frames left by the rate of icicles for the hits taken, the remainder by
         // libgcc's, then whether the player is alive)
         TIME(0x08031154, 0x0803116C, 0x08099919u, IW, IW, ROM);
-        ModsiTime(boss->timer, gEggSpiderIcicleRates[boss->hits]);
+        ModsiTime(0x08099918, boss->timer, gEggSpiderIcicleRates[boss->hits]);
         TIME(0x0803116E, 0x08031170, (boss->timer % gEggSpiderIcicleRates[boss->hits]) != 0 ? 0x0803118Bu : 0x08031173u);
         if ((boss->timer % gEggSpiderIcicleRates[boss->hits]) == 0)
           TIME(0x08031172, 0x0803117C, (gStagePlayer.moveState & MOVESTATE_DEAD) ? 0x0803118Bu : 0x0803117Fu, IW);

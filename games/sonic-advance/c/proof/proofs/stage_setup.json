@@ -2,8 +2,8 @@
   "functions": [
     ["0803C944","bytes","e85130c05855c513","0e136d7c2cb13c6f"],
     ["0803CB4C","bytes","024ca1df8531a245","b55de5ce96df4856"],
-    ["0803CF68","bytes","dc1c24563793c501","babbe631bcb907f3"],
-    ["0803D25C","bytes","96ee6b616bce7c53","f6421a40c0efb25f"],
+    ["0803CF68","bytes","f97513d7597cb4a0","babbe631bcb907f3"],
+    ["0803D25C","bytes","00f724c48cdedcce","f6421a40c0efb25f"],
     ["0803DC50","bytes","f0469f32ac2e2b65","00ac3c9f24b1889f"],
     ["08046C84","bytes","f3b3a138b9645b9f","b58893871272e0e2"],
     ["0804BFF8","bytes","a7501ca1b5097d60","d29d186841d28b09"],
@@ -14,10 +14,10 @@
     ["0804C3D8","memory","1c62cae979104243","c2a95db7d3bd6a59",2000],
     ["0804C564","memory","5d23fe466383a8eb","28c196de91bcf6b8",2000],
     ["0804C5A4","bytes","6e9423eca22122ad","59cd5b5ef6102612"],
-    ["0804C634","bytes","41db3b5231f085d1","46a9643e5e8e60c7"],
-    ["0804C8DC","bytes","ae15e24f599b7cbd","bb05e5d17b6d3760"],
-    ["0804C92C","memory","0f81dca209aa7677","b3a975cbaa2a31f2",2000],
-    ["0804C9A0","bytes","e7a43e280ee00bc4","a3eba7f984586cc2"],
+    ["0804C634","bytes","5d6c5aab4893278a","46a9643e5e8e60c7"],
+    ["0804C8DC","bytes","8ae98c0a18871a7f","bb05e5d17b6d3760"],
+    ["0804C92C","memory","711ee92ba798ecf2","b3a975cbaa2a31f2",2000],
+    ["0804C9A0","bytes","ecdcf61018f688c1","a3eba7f984586cc2"],
     ["0804D02C","memory","fafe6e7a5cd75d3f","83452e40d0b66809",2000],
     ["0804D108","bytes","820cf9231cd2d65f","dbec72deef1bed6a"]
   ],
@@ -25,7 +25,7 @@
     ["0804C18C","1324da3c808b409d","8eb9b434201ec97f",20],
     ["0804C3D8","1c62cae979104243","c2a95db7d3bd6a59",2],
     ["0804C564","5d23fe466383a8eb","28c196de91bcf6b8",18],
-    ["0804C92C","0f81dca209aa7677","b3a975cbaa2a31f2",20],
+    ["0804C92C","711ee92ba798ecf2","b3a975cbaa2a31f2",20],
     ["0804D02C","fafe6e7a5cd75d3f","83452e40d0b66809",2]
   ]
 }

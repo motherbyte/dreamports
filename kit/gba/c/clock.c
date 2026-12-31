@@ -1080,10 +1080,11 @@ static uint8_t data8(uint32_t at) {
   return byte;
 }
 
-// The cycles of the BIOS's LZ77 decompression of `source` into the work memory at `dest`, by the data it walks: 14 a
-// step, a flag byte or a piece, 18 more a piece, 10 a byte copied back, and each load and store as the emulator times
-// one from the swi at `pc` (mGBA's _unLz77).
-static uint32_t bios_lz77_cycles(uint32_t pc, uint32_t source, uint32_t dest) {
+// The cycles of the BIOS's LZ77 decompression of `source` to `dest`, by the data it walks: 14 a step, a flag byte or a
+// piece, 18 more a piece, 10 a byte copied back, and each load and store as the emulator times one from the swi at `pc`
+// (mGBA's _unLz77). Into the work memory it stores each byte, and into the video memory, with `halfwords`, each two at
+// the second, the bytes it copies back read by halfwords, 4 more each.
+static uint32_t bios_lz77_cycles(uint32_t pc, uint32_t source, uint32_t dest, int halfwords) {
   uint32_t from = pc + 4;
   int left = data8(source + 1) | data8(source + 2) << 8 | data8(source + 3) << 16, flags = 0, pieces = 0;
   wait.region = (pc >> 24) & 15;
@@ -1107,12 +1108,17 @@ static uint32_t bios_lz77_cycles(uint32_t pc, uint32_t source, uint32_t dest) {
       for (int bytes = (block >> 12) + 3; bytes--; ) {
         cycles += 10;
         if (left) --left;
-        cycles += access_time(from, back++, 1, 0);
-        cycles += access_time(from, dest++, 1, 1);
+        cycles += access_time(from, halfwords ? back & ~1u : back, halfwords ? 2 : 1, 0) + (halfwords ? 4 : 0);
+        if (!halfwords) cycles += access_time(from, dest, 1, 1);
+        else if (dest & 1) cycles += access_time(from, dest ^ 1, 2, 1);
+        ++back;
+        ++dest;
       }
     } else {
       cycles += access_time(from, source++, 1, 0);
-      cycles += access_time(from, dest++, 1, 1);
+      if (!halfwords) cycles += access_time(from, dest, 1, 1);
+      else if (dest & 1) cycles += access_time(from, dest ^ 1, 2, 1);
+      ++dest;
       --left;
     }
     flags <<= 1;
@@ -1123,15 +1129,45 @@ static uint32_t bios_lz77_cycles(uint32_t pc, uint32_t source, uint32_t dest) {
 
 // CpuSet copies or fills a halfword or a word at a time, and `unit` does the game's work of each, as its store runs,
 // `index` from 0. Halt, IntrWait and VBlankIntrWait wait for an interrupt, the game's handler run from inside them.
+// CpuFastSet: saves r4 to r10 and lr, and fills or copies eight words at a time, by block loads and stores, until it has
+// done as many words as it was asked for or more; `unit` does each word's work as its block's store runs
+static void cpu_fast_set(uint32_t source, uint32_t dest, uint32_t control, void (*unit)(uint32_t index)) {
+  int fill = (control & 0x01000000) != 0;
+  uint32_t count = control & 0xFFFFF;
+  bios(bios_block(8, 1));
+  bios(0);
+  bios(0);
+  bios(0);
+  bios(fill ? 0 : jump_time(BIOS_CODE, 0));
+  if (fill) {
+    bios(bios_load(source, 4));
+    for (int i = 0; i < 7; i++) bios(0);
+  }
+  for (uint32_t i = 0; i < count; i += 8) {
+    bios(0);
+    if (!fill) bios(block_time(0, source + 4 * i, 8, 0));
+    begin(BIOS_CODE, 0);
+    wait.region = BIOS;
+    end(1 + block_time(0, dest + 4 * i, 8, 1));
+    if (unit) for (uint32_t word = i; word < i + 8; word++) unit(word);
+    wait_if_ended();
+    bios(jump_time(BIOS_CODE, 0));
+  }
+  // the last way round, on the compare that finds it done: its block's load and store and its branch don't run
+  for (int i = fill ? 3 : 4; i--; ) bios(0);
+  if (fill) bios(jump_time(BIOS_CODE, 0));
+  bios(bios_block(8, 0) + jump_time(BIOS_CODE, 0));
+}
+
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index)) {
   // the calls the emulator does at once, with none of the BIOS's code run: SoftReset (0), after which the game's next
   // run is the cartridge's start, from wherever it was asked for, RegisterRamReset (1), the affine sets, BitUnPack, the
   // Huffman and run-length decompressions and the unfilters
   int at_once = number <= 0x01 || number == 0x0E || number == 0x0F || number == 0x10 || (number >= 0x13 && number <= 0x18);
   // and those it works out at once and then stalls for as long as the console's BIOS would take: Div, DivArm (its
-  // two numbers the other way round), Sqrt, ArcTan and ArcTan2, and the LZ77 decompression into the work memory
-  int stalls = (number >= 0x06 && number <= 0x0A) || number == 0x11;
-  if ((number != 0x0B && number != 0x02 && number != 0x04 && number != 0x05 && !stalls && !at_once) || !running)
+  // two numbers the other way round), Sqrt, ArcTan and ArcTan2, and the LZ77 decompressions
+  int stalls = (number >= 0x06 && number <= 0x0A) || number == 0x11 || number == 0x12;
+  if ((number != 0x0B && number != 0x0C && number != 0x02 && number != 0x04 && number != 0x05 && !stalls && !at_once) || !running)
     return -1;
   settle();
   uint32_t stall = number == 0x06 ? bios_div_cycles((int32_t)r0, (int32_t)r1)
@@ -1139,7 +1175,7 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
                    : number == 0x08 ? bios_sqrt_cycles(r0)
                    : number == 0x09 ? bios_arctan_cycles((int32_t)r0)
                    : number == 0x0A ? bios_arctan2_cycles((int32_t)r0, (int32_t)r1)
-                   : number == 0x11 ? bios_lz77_cycles(pc, r0, r1)
+                   : number == 0x11 || number == 0x12 ? bios_lz77_cycles(pc, r0, r1, number == 0x12)
                    : 0;
   if (at_once || (stalls && stall < 18)) {
     // the swi, then what the emulator adds for it: 45 cycles, the first-access wait of the swi's number read, and
@@ -1147,9 +1183,12 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
     // adds as it stands
     begin(pc, 1);
     wait.region = (pc >> 24) & 15;
-    // (a soft reset's way back is to the cartridge's start, ARM code, read a word at a time)
+    int swi = 1 + wait.s16[wait.region];
+    // (a soft reset goes to the start of the cartridge or of the program in the slow work memory, as `r0` says, ARM
+    // code, read a word at a time, and the emulator has gone there before it adds the rest)
+    if (number == 0x00) wait.region = (r0 >> 24) & 15;
     int back = number == 0x00 ? wait.n32[wait.region] + wait.s32[wait.region] : wait.n16[wait.region] + wait.s16[wait.region];
-    end(1 + wait.s16[wait.region] + stall + 45 + wait.n16[wait.region] + back);
+    end(swi + stall + 45 + wait.n16[wait.region] + back);
     wait_if_ended();
     // a soft reset never goes back: no call is left to go back to, and an interrupt's code it came from is over, so
     // the processor takes the next one the game turns on
@@ -1187,6 +1226,11 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
     bios(bios_store(0x04000301, 1));
     halt();
     bios(jump_time(BIOS_CODE, 0));
+    swi_leave(pc, off);
+    return 0;
+  }
+  if (number == 0x0C) {
+    cpu_fast_set(r0, r1, r2, unit);
     swi_leave(pc, off);
     return 0;
   }

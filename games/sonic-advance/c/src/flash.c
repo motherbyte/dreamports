@@ -9,6 +9,8 @@
 
 #define REG_TMCNT(n) (0x100 + (n) * 4)
 #define INTR_FLAG_TIMER0 0x0008
+// (for the console's time: the library's timer's count and its control)
+#define TIMER_AT(at) (0x04000000u + REG_TMCNT(sTimerNum) + (at))
 
 // a wait long enough for the chip to take a command. In the console's time, it starts at `store`, where the count is
 // kept, and goes round from `loop`, each turn a run: frames of power-on end in the middle of it
@@ -49,13 +51,13 @@ u16 ReadFlashId(void) {
 
   // each read through the compiler's bx to the copy
   TIME(0x08098C94, 0x08098C98, 0x08099859);
-  TIME(0x08099858, 0x08099858, 0x03007E7D);
+  TIME(0x08099858, 0x08099858, (u32)readFlash1);
   flashId = CALL(readFlash1)(FLASH_BASE + 1) << 8;
-  TIME(0x03007E7C, 0x03007E7E, BACK, 0x0E000001);
+  TIME((u32)readFlash1 & ~1u, ((u32)readFlash1 & ~1u) + 2, BACK, 0x0E000001);
   TIME(0x08098C9A, 0x08098CA4, 0x08099859);
-  TIME(0x08099858, 0x08099858, 0x03007E7D);
+  TIME(0x08099858, 0x08099858, (u32)readFlash1);
   flashId |= CALL(readFlash1)(FLASH_BASE);
-  TIME(0x03007E7C, 0x03007E7E, BACK, 0x0E000000);
+  TIME((u32)readFlash1 & ~1u, ((u32)readFlash1 & ~1u) + 2, BACK, 0x0E000000);
 
   FLASH_WRITE(0x5555, 0xAA);
   FLASH_WRITE(0x2AAA, 0x55);
@@ -157,12 +159,12 @@ void StartFlashTimer(u8 phase) {
   sTimerCount = *maxTime++;
   *timer = *maxTime++;
   TIMER_WROTE(timer);
-  TIME(0x08098DDC, 0x08098E36, 0x08098E39, IW, 0x04000208, IW, 0x04000208, IW, 0x04000106, IW, 0x04000200, 0x04000200, IW, ROM, IW, ROM,
-       0x04000104);
+  TIME(0x08098DDC, 0x08098E36, 0x08098E39, IW, 0x04000208, IW, 0x04000208, IW, TIMER_AT(2), IW, 0x04000200, 0x04000200, IW, ROM, IW, ROM,
+       TIMER_AT(0));
   gTimerReg = timer + 1;
   timer[1] = *maxTime++;
   TIMER_WROTE(timer + 1);
-  TIME(0x08098E38, 0x08098E3C, 0x08098E3F, IW, ROM, 0x04000106);
+  TIME(0x08098E38, 0x08098E3C, 0x08098E3F, IW, ROM, TIMER_AT(2));
   gTimerReg = timer;
   REG_WRITE16(REG_IF, INTR_FLAG_TIMER0 << sTimerNum);
   REG_WRITE16(REG_IME, 1);
@@ -178,11 +180,11 @@ void StopFlashTimer(void) {
 #else
   *gTimerReg = 0;
   TIMER_WROTE(gTimerReg);
-  TIME(0x08098E84, 0x08098E90, 0x08098E93, 0x04000208, IW, 0x04000104);
+  TIME(0x08098E84, 0x08098E90, 0x08098E93, 0x04000208, IW, TIMER_AT(0));
   gTimerReg++;
   *gTimerReg = 0;
   TIMER_WROTE(gTimerReg);
-  TIME(0x08098E92, 0x08098E96, 0x08098E99, IW, 0x04000106);
+  TIME(0x08098E92, 0x08098E96, 0x08098E99, IW, TIMER_AT(2));
   gTimerReg--;
 #endif
   REG_WRITE16(REG_IE, REG_READ16(REG_IE) & ~(INTR_FLAG_TIMER0 << sTimerNum));
@@ -262,7 +264,9 @@ u16 WaitForFlashWrite512K_Common(u8 phase, u8 *addr, u8 lastData) {
 }
 
 #ifndef MATCHING
-static u32 read_core_at;
+#ifndef GARDEN_FLASH
+u32 flash_core_at;
+#endif
 #endif
 
 /** ReadFlash_Core, 0x08098F90: `size` bytes copied, run from RAM. */
@@ -270,7 +274,7 @@ void ReadFlash_Core(u8 *src, u8 *dest, u32 size) {
 #ifdef MATCHING
   while (size-- != 0) *dest++ = *src++;
 #else
-  u32 at = read_core_at, destAt = (u32)dest;
+  u32 at = flash_core_at, destAt = (u32)dest;
   TIME(at, at + 0x08, size != 0 ? at + 0x0B : at + 0x1D);
   if (size != 0) TIME(at + 0x0A, at + 0x0C, at + 0x0F);
   while (size-- != 0) {
@@ -310,16 +314,11 @@ void ReadFlash(u16 sectorNum, u32 offset, void *dest, u32 size) {
 #ifndef MATCHING
   TIME(0x08098FF4, 0x08099020, 0x08099851, ROM, IW, ROM);
   TIME(0x08099850, 0x08099850, (u32)readFlash_Core);
-  read_core_at = (u32)readFlash_Core & ~1u;
+  flash_core_at = (u32)readFlash_Core & ~1u;
 #endif
   CALL(readFlash_Core)(src, dest, size);
   TIME(0x08099022, 0x08099028, BACK);
 }
-
-#ifndef MATCHING
-// where the copy of it that's running is, for its time: the stack, as VerifyFlashSectorNBytes puts it there
-static u32 verify_core_at;
-#endif
 
 /** VerifyFlashSector_Core, 0x08099030: where two runs of bytes first differ, or 0, run from RAM. */
 u32 VerifyFlashSector_Core(u8 *src, u8 *tgt, u32 size) {
@@ -328,7 +327,7 @@ u32 VerifyFlashSector_Core(u8 *src, u8 *tgt, u32 size) {
     if (*tgt++ != *src++) return (u32)(tgt - 1);
   }
 #else
-  u32 at = verify_core_at, first = 1;
+  u32 at = flash_core_at, first = 1;
   // (timed where every byte is the same, from the first)
   while (size-- != 0) {
     if (*tgt++ != *src++) return (u32)(tgt - 1);
@@ -398,7 +397,7 @@ u32 VerifyFlashSectorNBytes(u16 sectorNum, u8 *src, u32 n) {
 #ifndef MATCHING
   TIME(0x08099110, 0x0809913A, 0x08099851, ROM, IW, ROM);
   TIME(0x08099850, 0x08099850, (u32)verifyFlashSector_Core);
-  verify_core_at = (u32)verifyFlashSector_Core & ~1u;
+  flash_core_at = (u32)verifyFlashSector_Core & ~1u;
 #endif
   // the call on the same line for both compilers, so the console's stack pairs the Dreamport's with the console's
   differs = CALL(verifyFlashSector_Core)(src, tgt, n);

@@ -1761,14 +1761,15 @@ const ASKS_FOR_TWINS = /^[ \t]*#[ \t]*include[ \t]*"twins\.h"/m;
  * the names the game gives addresses (its proof/addresses/): each one's address in the original as memory keeps
  * it, ADDRESS_<name>, and what turns an address kept in memory into the twin to call, for every twin but a file's own
  * static ones, which no table in another file can name. A function of the cartridge is Thumb code, whose address is
- * kept odd, unless the game's own names say otherwise.
+ * kept odd, unless the game's own names say otherwise. So is one of a program a Game Boy Advance game unpacks into its
+ * slow work memory, with `unpacked` (#3020): the functions its comments name there are Thumb code too.
  */
-export function twinsHeader(twins, named = new Map(), sizeOf = () => null) {
+export function twinsHeader(twins, named = new Map(), sizeOf = () => null, unpacked = false) {
   const addresses = new Map(named);
   const listed = [], code = [];
   for (const { name, address, own } of twins) {
     if (address === null) continue;
-    if (!addresses.has(name)) addresses.set(name, address >= 0x08000000 ? address | 1 : address);
+    if (!addresses.has(name)) addresses.set(name, address >= 0x08000000 || (unpacked && address >>> 24 === 2) ? address | 1 : address);
     if (!own && !listed.includes(name)) listed.push(name);
     // a twin of the cartridge's code, with how long the original's is, for a copy of it the game runs elsewhere
     const size = sizeOf(address & ~1);
@@ -1840,8 +1841,8 @@ void *kit_no_twin(uint32_t address);
     if (address < 0x02000000u) return (void *)(uintptr_t)address; \\
     TWIN_NONE(address) \\
   }
-/** An address of the cartridge with its Thumb bit, as memory keeps a function's there. */
-#define TWIN_THUMB(address) ((address) >= 0x08000000u ? (address) | 1u : (address))
+/** An address of the cartridge${unpacked ? ', or of a program unpacked into the slow work memory,' : ''} with its Thumb bit, as memory keeps a function's there. */
+#define TWIN_THUMB(address) ((address) >= 0x08000000u${unpacked ? ' || (address) >> 24 == 2u' : ''} ? (address) | 1u : (address))
 #define TWIN_CASE(name) if (twin_thumb == TWIN_THUMB(ADDRESS_##name)) return (void *)name;
 #define TWIN_COPY(name, from, size) if (kit_twin_copy_of(address & ~1u, from, size)) return (void *)name;
 
@@ -1874,7 +1875,7 @@ export async function twinsFolder(folder) {
   // how long each of the original's functions is, from the game's code map, to know a copy of one
   const { namedByAddress, readCodeMap } = await import('./proof-files.mjs');
   const sizes = new Map((codeMap => (codeMap ? namedByAddress(codeMap) : []))(readCodeMap(game)).map(f => [f.address, f.size]));
-  const text = twinsHeader([...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)].flatMap(file => twinsOf.get(file) ?? []), named, address => sizes.get(address) ?? null);
+  const text = twinsHeader([...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)].flatMap(file => twinsOf.get(file) ?? []), named, address => sizes.get(address) ?? null, consoleOfFolder(folder) === 'gba');
   const made = join(LOCAL, 'c', 'twins', ...game.split('/'));
   writeMade(join(made, 'twins.h'), text);
   const table = tableIn(text), sources = [...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)], read = files => new Map(files.map(file => [file, readFileSync(file, 'utf8')]));

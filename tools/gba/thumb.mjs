@@ -83,6 +83,8 @@ export function assemble(text) {
   const later = [];
   // the names given a number, the way of writing Thumb, whether the code is ARM, and the values waiting for a .pool
   const constants = new Map();
+  // the names given another one's place
+  const renamed = new Map();
   let unified = false, arm = false, pool = [], pools = 0;
   let section, at = 0;
   const into = name => {
@@ -513,6 +515,12 @@ export function assemble(text) {
         return null;
       case '.equ': case '.set': case '.equiv': {
         const value = evaluate(a.slice(1).join(','));
+        // another name for a function or a value: a program with a copy of its own of the compiler's helpers, or of a
+        // library, says what each is in it (#3020)
+        if (name === '.set' && value === null && a.length === 2 && a.every(each => /^[A-Za-z_][\w$]*$/.test(each))) {
+          renamed.set(a[0], a[1]);
+          return null;
+        }
         if (a.length < 2 || !/^[A-Za-z_.$][\w.$]*$/.test(a[0]) || value === null) fail(`${name} needs a name and a number, and "${rest}" isn't.`);
         if (name === '.equiv' && constants.has(a[0])) fail(`${a[0]} is given a number twice.`);
         constants.set(a[0], value);
@@ -586,6 +594,7 @@ export function assemble(text) {
       if (end && start && end.section === start.section) sizes.set(wait.of, end.at - start.at);
       continue;
     }
+    if (!symbols.has(wait.name)) wait.name = renamed.get(wait.name) ?? wait.name;
     const target = symbols.get(wait.name);
     // a branch to a function, which match places where the original has it, or to a name the file doesn't have
     if ((!target || functions.has(wait.name)) && wait.kind === 'arm-branch') {
@@ -626,6 +635,7 @@ export function assemble(text) {
     bytes[wait.at] = code & 255;
     bytes[wait.at + 1] = code >> 8;
   }
+  for (const each of relocations) if (!symbols.has(each.name)) each.name = renamed.get(each.name) ?? each.name;
   for (const [name, symbol] of symbols) symbol.function = functions.has(name);
   for (const name of Object.keys(sections)) sections[name].bytes = Buffer.from(sections[name].bytes);
   return { sections, symbols, relocations, sizes, unassembled, constants };
