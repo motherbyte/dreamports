@@ -1,5 +1,7 @@
 {
   "functions": [
+    ["0802C904","memory","5cc9d7057d1cf5ef","61364ddcf323be74",2000],
+    ["0802CA60","memory","d08e70eb0611a9d1","59f19c423c85e3eb",2000],
     ["0802D548","bytes","08044182da00b279","6b5eb47d6eded64c"]
   ],
   "starts": [
