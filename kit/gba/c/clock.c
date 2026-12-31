@@ -3,6 +3,7 @@
 
 #include "clock.h"
 #include "kit.h"
+#include "link.h"
 
 // the kit's own (kit/c/libc.c), as the WebAssembly build has no C library
 void *memset(void *to, int value, size_t n);
@@ -178,6 +179,25 @@ void gba_clock_on_swi_back(void (*back)(void)) { swi_back = back; }
 static void (*line_drawn)(int y);
 void gba_clock_on_line(void (*line)(int y)) { line_drawn = line; }
 static uint32_t interrupt_address;
+
+// the latest stretches in which the processor couldn't take an interrupt for longer than an instruction or two, as a
+// copy held it or it kept interrupts off, and the last time it could (gba_link_let_in, link.h)
+enum { HELD = 64, HELD_LEAST = 40 };
+static struct { int64_t from, to; } held[HELD];
+static uint32_t held_count;
+static int64_t could_at;
+static void could_take(void) {
+  if (NOW - could_at > HELD_LEAST && !irq.quiet) {
+    held[held_count % HELD].from = could_at;
+    held[held_count++ % HELD].to = NOW;
+  }
+  could_at = NOW;
+}
+uint64_t gba_link_let_in(uint64_t when) {
+  for (int i = 0; i < HELD; i++)
+    if (held[i].from < (int64_t)when && (int64_t)when < held[i].to) return (uint64_t)held[i].to;
+  return when;
+}
 
 static void irq_test(int64_t late) {
   if ((irq.enabled & irq.flags) && irq.when == INT64_MAX) irq.when = NOW - late + IRQ_DELAY;
@@ -588,6 +608,7 @@ static void begin(uint32_t pc, int thumb) {
   int kept = !only_asked;
   only_asked = 0;
   run_events();
+  if (irq.taken || (irq.on && !irq.off)) could_take();
   while (irq.taken) {
     irq.taken = 0;
     pay_frames();
@@ -818,6 +839,7 @@ static void halt(void) {
       if (frame_wait) frame_wait();
     }
   }
+  could_at = NOW;   // halted, it takes one at once
 }
 
 void gba_clock_stop(void) { running = 0; }
@@ -842,6 +864,8 @@ void gba_clock_start(void) {
   master = cycles = 0;
   memset(&irq, 0, sizeof irq);
   irq.when = INT64_MAX;
+  memset(held, 0, sizeof held);
+  could_at = 0;
   memset(&video, 0, sizeof video);
   video.when = FIRST_HBLANK;
   video.hblank = 1;
@@ -1659,6 +1683,7 @@ void gba_clock_resume(uint64_t time) {
     run_events();
   }
   irq.quiet = 0;
+  could_at = NOW;
   // the frames whose ends went by meanwhile are over: the next instruction doesn't end them again
   frame = video.vblanks;
 }

@@ -2,6 +2,9 @@
 // the game, and the link started and stopped.
 #include "core.h"
 #include "multi_sio.h"
+#ifndef MATCHING
+#include "link.h"
+#endif
 
 #define SIO_MULTI_PARENT 8
 // as many as the packet's words, without the four spare bytes at its end
@@ -74,6 +77,11 @@ extern struct Sio32MultiLoadArea gSio32MultiLoadArea;
 #define READ_SIOCNT(cnt) (*(u32 *)&(cnt) = (u32)REG_READ16(REG_SIOCNT) | (u32)REG_READ16(REG_SIOCNT + 2) << 16)
 #define SIO_INTR_OFF() REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) & ~SIO_INTR_ENABLE)
 #define SIO_SEND_START() REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) | SIO_ENABLE)
+// The console's cycles, which decide what a transfer that comes meanwhile is part of: from the main loop's call to where
+// the packets that came in change places, and from there to where the next one is ready, longer with each whole packet
+// and in the lead, which has its timer to start again.
+#define CYCLES_TO_CHECK 170
+#define CYCLES_TO_READY(whole, leads) (2396 + ((whole) ? 90 : 0) + 240 * (whole) + ((leads) ? 8 : 0))
 #endif
 
 void MultiSioSendDataSet(void *send, u32 loadRequest);
@@ -133,9 +141,17 @@ void MultiSioSendDataSet(void *send, u32 loadRequest) {
   CpuCopy32(send, &gMultiSioArea.nextSendBufp[2], sizeof(gMultiSioSend));
   for (i = 0; i < PACKET_HALFWORDS; ++i) checkSum += gMultiSioArea.nextSendBufp[i];
   PACKET(gMultiSioArea.nextSendBufp)->checkSum = ~checkSum;
+#ifndef MATCHING
+  gba_link_wait_on(CYCLES_TO_READY(__builtin_popcount(gMultiSioArea.recvSuccessFlags), gMultiSioArea.type));
+#endif
   if (gMultiSioArea.type) REG_WRITE16(REG_TM3CNT_H, 0);
   gMultiSioArea.sendBufCounter = -1;
-  if (gMultiSioArea.type && AREA.startFlag) REG_WRITE16(REG_TM3CNT_H, TIMER_ON);
+  if (gMultiSioArea.type && AREA.startFlag) {
+    REG_WRITE16(REG_TM3CNT_H, TIMER_ON);
+#ifndef MATCHING
+    gba_link_timer();
+#endif
+  }
 }
 
 /** MultiSioRecvDataCheck, 0x08006F3C: the packets that came in: each whole one whose checksum is right goes to the
@@ -155,6 +171,7 @@ u32 MultiSioRecvDataCheck(void *recv) {
   *(u32 *)synced = recvBufChange();
 #else
   (void)unused;
+  gba_link_wait(CYCLES_TO_CHECK);
   *(u32 *)synced = MultiSioRecvBufChange();
 #endif
   gMultiSioArea.recvSuccessFlags = 0;

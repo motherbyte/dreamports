@@ -1,25 +1,41 @@
 // The link cable between two to four consoles on one page, for a game that drives the serial port itself in its
 // multi-player mode, as Nintendo's MultiSio library does. Each console on the page is a WebAssembly of its own, and the
-// page is the cable (link.js): once every console has run its frame, the page carries the frame's transfers one by one,
-// each a halfword from every console to every console, with the game's own interrupt function run after each. The game
+// page is the cable (link.js): it carries the transfers one by one, each a halfword from every console to every console,
+// with the game's own interrupt function run after each, at the time the console's clock (clock.h) has them. A game
+// looks at what came in, and gets ready what it sends next, at its own time in each frame, which its work decides, so
+// it stops there (gba_link_wait) until the page has carried every transfer before that time, and no other. The game
 // keeps the port's registers as it keeps the rest of its hardware's and hands them over (gba_link_port); what the port
 // itself decides of them is here. A console with no cable has none of it run but the port's own answer.
 //
 // What the port does follows mGBA 0.10.5's lockstep driver (src/gba/sio/lockstep.c), which the original is played in,
 // and GBATEK's SIO Multi-Player Mode: the console with number 0 is the parent, the only one that starts a transfer; the
 // port says every console is there once all are in the mode; and a console's number shows from its first transfer on.
+#include "clock.h"
 #include "gba.h"
+#include "kit.h"
+#include "link.h"
 #include "page.h"
 
 enum {
   AT_IE = 0x200, AT_IF = 0x202, AT_IME = 0x208, AT_TM3CNT = 0x10E, AT_MULTI = 0x120, AT_SIOCNT = 0x128, AT_SEND = 0x12A, AT_RCNT = 0x134,
   CNT_CHILD = 0x0004, CNT_ALL_READY = 0x0008, CNT_NUMBER = 0x0030, CNT_ERROR = 0x0040, CNT_START = 0x0080, CNT_IRQ = 0x4000,
-  IRQ_TIMER3 = 0x0040, IRQ_SERIAL = 0x0080, TIMER_ON = 0x0080, TIMER_IRQ = 0x0040,
+  IRQ_TIMER3 = 0x0040, IRQ_SERIAL = 0x0080, TIMER_ON = 0x0080, TIMER_IRQ = 0x0040, AT_TM3COUNT = 0x10C,
 };
+
+// The interrupts' times, in cycles, as the consoles linked in mGBA have them with the library's interrupt function: from
+// timer 3 running over to the processor being asked, and to the function's start, and from there to where it starts the
+// timer again; and what each interrupt, the parent's and the others', puts the code it stops back by.
+enum { TO_ASK = 7, TO_INTERRUPT = 49, TO_TIMER = 191, PARENT_INTERRUPT = 258, CHILD_INTERRUPT = 245 };
 
 static uint16_t *port;              // the game's registers, from 0x04000000 on
 static void (*port_interrupt)(uint16_t);
 static int consoles, me, all_ready, number;
+// in the console's time: where its processor is in the link's work of a frame, when that frame's work started, when an
+// interrupt now running started, and when timer 3 was last started
+static uint64_t now, busy, interrupted, timer_from, timer_over;
+static int waiting, interrupting;
+// how much later than the clock says a frame's work is, by the interrupts since the V-blank it began at
+static uint64_t put_back, put_back_from;
 
 /** The game's own copy of the registers, by how far each is from 0x04000000, and what runs its interrupt function for
  *  the interrupts in `flags`, as IF has them. */
@@ -41,12 +57,44 @@ uint16_t gba_link_control(uint16_t kept) {
   return (uint16_t)((kept & ~(CNT_CHILD | CNT_ALL_READY | CNT_NUMBER | CNT_ERROR)) | (me ? CNT_CHILD : 0) | (all_ready ? CNT_ALL_READY : 0) | number << 4);
 }
 
+void gba_link_busy(void) { busy = gba_clock_now(); }
+
+static void wait_at(uint64_t when) {
+  if (!gba_linked() || !in_mode()) return;
+  now = when;
+  waiting = 1;
+  kit_pause();
+  waiting = 0;
+}
+void gba_link_wait(uint32_t cycles) { wait_at(gba_clock_now() + cycles); }
+void gba_link_wait_on(uint32_t cycles) { wait_at(now + cycles); }
+
+void gba_link_timer(void) {
+  if (interrupting) timer_from = interrupted + TO_TIMER;
+  else timer_from = now > gba_clock_now() ? now : gba_clock_now();
+}
+
+// the V-blank before `when`, of the latest ones
+static uint64_t vblank_before(uint64_t when) {
+  uint32_t frame = gba_clock_frame() + 1;
+  while (frame && gba_clock_frame_end(frame) > when) frame--;
+  return gba_clock_frame_end(frame);
+}
+static uint64_t put_back_at(uint64_t when) { return vblank_before(when) == put_back_from ? put_back : 0; }
+
 static void interrupt(uint16_t flag) {
   if (!(port[AT_IME >> 1] & 1) || !(port[AT_IE >> 1] & flag)) {
     port[AT_IF >> 1] |= flag;   // raised, for when the game lets it in
     return;
   }
+  interrupting = 1;
   port_interrupt(flag);
+  interrupting = 0;
+  // the console's processor was at its frame's work, which goes on later for it
+  uint32_t cycles = me ? CHILD_INTERRUPT : PARENT_INTERRUPT;
+  put_back = put_back_at(interrupted) + cycles;
+  put_back_from = vblank_before(interrupted);
+  if (waiting && interrupted >= busy) now += cycles;
 }
 
 /** This console joins a cable of `count`, as number `id` from 0. */
@@ -62,20 +110,45 @@ EXPORT("dp_link_ready") int dp_link_ready(void) { return in_mode(); }
 /** Whether every console's is, as the port says to the game. */
 EXPORT("dp_link_all_ready") void dp_link_all_ready(int all) { all_ready = all; }
 
-/** The parent's part before a transfer: one it asked for already starts, or else timer 3, which paces them, runs over
- *  and its interrupt asks. Gives whether a transfer starts. */
-EXPORT("dp_link_starts") int dp_link_starts(void) {
+/** Whether the console waits for the cable partway through its frame, and the time it has reached, in cycles from
+ *  power-on: where it waits, or else its frame's end. */
+EXPORT("dp_link_waits") int dp_link_waits(void) { return waiting; }
+EXPORT("dp_link_at") double dp_link_at(void) { return (double)(waiting ? now : gba_clock_now()); }
+
+static int timer_paces(void) { return (port[AT_TM3CNT >> 1] & (TIMER_ON | TIMER_IRQ)) == (TIMER_ON | TIMER_IRQ); }
+
+/** When the parent starts its next transfer: at once if it asked for one, or else as timer 3, which paces them, runs
+ *  over and its interrupt asks. Below 0 for none. */
+EXPORT("dp_link_next") double dp_link_next(void) {
+  static const uint8_t shifts[4] = { 0, 6, 8, 10 };   // the timer's cycles a count
+  if (!in_mode() || me != 0) return -1;
+  if (port[AT_SIOCNT >> 1] & CNT_START) return all_ready ? (double)now : -1;
+  if (!timer_paces()) return -1;
+  timer_over = timer_from + ((uint64_t)(0x10000 - port[AT_TM3COUNT >> 1]) << shifts[port[AT_TM3CNT >> 1] & 3]);
+  // its interrupt waits for a copy that runs then, or another interrupt's function
+  uint64_t asked = timer_over + TO_ASK, later = put_back_at(asked);
+  return (double)(gba_link_let_in(asked - later) + later + TO_INTERRUPT - TO_ASK);
+}
+
+/** The parent's part before the transfer at `when`, which dp_link_next gave. Gives whether a transfer starts. */
+EXPORT("dp_link_starts") int dp_link_starts(double when) {
   if (!in_mode() || me != 0) return 0;
-  if (!(port[AT_SIOCNT >> 1] & CNT_START) && (port[AT_TM3CNT >> 1] & (TIMER_ON | TIMER_IRQ)) == (TIMER_ON | TIMER_IRQ)) interrupt(IRQ_TIMER3);
+  if (!(port[AT_SIOCNT >> 1] & CNT_START) && timer_paces()) {
+    interrupted = (uint64_t)when;
+    timer_from = timer_over;   // it runs on from its count again
+    interrupt(IRQ_TIMER3);
+  }
   return all_ready && (port[AT_SIOCNT >> 1] & CNT_START) != 0;
 }
 
 /** The halfword this console sends in the next transfer. */
 EXPORT("dp_link_sends") int dp_link_sends(void) { return in_mode() ? port[AT_SEND >> 1] : 0xFFFF; }
 
-/** A transfer over: what each console sent, the start switched off, and the port's interrupt when the game asks. */
-EXPORT("dp_link_received") void dp_link_received(int a, int b, int c, int d) {
+/** A transfer over, at `when` in this console's time: what each console sent, the start switched off, and the port's
+ *  interrupt when the game asks. */
+EXPORT("dp_link_received") void dp_link_received(double when, int a, int b, int c, int d) {
   if (!in_mode()) return;
+  interrupted = (uint64_t)when;
   port[AT_MULTI >> 1] = (uint16_t)a;
   port[(AT_MULTI >> 1) + 1] = (uint16_t)b;
   port[(AT_MULTI >> 1) + 2] = (uint16_t)c;

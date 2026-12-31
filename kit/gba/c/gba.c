@@ -4,6 +4,7 @@
 // shares (kit/c/kit.c).
 
 #include "gba.h"
+#include "kit.h"
 #include "page.h"
 #include "sound.h"
 
@@ -78,6 +79,7 @@ EXPORT("dp_view_set") int dp_view_set(int width, int height) {
 EXPORT("dp_step") void dp_step(uint32_t keys) {
   stepKeys = (uint16_t)keys;
   game_step((uint16_t)keys);
+  if (kit_frame_paused()) return;   // partway through its frame, for the link cable (link.c)
   vblankKeysGiven = 0;
   gba_sound_frame_done();
 }
