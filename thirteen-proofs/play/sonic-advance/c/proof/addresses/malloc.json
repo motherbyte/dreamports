@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "gEwramHeap": "02002650",
+    "gVramHeapNone": "020226D0",
+    "gVramHeapState": "03004A30",
+    "EwramMalloc": "08006A89",
+    "EwramFree": "08006AE8"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "gFlags": "03001100",
+    "gVramGraphicsCopyQueueIndex": "03002324",
+    "gVramGraphicsCopyQueue": "03002040",
+    "gObjPalette": "03001920",
+    "gRefSpriteTablesFull": "03002034",
+    "gAnimCmdTable": "0809BDF8"
+  }
+}

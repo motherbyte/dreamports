@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3042-thirteen-proofs",
+  "commit": "b4567f56fcc52eeba2c1b06685271c7305dd0629",
+  "made": "2026-12-31T10:36:29.990Z",
+  "about": "The thirteen functions of Sonic Advance in C that had no proof of their own have one"
+}

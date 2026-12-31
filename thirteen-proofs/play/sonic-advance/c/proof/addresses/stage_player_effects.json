@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "CreateTailSwipeEffect": "0804802C",
+    "CreateUppercutFlame": "08049250",
+    "Task_FloatSplash": "080490B5",
+    "CreateFloatSplash": "080492B0"
+  }
+}
