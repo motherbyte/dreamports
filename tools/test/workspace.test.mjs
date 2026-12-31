@@ -10,6 +10,7 @@ import { LOCAL } from '../lib/paths.mjs';
 import { chainOf, sessionId, sessions } from '../lib/taking.mjs';
 import { currentBranch, isLinkedWorktree, mainRepoOf, prepareWorktree } from '../lib/workspace.mjs';
 import { install } from '../lib/shared.mjs';
+import { keptPlaysOf } from '../lib/run-reference.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
 import { claimOnForge } from '../claim.mjs';
 
@@ -251,6 +252,21 @@ test('cross-user /unclaim frees a natively-assigned open issue and claim race di
   const bobRace = claimOnForge(forgeFor('bob'), '10');
   assert.equal(bobRace.state, 'taken');
   assert.match(bobRace.message, /find <game> --take/);
+});
+
+test("every folder of a repository keeps the original's plays in the main one, however it was made", () => {
+  const { root, repo } = makeTempRepo();
+  try {
+    const kept = join(realpathSync(repo), '.dreamports', 'reference');
+    assert.equal(keptPlaysOf(repo), kept, 'the main folder keeps its own');
+    const byHand = join(root, 'by-hand');
+    git(repo, 'worktree', 'add', '-b', 'enh/9-by-hand', byHand);
+    assert.equal(keptPlaysOf(byHand), kept, 'a worktree nothing prepared shares them');
+    mkdirSync(join(byHand, '.dreamports', 'reference'), { recursive: true });
+    assert.equal(keptPlaysOf(byHand), kept, 'and so does one that has a folder of its own from before');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('prepareWorktree links content-addressed caches and seeds mutable per-game caches without symlinking', () => {
