@@ -50,7 +50,8 @@ import { HERE } from './files.mjs';
 import { gameFolder, LOCAL, REPO } from './paths.mjs';
 import { oneAtATime } from './shared.mjs';
 import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pieceOf, placesIn, proofFiles, PROOFS, proofsText, writeKept } from './proof-pieces.mjs';
-import { cartridgeOf, functionKey, hex, inBootProgram, readCodeMap, readOriginal } from './proof-files.mjs';
+import { originalReader } from '../gba/unpack.mjs';
+import { cartridgeOf, functionKey, hex, inBootProgram, namedByAddress, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
 import { helpersOf } from './helpers.mjs';
 import { librariesFile, versionLibraries } from './libraries.mjs';
@@ -91,7 +92,7 @@ const GBA_CARTRIDGE = 0x08000000, GBA_AFTER_HEADER = 0x080000C0;
 
 /**
  * Why neither proof reaches a function of a code map yet, or null for one a proof can be given of: 'memory' for one
- * the game makes in its work memory, and 'start' for a cartridge's start. On the Game Boy Advance that is the jump at
+ * the game makes in its work memory, but in a program the cartridge keeps packed, whose bytes `match` unpacks, and 'start' for a cartridge's start. On the Game Boy Advance that is the jump at
  * the cartridge's first address, which is part of its header, and the code right after the header that it goes to:
  * they run once, before any function is called, and never come back, so no call of them can be compared, and they
  * aren't C the console's compiler built. In a Dreamport that work is the kit's. A PlayStation 2 function of another
@@ -105,7 +106,7 @@ const GBA_CARTRIDGE = 0x08000000, GBA_AFTER_HEADER = 0x080000C0;
  * thread there, and it goes round the game's loop and never comes back.
  */
 export function beyondProof(codeMap, f) {
-  if (f.bytes) return 'memory';
+  if (f.bytes && !namedByAddress(codeMap).includes(f)) return 'memory';
   // a PlayStation Portable program's start, which its code map names: the console starts the program's first thread
   // there, and it goes round the game's loop and never comes back
   if (codeMap.console === 'psp') return codeMap.start && functionKey(f) === codeMap.start ? 'start' : null;
@@ -326,7 +327,8 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
   const folders = [join(folder, 'src'), folder].filter(path => read !== onDisk || existsSync(path));
   // a function by where it is: its address in the program the game boots, and its whole key in another program or a
   // vector unit's (../gba/match.mjs, keyIn)
-  const keyAt = new Map(codeMap.functions.filter(f => !f.bytes).map(f => [inBootProgram(f) ? f.address : f.key, f.key]));
+  const byAddress = namedByAddress(codeMap);
+  const keyAt = new Map([...byAddress.map(f => [f.address, f.key]), ...codeMap.functions.filter(f => !f.bytes && !inBootProgram(f)).map(f => [f.key, f.key])]);
   const inFolder = file => (givenOf(file) ? relative(REPO, file) : relative(folder, file)).split(sep).join('/');
   // what a twin is built with beside its own code: what its file holds outside every function, and the game's own
   // headers the file includes
@@ -392,7 +394,6 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
     }
     return marked();
   }
-  const booted = codeMap.functions.filter(inBootProgram);
   for (const file of files) {
     for (const twin of twinsOf.get(file)) {
       if (twin.keyed) keep(functionKey(twin.keyed), twin, file);
@@ -402,8 +403,8 @@ export function marksIn(codeMap, { folder, files, twinsOf, givenOf = () => null,
       keep(twin.address, twin, file, more);
       // a twin of a run (gba/match.mjs, throughOf) is the twin of each function of it, and one whose run isn't one, which
       // neither check compares, of its own alone: it would take every proof between its two addresses with it (#2910)
-      const through = throughOf(twin, codeMap.functions);
-      if (through) for (const f of runIn(booted, twin.address, through) ?? []) keep(f.address, twin, file, more);
+      const through = throughOf(twin, byAddress);
+      if (through) for (const f of runIn(byAddress, twin.address, through) ?? []) keep(f.address, twin, file, more);
     }
   }
   return marked();
@@ -452,6 +453,10 @@ export function originalMarks(version, codeMap = readCodeMap(version)) {
     let cart = null;
     const runsAt = f => snesAddressOf(f.address, cart ??= readCartridge(cartridge.copy())).toString(16).toUpperCase().padStart(6, '0');
     return f => markOf(Buffer.concat([Buffer.from(`${f.mode ?? ''} ${runsAt(f)}\n`), cartridge(f.address, f.size)]));
+  }
+  if ((codeMap?.console ?? original.console) === 'gba') {
+    let read = null;
+    return f => (bytes => (bytes.length === f.size ? markOf(bytes) : null))((read ??= originalReader(cartridge.copy(), codeMap))(f.address, f.size));
   }
   return f => markOf(cartridge(f.address, f.size));
 }
@@ -677,7 +682,7 @@ export function groupNamed(groups, named) {
   const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1] ?? /^functions? ([0-9a-f]{8})(?: to \S+)?$/.exec(said)?.[1];
   if (!digits) return null;
   const address = parseInt(digits, 16);
-  return groups.find(group => group.functions.some(f => inBootProgram(f) && address >= f.address && address < f.address + f.size)) ?? null;
+  return groups.find(group => group.functions.some(f => !f.program && !f.vu && address >= f.address && address < f.address + f.size)) ?? null;
 }
 
 /** A function's address as people read it: 0x080001C4. */

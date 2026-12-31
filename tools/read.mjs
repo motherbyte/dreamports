@@ -48,6 +48,7 @@ import { readAnyCopy } from './lib/read-copy.mjs';
 import { CONSOLES } from './consoles.mjs';
 import { findFunctions, looksLikeArm } from './gba/functions.mjs';
 import { MGBA_VERSION, READER } from './gba/build.mjs';
+import { unpackedFor } from './gba/unpack.mjs';
 import { ensureOriginal } from './gba/original.mjs';
 import { readShifts } from './portmap.mjs';
 import { NOTES_CAUTION, notesAbout, showAll } from './notes.mjs';
@@ -206,13 +207,16 @@ function readGba({ game, what, original, codeMap, copy, bytes, flags, cache = {}
     length = SOME_BYTES;
     extent = `its first ${length} bytes, since the code map doesn't list it: --bytes <n> reads more`;
   }
-  const frames = flags.frame ?? (inMemory ? FRAMES : 0);
+  // a program the cartridge keeps packed is read as the game unpacks it, whichever frame it does it at, unless --frame
+  // asks for one
+  const unpacked = flags.frame === undefined ? unpackedFor(() => bytes, codeMap, start, join(LOCAL, 'read')) : [];
+  const frames = flags.frame ?? (inMemory && !unpacked.length ? FRAMES : 0);
   if (!cache.ensured) {
     ensureOriginal(console.log);
     cache.ensured = true;
   }
   const read = (mode, from, count, functions) => {
-    const result = spawnSync(READER, [copy.path, String(frames), mode, hex(from), String(count)], { input: functions, encoding: 'utf8', maxBuffer: 256 << 20 });
+    const result = spawnSync(READER, [copy.path, String(frames), mode, hex(from), String(count), ...unpacked], { input: functions, encoding: 'utf8', maxBuffer: 256 << 20 });
     if (result.error || result.status !== 0) throw new Error(`mGBA's decoder didn't run: ${result.error?.message ?? result.stderr.trim()}`);
     return result.stdout.trimEnd().split('\n');
   };
@@ -253,7 +257,7 @@ function readGba({ game, what, original, codeMap, copy, bytes, flags, cache = {}
     ...(address !== start ? [`0x${hex(address)} is inside it.`] : []),
     `${arm ? 'ARM' : 'Thumb'} instructions, ${why}.`,
     ...(lines.some(line => line.startsWith('@ ')) ? ['The code changes between ARM and Thumb partway, and a line starting with @ says where.'] : []),
-    ...(inMemory ? [`Read from the console's memory ${frames} frames after power-on, as the game left it then: --frame <n> reads it at another.`] : []),
+    ...(unpacked.length ? [`Read as the game unpacks it to 0x${unpacked[1]} from the cartridge, where it's packed: --frame <n> reads the console's memory as the game left it that many frames after power-on.`] : inMemory ? [`Read from the console's memory ${frames} frames after power-on, as the game left it then: --frame <n> reads it at another.`] : []),
     `Each line is an address, the bytes there and the instruction they make, as mGBA ${MGBA_VERSION}'s debugger shows it. tools/README.md, Reading the original's instructions, explains them.`,
   ];
   const has = about => {

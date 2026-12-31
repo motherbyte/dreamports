@@ -49,13 +49,14 @@ import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, 
 import { LOCAL, REPO } from './lib/paths.mjs';
 import { hardwareJobs } from './lib/at-once.mjs';
 import { permuteFunction, scoreMatch } from './lib/permute-c.mjs';
-import { cartridgeOf, hex, inBootProgram, readCodeMap, readOriginal } from './lib/proof-files.mjs';
+import { cartridgeOf, hex, namedByAddress, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { copyWith, verifyCopySha1 } from './lib/copies.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { percentText, playedPercent } from '../src/lib/entries.mjs';
 import { readCopy } from './gba/header.mjs';
 import { READER, withBuildTools } from './gba/build.mjs';
 import { ensureOriginal } from './gba/original.mjs';
+import { originalReader, unpackedFor } from './gba/unpack.mjs';
 import { buildCompilers, isCompilerBuilt } from './gba/agbcc.mjs';
 import { addressFinder, compilerAt, filesIn, matchFile, readCompiler, runIn, throughOf } from './gba/match.mjs';
 import { readAddresses, versionTwins } from './lib/twins.mjs';
@@ -71,16 +72,20 @@ const inRepo = path => relative(REPO, path).split(sep).join('/');
 
 export { readAddresses };
 
+// where the cartridge starts
+const CARTRIDGE = 0x08000000;
+
 // what reads the original: the program `read` runs, asked for Thumb code with no list of functions, so every halfword
 // comes back as it is. Each line is an address, one or two halfwords, or a word, and what mGBA's decoder makes of them.
-function reader(copy) {
+function reader(copy, codeMap) {
   let ensured = false;
+  const rom = cartridgeOf(copy, 'gba').copy;
   return (address, bytes) => {
     if (!ensured) {
       ensureOriginal(console.log);
       ensured = true;
     }
-    const result = spawnSync(READER, [copy, '0', 'thumb', hex(address), String(bytes)], { input: '', encoding: 'utf8', maxBuffer: 64 << 20 });
+    const result = spawnSync(READER, [copy, '0', 'thumb', hex(address), String(bytes), ...unpackedFor(rom, codeMap, address, join(LOCAL, 'read'))], { input: '', encoding: 'utf8', maxBuffer: 64 << 20 });
     if (result.error || result.status !== 0) throw new Error(`mGBA's decoder didn't run: ${result.error?.message ?? result.stderr.trim()}`);
     const halfwords = [], lines = [];
     for (const line of result.stdout.split('\n')) {
@@ -148,7 +153,10 @@ export async function run(args) {
   if (!copy) throw new Error(`match compares with ${original.name}. Show the tools your copy first: npm run dp -- rom <file>.`);
   if (!(await verifyCopySha1(copy, original.sha1, readCopy))) throw new Error(`${copy.path} isn't ${original.name} any more: npm run dp -- rom checks it again.`);
 
-  const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size]));
+  // the functions an address names: the cartridge's, and those of a program it keeps packed, which the game unpacks
+  // into its work memory (lib/proof-files.mjs), each with the key its proof is kept by
+  const byAddress = namedByAddress(codeMap), keys = new Map(byAddress.map(f => [f.address, f.key]));
+  const sizes = new Map(byAddress.map(f => [f.address, f.size]));
   // the code as it is before any of it is read, as a proof is only of code that's still there when it's kept
   const was = codeAsItIs(game);
   // the different forms of each twin that have differed, for the advice to use twin after several (#2958)
@@ -212,13 +220,9 @@ export async function run(args) {
   if (needed.length) withBuildTools(console.log, tools => buildCompilers(needed, console.log, tools));
 
   // compare bytes in memory first, and spawn mGBA's decoder only for functions whose listing is written (#2088)
-  const cart = cartridgeOf(copy.path, 'gba'), romLength = cart.copy().length;
-  const fastRead = (address, count) => {
-    const offset = address - 0x08000000;
-    if (offset < 0 || offset >= romLength) return { bytes: Buffer.alloc(0) };
-    return { bytes: cart(address, Math.min(count, romLength - offset)) };
-  };
-  const decode = reader(copy.path);
+  const readOriginally = originalReader(cartridgeOf(copy.path, 'gba').copy(), codeMap);
+  const fastRead = (address, count) => ({ bytes: readOriginally(address, count) });
+  const decode = reader(copy.path, codeMap);
   let same = 0, all = 0, sameBytes = 0, bytes = 0;
   const kept = [], keptSet = new Set();
   const failed = [];
@@ -254,9 +258,9 @@ export async function run(args) {
       file: meta.file, compiler: meta.fileCompiler, shifts, addressOf, original: fastRead, given: givenOf(meta.file),
       root: meta.root, files: treeFor(meta.root), includes: meta.includes, work: meta.work,
       sizeOf: address => sizes.get(address) ?? null,
-      runOf: (address, through) => runIn(codeMap.functions, address, through),
+      runOf: (address, through) => runIn(byAddress, address, through),
       // a shared library's twin names its run by its length, dp:run, as it names no address (#1727)
-      runEnd: (address, runBytes) => throughOf({ address, runBytes }, codeMap.functions),
+      runEnd: (address, runBytes) => throughOf({ address, runBytes }, byAddress),
     });
   };
   if (runIndices.length > 1) {
@@ -289,7 +293,8 @@ export async function run(args) {
     }
     if (whole) {
       for (const f of result.functions) {
-        if (f.address === null || f.elsewhere || (f.through !== null && !f.run)) continue;
+        // what the cartridge keeps packed isn't in it as it runs
+        if (f.address === null || f.address < CARTRIDGE || f.elsewhere || (f.through !== null && !f.run)) continue;
         laid.push({ name: f.name, address: f.address, bytes: f.made, file: where, library: library?.id ?? null, run: f.run, calls: f.calls });
       }
       continue;
@@ -308,7 +313,7 @@ export async function run(args) {
         continue;
       }
       if (f.elsewhere) {
-        console.log(`  Not compared  ${at} ${f.name}: match compares what's in the cartridge, and this is in the console's memory`);
+        console.log(`  Not compared  ${at} ${f.name}: match compares what's in the cartridge, and what it keeps packed, and this is in the console's memory`);
         continue;
       }
       if (f.through !== null && !f.run) {
@@ -319,7 +324,7 @@ export async function run(args) {
       bytes += f.bytes;
       const unmapped = f.mapped ? '' : ', where the code map has no function starting';
       // a twin of a run proves, or fails, each function of it
-      const targetKeys = f.run ? f.run.map(each => hex(each.address)) : [hex(f.address)];
+      const targetKeys = f.run ? f.run.map(each => each.key) : [keys.get(f.address) ?? hex(f.address)];
       // `found` when --permute has the original's bytes in a file of its own, to put in with --write
       let matched = f.same, found = false;
       const run = f.run ? `, the ${count(f.run.length)} functions to 0x${hex(f.through)} together` : '';
@@ -376,8 +381,8 @@ export async function run(args) {
                   file: scratch, compiler, shifts, addressOf, original: fastRead, given: givenOf(file),
                   root: candRoot, files: candFiles, includes, work: candWork,
                   sizeOf: address => sizes.get(address) ?? null,
-                  runOf: (address, through) => runIn(codeMap.functions, address, through),
-                  runEnd: (address, runBytes) => throughOf({ address, runBytes }, codeMap.functions),
+                  runOf: (address, through) => runIn(byAddress, address, through),
+                  runEnd: (address, runBytes) => throughOf({ address, runBytes }, byAddress),
                 });
                 if (trial.error) return { error: trial.error };
                 return trial.functions.find(each => each.name === f.name && each.address === f.address) ?? { error: 'missing function' };

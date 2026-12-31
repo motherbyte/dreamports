@@ -112,14 +112,15 @@ export function registersIn(text) {
   return { gives: found[1] === undefined ? null : Number(found[1]), expression: found[2], text: found[0].replace(/\s*\*\/\s*$/, '').trim(), takes };
 }
 
-/** The last function of the run a twin is the twin of, among the code map's `functions`, or null for a twin of one
+/** The last function of the run a twin is the twin of, among `functions`, those of the code map an address alone names
+ *  (../lib/proof-files.mjs, namedByAddress), or null for a twin of one
  *  function: as its comment names it, `0x08001AA4 to 0x0800258E`, or for a twin that gives its routine's length,
  *  `dp:run 16`, the function that ends where the routine does. */
 export function throughOf(twin, functions) {
   if (twin.through !== undefined && twin.through !== null) return twin.through;
   if (!twin.runBytes || twin.address === null || twin.address === undefined) return null;
   const end = twin.address + twin.runBytes;
-  return functions.find(f => !f.bytes && f.address > twin.address && f.address + f.size === end)?.address ?? null;
+  return functions.find(f => f.address > twin.address && f.address + f.size === end)?.address ?? null;
 }
 
 // A twin of a function at an address code uses as the base of others, as a Game Boy Advance cartridge's first
@@ -131,10 +132,10 @@ function namedBase(text, name, console) {
   return found && bases.has(of(found[1])) ? of(found[1]) : null;
 }
 
-/** The functions of a code map from `from` through the one at `through`, each { address, size, key }, when each starts
+/** Those of `functions` from `from` through the one at `through`, each { address, size, key }, when each starts
  *  where the one before ends, as one routine's do; or null when they don't, or no function starts at either end. */
 export function runIn(functions, from, through) {
-  const run = functions.filter(f => !f.bytes && f.address >= from && f.address <= through).sort((a, b) => a.address - b.address);
+  const run = functions.filter(f => f.address >= from && f.address <= through).sort((a, b) => a.address - b.address);
   if (!run.length || run[0].address !== from || run.at(-1).address !== through) return null;
   for (let i = 1; i < run.length; i++) if (run[i].address !== run[i - 1].address + run[i - 1].size) return null;
   return run;
@@ -142,12 +143,15 @@ export function runIn(functions, from, through) {
 
 // a name that is a label and nothing else
 const LABEL = /^[A-Za-z][A-Za-z0-9]*_0?[238][0-9A-Fa-f]{6}$/;
+// a label that says it's code: in the work RAM, where a game keeps its values and unpacks a program at other times, one
+// address can be a value's and a function's
+const CODE_LABEL = /^(sub|FUN|func)_/i;
 
 /** What finds the address of a name a file uses and doesn't define, as its code keeps it, or null. `named` is a Map of
  *  the names a game gives addresses (its proof/addresses/), which come first; `twins` a Map of each twin's name in
  *  the version's other files to the Set of addresses it's given, used when it's one; and a name that is a label says
  *  its own. A twin is Thumb code, whose address is kept odd, and so is a label where `startsFunction` says a function
- *  of the cartridge starts. Any other label keeps the address it's written with, odd for a table of bytes at an odd
+ *  of the original's starts, in the work RAM when the label says it's code. Any other label keeps the address it's written with, odd for a table of bytes at an odd
  *  place, such as gUnknown_0868130B, which addressIn, reading every address as a function's start, makes even. */
 export function addressFinder({ named = new Map(), twins = new Map(), shifts = [], startsFunction = () => false }) {
   return name => {
@@ -155,7 +159,7 @@ export function addressFinder({ named = new Map(), twins = new Map(), shifts = [
     if (twins.get(name)?.size === 1) return [...twins.get(name)][0] | 1;
     const label = LABEL.test(name) ? addressIn(name, shifts) : null;
     if (label === null) return null;
-    if (label >= CARTRIDGE && startsFunction(label)) return label | 1;
+    if ((label >= CARTRIDGE || CODE_LABEL.test(name)) && startsFunction(label)) return label | 1;
     return label | (parseInt(name.at(-1), 16) & 1);
   };
 }
@@ -486,7 +490,8 @@ export async function matchFile({ file, root = dirname(file), includes = [dirnam
     // its bytes, with every address filled in, for the whole cartridge rebuilt (../lib/rebuild.mjs)
     f.made = Buffer.from(code.subarray(f.at, f.at + f.length));
     if (f.address === null) continue;
-    if (f.address < CARTRIDGE) {
+    // in the console's memory, only what the cartridge keeps packed can be compared, which the code map names (sizeOf)
+    if (f.address < CARTRIDGE && sizeOf(f.address) === null) {
       f.elsewhere = true;
       continue;
     }
