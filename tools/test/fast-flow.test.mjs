@@ -83,6 +83,25 @@ test('draftC lifts GBA Thumb, MIPS delay slots, PowerPC, and NES 6502 into struc
   assert.match(mips.code, /v0 = sum\(a0, a1, a2, a3\);/);
   assert.match(mips.code, /v0 = a0;\s*return v0;/);
 
+  // The registers $a0 to $a3 as the last operand, which look like a 6502's hexadecimal numbers.
+  const registers = draftC({
+    console: 'ps2',
+    key: '00100000',
+    name: 'TestRegisters',
+    address: 0x00100000,
+    text: [
+      '00100000:  02042021  addu    $a0, $s0, $a0',
+      '00100004:  00852823  subu    $a1, $a0, $a1',
+      '00100008:  00A6302A  slt     $a2, $a1, $a2',
+      '0010000C:  00C73825  or      $a3, $a2, $a3',
+      '00100010:  03E00008  jr      $ra',
+      '00100014:  24E200A0  addiu   $v0, $a3, 160',
+    ].join('\n'),
+  });
+  for (const line of ['a0 = s0 + a0;', 'a1 = a0 - a1;', 'a2 = (int32_t)a1 < (int32_t)a2;', 'a3 = a2 | a3;', 'v0 = a3 + 160;']) {
+    assert.ok(registers.code.includes(line), line);
+  }
+
   // PowerPC (no delay slots).
   const ppcText = [
     '80003100:  3C808010  lis     r4, 0x8010',
