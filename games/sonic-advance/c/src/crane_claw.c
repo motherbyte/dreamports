@@ -48,6 +48,7 @@ void Task_CraneClaw4(void);
 void Task_CraneClaw5(void);
 void Task_CraneClaw6(void);
 void Task_CraneClaw7(void);
+void Task_CraneClaw8(void);
 void sub_808B230(struct Task *t);   // TaskDestructor_CraneClaw, in secret_base_objects.c
 
 /** CreateEntity_CraneClaw, 0x08089738: the crane's task for its entity on the map, holding nobody, and its three
@@ -418,6 +419,96 @@ void Task_CraneClaw6(void) {
 
   UpdateSpriteAnimation(s);
   DisplaySprite(s);
+  UpdateSpriteAnimation(s3);
+  DisplaySprite(s3);
+}
+
+/** Task_CraneClaw7, 0x0808A2F8: the claw back over its entity, going down its cable over 30 frames. */
+void Task_CraneClaw7(void) {
+  struct CraneClaw *crane = TASK_DATA(gCurTask);
+  s16 worldX, worldY;
+  s16 sp08;
+  struct MapEntity *me = crane->base.me;
+  struct Sprite *s = &crane->s;
+  struct Sprite *s2 = &crane->s2;
+  struct Sprite *s3 = &crane->s3;
+
+  worldX = TO_WORLD_POS(crane->base.meX, crane->base.regionX);
+  worldY = TO_WORLD_POS(me->y, crane->base.regionY);
+
+  sp08 = 48 - Div((30 - crane->unk9C) * 48, 30);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y + sp08;
+  s2->x = worldX - gStageCamera.x;
+  s2->y = worldY - gStageCamera.y;
+  s3->x = worldX - gStageCamera.x;
+  s3->y = worldY - gStageCamera.y;
+
+  if (++crane->unk9C > 30) {
+    crane->unk9C = 0;
+    gCurTask->main = CODE(Task_CraneClaw8);
+  }
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, crane->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+  UpdateSpriteAnimation(s2);
+  DisplaySprite(s2);
+
+  s2->y = worldY - gStageCamera.y + (sp08 >> 1);
+  UpdateSpriteAnimation(s2);
+  DisplaySprite(s2);
+
+  UpdateSpriteAnimation(s3);
+  DisplaySprite(s3);
+}
+
+/** Task_CraneClaw8, 0x0808A494: the claw down for 4 more frames, before it waits for a character again. */
+void Task_CraneClaw8(void) {
+  struct CraneClaw *crane = TASK_DATA(gCurTask);
+  s16 worldX, worldY;
+  struct MapEntity *me = crane->base.me;
+  struct Sprite *s = &crane->s;
+  struct Sprite *s2 = &crane->s2;
+  struct Sprite *s3 = &crane->s3;
+
+  worldX = TO_WORLD_POS(crane->base.meX, crane->base.regionX);
+  worldY = TO_WORLD_POS(me->y, crane->base.regionY);
+
+  s->x = worldX - gStageCamera.x;
+  s->y = worldY - gStageCamera.y + 48;
+  s2->x = worldX - gStageCamera.x;
+  s2->y = worldY - gStageCamera.y;
+  s3->x = worldX - gStageCamera.x;
+  s3->y = worldY - gStageCamera.y;
+
+  if (++crane->unk9C > 3) {
+    crane->unk9C = 0;
+    crane->playerId = 0;
+    gCurTask->main = CODE(Task_CraneClawMain);
+  }
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, crane->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  UpdateSpriteAnimation(s);
+  DisplaySprite(s);
+  UpdateSpriteAnimation(s2);
+  DisplaySprite(s2);
+
+  s2->y = worldY - gStageCamera.y + 24;
+  UpdateSpriteAnimation(s2);
+  DisplaySprite(s2);
+
   UpdateSpriteAnimation(s3);
   DisplaySprite(s3);
 }

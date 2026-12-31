@@ -134,6 +134,7 @@ void CreateTimeAttackMenu(void);
 void CreateCharacterSelectionScreen(u8 selectedCharacter);
 // the link game's waits for every player to pick, which no recording plays
 void Task_80628A4(void);
+void Task_80629E8(void);
 
 void Task_CourseSelectInit(void);
 void Task_8062140(void);
@@ -1124,4 +1125,81 @@ void Task_8062E18(void) {
 
 /** TaskDestructor_CourseSelect, 0x08062EA4: nothing to free. */
 void TaskDestructor_CourseSelect(struct Task *t) {
+}
+
+/** Task_80628A4, 0x08062870: a link that waits for every console to have the course picked: the first console says it once
+ *  they all do, and each goes on when it hears it. */
+void Task_80628A4(void) {
+  struct CourseSelectSioSlot *packet;
+  u32 i, j;
+  struct CourseSelectState *state = TASK_DATA(gCurTask);
+
+  if (IS_MULTI_PLAYER) {
+    for (i = 0; (i < 4) && ((gMultiplayerConnections >> i) & 1); i++) {
+      if (!(gMultiSioStatusFlags & (1 << i))) {
+        if (gMultiplayerMissingHeartbeats[i]++ > 0xB4U) {
+          TasksDestroyInPriorityRange(0U, 0xFFFFU);
+          gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
+          gBgSpritesCount = 0;
+          gVramGraphicsCopyCursor = gVramGraphicsCopyQueueIndex;
+          LinkCommunicationError();
+          return;
+        }
+      } else {
+        gMultiplayerMissingHeartbeats[i] = 0;
+      }
+    }
+  }
+
+  packet = (struct CourseSelectSioSlot *)gMultiSioRecv;
+  if (packet->unk0 == 0x52) {
+    gCurTask->main = CODE(Task_80629E8);
+  }
+
+  if ((gMultiSioStatusFlags & (MULTI_SIO_PARENT | 0x80)) == MULTI_SIO_PARENT) {
+    for (j = 1; j < 4; j++) {
+      if ((gMultiplayerConnections >> j) & 1) {
+        packet = &((struct CourseSelectSioSlot *)gMultiSioRecv)[j];
+        if (packet->unk0 != 0x51) {
+          break;
+        }
+      }
+    }
+
+    if (j == 4) {
+      packet = (struct CourseSelectSioSlot *)gMultiSioSend;
+      packet->unk0 = 0x52;
+      packet->unk2 = state->level;
+      return;
+    }
+  }
+
+  packet = (struct CourseSelectSioSlot *)gMultiSioSend;
+  packet->unk0 = 0x51;
+  packet->unk2 = state->level;
+}
+
+/** Task_80629E8, 0x080629B4: starts the course they all have. */
+void Task_80629E8(void) {
+  u8 level;
+  struct CourseSelectState *state = TASK_DATA(gCurTask);
+
+  gDispCnt &= 0x1FFF;
+  gBldRegs.bldCnt = 0;
+  gBldRegs.bldY = 0;
+  level = state->level;
+  if (level == 0) {
+    gCurrentLevel = 0;
+    gMultiplayerCurrentLevel = 0;
+    ApplyGameStageSettingsAndStart();
+  } else if (level < 19) {
+    gCurrentLevel = state->level - 1;
+    gMultiplayerCurrentLevel = gCurrentLevel;
+    ApplyGameStageSettingsAndStart();
+  }
+
+  TaskDestroy(state->task18);
+  TaskDestroy(state->task14);
+  TaskDestroy(state->task10);
+  TaskDestroy(gCurTask);
 }

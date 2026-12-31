@@ -26,6 +26,7 @@ s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
 s32 GetTileWidthAndRotation(s32 x, s32 y, u32 layerAndFlags, u8 *outRotation);
 void Task_YukimaruWallThrow(void);
 void Task_YukimaruWallLeft(void);
+void Task_YukimaruWallLeftThrow(void);
 
 // its sprite drawn turned upside down, over the plain one
 #define SPRITE_FLIP_Y 0x800
@@ -55,81 +56,89 @@ struct YukimaruWall {
  *  turned upside down. Its first number turned by its side's way decides which way it climbs and throws. */
 void CreateEntity_YukimaruWall(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
   struct Task *t;
-  struct YukimaruWall *yukimaru = NULL;
-  struct Sprite *s;
-  struct Sprite *s2;
 
-  if ((s8)me->d[0] == 0) {
-    t = TaskCreate(CODE(Task_YukimaruWall), sizeof(struct YukimaruWall), 0x2000, 0, CODE(TaskDestructor_YukimaruWall));
-  } else {
+  if ((s8)me->d[0] != 0) {
     t = TaskCreate(CODE(Task_YukimaruWallLeft), sizeof(struct YukimaruWall), 0x2000, 0, CODE(TaskDestructor_YukimaruWall));
+  } else {
+    t = TaskCreate(CODE(Task_YukimaruWall), sizeof(struct YukimaruWall), 0x2000, 0, CODE(TaskDestructor_YukimaruWall));
   }
-  yukimaru = TASK_DATA(t);
-  s = &yukimaru->s;
+  {
+    struct YukimaruWall *yukimaru = TASK_DATA(t);
+    struct Sprite *s = &yukimaru->s;
 
-  yukimaru->s.graphics.dest = VramMalloc(TILES_YUKIMARU);
+    s->graphics.dest = VramMalloc(TILES_YUKIMARU);
+    yukimaru->base.regionX = regionX;
+    yukimaru->base.regionY = regionY;
+    yukimaru->base.me = me;
+    yukimaru->base.meX = me->x;
+    yukimaru->base.id = id;
 
-  yukimaru->base.regionX = regionX;
-  yukimaru->base.regionY = regionY;
-  yukimaru->base.me = me;
-  yukimaru->base.meX = me->x;
-  yukimaru->base.id = id;
+    yukimaru->speed = -YUKIMARU_SPEED;
+    yukimaru->wallX = 0;
+    yukimaru->walked = 0;
+    yukimaru->throwTimer = 0;
+    yukimaru->reload = 0;
+    yukimaru->side = (s8)me->d[0];
 
-  yukimaru->speed = -YUKIMARU_SPEED;
-  yukimaru->wallX = 0;
-  yukimaru->walked = 0;
-  yukimaru->throwTimer = 0;
-  yukimaru->reload = 0;
-  yukimaru->side = me->d[0];
+    s->x = TO_WORLD_POS(me->x, regionX);
+    s->y = TO_WORLD_POS(me->y, regionY);
 
-  s->x = TO_WORLD_POS(me->x, regionX);
-  s->y = TO_WORLD_POS(me->y, regionY);
-  SET_MAP_ENTITY_INITIALIZED(me);
+    SET_MAP_ENTITY_INITIALIZED(me);
 
-  s->oamFlags = 0;
-  s->graphics.size = 0;
-  s->graphics.anim = ANIM_YUKIMARU_WALL;
-  s->variant = YUKIMARU_WALKING;
-  s->animCursor = 0;
-  s->qAnimDelay = 0;
-  s->prevVariant = 0xFF;
-  s->animSpeed = SPRITE_ANIM_SPEED_1;
-  s->palId = 0;
-  s->hitboxes[0].index = -1;
-  s->frameFlags = SPRITE_PRIORITY(2);
-  UpdateSpriteAnimation(s);
-  if ((s8)me->d[0] != 1) s->frameFlags |= SPRITE_FLIP_X;
+    s->oamFlags = 0;
+    s->graphics.size = 0;
+    s->graphics.anim = ANIM_YUKIMARU_WALL;
+    s->variant = YUKIMARU_WALKING;
+    s->animCursor = 0;
+    s->qAnimDelay = 0;
+    s->prevVariant = -1;
+    s->animSpeed = SPRITE_ANIM_SPEED_1;
+    s->palId = 0;
+    s->hitboxes[0].index = -1;
+    s->frameFlags = SPRITE_PRIORITY(2);
 
-  yukimaru->base2.regionX = regionX;
-  yukimaru->base2.regionY = regionY;
-  yukimaru->base2.me = me;
-  yukimaru->base2.meX = me->x;
-  yukimaru->base2.id = id;
+    UpdateSpriteAnimation(s);
 
-  yukimaru->speed = -YUKIMARU_SPEED;
-  yukimaru->wallX = 0;
-  yukimaru->walked = 0;
-  yukimaru->throwTimer = 0;
+    if ((s8)me->d[0] != 1) {
+      s->frameFlags |= SPRITE_FLIP_X;
+    }
 
-  s2 = &yukimaru->s2;
-  s2->graphics.dest = VramMalloc(TILES_YUKIMARU);
-  s2->x = TO_WORLD_POS(me->x, regionX);
-  s2->y = TO_WORLD_POS(me->y, regionY);
-  SET_MAP_ENTITY_INITIALIZED(me);
+    s = &yukimaru->s2;
+    s->graphics.dest = VramMalloc(TILES_YUKIMARU);
+    yukimaru->base2.regionX = regionX;
+    yukimaru->base2.regionY = regionY;
+    yukimaru->base2.me = me;
+    yukimaru->base2.meX = me->x;
+    yukimaru->base2.id = id;
 
-  s2->oamFlags = 0;
-  s2->graphics.size = 0;
-  s2->graphics.anim = ANIM_YUKIMARU_WALL;
-  s2->variant = YUKIMARU_WALKING;
-  s2->animCursor = 0;
-  s2->qAnimDelay = 0;
-  s2->prevVariant |= 0xFF;
-  s2->animSpeed = SPRITE_ANIM_SPEED_1;
-  s2->palId = 0;
-  s2->hitboxes[0].index = -1;
-  s2->frameFlags = SPRITE_PRIORITY(2);
-  if ((s8)me->d[0] != 1) s2->frameFlags |= SPRITE_FLIP_X;
-  UpdateSpriteAnimation(s2);
+    yukimaru->speed = -YUKIMARU_SPEED;
+    yukimaru->wallX = 0;
+    yukimaru->walked = 0;
+    yukimaru->throwTimer = 0;
+
+    s->x = TO_WORLD_POS(me->x, regionX);
+    s->y = TO_WORLD_POS(me->y, regionY);
+
+    SET_MAP_ENTITY_INITIALIZED(me);
+
+    s->oamFlags = 0;
+    s->graphics.size = 0;
+    s->graphics.anim = ANIM_YUKIMARU_WALL;
+    s->variant = YUKIMARU_WALKING;
+    s->animCursor = 0;
+    s->qAnimDelay = 0;
+    s->prevVariant = -1;
+    s->animSpeed = SPRITE_ANIM_SPEED_1;
+    s->palId = 0;
+    s->hitboxes[0].index = -1;
+    s->frameFlags = SPRITE_PRIORITY(2);
+
+    if ((s8)me->d[0] != 1) {
+      s->frameFlags |= SPRITE_FLIP_X;
+    }
+
+    UpdateSpriteAnimation(s);
+  }
 }
 
 /** Task_YukimaruWall, 0x08072280: Yukimaru climbing a wall on its right side, kept against the wall. At
@@ -141,48 +150,54 @@ void Task_YukimaruWall(void) {
   struct Sprite *s = &yukimaru->s;
   struct Sprite *s2 = &yukimaru->s2;
   struct MapEntity *me = yukimaru->base.me;
-  s16 placeX, placeY;
   s16 worldX, worldY;
+  s32 worldX2, worldY2;
+  s16 deltaX, deltaY;
 
-  placeX = TO_WORLD_POS(yukimaru->base.meX, yukimaru->base.regionX);
-  placeY = TO_WORLD_POS(me->y, yukimaru->base.regionY);
+  worldX = TO_WORLD_POS(yukimaru->base.meX, yukimaru->base.regionX);
+  worldY = TO_WORLD_POS(me->y, yukimaru->base.regionY);
+
+  worldX2 = worldX;
+  worldY2 = worldY;
 
   yukimaru->walked += yukimaru->speed;
 
-  worldX = placeX + yukimaru->wallX;
-  worldY = placeY + (yukimaru->walked >> 8);
+  deltaY = worldY + (yukimaru->walked >> 8);
+  deltaX = worldX + yukimaru->wallX;
 
-  s->x = worldX - gStageCamera.x;
-  s->y = worldY - gStageCamera.y;
-  s2->x = s->x;
-  s2->y = s->y;
+  s->x = deltaX - gStageCamera.x;
+  s->y = deltaY - gStageCamera.y;
 
-  if (IS_OUT_OF_DISPLAY_RANGE(placeX, placeY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+  s2->x = deltaX - gStageCamera.x;
+  s2->y = deltaY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX2, worldY2) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, yukimaru->base.meX);
     TaskDestroy(gCurTask);
     return;
   }
 
-  if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+  if (Coll_Player_Enemy_Attack(s, deltaX, deltaY)) {
     TaskDestroy(gCurTask);
     return;
   }
 
-  yukimaru->wallX -= EntitySensorCast(worldX, worldY, 1, -8, NULL, CODE(GetTileWidthAndRotation));
+  yukimaru->wallX -= EntitySensorCast(deltaX, deltaY, 1, -8, NULL, CODE(GetTileWidthAndRotation));
 
-  if ((yukimaru->walked >> 8) <= (s8)me->d[1] * 8) {
+  if ((yukimaru->walked >> 8) <= ((s8)me->d[1]) * 8) {
     yukimaru->speed = YUKIMARU_SPEED;
   } else if ((yukimaru->walked >> 8) >= ((s8)me->d[1] + me->d[3]) * 8) {
     yukimaru->speed = -YUKIMARU_SPEED;
   } else if (yukimaru->reload != 0) {
     yukimaru->reload--;
-  } else if ((gStagePlayer.x >> 8) >= worldX && (gStagePlayer.y >> 8) <= worldY + 8
-             && worldY - 8 <= (gStagePlayer.y >> 8)) {
-    yukimaru->reload = YUKIMARU_WALL_RELOAD;
-    yukimaru->throwTimer = 0;
-    s->variant = YUKIMARU_THROWING;
-    s2->variant = YUKIMARU_THROWING;
-    gCurTask->main = CODE(Task_YukimaruWallThrow);
+  } else {
+    if (((gStagePlayer.x >> 8) >= deltaX) && ((gStagePlayer.y >> 8) <= deltaY + 8) && (deltaY - 8 <= (gStagePlayer.y >> 8))) {
+      yukimaru->reload = YUKIMARU_WALL_RELOAD;
+      yukimaru->throwTimer = 0;
+      s->variant = YUKIMARU_THROWING;
+      s2->variant = YUKIMARU_THROWING;
+      gCurTask->main = CODE(Task_YukimaruWallThrow);
+    }
   }
 
   UpdateSpriteAnimation(s);
@@ -349,4 +364,128 @@ void TaskDestructor_YukimaruWall(struct Task *t) {
 
   VramFree(yukimaru->s.graphics.dest);
   VramFree(yukimaru->s2.graphics.dest);
+}
+
+/** Task_YukimaruWallLeft, 0x08071E90: the snowman climbing the wall on its right, looking left: it turns at each end
+ *  of its stretch and throws once the player is level with it on its left. */
+void Task_YukimaruWallLeft(void)
+{
+  struct YukimaruWall *yukimaru = TASK_DATA(gCurTask);
+  struct Sprite *s = &yukimaru->s;
+  struct Sprite *s2 = &yukimaru->s2;
+  struct MapEntity *me = yukimaru->base.me;
+  s16 worldX, worldY;
+  s32 worldX2, worldY2;
+  s16 deltaX, deltaY;
+
+  worldX = TO_WORLD_POS(yukimaru->base.meX, yukimaru->base.regionX);
+  worldY = TO_WORLD_POS(me->y, yukimaru->base.regionY);
+
+  worldX2 = worldX;
+  worldY2 = worldY;
+
+  yukimaru->walked += yukimaru->speed;
+
+  deltaY = worldY + (yukimaru->walked >> 8);
+  deltaX = worldX + yukimaru->wallX;
+
+  s->x = deltaX - gStageCamera.x;
+  s->y = deltaY - gStageCamera.y;
+
+  s2->x = deltaX - gStageCamera.x;
+  s2->y = deltaY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX2, worldY2) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, yukimaru->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, deltaX, deltaY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  yukimaru->wallX += EntitySensorCast(deltaX, deltaY, 1, +8, NULL, CODE(GetTileWidthAndRotation));
+
+  if ((yukimaru->walked >> 8) <= ((s8)me->d[1]) * 8) {
+    yukimaru->speed = YUKIMARU_SPEED;
+  } else if ((yukimaru->walked >> 8) >= ((s8)me->d[1] + me->d[3]) * 8) {
+    yukimaru->speed = -YUKIMARU_SPEED;
+  } else if (yukimaru->reload != 0) {
+    yukimaru->reload--;
+  } else {
+    if (((gStagePlayer.x >> 8) <= deltaX) && ((gStagePlayer.y >> 8) <= deltaY + 8) && (deltaY - 8 <= (gStagePlayer.y >> 8))) {
+      yukimaru->reload = YUKIMARU_WALL_RELOAD;
+      yukimaru->throwTimer = 0;
+      s->variant = YUKIMARU_THROWING;
+      s2->variant = YUKIMARU_THROWING;
+      gCurTask->main = CODE(Task_YukimaruWallLeftThrow);
+    }
+  }
+
+  UpdateSpriteAnimation(s);
+  UpdateSpriteAnimation(s2);
+  DisplaySprite(s);
+  s2->frameFlags |= SPRITE_FLIP_Y;
+  DisplaySprite(s2);
+  s2->frameFlags &= ~SPRITE_FLIP_Y;
+}
+
+/** Task_YukimaruWallLeftThrow, 0x080720C8: its throw to the left: the snowball leaves on the 4th frame, and it climbs
+ *  again after 18. */
+void Task_YukimaruWallLeftThrow(void)
+{
+  struct YukimaruWall *yukimaru = TASK_DATA(gCurTask);
+  struct Sprite *s = &yukimaru->s;
+  struct Sprite *s2 = &yukimaru->s2;
+  struct MapEntity *me = yukimaru->base.me;
+  s16 worldX, worldY;
+  s32 worldX2, worldY2;
+  s16 deltaX, deltaY;
+
+  worldX = TO_WORLD_POS(yukimaru->base.meX, yukimaru->base.regionX);
+  worldY = TO_WORLD_POS(me->y, yukimaru->base.regionY);
+
+  worldX2 = worldX;
+  worldY2 = worldY;
+
+  deltaX = worldX + yukimaru->wallX;
+  deltaY = worldY + (yukimaru->walked >> 8);
+
+  s->x = deltaX - gStageCamera.x;
+  s->y = deltaY - gStageCamera.y;
+
+  s2->x = deltaX - gStageCamera.x;
+  s2->y = deltaY - gStageCamera.y;
+
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX2, worldY2) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    SET_MAP_ENTITY_NOT_INITIALIZED(me, yukimaru->base.meX);
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  if (Coll_Player_Enemy_Attack(s, deltaX, deltaY)) {
+    TaskDestroy(gCurTask);
+    return;
+  }
+
+  yukimaru->throwTimer++;
+
+  if (yukimaru->throwTimer == YUKIMARU_WALL_LET_GO) {
+    CreateSnowball2(deltaX - SNOWBALL_RIGHT, deltaY, 0);
+  }
+
+  if (yukimaru->throwTimer == YUKIMARU_WALL_THROW_END) {
+    s->variant = YUKIMARU_WALKING;
+    s2->variant = YUKIMARU_WALKING;
+    gCurTask->main = CODE(Task_YukimaruWallLeft);
+  }
+
+  UpdateSpriteAnimation(s);
+  UpdateSpriteAnimation(s2);
+  DisplaySprite(s);
+  s2->frameFlags |= SPRITE_FLIP_Y;
+  DisplaySprite(s2);
+  s2->frameFlags &= ~SPRITE_FLIP_Y;
 }

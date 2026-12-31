@@ -36,7 +36,7 @@ struct SpResultsPiece {
   /* 0x00 */ struct GameOverB box;
   /* 0x18 */ u32 bonus;
   /* 0x1C */ u32 total;
-  /* 0x20 */ s16 frame;
+  /* 0x20 */ u16 frame;
   /* 0x22 */ u16 countFrames;
   /* 0x24 */ u16 scroll;
   /* 0x26 */ u16 rings;
@@ -131,8 +131,8 @@ void SpStageResultsLoadGfx(u8 won) {
   gfx.tilesSize = 0x200;
   gfx.paletteSize = 0x20;
   gfx.unk28 = 14;
-  gfx.vramC = (u8 *)(OBJ_VRAM0 + 0x77A0);
-  gfx.unk2A = 0xD;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x77A0;
+  gfx.unk2A = 13;
   gfx.unk0.unk4 = gUiGraphics[16].unk8;
   gfx.unk0.unk8 = gUiGraphics[16].unkC;
   gfx.unk0.unk9 = gUiGraphics[16].unk10;
@@ -141,18 +141,150 @@ void SpStageResultsLoadGfx(u8 won) {
   sub_80528AC(&gfx);
 
   if (won != 0) {
-    LOAD_RES_GFX(gfx, 51, 2, 0x69A0, 0xE00, 0x20, 15, 0xD, 0);
-    LOAD_RES_GFX(gfx, gSelectedCharacter + 11, 2, 0x63A0, 0x600, 0xC, 15, 0xD, 0);
+    gfx.uiGfxID = 51;
+    gfx.unk2B = 2;
+    gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+    gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+    gfx.tilesSize = 0xE00;
+    gfx.paletteSize = 0x20;
+    gfx.unk28 = 0xF;
+    gfx.vramC = (u8 *)OBJ_VRAM0 + 0x69A0;
+    gfx.unk2A = 13;
+    gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+    gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+    gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+    gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+    gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+    sub_80528AC(&gfx);
+
+    gfx.uiGfxID = 11 + gSelectedCharacter;
+    gfx.unk2B = 2;
+    gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+    gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+    gfx.tilesSize = 0x600;
+    gfx.paletteSize = 0xC;
+    gfx.unk28 = 15;
+    gfx.vramC = (u8 *)OBJ_VRAM0 + 0x63a0;
+    gfx.unk2A = 13;
+    gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+    gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+    gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+    gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+    gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+    sub_80528AC(&gfx);
   } else {
-    LOAD_RES_GFX(gfx, 53, 2, 0x63A0, 0x1400, 0x20, 15, 0xD, 0);
+    gfx.uiGfxID = 53;
+    gfx.unk2B = 2;
+    gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+    gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+    gfx.tilesSize = 0x1400;
+    gfx.paletteSize = 0x20;
+    gfx.unk28 = 0xF;
+    gfx.vramC = (u8 *)OBJ_VRAM0 + 0x63A0;
+    gfx.unk2A = 0xD;
+    gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+    gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+    gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+    gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+    gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+    sub_80528AC(&gfx);
   }
 
-  LOAD_RES_GFX(gfx, 52, 3, 0x52A0, 0x1100, 0x20, 14, 0xD, 0);
-  LOAD_RES_GFX(gfx, 54, 4, 0x4CA0, 0x600, 0x20, 13, 0xD, 0);
-  LOAD_RES_GFX(gfx, 56, 5, 0x4CA0, 0x20, 0x20, 12, 0xC, 0);
-  LOAD_RES_GFX(gfx, 57, 5, 0x4CA0, 0x20, 0x20, 11, 0xC, 0);
-  LOAD_RES_GFX(gfx, 58, 5, 0x4CA0, 0x20, 0x20, 10, 0xC, 0);
-  LOAD_RES_GFX(gfx, 0, 6, 0x4A20, 0x280, 0x20, 9, 0xD, 0x400);
+  gfx.uiGfxID = 52;
+  gfx.unk2B = 3;
+  gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+  gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+  gfx.tilesSize = 0x1100;
+  gfx.paletteSize = 0x20;
+  gfx.unk28 = 0xE;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x52A0;
+  gfx.unk2A = 0xD;
+  gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+  gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+  gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+  gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+  gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  sub_80528AC(&gfx);
+
+  gfx.uiGfxID = 54;
+  gfx.unk2B = 4;
+  gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+  gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+  gfx.tilesSize = 0x600;
+  gfx.paletteSize = 0x20;
+  gfx.unk28 = 0xD;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x4CA0;
+  gfx.unk2A = 0xD;
+  gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+  gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+  gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+  gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+  gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  sub_80528AC(&gfx);
+
+  gfx.uiGfxID = 56;
+  gfx.unk2B = 5;
+  gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+  gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+  gfx.tilesSize = 0x20;
+  gfx.paletteSize = 0x20;
+  gfx.unk28 = 0xC;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x4CA0;
+  gfx.unk2A = 0xC;
+  gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+  gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+  gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+  gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+  gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  sub_80528AC(&gfx);
+
+  gfx.uiGfxID = 57;
+  gfx.unk2B = 5;
+  gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+  gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+  gfx.tilesSize = 0x20;
+  gfx.paletteSize = 0x20;
+  gfx.unk28 = 0xB;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x4CA0;
+  gfx.unk2A = 0xC;
+  gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+  gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+  gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+  gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+  gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  sub_80528AC(&gfx);
+
+  gfx.uiGfxID = 58;
+  gfx.unk2B = 5;
+  gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles;
+  gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+  gfx.tilesSize = 0x20;
+  gfx.paletteSize = 0x20;
+  gfx.unk28 = 10;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x4CA0;
+  gfx.unk2A = 0xC;
+  gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+  gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+  gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+  gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+  gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  sub_80528AC(&gfx);
+
+  gfx.uiGfxID = 0;
+  gfx.unk2B = 6;
+  gfx.tiles = gUiGraphics[gfx.uiGfxID].tiles + 0x400;
+  gfx.palette = gUiGraphics[gfx.uiGfxID].palette;
+  gfx.vramC = (u8 *)OBJ_VRAM0 + 0x4A20;
+  gfx.tilesSize = 0x280;
+  gfx.paletteSize = 0x20;
+  gfx.unk28 = 0x9;
+  gfx.unk2A = 0xD;
+  gfx.unk0.unk4 = gUiGraphics[gfx.uiGfxID].unk8;
+  gfx.unk0.unk8 = gUiGraphics[gfx.uiGfxID].unkC;
+  gfx.unk0.unk9 = gUiGraphics[gfx.uiGfxID].unk10;
+  gfx.unk0.unkA = gUiGraphics[gfx.uiGfxID].unk14;
+  gfx.unk0.unkB = gUiGraphics[gfx.uiGfxID].unk18;
+  sub_80528AC(&gfx);
 }
 
 /** CreateSpecialStageResults, 0x0805D014: awards emerald/score/continues, clears the background maps, spawns all seven
@@ -574,6 +706,105 @@ void Task_SpStageResultsStripe(void) {
   }
 }
 
+// a row's box as the turned text it is before it's still
+#define TURNED(p) ((struct UiTurnedText *)&(p)->box)
+
+// how far off the left a row has slid by now, once the count is over
+#define ROW_SLIDE(p, slide)                                                                                            \
+  if (p->frame > p->countFrames + 545) {                                                                               \
+    s32 over = p->frame - 545;                                                                                         \
+    slide = (over - p->countFrames) * 28;                                                                              \
+  } else {                                                                                                             \
+    slide = 0;                                                                                                         \
+  }
+
+// a row's points, `value`, whose digits are number `which`, against the right: at y once still, and by how tall they are before
+#define DRAW_POINTS(which, value, yStill, yTurned)                                                                     \
+  {                                                                                                                    \
+    s16 slide;                                                                                                         \
+    u8 first;                                                                                                          \
+    struct SpResultsPiece *p = TASK_DATA(gCurTask);                                                                    \
+    u16 keepX = TURNED(p)->x;                                                                                          \
+    u16 keepY = TURNED(p)->y;                                                                                          \
+                                                                                                                       \
+    if (p->frame <= p->countFrames + 558) {                                                                            \
+      ROW_SLIDE(p, slide);                                                                                             \
+      TURNED(p)->slot = 6;                                                                                             \
+      TURNED(p)->palette = 9;                                                                                          \
+      SpStageResultsFormatDigits(which);                                                                               \
+      for (first = 0; first < 7; first++) {                                                                            \
+        if (p->digits[first] != 0x20) break;                                                                           \
+      }                                                                                                                \
+                                                                                                                       \
+      if ((u16)TURNED(p)->scaleY == 0x100) {                                                                           \
+        TURNED(p)->y = yStill;                                                                                         \
+        if (value != 0) {                                                                                              \
+          s32 right;                                                                                                   \
+          s32 length = 7 - first;                                                                                      \
+          TURNED(p)->length = length;                                                                                  \
+          right = 195;                                                                                                 \
+          right -= slide;                                                                                              \
+          TURNED(p)->x = right - length * 8;                                                                           \
+          sub_8052F78((const char *)&p->digits[first], &p->box);                                                       \
+        } else {                                                                                                       \
+          TURNED(p)->length = 1;                                                                                       \
+          TURNED(p)->x = 187 - slide;                                                                                  \
+          sub_8052F78(gUnknown_08681584, &p->box);                                                                     \
+        }                                                                                                              \
+      } else {                                                                                                         \
+        s32 lower = Div((u16)TURNED(p)->scaleY, 25);                                                                   \
+        s32 low = (u16)TURNED(p)->scaleY >> 4;                                                                         \
+        TURNED(p)->y = yTurned - low - lower;                                                                          \
+        if (value != 0) {                                                                                              \
+          s32 length = 7 - first;                                                                                      \
+          TURNED(p)->length = length;                                                                                  \
+          TURNED(p)->x = (6 - length) * 8 + 143;                                                                       \
+          UiDrawTextTurned(&p->digits[first], TURNED(p));                                                              \
+        } else {                                                                                                       \
+          TURNED(p)->length = 1;                                                                                       \
+          TURNED(p)->x = 183;                                                                                          \
+          UiDrawTextTurned((const u8 *)gUnknown_08681584, TURNED(p));                                                  \
+        }                                                                                                              \
+      }                                                                                                                \
+      TURNED(p)->x = keepX;                                                                                            \
+      TURNED(p)->y = keepY;                                                                                            \
+    }                                                                                                                  \
+  }
+
+/** SpStageResultsDrawContinuesNumber, 0x0805D7E8: draws the continues won beside their label. */
+void SpStageResultsDrawContinuesNumber(void) {
+  s16 slide;
+  u8 first;
+  struct SpResultsPiece *p = TASK_DATA(gCurTask);
+  u16 keepX = TURNED(p)->x;
+  u16 keepY = TURNED(p)->y;
+
+  if (p->frame <= p->countFrames + 558) {
+    ROW_SLIDE(p, slide);
+    SpStageResultsFormatDigits(3);
+    for (first = 0; first < 7; first++) {
+      if (p->digits[first] != 0x20) break;
+    }
+
+    if ((u16)TURNED(p)->scaleY == 0x100) {
+      TURNED(p)->y = 126;
+      TURNED(p)->length = 1;
+      TURNED(p)->x = 179 - slide;
+      sub_8052F78((const char *)&p->digits[first], &p->box);
+    } else {
+      s32 lower = Div((u16)TURNED(p)->scaleY, 25);
+      s32 low = (u16)TURNED(p)->scaleY / 16;
+      TURNED(p)->y = 143 - low - lower;
+      TURNED(p)->length = 1;
+      TURNED(p)->x = 163;
+      UiDrawTextTurned(&p->digits[first], TURNED(p));
+    }
+
+    TURNED(p)->x = keepX;
+    TURNED(p)->y = keepY;
+  }
+}
+
 /** Task_SpStageResultsContinues, 0x0805D8B8: scales and displays the continues row once the point tally ends. */
 void Task_SpStageResultsContinues(void) {
   struct SpResultsPiece *p = TASK_DATA(gCurTask);
@@ -618,60 +849,9 @@ void Task_SpStageResultsContinues(void) {
   }
 }
 
-/** SpStageResultsDrawTotalNumber, 0x0805D9B0: draws the right-aligned total score digits beside the total label. */
+/** SpStageResultsDrawTotalNumber, 0x0805D9B0: draws the total's points beside their label. */
 void SpStageResultsDrawTotalNumber(void) {
-  struct SpResultsPiece *p = TASK_DATA(gCurTask);
-  struct UiTurnedText *tt = (struct UiTurnedText *)&p->box;
-  s16 keepX = p->box.qUnkA;
-  s16 keepY = p->box.unkC;
-  u16 frame = p->frame;
-  s16 slide;
-  u8 first;
-
-  if (frame > p->countFrames + 558) return;
-
-  if (frame > p->countFrames + 545) {
-    slide = (frame - 545 - p->countFrames) * 28;
-  } else {
-    slide = 0;
-  }
-
-  p->box.unk10 = 6;
-  p->box.unk12 = 9;
-  SpStageResultsFormatDigits(2);
-
-  first = 0;
-  while (p->digits[first] == 0x20) {
-    first++;
-    if (first > 6) break;
-  }
-
-  if ((u16)tt->scaleY == 0x100) {
-    p->box.unkC = 106;
-    if (p->total != 0) {
-      p->box.unkE = 7 - first;
-      p->box.qUnkA = 195 - slide - p->box.unkE * 8;
-      sub_8052F78((const char *)&p->digits[first], &p->box);
-    } else {
-      p->box.unkE = 1;
-      p->box.qUnkA = 187 - slide;
-      sub_8052F78(gUnknown_08681584, &p->box);
-    }
-  } else {
-    p->box.unkC = 119 - ((u16)tt->scaleY >> 4) - Div((u16)tt->scaleY, 25);
-    if (p->total != 0) {
-      p->box.unkE = 7 - first;
-      p->box.qUnkA = (6 - p->box.unkE) * 8 + 143;
-      UiDrawTextTurned(&p->digits[first], tt);
-    } else {
-      p->box.unkE = 1;
-      p->box.qUnkA = 183;
-      UiDrawTextTurned((const u8 *)gUnknown_08681584, tt);
-    }
-  }
-
-  p->box.qUnkA = keepX;
-  p->box.unkC = keepY;
+  DRAW_POINTS(2, p->total, 106, 119);
 }
 
 /** Task_SpStageResultsTotal, 0x0805DAD0: scales and displays the total score label and digits. */
@@ -716,6 +896,11 @@ void Task_SpStageResultsTotal(void) {
     UiDrawTextTurned((const u8 *)gUnknown_08681588, (struct UiTurnedText *)&p->box);
     SpStageResultsDrawTotalNumber();
   }
+}
+
+/** SpStageResultsDrawBonusNumber, 0x0805DBBC: draws the emerald's points beside their label. */
+void SpStageResultsDrawBonusNumber(void) {
+  DRAW_POINTS(1, p->bonus, 88, 101);
 }
 
 /** Task_SpStageResultsBonus, 0x0805DCDC: scales and displays the emerald bonus row when the emerald was won. */
@@ -764,66 +949,14 @@ void Task_SpStageResultsBonus(void) {
   }
 }
 
-/** SpStageResultsDrawRingsNumber, 0x0805DDD8: draws the right-aligned ring bonus digits beside the rings label. */
+/** SpStageResultsDrawRingsNumber, 0x0805DDD8: draws the rings' points beside their label. */
 void SpStageResultsDrawRingsNumber(void) {
-  struct SpResultsPiece *p = TASK_DATA(gCurTask);
-  struct UiTurnedText *tt = (struct UiTurnedText *)&p->box;
-  s16 keepX = p->box.qUnkA;
-  s16 keepY = p->box.unkC;
-  u16 frame = p->frame;
-  s16 slide;
-  u8 first;
-
-  if (frame > p->countFrames + 558) return;
-
-  if (frame > p->countFrames + 545) {
-    slide = (frame - 545 - p->countFrames) * 28;
-  } else {
-    slide = 0;
-  }
-
-  p->box.unk10 = 6;
-  p->box.unk12 = 9;
-  SpStageResultsFormatDigits(0);
-
-  first = 0;
-  while (p->digits[first] == 0x20) {
-    first++;
-    if (first > 6) break;
-  }
-
-  if ((u16)tt->scaleY == 0x100) {
-    p->box.unkC = 70;
-    if (p->rings != 0) {
-      p->box.unkE = 7 - first;
-      p->box.qUnkA = 195 - slide - p->box.unkE * 8;
-      sub_8052F78((const char *)&p->digits[first], &p->box);
-    } else {
-      p->box.unkE = 1;
-      p->box.qUnkA = 187 - slide;
-      sub_8052F78(gUnknown_08681584, &p->box);
-    }
-  } else {
-    p->box.unkC = 83 - ((u16)tt->scaleY >> 4) - ((u16)tt->scaleY / 25u);
-    if (p->rings != 0) {
-      p->box.unkE = 7 - first;
-      p->box.qUnkA = (6 - p->box.unkE) * 8 + 143;
-      UiDrawTextTurned(&p->digits[first], tt);
-    } else {
-      p->box.unkE = 1;
-      p->box.qUnkA = 183;
-      UiDrawTextTurned((const u8 *)gUnknown_08681584, tt);
-    }
-  }
-
-  p->box.qUnkA = keepX;
-  p->box.unkC = keepY;
+  DRAW_POINTS(0, p->rings, 70, 83);
 }
 
 /** Task_SpStageResultsRings, 0x0805DEF8: scales and displays the rings label and ring bonus digits. */
 void Task_SpStageResultsRings(void) {
   struct SpResultsPiece *p = TASK_DATA(gCurTask);
-  struct UiTurnedText *tt = (struct UiTurnedText *)&p->box;
   s16 frame = p->frame;
 
   p->box.unkE = 3;
@@ -841,26 +974,26 @@ void Task_SpStageResultsRings(void) {
     }
     SpStageResultsDrawRingsNumber();
   } else if (frame > 57) {
-    tt->scaleY += 32;
-    if ((u16)tt->scaleY >= 0x100) {
-      tt->scaleY = 0x100;
+    ((struct UiTurnedText *)&p->box)->scaleY += 32;
+    if ((u16)((struct UiTurnedText *)&p->box)->scaleY >= 0x100) {
+      ((struct UiTurnedText *)&p->box)->scaleY = 0x100;
       p->box.qUnkA = 41;
       p->box.unkC = 73;
       sub_8052F78(gUnknown_08681590, &p->box);
     } else {
       p->box.qUnkA = 25;
-      p->box.unkC = 83 - ((u16)tt->scaleY >> 4);
-      UiDrawTextTurned((const u8 *)gUnknown_08681590, tt);
+      p->box.unkC = 83 - ((u16)((struct UiTurnedText *)&p->box)->scaleY >> 4);
+      UiDrawTextTurned((const u8 *)gUnknown_08681590, (struct UiTurnedText *)&p->box);
     }
     SpStageResultsDrawRingsNumber();
   } else if (frame > 51) {
     p->box.qUnkA = 25;
-    p->box.unkC = 83 - ((u16)tt->scaleY >> 4);
-    tt->scaleY += 32;
-    if ((u16)tt->scaleY >= 0x100) {
-      tt->scaleY = 0x100;
+    p->box.unkC = 83 - ((u16)((struct UiTurnedText *)&p->box)->scaleY >> 4);
+    ((struct UiTurnedText *)&p->box)->scaleY += 32;
+    if ((u16)((struct UiTurnedText *)&p->box)->scaleY >= 0x100) {
+      ((struct UiTurnedText *)&p->box)->scaleY = 0x100;
     }
-    UiDrawTextTurned((const u8 *)gUnknown_08681590, tt);
+    UiDrawTextTurned((const u8 *)gUnknown_08681590, (struct UiTurnedText *)&p->box);
     SpStageResultsDrawRingsNumber();
   }
 }
@@ -868,60 +1001,80 @@ void Task_SpStageResultsRings(void) {
 /** Task_SpStageResultsEmeralds, 0x0805DFE4: slides the seven chaos emerald icons in from the right, holds them, and
  *  slides them off left. */
 void Task_SpStageResultsEmeralds(void) {
-  struct SpResultsPiece *p = TASK_DATA(gCurTask);
-  u16 frame = p->frame;
+  s32 scaled;
+  s32 top;
+  u16 frame;
+  u16 since;
   u8 i;
 
-  if (frame > p->countFrames + 545) {
-    u16 left = (u16)(frame - 545 - p->countFrames) * 28;
+  struct SpResultsPiece *p = TASK_DATA(gCurTask);
+
+  frame = p->frame;
+  if (frame > (p->countFrames + 545)) {
+    s32 v = frame;
+    s16 w;
+    s32 x;
+    v -= 545;
+    since = (u16)(v - p->countFrames);
+    scaled = (since * 0x1C) << 16;
+    i = 0;
+    since = scaled >> 16;
+    x = ((scaled >>= 16) - 5);
     for (i = 0; i < 7; i++) {
-      p->box.qUnkA = (i << 5) - ((s16)left - 5);
-      if ((i << 5) - (left - 5) > -32) {
-        if ((p->emeralds >> i) & 1) {
-          p->box.unk12 = 13 - (i >> 1);
+      s32 var;
+      p->box.qUnkA = ((i << 5) - x);
+      var = since - 5;
+      if (((i << 5) - var) > -0x20) {
+        if (((p->emeralds >> i) & 1)) {
+          p->box.unk12 = (u16)(0xD - (i >> 1));
           if (i & 1) {
             sub_8052F78(gUnknown_08681594, &p->box);
           } else {
             sub_8052F78(gUnknown_08681584, &p->box);
           }
         } else {
-          p->box.unk12 = 11;
+          p->box.unk12 = 0xB;
           sub_8052F78(gUnknown_08681598, &p->box);
         }
       }
     }
-  } else if (frame > 134) {
+  } else if ((u32)frame > 0x86) {
     for (i = 0; i < 7; i++) {
       p->box.qUnkA = (i << 5) + 5;
       if ((p->emeralds >> i) & 1) {
-        p->box.unk12 = 13 - (i >> 1);
+        p->box.unk12 = (13 - (i >> 1));
         if (i & 1) {
           sub_8052F78(gUnknown_08681594, &p->box);
         } else {
           sub_8052F78(gUnknown_08681584, &p->box);
         }
       } else {
-        p->box.unk12 = 11;
+        p->box.unk12 = 0xB;
         sub_8052F78(gUnknown_08681598, &p->box);
       }
     }
-  } else if (frame > 49) {
+  } else if (frame > 0x31) {
     for (i = 0; i < 7; i++) {
-      u16 k = frame - 49;
-      if (k < i * 5) continue;
-      k -= i * 5;
-      if (k > 50) k = 50;
-      p->box.qUnkA = (i << 5) + (u32)gSineTable[256] / 80u + 5 - (u32)gSineTable[k * 5] / 80u;
-      if ((p->emeralds >> i) & 1) {
-        p->box.unk12 = 13 - (i >> 1);
-        if (i & 1) {
-          sub_8052F78(gUnknown_08681594, &p->box);
-        } else {
-          sub_8052F78(gUnknown_08681584, &p->box);
+      since = (frame - 0x31);
+      scaled = i * 5;
+      if (since >= scaled) {
+        since = (since - scaled);
+        if (since > 50) {
+          since = 50;
         }
-      } else {
-        p->box.unk12 = 11;
-        sub_8052F78(gUnknown_08681598, &p->box);
+        top = Div(gSineTable[256], 80);
+        p->box.qUnkA = ((i << 5) + (top + 5)) - Div(gSineTable[since * 5], 80);
+        if ((p->emeralds >> i) & 1) {
+          p->box.unk12 = (u16)(0xD - (i >> 1));
+          if (i & 1) {
+            sub_8052F78(gUnknown_08681594, &p->box);
+          } else {
+            sub_8052F78(gUnknown_08681584, &p->box);
+          }
+        } else {
+          p->box.unk12 = 0xB;
+          sub_8052F78(gUnknown_08681598, &p->box);
+        }
       }
     }
   }
