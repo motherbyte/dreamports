@@ -69,6 +69,8 @@ if (typeof interrupt !== 'number') throw new Error('the program has no handler n
   0x08000000 + MAIN + interrupt + 1,
 ].forEach((word, i) => rom.writeUInt32LE(word, HANDLER + 4 * i));
 Buffer.from(sections['.text'].bytes).copy(rom, MAIN);
+// where the program's LZ77 data is in the cartridge, which only the test knows
+rom.writeUInt32LE(0x08000000 + MAIN + symbols.get('.Llz').at, MAIN + symbols.get('.Llz_at').at);
 const cartridge = join(WORK, 'cartridge.gba');
 writeFileSync(cartridge, rom);
 
