@@ -5,6 +5,7 @@
 #include "bouncers.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time_red_flag_and_pole.h"
 
 /** A wall pole's task: its entity, its sprite, the entity's second number, how far through the bend it is, how the
  *  character it holds looked as it grabbed it, and which character that is. */
@@ -168,9 +169,14 @@ void Task_8077C5C(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x08077964);
+  TIME_WALK(poleWaitRuns, at,
+            TIME_IF(POLE_WAIT_DEAD, !(PLAYER_IS_ALIVE)) | TIME_PLACE(worldX, worldY, s->x, s->y));
   if (PLAYER_IS_ALIVE) {
     bool32 grabbed = sub_80781E4(pole, s, worldX, worldY);
 
+    TIME_WALK(poleWaitRuns, at,
+              TIME_IF(POLE_WAIT_GRABBED, grabbed) | TIME_PLACE(worldX, worldY, s->x, s->y));
     if (grabbed) {
       gCurTask->main = CODE(Task_8077D1C);
     }
@@ -179,11 +185,14 @@ void Task_8077C5C(void) {
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, pole->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(poleWaitRuns, at, 0);
     return;
   }
 
   UpdateSpriteAnimation(s);
+  TIME_WALK(poleWaitRuns, at, 0);
   DisplaySprite(s);
+  TIME_WALK(poleWaitRuns, at, 0);
 }
 
 /** Task_8077D1C, 0x08077A24: a frame of the bend: the character held goes down for seven frames and back up for
@@ -285,6 +294,17 @@ void Task_8077E9C(void) {
   DisplaySprite(s);
 }
 
+// (for the console's time: what each choice came to for the character `p`, `more` whether there's one)
+#define GRAB_TIME(p, more, touching)                                                                               \
+  TIME_WALK(poleGrabRuns, at,                                                                                      \
+            TIME_IF(TIME_FIRST, i == 0) | TIME_IF(TIME_MORE, more)                                                 \
+             | TIME_IF(POLE_GRAB_TOUCHING, (touching) & COLL_TOUCHING)                                             \
+             | TIME_IF(POLE_GRAB_FLIER, (p)->character == CHARACTER_TAILS || (p)->character == CHARACTER_KNUCKLES) \
+             | TIME_IF(POLE_GRAB_FLYING, (s8)(p)->unk3D != 0)                                                      \
+             | TIME_IF(POLE_GRAB_TURNED, s->frameFlags & SPRITE_FLIP_X)                                            \
+             | TIME_IF(POLE_GRAB_NOT_ZONE_1, (u8)LEVEL_TO_ZONE(gCurrentLevel) != ZONE_1)                                                       \
+             | TIME_IF(POLE_GRAB_HUNT, gCurrentLevel == ACT_CHAO_HUNT_A))
+
 /** sub_80781E4, 0x08077EEC: whether a character grabs the pole: each one touching it, but Tails or Knuckles with their
  *  byte at 0x3D set, stops flying or boosting, with the pole's sound, and is held by it, beside the pole, facing it,
  *  as the pole starts to bend. The first one to grab it is the one it holds, and no character after it is looked at. */
@@ -297,20 +317,25 @@ bool32 sub_80781E4(struct RedFlagPole *pole, struct Sprite *s, s32 worldX, s32 w
   i = 0;
   zone = LEVEL_TO_ZONE(gCurrentLevel);
   itemEffect = &gStagePlayer.itemEffect;
+  TIME_WALK_FROM(at, 0x08077EEC);
   do {
     struct StagePlayer *p = PLAYER(i);
     u32 touching;
     u8 held;
 
+    GRAB_TIME(p, TRUE, 0);
     touching = Coll_Player_Entity_Intersection(s, worldX, worldY, p);
 
+    GRAB_TIME(p, TRUE, touching);
     if (!(touching & COLL_TOUCHING)
         || ((p->character == CHARACTER_TAILS || p->character == CHARACTER_KNUCKLES) && ((s8)p->unk3D != 0))) {
       continue;
     }
 
     Player_TransitionCancelFlyingAndBoost(p);
+    GRAB_TIME(p, TRUE, touching);
     m4aSongNumStart(SE_POLE);
+    GRAB_TIME(p, TRUE, touching);
     p->moveState |= MOVESTATE_IA_OVERRIDE;
 
     held = *itemEffect | ITEM_EFFECT_HELD;
@@ -343,6 +368,7 @@ bool32 sub_80781E4(struct RedFlagPole *pole, struct Sprite *s, s32 worldX, s32 w
     break;
   } while (++i < (s8)gUnknown_03005088);
 
+  GRAB_TIME(&gStagePlayer, FALSE, 0);
   return result;
 }
 

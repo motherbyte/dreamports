@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "party_balloon.h"
+#include "time_objects.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
@@ -139,18 +140,51 @@ void Task_PartyBalloon(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME(0x0807EC50, 0x0807ECA8, (u16)(s->x + 128) > 240 + 256 ? 0x0807ECBFu : 0x0807ECABu, IW, IW, IW, IW, IW, EW, IW,
+       IW, IW, IW, IW);
+  TIME_RANGE(s->x, s->y, 0x0807ECAA, 0x0807ECB2, 1, 0x0807ECB4, 0x0807ECBC, 0, 0x0807ECBFu, 0x0807ECD5u);
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, balloon->base.meX);
+    TIME(0x0807ECBE, 0x0807ECC8, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0807ECCA, 0x0807ECCA, 0x0807EF01u);
+    TIME(0x0807EF00, 0x0807EF0E, BACK);
     return;
   }
 
   i = 0;
+  TIME(0x0807ECD4, 0x0807ECE4, 0x0807ECE7u);
   do {
+#ifndef MATCHING
+    int hit = FALSE;   // for the console's time: whether it was touched, or -1 when it popped with nobody to tell
+#endif
+
     popped = VARIANT_POPPED;
+    TIME_PICK(i, 0x0807ECE6, 0x0807ECF2);
+    TIME(0x0807ECF6, 0x0807ECFA, 0x0800CE35u);
     if (Coll_Player_Entity_Intersection(s, worldX, worldY, &PLAYER_AT(i))) {
+#ifndef MATCHING
+      hit = TRUE;
+#endif
+      TIME(0x0807ECFC, 0x0807ECFE, 0x0807ED03u);
+      TIME_EITHER(i, 0x0807ED02, 0x0807ED04, 0x0807ED06, 0x0807ED08, 0x0807ED14, 0x0807ED16, 0x0807ED19u, IW);
+      TIME(0x0807ED18, 0x0807ED20, (PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE) ? 0x0807ED23u : 0x0807ED25u);
+#ifndef MATCHING
+      if (PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE) TIME(0x0807ED22, 0x0807ED22, 0x0807EEA9u);
+#endif
       if (!(PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)) {
+        TIME_PICK(i, 0x0807ED24, 0x0807ED28);
+        TIME(0x0807ED2C, 0x0807ED2E, 0x08046CB9u);
         Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));
+#ifndef MATCHING
+        TIME_EITHER(i, 0x0807ED30, 0x0807ED32, 0x0807ED34, 0x0807ED3E, 0x0807ED48, 0x0807ED54, 0x0807ED57u, IW, IW);
+        TIME_EITHER(i, 0x0807ED56, 0x0807ED58, 0x0807ED5A, 0x0807ED62, 0x0807ED64, 0x0807ED6E, 0x0807ED71u, IW, IW);
+        TIME_EITHER(i, 0x0807ED70, 0x0807ED72, 0x0807ED74, 0x0807ED7C, 0x0807ED84, 0x0807ED8E, 0x0807ED91u, IW, IW);
+        TIME_EITHER(i, 0x0807ED90, 0x0807ED92, 0x0807ED94, 0x0807ED9E, 0x0807EDA4, 0x0807EDB0, 0x0807EDB3u, IW, IW);
+        TIME_EITHER(i, 0x0807EDB2, 0x0807EDB4, 0x0807EDB6, 0x0807EDC0, 0x0807EDC2, 0x0807EDCE, 0x0807EDD1u, IW, IW);
+        TIME_PICK(i, 0x0807EDD0, 0x0807EDD4);
+        TIME(0x0807EDD8, 0x0807EDDC, 0x08045139u);
+#endif
 
         PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
         PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
@@ -158,6 +192,19 @@ void Task_PartyBalloon(void) {
         PLAYER_AT(i).moveState &= ~MOVESTATE_SPIN_ATTACK;
         PLAYER_AT(i).moveState &= ~MOVESTATE_FLIP_WITH_MOVE_DIR;
         STAND_UP(&PLAYER_AT(i));
+#ifndef MATCHING
+        TIME_PICK(i, 0x0807EDDE, 0x0807EDE2);
+        TIME_PICK(i, 0x0807EDE6, 0x0807EDF0, IW);
+        TIME(0x0807EDF4, 0x0807EDFA, i == 0 ? 0x0807EE0Du : 0x0807EDFDu, IW);
+        if (i == 0) TIME(0x0807EE0C, 0x0807EE10, 0x0807EE13u, IW);
+        else TIME(0x0807EDFC, 0x0807EE02, 0x0807EE13u, IW);
+        TIME_EITHER(i, 0x0807EE12, 0x0807EE14, 0x0807EE16, 0x0807EE1A, 0x0807EE20, 0x0807EE22, 0x0807EE25u);
+        TIME(0x0807EE24, 0x0807EE28, i == 0 ? 0x0807EE35u : 0x0807EE2Bu, IW);
+        if (i == 0) TIME(0x0807EE34, 0x0807EE34, 0x0807EE37u);
+        else TIME(0x0807EE2A, 0x0807EE2C, 0x0807EE37u);
+        TIME_PICK(i, 0x0807EE36, 0x0807EE58, IW, IW, IW, IW);
+        TIME(0x0807EE5C, 0x0807EE60, 0x08045139u);
+#endif
         PLAYER_AT(i).speedAirY = BOUNCE_SPEED;
         PLAYER_AT(i).unk40 = CHARSTATE_SPRING_B;
 
@@ -169,30 +216,58 @@ void Task_PartyBalloon(void) {
         s->variant = popped;
         STAND_UP(&PLAYER_AT(i));
 
+        TIME_PICK(i, 0x0807EE62, 0x0807EE66);
+        TIME_PICK(i, 0x0807EE6A, 0x0807EE72, IW);
+        TIME(0x0807EE76, 0x0807EE7E, 0x080977E5u, IW);
         m4aSongNumStart(SE_BALLOON_POP);
         gCurTask->main = CODE(Task_PartyBalloonPopped);
 
+        TIME(0x0807EE80, 0x0807EE8E, gGameMode > 1 ? 0x0807EE91u : 0x0807EEE5u, IW, IW, IW);
         if (gGameMode > 1) {
-          struct RoomEvent_BalloonPopped *roomEvent = CreateRoomEvent();
+          struct RoomEvent_BalloonPopped *roomEvent;
+          TIME(0x0807EE90, 0x0807EE92, 0x080182B1u);
+          roomEvent = CreateRoomEvent();
           roomEvent->type = ROOMEVENT_BALLOON_POPPED;
           roomEvent->x = balloon->base.regionX;
           roomEvent->y = balloon->base.regionY;
           roomEvent->id = balloon->base.id;
           roomEvent->unk4 = 1;
+          TIME(0x0807EE94, 0x0807EEA6, 0x0807EEA9u, IW, IW, IW, IW, IW, IW, IW, IW, IW);
         }
+#ifndef MATCHING
+        if (gGameMode <= 1) hit = -1;
+#endif
       }
     }
+#ifndef MATCHING
+    if (!hit) {
+      TIME(0x0807ECFC, 0x0807ECFE, 0x0807ED01u);
+      TIME(0x0807ED00, 0x0807ED00, 0x0807EEA9u);
+    }
+    if (hit != -1) TIME(0x0807EEA8, 0x0807EEAE, gGameMode > 1 ? 0x0807EEB1u : 0x0807EEE5u, IW);
+    if (gGameMode > 1)
+      TIME(0x0807EEB0, 0x0807EEBC, (s8)me->x == MAP_ENTITY_SET_OFF_ELSEWHERE ? 0x0807EEBFu : 0x0807EEE5u, EW);
+#endif
 
     if (gGameMode > 1 && ((s8)me->x == MAP_ENTITY_SET_OFF_ELSEWHERE)) {
       balloon->popFrames = POP_FRAMES;
       s->prevVariant = 0xFF;
       s->variant = popped;
 
+      TIME(0x0807EEBE, 0x0807EEDA, 0x080977E5u, IW, IW, IW);
       m4aSongNumStart(SE_BALLOON_POP);
       gCurTask->main = CODE(Task_PartyBalloonPopped);
+      TIME(0x0807EEDC, 0x0807EEE2, 0x0807EEE5u, IW, IW);
     }
+    TIME(0x0807EEE4, 0x0807EEF0, i + 1 < (s8)gUnknown_03005088 ? 0x0807EEF3u : 0x0807EEF5u, IW);
+#ifndef MATCHING
+    if (i + 1 < (s8)gUnknown_03005088) TIME(0x0807EEF2, 0x0807EEF2, 0x0807ECE7u);
+#endif
   } while (++i < (s8)gUnknown_03005088);
 
+  TIME(0x0807EEF4, 0x0807EEF8, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0807EEFA, 0x0807EEFE, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0807EF00, 0x0807EF0E, BACK);
 }

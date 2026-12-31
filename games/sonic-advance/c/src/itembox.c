@@ -6,6 +6,7 @@
 #include "malloc.h"
 #include "stage_init.h"
 #include "extra_hooks.h"
+#include "time_objects.h"
 
 s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation,
                      s32 (*func)(s32 pos, s32 other, u32 layer, u8 *outRotation));
@@ -219,35 +220,66 @@ void Task_ItemBoxMain(void) {
   s16 worldY = TO_WORLD_POS(itembox->base.me->y, itembox->base.regionY);
   s32 res;
 
+  TIME(0x0801E798, 0x0801E7E2, gGameMode > GAME_MODE_TIME_ATTACK ? 0x0801E7E5u : 0x0801E861u, IW, IW, IW, IW, IW, EW,
+       IW, IW);
+#ifndef MATCHING
+  if (gGameMode > GAME_MODE_TIME_ATTACK)
+    TIME(0x0801E7E4, 0x0801E7EE, (s8)me->x == -3 ? 0x0801E7F1u : 0x0801E861u, EW);
+#endif
   if (gGameMode > GAME_MODE_TIME_ATTACK && (s8)me->x == -3) {
+    TIME(0x0801E7F0, 0x0801E7F4, 0x080977E5u);
     m4aSongNumStart(SE_ITEM_BOX);
+    TIME(0x0801E7F6, 0x0801E80E, 0x0801FEA1u, IW);
     CreateDustCloud(worldX, worldY + itembox->offsetY);
     gCurTask->main = CODE(Task_Itembox3);
     itembox->falling = otherBusy;
 
+    TIME(0x0801E810, 0x0801E82A, (gStagePlayer.moveState & 8) ? 0x0801E82Fu : 0x0801E82Du, IW, IW, IW, IW);
     if (gStagePlayer.moveState & 8) {
+      TIME(0x0801E82E, 0x0801E832, gStagePlayer.unk28 == (u32)s ? 0x0801E837u : 0x0801E835u, IW);
       if (gStagePlayer.unk28 == (u32)s) {
         gStagePlayer.moveState &= ~8;
         gStagePlayer.moveState |= 2;
+        TIME(0x0801E836, 0x0801E842, 0x0801EBDBu, IW);
       }
+#ifndef MATCHING
+      else {
+        TIME(0x0801E834, 0x0801E834, 0x0801EBDBu);
+      }
+#endif
     }
+#ifndef MATCHING
+    else {
+      TIME(0x0801E82C, 0x0801E82C, 0x0801EBDBu);
+    }
+#endif
+    TIME(0x0801EBDA, 0x0801EBE8, BACK);
     return;
   }
 
+  TIME(0x0801E860, 0x0801E878, itembox->falling != 0 ? 0x0801E87Bu : 0x0801E8C1u, IW);
   if (itembox->falling != 0) {
     itembox->offsetY += itembox->speedY >> 8;
     itembox->speedY += 40;
 
+    TIME(0x0801E87A, 0x0801E8AC, 0x08040165u, IW, IW, IW, IW, IW, IW);
     res = EntitySensorCast(worldY + itembox->offsetY, worldX, 1, 8, NULL, CODE(GetTileHeightAndRotation));
+    TIME(0x0801E8AE, 0x0801E8B2, res < 0 ? 0x0801E8B5u : 0x0801E8C1u);
     if (res < 0) {
       itembox->offsetY += res;
       itembox->falling = 0;
+      TIME(0x0801E8B4, 0x0801E8BE, 0x0801E8C1u, IW, IW, IW);
     }
   }
 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y + itembox->offsetY;
 
+  TIME(0x0801E8C0, 0x0801E8E0, gGameMode == GAME_MODE_MULTI_PLAYER ? 0x0801E8E7u : 0x0801E8E3u, IW, IW, IW, IW, IW, IW);
+#ifndef MATCHING
+  if (gGameMode != GAME_MODE_MULTI_PLAYER)
+    TIME(0x0801E8E2, 0x0801E8E4, gGameMode != GAME_MODE_TEAM_PLAY ? 0x0801E92Fu : 0x0801E8E7u);
+#endif
   if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
 #ifdef MATCHING
     // the same loop as below, with its jump back written out: the console's compiler keeps the table of players in
@@ -267,19 +299,35 @@ void Task_ItemBoxMain(void) {
     }
 #else
     u8 i;
+    TIME(0x0801E8E6, 0x0801E8EE, gMultiplayerPlayerTasks[0] == NULL ? 0x0801E92Fu : 0x0801E8F1u, IW);
+    if (gMultiplayerPlayerTasks[0] != NULL) TIME(0x0801E8F0, 0x0801E8F0, 0x0801E8F3u);
     for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
+      TIME(0x0801E8F2, 0x0801E8FC, i == SIO_ID ? 0x0801E91Bu : 0x0801E8FFu, 0x04000128u);
       if (i != SIO_ID) {
         struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
+        TIME(0x0801E8FE, 0x0801E914, (mpp->unk5C & 4) ? 0x0801E917u : 0x0801E91Bu, IW, IW, IW);
         if (mpp->unk5C & 4) {
           otherBusy = TRUE;
+          TIME(0x0801E916, 0x0801E918, 0x0801E91Bu);
         }
       }
+      TIME(0x0801E91A, 0x0801E922, i + 1 > 3 ? 0x0801E92Fu : 0x0801E925u);
+      if (i < 3) TIME(0x0801E924, 0x0801E92C, gMultiplayerPlayerTasks[i + 1] != NULL ? 0x0801E8F3u : 0x0801E92Fu, IW);
     }
 #endif
   }
 
+  TIME(0x0801E92E, 0x0801E93A, (gStagePlayer.moveState & 0x400000) ? 0x0801E93Du : 0x0801E945u, IW);
+#ifndef MATCHING
+  if (gStagePlayer.moveState & 0x400000) {
+    TIME(0x0801E93C, 0x0801E940, otherBusy ? 0x0801E945u : 0x0801E943u);
+    if (!otherBusy) TIME(0x0801E942, 0x0801E942, 0x0801EAADu);
+  }
+#endif
   if (!(gStagePlayer.moveState & 0x400000) || otherBusy) {
+    TIME(0x0801E944, 0x0801E94E, (s8)gUnknown_03005088 > 1 ? 0x0801E951u : 0x0801E969u, IW);
     if ((s8)gUnknown_03005088 > 1) {
+      TIME(0x0801E950, 0x0801E966, 0x080096B1u, IW);
       sub_80096B0(s, worldX, worldY + itembox->offsetY, &gStagePartner);
     }
 
@@ -289,81 +337,172 @@ void Task_ItemBoxMain(void) {
       sa_rush_shake();
       goto broken;
     }
+    {
+      int on = FALSE;
+
+      TIME(0x0801E968, 0x0801E972, (gStagePlayer.moveState & 8) ? 0x0801E975u : 0x0801E97Bu, IW);
+      if (gStagePlayer.moveState & 8) {
+        on = gStagePlayer.unk28 == (u32)s;
+        TIME(0x0801E974, 0x0801E978, on ? 0x0801E987u : 0x0801E97Bu, IW);
+      }
+      if (!on) {
+        TIME(0x0801E97A, 0x0801E984, gStagePlayer.bodySprite->s.hitboxes[1].index == -1 ? 0x0801E987u : 0x0801E9CDu, IW,
+             IW);
+        if (gStagePlayer.bodySprite->s.hitboxes[1].index != -1) TIME(0x0801E9CC, 0x0801E9E2, 0x0800ABEDu, IW);
+      }
+    }
 #endif
     if (((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s)
         || gStagePlayer.bodySprite->s.hitboxes[1].index == -1) {
       // a player who stands on it, or has no body to hit with, can only knock it from below
+      TIME(0x0801E986, 0x0801E99C, 0x080096B1u, IW);
       if (sub_80096B0(s, worldX, worldY + itembox->offsetY, &gStagePlayer) & 0x10000) {
         itembox->speedY = -0x100;
         itembox->falling = 0xFF;
+        TIME(0x0801E99E, 0x0801E9A6, 0x0801E9ABu);
+        TIME(0x0801E9AA, 0x0801E9AA, 0x0801E9F1u);
+        TIME(0x0801E9F0, 0x0801EA00, 0x0801EAADu, IW, IW);
       }
+#ifndef MATCHING
+      else {
+        TIME(0x0801E99E, 0x0801E9A6, 0x0801E9A9u);
+        TIME(0x0801E9A8, 0x0801E9A8, 0x0801EAADu);
+      }
+#endif
     } else if ((res = Coll_Player_Itembox(s, worldX, worldY + itembox->offsetY, &gStagePlayer)) & 0x10000) {
       itembox->speedY = -0x100;
       itembox->falling = 0xFF;
+      TIME(0x0801E9E4, 0x0801E9EE, 0x0801E9F1u);
+      TIME(0x0801E9F0, 0x0801EA00, 0x0801EAADu, IW, IW);
     } else if (res & 0x28) {
+      TIME(0x0801E9E4, 0x0801E9EE, 0x0801EA03u);
+      TIME(0x0801EA02, 0x0801EA08, 0x0801EA0Bu);
 #ifndef MATCHING
     broken:
+      TIME(0x0801EA0A, 0x0801EA16, (gStagePlayer.moveState & 8) ? 0x0801EA19u : 0x0801EA2Fu, IW);
+      if (gStagePlayer.moveState & 8)
+        TIME(0x0801EA18, 0x0801EA1C, gStagePlayer.unk28 == (u32)s ? 0x0801EA1Fu : 0x0801EA2Fu, IW);
 #endif
       if ((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s) {
         gStagePlayer.moveState &= ~8;
         gStagePlayer.moveState &= ~0x20;
         gStagePlayer.moveState |= 2;
+        TIME(0x0801EA1E, 0x0801EA2C, 0x0801EA2Fu, IW);
       }
 
+      TIME(0x0801EA2E, 0x0801EA38, (gStagePartner.moveState & 8) ? 0x0801EA3Bu : 0x0801EA51u, IW);
+#ifndef MATCHING
+      if (gStagePartner.moveState & 8)
+        TIME(0x0801EA3A, 0x0801EA3E, gStagePartner.unk28 == (u32)s ? 0x0801EA41u : 0x0801EA51u, IW);
+#endif
       if ((gStagePartner.moveState & 8) && gStagePartner.unk28 == (u32)s) {
         gStagePartner.moveState &= ~8;
         gStagePartner.moveState &= ~0x20;
         gStagePartner.moveState |= 2;
+        TIME(0x0801EA40, 0x0801EA4E, 0x0801EA51u, IW);
       }
 
+      TIME(0x0801EA50, 0x0801EA54, 0x080977E5u);
       m4aSongNumStart(SE_ITEM_BOX);
+      TIME(0x0801EA56, 0x0801EA68, 0x0801FEA1u, IW);
       CreateDustCloud(worldX, worldY + itembox->offsetY);
 
       gCurTask->main = CODE(Task_Itembox2);
       itembox->falling = 0;
 
+      TIME(0x0801EA6A, 0x0801EA7E, gGameMode > GAME_MODE_TIME_ATTACK ? 0x0801EA83u : 0x0801EA81u, IW, IW, IW, IW);
       if (gGameMode > GAME_MODE_TIME_ATTACK) {
-        struct RoomEvent_ItemBoxBreak *event = CreateRoomEvent();
+        struct RoomEvent_ItemBoxBreak *event;
+        TIME(0x0801EA82, 0x0801EA84, 0x080182B1u);
+        event = CreateRoomEvent();
         event->type = ROOMEVENT_TYPE_ITEMBOX_BREAK;
         event->x = itembox->base.regionX;
         event->y = itembox->base.regionY;
         event->id = itembox->base.id;
+        TIME(0x0801EA86, 0x0801EA96, 0x0801EBDBu, IW, IW, IW, IW, IW, IW, IW);
       }
+#ifndef MATCHING
+      else {
+        TIME(0x0801EA80, 0x0801EA80, 0x0801EBDBu);
+      }
+#endif
+      TIME(0x0801EBDA, 0x0801EBE8, BACK);
       return;
     }
+#ifndef MATCHING
+    else {
+      TIME(0x0801E9E4, 0x0801E9EE, 0x0801EA03u);
+      TIME(0x0801EA02, 0x0801EA08, 0x0801EAADu);
+    }
+#endif
   }
 
+#ifndef MATCHING
+  TIME(0x0801EAAC, 0x0801EABE, worldX > gStageCamera.x + 368 ? 0x0801EAE3u : 0x0801EAC1u, IW);
+  if (worldX <= gStageCamera.x + 368) {
+    TIME(0x0801EAC0, 0x0801EAC6, worldX < gStageCamera.x - 128 ? 0x0801EAE3u : 0x0801EAC9u);
+    if (worldX >= gStageCamera.x - 128) {
+      TIME(0x0801EAC8, 0x0801EAD8, worldY > gStageCamera.y + 288 ? 0x0801EAE3u : 0x0801EADBu, IW);
+      if (worldY <= gStageCamera.y + 288)
+        TIME(0x0801EADA, 0x0801EAE0, worldY < gStageCamera.y - 128 ? 0x0801EAE3u : 0x0801EB25u);
+    }
+  }
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)) {
+    TIME(0x0801EAE2, 0x0801EAEE, (u16)(s->x + 128) > 240 + 256 ? 0x0801EB0Du : 0x0801EAF1u, IW);
+    if ((u16)(s->x + 128) <= 240 + 256) {
+      TIME(0x0801EAF0, 0x0801EAFE, s->y + 128 + itembox->offsetY < 0 ? 0x0801EB0Du : 0x0801EB01u, IW, IW);
+      if (s->y + 128 + itembox->offsetY >= 0)
+        TIME(0x0801EB00, 0x0801EB0A, s->y > 160 + 128 ? 0x0801EB0Du : 0x0801EB25u, IW);
+    }
+  }
+#endif
   // off the screen: its fall counts for the top edge and not for the bottom one
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)
       && ((u16)(s->x + 128) > 240 + 256 || s->y + 128 + itembox->offsetY < 0 || s->y > 160 + 128)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, itembox->base.meX);
+    TIME(0x0801EB0C, 0x0801EB18, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0801EB1A, 0x0801EB1A, 0x0801EBDBu);
+    TIME(0x0801EBDA, 0x0801EBE8, BACK);
     return;
   }
 
+  TIME(0x0801EB24, 0x0801EB28, 0x08004159u);
   DisplaySprite(s);
 
   s = &itembox->item;
 
+  TIME(0x0801EB2A, 0x0801EB3A,
+       gGameMode == GAME_MODE_RACE || gGameMode == GAME_MODE_MULTI_PLAYER ? 0x0801EB3Du : 0x0801EBBBu, IW);
   if (gGameMode == GAME_MODE_RACE || gGameMode == GAME_MODE_MULTI_PLAYER) {
+    TIME(0x0801EB3C, 0x0801EB48, ((gUnknown_03005120 >> 5) & 1) ? 0x0801EB4Bu : 0x0801EB8Du, IW);
     if ((gUnknown_03005120 >> 5) & 1) {
       u32 kind = gUnknown_080B84F8[gUnknown_03005010 % 4u];
       itembox->kind = kind;
 
+      TIME(0x0801EB4A, 0x0801EB6A, (gCurrentLevel >> 1) != 5 ? 0x0801EBA7u : 0x0801EB6Du, IW, ROM, IW, IW);
+#ifndef MATCHING
+      if ((gCurrentLevel >> 1) == 5) TIME(0x0801EB6C, 0x0801EB6E, kind != ITEM_MP_8 ? 0x0801EBA7u : 0x0801EB71u);
+#endif
       if ((gCurrentLevel >> 1) == 5 && kind == ITEM_MP_8) {
         itembox->kind = ITEM_MP_10;
+        TIME(0x0801EB70, 0x0801EB74, 0x0801EBA7u, IW);
       }
     } else {
       itembox->kind = gUnknown_080B84F0[((gUnknown_03005120 >> 6) + me->index) % 8u];
+      TIME(0x0801EB8C, 0x0801EBA4, 0x0801EBA7u, EW, ROM, IW);
     }
 
     s->variant = gUnknown_080B84E0[itembox->kind];
+    TIME(0x0801EBA6, 0x0801EBB8, 0x080034CDu, IW, ROM, IW);
     UpdateSpriteAnimation(s);
   }
 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y + itembox->offsetY;
+  TIME(0x0801EBBA, 0x0801EBD8, 0x08004159u, IW, IW, IW, IW, IW);
   DisplaySprite(s);
+  TIME(0x0801EBDA, 0x0801EBE8, BACK);
 }
 
 // rings given to the player: a hundred more is an extra life in the plain game, but on the Moon, and in the game of

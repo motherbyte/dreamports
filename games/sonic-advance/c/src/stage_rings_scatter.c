@@ -2,6 +2,10 @@
 #include "stage_init.h"
 #include "time.h"
 #include "extra_hooks.h"
+#include "time_stage_rings_scatter.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 #include "wide.h"
 
 int Div(int num, int denom);
@@ -779,6 +783,16 @@ void Task_CollectRingEffect(void) {
 // the angle the first ring leaves at, of 1024 to the turn in its low byte, with how slow its ring is above it
 #define FIRST_RING_ANGLE 0x488
 
+// (for the console's time: what each choice came to for a ring, `busy` whether its place is taken)
+#define LOST_TIME(busy)                                                                                         \
+  TIME_WALK(ringsLostRuns, at,                                                                                  \
+            TIME_IF(RINGS_LOST_NONE, rings == 0) | TIME_IF(RINGS_LOST_OVER_48, rings > MAX_SCATTERED_RINGS)     \
+             | TIME_IF(RINGS_LOST_SEVERAL, gGameMode > 1)                                                       \
+             | TIME_IF(RINGS_LOST_OVER_32, rings > MAX_SCATTERED_RINGS_MULTIPLAYER)                             \
+             | TIME_IF(RINGS_LOST_BUSY, busy) | TIME_IF(RINGS_LOST_FRESH, angle >= 0)                           \
+             | TIME_IF(RINGS_LOST_FAR_OUT, (angle >> 8) > 5) | TIME_IF(RINGS_LOST_INVERTED, gStageFlags & 0x80) \
+             | TIME_IF(RINGS_LOST_ENOUGH, made + 1 >= rings) | TIME_IF(TIME_MORE, i + 1 < MAX_SCATTERED_RINGS))
+
 /** InitScatteringRings, 0x08040ADC: the rings a hurt player drops, from a place, each in a free ring of the scattered
  *  rings' task: 48 at most, 32 in a multiplayer game, leaving in pairs to either side, each pair at a wider angle and
  *  each ring of rings slower than the last. */
@@ -795,6 +809,11 @@ void InitScatteringRings(s32 x, s32 y, s32 rings) {
   velX = 0;
   velY = 0;
 
+#ifndef MATCHING
+  angle = i = made = 0;
+#endif
+  TIME_WALK_FROM(at, 0x08040ADC);
+  LOST_TIME(FALSE);
   if (rings == 0) {
     return;
   }
@@ -807,12 +826,18 @@ void InitScatteringRings(s32 x, s32 y, s32 rings) {
     rings = MAX_SCATTERED_RINGS_MULTIPLAYER;
   }
 
+#ifndef MATCHING
+  // (what starting the song leaves on the stack of the original's r4, the first ring's place, and r8, the caller's)
+  gba_stack_reg(4, gba_stack_address((uint32_t)(uintptr_t)ring));
+  gba_stack_set(8, gba_stack_asm_caller(8));
+#endif
   m4aSongNumStart(SE_RINGS_LOST);
 
   angle = FIRST_RING_ANGLE;
   i = 0;
   made = 0;
   for (; i < MAX_SCATTERED_RINGS; ring++, i++) {
+    LOST_TIME(ring->timer != 0);
     if (ring->timer != 0) {
       continue;
     }

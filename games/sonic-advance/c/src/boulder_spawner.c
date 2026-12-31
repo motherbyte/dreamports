@@ -10,6 +10,7 @@
 #include "task.h"
 #include "boulder_spawner.h"
 #include "extra_hooks.h"
+#include "time_objects.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_DamagePlayer(struct StagePlayer *p);
@@ -148,6 +149,12 @@ void Task_BoulderSpawnerMain(void) {
   worldX = TO_WORLD_POS(spawner->base.meX, spawner->base.regionX);
   worldY = TO_WORLD_POS(me->y, spawner->base.regionY);
 
+  TIME(0x0808FB78, 0x0808FBC8, 0x080997E9u, IW, IW, IW, IW, IW, EW, IW, IW);
+  TIME_MOD(gStageTime, BOULDER_SPAWN_RATE);
+#ifndef MATCHING
+  TIME(0x0808FBCA, 0x0808FBCE, Mod(gStageTime, BOULDER_SPAWN_RATE) == 0 ? 0x0808FBD1u : 0x0808FC97u);
+  if (Mod(gStageTime, BOULDER_SPAWN_RATE) == 0) TIME(0x0808FBD0, 0x0808FBE0, 0x08001589u);
+#endif
   if (Mod(gStageTime, BOULDER_SPAWN_RATE) == 0) {
     struct Task *t = TaskCreate(CODE(Task_BoulderMain), sizeof(struct Boulder), 0x2000, 0, CODE(TaskDestructor_Boulder));
     struct Boulder *boulder = TASK_DATA(t);
@@ -168,6 +175,8 @@ void Task_BoulderSpawnerMain(void) {
     boulder->startX = s->x = worldX;
     boulder->startY = s->y = worldY;
 
+    TIME(0x0808FBE2, 0x0808FC50, 0x08006B55u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+         IW, IW);
     s->graphics.dest = VramMalloc(TILES_FALLING_BOULDER);
     s->oamFlags = SPRITE_OAM_ORDER(18);
     s->graphics.size = 0;
@@ -181,14 +190,30 @@ void Task_BoulderSpawnerMain(void) {
     s->hitboxes[0].index = HITBOX_INACTIVE;
     s->frameFlags = SPRITE_PRIORITY(2);
 
+    TIME(0x0808FC52, 0x0808FC94, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
     UpdateSpriteAnimation(s);
   }
 
+#ifndef MATCHING
+  TIME(0x0808FC96, 0x0808FCAA, worldX > gStageCamera.x + 368 ? 0x0808FCD1u : 0x0808FCADu, IW);
+  if (worldX <= gStageCamera.x + 368) {
+    TIME(0x0808FCAC, 0x0808FCB2, worldX < gStageCamera.x - 128 ? 0x0808FCD1u : 0x0808FCB5u);
+    if (worldX >= gStageCamera.x - 128) {
+      TIME(0x0808FCB4, 0x0808FCC6, worldY > gStageCamera.y + 288 ? 0x0808FCD1u : 0x0808FCC9u, IW);
+      if (worldY <= gStageCamera.y + 288) {
+        TIME(0x0808FCC8, 0x0808FCCE, worldY >= gStageCamera.y - 128 ? 0x0808FCDFu : 0x0808FCD1u);
+      }
+    }
+  }
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spawner->base.meX);
+    TIME(0x0808FCD0, 0x0808FCDC, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0808FCDE, 0x0808FCEC, BACK);
     return;
   }
+  TIME(0x0808FCDE, 0x0808FCEC, BACK);
 }
 
 /** Task_BoulderMain, 0x0808FD30: a frame of a boulder. It goes once both where it started and where it is are too
@@ -209,6 +234,13 @@ void Task_BoulderMain(void) {
   s->y = startY + (boulder->qOffsetY >> 8) - gStageCamera.y;
 
 #ifndef MATCHING
+  TIME(0x0808FD30, 0x0808FD90, time_off_across(startX) ? 0x0808FDA3u : 0x0808FD93u, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW);
+  TIME_RANGE(startX, startY, 0x0808FD92, 0x0808FD98, 0, 0x0808FD9A, 0x0808FDA0, 0, 0x0808FDA3u, 0x0808FDE9u);
+  if (IS_OUT_OF_CAM_RANGE(startX, startY)) {
+    TIME(0x0808FDA2, 0x0808FDAE, time_off_across(s->x) ? 0x0808FDC7u : 0x0808FDB1u, IW);
+    TIME_RANGE(s->x, s->y, 0x0808FDB0, 0x0808FDB8, 1, 0x0808FDBA, 0x0808FDC4, 1, 0x0808FDC7u, 0x0808FDE9u);
+  }
   // with the bugs fixed it stays while the place it started at is near the screen: the cartridge looks at that place
   // in the stage as if it were a place on the screen, so it goes as soon as it is off it (boulderspawners.js)
   if (sa_fixes_on()) {
@@ -219,26 +251,56 @@ void Task_BoulderMain(void) {
   } else
 #endif
   if (IS_OUT_OF_CAM_RANGE(startX, startY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+    TIME(0x0808FDC6, 0x0808FDCA, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0808FDCC, 0x0808FDCC, 0x08090025u);
+    TIME(0x08090024, 0x08090032, BACK);
     return;
   }
 
   i = 0;
+  TIME(0x0808FDE8, 0x0808FE0A, 0x0808FE0Du);
   do {
+#ifndef MATCHING
+    {
+      u32 next = (PLAYER_AT(i).moveState & MOVESTATE_DEAD) ? 0x0808FE77u : 0;
+
+      TIME(0x0808FE0C, 0x0808FE0E, i == 0 ? 0x0808FE29u : 0x0808FE11u);
+      if (i == 0) TIME(0x0808FE28, 0x0808FE34, next ? next : 0x0808FE37u, IW);
+      else TIME(0x0808FE10, 0x0808FE1A, next ? next : 0x0808FE1Du, IW);
+      if (i != 0 && !next) TIME(0x0808FE1C, 0x0808FE1E, 0x0808FE37u);
+    }
+#endif
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      TIME_PICK(i, 0x0808FE36, 0x0808FE5A, IW, IW);
+      TIME(0x0808FE5E, 0x0808FE64, 0x0800CE35u);
       if (Coll_Player_Entity_Intersection(s, startX + (boulder->qOffsetX >> 8), startY + (boulder->qOffsetY >> 8),
                                           &PLAYER_AT(i))) {
+        TIME(0x0808FE66, 0x0808FE68, 0x0808FE6Bu);
+        TIME_PICK(i, 0x0808FE6A, 0x0808FE6E);
+        TIME(0x0808FE72, 0x0808FE74, 0x0800C559u);
         Coll_DamagePlayer(&PLAYER_AT(i));
       }
+#ifndef MATCHING
+      else {
+        TIME(0x0808FE66, 0x0808FE68, 0x0808FE77u);
+      }
+#endif
     }
+    TIME(0x0808FE76, 0x0808FE82, i + 1 < gNumSingleplayerCharacters ? 0x0808FE0Du : 0x0808FE85u, IW);
   } while (++i < gNumSingleplayerCharacters);
 
+  TIME(0x0808FE84, 0x0808FE8A, boulder->falling ? 0x0808FE8Du : 0x0808FF61u, IW);
   if (boulder->falling) {
+    TIME(0x0808FE8C, 0x0808FEB4, 0x08040165u, IW, IW);
     res = EntitySensorCast(startY + (boulder->qOffsetY >> 8), startX + (boulder->qOffsetX >> 8), BOULDER_LAYER,
                            +GROUND_STEP, NULL, CODE(GetTileHeightAndRotation));
 
+    TIME(0x0808FEB6, 0x0808FEBA, res >= 0 ? 0x0808FEBDu : 0x0808FED9u);
     if (res >= 0) {
       boulder->qSpeedY += BOULDER_GRAVITY;
+      TIME(0x0808FEBC, 0x0808FEC4, 0x0808FEEFu, IW, IW);
+      TIME(0x0808FEEE, 0x0808FEF2, 0x08090001u);
     } else {
       // on the ground again
       boulder->qSpeedY = 0;
@@ -247,20 +309,29 @@ void Task_BoulderMain(void) {
       if (boulder->falling != 0) {
         boulder->falling--;
       } else {
+        TIME(0x0808FED8, 0x0808FEE8, boulder->bounces != 0 ? 0x0808FEEBu : 0x0808FEF5u, IW, IW, IW);
         if (boulder->bounces != 0) {
           boulder->bounces--;
+          TIME(0x0808FEEA, 0x0808FEF2, 0x08090001u, IW);
         } else {
           gPiecesX = s->x;
           gPiecesY = s->y;
 
+          TIME(0x0808FEF4, 0x0808FF1E, 0x0809003Du, IW, IW, IW, IW, IW, IW, IW, IW);
           CreateBoulderDebris(startX + (boulder->qOffsetX >> 8) - (s16)gPiecesX,
                               startY + (boulder->qOffsetY >> 8) - (s16)gPiecesY);
 
+          TIME(0x0808FF20, 0x0808FF2C, (u16)(s->x + 128) > 240 + 256 ? 0x0808FF4Bu : 0x0808FF2Fu, IW);
+          TIME_RANGE(s->x, s->y, 0x0808FF2E, 0x0808FF36, 1, 0x0808FF38, 0x0808FF42, 1, 0x0808FF4Bu, 0x0808FF45u);
           if (!IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
+            TIME(0x0808FF44, 0x0808FF48, 0x080977E5u);
             m4aSongNumStart(SE_EXPLOSION);
           }
 
+          TIME(0x0808FF4A, 0x0808FF50, 0x08001621u, IW);
           TaskDestroy(gCurTask);
+          TIME(0x0808FF52, 0x0808FF52, 0x08090025u);
+          TIME(0x08090024, 0x08090032, BACK);
           return;
         }
       }
@@ -273,9 +344,39 @@ void Task_BoulderMain(void) {
       rotation[0] = 64;
     }
 #endif
+    TIME(0x0808FF60, 0x0808FF86, 0x08040165u, IW, IW);
     res = EntitySensorCast(startY + (boulder->qOffsetY >> 8), startX + (boulder->qOffsetX >> 8), BOULDER_LAYER,
                            +GROUND_STEP, rotation, CODE(GetTileHeightAndRotation));
 
+    TIME(0x0808FF88, 0x0808FF8C, res > BOULDER_OFF_SLOPE ? 0x0808FF8Fu : 0x0808FFCFu);
+#ifndef MATCHING
+    if (res > BOULDER_OFF_SLOPE) {
+      // the division is made twice, once for its sign
+      TIME(0x0808FF8E, 0x0808FF9E, 0x080997E5u, IW, IW);
+      TIME_DIV(boulder->qSpeedX * 2, BOULDER_DROP_DIVISOR);
+      if (boulder->qSpeedX * 2 / BOULDER_DROP_DIVISOR < 0) {
+        TIME(0x0808FFA0, 0x0808FFA2, 0x0808FFA5u);
+        TIME(0x0808FFA4, 0x0808FFAC, 0x080997E5u, IW);
+        TIME_DIV(boulder->qSpeedX * 2, BOULDER_DROP_DIVISOR);
+        TIME(0x0808FFAE, 0x0808FFB0, 0x0808FFC5u);
+      } else {
+        TIME(0x0808FFA0, 0x0808FFA2, 0x0808FFB9u);
+        TIME(0x0808FFB8, 0x0808FFC0, 0x080997E5u, IW);
+        TIME_DIV(boulder->qSpeedX * 2, BOULDER_DROP_DIVISOR);
+        TIME(0x0808FFC2, 0x0808FFC2, 0x0808FFC5u);
+      }
+      TIME(0x0808FFC4, 0x0808FFCC, 0x08090001u, IW, IW);
+    } else {
+      TIME(0x0808FFCE, 0x0808FFE6, 0x080997E5u, IW, ROM);
+      {
+        // (read outside the macro, as the console's stack can't move a local that a macro names)
+        s32 slope = gSineTable[rotation[0] * 4 + 256];
+
+        TIME_DIV(slope, BOULDER_SLOPE_DIVISOR);
+      }
+      TIME(0x0808FFE8, 0x0808FFFE, 0x08090001u, IW, IW, IW, IW);
+    }
+#endif
     if (res > BOULDER_OFF_SLOPE) {
       // off the slope's end
       boulder->qSpeedY += (Div(boulder->qSpeedX * 2, BOULDER_DROP_DIVISOR) < 0)
@@ -292,8 +393,11 @@ void Task_BoulderMain(void) {
 
   boulder->qOffsetX += boulder->qSpeedX;
   boulder->qOffsetY += boulder->qSpeedY;
+  TIME(0x08090000, 0x0809001C, 0x080034CDu, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x0809001E, 0x08090022, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08090024, 0x08090032, BACK);
 }
 
 /** CreateBoulderDebris, 0x0809003C: a boulder's four pieces at a place from the middle the screen turns about: a

@@ -6,6 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "bumpers_b.h"
+#include "time_bumpers_b.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 void Player_TransitionCancelFlyingAndBoost(struct StagePlayer *p);
@@ -189,17 +190,24 @@ void Task_BumperTriVertical(void) {
   s->x = worldX - gStageCamera.x + (bumper->qOffsetX >> 8);
   s->y = worldY - gStageCamera.y + (bumper->qOffsetY >> 8);
 
+  TIME_WALK_FROM(at, 0x0807A4D0);
+  TIME_WALK(bumperUprightTaskRuns, at, 0);
   if (BumperCheckCollAndPosC2(bumper, s, worldX, worldY) != 0) {
     gCurTask->main = CODE(Task_BumperTriVertical2);
   }
 
+  TIME_WALK(bumperUprightTaskRuns, at,
+            TIME_IF(BUMPER_UPRIGHT_TASK_HIT, gCurTask->main != CODE(Task_BumperTriVertical))
+                | TIME_PLACE(worldX, worldY, s->x, s->y));
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, bumper->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(bumperUprightTaskRuns, at, 0);
     return;
   }
 
   DisplaySprite(s);
+  TIME_WALK(bumperUprightTaskRuns, at, 0);
 }
 
 /** Task_BumperTriBig, 0x0807A730: a frame of a big bumper at rest: a character touching its slanted face is thrown, and
@@ -216,25 +224,73 @@ void Task_BumperTriBig(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x0807A730);
+  TIME_WALK(bumperBigTaskRuns, at, 0);
   if (BumperCheckCollAndPosC3(bumper, s, worldX, worldY)) {
     gCurTask->main = CODE(Task_BumperTriBig2);
   }
 
+  TIME_WALK(bumperBigTaskRuns, at,
+            TIME_IF(BUMPER_BIG_TASK_HIT, gCurTask->main != CODE(Task_BumperTriBig))
+                | TIME_PLACE(worldX, worldY, s->x, s->y));
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, bumper->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(bumperBigTaskRuns, at, 0);
     return;
   }
 
   DisplaySprite(s);
+  TIME_WALK(bumperBigTaskRuns, at, 0);
 }
 
+// (for the console's time: what each choice came to for the character `i`: `touched` is what its check
+// gave, and `rot` its angle from the bumper)
+#define UPRIGHT_TIME(i, touched, rot)                                                           \
+  TIME_WALK(bumperUprightRuns, at,                                                              \
+            TIME_IF(TIME_FIRST, (i) == 0) | TIME_IF(TIME_MORE, (i) + 1 < (s8)gUnknown_03005088) \
+             | TIME_IF(BUMPER_UPRIGHT_DEAD, PLAYER_AT(i).moveState & MOVESTATE_DEAD)            \
+             | TIME_IF(BUMPER_UPRIGHT_HELD, PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)     \
+             | TIME_IF(BUMPER_UPRIGHT_HIT, touched)                                             \
+             | TIME_IF(BUMPER_UPRIGHT_TAILS, PLAYER_AT(i).character == CHARACTER_TAILS)         \
+             | TIME_IF(BUMPER_UPRIGHT_KNUCKLES, PLAYER_AT(i).character == CHARACTER_KNUCKLES)   \
+             | TIME_IF(BUMPER_UPRIGHT_FLYING, (s8)PLAYER_AT(i).unk3D != 0)                      \
+             | TIME_IF(BUMPER_UPRIGHT_LEFT, s->frameFlags & SPRITE_FLAG_X_FLIP)                 \
+             | TIME_IF(BUMPER_UPRIGHT_FLAT_LEFT, (u32)(rot)-0xFD >= 0x207)                      \
+             | TIME_IF(BUMPER_UPRIGHT_FLAT_RIGHT, (u32)((rot)-0x104) <= 0x1F8)                  \
+             | TIME_IF(BUMPER_UPRIGHT_PAST_200, (u32)(rot) > 0x200))
+#ifndef MATCHING
+// (for the console's time: whether the console `j` has its player held by an object)
+static int time_other_held(u32 j) {
+  if (gMultiplayerPlayerTasks[j] == NULL) return 0;
+  return (((struct MultiplayerPlayerState *)TASK_DATA(gMultiplayerPlayerTasks[j]))->unk5C & 0x4) != 0;
+}
+#endif
+// (for the console's time: what each choice came to for the character `i`: `touched` is what its check
+// gave, `meets` whether it's on the slanted face, `j` the console it looks at, and `more` whether there's one after it)
+#define BIG_TIME(i, touched, meets, j, more)                                                            \
+  TIME_WALK(bumperBigRuns, at,                                                                          \
+            TIME_IF(TIME_FIRST, (i) == 0) | TIME_IF(TIME_MORE, (i) + 1 < (s8)gUnknown_03005088)         \
+             | TIME_IF(BUMPER_BIG_HELD, PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)                 \
+             | TIME_IF(BUMPER_BIG_HIT, touched) | TIME_IF(BUMPER_BIG_MEETS, meets)                      \
+             | TIME_IF(BUMPER_BIG_MULTI, gGameMode == GAME_MODE_MULTI_PLAYER)                           \
+             | TIME_IF(BUMPER_BIG_TEAM, gGameMode == GAME_MODE_TEAM_PLAY)                               \
+             | TIME_IF(BUMPER_BIG_OTHERS, gMultiplayerPlayerTasks[0] != NULL)                           \
+             | TIME_IF(BUMPER_BIG_SELF, (j) == SIO_ID) | TIME_IF(BUMPER_BIG_THEIRS, time_other_held(j)) \
+             | TIME_IF(BUMPER_BIG_LAST_SLOT, (j) >= 3) | TIME_IF(BUMPER_BIG_MORE_SLOTS, (more))         \
+             | TIME_IF(BUMPER_BIG_OTHER, otherSeen)                                                     \
+             | TIME_IF(BUMPER_BIG_TAILS, PLAYER_AT(i).character == CHARACTER_TAILS)                     \
+             | TIME_IF(BUMPER_BIG_KNUCKLES, PLAYER_AT(i).character == CHARACTER_KNUCKLES)               \
+             | TIME_IF(BUMPER_BIG_FLYING, (s8)PLAYER_AT(i).unk3D != 0)                                  \
+             | TIME_IF(BUMPER_BIG_UPSIDE, s->frameFlags & SPRITE_FLAG_Y_FLIP)                           \
+             | TIME_IF(BUMPER_BIG_LEFT, s->frameFlags & SPRITE_FLAG_X_FLIP))
 /** A character a bumper hits: no longer flying or gliding, and curled up, in the air and off any object. */
 #define BUMP_CHARACTER(i)                                                                                    \
   {                                                                                                          \
     if ((PLAYER_AT(i).character == CHARACTER_TAILS || PLAYER_AT(i).character == CHARACTER_KNUCKLES)          \
         && (s8)PLAYER_AT(i).unk3D != 0) {                                                                    \
       Player_TransitionCancelFlyingAndBoost(&PLAYER_AT(i));                                                  \
+      BUMPER_TRANSITION_TIME(i);                                                                             \
       PLAYER_AT(i).unk40 = CHARSTATE_SPIN_ATTACK;                                                            \
     }                                                                                                        \
   }
@@ -250,6 +306,7 @@ void Task_BumperTriBig(void) {
     (&PLAYER_AT(i))->unkF = CURLED_OFFSET_Y;               \
   }
 
+#define BUMPER_TRANSITION_TIME(i) UPRIGHT_TIME(i, TRUE, 0)
 /** BumperCheckCollAndPosC2, 0x0807ADA8: each character alive touching an upright bumper, where it is moved to, and not
  *  held by an object, is curled up and thrown away from it by the angle from its middle: straight out from its flat
  *  side, or out and up or down from its point, with the bumper's sound. It says whether anyone was thrown. */
@@ -258,14 +315,17 @@ bool32 BumperCheckCollAndPosC2(struct TriangleBumper *bumper, struct Sprite *s, 
   bool32 result = FALSE;
   s32 rot;
 
+  TIME_WALK_FROM(at, 0x0807ADA8);
   i = 0;
   do {
     // the character's place, put back after the check, as the original does
     s32 qTempPlayerX = PLAYER_AT(i).x;
 
+    UPRIGHT_TIME(i, FALSE, 0);
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       if (Coll_Player_Entity_Intersection(s, worldX + (bumper->qOffsetX >> 8), worldY + (bumper->qOffsetY >> 8),
                                           &PLAYER_AT(i))) {
+        UPRIGHT_TIME(i, TRUE, 0);
         if (!(PLAYER_AT(i).moveState & MOVESTATE_IA_OVERRIDE)) {
           BUMP_CHARACTER(i);
           CURL_UP(i);
@@ -273,6 +333,7 @@ bool32 BumperCheckCollAndPosC2(struct TriangleBumper *bumper, struct Sprite *s, 
           rot = sa2__sub_8004418((PLAYER_AT(i).y >> 8) - worldY - (bumper->qOffsetY >> 8),
                                  (PLAYER_AT(i).x >> 8) - worldX - (bumper->qOffsetX >> 8));
 
+          UPRIGHT_TIME(i, TRUE, rot);
           if (s->frameFlags & SPRITE_FLAG_X_FLIP) {
             // facing left: thrown right from its flat side, or left and up or down from its point
             if ((u32)rot - 0xFD >= 0x207) {
@@ -298,11 +359,17 @@ bool32 BumperCheckCollAndPosC2(struct TriangleBumper *bumper, struct Sprite *s, 
           }
 
           m4aSongNumStart(SE_BUMPER_B);
+          UPRIGHT_TIME(i, TRUE, rot);
 
           bumper->shakeFrames = 0;
           result = TRUE;
         }
       }
+#ifndef MATCHING
+      else {
+        UPRIGHT_TIME(i, FALSE, 0);
+      }
+#endif
     }
 
     PLAYER_AT(i).x = qTempPlayerX;
@@ -311,6 +378,17 @@ bool32 BumperCheckCollAndPosC2(struct TriangleBumper *bumper, struct Sprite *s, 
   return result;
 }
 
+#ifndef MATCHING
+// (for the console's time: whether the character `i`, `x` across, is on the slanted face)
+static int big_meets(const struct Sprite *s, s32 i, s32 x, s32 worldX, s32 worldY) {
+  s32 along = s->frameFlags & SPRITE_FLAG_X_FLIP ? worldX - x : x - worldX, down = (PLAYER_AT(i).y >> 8) - worldY;
+
+  return s->frameFlags & SPRITE_FLAG_Y_FLIP ? down < 65 - along : down > along - 60;
+}
+#endif
+
+#undef BUMPER_TRANSITION_TIME
+#define BUMPER_TRANSITION_TIME(i) BIG_TIME(i, TRUE, TRUE, 0, FALSE)
 /** BumperCheckCollAndPosC3, 0x0807B13C to 0x0807B96C: each character touching a big bumper's slanted face, not held by
  *  an object unless another console's player is, is curled up and thrown away from the face, along the slant, with
  *  the bumper's sound, kept safe for half a second in a game of several players. It says whether anyone was thrown. */
@@ -318,13 +396,20 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
   s32 i;
   bool32 result = FALSE;
   bool32 otherHeld = FALSE;
+#ifndef MATCHING
+  // (the same for the macro of the console's time, as the console's stack can't move a local that a macro names)
+  bool32 otherSeen = FALSE;
+#endif
 
+  TIME_WALK_FROM(at, 0x0807B13C);
   i = 0;
   do {
     // the character's place, put back after the check, as the original does
     s32 qTempPlayerX = PLAYER_AT(i).x;
 
+    BIG_TIME(i, FALSE, FALSE, 0, FALSE);
     if (Coll_Player_Entity_Intersection(s, worldX, worldY, &PLAYER_AT(i))) {
+      BIG_TIME(i, TRUE, big_meets(s, i, qTempPlayerX >> 8, worldX, worldY), 0, FALSE);
       if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
 #ifdef MATCHING
         // the same loop as below, written as a do-while that leaves by a goto: the console's compiler keeps the table
@@ -351,9 +436,10 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
           if (j != SIO_ID) {
             struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[j]);
             if (mpp->unk5C & 0x4) {
-              otherHeld = TRUE;
+              otherHeld = otherSeen = TRUE;
             }
           }
+          BIG_TIME(i, TRUE, big_meets(s, i, qTempPlayerX >> 8, worldX, worldY), j, j < 3 && gMultiplayerPlayerTasks[j + 1] != NULL);
         }
 #endif
       }
@@ -375,6 +461,7 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
               PLAYER_AT(i).speedAirY = +BIG_SPEED;
 
               m4aSongNumStart(SE_BUMPER_B);
+              BIG_TIME(i, TRUE, TRUE, 0, FALSE);
 
               bumper->shakeFrames = 0;
               result = TRUE;
@@ -394,6 +481,7 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
               PLAYER_AT(i).speedAirY = +BIG_SPEED;
 
               m4aSongNumStart(SE_BUMPER_B);
+              BIG_TIME(i, TRUE, TRUE, 0, FALSE);
 
               bumper->shakeFrames = 0;
               result = TRUE;
@@ -415,6 +503,7 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
               PLAYER_AT(i).speedAirY = -BIG_SPEED;
 
               m4aSongNumStart(SE_BUMPER_B);
+              BIG_TIME(i, TRUE, TRUE, 0, FALSE);
 
               bumper->shakeFrames = 0;
               result = TRUE;
@@ -434,6 +523,7 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
               PLAYER_AT(i).speedAirY = -BIG_SPEED;
 
               m4aSongNumStart(SE_BUMPER_B);
+              BIG_TIME(i, TRUE, TRUE, 0, FALSE);
 
               bumper->shakeFrames = 0;
               result = TRUE;
@@ -442,6 +532,11 @@ bool32 BumperCheckCollAndPosC3(struct TriangleBumper *bumper, struct Sprite *s, 
         }
       }
     }
+#ifndef MATCHING
+    else {
+      BIG_TIME(i, FALSE, FALSE, 0, FALSE);
+    }
+#endif
 
     PLAYER_AT(i).x = qTempPlayerX;
   } while (++i < (s8)gUnknown_03005088);

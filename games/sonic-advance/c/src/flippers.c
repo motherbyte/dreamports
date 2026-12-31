@@ -4,6 +4,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "flippers.h"
+#include "time_objects.h"
 
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -427,25 +428,119 @@ void Task_Flipper_Vertical(void) {
   s->y = worldY - gStageCamera.y;
 
   i = 0;
+  TIME(0x0807CA04, 0x0807CA60, 0x0807CA63u, IW, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW);
   do {
+    TIME_EITHER(i, 0x0807CA62, 0x0807CA64, 0x0807CA66, 0x0807CA6A, 0x0807CA80, 0x0807CA82, 0x0807CA85u, IW);
+    TIME(0x0807CA84, 0x0807CA8A, (PLAYER_AT(i).moveState & MOVESTATE_DEAD) ? 0x0807CA8Du : 0x0807CA8Fu);
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      TIME_EITHER(i, 0x0807CA8E, 0x0807CA90, 0x0807CA92, 0x0807CA96, 0x0807CA9C, 0x0807CA9E, 0x0807CAA1u, IW);
+      TIME(0x0807CAA0, 0x0807CAAA, (PLAYER_AT(i).moveState & MOVESTATE_IN_AIR) ? 0x0807CABFu : 0x0807CAADu);
+#ifndef MATCHING
+      if (!(PLAYER_AT(i).moveState & MOVESTATE_IN_AIR))
+        TIME(0x0807CAAC, 0x0807CABC, ((flipper->heldPlayers >> i) & 1) ? 0x0807CABFu : 0x0807CB89u, IW);
+#endif
       if ((PLAYER_AT(i).moveState & MOVESTATE_IN_AIR) || ((flipper->heldPlayers >> i) & 1)) {
+        TIME_PICK(i, 0x0807CABE, 0x0807CAD0);
+        TIME(0x0807CAD4, 0x0807CADC, 0x080096B1u);
         if (sub_80096B0(s, worldX, worldY, &PLAYER_AT(i)) & ON_TOP) {
           flipper->heldPlayers |= (1 << i);
 
+          TIME(0x0807CADE, 0x0807CAE6, 0x0807CAE9u);
+          TIME_PICK(i, 0x0807CAE8, 0x0807CAF6, IW, IW);
+          TIME(0x0807CAFA, 0x0807CB02, 0x0800CE35u);
           if (!Coll_Player_Entity_Intersection(s, worldX, worldY, &PLAYER_AT(i))) {
+#ifndef MATCHING
+            int on = (PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) != 0, here = PLAYER_AT(i).unk28 == (u32)s;
+
+            TIME(0x0807CB04, 0x0807CB06, 0x0807CB0Bu);
+            TIME(0x0807CB0A, 0x0807CB0C, i == 0 ? 0x0807CB25u : 0x0807CB0Fu);
+            if (i == 0) TIME(0x0807CB24, 0x0807CB2E, on ? 0x0807CB33u : 0x0807CB31u, IW);
+            else TIME(0x0807CB0E, 0x0807CB18, on ? 0x0807CB33u : 0x0807CB1Bu, IW);
+            if (!on) {
+              if (i == 0) TIME(0x0807CB30, 0x0807CB30, 0x0807CD4Du);
+              else TIME(0x0807CB1A, 0x0807CB1A, 0x0807CD4Du);
+            } else {
+              TIME(0x0807CB32, 0x0807CB34, i == 0 ? 0x0807CB45u : 0x0807CB37u);
+              if (i == 0) TIME(0x0807CB44, 0x0807CB4A, here ? 0x0807CB4Fu : 0x0807CB4Du, IW);
+              else TIME(0x0807CB36, 0x0807CB3C, here ? 0x0807CB4Fu : 0x0807CB3Fu, IW);
+              if (!here) {
+                if (i == 0) TIME(0x0807CB4C, 0x0807CB4C, 0x0807CD4Du);
+                else TIME(0x0807CB3E, 0x0807CB3E, 0x0807CD4Du);
+              }
+            }
+#endif
             if ((PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(i).unk28 == (u32)s) {
               PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+#ifndef MATCHING
+              TIME(0x0807CB4E, 0x0807CB50, i == 0 ? 0x0807CB5Du : 0x0807CB53u);
+              if (i == 0) {
+                TIME(0x0807CB5C, 0x0807CB5E, 0x0807CD31u);
+                TIME(0x0807CD30, 0x0807CD3A, 0x0807CD4Du, IW, IW);
+              } else {
+                TIME(0x0807CB52, 0x0807CB54, 0x0807CD43u);
+                TIME(0x0807CD42, 0x0807CD4A, 0x0807CD4Du, IW, IW);
+              }
+#endif
+              TIME(0x0807CD4C, 0x0807CD58, i + 1 < (s8)gUnknown_03005088 ? 0x0807CD5Bu : 0x0807CD5Du, IW);
+#ifndef MATCHING
+              if (i + 1 < (s8)gUnknown_03005088) TIME(0x0807CD5A, 0x0807CD5A, 0x0807CA63u);
+#endif
               continue;
             }
           }
+#ifndef MATCHING
+          else {
+            TIME(0x0807CB04, 0x0807CB06, 0x0807CB09u);
+            TIME(0x0807CB08, 0x0807CB08, 0x0807CD4Du);
+          }
+#endif
         } else {
+          TIME(0x0807CADE, 0x0807CAE6, 0x0807CB61u);
+          TIME(0x0807CB60, 0x0807CB6C, ((flipper->heldPlayers >> i) & 1) ? 0x0807CB71u : 0x0807CB6Fu, IW);
           if ((flipper->heldPlayers >> i) & 1) {
             flipper->heldPlayers &= ~(1 << i);
             PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+#ifndef MATCHING
+            TIME(0x0807CB70, 0x0807CB7A, i == 0 ? 0x0807CB85u : 0x0807CB7Du, IW);
+            if (i == 0) {
+              TIME(0x0807CB84, 0x0807CB86, 0x0807CD31u);
+              TIME(0x0807CD30, 0x0807CD3A, 0x0807CD4Du, IW, IW);
+            } else {
+              TIME(0x0807CB7C, 0x0807CB7E, 0x0807CD43u);
+              TIME(0x0807CD42, 0x0807CD4A, 0x0807CD4Du, IW, IW);
+            }
+#endif
           }
+#ifndef MATCHING
+          else {
+            TIME(0x0807CB6E, 0x0807CB6E, 0x0807CD4Du);
+          }
+#endif
         }
       } else {
+#ifndef MATCHING
+        int below = (worldY << 8) < PLAYER_AT(i).y, before = (worldX << 8) > PLAYER_AT(i).x;
+
+        TIME(0x0807CB88, 0x0807CB92, i == 0 ? 0x0807CBA5u : 0x0807CB95u);
+        if (i == 0) TIME(0x0807CBA4, 0x0807CBAA, below ? 0x0807CBAFu : 0x0807CBADu, IW);
+        else TIME(0x0807CB94, 0x0807CB9A, below ? 0x0807CBAFu : 0x0807CB9Du, IW);
+        if (!below) {
+          if (i == 0) TIME(0x0807CBAC, 0x0807CBAC, 0x0807CD4Du);
+          else TIME(0x0807CB9C, 0x0807CB9C, 0x0807CD4Du);
+        } else {
+          TIME(0x0807CBAE, 0x0807CBB8, i == 0 ? 0x0807CBD1u : 0x0807CBBBu);
+          if (i == 0) TIME(0x0807CBD0, 0x0807CBD8, before ? 0x0807CBDBu : 0x0807CC5Bu, IW);
+          else TIME(0x0807CBBA, 0x0807CBC2, before ? 0x0807CBDBu : 0x0807CBC5u, IW);
+          if (i != 0 && !before) TIME(0x0807CBC4, 0x0807CBC4, 0x0807CC5Bu);
+          if (before) {
+            TIME_PICK(i, 0x0807CBDA, 0x0807CBE4);
+            TIME(0x0807CBE8, 0x0807CBEC, 0x0800CE35u);
+          } else {
+            TIME_PICK(i, 0x0807CC5A, 0x0807CC66);
+            TIME(0x0807CC6A, 0x0807CC6E, 0x0800CE35u);
+          }
+        }
+#endif
         if ((worldY << 8) < PLAYER_AT(i).y) {
           if ((worldX << 8) > PLAYER_AT(i).x) {
             // from the left: kicked left
@@ -461,10 +556,23 @@ void Task_Flipper_Vertical(void) {
               s->graphics.anim = ANIM_FLIPPER;
               s->variant = VARIANT_VERTICAL_KICKING;
               s->prevVariant = 0xFF;
+              TIME(0x0807CBEE, 0x0807CBF0, 0x0807CBF5u);
+              TIME_EITHER(i, 0x0807CBF4, 0x0807CBF6, 0x0807CBF8, 0x0807CC02, 0x0807CC10, 0x0807CC18, 0x0807CC1Bu, IW, IW);
+              TIME_EITHER(i, 0x0807CC1A, 0x0807CC1C, 0x0807CC1E, 0x0807CC26, 0x0807CC2C, 0x0807CC32, 0x0807CC35u, IW);
+              TIME_EITHER(i, 0x0807CC34, 0x0807CC36, 0x0807CC38, 0x0807CC40, 0x0807CC48, 0x0807CC4E, 0x0807CC51u, IW);
+              TIME(0x0807CC50, 0x0807CC58, 0x0807CCD7u, IW);
+              TIME(0x0807CCD6, 0x0807CCF8, 0x080977E5u, IW, IW, IW, IW, IW);
               m4aSongNumStart(SE_FLIPPER);
 
               gCurTask->main = CODE(Task_Flipper_Vertical_2);
+              TIME(0x0807CCFA, 0x0807CD02, 0x0807CD4Du, IW, IW);
             }
+#ifndef MATCHING
+            else {
+              TIME(0x0807CBEE, 0x0807CBF0, 0x0807CBF3u);
+              TIME(0x0807CBF2, 0x0807CBF2, 0x0807CD4Du);
+            }
+#endif
           } else {
             // from the right: kicked right
             if (Coll_Player_Entity_Intersection(s, worldX + 7, worldY, &PLAYER_AT(i))) {
@@ -479,29 +587,60 @@ void Task_Flipper_Vertical(void) {
               s->graphics.anim = ANIM_FLIPPER;
               s->variant = VARIANT_VERTICAL_KICKING;
               s->prevVariant = 0xFF;
+              TIME(0x0807CC70, 0x0807CC72, 0x0807CC75u);
+              TIME_EITHER(i, 0x0807CC74, 0x0807CC76, 0x0807CC78, 0x0807CC84, 0x0807CC8C, 0x0807CC96, 0x0807CC99u, IW, IW);
+              TIME_EITHER(i, 0x0807CC98, 0x0807CC9A, 0x0807CC9C, 0x0807CCA4, 0x0807CCAC, 0x0807CCB2, 0x0807CCB5u, IW);
+              TIME_EITHER(i, 0x0807CCB4, 0x0807CCB6, 0x0807CCB8, 0x0807CCC0, 0x0807CCC8, 0x0807CCCE, 0x0807CCD1u, IW);
+              TIME(0x0807CCD0, 0x0807CCD4, 0x0807CCD7u, IW);
+              TIME(0x0807CCD6, 0x0807CCF8, 0x080977E5u, IW, IW, IW, IW, IW);
               m4aSongNumStart(SE_FLIPPER);
 
               gCurTask->main = CODE(Task_Flipper_Vertical_2);
+              TIME(0x0807CCFA, 0x0807CD02, 0x0807CD4Du, IW, IW);
             }
+#ifndef MATCHING
+            else {
+              TIME(0x0807CC70, 0x0807CC72, 0x0807CD4Du);
+            }
+#endif
           }
         }
       }
     } else {
+      TIME(0x0807CA8C, 0x0807CA8C, 0x0807CD11u);
+      TIME(0x0807CD10, 0x0807CD20, ((flipper->heldPlayers >> i) & 1) ? 0x0807CD23u : 0x0807CD4Du, IW);
       if ((flipper->heldPlayers >> i) & 1) {
         flipper->heldPlayers &= ~(1 << i);
         PLAYER_AT(i).moveState &= ~MOVESTATE_STOOD_ON_OBJ;
+#ifndef MATCHING
+        TIME(0x0807CD22, 0x0807CD2C, i == 0 ? 0x0807CD41u : 0x0807CD2Fu, IW);
+        if (i == 0) TIME(0x0807CD40, 0x0807CD4A, 0x0807CD4Du, IW, IW);
+        else TIME(0x0807CD2E, 0x0807CD3A, 0x0807CD4Du, IW, IW);
+#endif
       }
     }
+    TIME(0x0807CD4C, 0x0807CD58, i + 1 < (s8)gUnknown_03005088 ? 0x0807CD5Bu : 0x0807CD5Du, IW);
+#ifndef MATCHING
+    if (i + 1 < (s8)gUnknown_03005088) TIME(0x0807CD5A, 0x0807CD5A, 0x0807CA63u);
+#endif
   } while (++i < (s8)gUnknown_03005088);
 
+  TIME(0x0807CD5C, 0x0807CD68, (u16)(s->x + 128) > 240 + 256 ? 0x0807CD81u : 0x0807CD6Bu, IW);
+  TIME_RANGE(s->x, s->y, 0x0807CD6A, 0x0807CD72, 1, 0x0807CD74, 0x0807CD7E, 1, 0x0807CD81u, 0x0807CD9Du);
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, flipper->base.meX);
+    TIME(0x0807CD80, 0x0807CD8E, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0807CD90, 0x0807CD90, 0x0807CDA9u);
+    TIME(0x0807CDA8, 0x0807CDB6, BACK);
     return;
   }
 
+  TIME(0x0807CD9C, 0x0807CDA0, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0807CDA2, 0x0807CDA6, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0807CDA8, 0x0807CDB6, BACK);
 }
 
 /** Task_Flipper_Vertical_2, 0x0807CDB8: a frame of the standing flipper kicking, for 8 frames, then at rest again.

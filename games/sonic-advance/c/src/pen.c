@@ -7,7 +7,7 @@
 #include "task.h"
 #include "pen.h"
 #include "extra_hooks.h"
-#include "time.h"
+#include "time_objects.h"
 
 u32 Coll_Player_Projectile(struct Sprite *s, s16 x, s16 y);
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
@@ -120,20 +120,20 @@ void Task_PenMk1Snowball(void) {
     slope = Div(sine[(snowball->angle << 2) & mask], 1000);
     TIME(0x08073CFE, 0x08073D04, slope < 0 ? 0x08073D07u : 0x08073D35u);
 
+#ifndef MATCHING
+    if (slope < 0) TIME(0x08073D06, 0x08073D10, snowball->velX + slope > 0xFFFE ? 0x08073D13u : 0x08073D35u, IW);
+#endif
     if (slope < 0 && snowball->velX + slope > 0xFFFE) {
       snowball->velX = -1;
+      TIME(0x08073D12, 0x08073D16, 0x08073D51u, IW);
     } else {
-#ifndef MATCHING
-      if (slope >= 0) {
-        TIME(0x08073D34, 0x08073D48, 0x080997E5u, IW, ROM);
-        if (gba_clock_swi(0x080997E4, 6, (u32)sine[(snowball->angle << 2) & mask], 1000, 0, NULL) == 0)
-          TIME(0x080997E6, 0x080997E6, 0x08073D4Bu);
-      }
-#endif
+      TIME(0x08073D34, 0x08073D48, 0x080997E5u, IW, ROM);
+      TIME_DIV(sine[(snowball->angle << 2) & mask], 1000);
       snowball->velX += Div(sine[(snowball->angle << 2) & mask], 1000);
+      TIME(0x08073D4A, 0x08073D4E, 0x08073D51u, IW, IW);
     }
   }
-  TIME(0x08073D4A, 0x08073D6C, 0x080997E5u, IW, IW, IW, ROM);
+  TIME(0x08073D50, 0x08073D6C, 0x080997E5u, IW, ROM);
 #ifndef MATCHING
   if (gba_clock_swi(0x080997E4, 6, (u32)gSineTable[((snowball->angle << 2) & 0x3FF) + 256], 1000, 0, NULL) == 0)
     TIME(0x080997E6, 0x080997E6, 0x08073D6Fu);
@@ -147,10 +147,19 @@ void Task_PenMk1Snowball(void) {
   }
 
   TIME(0x08073D86, 0x08073D9C, 0x0800B799u);
+#ifdef MATCHING
   if (Coll_Player_Projectile(s, worldX, worldY) || snowball->life == 0) {
     goto burst;
   }
-  TIME(0x08073D9E, 0x08073DA6, 0x08073DB9u, IW);
+#else
+  if (Coll_Player_Projectile(s, worldX, worldY)) {
+    TIME(0x08073D9E, 0x08073DA0, 0x08073DA9u);
+    goto burst;
+  }
+  TIME(0x08073D9E, 0x08073DA0, 0x08073DA3u);
+  TIME(0x08073DA2, 0x08073DA6, snowball->life == 0 ? 0x08073DA9u : 0x08073DB9u, IW);
+  if (snowball->life == 0) goto burst;
+#endif
 
   s->x -= gStageCamera.x;
   s->y -= gStageCamera.y;
@@ -161,38 +170,65 @@ void Task_PenMk1Snowball(void) {
   TIME(0x08073DDE, 0x08073DE2, d > 0 ? 0x08073DE5u : 0x08073E01u);
   if (d > 0) {
     TIME(0x08073DE4, 0x08073DEE, snowball->air ? 0x08073DF5u : 0x08073DF1u, IW);
+#ifndef MATCHING
+    if (!snowball->air) TIME(0x08073DF0, 0x08073DF2, 0x08073DF5u, IW);
+#endif
     if (!snowball->air) snowball->velY = 0;
     snowball->air = 1;
     TIME(0x08073DF4, 0x08073DF6, 0x08073E27u);
     TIME(0x08073E26, 0x08073E2C, 0x08073E7Du, IW, IW);
   } else {
+    TIME(0x08073E00, 0x08073E0A, snowball->air ? 0x08073E0Du : 0x08073E21u, IW);
     if (snowball->air) {
       snowball->angle = 0;
+      TIME(0x08073E0C, 0x08073E1E, snowball->velY > PEN_SNOWBALL_LANDS_HARD ? 0x08073DA9u : 0x08073E21u, IW, IW);
       if (snowball->velY > PEN_SNOWBALL_LANDS_HARD) goto burst;
     }
 
+    TIME(0x08073E20, 0x08073E22, d < 0 ? 0x08073E25u : 0x08073E29u);
+#ifndef MATCHING
+    if (d < 0) TIME(0x08073E24, 0x08073E26, 0x08073E29u, IW);
+#endif
     if (d < 0) snowball->air = 0;
 
+    TIME(0x08073E28, 0x08073E2C, snowball->air ? 0x08073E7Du : 0x08073E2Fu, IW);
     if (!snowball->air) {
       // a signed byte all through, as the original keeps it: a half turn, 128, is -128 both ways round
       s8 turn;
 
+      TIME(0x08073E2E, 0x08073E30, d < 0 ? 0x08073E33u : 0x08073E41u);
       if (d < 0) {
         snowball->qY += d << 8;
         snowball->velY = 0;
+        TIME(0x08073E32, 0x08073E3E, 0x08073E4Du, IW, IW, IW);
       } else {
         snowball->velY += d << 6;
+        TIME(0x08073E40, 0x08073E4A, 0x08073E4Du, IW, IW);
       }
 
       turn = snowball->angle - rotation;
+      TIME(0x08073E4C, 0x08073E5E, turn < 0 ? 0x08073E61u : 0x08073E67u, IW, IW);
+#ifndef MATCHING
+      if (turn < 0) TIME(0x08073E60, 0x08073E64, 0x08073E67u);
+#endif
       if (turn < 0) turn = -turn;
+      TIME(0x08073E66, 0x08073E6C, turn > 0x3F ? 0x08073E6Fu : 0x08073E79u);
       if (turn > 0x3F) goto burst2;
 
       snowball->angle = rotation;
+      TIME(0x08073E78, 0x08073E7A, 0x08073E7Du, IW);
     }
   }
 
   if (d >= -5 && d <= 0) {
+#ifndef MATCHING
+    TIME(0x08073E7C, 0x08073E80, 0x08073E83u);
+    TIME(0x08073E82, 0x08073E90, (u8)(rotation + 0x3F) <= 0x1C ? 0x08073E6Fu : 0x08073E93u, IW);
+    if ((u8)(rotation + 0x3F) > 0x1C) {
+      TIME(0x08073E92, 0x08073E9C, (u8)(rotation + 0x5D) <= 0x1C ? 0x08073E9Fu : 0x08073ED5u);
+      if ((u8)(rotation + 0x5D) <= 0x1C) TIME(0x08073E9E, 0x08073E9E, 0x08073E6Fu);
+    }
+#endif
     if ((u8)(rotation + 0x3F) <= 0x1C || (u8)(rotation + 0x5D) <= 0x1C) {
       goto burst2;
     }
@@ -208,7 +244,10 @@ void Task_PenMk1Snowball(void) {
     }
 #endif
     if ((u16)(s->x + 60) > 360 || s->y + 60 < 0 || s->y > 300) {
+      TIME(0x08073EC4, 0x08073ECA, 0x08001621u, IW);
       TaskDestroy(gCurTask);
+      TIME(0x08073ECC, 0x08073ECC, 0x08073EE1u);
+      TIME(0x08073EE0, 0x08073EEE, BACK);
       return;
     }
   }
@@ -221,13 +260,23 @@ void Task_PenMk1Snowball(void) {
   return;
 
 burst:
+  TIME(0x08073DA8, 0x08073DAE, 0x08073EF1u);
   CreatePenMk1SnowballDebris(worldX, worldY);
+  TIME(0x08073DB0, 0x08073DB0, 0x08073EC5u);
+  TIME(0x08073EC4, 0x08073ECA, 0x08001621u, IW);
   TaskDestroy(gCurTask);
+  TIME(0x08073ECC, 0x08073ECC, 0x08073EE1u);
+  TIME(0x08073EE0, 0x08073EEE, BACK);
   return;
 
 burst2:
+  TIME(0x08073E6E, 0x08073E74, 0x08073EF1u);
   CreatePenMk1SnowballDebris(worldX, worldY);
+  TIME(0x08073E76, 0x08073E76, 0x08073EC5u);
+  TIME(0x08073EC4, 0x08073ECA, 0x08001621u, IW);
   TaskDestroy(gCurTask);
+  TIME(0x08073ECC, 0x08073ECC, 0x08073EE1u);
+  TIME(0x08073EE0, 0x08073EEE, BACK);
 }
 
 // the pieces' sprite, in the fixed slot its tiles are loaded into
@@ -305,15 +354,24 @@ void Task_SnowballDebris(void) {
   s->x -= gStageCamera.x;
   s->y -= gStageCamera.y;
 
+  TIME(0x08073FE8, 0x08074036, s->y > 240 ? 0x08074039u : 0x08074049u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       IW, IW, IW, IW, IW, IW, IW);
   if (s->y > 240) {
+    TIME(0x08074038, 0x0807403C, 0x08001621u);
     TaskDestroy(gCurTask);
+    TIME(0x0807403E, 0x0807403E, 0x08074065u);
+    TIME(0x08074064, 0x08074068, BACK);
     return;
   }
 
+  TIME(0x08074048, 0x0807404C, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0807404E, 0x08074052, 0x08004159u);
   DisplaySprite(s);
   s->x = (pieces->qRight >> 8) - gStageCamera.x;
+  TIME(0x08074054, 0x08074062, 0x08004159u, IW, IW, IW);
   DisplaySprite(s);
+  TIME(0x08074064, 0x08074068, BACK);
 }
 
 // Pen's sprite and the tiles it takes
@@ -418,17 +476,44 @@ void Task_PenMk1Main(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+#ifndef MATCHING
+  TIME(0x080737C8, 0x0807384A, fromX > gStageCamera.x + 368 ? 0x0807386Bu : 0x0807384Du, IW, IW, IW, IW, IW, EW, IW, IW,
+       IW, IW, IW, IW, IW, IW, IW, IW);
+  if (fromX <= gStageCamera.x + 368) {
+    TIME(0x0807384C, 0x08073852, fromX < gStageCamera.x - 128 ? 0x0807386Bu : 0x08073855u);
+    if (fromX >= gStageCamera.x - 128) {
+      TIME(0x08073854, 0x08073860, fromY > gStageCamera.y + 288 ? 0x0807386Bu : 0x08073863u, IW);
+      if (fromY <= gStageCamera.y + 288) {
+        TIME(0x08073862, 0x08073868, fromY >= gStageCamera.y - 128 ? 0x080738A9u : 0x0807386Bu);
+      }
+    }
+  }
+  if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY)) {
+    TIME(0x0807386A, 0x08073876, time_off_across(s->x) ? 0x0807388Fu : 0x08073879u, IW);
+    TIME_RANGE(s->x, s->y, 0x08073878, 0x08073880, 1, 0x08073882, 0x0807388C, 1, 0x0807388Fu, 0x080738A9u);
+  }
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, pen->base.meX);
+    TIME(0x0807388E, 0x08073898, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0807389A, 0x0807389A, 0x080739B1u);
+    TIME(0x080739B0, 0x080739BE, BACK);
     return;
   }
 
+  TIME(0x080738A8, 0x080738BC, 0x0800B4F9u);
   if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    TIME(0x080738BE, 0x080738C0, 0x080738C3u);
+    TIME(0x080738C2, 0x080738C8, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x080738CA, 0x080738CA, 0x080739B1u);
+    TIME(0x080739B0, 0x080739BE, BACK);
     return;
   }
 
+  TIME(0x080738BE, 0x080738C0, 0x080738D1u);
+  TIME(0x080738D0, 0x080738E0, 0x08040165u);
   pen->groundY += EntitySensorCast(worldY, worldX, 1, 8, NULL, CODE(GetTileHeightAndRotation));
 
   dx = (gStagePlayer.x >> 8) - worldX;
@@ -436,6 +521,34 @@ void Task_PenMk1Main(void) {
   dy = (gStagePlayer.y >> 8) - worldY;
   dy = dy * dy;
 
+#ifndef MATCHING
+  {
+    s32 at = pen->walked >> 8;
+    int left = at <= ((s8)me->d[0] + 1) * 8, right = at >= ((s8)me->d[0] + me->d[2]) * 8;
+    int flipped = (s->frameFlags & SPRITE_FLIP_X) != 0;
+
+    TIME(0x080738E2, 0x08073912, left ? 0x08073915u : 0x08073939u, IW, IW, IW, (gStagePlayer.x >> 8) - worldX, IW,
+         (gStagePlayer.y >> 8) - worldY, IW, EW);
+    if (left) {
+      TIME(0x08073914, 0x08073920, flipped ? 0x080739A5u : 0x08073923u, IW);
+      if (!flipped) TIME(0x08073922, 0x0807392E, 0x080739A5u, IW, IW);
+    } else {
+      TIME(0x08073938, 0x08073942, right ? 0x08073945u : 0x08073969u, EW);
+      if (right) {
+        TIME(0x08073944, 0x0807394E, flipped ? 0x08073951u : 0x080739A5u, IW);
+        if (flipped) TIME(0x08073950, 0x0807395E, 0x080739A5u, IW, IW);
+      } else {
+        TIME(0x08073968, 0x08073974, pen->reload != 0 ? 0x08073977u : 0x0807397Du, IW, IW);
+        if (pen->reload != 0) {
+          TIME(0x08073976, 0x0807397A, 0x080739A5u, IW);
+        } else {
+          TIME(0x0807397C, 0x08073982, dx + dy < PEN_SEES * PEN_SEES ? 0x08073985u : 0x080739A5u);
+          if (dx + dy < PEN_SEES * PEN_SEES) TIME(0x08073984, 0x080739A2, 0x080739A5u, IW, IW, IW, IW, IW, IW);
+        }
+      }
+    }
+  }
+#endif
   if ((pen->walked >> 8) <= ((s8)me->d[0] + 1) * 8) {
     if (~s->frameFlags & SPRITE_FLIP_X) {
       s->frameFlags |= SPRITE_FLIP_X;
@@ -456,8 +569,11 @@ void Task_PenMk1Main(void) {
     gCurTask->main = CODE(Task_PenMk1Throw);
   }
 
+  TIME(0x080739A4, 0x080739A8, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x080739AA, 0x080739AE, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x080739B0, 0x080739BE, BACK);
 }
 
 /** Task_PenMk1Throw, 0x080739CC: Pen throwing where it stopped, kept on the ground twice a frame from the same

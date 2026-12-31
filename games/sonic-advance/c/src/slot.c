@@ -6,6 +6,8 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "slot.h"
+#include "time_objects.h"
+#include "time_slot.h"
 
 int Div(int num, int denom);
 int Mod(int num, int denom);
@@ -128,6 +130,16 @@ void CreateEntity_Slot(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
   }
 }
 
+// (for the console's time: what each choice of the floating Slot's task came to, `beaten` whether the player beat it)
+#define FLOAT_TIME(beaten)                                                                  \
+  TIME_WALK(slotFloatRuns, at,                                                                   \
+            TIME_PLACE(fromX, fromY, s->x, s->y) | TIME_IF(SLOT_FLOAT_BEATEN, beaten)            \
+             | TIME_IF(SLOT_FLOAT_AT_START, (slot->floated >> 8) <= (s8)me->d[0] * 8)            \
+             | TIME_IF(SLOT_FLOAT_AT_END, (slot->floated >> 8) >= ((s8)me->d[0] + me->d[2]) * 8) \
+             | TIME_IF(SLOT_FLOAT_WAITING, slot->wait != 0)                                      \
+             | TIME_IF(SLOT_FLOAT_PAST_RIGHT, (gStagePlayer.x >> 8) > worldX + SLOT_SEES)        \
+             | TIME_IF(SLOT_FLOAT_PAST_LEFT, (gStagePlayer.x >> 8) < worldX - SLOT_SEES))
+
 /** Task_SlotInit, 0x0806DE98: the Slot floating along its stretch and bobbing. At either end it turns, and once its
  *  wait is over, a player within 16 pixels across of it makes it open and drop a shot. It goes once its place and its
  *  sprite are both off the screen, and when the player beats it. Its sprite is drawn twice, the second mirrored. */
@@ -145,6 +157,9 @@ void Task_SlotInit(void) {
   fromY = worldY;
 
   slot->bobStep = (slot->bobStep + 1) & SLOT_BOB_STEPS;
+  TIME_WALK_FROM(at, 0x0806DE98);
+  TIME_WALK(slotFloatRuns, at, 0);
+  TIME_DIV(gSineTable[slot->bobStep * 16], SLOT_BOB_SHARE);
   slot->bob = Div(gSineTable[slot->bobStep * 16], SLOT_BOB_SHARE);
   slot->floated += slot->speed;
 
@@ -154,17 +169,22 @@ void Task_SlotInit(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  FLOAT_TIME(FALSE);
   if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, slot->base.meX);
     TaskDestroy(gCurTask);
+    FLOAT_TIME(FALSE);
     return;
   }
 
   if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    FLOAT_TIME(TRUE);
     TaskDestroy(gCurTask);
+    FLOAT_TIME(TRUE);
     return;
   }
 
+  FLOAT_TIME(FALSE);
   if ((slot->floated >> 8) <= (s8)me->d[0] * 8) {
     slot->speed = SLOT_SPEED;
   } else if ((slot->floated >> 8) >= ((s8)me->d[0] + me->d[2]) * 8) {
@@ -176,16 +196,25 @@ void Task_SlotInit(void) {
     s->variant = SLOT_OPEN;
 
     CreateSlotProjectile(worldX, worldY - SHOT_ABOVE);
+    FLOAT_TIME(FALSE);
     gCurTask->main = CODE(sub_806E374);
   }
 
   UpdateSpriteAnimation(s);
-
+  FLOAT_TIME(FALSE);
   DisplaySprite(s);
   s->frameFlags |= SPRITE_FLIP_X;
+  FLOAT_TIME(FALSE);
   DisplaySprite(s);
   s->frameFlags &= ~SPRITE_FLIP_X;
+  FLOAT_TIME(FALSE);
 }
+
+// (for the console's time: what each choice of the open Slot's task came to, `beaten` whether the player beat it)
+#define OPEN_TIME(beaten)                                                            \
+  TIME_WALK(slotOpenRuns, at,                                                        \
+            TIME_PLACE(fromX, fromY, s->x, s->y) | TIME_IF(SLOT_OPEN_BEATEN, beaten) \
+             | TIME_IF(SLOT_OPEN_CLOSING, slot->openFrames + 1 > SLOT_OPEN_FRAMES))
 
 /** sub_806E374, 0x0806E07C: the Slot open where it stopped, for 20 frames, then closed and floating again. It goes as
  *  when floating, off the screen or beaten. */
@@ -208,17 +237,23 @@ void sub_806E374(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x0806E07C);
+  OPEN_TIME(FALSE);
   if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, slot->base.meX);
     TaskDestroy(gCurTask);
+    OPEN_TIME(FALSE);
     return;
   }
 
   if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+    OPEN_TIME(TRUE);
     TaskDestroy(gCurTask);
+    OPEN_TIME(TRUE);
     return;
   }
 
+  OPEN_TIME(FALSE);
   if (++slot->openFrames > SLOT_OPEN_FRAMES) {
     slot->openFrames = 0;
     s->variant = SLOT_CLOSED;
@@ -226,11 +261,13 @@ void sub_806E374(void) {
   }
 
   UpdateSpriteAnimation(s);
-
+  OPEN_TIME(FALSE);
   DisplaySprite(s);
   s->frameFlags |= SPRITE_FLIP_X;
+  OPEN_TIME(FALSE);
   DisplaySprite(s);
   s->frameFlags &= ~SPRITE_FLIP_X;
+  OPEN_TIME(FALSE);
 }
 
 /** CreateSlotProjectile, 0x0806E1E8: the Slot's shot at its place in the stage, still. */
@@ -261,6 +298,18 @@ void CreateSlotProjectile(s16 worldX, s16 worldY) {
   UpdateSpriteAnimation(s);
 }
 
+// (for the console's time: what each choice of the shot's task came to, by the ground below it, whether it `hit` a player and the
+// piece `i` it throws, and what it multiplies)
+#define SHOT_TIME(ground, hit, i, ...)                                                                  \
+  TIME_WALK(slotShotRuns, at,                                                                           \
+            TIME_IF(TIME_OFF_ACROSS, (u16)(s->x + SHOT_MARGIN) > 240 + SHOT_MARGIN + SHOT_MARGIN_RIGHT) \
+             | TIME_IF(TIME_OFF_UP, s->y + SHOT_MARGIN < 0)                                             \
+             | TIME_IF(TIME_OFF_DOWN, s->y > DISPLAY_HEIGHT + SHOT_MARGIN_BELOW)                        \
+             | TIME_IF(SLOT_SHOT_LANDED, (ground) <= 0) | TIME_IF(SLOT_SHOT_HIT, hit)                   \
+             | TIME_IF(SLOT_SHOT_MORE_PIECES, (i) + 1 < SHOT_PIECES), ##__VA_ARGS__)
+// (and what the draw of a piece's share multiplies)
+#define SHOT_RANDOM 0x196225
+
 /** Task_SlotProjectileMain, 0x0806E298: the Slot's shot falling, faster each frame, hurting a player it touches, and
  *  gone once it's off the screen. On the ground, or on a player, it bursts: six pieces from where it is, each thrown
  *  up by how fast it fell, by a random share and the ground's slope, and each across its own way, fanned around the
@@ -275,6 +324,9 @@ void Task_SlotProjectileMain(void) {
   bool32 hit;
   u8 i;
 
+  TIME_WALK_FROM(at, 0x0806E298);
+  TIME_WALK(slotShotRuns, at, 0);
+  TIME_DIV(shot->x[0], 0x100);
   s->x = Div(shot->x[0], 0x100);
   shot->speedY[0] += SHOT_GRAVITY;
   s->y += shot->speedY[0] >> 8;
@@ -282,20 +334,24 @@ void Task_SlotProjectileMain(void) {
   worldY = shot->s.y;
 
   // whether it touched a player: anything but 0, worked out with the sign bit as the original's code does
+  TIME_WALK(slotShotRuns, at, 0);
   touched = Coll_Player_Projectile(s, worldX, worldY);
   hit = (-touched | touched) >> 31;
 
   s->x -= gStageCamera.x;
   s->y -= gStageCamera.y;
 
+  SHOT_TIME(1, FALSE, 0);
   if ((u16)(s->x + SHOT_MARGIN) > 240 + SHOT_MARGIN + SHOT_MARGIN_RIGHT || s->y + SHOT_MARGIN < 0
       || s->y > DISPLAY_HEIGHT + SHOT_MARGIN_BELOW) {
     TaskDestroy(gCurTask);
+    SHOT_TIME(1, FALSE, 0);
     return;
   }
 
   ground = EntitySensorCast(worldY, worldX, 1, 8, &rotation, CODE(GetTileHeightAndRotation));
 
+  SHOT_TIME(ground, hit, 0, SHOT_RANDOM);
   if (ground <= 0 || hit) {
     s32 x;
     s16 speedY;
@@ -313,12 +369,22 @@ void Task_SlotProjectileMain(void) {
       s32 share = Mod(PseudoRandom32(), 4) + 16;
       s32 up = Div(-thrown, share);
 
+      TIME_MOD(gPseudoRandom, 4);
+      SHOT_TIME(ground, hit, i);
+      TIME_DIV(-thrown, share);
+      SHOT_TIME(ground, hit, i, up);
+#ifndef MATCHING
+      gba_clock_divsi3(0x08099880, up * gSineTable[((rotation * 4) & 0x7F) + 0x100], 20000, BACK);
+#endif
       shot->speedY[i] = (up * gSineTable[((rotation * 4) & 0x7F) + 0x100]) / 20000;
       shot->pieceX[i] = worldX;
       shot->pieceY[i] = worldY + ground;
       shot->x[i] = x;
+      SHOT_TIME(ground, hit, i);
+      TIME_DIV(gSineTable[((rotation - 24 + i * 8) * 4) & 0x3FF], 30);
       shot->speedX[i] = Div(gSineTable[((rotation - 24 + i * 8) * 4) & 0x3FF], 30);
       shot->live[i] = 1;
+      SHOT_TIME(ground, hit, i, SHOT_RANDOM);
     }
 
     s->prevVariant = 0xFF;
@@ -329,10 +395,12 @@ void Task_SlotProjectileMain(void) {
   }
 
   UpdateSpriteAnimation(s);
+  TIME_WALK(slotShotRuns, at, 0);
   DisplaySprite(s);
 
   s->x = worldX;
   s->y = worldY;
+  TIME_WALK(slotShotRuns, at, 0);
 }
 
 /** sub_806E7E0, 0x0806E4E8: the shot's six pieces bouncing away, falling faster each frame and slowed by the air more

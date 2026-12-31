@@ -1572,8 +1572,11 @@ void PlayerAirCollision(struct StagePlayer *p) {
   u8 arcResult = (gStageFlags & 0x80) ? 0x80 : 0;
   s16 airX = p->speedAirX;
 
-  TIME(0x08042E08, 0x08042E2A, (airX || airY) ? 0x08042E31u : 0x08042E2Du, IW, IW, IW);
+  TIME(0x08042E08, 0x08042E2A, airX ? 0x08042E31u : 0x08042E2Du, IW, IW, IW);
   if (airX || airY) {
+#ifndef MATCHING
+    if (!airX) TIME(0x08042E2C, 0x08042E2E, 0x08042E31u);
+#endif
     TIME(0x08042E30, 0x08042E38, 0x080997D9u);
     // the BIOS's ArcTan2, from its stub's swi, which the console's clock times as the emulator stalls for it, and the
     // stub's way back

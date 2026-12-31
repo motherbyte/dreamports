@@ -6,7 +6,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "ferris_wheel.h"
-#include "time.h"
+#include "time_objects.h"
 
 // the platform's tiles, and where the hook's and the arm segment's are kept in the stage's sprite tiles
 #define TILES_PLATFORM 18
@@ -199,9 +199,11 @@ void Task_FerrisWheel(void) {
   if (wheel->forward) {
     wheel->offsetX = SIN((((s8)me->d[1] * gUnknown_03005120 + wheel->start) & 0x7FF) >> 1) * wheel->arm;
     wheel->offsetY = COS((((s8)me->d[1] * gUnknown_03005120 + wheel->start) & 0x7FF) >> 1) * wheel->arm;
+    TIME(0x0808F6F0, 0x0808F72E, 0x0808F7A5u, EW, IW, (s8)me->d[1], IW, ROM, IW, wheel->arm, IW, EW);
   } else {
     wheel->offsetX = SIN(((-(s8)me->d[1] * gUnknown_03005120 + wheel->start) & 0x7FF) >> 1) * wheel->arm;
     wheel->offsetY = COS(((-(s8)me->d[1] * gUnknown_03005120 + wheel->start) & 0x7FF) >> 1) * wheel->arm;
+    TIME(0x0808F760, 0x0808F7A2, 0x0808F7A5u, EW, IW, -(s8)me->d[1], IW, ROM, IW, wheel->arm, IW, EW);
   }
 
   worldX = TO_WORLD_POS(wheel->base.meX, wheel->base.regionX);
@@ -213,55 +215,83 @@ void Task_FerrisWheel(void) {
   s->x = worldX - gStageCamera.x + armX;
   s->y = worldY - gStageCamera.y + armY;
 
+  TIME(0x0808F7A4, 0x0808F826, LEVEL_TO_ZONE(gCurrentLevel) == ZONE_3 ? 0x0808F83Bu : 0x0808F829u,
+       wheel->forward ? (s8)me->d[1] : -(s8)me->d[1], IW, ROM, IW, wheel->arm, IW, IW, IW, EW, IW, IW, IW, IW, IW, IW,
+       IW, IW);
 #ifndef MATCHING
-  if (!wheel->forward) {
-    TIME(0x0808F760, 0x0808F826, LEVEL_TO_ZONE(gCurrentLevel) == ZONE_3 ? 0x0808F83Bu : 0x0808F829u,
-         EW, IW, IW, ROM, IW, IW, EW, IW, ROM, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW, IW, IW, IW);
-    if (LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) {
-      TIME(0x0808F828, 0x0808F82A, gCurrentLevel == ACT_CHAO_HUNT_C ? 0x0808F83Bu : 0x0808F82Du);
-    }
+  if (LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) {
+    TIME(0x0808F828, 0x0808F82A, gCurrentLevel == ACT_CHAO_HUNT_C ? 0x0808F83Bu : 0x0808F82Du);
   }
 #endif
   if ((LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) && (gCurrentLevel != ACT_CHAO_HUNT_C)) {
     s3->x = worldX - gStageCamera.x;
     s3->y = worldY - gStageCamera.y;
-#ifndef MATCHING
-    if (!wheel->forward) {
-      TIME(0x0808F82C, 0x0808F838, 0x0808F83Bu, IW, IW, IW, IW);
-    }
-#endif
+    TIME(0x0808F82C, 0x0808F838, 0x0808F83Bu, IW, IW, IW, IW);
   }
 
-#ifndef MATCHING
-  if (!wheel->forward) {
-    TIME(0x0808F83A, 0x0808F85A, 0x0808F8D3u, IW);
-  }
-#endif
+  TIME(0x0808F83A, 0x0808F84C, 0x0808F84Fu);
   i = 0;
   do {
-#ifndef MATCHING
-    if (!wheel->forward && i == 0 && !GET_BIT(wheel->riders, 0) && !(PLAYER_AT(0).moveState & MOVESTATE_DEAD)) {
-      TIME(0x0808F8D2, 0x0808F8D4, 0x0808F8EDu);
-      TIME(0x0808F8EC, 0x0808F8F6, 0x0808F8FBu, IW);
-      TIME(0x0808F8FA, 0x0808F918, 0x0808F91Du);
-      TIME(0x0808F91C, 0x0808F920, 0x0800B2BDu);
-    }
-#endif
+    TIME(0x0808F84E, 0x0808F85A, GET_BIT(wheel->riders, i) ? 0x0808F85Du : 0x0808F8D3u, IW);
     if (GET_BIT(wheel->riders, i)) {
       // an eighth of how far it went, in 2048ths, is that in 256ths; every other frame takes one more
+      TIME(0x0808F85C, 0x0808F864, (gUnknown_03005120 & 0x1) ? 0x0808F867u : 0x0808F8B1u, IW);
       if (gUnknown_03005120 & 0x1) {
         PLAYER_AT(i).x += ((wheel->offsetX - wheel->lastX) >> 3) + 1;
+        TIME(0x0808F866, 0x0808F878, i == 0 ? 0x0808F8CDu : 0x0808F87Bu, IW, IW);
       } else {
         PLAYER_AT(i).x += ((wheel->offsetX - wheel->lastX) >> 3) + 0;
+        TIME(0x0808F8B0, 0x0808F8C0, i == 0 ? 0x0808F8CDu : 0x0808F8C3u, IW, IW);
       }
+#ifndef MATCHING
+      if (i == 0) TIME(0x0808F8CC, 0x0808F8D0, 0x0808F8D3u, IW, IW);
+      else if (gUnknown_03005120 & 0x1) TIME(0x0808F87A, 0x0808F882, 0x0808F8D3u, IW, IW);
+      else TIME(0x0808F8C2, 0x0808F8CA, 0x0808F8D3u, IW, IW);
+#endif
     }
 
+#ifndef MATCHING
+    {
+      int dead = (PLAYER_AT(i).moveState & MOVESTATE_DEAD) != 0;
+
+      TIME(0x0808F8D2, 0x0808F8D4, i == 0 ? 0x0808F8EDu : 0x0808F8D7u);
+      if (i == 0) {
+        TIME(0x0808F8EC, 0x0808F8F6, dead ? 0x0808F8F9u : 0x0808F8FBu, IW);
+        if (dead) TIME(0x0808F8F8, 0x0808F8F8, 0x0808F9FDu);
+      } else {
+        TIME(0x0808F8D6, 0x0808F8E0, dead ? 0x0808F8E3u : 0x0808F8E5u, IW);
+        if (dead) TIME(0x0808F8E2, 0x0808F8E2, 0x0808F9FDu);
+        else TIME(0x0808F8E4, 0x0808F8E6, 0x0808F8FBu);
+      }
+    }
+#endif
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
+      TIME(0x0808F8FA, 0x0808F918, i == 0 ? 0x0808F91Du : 0x0808F91Bu);
+#ifndef MATCHING
+      if (i != 0) TIME(0x0808F91A, 0x0808F91A, 0x0808F91Du);
+#endif
+      TIME(0x0808F91C, 0x0808F922, 0x0800B2BDu);
       Coll_Player_PlatformCrumbling(s, worldX + armX, worldY + armY, &PLAYER_AT(i));
 #ifndef MATCHING
-      if (!wheel->forward && i == 0 && !((PLAYER_AT(0).moveState & MOVESTATE_STOOD_ON_OBJ) && PLAYER_AT(0).unk28 == (u32)s)) {
-        TIME(0x0808F924, 0x0808F926, 0x0808F941u);
-        TIME(0x0808F940, 0x0808F948, 0x0808F9D9u, IW);
+      {
+        int stood = (PLAYER_AT(i).moveState & MOVESTATE_STOOD_ON_OBJ) != 0, here = PLAYER_AT(i).unk28 == (u32)s;
+
+        TIME(0x0808F924, 0x0808F926, i == 0 ? 0x0808F941u : 0x0808F929u);
+        if (i == 0) {
+          TIME(0x0808F940, 0x0808F948, stood ? 0x0808F94Bu : 0x0808F9D9u, IW);
+        } else {
+          TIME(0x0808F928, 0x0808F932, stood ? 0x0808F94Bu : 0x0808F935u, IW);
+          if (!stood) TIME(0x0808F934, 0x0808F934, 0x0808F9D9u);
+        }
+        if (stood) {
+          TIME(0x0808F94A, 0x0808F94C, i == 0 ? 0x0808F95Bu : 0x0808F94Fu);
+          if (i == 0) {
+            TIME(0x0808F95A, 0x0808F960, here ? 0x0808F963u : 0x0808F9D9u, IW);
+          } else {
+            TIME(0x0808F94E, 0x0808F956, here ? 0x0808F963u : 0x0808F959u, IW);
+            if (!here) TIME(0x0808F958, 0x0808F958, 0x0808F9D9u);
+          }
+        }
       }
 #endif
 
@@ -270,10 +300,33 @@ void Task_FerrisWheel(void) {
 
         wheel->dip += DIP_STEP;
 
+        TIME(0x0808F962, 0x0808F982, wheel->dip > DIP_MOST ? 0x0808F985u : 0x0808F987u, IW, IW, IW, IW);
         if (wheel->dip > DIP_MOST) {
           wheel->dip = DIP_MOST;
+          TIME(0x0808F984, 0x0808F984, 0x0808F987u, IW);
         }
 
+#ifndef MATCHING
+        {
+          int curled = (PLAYER_AT(i).moveState & (MOVESTATE_SPINDASH | MOVESTATE_4)) != 0;
+
+          TIME(0x0808F986, 0x0808F988, i == 0 ? 0x0808F99Du : 0x0808F98Bu);
+          if (i == 0) {
+            TIME(0x0808F99C, 0x0808F9A4, curled ? 0x0808F9A7u : 0x0808F9C1u, IW);
+          } else {
+            TIME(0x0808F98A, 0x0808F994, curled ? 0x0808F9A7u : 0x0808F997u, IW);
+            if (!curled) TIME(0x0808F996, 0x0808F996, 0x0808F9C1u);
+          }
+          if (curled) {
+            TIME(0x0808F9A6, 0x0808F9B2, i == 0 ? 0x0808F9D5u : 0x0808F9B5u);
+            if (i != 0) TIME(0x0808F9B4, 0x0808F9B8, 0x0808FA15u, IW);
+          } else {
+            TIME(0x0808F9C0, 0x0808F9CC, i == 0 ? 0x0808F9D5u : 0x0808F9CFu);
+            if (i != 0) TIME(0x0808F9CE, 0x0808F9D2, 0x0808FA15u, IW);
+          }
+          if (i == 0) TIME(0x0808F9D4, 0x0808F9D6, 0x0808FA15u, IW);
+        }
+#endif
         if (PLAYER_AT(i).moveState & (MOVESTATE_SPINDASH | MOVESTATE_4)) {
           PLAYER_AT(i).y = ((worldY + armY) - 15) << 8;
         } else {
@@ -281,26 +334,28 @@ void Task_FerrisWheel(void) {
         }
       } else {
         CLEAR_BIT(wheel->riders, i);
-#ifndef MATCHING
-        if (!wheel->forward && i == 0 && wheel->dip <= DIP_STEP) {
-          TIME(0x0808F9D8, 0x0808F9F0, 0x0808F9F9u, IW, IW, IW);
-          TIME(0x0808F9F8, 0x0808F9FA, 0x0808FA15u, IW);
-        }
-#endif
+        TIME(0x0808F9D8, 0x0808F9F0, wheel->dip > DIP_STEP ? 0x0808F9F3u : 0x0808F9F9u, IW, IW, IW);
 
         if (wheel->dip > DIP_STEP) {
           wheel->dip -= DIP_STEP;
+          TIME(0x0808F9F2, 0x0808F9F6, 0x0808FA15u, IW);
         } else {
           wheel->dip = 0;
+          TIME(0x0808F9F8, 0x0808F9FA, 0x0808FA15u, IW);
         }
       }
     } else {
+      TIME(0x0808F9FC, 0x0808FA0A, GET_BIT(wheel->riders, i) ? 0x0808FA0Du : 0x0808FA15u, IW);
       if (GET_BIT(wheel->riders, i)) {
         CLEAR_BIT(wheel->riders, i);
+        TIME(0x0808FA0C, 0x0808FA12, 0x0808FA15u, IW);
       }
     }
+    TIME(0x0808FA14, 0x0808FA20, i + 1 < (s8)gUnknown_03005088 ? 0x0808FA23u : 0x0808FA25u, IW);
+#ifndef MATCHING
+    if (i + 1 < (s8)gUnknown_03005088) TIME(0x0808FA22, 0x0808FA22, 0x0808F84Fu);
+#endif
   } while (++i < (s8)gUnknown_03005088);
-  TIME(0x0808FA14, 0x0808FA20, 0x0808FA25u, IW);
 
   TIME(0x0808FA24, 0x0808FA36, worldX > gStageCamera.x + 368 ? 0x0808FA5Bu : 0x0808FA39u, IW);
 #ifndef MATCHING
@@ -314,9 +369,18 @@ void Task_FerrisWheel(void) {
     }
   }
 #endif
+#ifndef MATCHING
+  if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY)) {
+    TIME(0x0808FA5A, 0x0808FA68, time_off_across(s->x) ? 0x0808FA83u : 0x0808FA6Bu, IW);
+    TIME_RANGE(s->x, s->y, 0x0808FA6A, 0x0808FA74, 1, 0x0808FA76, 0x0808FA80, 1, 0x0808FA83u, 0x0808FAA1u);
+  }
+#endif
   if (IS_OUT_OF_DISPLAY_RANGE(worldX, worldY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, wheel->base.meX);
+    TIME(0x0808FA82, 0x0808FA90, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0808FA92, 0x0808FA92, 0x0808FB45u);
+    TIME(0x0808FB44, 0x0808FB52, BACK);
     return;
   }
 
@@ -324,14 +388,14 @@ void Task_FerrisWheel(void) {
     s32 alongX = 0;
     s32 alongY = 0;
 
-    TIME(0x0808FAA0, 0x0808FAB8, 0x080997E5u, IW, ROM);
+    TIME(0x0808FAA0, 0x0808FABA, 0x080997E5u, IW, ROM);
 #ifndef MATCHING
     if (gba_clock_swi(0x080997E4, 6, (u32)SIN(wheel->dip), (u32)DIP_SLOWNESS, 0, NULL) == 0)
       TIME(0x080997E6, 0x080997E6, 0x0808FABDu);
 #endif
     s->y += Div(SIN(wheel->dip), DIP_SLOWNESS);
 
-    TIME(0x0808FABC, 0x0808FAC6, 0x08004159u, IW, IW);
+    TIME(0x0808FABC, 0x0808FAC8, 0x08004159u, IW, IW);
     DisplaySprite(s);
 
     TIME(0x0808FACA, 0x0808FADA, LEVEL_TO_ZONE(gCurrentLevel) == ZONE_3 ? 0x0808FB3Du : 0x0808FADDu, IW);
@@ -341,16 +405,16 @@ void Task_FerrisWheel(void) {
     }
 #endif
     if ((LEVEL_TO_ZONE(gCurrentLevel) != ZONE_3) && (gCurrentLevel != ACT_CHAO_HUNT_C)) {
-      TIME(0x0808FAE0, 0x0808FAE2, 0x08004159u);
+      TIME(0x0808FAE0, 0x0808FAE4, 0x08004159u);
       DisplaySprite(s3);
 
-      TIME(0x0808FAE6, 0x0808FAEC, 0x080997E5u, IW);
+      TIME(0x0808FAE6, 0x0808FAEE, 0x080997E5u, IW);
 #ifndef MATCHING
       if (gba_clock_swi(0x080997E4, 6, (u32)wheel->offsetX, (u32)ARM_PARTS, 0, NULL) == 0)
         TIME(0x080997E6, 0x080997E6, 0x0808FAF1u);
 #endif
       armX = Div(wheel->offsetX, ARM_PARTS);
-      TIME(0x0808FAF0, 0x0808FAF8, 0x080997E5u, IW);
+      TIME(0x0808FAF0, 0x0808FAFA, 0x080997E5u, IW);
 #ifndef MATCHING
       if (gba_clock_swi(0x080997E4, 6, (u32)wheel->offsetY, (u32)ARM_PARTS, 0, NULL) == 0)
         TIME(0x080997E6, 0x080997E6, 0x0808FAFDu);
@@ -365,7 +429,7 @@ void Task_FerrisWheel(void) {
         s2->x = worldX - gStageCamera.x + (alongX >> 11);
         s2->y = worldY - gStageCamera.y + (alongY >> 11);
 
-        TIME(0x0808FB06, 0x0808FB2E, 0x08004159u, IW, IW, IW, IW);
+        TIME(0x0808FB06, 0x0808FB30, 0x08004159u, IW, IW, IW, IW);
         DisplaySprite(s2);
         TIME(0x0808FB32, 0x0808FB3A, j == 0 ? 0x0808FB07u : 0x0808FB3Du);
       }

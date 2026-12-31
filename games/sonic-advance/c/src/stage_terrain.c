@@ -241,36 +241,54 @@ s32 EntitySensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, S
   s32 result;
   s32 height;
 
+  TIME(0x08040164, 0x08040174, outRotation != NULL ? 0x08040179u : 0x08040177u);
   if (outRotation == NULL) {
     outRotation = local;
+    TIME(0x08040176, 0x08040176, 0x08040179u);
   }
   found = &local[0];
   found++;
 
+  TIME(0x08040178, 0x08040184, 0x08099861u);
+  TIME(0x08099860, 0x08099860, (u32)func);
   height = CALL(func)(pos, other, layer, found);
+  TIME(0x08040186, 0x0804018A, height != 0 ? 0x080401A5u : 0x0804018Du);
+#ifndef MATCHING
+  if (height != 0) TIME(0x080401A4, 0x080401A6, height != 8 ? 0x080401C3u : 0x080401A9u);
+#endif
   if (height == 0) {
+    TIME(0x0804018C, 0x08040190, step > 0 ? 0x08040193u : 0x0804019Du);
     if (step > 0) {
       result = 8 - (pos % 8u);
+      TIME(0x08040192, 0x0804019A, 0x080401DBu);
     } else {
       result = (pos % 8u) + 1;
+      TIME(0x0804019C, 0x080401A2, 0x080401DBu);
     }
   } else if (height == 8) {
     *outRotation = *found;
+    TIME(0x080401A8, 0x080401B0, step > 0 ? 0x080401B3u : 0x080401BBu, IW, IW);
     if (step > 0) {
       result = ~(pos % 8u);
+      TIME(0x080401B2, 0x080401B8, 0x080401DBu);
     } else {
       result = -8 | pos;
+      TIME(0x080401BA, 0x080401C0, 0x080401DBu);
     }
   } else {
     *outRotation = *found;
+    TIME(0x080401C2, 0x080401C8, height > 0 ? 0x080401CBu : 0x080401D5u, IW, IW);
     if (height > 0) {
       height--;
       result = height - (pos % 8u);
+      TIME(0x080401CA, 0x080401D2, 0x080401DBu);
     } else {
       result = height + (pos % 8u);
+      TIME(0x080401D4, 0x080401D8, 0x080401DBu);
     }
   }
 
+  TIME(0x080401DA, 0x080401E4, BACK);
   return result;
 }
 

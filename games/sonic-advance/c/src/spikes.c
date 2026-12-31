@@ -5,7 +5,8 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "stage_goal.h"
-#include "time.h"
+#include "time_memcpy.h"
+#include "time_objects.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_Player_Entity_Intersection(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
@@ -576,6 +577,72 @@ void CreateEntity_Spikes_HidingUp(struct MapEntity *me, u16 regionX, u16 regionY
   s->frameFlags = SPRITE_PRIORITY(2);
 }
 
+// (for the console's time: the runs Task_Spikes_HidingUp and Task_Spikes_HidingDown share, `at` how far the second's
+// are after the first's, which checks from above first, and `first` and `second` what each calls with the stage the
+// right way up and upside down)
+#ifdef MATCHING
+#define HIDING_START_TIME(at, s) ((void)0)
+#define HIDING_LEAVE_TIME(at) ((void)0)
+#define HIDING_LEFT_TIME(at) ((void)0)
+#define HIDING_PLAYER_TIME(at, i, first, second) ((void)0)
+#define HIDING_NEXT_TIME(at, i, shown) ((void)0)
+#define HIDING_END_TIME(at) ((void)0)
+#define SPIKES_FREE_TIME(at, second, p, s, spikes, playerId) ((void)0)
+#else
+#define HIDING_START_TIME(at, s)                                                                                   \
+  do {                                                                                                             \
+    TIME(0x08020A1C + (at), 0x08020A72 + (at), (time_off_across((s)->x) ? 0x08020A89u : 0x08020A75u) + (at), IW,   \
+         IW, IW, IW, IW, EW, IW, IW, IW, IW, IW);                                                                  \
+    TIME_RANGE((s)->x, (s)->y, 0x08020A74 + (at), 0x08020A7C + (at), 1, 0x08020A7E + (at), 0x08020A86 + (at), 0,   \
+               0x08020A89u + (at), 0x08020AA1u + (at));                                                            \
+    if (!IS_OUT_OF_CAM_RANGE((s)->x, (s)->y)) TIME(0x08020AA0 + (at), 0x08020AA2 + (at), 0x08020AA5u + (at));      \
+  } while (0)
+#define HIDING_LEAVE_TIME(at) TIME(0x08020A88 + (at), 0x08020A92 + (at), 0x08001621u, IW, EW, IW)
+#define HIDING_LEFT_TIME(at)                                                                                       \
+  do {                                                                                                             \
+    TIME(0x08020A94 + (at), 0x08020A94 + (at), 0x08020B03u + (at));                                                \
+    TIME(0x08020B02 + (at), 0x08020B0C + (at), BACK);                                                              \
+  } while (0)
+#define HIDING_PLAYER_TIME(at, i, first, second)                                                                   \
+  do {                                                                                                             \
+    TIME(0x08020AA4 + (at), 0x08020AAE + (at), (GRAVITY_IS_INVERTED ? 0x08020AD5u : 0x08020AB1u) + (at), IW);      \
+    if (!GRAVITY_IS_INVERTED) {                                                                                    \
+      TIME_PICK(i, 0x08020AB0 + (at), 0x08020AB4 + (at));                                                          \
+      TIME(0x08020AB8 + (at), 0x08020AC2 + (at), (first));                                                         \
+    } else {                                                                                                       \
+      TIME_PICK(i, 0x08020AD4 + (at), 0x08020AD8 + (at));                                                          \
+      TIME(0x08020ADC + (at), 0x08020AE6 + (at), (second));                                                        \
+    }                                                                                                              \
+  } while (0)
+#define HIDING_NEXT_TIME(at, i, shown)                                                                             \
+  do {                                                                                                             \
+    int more_ = (i) + 1 < (s8)gUnknown_03005088;                                                                   \
+    if (!GRAVITY_IS_INVERTED) TIME(0x08020AC4 + (at), 0x08020AC4 + (at), 0x08020AE9u + (at));                      \
+    TIME(0x08020AE8 + (at), 0x08020AF6 + (at), (more_ ? 0x08020AA5u : 0x08020AF9u) + (at), IW);                    \
+    if (!more_) TIME(0x08020AF8 + (at), 0x08020AFA + (at), ((shown) ? 0x08020AFDu : 0x08020B03u) + (at));          \
+    if (!more_ && (shown)) TIME(0x08020AFC + (at), 0x08020B00 + (at), 0x08004159u);                                \
+  } while (0)
+#define HIDING_END_TIME(at) TIME(0x08020B02 + (at), 0x08020B0C + (at), BACK)
+// SPIKES_LET_GO's, told before it: from `at`, and from `second` where it looks at who pushes them, which has the
+// compiler's own way there when it isn't 0x1C on
+#define SPIKES_FREE_TIME(at, second, p, s, spikes, playerId)                                                       \
+  do {                                                                                                             \
+    int on_ = ((p)->moveState & ON_TOP) != 0, here_ = (p)->unk28 == (u32)(s);                                      \
+    int pushed_ = ((spikes)->touched[playerId] & PUSHED) != 0;                                                     \
+    TIME((at), (at) + 8, on_ ? (at) + 0xB : (at) + 0x1D, IW);                                                      \
+    if (on_) TIME((at) + 0xA, (at) + 0xE, here_ ? (at) + 0x11 : (at) + 0x1D, IW);                                  \
+    if (on_ && here_) TIME((at) + 0x10, (at) + 0x1A, (at) + 0x1D, IW);                                             \
+    if ((second) != (at) + 0x1C) {                                                                                 \
+      TIME((at) + 0x1C, (at) + 0x1C + (((at) & 0xFF) == 0xFA ? 4 : 2), (second) + 1);                              \
+      TIME((second), (second) + 0xE, pushed_ ? (second) + 0x11 : (second) + 0x1D, IW);                             \
+      if (pushed_) TIME((second) + 0x10, (second) + 0x1A, (second) + 0x1D, IW, IW, IW);                            \
+    } else {                                                                                                       \
+      TIME((second), (second) + 0x12, pushed_ ? (second) + 0x15 : (second) + 0x21, IW);                            \
+      if (pushed_) TIME((second) + 0x14, (second) + 0x1E, (second) + 0x21, IW, IW, IW);                            \
+    }                                                                                                              \
+  } while (0)
+#endif
+
 /** Task_Spikes_HidingUp, 0x08020A1C: a frame of the hiding spikes that point up: off the screen they go, and
  *  otherwise each player is checked against them, from above or, with the stage upside down, from below, and they're
  *  drawn while they're out of the ground. */
@@ -593,9 +660,12 @@ void Task_Spikes_HidingUp(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  HIDING_START_TIME(0, s);
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spikes->base.meX);
+    HIDING_LEAVE_TIME(0);
     TaskDestroy(gCurTask);
+    HIDING_LEFT_TIME(0);
     return;
   }
 
@@ -603,16 +673,19 @@ void Task_Spikes_HidingUp(void) {
     bool32 shown;
     i = 0;
     do {
+      HIDING_PLAYER_TIME(0, i, 0x08020EFDu, 0x080211D9u);
       if (!GRAVITY_IS_INVERTED) {
         shown = HidingSpikesHurtFromAbove(s, me, spikes, PLAYER(i), &risen);
       } else {
         shown = HidingSpikesHurtFromBelow(s, me, spikes, PLAYER(i), &risen);
       }
+      HIDING_NEXT_TIME(0, i, shown);
     } while (++i < (s8)gUnknown_03005088);
 
     if (shown) {
       DisplaySprite(s);
     }
+    HIDING_END_TIME(0);
   }
 }
 
@@ -667,9 +740,12 @@ void Task_Spikes_HidingDown(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  HIDING_START_TIME(0x1F8, s);
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spikes->base.meX);
+    HIDING_LEAVE_TIME(0x1F8);
     TaskDestroy(gCurTask);
+    HIDING_LEFT_TIME(0x1F8);
     return;
   }
 
@@ -677,16 +753,19 @@ void Task_Spikes_HidingDown(void) {
     bool32 shown;
     i = 0;
     do {
+      HIDING_PLAYER_TIME(0x1F8, i, 0x080211D9u, 0x08020EFDu);
       if (!GRAVITY_IS_INVERTED) {
         shown = HidingSpikesHurtFromBelow(s, me, spikes, PLAYER(i), &risen);
       } else {
         shown = HidingSpikesHurtFromAbove(s, me, spikes, PLAYER(i), &risen);
       }
+      HIDING_NEXT_TIME(0x1F8, i, shown);
     } while (++i < (s8)gUnknown_03005088);
 
     if (shown) {
       DisplaySprite(s);
     }
+    HIDING_END_TIME(0x1F8);
   }
 }
 
@@ -811,19 +890,42 @@ bool32 HidingSpikesHurtFromAbove(struct Sprite *s, struct MapEntity *me, struct 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+#ifndef MATCHING
+  // (the same as `frame`, as the console's stack can't move a local that a macro names)
+  u32 clock = frame;
+#endif
+
+  TIME(0x08020EFC, 0x08020F5E, clock < 60 ? 0x08020F61u : 0x08020FA9u, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW);
+#ifndef MATCHING
+  if (frame >= 60) TIME(0x08020FA8, 0x08020FAA, clock < 62 ? 0x08020FADu : 0x08020FF7u);
+  if (frame >= 62) TIME(0x08020FF6, 0x08020FF8, clock < 64 ? 0x08020FFBu : 0x0802101Du);
+  if (frame >= 64) TIME(0x0802101C, 0x0802101E, clock < 124 ? 0x08021023u : 0x08021021u);
+  if (frame >= 124) TIME(0x08021020, 0x08021020, 0x0802111Fu);
+  if (frame >= 124) TIME(0x0802111E, 0x08021122, clock < 126 ? 0x08021125u : 0x08021177u);
+#endif
   if (frame < 60) {
+    SPIKES_FREE_TIME(0x08020F60u, 0x08020F7Cu, p, s, spikes, playerId);
     SPIKES_LET_GO(p, s, spikes, playerId);
+    TIME(0x08020F9C, 0x08020F9E, 0x080211C9u);
+    TIME(0x080211C8, 0x080211D6, BACK);
     return FALSE;
   } else if (frame < 62) {
+    SPIKES_FREE_TIME(0x08020FACu, 0x08020FC8u, p, s, spikes, playerId);
     SPIKES_LET_GO(p, s, spikes, playerId);
     s->graphics.anim = ANIM_SPIKES;
     s->variant = 0;
+    TIME(0x08020FE8, 0x08020FF4, 0x0802116Du, IW);
+    TIME(0x0802116C, 0x08021172, 0x080034CDu, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08021174, 0x08021174, 0x080211C7u);
   } else if (frame < 64) {
+    SPIKES_FREE_TIME(0x08020FFAu, 0x08021144u, p, s, spikes, playerId);
     SPIKES_LET_GO(p, s, spikes, playerId);
     s->graphics.anim = ANIM_SPIKES;
     s->variant = 1;
+    TIME(0x08021160, 0x08021172, 0x080034CDu, IW, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08021174, 0x08021174, 0x080211C7u);
   } else if (frame < 124) {
 #ifdef MATCHING
     // the console's compiler keeps what the solid check says in the register it answers in
@@ -834,59 +936,115 @@ bool32 HidingSpikesHurtFromAbove(struct Sprite *s, struct MapEntity *me, struct 
     u8 variant = s->variant;
     u8 pid = p->playerId;
 
+    TIME(0x08021022, 0x0802102E, variant != 2 ? 0x0802103Du : 0x08021031u, IW, IW);
+#ifndef MATCHING
+    if (variant == 2) TIME(0x08021030, 0x08021032, pid == 0 ? 0x080210E7u : 0x08021035u);
+    if (variant == 2 && pid != 0) TIME(0x08021034, 0x0802103A, *risen ? 0x0802103Du : 0x080210E7u, IW);
+#endif
     if (variant != 2 || (pid != 0 && *risen)) {
+      TIME(0x0802103C, 0x0802103E, pid != 0 ? 0x08021047u : 0x08021041u);
       if (pid == 0) {
         *risen = TRUE;
+        TIME(0x08021040, 0x08021044, 0x08021047u, IW);
       }
 
       s->graphics.anim = ANIM_SPIKES;
       s->variant = 2;
+      TIME(0x08021046, 0x08021054, 0x080034CDu, IW, IW);
       UpdateSpriteAnimation(s);
 
+      TIME(0x08021056, 0x08021060, 0x0800CE35u);
       if (Coll_Player_Entity_Intersection(s, worldX, worldY, p) == TOUCHING) {
         // the player's own box: left, top, right and bottom of where it is
         s8 box[4] = { -(p->unkE + 5), 1 - p->unkF, p->unkE + 5, p->unkF - 1 };
 
+        TIME(0x08021062, 0x08021068, 0x0802106Bu);
+        TIME(0x0802106A, 0x08021092, 0x0809B2C5u, IW, IW, IW, IW, IW, IW);
+        TIME_MEMCPY(IW, IW, 4);
+        TIME(0x08021094, 0x0802109E, GRAVITY_IS_INVERTED ? 0x080210BDu : 0x080210A1u, IW);
         if (!GRAVITY_IS_INVERTED) {
           p->y = (worldY + s->hitboxes[0].top - box[3]) << 8;
+          TIME(0x080210A0, 0x080210B6, 0x080210D3u, IW, IW);
         } else {
           p->y = (worldY + s->hitboxes[0].bottom + box[3]) << 8;
+          TIME(0x080210BC, 0x080210D0, 0x080210D3u, IW, IW);
         }
 
+        TIME(0x080210D2, 0x080210D6, 0x0802110Du, IW);
+        TIME(0x0802110C, 0x08021110, 0x0800C559u);
         if (Coll_DamagePlayer(p)) {
+          TIME(0x08021112, 0x08021114, 0x08021117u);
+          TIME(0x08021116, 0x0802111A, 0x080977E5u);
           m4aSongNumStart(SE_SPIKES);
+          TIME(0x0802111C, 0x0802111C, 0x080211C7u);
         }
+#ifndef MATCHING
+        else {
+          TIME(0x08021112, 0x08021114, 0x080211C7u);
+        }
+#endif
       } else {
+        TIME(0x08021062, 0x08021068, 0x080210D9u);
+        TIME(0x080210D8, 0x080210E2, 0x080096B1u);
         res = sub_80096B0(s, worldX, worldY, p);
 
+        TIME(0x080210E4, 0x080210E4, 0x08021105u);
+        TIME(0x08021104, 0x0802110A, (res & ON_TOP) ? 0x0802110Du : 0x080211C7u);
         if (res & ON_TOP) {
+          TIME(0x0802110C, 0x08021110, 0x0800C559u);
           if (Coll_DamagePlayer(p)) {
+            TIME(0x08021112, 0x08021114, 0x08021117u);
+            TIME(0x08021116, 0x0802111A, 0x080977E5u);
             m4aSongNumStart(SE_SPIKES);
+            TIME(0x0802111C, 0x0802111C, 0x080211C7u);
           }
+#ifndef MATCHING
+          else {
+            TIME(0x08021112, 0x08021114, 0x080211C7u);
+          }
+#endif
         }
       }
     } else {
+      TIME(0x080210E6, 0x080210F6, 0x080096B1u);
       res = sub_80096B0(s, worldX, worldY, p);
       spikes->touched[playerId] = res;
 
+      TIME(0x080210F8, 0x08021102, 0x08021105u, IW);
+      TIME(0x08021104, 0x0802110A, (res & ON_TOP) ? 0x0802110Du : 0x080211C7u);
       if (res & ON_TOP) {
+        TIME(0x0802110C, 0x08021110, 0x0800C559u);
         if (Coll_DamagePlayer(p)) {
+          TIME(0x08021112, 0x08021114, 0x08021117u);
+          TIME(0x08021116, 0x0802111A, 0x080977E5u);
           m4aSongNumStart(SE_SPIKES);
+          TIME(0x0802111C, 0x0802111C, 0x080211C7u);
         }
+#ifndef MATCHING
+        else {
+          TIME(0x08021112, 0x08021114, 0x080211C7u);
+        }
+#endif
       }
     }
   } else if (frame < 126) {
+    SPIKES_FREE_TIME(0x08021124u, 0x08021144u, p, s, spikes, playerId);
     SPIKES_LET_GO(p, s, spikes, playerId);
     s->graphics.anim = ANIM_SPIKES;
     s->variant = 1;
+    TIME(0x08021160, 0x08021172, 0x080034CDu, IW, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08021174, 0x08021174, 0x080211C7u);
   } else {
+    SPIKES_FREE_TIME(0x08021176u, 0x08021192u, p, s, spikes, playerId);
     SPIKES_LET_GO(p, s, spikes, playerId);
     s->graphics.anim = ANIM_SPIKES;
     s->variant = 0;
+    TIME(0x080211B2, 0x080211C4, 0x080034CDu, IW, IW);
     UpdateSpriteAnimation(s);
   }
 
+  TIME(0x080211C6, 0x080211D6, BACK);
   return TRUE;
 }
 

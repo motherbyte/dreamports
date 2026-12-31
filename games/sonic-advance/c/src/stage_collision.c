@@ -1,8 +1,12 @@
 // The stage's collision with walls and with objects that Secret Base's parts first need: how wide a tile's wall is in
 // a row, and how the player meets a gate.
 #include "stage_init.h"
-#include "time.h"
+#include "time_memcpy.h"
+#include "time_objects.h"
 #include "extra_hooks.h"
+#ifndef MATCHING
+#include "stack.h"
+#endif
 
 /** sub_803FC64, 0x0803FC30: how wide the wall is in the row of the tile at a place, with the tile flipped as its
  *  metatile says, and the platforms one passes through left out when asked: sa2__sub_801EC3C's height, across. */
@@ -96,6 +100,10 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
   s32 wholePixels = 0xFFFFFF00;
 #ifndef MATCHING
   u32 sAt = (u32)s;
+  // the tops of the object's box and the player's, which the original still has in r6 and r5 as the player lands
+  s32 objectTop = y + s->hitboxes[0].top, playerTop = (p->y >> 8) + player->top;
+
+  gba_stack_store(0, inverted, 4);
 
   // the original's test of whether the boxes meet, a side at a time: across, then down
   {
@@ -128,6 +136,8 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
     }
 
     if (across) {
+      // (where the box's top is, which the original keeps in its frame)
+      gba_stack_store(4, gba_stack_address((uint32_t)(uintptr_t)&s->hitboxes[0].top), 4);
       beyond = top0 > top1;
       TIME(0x0800C9B0, 0x0800C9CC, beyond ? 0x0800C9E9 : 0x0800C9CF, sAt, IW, IW);
       if (!beyond) {
@@ -295,6 +305,11 @@ bool32 sub_800C934(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 stood
 #endif
     if (p->character != 2 || ((s8)p->unk3D != 1 && (s8)p->unk3D != 3)) {
       TIME(0x0800CB24, 0x0800CB28, 0x08042815);
+#ifndef MATCHING
+      // (what PlayerLand saves of this function's r5 and r6)
+      gba_stack_store(-12, playerTop, 4);
+      gba_stack_store(-8, objectTop, 4);
+#endif
       PlayerLand(p);
       TIME(0x0800CB2A, 0x0800CB2C, 0x0800CB2F, IW, IW);
       p->speedGroundX = p->speedAirX;
@@ -568,6 +583,15 @@ bool32 sub_800CBBC(struct Sprite *s, s32 x, s32 y, struct Box *player, u32 unuse
   return FALSE;
 }
 
+#ifndef MATCHING
+// What a test of a solid object saves of its caller's registers under the caller's frame: r10, r5 and r6, which hold the
+// object's place in one form or another
+#define SOLID_SAVES(r10, r5, r6)       \
+  (gba_stack_store(-24, (r10), 4),     \
+   gba_stack_store(-16, (u32)(r5), 4), \
+   gba_stack_store(-12, (u32)(r6), 4))
+#endif
+
 /** sub_80096B0, 0x080096B0: a solid object's sprite at a place against a player who is alive: stood on, when they
  *  come down on it, or else pushed out of its side, or else held under or over it. One who stood on it and no
  *  longer does is in the air again. It answers what the object says of the player. */
@@ -621,15 +645,22 @@ u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   TIME(0x0800975C, 0x08009768, inAir ? 0x0800976B : 0x08009783);
 #ifndef MATCHING
   if (inAir) TIME(0x0800976A, 0x0800977C, 0x0800C935);
+  SOLID_SAVES((u16)y, y << 16, x << 16);
 #endif
   if (!inAir || !sub_800C934(s, x, y, (struct Box *)whole, stoodOn, p, &result)) {
 #ifndef MATCHING
     if (inAir) TIME(0x0800977E, 0x08009780, 0x08009783);
 #endif
     TIME(0x08009782, 0x08009798, 0x0800CBBD);
+#ifndef MATCHING
+    SOLID_SAVES((u16)y, y, x);
+#endif
     if (!sub_800CBBC(s, x, y, (struct Box *)body, stoodOn, p, &result)) {
       TIME(0x0800979A, 0x0800979C, 0x0800979F);
       TIME(0x0800979E, 0x080097B0, 0x0800C935);
+#ifndef MATCHING
+      SOLID_SAVES((u16)y, y, x);
+#endif
       if (!sub_800C934(s, x, y, (struct Box *)whole, stoodOn, p, &result)) {
         TIME(0x080097B2, 0x080097B4, 0x080097B7);
         TIME(0x080097B6, 0x080097BA, stoodOn ? 0x080097BD : 0x080097D3);
@@ -674,21 +705,33 @@ u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   bool32 hit = FALSE;
 
-  if (p->character != CHARACTER_AMY) {
-    TIME(0x0800A768, 0x0800A78A, 0x0800A843u, IW);
-    TIME(0x0800A842, 0x0800A84C, BACK);
+#ifndef MATCHING
+  TIME(0x0800A768, 0x0800A78A, p->character != CHARACTER_AMY ? 0x0800A843u : 0x0800A78Du, IW);
+  if (p->character == CHARACTER_AMY) {
+    int swings = (u8)(p->unk40 - AMY_HAMMER_FIRST) <= AMY_HAMMER_LAST - AMY_HAMMER_FIRST;
+
+    TIME(0x0800A78C, 0x0800A79A, swings ? 0x0800A79Du : 0x0800A843u, IW);
+    if (swings) {
+      TIME(0x0800A79C, 0x0800A7AA, p->bodySprite->s.hitboxes[1].index == -1 ? 0x0800A843u : 0x0800A7ADu, IW, IW);
+      if (p->bodySprite->s.hitboxes[1].index != -1)
+        TIME_BOXES(0x0800A7AC, 0x20, 0x1E, 0x0800A843u, x, y, s->hitboxes[0], p->x >> 8, p->y >> 8,
+                   p->bodySprite->s.hitboxes[1]);
+    }
   }
+#endif
   if (p->character == CHARACTER_AMY) {
     if (p->unk40 == AMY_HAMMER_FIRST || p->unk40 == AMY_HAMMER_FIRST + 1 || p->unk40 == AMY_HAMMER_FIRST + 2
         || p->unk40 == AMY_HAMMER_LAST) {
       if (p->bodySprite->s.hitboxes[1].index != -1) {
         if (BOXES_MEET(x, y, s->hitboxes[0], p->x >> 8, p->y >> 8, p->bodySprite->s.hitboxes[1])) {
           hit = TRUE;
+          TIME(0x0800A83E, 0x0800A840, 0x0800A843u);
         }
       }
     }
   }
 
+  TIME(0x0800A842, 0x0800A84C, BACK);
   return hit;
 }
 
@@ -929,6 +972,122 @@ u32 Coll_Player_Spring_Sideways(struct Sprite *s, s16 x, s16 y, struct StagePlay
   return result;
 }
 
+#ifndef MATCHING
+// (for the console's time: Coll_Player_Itembox's way through, all but its call and what comes after it)
+static void itembox_time(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p, const s8 *body, const s8 *whole) {
+  static const struct TimeWay ways[] = {
+    { 0x0800AC80, 0x0800ACA0, 3, 0x0800ACA2, 0x0800ACB2, 1, 0x0800ACB4, 0x0800ACB6, 0, 0x0800ACB8, 0x0800ACC8, 1, 0,
+      0x0800ACCA, 0x0800AD36 },
+    { 0x0800ACCA, 0x0800ACEC, 3, 0x0800ACEE, 0x0800ACFE, 1, 0x0800AD00, 0x0800AD02, 0, 0x0800AD04, 0x0800AD14, 1, 0,
+      0x0800AD16, 0x0800AD36 },
+    { 0x0800AD40, 0x0800ADB4, 6, 0x0800ADB6, 0x0800ADC0, 0, 0x0800ADC2, 0x0800ADC4, 0x0800ADC6, 0x0800ADC8, 0x0800ADD6,
+      1, 0x0800ADD8, 0x0800ADDA, 0x0800AEF8 },
+    { 0x0800ADDA, 0x0800ADF6, 3, 0x0800ADF8, 0x0800AE04, 1, 0x0800AE06, 0x0800AE08, 0x0800AE0A, 0x0800AE0C, 0x0800AE18,
+      1, 0, 0x0800AE1A, 0x0800AEF8 },
+    { 0x0800AEF8, 0x0800AF12, 2, 0x0800AF14, 0x0800AF20, 1, 0x0800AF22, 0x0800AF24, 0, 0x0800AF26, 0x0800AF34, 1, 0,
+      0x0800AF36, 0x0800AFCA },
+    { 0x0800AF36, 0x0800AF50, 3, 0x0800AF52, 0x0800AF5E, 1, 0x0800AF60, 0x0800AF62, 0, 0x0800AF64, 0x0800AF72, 1, 0,
+      0x0800AF74, 0x0800AFCA },
+  };
+  const s8 *box = (const s8 *)&s->hitboxes[0].left, *attack = (const s8 *)&p->bodySprite->s.hitboxes[1].left;
+  s32 px = p->x >> 8, py = p->y >> 8;
+  s32 middleX = x + ((s->hitboxes[0].left + s->hitboxes[0].right) >> 1);
+  s32 middleY = y + ((s->hitboxes[0].top + s->hitboxes[0].bottom) >> 1);
+  int none = s->hitboxes[0].index == -1, dead = (p->moveState & 0x80) != 0, air = (p->moveState & 2) != 0;
+  int inverted = (gStageFlags & 0x80) != 0;
+  s16 speedAirY = p->speedAirY;
+
+  TIME(0x0800AC56, 0x0800AC64, none ? 0x0800AC67u : 0x0800AC69u, IW);
+  if (none) {
+    TIME(0x0800AC66, 0x0800AC66, 0x0800AE69u);
+    TIME(0x0800AE68, 0x0800AE6A, 0x0800AFCDu);
+    TIME(0x0800AFCC, 0x0800AFDA, BACK);
+    return;
+  }
+  TIME(0x0800AC68, 0x0800AC72, dead ? 0x0800AC75u : 0x0800AC77u, IW);
+  if (dead) {
+    TIME(0x0800AC74, 0x0800AC74, 0x0800AE69u);
+    TIME(0x0800AE68, 0x0800AE6A, 0x0800AFCDu);
+    TIME(0x0800AFCC, 0x0800AFDA, BACK);
+    return;
+  }
+  TIME(0x0800AC76, 0x0800AC7E, p->bodySprite->s.hitboxes[1].index == -1 ? 0x0800AD37u : 0x0800AC81u, IW, IW);
+  if (p->bodySprite->s.hitboxes[1].index != -1
+      && time_way(&ways[0], x + box[0], x + box[2], px + attack[0], px + attack[2])
+      && time_way(&ways[1], y + box[1], y + box[3], py + attack[1], py + attack[3])) {
+    TIME(0x0800AD16, 0x0800AD24, air ? 0x0800AD29u : 0x0800AD27u);
+    if (!air) {
+      TIME(0x0800AD26, 0x0800AD26, 0x0800AFCBu);
+      goto end;
+    }
+    TIME(0x0800AD28, 0x0800AD30, speedAirY > 0 ? 0x0800AD33u : 0x0800AD37u, IW, IW);
+    if (speedAirY > 0) {
+      speedAirY = -speedAirY;
+      TIME(0x0800AD32, 0x0800AD34, 0x0800AD37u, IW);
+    }
+  }
+  TIME(0x0800AD36, 0x0800AD3C, air ? 0x0800AD41u : 0x0800AD3Fu);
+  if (!air) {
+    TIME(0x0800AD3E, 0x0800AD3E, 0x0800AFCBu);
+    goto end;
+  }
+  if (time_way(&ways[2], x + box[0], x + box[2], px + whole[0], px + whole[2])
+      && time_way(&ways[3], y + box[1], y + box[3], py + whole[1], py + whole[3])) {
+    int above = inverted ? py >= middleY : py <= middleY;
+
+    TIME(0x0800AE1A, 0x0800AE24, inverted ? 0x0800AE35u : 0x0800AE27u, IW);
+    if (inverted) {
+      TIME(0x0800AE34, 0x0800AE3A, above ? 0x0800AE3Du : 0x0800AE8Du);
+    } else {
+      TIME(0x0800AE26, 0x0800AE2C, above ? 0x0800AE3Du : 0x0800AE2Fu);
+      if (!above) TIME(0x0800AE2E, 0x0800AE2E, 0x0800AE8Du);
+    }
+    if (above) {
+      TIME(0x0800AE3C, 0x0800AE48, p->character == 1 ? 0x0800AE4Bu : 0x0800AE6Du, IW);
+      if (p->character == 1) {
+        TIME(0x0800AE4A, 0x0800AE56, (s8)p->unk3D != 0 ? 0x0800AE59u : 0x0800AE6Du, IW);
+        if ((s8)p->unk3D != 0) {
+          TIME(0x0800AE58, 0x0800AE66, 0x080096B1u);
+          return;
+        }
+      }
+      TIME(0x0800AE6C, 0x0800AE74, speedAirY >= 0 ? 0x0800AE79u : 0x0800AE77u, IW, IW);
+      if (speedAirY < 0) {
+        TIME(0x0800AE76, 0x0800AE76, 0x0800AFCBu);
+      } else {
+        TIME(0x0800AE78, 0x0800AE82, speedAirY > 0 ? 0x0800AE87u : 0x0800AE85u);
+        if (speedAirY > 0) TIME(0x0800AE86, 0x0800AE8A, 0x0800AFCBu, IW);
+        else TIME(0x0800AE84, 0x0800AE84, 0x0800AFCBu);
+      }
+    } else {
+      TIME(0x0800AE8C, 0x0800AE92, speedAirY < 0 ? 0x0800AE97u : 0x0800AE95u, IW);
+      if (speedAirY >= 0) {
+        TIME(0x0800AE94, 0x0800AE94, 0x0800AFCBu);
+      } else {
+        TIME(0x0800AE96, 0x0800AEA2, inverted ? 0x0800AEC9u : 0x0800AEA5u, IW, IW);
+        if (inverted) TIME(0x0800AEC8, 0x0800AEE6, 0x0800AEE9u, IW, IW, IW);
+        else TIME(0x0800AEA4, 0x0800AEC2, 0x0800AEE9u, IW, IW, IW);
+        TIME(0x0800AEE8, 0x0800AEF2, 0x0800AFCBu);
+      }
+    }
+  } else if (time_way(&ways[4], x + box[0], x + box[2], px + body[0], px + body[2])
+             && time_way(&ways[5], y + box[1], y + box[3], py + body[1], py + body[3])) {
+    TIME(0x0800AF74, 0x0800AF7C, px > middleX ? 0x0800AFA3u : 0x0800AF7Fu);
+    if (px <= middleX) {
+      TIME(0x0800AF7E, 0x0800AF84, p->speedAirX > 0 ? 0x0800AF87u : 0x0800AFCBu, IW);
+      if (p->speedAirX > 0) TIME(0x0800AF86, 0x0800AFA0, 0x0800AFC7u, IW, IW, IW);
+    } else {
+      TIME(0x0800AFA2, 0x0800AFA8, p->speedAirX < 0 ? 0x0800AFABu : 0x0800AFCBu, IW);
+      if (p->speedAirX < 0) TIME(0x0800AFAA, 0x0800AFC4, 0x0800AFC7u, IW, IW, IW);
+    }
+    if (px <= middleX ? p->speedAirX > 0 : p->speedAirX < 0) TIME(0x0800AFC6, 0x0800AFC8, 0x0800AFCBu, IW);
+  }
+end:
+  TIME(0x0800AFCA, 0x0800AFCA, 0x0800AFCDu);
+  TIME(0x0800AFCC, 0x0800AFDA, BACK);
+}
+#endif
+
 /** Coll_Player_Itembox, 0x0800ABEC: an item box's sprite at a place against a player who is alive. A player whose
  *  attack box touches it opens it, 0x20, bouncing back up if they were falling. In the air, one who comes down on
  *  it opens it too, 8, and bounces, though Tails flying stands on it instead; one who comes up under it stops
@@ -940,6 +1099,13 @@ u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
   u32 result;
   s32 middleX;
 
+  TIME(0x0800ABEC, 0x0800AC32, 0x0809B2C5u, IW, IW, IW, IW, IW, IW);
+  TIME_MEMCPY(IW, IW, 4);
+  TIME(0x0800AC34, 0x0800AC54, 0x0809B2C5u, IW, IW, IW, IW, IW, IW);
+  TIME_MEMCPY(IW, IW, 4);
+#ifndef MATCHING
+  itembox_time(s, x, y, p, body, whole);
+#endif
   result = 0;
   if (s->hitboxes[0].index == -1) {
     return result;
@@ -970,6 +1136,8 @@ u32 Coll_Player_Itembox(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p) {
         if ((!(gStageFlags & 0x80) && (p->y >> 8) <= middleY) || ((gStageFlags & 0x80) && (p->y >> 8) >= middleY)) {
           if (p->character == 1 && (s8)p->unk3D != 0) {
             sub_80096B0(s, x, y, p);
+            TIME(0x0800AE68, 0x0800AE6A, 0x0800AFCDu);
+            TIME(0x0800AFCC, 0x0800AFDA, BACK);
             return 0;
           } else if (p->speedAirY >= 0) {
             result |= 8;

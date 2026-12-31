@@ -7,6 +7,7 @@
 #include "task.h"
 #include "pierrot.h"
 #include "extra_hooks.h"
+#include "time_pierrot.h"
 
 u32 Coll_Player_Enemy_Attack(struct Sprite *s, s16 x, s16 y);
 u32 Coll_DamagePlayer(struct StagePlayer *p);
@@ -95,6 +96,26 @@ void CreateEntity_Pierrot(struct MapEntity *me, u16 regionX, u16 regionY, u8 id)
   UpdateSpriteAnimation(s);
 }
 
+// (for the console's time: what each choice of the Pierrot's task came to, `beaten` whether the player beat it)
+#define PIERROT_TIME(beaten)                                                                                                                   \
+  TIME_WALK(pierrotRuns, at,                                                                                                                   \
+            TIME_PLACE(fromX, fromY, s->x, s->y) | TIME_IF(PIERROT_DEAD, gStagePlayer.moveState & MOVESTATE_DEAD)                              \
+             | TIME_IF(PIERROT_HAS_BALL, s->hitboxes[1].index != -1)                                                                           \
+             | TIME_IF(PIERROT_X_PAST, BOX_LEFT(worldX, s->hitboxes[1]) > BOX_LEFT(gStagePlayer.x >> 8, gUnknown_03005BE0.s.hitboxes[0]))      \
+             | TIME_IF(PIERROT_X_REACHES, BOX_RIGHT(worldX, s->hitboxes[1]) >= BOX_LEFT(gStagePlayer.x >> 8, gUnknown_03005BE0.s.hitboxes[0])) \
+             | TIME_IF(PIERROT_X_SHORT, BOX_LEFT(worldX, s->hitboxes[1]) < BOX_LEFT(gStagePlayer.x >> 8, gUnknown_03005BE0.s.hitboxes[0]))     \
+             | TIME_IF(PIERROT_X_MISSED, BOX_RIGHT(gStagePlayer.x >> 8, gUnknown_03005BE0.s.hitboxes[0]) < BOX_LEFT(worldX, s->hitboxes[1]))   \
+             | TIME_IF(PIERROT_Y_PAST, BOX_TOP(worldY, s->hitboxes[1]) > BOX_TOP(gStagePlayer.y >> 8, gUnknown_03005BE0.s.hitboxes[0]))        \
+             | TIME_IF(PIERROT_Y_REACHES, BOX_BOTTOM(worldY, s->hitboxes[1]) >= BOX_TOP(gStagePlayer.y >> 8, gUnknown_03005BE0.s.hitboxes[0])) \
+             | TIME_IF(PIERROT_Y_SHORT, BOX_TOP(worldY, s->hitboxes[1]) < BOX_TOP(gStagePlayer.y >> 8, gUnknown_03005BE0.s.hitboxes[0]))       \
+             | TIME_IF(PIERROT_Y_MISSED, BOX_BOTTOM(gStagePlayer.y >> 8, gUnknown_03005BE0.s.hitboxes[0]) < BOX_TOP(worldY, s->hitboxes[1]))   \
+             | TIME_IF(PIERROT_CURLED, gStagePlayer.moveState & MOVESTATE_SPIN_ATTACK)                                                         \
+             | TIME_IF(PIERROT_LEFT, gStagePlayer.moveState & MOVESTATE_FACING_LEFT)                                                           \
+             | TIME_IF(PIERROT_RIGHT_SPEED, gStagePlayer.speedGroundX > 0)                                                                     \
+             | TIME_IF(PIERROT_LEFT_SPEED, gStagePlayer.speedGroundX < 0) | TIME_IF(PIERROT_BEATEN, beaten)                                    \
+             | TIME_IF(PIERROT_AT_START, (pierrot->rolled >> 8) <= (s8)me->d[0] * 8)                                                           \
+             | TIME_IF(PIERROT_AT_END, (pierrot->rolled >> 8) >= ((s8)me->d[0] + me->d[2]) * 8))
+
 /** Task_Pierrot, 0x0806DA88: the Pierrot rolling along its stretch, kept on the ground, and turning at either end.
  *  While the player is alive, its ball hurts them when it touches their body, unless they're curled up, which throws
  *  them back the way they came instead, and the player can beat it. It goes once its place and its sprite are both
@@ -121,9 +142,12 @@ void Task_Pierrot(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x0806DA88);
+  PIERROT_TIME(FALSE);
   if (IS_OUT_OF_DISPLAY_RANGE(fromX, fromY) && IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, pierrot->base.meX);
     TaskDestroy(gCurTask);
+    PIERROT_TIME(FALSE);
     return;
   }
 
@@ -184,18 +208,23 @@ void Task_Pierrot(void) {
 #endif
         } else {
           Coll_DamagePlayer(&gStagePlayer);
+          PIERROT_TIME(FALSE);
         }
       }
     }
 
     if (Coll_Player_Enemy_Attack(s, worldX, worldY)) {
+      PIERROT_TIME(TRUE);
       TaskDestroy(gCurTask);
+      PIERROT_TIME(TRUE);
       return;
     }
+    PIERROT_TIME(FALSE);
   }
 
   pierrot->groundY += EntitySensorCast(worldY, worldX, 1, 8, rotation, CODE(GetTileHeightAndRotation));
 
+  PIERROT_TIME(FALSE);
   if ((pierrot->rolled >> 8) <= (s8)me->d[0] * 8) {
     pierrot->speed = PIERROT_SPEED;
     s->frameFlags |= SPRITE_FLIP_X;
@@ -205,5 +234,7 @@ void Task_Pierrot(void) {
   }
 
   UpdateSpriteAnimation(s);
+  PIERROT_TIME(FALSE);
   DisplaySprite(s);
+  PIERROT_TIME(FALSE);
 }

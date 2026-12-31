@@ -1073,17 +1073,24 @@ void PlayerSetHeight(struct StagePlayer *p, s32 height) {
   }
 
   rot = p->unk14;
+  TIME(0x08045146, 0x08045152, (gStageFlags & 0x80) ? 0x08045155u : 0x08045167u, IW, IW);
   if (gStageFlags & 0x80) {
     rot += 64;
     rot = -rot;
     rot -= 64;
+    TIME(0x08045154, 0x08045164, 0x08045167u);
   }
 
+  TIME(0x08045166, 0x0804516C, 0x0804516Fu);
+  TIME(0x0804516E, 0x08045170, rot == 0 ? 0x0804517Du : 0x08045173u);
   if ((s32)(rot + 32) > 0) {
     if (rot != 0) {
       rot = (rot + 32) - 1;
+      TIME(0x08045172, 0x08045174, 0x08045185u);
+      TIME(0x08045184, 0x08045188, 0x0804518Du);
     } else {
       rot = 32;
+      TIME(0x0804517C, 0x0804517E, 0x0804518Du);
     }
   } else {
     if (rot != 0) {
@@ -1093,6 +1100,23 @@ void PlayerSetHeight(struct StagePlayer *p, s32 height) {
     }
   }
 
+#ifndef MATCHING
+  {
+    int turn = rot >> 6;
+
+    TIME(0x0804518C, 0x08045190, turn == 1 ? 0x080451C7u : 0x08045193u);
+    if (turn != 1) TIME(0x08045192, 0x08045194, turn > 1 ? 0x0804519Du : 0x08045197u);
+    if (turn == 0) TIME(0x08045196, 0x08045198, 0x080451A7u);
+    if (turn > 1) TIME(0x0804519C, 0x0804519E, turn == 2 ? 0x080451B7u : 0x080451A1u);
+    if (turn == 3) TIME(0x080451A0, 0x080451A2, 0x080451D5u);
+    if (turn == 0) TIME(0x080451A6, 0x080451B4, 0x080451E3u, IW, IW, IW);
+    if (turn == 2) TIME(0x080451B6, 0x080451C4, 0x080451E3u, IW, IW, IW);
+    if (turn == 1) TIME(0x080451C6, 0x080451D2, 0x080451E1u, IW, IW);
+    if (turn == 3) TIME(0x080451D4, 0x080451DE, 0x080451E1u, IW, IW);
+    if (turn & 1) TIME(0x080451E0, 0x080451E0, 0x080451E3u, IW);
+    TIME(0x080451E2, 0x080451E6, BACK);
+  }
+#endif
   switch (rot >> 6) {
     case 0:
       p->y -= (height - p->unkF) << 8;
