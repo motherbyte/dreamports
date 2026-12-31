@@ -1,5 +1,8 @@
 // The link cable.
 #include "multi_sio.h"
+#ifndef MATCHING
+#include "link.h"
+#endif
 #include "time.h"
 
 /** MultiSioInit, 0x08006C60: the serial port in multi-player mode, its work area emptied, the code its interrupt runs
@@ -110,5 +113,8 @@ void MultiSioIntr(void) {
     REG_WRITE16(REG_TM3CNT_H, 0);
     REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) | SIO_ENABLE);
     REG_WRITE16(REG_TM3CNT_H, 0xC0);
+#ifndef MATCHING
+    gba_link_timer();
+#endif
   }
 }

@@ -84,7 +84,10 @@ export async function loadGame(url, rom, { save = null, query = globalThis.locat
     dreamportsProof.memory = held;
   }
   // `next`, when given, is what the frame's V-blank finds held (input.js nextGbaKeys), for gba_vblank_keys
-  return { game, video, sound, step: (keys, next) => { if (next !== undefined) game.dp_vblank_keys(next); game.dp_step(keys); sound.frameDone(); } };
+  // a frame that stops partway through for the link cable goes on with goOn (link.js), with the same buttons
+  let buttons = 0;
+  const run = () => { game.dp_step(buttons); if (!game.dp_link_waits()) sound.frameDone(); };
+  return { game, video, sound, step: (keys, next) => { if (next !== undefined) game.dp_vblank_keys(next); buttons = keys; run(); }, goOn: run };
 }
 
 // a game that plays no sound: its calls stay with it, and nothing hears them

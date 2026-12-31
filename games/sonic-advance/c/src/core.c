@@ -4,6 +4,9 @@
 #include "screen.h"
 #include "task.h"
 #include "time.h"
+#ifndef MATCHING
+#include "link.h"
+#endif
 
 /** EngineInit, 0x080003EC: the engine from power-on. The console's wait states, the screen and every list the engine
  *  keeps emptied, the interrupt handler copied to the fast work memory, the sound, the task list, the heaps, the save
@@ -184,6 +187,7 @@ void EngineMainLoop(void) {
     // (the frame's work is timed where the recording goes: the sound each frame, no link cable)
     gExecSoundMain = FALSE;
 #ifndef MATCHING
+    gba_link_busy();
     if (!(gFlags & FLAGS_UPDATE_WITH_CPU_SET)) TIME(0x080008A4, 0x080008B8, 0x080977D9, IW, IW);
 #endif
     // the call on the same line for both compilers, so the console's stack pairs the Dreamport's with the console's
