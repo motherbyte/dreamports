@@ -33,6 +33,11 @@ __attribute__((noinline)) void kit_wait_frame(void) {
   waits_stack_set(ours);
 }
 
+// Nothing waits partway through its frame here: only a linked game does, for its cable, and a recording that links
+// consoles is always played by the build with the pass (playsQuickly).
+void kit_pause(void) { __builtin_trap(); }
+int kit_frame_paused(void) { return 0; }
+
 #define KEPT_BYTES 65536
 #define STACK_BYTES 262144
 // `kept` is where pause.c's pass puts values away: asked for here too, so what's asked for after it is where it is there
