@@ -63,7 +63,8 @@ export function stackOf(wordAt, f) {
 
 /**
  * How long what a function keeps at `at` on its stack surely is, at the least, `stack` as stackOf has it: up to the
- * last byte that can only be of the thing there. Those are the bytes it writes and never reads itself, those it never
+ * last byte that can only be of the thing there. Those are the bytes it writes and never reads itself, past the first
+ * quadword only when nothing before them is left untouched, as another thing may start after a gap; those it never
  * touches that are `written`, by a function it calls, and those `unwritten` that were read all the same, as only a
  * function called through a pointer left them, each a test of a byte. It goes up to the next place whose address the
  * function takes. That one is another thing's when it starts a quadword, and otherwise only when nothing runs on from it
@@ -78,12 +79,15 @@ export function leastAt(stack, at, { written = () => false, unwritten = () => fa
     if (!Array.from({ length: Math.max(0, next - line) }, (_, n) => line + n).some(given)) break;
     end = next;
   }
-  let least = 0;
+  let least = 0, whole = true;
   for (let line = at - (at % LINE); line < end; line += LINE) {
     const bytes = Array.from({ length: LINE }, (_, n) => line + n).filter(n => n >= at && n < end);
     // past its first quadword, one the function reads itself may be another thing's, and so may all after it
     if (line > at && bytes.some(n => read.has(n) && !unwritten(n))) break;
-    for (const n of bytes) if (given(n) || (wrote.has(n) && !read.has(n))) least = n + 1 - at;
+    for (const n of bytes) {
+      whole &&= given(n) || wrote.has(n) || read.has(n);
+      if (given(n) || (wrote.has(n) && !read.has(n) && (whole || line <= at))) least = n + 1 - at;
+    }
   }
   return least;
 }

@@ -30,8 +30,9 @@ test('the least a place on it holds', () => {
   assert.equal(least(['move $a1, $sp'], 0), 0, 'nothing says');
   assert.equal(least(['move $a1, $sp', ...store(0, 4, 8)], 0), 12, 'what it writes and never reads');
   assert.equal(least(['move $a1, $sp', 'addiu $a2, $sp, 4', ...store(0, 4)], 0), 4, 'up to the next place it takes');
-  assert.equal(least(['move $a1, $sp', ...store(0, 16, 20)], 0), 24, 'past its first quadword too');
-  assert.equal(least(['move $a1, $sp', ...store(0, 16, 20), load(16)], 0), 4, 'but not where it reads there itself, which may be another thing');
+  assert.equal(least(['move $a1, $sp', ...store(0, 4, 8, 12, 16, 20)], 0), 24, 'past its first quadword too');
+  assert.equal(least(['move $a1, $sp', ...store(0, 4, 8, 16, 20)], 0), 12, 'but not after a gap, where another thing may start');
+  assert.equal(least(['move $a1, $sp', ...store(0, 4, 8, 12, 16, 20), load(16)], 0), 16, 'nor where it reads there itself, which may be another thing');
   // a text whose room is given to another function, inside a longer thing: the compiler starts nothing long at 8
   const inside = ['move $a0, $sp', 'addiu $a1, $sp, 8'];
   assert.equal(least(inside, 0, { written: n => n < 40 }), 40, 'one that runs on past its quadword from inside another');
