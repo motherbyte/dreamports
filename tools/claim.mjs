@@ -1,23 +1,30 @@
 // npm run dp -- claim <issue's id or number> [--for <comment's id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>]:
 // claims a task with a `/claim` comment on its issue and resolves ownership deterministically from the issue's
 // comments (src/lib/claims-state.mjs). Works identically across GitHub, Codeberg, and Radicle with zero bots or
-// waiting. `--for issue` checks ownership of a New Dreamport issue without posting a comment.
+// waiting. `--for issue` checks ownership of a New Dreamport issue without posting a comment. A task that two people
+// opened at once has two issues, and whoever claims either first has it (#3069). It looks twice before it says a task is
+// yours, as another person's claim of the same moment can take the forge a moment to show.
 
 import { UPSTREAM } from './lib/github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './lib/forge.mjs';
 import { createGitHubDriver } from './lib/forge/github.mjs';
-import { field, isNewDreamport } from './lib/claims.mjs';
-import { resolveClaim } from '../src/lib/claims-state.mjs';
+import { field, isNewDreamport, twinsOf } from './lib/claims.mjs';
+import { resolveClaim, resolveTogether } from '../src/lib/claims-state.mjs';
 import { holdsTasks } from '../src/lib/pieces.mjs';
 import { holdsKitTasks } from '../src/lib/kits.mjs';
 
 const USAGE = 'Usage: npm run dp -- claim <issue\'s id or number> [--for <comment\'s id>|issue] [--repo <owner/name>] [--forge <github|codeberg|radicle>]';
 
+// how long `run` waits before it looks again at a claim it won, in milliseconds
+const SETTLES = 1500;
+const pause = ms => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
 /**
  * Claims an issue (or checks an existing claim / New Dreamport issue with `about`) deterministically using the
- * given forge adapter. Works identically across GitHub, Codeberg, and Radicle without any bot.
+ * given forge adapter. Works identically across GitHub, Codeberg, and Radicle without any bot. `settles` is how long it
+ * waits before it looks again at a claim that seems to have won, in milliseconds.
  */
-export function claimOnForge(forge, issueId, { about = null } = {}) {
+export function claimOnForge(forge, issueId, { about = null, settles = 0 } = {}) {
   const issue = forge.getIssue(issueId);
   if (!issue) throw new Error(`${forge.repo} has no issue #${issueId} to claim.`);
   if (holdsTasks(issue) || holdsKitTasks(issue)) {
@@ -61,16 +68,28 @@ export function claimOnForge(forge, issueId, { about = null } = {}) {
   }
 
   if (about === null) forge.addComment(issueId, '/claim');
-  const comments = forge.listComments(issueId);
-  const state = resolveClaim(issue, comments);
-  if (state.holder && state.holder.toLowerCase() === who.toLowerCase()) {
-    return { state: 'theirs', holder: state.holder, who, message: `#${issueId} is yours on ${forge.id}.` };
+  const idOf = each => String(each.id ?? each.number), folder = field(issue.body, 'Game folder')?.replace(/`/g, '').trim();
+  const look = () => {
+    const now = forge.getIssue(issueId) ?? issue;
+    const twins = twinsOf(now, folder ? forge.listIssues({ state: 'open', labels: [folder] }) : []);
+    return resolveTogether(now.state === 'closed' ? [now] : twins, each => forge.listComments(each.id ?? each.number));
+  };
+  const theirs = found => found.holder?.toLowerCase() === who.toLowerCase();
+  let state = look();
+  if (settles && (theirs(state) || !state.holder)) {
+    pause(settles);
+    state = look();
+  }
+  // the issue that stands for the task, when it isn't the one asked for
+  const twin = idOf(state.issue) === idOf(issue) ? null : `#${state.issue.number ?? state.issue.id}`;
+  if (theirs(state)) {
+    return { state: 'theirs', holder: state.holder, who, message: twin ? `#${issueId} is the same task as ${twin}, which is yours on ${forge.id}: go by ${twin}.` : `#${issueId} is yours on ${forge.id}.` };
   }
   return {
     state: 'taken',
     holder: state.holder,
     who,
-    message: `#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's @${state.holder}'s` : ''}. Re-run \`npm run dp -- find <game> --take\` to take the next free task.`,
+    message: `#${issueId} isn't yours on ${forge.id}${state.holder ? `: it's ${twin ? `the same task as ${twin}, which is ` : ''}@${state.holder}'s` : ''}. Re-run \`npm run dp -- find <game> --take\` to take the next free task.`,
   };
 }
 
@@ -106,13 +125,13 @@ export async function run(args) {
 
   let result;
   try {
-    result = claimOnForge(forge, issueId, { about });
+    result = claimOnForge(forge, issueId, { about, settles: SETTLES });
   } catch (error) {
     if (tier || chosenTier !== 'github' || repository !== UPSTREAM || process.env.DREAMPORTS_GH || /has no issue/.test(error.message)) throw error;
     const resolved = resolveLiveForge({ mode: 'write' });
     if (resolved.tier === 'github') throw error;
     console.log(`GitHub couldn't be reached (${error.message}); using live tier ${resolved.tier}.`);
-    result = claimOnForge(resolved.forge, issueId, { about });
+    result = claimOnForge(resolved.forge, issueId, { about, settles: SETTLES });
   }
   console.log(result.message);
   return 0;

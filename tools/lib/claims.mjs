@@ -5,8 +5,8 @@
 
 import { HOME_LEAD, UPSTREAM, api, apiAsync, graphqlAsync, setSignedInCache, useDirectHttp } from './github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './forge.mjs';
-import { effectiveAssignees, resolveClaim } from '../../src/lib/claims-state.mjs';
-import { holdsTasks, inReview } from '../../src/lib/pieces.mjs';
+import { byNumber, effectiveAssignees, resolveClaim, resolveTogether } from '../../src/lib/claims-state.mjs';
+import { holdsTasks, inReview, nameKey } from '../../src/lib/pieces.mjs';
 
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -27,11 +27,14 @@ export const isNewDreamport = issue => folderIn(issue) !== null && field(issue.b
 /**
  * Portable, sub-issue-free task discovery: selects a game's task issues from a flat list of forge issues
  * (by `### Game folder` or game label, excluding the lead New Dreamport issue and any legacy holder issues),
- * and enriches assignees deterministically from comments when no native assignee is set.
+ * and enriches assignees deterministically from comments when no native assignee is set. Open issues of one title are
+ * the same task, opened twice by two people at once, and come as one (#3069): the one that stands for it, with the
+ * numbers of them all as its `twins`, held by whoever claimed any of them first.
  */
 export function portablePiecesOf(issues, game, commentsByIssue = null, opts = {}) {
   const key = String(game).toLowerCase();
-  return [...issues]
+  const commentsFor = issue => (typeof commentsByIssue === 'function' ? commentsByIssue(issue) : commentsByIssue?.get(issue.id ?? issue.number)) ?? [];
+  const found = [...issues]
     .filter(issue => {
       if (issue.pull_request || isNewDreamport(issue) || holdsTasks(issue)) return false;
       const folder = folderIn(issue)?.toLowerCase();
@@ -39,14 +42,30 @@ export function portablePiecesOf(issues, game, commentsByIssue = null, opts = {}
       const hasLabel = (issue.labels ?? []).some(l => String(l.name ?? l).toLowerCase() === key);
       return hasLabel && /^Task:\s*/i.test(issue.title ?? '');
     })
-    .sort((a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number))))
+    .sort(byNumber);
+  const twins = Map.groupBy(found.filter(issue => issue.state === 'open'), issue => nameKey(issue.title));
+  return found
     .map(issue => {
+      const same = issue.state === 'open' ? twins.get(nameKey(issue.title)) : [issue];
+      if (same.length > 1) {
+        const { holder, issue: one } = resolveTogether(same, commentsFor, opts);
+        return one === issue ? { ...issue, assignees: holder ? [{ login: holder }] : [], twins: same.map(each => each.number ?? each.id) } : null;
+      }
       if (issue.state !== 'open' || !commentsByIssue) return issue;
       if ((issue.assignees ?? []).length && issue.comments === 0) return issue;
-      const comments = typeof commentsByIssue === 'function' ? commentsByIssue(issue) : (commentsByIssue.get(issue.id ?? issue.number) ?? []);
+      const comments = commentsFor(issue);
       if (!comments.length && (issue.assignees ?? []).length) return issue;
       return { ...issue, assignees: effectiveAssignees(issue, comments, opts) };
-    });
+    })
+    .filter(Boolean);
+}
+
+/** The open issues that are the same task as `issue`, itself first, from its game's `issues`: those of its title and its
+ *  game folder. One that names no game folder is only itself. */
+export function twinsOf(issue, issues) {
+  const game = folderIn(issue)?.toLowerCase(), id = each => String(each.id ?? each.number);
+  const same = each => !each.pull_request && each.state !== 'closed' && id(each) !== id(issue) && folderIn(each)?.toLowerCase() === game && nameKey(each.title) === nameKey(issue.title);
+  return [issue, ...(game ? issues.filter(same) : [])];
 }
 
 function mergeIssues(lists) {
@@ -307,6 +326,14 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
       return false;
     }
   };
+  // a task opened twice is in review whichever of its issues the pull request closes (#3069)
+  const withTwins = found => {
+    for (const { number, twins } of [...pieces.values()].flat()) {
+      const by = found.has(number) ? undefined : twins?.find(twin => found.has(twin));
+      if (by !== undefined) found.set(number, found.get(by));
+    }
+    return found;
+  };
   // the repository's open pull requests, drafts too, read once
   const openPulls = () => {
     pulls ??= activeForge ? activeForge.listProposals({ state: 'open' }) : (paginateGithub(`repos/${repository}/pulls?state=open`) ?? []);
@@ -388,7 +415,7 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
      */
     reviewing: () => {
       reviewing ??= inReview(openPulls(), activeForge ? activeForge.repo : repository);
-      return reviewing;
+      return withTwins(reviewing);
     },
     /**
      * The tasks with a draft pull request, Map(task → pull request): not in review, as a draft is still being made,
@@ -396,7 +423,7 @@ export function readClaims(repository = UPSTREAM, { forge = null, live = true, r
      */
     drafts: () => {
       drafts ??= inReview(openPulls().filter(pull => pull.draft).map(pull => ({ ...pull, draft: false })), activeForge ? activeForge.repo : repository);
-      return drafts;
+      return withTwins(drafts);
     },
     /** The game's name in its New Dreamport issue, such as Sonic Battle, or null. */
     nameOf: game => field(loadIssues().leads.get(game)?.body, 'Game')?.replace(/\s+Dreamport$/i, '') ?? null,
