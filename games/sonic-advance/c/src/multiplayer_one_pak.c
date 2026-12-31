@@ -55,14 +55,15 @@ extern const u8 gUnknown_087BC214[];
   dma[5]
 #define STOP_DMAS()                  \
   {                                  \
-    vu16 *dma = (vu16 *)0x040000B0;  \
+    register vu16 *dma asm("r1") = (vu16 *)0x040000B0; \
+    register vu16 *last asm("r0");   \
     STOP_DMA(dma);                   \
     dma += 6;                        \
     STOP_DMA(dma);                   \
     dma += 6;                        \
     STOP_DMA(dma);                   \
-    dma = (vu16 *)0x040000D4;        \
-    STOP_DMA(dma);                   \
+    last = (vu16 *)0x040000D4;       \
+    STOP_DMA(last);                  \
   }
 #else
 #define STOP_DMAS()                                                            \
@@ -73,6 +74,25 @@ extern const u8 gUnknown_087BC214[];
       REG_WRITE16(at, REG_READ16(at) & 0x7FFF);                                \
     }                                                                          \
   }
+#endif
+
+// what keeps the original compiler's choices of registers in Task_SinglePak; nothing in the port but the copy
+#ifdef MATCHING
+#define IN_REGISTER(name) asm(name)
+#define IN_USE(value) asm("" ::"r"(value))
+#define ONE_MORE_STEP() asm("")
+#define FORGET(one, other) asm("" : "=r"(one), "=r"(other))
+#define COPY(to, from)              \
+  ({                                \
+    asm("" : "=r"(to) : "0"(from)); \
+    asm("" : : : "r1");             \
+  })
+#else
+#define IN_REGISTER(name)
+#define IN_USE(value) ((void)0)
+#define ONE_MORE_STEP() ((void)0)
+#define FORGET(one, other) ((void)0)
+#define COPY(to, from) ((to) = (from))
 #endif
 
 /** ModeSelect_InitSinglePak, 0x0800F2E8: the screen's pictures and song, and the search started. */
@@ -151,9 +171,14 @@ void Task_SinglePak(void) {
   s32 error;
   struct Background *bg;
   u8 i;
-  struct ModeSelect *select;
-  union SioPacket *recv;
+  struct ModeSelect *select, *later;
+  register union SioPacket *recv IN_REGISTER("r5");
+  union SioPacket *one, *two, *three;
   union SioPacket *send;
+  // all the same place: the original loads it again after each stretch of calls
+  struct MultiBoot *boot, *first, *seen, *again, *link;
+  register u8 *variant IN_REGISTER("r3");
+  s32 found, others;
 
   numPlayers = 1;
   select = TASK_DATA(gCurTask);
@@ -163,38 +188,55 @@ void Task_SinglePak(void) {
   }
   gBldRegs.bldY = select->qFade >> 8;
 
-  for (i = 1; i < MAX_PLAYERS; i++) {
-    if (((gMultiBootParam.response_bit >> i) & 1) && ((gMultiBootParam.client_bit >> i) & 1)) {
+  i = 1;
+  first = &gMultiBootParam;
+  found = (first->response_bit >> i) & 1;
+  boot = first;
+  variant = &select->s[2].variant;
+  if (found && (COPY(seen, boot), (seen->client_bit >> i) & 1)) {
+    numPlayers = 2;
+  next:
+    i++;
+    if (i < MAX_PLAYERS && ((seen->response_bit >> i) & 1) && ((boot->client_bit >> i) & 1)) {
       numPlayers++;
-    } else {
-      break;
+      goto next;
     }
   }
 
-  select->s[2].variant = numPlayers + 3;
+  *variant = numPlayers + 3;
   for (i = 0; i < 3; i++) {
-    s = &select->s[i];
+    // &select->s[i], 0x40 into the menu, the way the original counts it
+    register u32 at IN_REGISTER("r4") = i * 2;
+    at += i;
+    at <<= 4;
+    at += 0x40;
+    s = (struct Sprite *)((u8 *)select + at);
     UpdateSpriteAnimation(s);
     DisplaySprite(s);
   }
 
-  if (gMultiBootParam.client_bit & 0xE) {
-    if (gMultiBootParam.probe_count == 0 && numPlayers > 1) {
+  again = &gMultiBootParam;
+  others = again->client_bit & 0xE;
+  boot = again;
+  if (others) {
+    if (again->probe_count == 0 && numPlayers > 1) {
       s = &select->pressStart;
       UpdateSpriteAnimation(s);
       DisplaySprite(s);
+      goto reload;
     }
-#ifdef MATCHING
-    asm("");
-#endif
   } else {
     select->unk207 = 0;
     gFlags &= ~FLAGS_4000;
     gFlags &= ~FLAGS_8000;
     m4aSoundVSyncOn();
+  reload:
+    FORGET(again, boot);
+    boot = &gMultiBootParam;
   }
 
-  if (gMultiBootParam.probe_count == 0 && gMultiBootParam.client_bit != 0 && (gPressedKeys & START_BUTTON)) {
+  ONE_MORE_STEP();
+  if (boot->probe_count == 0 && boot->client_bit != 0 && (gPressedKeys & START_BUTTON)) {
     const u8 *program;
 
     select->unk207 = 1;
@@ -206,7 +248,7 @@ void Task_SinglePak(void) {
     STOP_DMAS();
 
     program = gUnknown_087BA174 + 0xC0;
-    MultiBootStartMaster(&gMultiBootParam, program, (u32)gUnknown_087BC214 - (u32)program, 4, 1);
+    MultiBootStartMaster(boot, program, (u32)gUnknown_087BC214 - (u32)program, 4, 1);
   }
   if (select->unk207 == 0 && (gPressedKeys & B_BUTTON)) {
     TaskDestroy(gCurTask);
@@ -214,14 +256,15 @@ void Task_SinglePak(void) {
     return;
   }
 
-  error = MultiBootMain(&gMultiBootParam);
+  link = &gMultiBootParam;
+  error = MultiBootMain(link);
   if (error == ERROR_NO_PROBE_TARGET || error == ERROR_NO_DLREADY || error == ERROR_BOOT_FAILURE ||
       error == ERROR_HANDSHAKE_FAILURE) {
     LINK_ERROR_WITH_SOUND();
     return;
   }
 
-  if (MultiBootCheckComplete(&gMultiBootParam) == 0) {
+  if (MultiBootCheckComplete(link) == 0) {
     return;
   }
 
@@ -233,8 +276,8 @@ void Task_SinglePak(void) {
   gBgScrollRegs[1][0] = 0;
   gBgScrollRegs[1][1] = 0x80;
 
-  select = TASK_DATA(gCurTask);
-  bg = &select->bg;
+  later = TASK_DATA(gCurTask);
+  bg = &later->bg;
   bg->graphics.dest = (void *)VRAM;
   bg->graphics.anim = 0;
   bg->layoutVram = (u16 *)(VRAM + 0xF000);
@@ -273,16 +316,19 @@ void Task_SinglePak(void) {
   recv = &gSioRecv[0];
   *(u8 *)&recv[0] = 0;
   *(u8 *)&recv[1] = 0;
-  *(u8 *)&recv[2] = 0;
-  *(u8 *)&recv[3] = 0;
+  two = &recv[2];
+  *(u8 *)two = 0;
+  three = &recv[3];
+  *(u8 *)three = 0;
 
   send->menu.value = 0;
   send->menu.kind = PACKET_LOADING;
 
-  recv = &gSioRecv[0];
   recv[0].menu.value = 0;
-  recv[1].menu.value = 0;
-  recv[2].menu.value = 0;
-  recv[3].menu.value = 0;
-  select->unk204 = 0;
+  one = &recv[1];
+  one->menu.value = 0;
+  IN_USE(recv);
+  two->menu.value = 0;
+  three->menu.value = 0;
+  later->unk204 = 0;
 }

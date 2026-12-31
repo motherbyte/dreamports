@@ -58,6 +58,19 @@ extern const u8 gUnknown_080B848C[MAX_PLAYERS];
 #define ANIM_TEAM_WORDS 892
 #define ANIM_WAIT 903
 
+// what keeps the original compiler's choices of registers in the two menus that draw; nothing in the port
+#ifdef MATCHING
+#define IN_R4 asm("r4")
+#define IN_USE(value) asm("" ::"r"(value))
+#define R6_R12_TAKEN() asm("" : : : "r6", "r12")
+#define ONE_MORE_STEP() asm("")
+#else
+#define IN_R4
+#define IN_USE(value) ((void)0)
+#define R6_R12_TAKEN() ((void)0)
+#define ONE_MORE_STEP() ((void)0)
+#endif
+
 /** The two menus' task: their backgrounds, the words that run across the top, the black behind them, the lines and
  *  the pointers, the sign the other consoles wait with, how far the words have run, how the backgrounds turn and
  *  where they are, the line pointed at, and whether it's been picked. */
@@ -268,6 +281,8 @@ void Task_8018ECC(void) {
   u32 id;
   s16 x;
   bool32 ready;
+  u32 kind;
+  union SioPacket *recv;
 
   menu->frames++;
   if (gGameMode > 1) {
@@ -287,14 +302,16 @@ void Task_8018ECC(void) {
     }
   }
 
-  if (gSioRecv[0].menu.kind == PACKET_CHOOSING) {
-    if (menu->line != gSioRecv[0].menu.value) {
+  recv = gSioRecv;
+  kind = recv->menu.kind;
+  if (kind == PACKET_CHOOSING) {
+    if (menu->line != recv->menu.value) {
       m4aSongNumStart(SE_MENU_CURSOR_MOVE);
       if (!(gMultiSioStatusFlags & SIO_PARENT)) {
-        menu->line = gSioRecv[0].menu.value;
+        menu->line = recv->menu.value;
       }
     }
-  } else if (gSioRecv[0].menu.kind == PACKET_CHOSEN) {
+  } else if (kind == PACKET_CHOSEN) {
     ready = TRUE;
     if (gMultiSioStatusFlags & SIO_PARENT) {
       for (i = 1; i < MAX_PLAYERS && (gMultiplayerConnections >> i) & 1; i++) {
@@ -303,13 +320,14 @@ void Task_8018ECC(void) {
         }
       }
     } else {
-      gSioSend.menu.kind = gSioRecv[0].menu.kind;
+      register union SioPacket *out IN_R4 = &gSioSend;
+      out->menu.kind = kind;
     }
 
     if (ready) {
-      if (menu->line != gSioRecv[0].menu.value) {
+      if (menu->line != recv->menu.value) {
         m4aSongNumStart(SE_MENU_CURSOR_MOVE);
-        menu->line = gSioRecv[0].menu.value;
+        menu->line = recv->menu.value;
       }
       m4aSongNumStart(SE_SELECT);
 
@@ -336,7 +354,7 @@ void Task_8018ECC(void) {
       }
       return;
     }
-  } else if (gSioRecv[0].menu.kind > PACKET_CHOSEN) {
+  } else if (kind > PACKET_CHOSEN) {
     TasksDestroyInPriorityRange(0, 0xFFFF);
     gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
     gBgSpritesCount = 0;
@@ -346,8 +364,11 @@ void Task_8018ECC(void) {
   }
 
   if (gMultiSioStatusFlags & SIO_PARENT) {
-    ready = TRUE;
-    gSioSend.menu.kind = PACKET_CHOOSING;
+    bool32 all = TRUE;
+    union SioPacket *send = &gSioSend;
+
+    send->menu.kind = PACKET_CHOOSING;
+    R6_R12_TAKEN();
     if (menu->picked == 0) {
       if (gInput & DPAD_RIGHT) {
         menu->line = 1;
@@ -355,21 +376,23 @@ void Task_8018ECC(void) {
         menu->line = 0;
       }
     }
-    gSioSend.menu.value = menu->line;
+    send->menu.value = menu->line;
 
     for (i = 1; i < MAX_PLAYERS && (gMultiplayerConnections >> i) & 1; i++) {
       if (gSioRecv[i].menu.kind < PACKET_CHOOSING) {
-        ready = FALSE;
+        all = FALSE;
       }
     }
-    if ((ready && (gPressedKeys & A_BUTTON)) || menu->picked != 0) {
-      gSioSend.menu.kind = PACKET_CHOSEN;
-      gSioSend.menu.value = menu->line;
+    if ((all && (gPressedKeys & A_BUTTON)) || menu->picked != 0) {
+      send->menu.kind = PACKET_CHOSEN;
+      send->menu.value = menu->line;
       menu->picked = 1;
     }
   } else {
-    gSioSend.menu.kind = PACKET_CHOOSING;
+    register union SioPacket *out IN_R4 = &gSioSend;
+    out->menu.kind = PACKET_CHOOSING;
     s = &menu->wait;
+    IN_USE(out);
     UpdateSpriteAnimation(s);
     DisplaySprite(s);
   }
@@ -398,8 +421,10 @@ void Task_8018ECC(void) {
     menu->qRun -= WORDS_WIDTH << 8;
   }
   s = &menu->words;
-  for (x = -menu->qRun >> 8; x < 240; x += WORDS_WIDTH) {
+  x = -menu->qRun >> 8;
+  while (x < 240) {
     s->x = x;
+    x += WORDS_WIDTH;
     DisplaySprite(s);
   }
 
@@ -597,7 +622,9 @@ void Task_80196FC(void) {
   bool32 ready = TRUE;
   u8 inTeam[2] = { 0 };
   struct TeamMenu *menu = TASK_DATA(gCurTask);
-  struct Sprite *s;
+  struct Sprite *s, *band;
+  s32 high, last;
+  union SioPacket *packet;
   s32 i;
   u32 id;
   s32 dx, dy;
@@ -636,35 +663,37 @@ void Task_80196FC(void) {
   }
 
   for (i = 0; i < MAX_PLAYERS && (gMultiplayerConnections >> i) & 1; i++) {
-    union SioPacket *recv = &gSioRecv[i];
+    packet = &gSioRecv[i];
+    if ((u32)(u16)(packet->menu.kind - PACKET_TEAM_CHOOSING) <= PACKET_TEAM_CHOSEN - PACKET_TEAM_CHOOSING) {
+      if (packet->menu.kind != PACKET_TEAM_CHOSEN) {
+        s = &menu->lines[i];
+        s->x = packet->menu.value * 128 + 43;
+        DisplaySprite(s);
 
-    if ((u32)(u16)(recv->menu.kind - PACKET_TEAM_CHOOSING) > PACKET_TEAM_CHOSEN - PACKET_TEAM_CHOOSING) {
-      ready = FALSE;
-    } else if (recv->menu.kind != PACKET_TEAM_CHOSEN) {
-      s = &menu->lines[i];
-      s->x = recv->menu.value * 128 + 43;
-      DisplaySprite(s);
-
-      s = &menu->pointer;
-      s->y = gUnknown_080B848C[i];
-      s->x = recv->menu.value * 94 + 75;
-      if (recv->menu.value == 0) {
-        s->frameFlags &= ~SPRITE_FLIP_X;
-        gMultiplayerConnections &= ~(0x10 << i);
+        s = &menu->pointer;
+        s->y = gUnknown_080B848C[i];
+        s->x = packet->menu.value * 94 + 75;
+        if (packet->menu.value == 0) {
+          s->frameFlags &= ~SPRITE_FLIP_X;
+          gMultiplayerConnections &= ~(0x10 << i);
+          ONE_MORE_STEP();
+        } else {
+          s->frameFlags |= SPRITE_FLIP_X;
+          gMultiplayerConnections |= 0x10 << i;
+        }
+        DisplaySprite(s);
+        ready = FALSE;
       } else {
-        s->frameFlags |= SPRITE_FLIP_X;
-        gMultiplayerConnections |= 0x10 << i;
+        s = &menu->lines[i];
+        DisplaySprite(s);
+        if (s->x == 43) {
+          inTeam[0]++;
+        } else {
+          inTeam[1]++;
+        }
       }
-      DisplaySprite(s);
-      ready = FALSE;
     } else {
-      s = &menu->lines[i];
-      DisplaySprite(s);
-      if (s->x == 43) {
-        inTeam[0]++;
-      } else {
-        inTeam[1]++;
-      }
+      ready = FALSE;
     }
   }
   players = i;
@@ -687,9 +716,35 @@ void Task_80196FC(void) {
   // the window's edge between the two teams, a band that leans one way and then the other, copied down the screen
   sub_80064A8(0, 116, 0, 124, 8, 240);
   sub_80064A8(0, 124, 8, 116, 16, 240);
+#ifdef MATCHING
+  {
+    register vu32 *dma asm("r2") = (vu32 *)DMA_CHANNEL(3);
+    register u8 *lines asm("r4") = (u8 *)gBgOffsetsHBlankPrimary;
+    IN_USE(dma);
+    IN_USE(lines);
+    {
+      s32 size = gHBlankCopySize;
+      register u8 *to asm("r1") = (u8 *)((size << 4) + (u32)lines);
+      u32 control = 0x84000000;
+      s32 step = size << 4;
+      IN_USE(size);
+      IN_USE(step);
+      IN_USE(control);
+
+      for (i = 0; i <= 128; i += 16) {
+        dma[0] = (u32)lines;
+        dma[1] = (u32)to;
+        dma[2] = (size << 4) / 4 | control;
+        dma[2];
+        to += step;
+      }
+    }
+  }
+#else
   for (i = 16; i < 160; i += 16) {
     DMA3_COPY32(gBgOffsetsHBlankPrimary, (u8 *)gBgOffsetsHBlankPrimary + gHBlankCopySize * i, gHBlankCopySize * 16);
   }
+#endif
 
   menu->bgAngle = (menu->bgAngle + 1) & 0x3FF;
   dx = ((menu->qBgSpeed * (COS(menu->bgAngle) >> 6)) << 8) >> 16;
@@ -715,38 +770,55 @@ void Task_80196FC(void) {
     if (menu->picked == 0) {
       m4aSongNumStart(SE_SELECT);
     }
-    gSioSend.menu.kind = PACKET_TEAM_CHOSEN;
-    gSioSend.menu.value = menu->line;
+    packet = &gSioSend;
+    packet->menu.kind = PACKET_TEAM_CHOSEN;
+    packet->menu.value = menu->line;
     menu->picked = 1;
   } else {
-    gSioSend.menu.kind = PACKET_TEAM_CHOOSING;
-    gSioSend.menu.value = menu->line;
+    packet = &gSioSend;
+    packet->menu.kind = PACKET_TEAM_CHOOSING;
+    packet->menu.value = menu->line;
   }
 
   for (i = 0; i < MAX_PLAYERS && (gMultiplayerConnections >> i) & 1; i++) {
-    if (SIO_ID() != i && gSioRecv[i].menu.kind > PACKET_TEAM_CHOSEN) {
-      TasksDestroyInPriorityRange(0, 0xFFFF);
-      gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
-      gBgSpritesCount = 0;
-      gVramGraphicsCopyCursor = gVramGraphicsCopyQueueIndex;
-      LinkCommunicationError();
-      return;
+    ONE_MORE_STEP();
+    ONE_MORE_STEP();
+    if (SIO_ID() != i) {
+      packet = &gSioRecv[i];
+      if (packet->menu.kind > PACKET_TEAM_CHOSEN) {
+        TasksDestroyInPriorityRange(0, 0xFFFF);
+        gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
+        gBgSpritesCount = 0;
+        gVramGraphicsCopyCursor = gVramGraphicsCopyQueueIndex;
+        LinkCommunicationError();
+        return;
+      }
     }
   }
 
+  s = &menu->words;
   menu->qRun += 0x80;
   if (menu->qRun > TEAM_WORDS_WIDTH << 8) {
     menu->qRun -= TEAM_WORDS_WIDTH << 8;
   }
-  s = &menu->words;
-  for (x = -menu->qRun >> 8; x < 240; x += TEAM_WORDS_WIDTH) {
-    s->x = x;
-    DisplaySprite(s);
+  x = -menu->qRun >> 8;
+  IN_USE(x);
+  high = x << 16;
+  last = high >> 16;
+  band = &menu->band;
+  if (last < 240) {
+    do {
+      s->x = x;
+      x = (high + (TEAM_WORDS_WIDTH << 16)) >> 16;
+      DisplaySprite(s);
+      high = x << 16;
+    } while (high >> 16 < 240);
   }
 
-  DisplaySprite(&menu->versus);
+  s = &menu->versus;
+  DisplaySprite(s);
 
-  s = &menu->band;
+  s = band;
   for (i = 0; i < 8; i++) {
     s->x = i * 32;
     DisplaySprite(s);
