@@ -40,7 +40,9 @@ s32 animCmd_PlaySoundEffect(void *cursor, struct Sprite *s) {
   struct ACmdPlaySoundEffect *cmd = cursor;
 
   s->animCursor += 2;
+  TIME(0x08004B0C, 0x08004B18, 0x080977E5u, (u32)s, (u32)s, (u32)cmd);
   m4aSongNumStart(cmd->songId);
+  TIME(0x08004B1A, 0x08004B1E, BACK);
   return 1;
 }
 

@@ -60,9 +60,11 @@ s32 UpdateSpriteAnimation(struct Sprite *s) {
 #ifndef MATCHING
         // a command timed by its own runs is called through the veneer at 0x0809984C; the rest aren't timed yet
         s32 animCmd_AddHitbox(void *cursor, struct Sprite *s);
+        s32 animCmd_PlaySoundEffect(void *cursor, struct Sprite *s);
         AnimationCommandFunc timedCmd = gAnimCmdTable[~*cmd];
         if (timedCmd == CODE(animCmd_GetTiles) || timedCmd == CODE(animCmd_GetPalette) || timedCmd == CODE(animCmd_JumpBack) ||
-            timedCmd == CODE(animCmd_End) || timedCmd == CODE(animCmd_AddHitbox)) {
+            timedCmd == CODE(animCmd_End) || timedCmd == CODE(animCmd_AddHitbox) ||
+            (u32)timedCmd == ((u32)CODE(animCmd_PlaySoundEffect) | 1)) {
           TIME(loopAt, 0x08003564, 0x0809984D, ROM);
           TIME(0x0809984C, 0x0809984C, (u32)gAnimCmdTable[~*cmd]);
         } else {

@@ -86,10 +86,18 @@ void StageBgUpdate_Zone6Act1(s32 x, s32 y) {
     gBgCntRegs[3] &= ~BGCNT_MAP_MASK;
     gBgCntRegs[3] |= BGCNT_MAP(MAP_SUNSET);
 
+    TIME(0x0803EE50, 0x0803EE78, 0x0803EE7Du, IW, IW);
+    TIME(0x0803EE7C, 0x0803EE82, 0x0803EE85u, IW);
+    TIME(0x0803EE84, 0x0803EEAA, 0x080997E5u, IW, IW);
     gBgScrollRegs[3][0] = cam->unk28 = Div(x * 16, SUNSET_SCROLL_DIVISOR);
+#ifndef MATCHING
+    if (gba_clock_swi(0x080997E4, 6, (u32)(x * 16), SUNSET_SCROLL_DIVISOR, 0, NULL) == 0) TIME(0x080997E6, 0x080997E6, BACK);
+#endif
 
     cam->unk2A = BG_LINE_OUTSIDE_START;
     gBgScrollRegs[3][1] = cam->unk2A;
+    TIME(0x0803EEAC, 0x0803EEBC, 0x0803F3BDu, IW, IW, IW, IW);
+    TIME(0x0803F3BC, 0x0803F3CA, BACK);
   } else if (gUnknown_03005148 < 3) {
     if (!(CAMERA_FLAGS(cam) & CAMERA_BG_DONE)) {
       // lifting off: the sunset still, until the scrolling the stage's time gives comes round to where it is
