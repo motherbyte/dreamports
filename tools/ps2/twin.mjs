@@ -536,6 +536,17 @@ function meanwhileOf(choose, places) {
   });
 }
 
+// A call that went on asking and never came back, made again: one of the words it read, `reads`, changes as one of its
+// first requests is made, as another thread changes what the call waits for (#3027). Null when none of its requests lets
+// another thread run, or it read nothing.
+const WAITS = 6, WAITED = 16;
+function waitOver(choose, requests, reads) {
+  const which = requests.slice(0, WAITED).flatMap(({ kind }, n) => (letsOthersRun(kind) ? [n] : []));
+  if (!which.length || !reads.length) return null;
+  const [address, bytes] = reads[choose.below(reads.length)];
+  return [[which[choose.below(which.length)], address, bytes, choose.sized(bytes, [])]];
+}
+
 /** `answers` with what `changes` has for them, and the changes that are the memory's. */
 function answersChanged(answers, changes) {
   const slots = [...answers.slots];
@@ -572,7 +583,9 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
   // made, with every register and the stack as they were, and the rest change what it was given.
   const sources = memories.length ? memories : [null];
   let compared = 0, number = 0, source = -1, made = 0, from = null;
-  while (compared < options.calls && number < options.calls * TRIES) {
+  // a call that waited for another thread and is made again, { args, changes, answers, tries }, which isn't one of the tries
+  let again = null, repeats = 0;
+  while (compared < options.calls && number - repeats < options.calls * TRIES) {
     number++;
     const turn = Math.floor((number - 1) * sources.length / options.calls) % sources.length;
     if (turn !== source) {
@@ -581,13 +594,14 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       from = sources[source];
       made = 0;
       before.clear();
+      again = null;
       // the image only when it's another than the last call started from
       if (runner.image !== (from?.image ?? image)) {
         await original.image(from?.image ?? image);
         await runner.set(from?.image ?? image);
       }
     }
-    const asPlayed = from !== null && made++ === 0;
+    const asPlayed = !again && from !== null && made++ === 0;
     // the stack as the call has it: the program's, or play's as the function started
     const sp = from ? from.registers[29 * 4] >>> 0 : machine.stack;
     // the original's own saves below its stack, which a twin keeps in its own, and the arguments above it, which the
@@ -596,17 +610,17 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     const read = address => placed(address) >= 0 && !(address >= sp - SAVES && address < sp + room) && !(address >= f.code.from && address < f.code.to);
     const registers = from ? [...from.registers] : Array.from({ length: machine.words }, () => choose.next());
     // what play gave the function, read back from where a caller puts it
-    const earlier = asPlayed ? null : before.next();
-    const varied = earlier && before.vary(earlier, {
+    const earlier = asPlayed || again ? null : before.next();
+    const varied = again ?? (earlier && before.vary(earlier, {
       argument: (k, given) => {
         const type = f.params[k];
         return !type.pointer && !type.boolean && choose.below(2) ? ownNumber(type, numbers, choose) : choose.value(type, pointers, given.filter((_, n) => n < k && f.params[n].pointer));
       },
       value: (bytes, { reads }) => choose.likely(bytes, pointers, numbers, reads.map(([, , value]) => value)),
-    });
-    const args = varied ? varied.args : asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
-    let answers = asking && (earlier?.answers ? { ...earlier.answers, meanwhile: asking.below(4) ? earlier.answers.meanwhile : meanwhileOf(asking, pool) } : answersOf(asking, pool));
-    let changes = varied ? varied.changes : [];
+    }));
+    const args = varied ? [...varied.args] : asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
+    let answers = again ? again.answers : asking && (earlier?.answers ? { ...earlier.answers, meanwhile: asking.below(4) ? earlier.answers.meanwhile : meanwhileOf(asking, pool) } : answersOf(asking, pool));
+    let changes = varied ? [...varied.changes] : [];
     if (answers) ({ answers, changes } = answersChanged(answers, changes));
     if (!asPlayed && !varied && pool.length && choose.below(2)) {
       for (let k = 1 + choose.below(3); k; k--) {
@@ -636,8 +650,12 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     if (reason) {
       aside[reason] = (aside[reason] ?? 0) + 1;
       aside[`${reason}Text`] ??= machine.endText?.(answer) ?? endText(answer);
+      const tries = again?.tries ?? 0, meanwhile = asking && tries < WAITS && (answer.end === REQUESTS || answer.end === OUT_OF_STEPS) ? waitOver(asking, requests, reads) : null;
+      if (meanwhile) repeats++;
+      again = meanwhile && { args, changes: put, answers: { ...answers, meanwhile }, tries: tries + 1 };
       continue;
     }
+    again = null;
     const left = answer.registers;
     const unkept = machine.kept(left, registers);
     if (unkept !== undefined) {

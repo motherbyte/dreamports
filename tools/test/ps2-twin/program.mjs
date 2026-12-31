@@ -37,9 +37,10 @@
 //   locked     adds a0 to the program's total while it holds the program's semaphore, and gives the total
 //   quiet      adds one to the total with interrupts off, tried until they are, and on again only if they were
 //   maker      makes a semaphore from a structure on its stack, and keeps it as the program's unless it was refused
-//   until      sleeps until the program's flag is set, and gives it
-// and after them the program's values, the switch's table, the table of functions, a buffer, its mode, its semaphore, its
-// total and its flag.
+//   until      waits on the semaphore of the lock a0 points at until one is left of what it counts, takes it, and gives
+//              how many are left
+// and after them the program's values, the switch's table, the table of functions, a buffer, its mode, its semaphore
+// and its total.
 
 /** Where the program loads and starts, and where its stack starts. */
 export const LOAD = 0x00100000;
@@ -165,8 +166,10 @@ const PROGRAM = [
   here('maker'), addiu('sp', 'sp', -32), sw('a0', 4, 'sp'), sw('a1', 8, 'sp'), sw('zero', 20, 'sp'), daddu('a0', 'sp', 'zero'), addiu('v1', 'zero', 64), syscall,
   slti('a1', 'v0', 0), bne('a1', 'zero', 'makerOut'), nop, hi('v1', 'lock'), swLo('v0', 'v1', 'lock'),
   here('makerOut'), jr('ra'), addiu('sp', 'sp', 32),
-  here('until'), hi('a0', 'flag'), lwLo('v0', 'a0', 'flag'), bne('v0', 'zero', 'untilOut'), nop, addiu('v1', 'zero', 50), syscall, b('until'), nop,
-  here('untilOut'), jr('ra'), nop,
+  here('until'), addiu('a1', 'a0', 0),
+  here('untilLook'), lw('v0', 16, 'a1'), bne('v0', 'zero', 'untilOut'), nop, lw('v0', 12, 'a1'), addiu('v0', 'v0', 1), sw('v0', 12, 'a1'),
+  lw('a0', 4, 'a1'), addiu('v1', 'zero', 68), syscall, b('untilLook'), nop,
+  here('untilOut'), addiu('v0', 'v0', -1), jr('ra'), sw('v0', 16, 'a1'),
   here('end'),
 ];
 
@@ -199,7 +202,6 @@ export function madeUpProgram() {
   labels.mode = dataAt + 64;
   labels.lock = dataAt + 68;
   labels.total = dataAt + 72;
-  labels.flag = dataAt + 76;
   // the halves of each address were worked out before the values had theirs: once more, now that they have
   pc = LOAD;
   code.length = 0;

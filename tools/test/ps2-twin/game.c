@@ -153,7 +153,7 @@ unsigned *run(const unsigned *from, const unsigned *end, unsigned *to) {
   return to;
 }
 
-extern int lock, total, flag;
+extern int lock, total;
 
 /** 0x001002E4: the console's system signals a semaphore */
 int signal(int id) {
@@ -196,8 +196,13 @@ int maker(int most, int first) {
   return id;
 }
 
-/** 0x001003DC: asleep until the flag is set */
-int until(void) {
-  while (flag == 0) ee_syscall(50);
-  return flag;
+struct counted { int unknown, semaphore, most, waiting, left; };
+
+/** 0x001003DC: one taken of what a lock counts, waiting until another thread leaves one, and how many are left */
+int until(struct counted *of) {
+  while (of->left == 0) {
+    of->waiting++;
+    ee_syscall(68, of->semaphore);
+  }
+  return --of->left;
 }
