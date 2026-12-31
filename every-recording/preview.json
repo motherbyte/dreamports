@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3036-title-demos-last-frames",
+  "commit": "4e1d0ebb1d055dbde64f42eaa60f06f150249d1f",
+  "made": "2026-12-31T08:56:06.694Z",
+  "about": "The last title demo and the VS mode select now match the original on every frame, so all of Sonic Advance's recordings do."
+}

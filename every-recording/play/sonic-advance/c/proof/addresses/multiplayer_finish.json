@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "CreateMultiplayerFinishHandler": "08019D6C",
+    "CreateMultiplayerFinishResult": "08019BD0",
+    "gMPlayInfo_SE1": "02002580",
+    "gMPlayInfo_SE3": "02002610",
+    "CreateMultiplayerSinglePakResultsScreen": "0801A750"
+  }
+}

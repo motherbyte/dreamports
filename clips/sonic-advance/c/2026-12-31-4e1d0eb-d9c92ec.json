@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-mode-select",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-mode-select.json",
+  "recordingSha1": "a9a0c85735325d9d91798ad4d78ccee52f51f460",
+  "commit": "4e1d0ebb1d055dbde64f42eaa60f06f150249d1f",
+  "base": "d8227927ca05eaace27a8d99270bde2e15c41d62",
+  "sideBySide": true,
+  "video": "d9c92ec259cc8adff8648ea7b3aed09926bd4f38",
+  "measures": {
+    "from": 2012,
+    "to": 2311,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 1,
+    "same": 153,
+    "changed": {
+      "frame": 2072,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 240,
+    "base": "d8227927ca05eaace27a8d99270bde2e15c41d62"
+  }
+}
