@@ -1068,6 +1068,59 @@ static uint32_t bios_div_cycles(int32_t num, int32_t denom) {
   return 4 + 13u * (uint32_t)loops + 7;
 }
 
+// a byte of the console's memory or the player's copy, with what a DMA read last left as it was
+static uint8_t data8(uint32_t at) {
+#ifndef GBA_CLOCK_DATA
+  uint32_t last = dma_read_last;
+#endif
+  uint8_t byte = (uint8_t)(data32(at & ~3u) >> (at & 3) * 8);
+#ifndef GBA_CLOCK_DATA
+  dma_read_last = last;
+#endif
+  return byte;
+}
+
+// The cycles of the BIOS's LZ77 decompression of `source` into the work memory at `dest`, by the data it walks: 14 a
+// step, a flag byte or a piece, 18 more a piece, 10 a byte copied back, and each load and store as the emulator times
+// one from the swi at `pc` (mGBA's _unLz77).
+static uint32_t bios_lz77_cycles(uint32_t pc, uint32_t source, uint32_t dest) {
+  uint32_t from = pc + 4;
+  int left = data8(source + 1) | data8(source + 2) << 8 | data8(source + 3) << 16, flags = 0, pieces = 0;
+  wait.region = (pc >> 24) & 15;
+  int cycles = 20 + access_time(from, source, 4, 0);
+  source += 4;
+  while (left > 0) {
+    cycles += 14;
+    if (!pieces) {
+      flags = data8(source);
+      cycles += access_time(from, source++, 1, 0);
+      pieces = 8;
+      continue;
+    }
+    cycles += 18;
+    if (flags & 0x80) {
+      int block = data8(source) << 8 | data8(source + 1);
+      cycles += access_time(from, source + 1, 1, 0);
+      cycles += access_time(from, source, 1, 0);
+      source += 2;
+      uint32_t back = dest - (uint32_t)(block & 0xFFF) - 1;
+      for (int bytes = (block >> 12) + 3; bytes--; ) {
+        cycles += 10;
+        if (left) --left;
+        cycles += access_time(from, back++, 1, 0);
+        cycles += access_time(from, dest++, 1, 1);
+      }
+    } else {
+      cycles += access_time(from, source++, 1, 0);
+      cycles += access_time(from, dest++, 1, 1);
+      --left;
+    }
+    flags <<= 1;
+    --pieces;
+  }
+  return (uint32_t)cycles;
+}
+
 // CpuSet copies or fills a halfword or a word at a time, and `unit` does the game's work of each, as its store runs,
 // `index` from 0. Halt, IntrWait and VBlankIntrWait wait for an interrupt, the game's handler run from inside them.
 int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_t r2, void (*unit)(uint32_t index)) {
@@ -1076,8 +1129,8 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
   // Huffman and run-length decompressions and the unfilters
   int at_once = number <= 0x01 || number == 0x0E || number == 0x0F || number == 0x10 || (number >= 0x13 && number <= 0x18);
   // and those it works out at once and then stalls for as long as the console's BIOS would take: Div, DivArm (its
-  // two numbers the other way round), Sqrt, ArcTan and ArcTan2
-  int stalls = number >= 0x06 && number <= 0x0A;
+  // two numbers the other way round), Sqrt, ArcTan and ArcTan2, and the LZ77 decompression into the work memory
+  int stalls = (number >= 0x06 && number <= 0x0A) || number == 0x11;
   if ((number != 0x0B && number != 0x02 && number != 0x04 && number != 0x05 && !stalls && !at_once) || !running)
     return -1;
   settle();
@@ -1086,6 +1139,7 @@ int gba_clock_swi(uint32_t pc, uint8_t number, uint32_t r0, uint32_t r1, uint32_
                    : number == 0x08 ? bios_sqrt_cycles(r0)
                    : number == 0x09 ? bios_arctan_cycles((int32_t)r0)
                    : number == 0x0A ? bios_arctan2_cycles((int32_t)r0, (int32_t)r1)
+                   : number == 0x11 ? bios_lz77_cycles(pc, r0, r1)
                    : 0;
   if (at_once || (stalls && stall < 18)) {
     // the swi, then what the emulator adds for it: 45 cycles, the first-access wait of the swi's number read, and

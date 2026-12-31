@@ -73,6 +73,15 @@ struct MainMenu {
 extern u8 gGameMode;
 extern u8 gUnknown_03005018;
 
+/** The character and the act played (stage_init.h has them), and which of the four demos comes next. */
+extern s8 gSelectedCharacter;
+extern s8 gCurrentLevel;
+extern u8 gDemoPlayCounter;
+/** The demos: the buttons held through each, its act and its character. */
+extern u32 *const gUnknown_087B97E8[];
+extern const u8 gUnknown_080B832B[];
+extern const u8 gUnknown_080B832F[];
+
 /** The PRESS START sprite's animation in each language. */
 extern const u16 gUnknown_080B8344[2];
 /** The main menu's lines' animation in each language, and each line's picture of it in each language. */
@@ -94,8 +103,10 @@ void Task_SwitchTo_Task_MainMenu_Select(void);
 void Task_MainMenu_Select(void);
 void Task_800DE44(void);
 void Task_800DEE4(void);
-/** The demo that plays when the title screen is left alone, by its address: the title screen only names it. */
 void Task_SwitchToDemoInit(void);
+/** The demo's signs and its end (demo.c), and the act's start (stage_init.c). */
+void CreateDemoManager(void);
+void ApplyGameStageSettingsAndStart(void);
 /** What each of the main menu's lines after the first opens: VS, Time Attack, Options and Tiny Chao Garden. */
 extern void (*const sMainMenuSecondaryItems[NUM_MAIN_MENU_ITEMS - 1])(void);
 /** The music's player, which the sound engine keeps. */
@@ -625,6 +636,22 @@ void Task_800DEE4(void) {
   gBldRegs.bldCnt = 0;
   gBldRegs.bldY = 0;
   CALL(sMainMenuSecondaryItems[selectedItem - 1])();
+}
+
+/** Task_SwitchToDemoInit, 0x0800DF88: from the title screen to the next of its four demos, an act of the one player
+ *  game with the buttons played back from the cartridge. */
+void Task_SwitchToDemoInit(void) {
+  TaskDestroy(gCurTask);
+
+  gInputRecorder.mode = RECORDER_PLAYBACK;
+  gInputPlaybackData = gUnknown_087B97E8[gDemoPlayCounter];
+  gSelectedCharacter = gUnknown_080B832F[gDemoPlayCounter];
+  gCurrentLevel = gUnknown_080B832B[gDemoPlayCounter];
+  gDemoPlayCounter = (gDemoPlayCounter + 1) % 4u;
+  gGameMode = GAME_MODE_SINGLE_PLAYER;
+
+  CreateDemoManager();
+  ApplyGameStageSettingsAndStart();
 }
 
 /** Task_SwitchToMainMenu, 0x0800E008: from the title screen to the main menu, with no fade. */
