@@ -4,6 +4,10 @@
 // unpacked in the other three, then the data. The VRAM calls write 16 bits at a time, and what they make is the same.
 // The tools don't follow the others, BitUnPack, Huffman and the diff filters, so code from them stays unnamed.
 
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 /** The kind of what a BIOS call unpacks, as the code map's copies name it, or undefined for one the tools don't follow. */
 export const UNPACKED_BY = { 0x11: 'lz77', 0x12: 'lz77', 0x14: 'rl', 0x15: 'rl' };
 
@@ -64,6 +68,36 @@ export function copyBytes(rom, copy) {
   const made = unpacked(rom, copy.packed, at);
   const from = copy.from ?? 0;
   return made && from + copy.size <= made.length ? made.subarray(from, from + copy.size) : null;
+}
+
+/** What reads the original where it runs, for a tool that compares code with it: `(address, count)` in the cartridge, or
+ *  in the work RAM where one of the code map's packed copies is unpacked, as a Buffer of as many bytes as are there, and
+ *  an empty one anywhere else. `rom` is the cartridge's bytes. */
+export function originalReader(rom, codeMap) {
+  return (address, count) => {
+    const at = address - 0x08000000;
+    if (at >= 0) return at < rom.length ? Buffer.from(rom.subarray(at, at + count)) : Buffer.alloc(0);
+    const copy = packedCopyAt(codeMap, address), bytes = copy && copyBytes(rom, copy);
+    return bytes ? Buffer.from(bytes.subarray(address - copy.ram, address - copy.ram + count)) : Buffer.alloc(0);
+  };
+}
+
+/** The one of a code map's packed copies an address is in, or null. */
+export const packedCopyAt = (codeMap, address) => (codeMap?.copies ?? []).find(copy => copy.packed && address >= copy.ram && address < copy.ram + copy.size) ?? null;
+
+/** What the program that reads the original's instructions (read.c) is given besides for an address in a program the
+ *  cartridge keeps packed: the file the program is unpacked to in `folder`, on the contributor's computer only, and
+ *  where it runs; nothing for any other address. `rom` gives the cartridge's bytes. */
+export function unpackedFor(rom, codeMap, address, folder) {
+  const copy = packedCopyAt(codeMap, address), bytes = copy && copyBytes(rom(), copy);
+  if (!bytes) return [];
+  const at = copy.ram.toString(16).toUpperCase().padStart(8, '0');
+  const file = join(folder, `unpacked-${at}-${createHash('sha1').update(bytes).digest('hex').slice(0, 12)}.bin`);
+  if (!existsSync(file)) {
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(file, bytes);
+  }
+  return [file, at];
 }
 
 // each stretch of the cartridge is unpacked once for all the copies of what it makes

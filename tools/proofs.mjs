@@ -40,7 +40,7 @@
 // copy's bytes that are proven code, data used in play or explained, on a computer with the copy. That number is the
 // tools' own: nothing writes it in a proof file, and the site doesn't show it.
 
-import { cartridgeOf, hex, inBootProgram, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
+import { cartridgeOf, hex, namedByAddress, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { asksForProofs, changingProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
 import { lostProofs, lostText, proofsOnMain } from './lib/lost-proofs.mjs';
 import { mainBase } from './lib/clips.mjs';
@@ -282,7 +282,7 @@ export function aloneLines(version, named, codeMap, states, groups) {
   const digits = /^(?:0x|\$)?([0-9a-f]{4,8})$/i.exec(String(named).trim())?.[1];
   if (!digits) return null;
   const address = parseInt(digits, 16);
-  const f = codeMap.functions.find(each => inBootProgram(each) && address >= each.address && address < each.address + each.size);
+  const f = namedByAddress(codeMap).find(each => address >= each.address && address < each.address + each.size);
   if (!f || groups.some(group => group.functions.includes(f))) return null;
   const state = states.get(f.key), waiting = groups.filter(group => group.part && !group.recorded).length;
   const why = state.beyond ? 'which neither proof reaches yet'

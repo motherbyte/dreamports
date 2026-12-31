@@ -160,6 +160,24 @@ export const functionKey = f => hex(f.address) + (f.bytes ? `/${f.bytes}` : '') 
  *  another program's, nor a vector unit's. */
 export const inBootProgram = f => !f.bytes && !f.program && !f.vu;
 
+/** The functions of a code map that an address alone names, each with its proof by the same bytes: the code the game
+ *  boots, and those of a program the cartridge keeps packed and the game unpacks into its work RAM, as Sonic Advance does
+ *  Tiny Chao Garden, whose bytes are read from the cartridge as they're unpacked (../gba/unpack.mjs, originalReader). An
+ *  address where the game makes two functions at different times names neither. */
+const byAddress = new WeakMap();
+export function namedByAddress(codeMap) {
+  if (!byAddress.has(codeMap)) byAddress.set(codeMap, [...codeMap.functions.filter(inBootProgram), ...unpackedFunctions(codeMap)]);
+  return byAddress.get(codeMap);
+}
+
+/** Those of a program the cartridge keeps packed. */
+export function unpackedFunctions(codeMap) {
+  const packed = (codeMap.copies ?? []).filter(copy => copy.packed), made = codeMap.functions.filter(f => f.bytes);
+  const there = new Map();
+  for (const f of made) there.set(f.address, (there.get(f.address) ?? 0) + 1);
+  return made.filter(f => there.get(f.address) === 1 && packed.some(copy => f.address >= copy.ram && f.address + f.size <= copy.ram + copy.size));
+}
+
 /** Writes a code map, a function to a line, and the copies after. */
 export function writeCodeMap(game, map) {
   mkdirSync(sharedProofFolder(game), { recursive: true });

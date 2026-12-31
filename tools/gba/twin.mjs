@@ -43,7 +43,7 @@ import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { loadClang } from '../lib/clang.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
-import { hex, readCodeMap, readOriginal, readRecordings } from '../lib/proof-files.mjs';
+import { hex, namedByAddress, readCodeMap, readOriginal, readRecordings } from '../lib/proof-files.mjs';
 import { originalPlay } from '../lib/recording.mjs';
 import { copyWith, verifyCopySha1 } from '../lib/copies.mjs';
 import { hardwareJobs } from '../lib/at-once.mjs';
@@ -2726,8 +2726,8 @@ export async function twin(game, options = {}) {
       original: slot.original, start: slot.start, copy: copy.path, file, build, only: taskOnly, addressOf, isArm, options: all, memories, replay: again,
       sizeOf: address => sizes.get(address) ?? null, ruledOut, givesBack, typesOf, earlier, provenCache, originalSha1: original.sha1,
       runOf: twin => {
-        const through = throughOf(twin, codeMap.functions);
-        return through === null ? null : runIn(codeMap.functions, twin.address, through);
+        const through = throughOf(twin, namedByAddress(codeMap));
+        return through === null ? null : runIn(namedByAddress(codeMap), twin.address, through);
       },
     });
   };

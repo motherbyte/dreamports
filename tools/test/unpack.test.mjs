@@ -4,8 +4,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyBytes, unpack } from '../gba/unpack.mjs';
-import { formatCodeMap, parseCodeMap } from '../lib/proof-files.mjs';
+import { copyBytes, originalReader, unpack } from '../gba/unpack.mjs';
+import { addressFinder } from '../gba/match.mjs';
+import { formatCodeMap, namedByAddress, parseCodeMap } from '../lib/proof-files.mjs';
+import { beyondProof, groupsOf, marksIn } from '../lib/proofs.mjs';
 import { pointsTo } from '../lib/points-to.mjs';
 import { neverWrittenBranch, writesOf } from '../lib/never-written.mjs';
 
@@ -76,4 +78,28 @@ test('an unpack from the cartridge writes as far as its header says, and the che
   };
   assert.equal(decide(unpacking(0x02000200)).decided?.way, 'not taken', 'elsewhere, it leaves the byte the console\'s 0');
   assert.match(decide(unpacking(FIELD - 4)).cannot, /can put a value the check can't follow there/, 'on it, it counts');
+});
+
+test('a function of a program the cartridge keeps packed is one an address names, with a proof by its bytes', () => {
+  const map = { ...parseCodeMap({
+    original: 'x', functions: [['02000000/' + key(program), 12], ['03000100/0011223344556677', 8], ['03000200/0011223344556677', 8], ['03000200/8899AABBCCDDEEFF', 8], ['08000000', 8]],
+    copies: [['02000000', '08000040', 12, 'lz77'], ['03000200', '08000040', 12, 'lz77'], ['03000100', '08000020', 8]],
+  }), console: 'gba' };
+  // one it copies as it is, and an address that is two functions' at different times, are named by no address
+  assert.deepEqual(namedByAddress(map).map(f => f.key), ['08000000', '02000000/' + key(program)]);
+  assert.deepEqual(map.functions.map(f => beyondProof(map, f)), [null, 'memory', 'memory', 'memory', null]);
+  assert.deepEqual(groupsOf(map).flatMap(group => group.functions).map(f => f.address), [0x02000000, 0x08000000]);
+  // its bytes are the cartridge's, unpacked, and there are none where nothing is unpacked
+  const read = originalReader(cartridge(), map);
+  assert.deepEqual([...read(0x02000000, 12)], program);
+  assert.deepEqual([...read(0x02000008, 100)], program.slice(8), 'as far as the program goes');
+  assert.deepEqual([...read(0x08000040, 2)], [0x10, 12]);
+  assert.deepEqual([read(0x03000100, 8).length, read(0x02000010, 4).length, read(0x09000000, 4).length], [0, 0, 0]);
+  // and its twin is known by the address in its comment
+  const text = '/** Start, 0x02000000: the program\'s own. */\nvoid Start(void) {}\n', twin = { name: 'Start', address: 0x02000000, line: 2, code: 'void Start(void) {}' };
+  const marks = marksIn(map, { folder: '/x', files: ['/x/src/a.c'], twinsOf: new Map([['/x/src/a.c', [twin]]]), read: () => text });
+  assert.deepEqual([...marks.keys()], ['02000000/' + key(program)]);
+  // a label there is code only when it says so, as the game keeps its values there too
+  const find = addressFinder({ startsFunction: address => address === 0x02000184 });
+  assert.deepEqual(['sub_02000184', 'gUnknown_02000184'].map(find), [0x02000185, 0x02000184]);
 });

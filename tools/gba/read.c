@@ -3,12 +3,14 @@
 // `npm run dp -- setup` builds this against mGBA's library and against its src/arm/decoder.c with the part that
 // writes instructions as text, which the library leaves out (build.mjs).
 //
-// read ROM FRAMES MODE ADDRESS BYTES < FUNCTIONS
+// read ROM FRAMES MODE ADDRESS BYTES [UNPACKED AT] < FUNCTIONS
 //   ROM        the contributor's copy, only ever read
 //   FRAMES     how many frames to run the game from power-on first, for code it copies into the console's memory, or 0
 //   MODE       arm or thumb
 //   ADDRESS    where to start, in hexadecimal
 //   BYTES      how many bytes to read
+//   UNPACKED   a file put in the console's memory at AT, in hexadecimal, before any of it is read: what the game
+//              unpacks there from the cartridge
 //   FUNCTIONS  on stdin, a line for each function of the code map, its address in hexadecimal, its size, and 1 if it's ARM or else 0, or nothing
 //
 // It writes a line to stdout for each instruction, as mGBA's debugger does for `disassemble/a` and `disassemble/t`:
@@ -81,8 +83,8 @@ static int decode(uint32_t address, int arm, struct ARMInstructionInfo* info, ui
 
 int main(int argc, char** argv) {
 	onWindows(&argv);
-	if (argc != 6) {
-		fprintf(stderr, "Usage: read ROM FRAMES MODE ADDRESS BYTES < FUNCTIONS\n");
+	if (argc != 6 && argc != 8) {
+		fprintf(stderr, "Usage: read ROM FRAMES MODE ADDRESS BYTES [UNPACKED AT] < FUNCTIONS\n");
 		return 2;
 	}
 	long frames = atol(argv[2]);
@@ -103,6 +105,16 @@ int main(int argc, char** argv) {
 	}
 	core->reset(core);
 	for (long frame = 0; frame < frames; frame++) core->runFrame(core);
+	if (argc == 8) {
+		FILE* unpacked = fopen(argv[6], "rb");
+		if (!unpacked) {
+			fprintf(stderr, "The unpacked program isn't there\n");
+			return 1;
+		}
+		uint32_t at = strtoul(argv[7], NULL, 16);
+		for (int byte; (byte = fgetc(unpacked)) != EOF; at++) core->busWrite8(core, at, byte);
+		fclose(unpacked);
+	}
 
 	// which functions there are, to follow the code from all of them: an entry of the code map may start partway into
 	// a real function, with its code reached only from the entry before it

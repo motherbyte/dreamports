@@ -14,7 +14,7 @@ import { join, dirname, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO } from './lib/paths.mjs';
 import { hardwareJobs } from './lib/at-once.mjs';
-import { hex, inBootProgram, keptVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
+import { hex, namedByAddress, keptVersions, readCodeMap, readOriginal } from './lib/proof-files.mjs';
 import { asksForProofs, markOf, readProofs } from './lib/proofs.mjs';
 import { versionTwins } from './lib/twins.mjs';
 import { withBuildTools } from './gba/build.mjs';
@@ -51,7 +51,7 @@ export function notTheSame(kept, built, sizeOf) {
 export async function rebuild(version) {
   const original = readOriginal(version), codeMap = readCodeMap(version), compiler = readCompiler(original, 'original.json');
   const kept = readProofs(version).functions;
-  const sizes = new Map(codeMap.functions.filter(inBootProgram).map(f => [f.address, f.size])), sizeOf = address => sizes.get(address) ?? null;
+  const sizes = new Map(namedByAddress(codeMap).map(f => [f.address, f.size])), sizeOf = address => sizes.get(address) ?? null;
   const { folder, shifts, files, twinsOf, twins, named, libraries, givenOf } = versionTwins(version, null);
   const libraryOf = new Map(libraries.flatMap(({ library, files: its }) => its.map(file => [file, library])));
   const addressOf = addressFinder({ named, twins, shifts, startsFunction: address => sizes.has(address) });
@@ -76,8 +76,8 @@ export async function rebuild(version) {
       work: join(LOCAL, 'rebuilt', version, library ? join('lib', library.id) : '', relative(root, file).replace(/\.c$/, '')),
       // nothing of the original is here to compare with but the marks
       original: (_, bytes) => ({ bytes: Buffer.alloc(bytes) }), sizeOf,
-      runOf: (address, through) => runIn(codeMap.functions, address, through),
-      runEnd: (address, runBytes) => throughOf({ address, runBytes }, codeMap.functions),
+      runOf: (address, through) => runIn(namedByAddress(codeMap), address, through),
+      runEnd: (address, runBytes) => throughOf({ address, runBytes }, namedByAddress(codeMap)),
     });
     if (result.error) errors.push(`${relative(REPO, file).split(sep).join('/')} didn't build: ${result.error.split('\n')[0]}`);
     else built.push(...result.functions.filter(f => f.address !== null && !f.elsewhere));

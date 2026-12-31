@@ -1872,8 +1872,8 @@ export async function twinsFolder(folder) {
   const { twinsOf, named, twins, shifts, libraries } = versionTwins(game);
   const { addressFinder } = await import('../gba/match.mjs');
   // how long each of the original's functions is, from the game's code map, to know a copy of one
-  const { inBootProgram, readCodeMap } = await import('./proof-files.mjs');
-  const sizes = new Map((readCodeMap(game)?.functions ?? []).filter(inBootProgram).map(f => [f.address, f.size]));
+  const { namedByAddress, readCodeMap } = await import('./proof-files.mjs');
+  const sizes = new Map((codeMap => (codeMap ? namedByAddress(codeMap) : []))(readCodeMap(game)).map(f => [f.address, f.size]));
   const text = twinsHeader([...own.filter(file => file.endsWith('.c')), ...libraries.flatMap(library => library.files)].flatMap(file => twinsOf.get(file) ?? []), named, address => sizes.get(address) ?? null);
   const made = join(LOCAL, 'c', 'twins', ...game.split('/'));
   writeMade(join(made, 'twins.h'), text);
