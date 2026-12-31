@@ -2,7 +2,7 @@
   "about": "From power-on with Sonic having reached level 10: through the course select to Egg Rocket Zone, then climbing the rocket past its separations to the capsule at the top, its results, and on into Cosmic Angel Zone.",
   "start": "unlocked=10&character=0&select=1&given=1710",
   "frames": 39549,
-  "clip": { "at": 28150, "frames": 300 },
+  "clip": { "at": 38880, "frames": 300 },
   "sets": [{"frame":1710,"address":"03005168","bytes":2,"value":10}],
   "held": [
     [0,[]],

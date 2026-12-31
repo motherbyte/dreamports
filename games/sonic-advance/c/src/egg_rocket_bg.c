@@ -73,6 +73,9 @@ void StageBgUpdate_Zone6Act1(s32 x, s32 y) {
   x -= cam->unk10;
 
   if (CAMERA_FLAGS(cam) & CAMERA_BG_HELD) {
+    TIME(0x0803EE50, 0x0803EE78, 0x0803EE7Bu, IW, IW);
+    TIME(0x0803EE7A, 0x0803EE7A, 0x0803F3BDu);
+    TIME(0x0803F3BC, 0x0803F3CA, BACK);
     return;
   }
 

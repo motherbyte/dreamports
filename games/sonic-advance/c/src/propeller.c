@@ -6,6 +6,7 @@
 #include "stage_init.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time.h"
 #include "propeller.h"
 
 // its sprite and the tiles it takes, 144 pixels by 24
@@ -71,18 +72,34 @@ void Task_PropellerMain(void) {
   s->x = x - gStageCamera.x;
   s->y = y - gStageCamera.y;
 
+#ifndef MATCHING
+  TIME(0x08093514, 0x0809355C, (u16)(s->x + 128) > 496 ? 0x08093573u : 0x0809355Fu, IW, IW, IW, IW, IW, EW, IW, IW, IW,
+       IW, IW);
+  if ((u16)(s->x + 128) <= 496) {
+    TIME(0x0809355E, 0x08093566, s->y + 128 < 0 ? 0x08093573u : 0x08093569u, IW);
+    if (s->y + 128 >= 0) TIME(0x08093568, 0x08093570, s->y <= 288 ? 0x08093589u : 0x08093573u);
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, propeller->base.meX);
+    TIME(0x08093572, 0x0809357A, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0809357C, 0x0809357C, 0x08093595u);
+    TIME(0x08093594, 0x08093598, BACK);
     return;
   }
 
+  TIME(0x08093588, 0x0809358C, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0809358E, 0x08093592, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08093594, 0x08093598, BACK);
 }
 
 /** TaskDestructor_Propeller, 0x0809359C: the propeller's tiles given back. */
 void TaskDestructor_Propeller(struct Task *t) {
   struct Propeller *propeller = TASK_DATA(t);
+  TIME(0x0809359C, 0x080935AA, 0x08006C35u, IW, IW);
   VramFree(propeller->s.graphics.dest);
+  TIME(0x080935AC, 0x080935AE, BACK);
 }
