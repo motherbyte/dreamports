@@ -23,17 +23,19 @@ enum {
 };
 
 // The interrupts' times, in cycles, as the consoles linked in mGBA have them with the library's interrupt function: from
-// timer 3 running over to the function's start, and from there to where it starts the timer again; and what each
-// interrupt, the parent's and the others', puts the code it stops back by.
-enum { TO_INTERRUPT = 49, TO_TIMER = 191, PARENT_INTERRUPT = 258, CHILD_INTERRUPT = 245 };
+// timer 3 running over to the processor being asked, and to the function's start, and from there to where it starts the
+// timer again; and what each interrupt, the parent's and the others', puts the code it stops back by.
+enum { TO_ASK = 7, TO_INTERRUPT = 49, TO_TIMER = 191, PARENT_INTERRUPT = 258, CHILD_INTERRUPT = 245 };
 
 static uint16_t *port;              // the game's registers, from 0x04000000 on
 static void (*port_interrupt)(uint16_t);
 static int consoles, me, all_ready, number;
 // in the console's time: where its processor is in the link's work of a frame, when that frame's work started, when an
 // interrupt now running started, and when timer 3 was last started
-static uint64_t now, busy, interrupted, timer_from;
+static uint64_t now, busy, interrupted, timer_from, timer_over;
 static int waiting, interrupting;
+// how much later than the clock says a frame's work is, by the interrupts since the V-blank it began at
+static uint64_t put_back, put_back_from;
 
 /** The game's own copy of the registers, by how far each is from 0x04000000, and what runs its interrupt function for
  *  the interrupts in `flags`, as IF has them. */
@@ -72,6 +74,14 @@ void gba_link_timer(void) {
   else timer_from = now > gba_clock_now() ? now : gba_clock_now();
 }
 
+// the V-blank before `when`, of the latest ones
+static uint64_t vblank_before(uint64_t when) {
+  uint32_t frame = gba_clock_frame() + 1;
+  while (frame && gba_clock_frame_end(frame) > when) frame--;
+  return gba_clock_frame_end(frame);
+}
+static uint64_t put_back_at(uint64_t when) { return vblank_before(when) == put_back_from ? put_back : 0; }
+
 static void interrupt(uint16_t flag) {
   if (!(port[AT_IME >> 1] & 1) || !(port[AT_IE >> 1] & flag)) {
     port[AT_IF >> 1] |= flag;   // raised, for when the game lets it in
@@ -81,7 +91,10 @@ static void interrupt(uint16_t flag) {
   port_interrupt(flag);
   interrupting = 0;
   // the console's processor was at its frame's work, which goes on later for it
-  if (waiting && interrupted >= busy) now += me ? CHILD_INTERRUPT : PARENT_INTERRUPT;
+  uint32_t cycles = me ? CHILD_INTERRUPT : PARENT_INTERRUPT;
+  put_back = put_back_at(interrupted) + cycles;
+  put_back_from = vblank_before(interrupted);
+  if (waiting && interrupted >= busy) now += cycles;
 }
 
 /** This console joins a cable of `count`, as number `id` from 0. */
@@ -111,7 +124,10 @@ EXPORT("dp_link_next") double dp_link_next(void) {
   if (!in_mode() || me != 0) return -1;
   if (port[AT_SIOCNT >> 1] & CNT_START) return all_ready ? (double)now : -1;
   if (!timer_paces()) return -1;
-  return (double)(timer_from + ((uint64_t)(0x10000 - port[AT_TM3COUNT >> 1]) << shifts[port[AT_TM3CNT >> 1] & 3]) + TO_INTERRUPT);
+  timer_over = timer_from + ((uint64_t)(0x10000 - port[AT_TM3COUNT >> 1]) << shifts[port[AT_TM3CNT >> 1] & 3]);
+  // its interrupt waits for a copy that runs then, or another interrupt's function
+  uint64_t asked = timer_over + TO_ASK, later = put_back_at(asked);
+  return (double)(gba_link_let_in(asked - later) + later + TO_INTERRUPT - TO_ASK);
 }
 
 /** The parent's part before the transfer at `when`, which dp_link_next gave. Gives whether a transfer starts. */
@@ -119,7 +135,7 @@ EXPORT("dp_link_starts") int dp_link_starts(double when) {
   if (!in_mode() || me != 0) return 0;
   if (!(port[AT_SIOCNT >> 1] & CNT_START) && timer_paces()) {
     interrupted = (uint64_t)when;
-    timer_from = interrupted - TO_INTERRUPT;   // it runs on from its count again
+    timer_from = timer_over;   // it runs on from its count again
     interrupt(IRQ_TIMER3);
   }
   return all_ready && (port[AT_SIOCNT >> 1] & CNT_START) != 0;

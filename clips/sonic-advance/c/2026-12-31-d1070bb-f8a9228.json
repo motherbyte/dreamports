@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-4-players-race",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-4-players-race.json",
+  "recordingSha1": "34b8f62766b8d88fa27a6dad9e3a86414c488294",
+  "commit": "d1070bb8112c968b028ef98c3972a89d0e5d8ced",
+  "base": "f471829d78f7ee67afe394776d7c944ba2148989",
+  "sideBySide": true,
+  "video": "f8a9228bad4e86ac302ee8dcae94cfa03f899ca2",
+  "measures": {
+    "from": 9100,
+    "to": 9399,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, and no code map says which of its code is new",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "f471829d78f7ee67afe394776d7c944ba2148989"
+  }
+}

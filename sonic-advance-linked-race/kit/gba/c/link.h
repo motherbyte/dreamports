@@ -15,5 +15,8 @@ void gba_link_wait_on(uint32_t cycles);
 void gba_link_busy(void);
 /** The game switched timer 3 on, which paces the transfers. */
 void gba_link_timer(void);
+/** When the processor could take an interrupt that comes at `when`, by the clock's time (clock.c): then, or once the copy
+ *  or the handler is over that held it. */
+uint64_t gba_link_let_in(uint64_t when);
 
 #endif
