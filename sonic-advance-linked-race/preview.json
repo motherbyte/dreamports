@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3066-late-link-messages",
+  "commit": "80ca620b165688df8ce306c663d7d9520dc7e83e",
+  "made": "2026-12-31T21:16:15.038Z",
+  "about": "A race between two linked consoles, the same as the original on every frame"
+}
