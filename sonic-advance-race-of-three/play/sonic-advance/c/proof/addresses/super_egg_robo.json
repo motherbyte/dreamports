@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "gSuperEggRoboTable": "030061F0",
+    "gSuperEggRoboPartSides": "084A745C",
+    "Task_SuperEggRoboMain": "0804FE21",
+    "SuperEggRoboSpawnProjectile": "0804A874",
+    "SuperEggRoboSpawnLaser": "0804B53C",
+    "SuperEggRoboHeadLaserEffect": "0805211C"
+  }
+}

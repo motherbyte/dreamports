@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-neo-green-hill-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-neo-green-hill-act-1.json",
+  "recordingSha1": "1e75f037141bf8ac28a41b0f07ae45368bd0cc68",
+  "commit": "ad1a9e36b73fab277d8421b4774eef12b86c09cc",
+  "base": "08fa261f58394098251d4508154c3bc5e039d261",
+  "sideBySide": true,
+  "video": "eb54f1d72c6270f35478e824172765fd1385d351",
+  "measures": {
+    "from": 7447,
+    "to": 7746,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "08fa261f58394098251d4508154c3bc5e039d261"
+  }
+}

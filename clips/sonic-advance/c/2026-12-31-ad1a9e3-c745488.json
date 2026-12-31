@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "knuckles-neo-green-hill-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/knuckles-neo-green-hill-act-1.json",
+  "recordingSha1": "e5e89b95a70084f900bdf5512c4380a79acbb4a0",
+  "commit": "ad1a9e36b73fab277d8421b4774eef12b86c09cc",
+  "base": "08fa261f58394098251d4508154c3bc5e039d261",
+  "sideBySide": true,
+  "video": "c74548855467cdcec4813686c128280c384deeaf",
+  "measures": {
+    "from": 5780,
+    "to": 6079,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "08fa261f58394098251d4508154c3bc5e039d261"
+  }
+}

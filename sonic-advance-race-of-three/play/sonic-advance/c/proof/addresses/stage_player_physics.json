@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "PlayerTrySpindash": "080474D4",
+    "PlayerSpecialMoveDispatch": "08047634",
+    "PlayerTailsAirAction": "08047FF0"
+  }
+}

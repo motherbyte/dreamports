@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3073-race-of-three",
+  "commit": "ad1a9e36b73fab277d8421b4774eef12b86c09cc",
+  "made": "2026-12-31T23:02:42.318Z",
+  "about": "A race of three between linked consoles, and Zone 1 Act 1 whole with Amy, Tails and Knuckles"
+}

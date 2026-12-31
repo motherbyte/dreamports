@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "Task_DustCloud": "0801FF41",
+    "Task_DefeatScore": "08012791",
+    "TaskDestructor_DefeatScore": "08012861",
+    "Task_AnimalHopping": "080546C5",
+    "Task_AnimalFlying": "0805450D",
+    "Task_AnimalJumping": "08054859"
+  }
+}
