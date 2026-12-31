@@ -171,6 +171,36 @@
         "memcpy": "0809B2C4",
         "memset": "0809B324"
       }
+    },
+    "gba/libgcc-more": {
+      "at": {
+        "_fpadd_parts_d": "08099D40",
+        "__adddf3": "08099FAC",
+        "__subdf3": "08099FDC",
+        "__divdf3": "0809A2BC",
+        "__cmpdf2": "0809A544",
+        "__eqdf2": "0809A570",
+        "__nedf2": "0809A5BC",
+        "__gedf2": "0809A654",
+        "__ltdf2": "0809A6A0",
+        "__ledf2": "0809A6EC",
+        "__negdf2": "0809A828",
+        "__make_dp": "0809A850",
+        "__truncdfsf2": "0809A878",
+        "__addsf3": "0809AB6C",
+        "__mulsf3": "0809ABCC",
+        "__divsf3": "0809AD30",
+        "__cmpsf2": "0809AF00",
+        "__eqsf2": "0809AF28",
+        "__nesf2": "0809AF70",
+        "__gtsf2": "0809AFB8",
+        "__gesf2": "0809B000",
+        "__lesf2": "0809B090",
+        "__negsf2": "0809B1A0",
+        "__make_fp": "0809B1C4",
+        "__extendsfdf2": "0809B1DC",
+        "__negdi2": "0809B2AC"
+      }
     }
   }
 }
