@@ -32,3 +32,10 @@ test('a twin of a run is each function of it, and a proof by the same memory isn
   assert.deepEqual(notTheSame(kept, [twin(0x08000200, bytes(1, 2, 3, 4, 5, 6, 7, 8), { run }), twin(0x08000208, bytes(7))], sizeOf), []);
   assert.deepEqual(notTheSame(kept, [twin(0x08000200, bytes(1, 2, 3, 4, 5, 6, 7, 9), { run })], sizeOf).map(({ key }) => key), ['08000204']);
 });
+
+test('a function the game unpacks into its work memory is found by the key its proof is kept by', () => {
+  const key = '02000100/01020304', sizes = () => 4, keyOf = address => (address === 0x02000100 ? key : 'none');
+  const kept = new Map([[key, line(bytes(1, 2, 3, 4))]]);
+  assert.deepEqual(notTheSame(kept, [twin(0x02000100, bytes(1, 2, 3, 4))], sizes, keyOf), []);
+  assert.deepEqual(notTheSame(kept, [twin(0x02000100, bytes(1, 2, 3, 5))], sizes, keyOf).map(({ key: at, why }) => [at, why]), [[key, 'comes out as other bytes']]);
+});

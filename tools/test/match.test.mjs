@@ -8,7 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assemble } from '../gba/thumb.mjs';
-import { addressFinder, addressIn, compilerAt, readCompiler, runIn, throughIn, twinsIn } from '../gba/match.mjs';
+import { addressFinder, addressIn, compilerAt, readCompiler, runIn, throughIn, twinsIn, withLibraries } from '../gba/match.mjs';
 import { formatListing, readAddresses } from '../match.mjs';
 
 const fixture = name => readFileSync(new URL(`./match/${name}`, import.meta.url), 'utf8');
@@ -266,4 +266,12 @@ test('match listing folds long matching stretches by default and keeps every ins
   assert.ok(full.includes(' 08001000  2000 2000'));
   assert.ok(full.includes('! 08001018  200C 2001'));
   assert.ok(full.includes(' 0800102E  2017 2017'));
+});
+
+test('a file that takes a shared library a second time is built with the library\'s C beside the game\'s', () => {
+  const own = { files: { src: {} }, includes: ['/game/src'] };
+  const { files, includes } = withLibraries('/game', own, [{ folder: '/kit/lib/m4a', files: { 'm4a.h': 'text' } }]);
+  assert.equal(files['shared libraries'].m4a['m4a.h'], 'text');
+  assert.equal(files.src, own.files.src);
+  assert.deepEqual(includes, ['/game/src', join('/game', 'shared libraries', 'm4a')]);
 });

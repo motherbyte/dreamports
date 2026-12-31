@@ -318,6 +318,18 @@ export function filesIn(folder) {
   return files;
 }
 
+/**
+ * What a file that takes a shared library a second time (takenAgain) is built from, as { files, includes }: the
+ * library's C is outside the game's folder, so the preprocessor finds it in one beside the game's own.
+ * @param {string} root the folder the file is built from
+ * @param {{ files: object, includes: string[] }} own what its other files are built from
+ * @param {{ folder: string, files: object }[]} libraries each shared library's folder, and its C as filesIn gives it
+ */
+export const withLibraries = (root, { files, includes }, libraries) => ({
+  files: { ...files, 'shared libraries': Object.fromEntries(libraries.map(each => [basename(each.folder), each.files])) },
+  includes: [...includes, ...libraries.map(each => join(root, 'shared libraries', basename(each.folder)))],
+});
+
 // The file as the compiler reads it, with every #include and #define done. The console's compiler has no preprocessor
 // of its own, and the one a computer has isn't the same everywhere, so this is the one `npm ci` brings, clang's, told
 // to define nothing of its own. With `lines`, it keeps the markers saying which file and line each line comes from, so
