@@ -25,6 +25,8 @@
 import { UPSTREAM, pagesOf, signedInAs } from './lib/github.mjs';
 import { whatToTake } from './lib/take.mjs';
 import { handOut, sessions } from './lib/taking.mjs';
+import { agoText, copyName } from './lib/copy.mjs';
+import { AT_WORK, copyMaking } from '../src/lib/claims-state.mjs';
 import { branchOf, elsewhereText } from './lib/branches.mjs';
 import { missingParts } from './tasks.mjs';
 import { readClaims, leadOf, teamBuildOf, gatheredIn } from './lib/claims.mjs';
@@ -280,16 +282,30 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   };
   if (inUse()) return 0;
   const busy = nearby.busy(claims.repository);
+  // theirs that another copy of the project makes, such as on another computer, which a claim says (lib/copy.mjs, #3074):
+  // one that was at work lately isn't what comes next, and one gone quiet comes after this copy's own
+  const copy = copyName(), copies = new Map(), away = new Map();
+  for (const piece of pieces.filter(t => copy && t.state === 'open' && !reviewing.has(t.number) && (t.assignees ?? []).some(a => a.login?.toLowerCase() === login.toLowerCase()))) {
+    const making = copyMaking((piece.twins ?? [piece.number]).flatMap(number => claims.commentsOf(number === piece.number ? piece : { number, id: number })), login);
+    if (making?.copy !== copy) copies.set(piece.number, making);
+    if (making && making.copy !== copy && Date.now() - making.at < AT_WORK) away.set(piece.number, making);
+  }
+  for (const number of away.keys()) busy.add(number);
+  const ownFirst = [...pieces].sort((a, b) => Boolean(copies.get(a.number)) - Boolean(copies.get(b.number)));
   // the tasks made in another folder of this computer, by where git has their branches (lib/branches.mjs): a note
   // can be lost, or stop counting while its session still works, and this holds without one (#2440)
   const elsewhere = new Map();
-  const ask = () => whatToTake({ pieces, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set(elsewhere.keys()), divided });
+  const ask = () => whatToTake({ pieces: ownFirst, free, waiting, reviewing, login, language, languageNamed, named, has, missing, busy, said: new Set([...elsewhere.keys(), ...away.keys()]), divided });
   const handed = handOut({ ask, nearby, repository: claims.repository, busy, branchOf, elsewhere });
   if (handed.inUse !== null) return inUse() ? 0 : 1;
   const { found, at } = handed;
   for (const [number, where] of elsewhere) {
     const piece = pieces.find(t => t.number === number), pull = reviewing.get(number) ?? claims.drafts().get(number);
     console.log(`${piece ? name(piece) : `#${number}`} is being made in another folder of this computer, so it isn't what comes next: ${where.elsewhere.map(elsewhereText).join(', and ')}${pull ? `, with ${claims.drafts().has(number) ? 'draft ' : ''}pull request #${pull}` : ''}. That folder is its session's: nothing in it is to be changed or committed from here, and its branch isn't to be switched to.`);
+  }
+  const claimLine = number => `npm run dp -- claim ${number}${claims.repository === UPSTREAM ? '' : ` --repo ${claims.repository}`}`;
+  for (const [number, making] of away) {
+    console.log(`${name(pieces.find(t => t.number === number))} is yours, and is being made in another copy of the project, such as on another computer, which was at work on it ${agoText(making.at)}, so it isn't what comes next. Only if they say that one has stopped for good, ${claimLine(number)} --here takes it over.`);
   }
   const called = LANGUAGES[found.piece ? pieceOf(found.piece).language : found.language ?? language].name;
   for (const note of found.notes) console.log(note);
@@ -298,11 +314,16 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
     console.log(`  Its version: ${version(pieceOf(found.piece).language)}, in ${called}`);
     const draft = claims.drafts().get(found.piece.number);
     if (draft) console.log(`  It has draft pull request #${draft}.`);
+    if (copies.has(found.piece.number)) {
+      const making = copies.get(found.piece.number);
+      if (making) console.log(`  Another copy of the project was making it, such as on another computer, and was last at work on it ${agoText(making.at)}: what it didn't push is only there.`);
+      console.log(`  To carry on with it in this copy: ${claimLine(found.piece.number)}`);
+    }
   } else if (found.do === 'take') {
     console.log(`Take ${name(found.piece)}.`);
     console.log(`  Its version: ${version(pieceOf(found.piece).language)}, in ${called}`);
     // claim sends /claim and waits for the bot's answer to it, however long the bot takes (#1869)
-    console.log(`  To claim it: npm run dp -- claim ${found.piece.number}${claims.repository === UPSTREAM ? '' : ` --repo ${claims.repository}`}`);
+    console.log(`  To claim it: ${claimLine(found.piece.number)}`);
     for (const below of buildsOn(found.piece)) console.log(`  Its branch starts on top of #${below.pull}, which has #${below.number} ${below.name} in review.`);
   } else if (found.do === 'start-version') {
     console.log(`It has no version in ${called} yet. npm run dp -- new ${version(found.language)} starts it, and npm run dp -- tasks ${version(found.language)} --yes opens its tasks: run both, then ask again.`);

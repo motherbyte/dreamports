@@ -21,7 +21,7 @@ const TOOLS = {
   libraries: 'Reports shared console libraries, finds them in a game (--find), reuses proven twins across games (--reuse), and checks rules (--check)',
   share: 'Publishes a preview on GitHub Pages from your fork, with the clips of what the step changed for its pull request',
   find: 'Shows where a game stands: its lead, its numbers, its team build, who has claimed what, its free tasks and what the others wait on',
-  claim: 'Claims a task with /claim on its issue, waits for the claims bot\'s answer to that claim, and says whether it\'s yours (--for: waits on for a claim made before, or for a new game\'s issue)',
+  claim: 'Claims a task with /claim on its issue, and says whether it\'s yours (--here: takes it over from another copy of the project of yours, --for: checks a claim made before, or a new game\'s issue)',
   tasks: 'Opens a Task issue for each of a game\'s foundations and parts that has none yet, foundations first, or for each group of functions in a version made a function at a time',
   kit: 'Shows where each console\'s kit stands and its tasks, the free ones first to see, and opens a task for what a kit can\'t do yet (--task, --done)',
   forge: 'Checks the 3-tier forge setup (GitHub, Codeberg, Radicle), backs up or restores issues/milestones/claims, and switches the active forge on failover',
