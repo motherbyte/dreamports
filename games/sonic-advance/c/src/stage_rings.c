@@ -248,8 +248,10 @@ void Task_RingsManager(void) {
                       s32 hundreds, hundredsBefore;
                       TIME(0x08008028, 0x0800802E, 0x080997E5u, IW);
                       hundreds = Div(gUnknown_03004FEC, 100);
+                      if (gba_clock_swi(0x080997E4, 6, gUnknown_03004FEC, 100, 0, NULL) == 0) TIME(0x080997E6, 0x080997E6, BACK);
                       TIME(0x08008030, 0x08008038, 0x080997E5u);
                       hundredsBefore = Div(before, 100);
+                      if (gba_clock_swi(0x080997E4, 6, before, 100, 0, NULL) == 0) TIME(0x080997E6, 0x080997E6, BACK);
                       TIME(0x0800803A, 0x0800803C, hundreds == hundredsBefore ? 0x08008055u : 0x0800803Fu);
                       if (hundreds != hundredsBefore)
                         TIME(0x0800803E, 0x08008044, gGameMode != 0 ? 0x08008055u : 0x08008047u, IW);
@@ -279,7 +281,7 @@ void Task_RingsManager(void) {
                       }
                     }
 
-                    TIME(0x08008068, 0x0800806C, 0x08008073u);
+                    TIME(0x08008068, 0x08008070, 0x0801E43Du);
                     CreateCollectRingEffect(ringX, ringY);
                     ring->x = RING_COLLECTED;
                     TIME(0x08008072, 0x08008074, 0x08008077u, EW);

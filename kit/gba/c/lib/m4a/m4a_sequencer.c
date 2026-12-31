@@ -160,12 +160,21 @@ void MP2K_event_fine(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tbx r0");
 #else
     struct MixerSource *chan;
+    M4A_PLAY_TIME(MP2K_event_fine, 0x0, 0x8, M4A_AT(MP2K_event_fine, track->chan ? 0xA : 0x24), M4A_REACH(track));
     for (chan = track->chan; chan != NULL; chan = chan->next) {
-        if (chan->status & SOUND_CHANNEL_SF_ON)
+        if (chan->status & SOUND_CHANNEL_SF_ON) {
             chan->status |= SOUND_CHANNEL_SF_STOP;
+            M4A_PLAY_TIME(MP2K_event_fine, 0xA, 0x10, M4A_AT(MP2K_event_fine, 0x12), M4A_REACH(chan));
+            M4A_PLAY_TIME(MP2K_event_fine, 0x12, 0x16, M4A_AT(MP2K_event_fine, 0x18), M4A_REACH(chan));
+        } else {
+            M4A_PLAY_TIME(MP2K_event_fine, 0xA, 0x10, M4A_AT(MP2K_event_fine, 0x18), M4A_REACH(chan));
+        }
+        M4A_PLAY_TIME(MP2K_event_fine, 0x18, 0x1C, M4A_AT(MP2KClearChain, 0));
         MP2KClearChain(chan);
+        M4A_PLAY_TIME(MP2K_event_fine, 0x1E, 0x22, M4A_AT(MP2K_event_fine, chan->next ? 0xA : 0x24), M4A_REACH(chan));
     }
     track->status = 0;
+    M4A_PLAY_TIME(MP2K_event_fine, 0x24, 0x2C, M4A_BACK, M4A_REACH(track));
 #endif
 }
 
@@ -279,6 +288,17 @@ u32 ld_r3_tp_adr_i(struct MP2KTrack *track)
 #endif
 }
 
+// where the next four bytes say, as the engine reads them, from its instruction `from`, as a repeat comes in past the
+// first
+#define GO_ON_FROM(track, from)                                                                                      \
+    {                                                                                                                \
+        u8 *at = (track)->cmdPtr;                                                                                    \
+        M4A_PLAY_TIME(MP2K_event_goto, from, 0x16, M4A_AT(ldrb_r3_r2, 0x0),                                          \
+                      M4A_REACH(track), M4A_REACH(at), M4A_REACH(at), M4A_REACH(at));                                \
+        (track)->cmdPtr = (u8 *)((u32)at[3] << 24 | (u32)at[2] << 16 | (u32)at[1] << 8 | ldrb_r3_r2(at));            \
+        M4A_PLAY_TIME(MP2K_event_goto, 0x18, 0x1E, M4A_BACK, M4A_REACH(track));                                      \
+    }
+
 /** Goes on from the address the next four bytes give. */
 void MP2K_event_goto(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
 {
@@ -300,8 +320,7 @@ void MP2K_event_goto(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tpop {r0}\n"
         "\tbx r0");
 #else
-    u8 *at = track->cmdPtr;
-    track->cmdPtr = (u8 *)((u32)at[3] << 24 | (u32)at[2] << 16 | (u32)at[1] << 8 | ldrb_r3_r2(at));
+    GO_ON_FROM(track, 0x0)
 #endif
 }
 
@@ -324,12 +343,17 @@ void MP2K_event_patt(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         ".LMP2K_event_patt_18:\n"
         "\tb MP2K_event_fine");
 #else
+    M4A_PLAY_TIME(MP2K_event_patt, 0x0, 0x4, M4A_AT(MP2K_event_patt, track->patternLevel >= 3 ? 0x18 : 0x6),
+                  M4A_REACH(track));
     if (track->patternLevel >= 3) {
+        M4A_PLAY_TIME(MP2K_event_patt, 0x18, 0x18, M4A_AT(MP2K_event_fine, 0));
         MP2K_event_fine(mplayInfo, track);
         return;
     }
     track->patternStack[track->patternLevel] = track->cmdPtr + 4;
     track->patternLevel++;
+    M4A_PLAY_TIME(MP2K_event_patt, 0x6, 0x16, M4A_AT(MP2K_event_goto, 0),
+                  M4A_REACH(track), M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
     MP2K_event_goto(mplayInfo, track);
 #endif
 }
@@ -350,10 +374,15 @@ void MP2K_event_pend(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         ".LMP2K_event_pend_12:\n"
         "\tbx lr");
 #else
-    if (track->patternLevel == 0)
+    M4A_PLAY_TIME(MP2K_event_pend, 0x0, 0x4, M4A_AT(MP2K_event_pend, track->patternLevel == 0 ? 0x12 : 0x6),
+                  M4A_REACH(track));
+    if (track->patternLevel == 0) {
+        M4A_PLAY_TIME(MP2K_event_pend, 0x12, 0x12, M4A_BACK);
         return;
+    }
     track->patternLevel--;
     track->cmdPtr = track->patternStack[track->patternLevel];
+    M4A_PLAY_TIME(MP2K_event_pend, 0x6, 0x12, M4A_BACK, M4A_REACH(track), M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -387,20 +416,28 @@ void MP2K_event_rept(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tbx r0");
 #else
     u8 *at = track->cmdPtr;
-    u32 times;
+    u32 times, most;
+    M4A_PLAY_TIME(MP2K_event_rept, 0x0, 0x8, M4A_AT(MP2K_event_rept, *at == 0 ? 0xA : 0x10),
+                  M4A_REACH(track), M4A_REACH(at));
     if (*at == 0) {
         track->cmdPtr = at + 1;
-        MP2K_event_goto(mplayInfo, track);
+        M4A_PLAY_TIME(MP2K_event_rept, 0xA, 0xE, M4A_AT(MP2K_event_goto, 0x2), M4A_REACH(track));
+        GO_ON_FROM(track, 0x2)
         return;
     }
     times = track->repeatCount + 1;
     track->repeatCount = times;
-    if (times < ld_r3_tp_adr_i(track)) {
-        MP2K_event_goto(mplayInfo, track);
+    M4A_PLAY_TIME(MP2K_event_rept, 0x10, 0x1A, M4A_AT(ld_r3_tp_adr_i, 0), M4A_REACH(track), M4A_REACH(track));
+    most = ld_r3_tp_adr_i(track);
+    M4A_PLAY_TIME(MP2K_event_rept, 0x1C, 0x1E, M4A_AT(MP2K_event_rept, times < most ? 0x20 : 0x22));
+    if (times < most) {
+        M4A_PLAY_TIME(MP2K_event_rept, 0x20, 0x20, M4A_AT(MP2K_event_goto, 0x2));
+        GO_ON_FROM(track, 0x2)
         return;
     }
     track->repeatCount = 0;
     track->cmdPtr = at + 5;
+    M4A_PLAY_TIME(MP2K_event_rept, 0x22, 0x2C, M4A_BACK, M4A_REACH(track), M4A_REACH(track));
 #endif
 }
 
@@ -413,7 +450,9 @@ void MP2K_event_prio(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *track)
         "\tstrb r3, [r1, #29]\n"
         "\tbx r12");
 #else
+    M4A_PLAY_TIME(MP2K_event_prio, 0x0, 0x4, M4A_AT(ld_r3_tp_adr_i, 0));
     track->priority = ld_r3_tp_adr_i(track);
+    M4A_PLAY_TIME(MP2K_event_prio, 0x6, 0x8, M4A_BACK, M4A_REACH(track));
 #endif
 }
 
@@ -2217,19 +2256,36 @@ void MP2K_event_endtie(struct MP2KPlayerState *mplayInfo, struct MP2KTrack *trac
     struct MixerSource *chan;
     u8 *at = track->cmdPtr;
     u32 key = *at;
+    M4A_PLAY_TIME(MP2K_event_endtie, 0x0, 0x8, M4A_AT(MP2K_event_endtie, key < 0x80 ? 0xA : 0x12),
+                  M4A_REACH(track), M4A_REACH(at));
     if (key < 0x80) {
         track->key = key;
         track->cmdPtr = at + 1;
+        M4A_PLAY_TIME(MP2K_event_endtie, 0xA, 0x10, M4A_AT(MP2K_event_endtie, 0x14), M4A_REACH(track), M4A_REACH(track));
     } else {
         key = track->key;
+        M4A_PLAY_TIME(MP2K_event_endtie, 0x12, 0x12, M4A_AT(MP2K_event_endtie, 0x14), M4A_REACH(track));
     }
+    M4A_PLAY_TIME(MP2K_event_endtie, 0x14, 0x18, M4A_AT(MP2K_event_endtie, track->chan ? 0x1A : 0x3C), M4A_REACH(track));
+    if (track->chan) M4A_PLAY_TIME(MP2K_event_endtie, 0x1A, 0x1C, M4A_AT(MP2K_event_endtie, 0x1E));
     for (chan = track->chan; chan != NULL; chan = chan->next) {
         u32 status = chan->status;
-        if ((status & (SOUND_CHANNEL_SF_START | SOUND_CHANNEL_SF_ENV)) && !(status & SOUND_CHANNEL_SF_STOP) && chan->data.sound.untransposedKey == key) {
-            chan->status = status | SOUND_CHANNEL_SF_STOP;
-            return;
+        int sounds = (status & (SOUND_CHANNEL_SF_START | SOUND_CHANNEL_SF_ENV)) != 0;
+        int stopped = (status & SOUND_CHANNEL_SF_STOP) != 0;
+        M4A_PLAY_TIME(MP2K_event_endtie, 0x1E, 0x22, M4A_AT(MP2K_event_endtie, sounds ? 0x24 : 0x36), M4A_REACH(chan));
+        if (sounds) M4A_PLAY_TIME(MP2K_event_endtie, 0x24, 0x26, M4A_AT(MP2K_event_endtie, stopped ? 0x36 : 0x28));
+        if (sounds && !stopped) {
+            M4A_PLAY_TIME(MP2K_event_endtie, 0x28, 0x2C,
+                          M4A_AT(MP2K_event_endtie, chan->data.sound.untransposedKey == key ? 0x2E : 0x36), M4A_REACH(chan));
+            if (chan->data.sound.untransposedKey == key) {
+                chan->status = status | SOUND_CHANNEL_SF_STOP;
+                M4A_PLAY_TIME(MP2K_event_endtie, 0x2E, 0x34, M4A_AT(MP2K_event_endtie, 0x3C), M4A_REACH(chan));
+                break;
+            }
         }
+        M4A_PLAY_TIME(MP2K_event_endtie, 0x36, 0x3A, M4A_AT(MP2K_event_endtie, chan->next ? 0x1E : 0x3C), M4A_REACH(chan));
     }
+    M4A_PLAY_TIME(MP2K_event_endtie, 0x3C, 0x3E, M4A_BACK);
 #endif
 }
 

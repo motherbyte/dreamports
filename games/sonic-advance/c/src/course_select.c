@@ -6,6 +6,7 @@
 #include "sprite.h"
 #include "stage.h"
 #include "task.h"
+#include "time.h"
 #include "ui.h"
 #include "wide_front.h"
 
@@ -144,6 +145,23 @@ void Task_8062CB4(void);
 void Task_8062E18(void);
 void TaskDestructor_CourseSelect(struct Task *t);
 
+// (for the console's time: a run of a game for one, and a division by the BIOS's stub at 0x080997E4, its swi and its way
+// back)
+#ifdef MATCHING
+#define ONE_TIME(...) ((void)0)
+#define DIV_TIME(num, denom) ((void)0)
+#else
+#define ONE_TIME(...)                            \
+  do {                                           \
+    if (IS_SINGLE_PLAYER) TIME(__VA_ARGS__);     \
+  } while (0)
+#define DIV_TIME(num, denom)                                                                                       \
+  do {                                                                                                             \
+    if (IS_SINGLE_PLAYER && gba_clock_swi(0x080997E4, 6, (u32)(num), (u32)(denom), 0, NULL) == 0)                  \
+      TIME(0x080997E6, 0x080997E6, BACK);                                                                          \
+  } while (0)
+#endif
+
 /** sub_8061894, 0x08061860: the course select's background, the options screen's two layers. */
 void sub_8061894(void) {
   struct Strc_80528AC gfx;
@@ -201,6 +219,7 @@ void CreateCourseSelect(u8 records) {
   gMultiplayerMissingHeartbeats[2] = 0;
   gMultiplayerMissingHeartbeats[1] = 0;
   gMultiplayerMissingHeartbeats[0] = 0;
+  TIME(0x08061914, 0x08061936, 0x080977E5u, IW, IW, IW, IW);
   m4aSongNumStart(MUS_COURSE_SELECTION);
   sub_80535FC();
   UiGfxStackInit();
@@ -536,22 +555,95 @@ void Task_8062140(void) {
   frame = state->unk4C;
   count = state->unk58;
   frame++;
+#ifndef MATCHING
+  if (IS_SINGLE_PLAYER) {
+    int first = (gMultiSioStatusFlags & MULTI_SIO_PARENT) == MULTI_SIO_PARENT, level = state->level;
+    TIME(0x0806210C, 0x08062144, 0x08062211u, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+    TIME(0x08062210, 0x0806222A, first ? 0x08062239u : 0x0806222Du, IW, IW, IW);
+    if (!first) TIME(0x0806222C, 0x08062236, 0x08062239u, IW);
+    TIME(0x08062238, 0x08062240, count > 1 ? 0x08062243u : 0x0806228Fu);
+    if (count > 1) {
+      int down = (DPAD_DOWN & gRepeatedKeys) != 0, up = (DPAD_UP & gRepeatedKeys) != 0;
+      TIME(0x08062242, 0x0806224C, down ? 0x0806224Fu : 0x08062275u, IW);
+      if (down) {
+        TIME(0x0806224E, 0x08062256, level >= count - 1 ? 0x0806228Fu : 0x08062259u, IW);
+        if (level < count - 1) TIME(0x08062258, 0x0806225C, 0x080977E5u);
+      } else {
+        TIME(0x08062274, 0x0806227A, up ? 0x0806227Du : 0x0806228Fu);
+        if (up) TIME(0x0806227C, 0x08062280, level > 1 ? 0x08062283u : 0x0806228Fu, IW);
+        if (up && level > 1) TIME(0x08062282, 0x08062286, 0x080977E5u);
+      }
+    }
+  }
+#endif
   if (((gMultiSioStatusFlags & MULTI_SIO_PARENT) == MULTI_SIO_PARENT) || IS_SINGLE_PLAYER) {
     if (state->unk58 > 1U) {
       if (DPAD_DOWN & gRepeatedKeys) {
         if (state->level < (count - 1)) {
           m4aSongNumStart(SE_MENU_CURSOR_MOVE);
           state->level++;
+          ONE_TIME(0x0806225E, 0x08062262, 0x0806228Du, IW);
+          ONE_TIME(0x0806228C, 0x0806228C, 0x0806228Fu, IW);
         }
       } else if (DPAD_UP & gRepeatedKeys) {
         if (state->level > 1U) {
           m4aSongNumStart(SE_MENU_CURSOR_MOVE);
           state->level--;
+          ONE_TIME(0x08062288, 0x0806228C, 0x0806228Fu, IW, IW);
         }
       }
     }
   }
 
+#ifndef MATCHING
+  if (IS_SINGLE_PLAYER) {
+    int level = state->level, over = level > state->unk52 / 24 + 5;
+    TIME(0x0806228E, 0x0806229C, 0x080997E5u, IW, IW);
+    DIV_TIME(state->unk52, 24);
+    TIME(0x0806229E, 0x080622A4, over ? 0x080622A7u : 0x08062327u);
+    if (over) {
+      // each of what opens the last line, as the original asks it, and where it goes on when it isn't so
+      static const struct { u16 from, to; } asked[] = { { 0x22A6, 0x22B0 }, { 0x22B2, 0x22BC }, { 0x22BE, 0x22C4 }, { 0x22C6, 0x22CA },
+        { 0x22CC, 0x22D0 }, { 0x22D2, 0x22D6 }, { 0x22D8, 0x22DC } };
+      int is[7] = { gSelectedCharacter == 0, gCurrentLevel >= 12, SAVE_CHAOS_EMERALDS == ALL_ZONE_CHAOS_EMERALDS,
+        gLoadedSaveGame.unlockedLevels[0] > 12, gLoadedSaveGame.unlockedLevels[1] > 12, gLoadedSaveGame.unlockedLevels[2] > 12,
+        gLoadedSaveGame.unlockedLevels[3] > 12 };
+      int k = 0, last = 0, own = 1;
+      for (; k < 7; k++) {
+        TIME(0x08060000 + asked[k].from, 0x08060000 + asked[k].to, is[k] ? 0x08060003u + asked[k].to : 0x080622EFu, IW);
+        if (!is[k]) break;
+      }
+      if (k == 7) {
+        int all = gLoadedSaveGame.unlockedLevels[0] == 0xF;
+        TIME(0x080622DE, 0x080622E0, all ? 0x080622E3u : 0x08062311u);
+        if (all) TIME(0x080622E2, 0x080622EC, gMultiplayerCurrentLevel == 12 ? 0x080622EFu : 0x08062311u, IW);
+        own = all && gMultiplayerCurrentLevel == 12;
+      }
+      if (own) {
+        TIME(0x080622EE, 0x080622F2, count > 13 ? 0x080622F5u : 0x08062311u);
+        if (count > 13) TIME(0x080622F4, 0x080622F8, level == 13 ? 0x080622FBu : 0x08062311u, IW);
+        last = count > 13 && level == 13;
+      }
+      if (last) {
+        TIME(0x080622FA, 0x080622FE, 0x0806234Fu);
+        TIME(0x0806234E, 0x08062356, 0x08062359u, IW);
+      } else {
+        TIME(0x08062310, 0x08062324, 0x08062359u, IW, IW);
+      }
+    } else {
+      int under = level <= state->unk52 / 24;
+      TIME(0x08062326, 0x08062332, 0x080997E5u, IW, IW);
+      DIV_TIME(state->unk52, 24);
+      TIME(0x08062334, 0x08062338, under ? 0x0806233Bu : 0x08062359u);
+      if (under) {
+        int top = level * 24 - 8 <= 16;
+        TIME(0x0806233A, 0x08062346, top ? 0x08062357u : 0x08062349u, IW);
+        if (!top) TIME(0x08062348, 0x08062354, 0x08062357u);
+        TIME(0x08062356, 0x08062356, 0x08062359u, IW);
+      }
+    }
+  }
+#endif
   if (state->level > (Div(state->unk52, 24) + 5)) {
     if (((gSelectedCharacter != 0) || (gCurrentLevel < 12) || (SAVE_CHAOS_EMERALDS != ALL_ZONE_CHAOS_EMERALDS)
          || (gLoadedSaveGame.unlockedLevels[0] <= 12) || (gLoadedSaveGame.unlockedLevels[1] <= 12)
@@ -584,11 +676,14 @@ void Task_8062140(void) {
   names->unk2D7 = state->level;
   zones->unk2D7 = state->level;
   arrows->unk4F = state->level;
+  ONE_TIME(0x08062358, 0x0806239C, 0x080997E5u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  DIV_TIME((state->unk52 - state->unk50) * 2, 10);
   state->unk50 += Div((state->unk52 - state->unk50) * 2, 10);
   names->unk2D4 = state->unk50;
   zones->unk2D4 = state->unk50;
   arrows->unk4C = state->unk50;
   names->unk2D9 = state->unk57;
+  ONE_TIME(0x0806239E, 0x080623CE, 0x08054209u, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_805423C(&state->strc0);
 
   if (IS_MULTI_PLAYER) {
@@ -597,6 +692,26 @@ void Task_8062140(void) {
     packet->unk2 = state->level;
   }
 
+#ifndef MATCHING
+  if (IS_SINGLE_PLAYER) {
+    int late = state->strc0.unk6 > 0x1800, in = late && (s16)state->strc0.unk4 == 2;
+    TIME(0x080623D0, 0x080623D8, 0x080623E5u, IW);
+    TIME(0x080623E4, 0x080623EE, late ? 0x080623F1u : 0x080624D9u, IW);
+    if (late) TIME(0x080623F0, 0x080623F6, in ? 0x080623F9u : 0x080624D9u, IW);
+    if (in) {
+      int picks = (A_BUTTON & gPressedKeys) != 0, records = gGameMode == GAME_MODE_TIME_ATTACK;
+      TIME(0x080623F8, 0x080623FC, 0x080623FFu, IW);
+      TIME(0x080623FE, 0x0806240A, picks ? 0x0806240Du : 0x08062459u, IW);
+      if (picks) {
+        TIME(0x0806240C, 0x0806240E, records ? 0x08062417u : 0x08062411u);
+        if (!records) TIME(0x08062410, 0x08062414, 0x080978B1u);
+      } else {
+        TIME(0x08062458, 0x0806245E, B_BUTTON & gPressedKeys ? 0x08062461u : 0x080624D9u);
+        if (B_BUTTON & gPressedKeys) TIME(0x08062460, 0x08062464, 0x080978B1u);
+      }
+    }
+  }
+#endif
   if (state->strc0.unk6 > 0x1800) {
     if ((s16)state->strc0.unk4 == 2) {
       if (IS_SINGLE_PLAYER) {
@@ -604,20 +719,27 @@ void Task_8062140(void) {
           if (gGameMode != GAME_MODE_TIME_ATTACK) {
             m4aSongNumStop(MUS_COURSE_SELECTION);
           }
+          ONE_TIME(0x08062416, 0x0806241A, frame > 64 ? 0x0806241Du : 0x080624D9u);
           if (frame > 64) {
             state->unk57 = 1;
             gCurTask->main = CODE(Task_8062540);
+            ONE_TIME(0x0806241C, 0x0806242C, 0x080977E5u, IW, IW, IW);
             m4aSongNumStart(SE_SELECT);
             state->strc0.unk4 = 1;
             state->strc0.unk6 = 0x2000 - state->strc0.unk6;
+            ONE_TIME(0x0806242E, 0x08062438, 0x080624D5u, IW, IW);
+            ONE_TIME(0x080624D4, 0x080624D6, 0x080624D9u, IW);
           }
         } else if ((B_BUTTON & gPressedKeys) != 0) {
           m4aSongNumStop(MUS_COURSE_SELECTION);
           state->unk57 = 2;
           gCurTask->main = CODE(Task_8062540);
+          ONE_TIME(0x08062466, 0x08062476, 0x080977E5u, IW, IW, IW);
           m4aSongNumStart(SE_RETURN);
           state->strc0.unk4 = 1;
           state->strc0.unk6 = 0x2000 - state->strc0.unk6;
+          ONE_TIME(0x08062478, 0x08062482, 0x080624D5u, IW, IW);
+          ONE_TIME(0x080624D4, 0x080624D6, 0x080624D9u, IW);
         }
       } else {
         if (((gMultiSioStatusFlags & MULTI_SIO_PARENT) == MULTI_SIO_PARENT) && (A_BUTTON & gPressedKeys)) {
@@ -639,6 +761,7 @@ void Task_8062140(void) {
   }
 
   gBgScrollRegs[0][1] = state->unk50;
+  ONE_TIME(0x080624D8, 0x080624EE, BACK, IW, IW);
 }
 
 /** Task_8062540, 0x0806250C: the fade out once an act is picked or B pressed, then the act, its Time Attack records,
