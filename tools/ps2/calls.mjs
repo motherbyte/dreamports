@@ -39,10 +39,10 @@ export function callsOf(f, bytes, starts) {
     if (starts.has(made.target)) goes.add(made.target);
     else because('outside');
   }
-  // a call through a register that the check can't compare: one given an address of the function's own stack, or as many
-  // arguments as the registers hold, as more would be on the stack
+  // a call through a register that the check can't compare: one given as many arguments as the registers hold, as more
+  // would be on the stack
   const wordAt = address => (address >= f.address && address + 4 <= f.address + bytes.length ? bytes.readUInt32LE(address - f.address) : null);
-  if ([...pointerCalls(wordAt, { address: f.address, size: bytes.length }).values()].some(({ integers, stack }) => stack || integers === INTEGERS)) because('pointer');
+  if ([...pointerCalls(wordAt, { address: f.address, size: bytes.length }).values()].some(({ integers }) => integers === INTEGERS)) because('pointer');
   // a jump through a register is a switch's where the function first checks how far into its table it goes, and
   // otherwise it's a call through a pointer that comes back to this function's caller
   if (through && !bounded) because('pointer');

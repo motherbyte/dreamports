@@ -6,21 +6,13 @@
 // An argument is surely given where the code writes one of the registers arguments go in, and the only thing any way
 // on from there does with it is make the call: a compiler writes nothing that isn't used. One the function was given
 // itself and passes on as it is, or one another way may use, isn't said to be given, as it may only be left there.
-// Beside that, a call may be given an address of the function's own stack, where some way brings one to a register
-// arguments go in.
 
 import { decode, REGISTERS } from './ee.mjs';
 
-const SP = 29;
-const bitsOf = numbers => numbers.reduce((bits, n) => bits | (1 << n), 0);
-// the registers a function keeps for its caller, and those arguments go in, a bit each
-const KEPT = bitsOf([16, 17, 18, 19, 20, 21, 22, 23, 28, 29, 30]), ARGUMENTS = bitsOf([4, 5, 6, 7, 8, 9, 10, 11]);
 /** The registers a call's arguments go in: eight whole numbers from a0, and eight floats from f12. */
 export const INTEGERS = 8, FLOATS = 8;
 const A0 = 4, F12 = 12;
 
-// the moves and sums a stack's address goes through
-const CARRIES = new Set(['move', 'addu', 'daddu', 'addiu', 'daddiu', 'or', 'ori', 'subu', 'add', 'addi']);
 // what writes the float it names first, and not only reads those it names
 const FLOAT_READERS = /^(swc1|mfc1|c\.|adda\.s|suba\.s|mula\.s|madda\.s|msuba\.s)/;
 
@@ -47,8 +39,8 @@ const most = places => Math.max(0, ...places.map(place => place + 1));
 
 /**
  * The calls through a register of the function `f`, { address, size }, `wordAt(address)` a word of its program or null:
- * a Map of each one's address to { integers, floats, stack }, how many arguments of each kind it's surely given, up to
- * the last of them, and whether one could be an address of the function's own stack.
+ * a Map of each one's address to { integers, floats }, how many arguments of each kind it's surely given, up to the last
+ * of them.
  */
 export function pointerCalls(wordAt, f) {
   const count = f.size >>> 2, made = Array.from({ length: count }, (_, i) => {
@@ -113,38 +105,5 @@ export function pointerCalls(wordAt, f) {
     if (float >= F12 && float < F12 + FLOATS) look(i, 'floats', float - F12, k => touched[k].floatsRead.includes(float), k => touched[k].floatWritten === float);
   }
 
-  // which registers some way leaves an address of the stack in, a bit each, as each instruction starts
-  const stack = new Array(count).fill(0), onStack = new Set(), work = [];
-  const after = (bits, i) => {
-    const writes = made[i]?.writes;
-    if (!writes) return bits;
-    const carried = CARRIES.has(made[i].name) && touched[i].reads.some(n => bits & (1 << n));
-    return carried ? bits | (1 << writes) : bits & ~(1 << writes);
-  };
-  const reach = (i, bits) => {
-    if (i === null || i >= count || (stack[i] | bits) === stack[i]) return;
-    stack[i] |= bits;
-    work.push(i);
-  };
-  const follow = () => {
-    while (work.length) {
-      const i = work.pop();
-      if (!goes(i)) {
-        reach(i + 1, after(stack[i], i));
-        continue;
-      }
-      for (const way of ways(i)) {
-        const bits = way.slot && i + 1 < count ? after(stack[i], i + 1) : stack[i];
-        if (way.call && given.has(i) && bits & ARGUMENTS) onStack.add(i);
-        reach(way.to, way.call ? bits & KEPT : bits);
-      }
-    }
-  };
-  // from its start, and then from a switch's cases and anything else no way read here leads to
-  for (let i = 0; i < count; i++) {
-    if (stack[i] || (i > 0 && stack[i - 1] && goes(i - 1))) continue;
-    reach(i, 1 << SP);
-    follow();
-  }
-  return new Map(calls.map(i => [f.address + i * 4, { integers: most(given.get(i).integers), floats: most(given.get(i).floats), stack: onStack.has(i) }]));
+  return new Map(calls.map(i => [f.address + i * 4, { integers: most(given.get(i).integers), floats: most(given.get(i).floats) }]));
 }

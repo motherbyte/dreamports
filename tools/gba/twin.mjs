@@ -53,7 +53,7 @@ import { asksForProofs, codeAsItIs, keepProofs, keptText, originalMarks } from '
 import { keepRuns, readRuns, runsBefore } from '../lib/twin-runs.mjs';
 import { callsFolder, keepCall, readCall } from '../lib/twin-calls.mjs';
 import { NOT_TAKEN, TAKEN, WENT_ELSEWHERE, WENT_ON, instructionsOf, readUnreachable, waysLeft } from '../lib/played.mjs';
-import { namesOf, placeAddresses, wasmReachableHash } from '../lib/wasm-addresses.mjs';
+import { functionNames, namesOf, placeAddresses, wasmReachableHash } from '../lib/wasm-addresses.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { resolve } from '../read.mjs';
 import { build, CALLER, isBuilt, isCallerBuilt } from './build.mjs';
@@ -533,7 +533,17 @@ async function compile(args, files, out) {
   } catch (error) {
     return { error: (said.trim() || String(error.message ?? error).trim()).replace(/In file included from __twin_unit\d+\.c:1:\n/g, '') };
   }
-  return built?.[out] ? { made: built[out] } : { error: said.trim() || 'the compiler wrote nothing.' };
+  return built?.[out] ? { made: built[out], said } : { error: said.trim() || 'the compiler wrote nothing.' };
+}
+
+// How each function of a file of C keeps its stack, by the compiler's own word as it builds it (#3052): [name, slots],
+// each slot [how far down from where sp was, how many bytes], or null for one that takes as much as it finds it needs.
+const LAYOUT_ASK = '-Rpass-analysis=stack-frame-layout';
+function layoutsIn(said) {
+  return said.split(/^Function: /m).slice(1).map(each => {
+    const slots = [...each.matchAll(/^Offset: \[SP([+-]\d+)[^\]]*\], Type: (\w+), Align: \d+, Size: (.+?)(?: \[-R.*)?$/gm)].map(([, at, type, bytes]) => ({ down: -Number(at), bytes: Number(bytes), type }));
+    return [/^\S+/.exec(each)[0], slots.some(({ type, bytes }) => type === 'VariableSized' || !Number.isInteger(bytes)) ? null : slots.map(({ down, bytes }) => [down, bytes])];
+  });
 }
 
 // Each console's kit, built once for every check this program makes: its folders as the compiler is given them, how
@@ -632,7 +642,8 @@ const GBA_LAYOUT = { base: OWN_BASE, memory: null, code: address => address | 1 
  *   bytes: whether a byte the C writes through a pointer it followed lands in the palette, the video memory and the
  *     sprites' list as the console lands it there (twin-bytes.mjs), as on the Game Boy Advance unless said
  * Answers { unit(file), link({ file, only, addressOf }), stacked }, and what link answers has `twins`, the addresses of
- * the twins in the module.
+ * the twins in the module, and layouts(), how each of the module's functions keeps its stack, as its number and its
+ * slots (layoutsIn).
  */
 // Flatten a virtual compiler tree into a Map<path, Buffer> and rebuild a minimal subset for a unit's reached includes.
 function flattenUnitTree(tree, prefix = '', out = new Map()) {
@@ -705,6 +716,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
         const cases = [];
         for (const { name, address } of twins) if (address !== null && !cases.some(([other]) => other === address)) cases.push([address, name]);
         const name = `__twin_unit${n}.c`;
+        let unitAsk = null;
         const build = async () => {
           const lines = [`#include "${placeOf(stackedPath)}"`];
           // each named for its file too, as two files can each have a function of their own with one name
@@ -746,6 +758,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
           const tree = subsetUnitTree(reached, flat);
           const keyFlat = scopeTwinsInTree(reached, flat);
           const keyTree = keyFlat === flat ? tree : subsetUnitTree(reached, keyFlat);
+          unitAsk = { includes: unitIncludes, tree, keyTree };
           const cacheAsk = [...ask, bytes ? '--twin-bytes-v1' : '--twin-plain-v1', '-c', name];
           return keptObject(tree, cacheAsk, async () => {
             if (!bytes) return compile([...ask, '-c', name], tree, made);
@@ -758,6 +771,15 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
             return compile([...WASM_FLAGS, '-O2', '-Xclang', '-disable-llvm-passes', '-w', '-c', ir], { [ir]: Buffer.from(byteStores(Buffer.from(faster.made).toString('utf8')).ir) }, made);
           }, keyTree);
         };
+        // the same build again, for what the compiler says of its functions' stacks
+        const layouts = async () => {
+          const ask = [...kit.flags, ...unitAsk.includes.flatMap(folder => ['-I', folder]), ...kit.includes, LAYOUT_ASK, '-c', name];
+          const kept = await keptObject(unitAsk.tree, ask, async () => {
+            const { error, said } = await compile(ask, unitAsk.tree, `__twin_unit${n}.o`);
+            return error ? { error } : { made: Buffer.from(JSON.stringify(layoutsIn(said))) };
+          }, unitAsk.keyTree);
+          return kept.error ? [] : JSON.parse(Buffer.from(kept.made).toString('utf8'));
+        };
         let built = await build();
         // A twin that takes or gives something whole words can't be made into, a struct as it is, can't be called from
         // here: the compiler says so of the line that calls it, and the file is built again without those calls.
@@ -767,7 +789,7 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
           calls.splice(0, calls.length, ...calls.filter(call => !refused.has(call)));
           built = await build();
         }
-        return { file, n, twins, calls, unknown, ...(built.error ? { error: built.error } : { object: built.made, names: namesOf(built.made) }) };
+        return { file, n, twins, calls, unknown, layouts, ...(built.error ? { error: built.error } : { object: built.made, names: namesOf(built.made) }) };
       })());
     }
     return units.get(file);
@@ -877,6 +899,14 @@ export function openBuild({ root, includes = [root], files = [], definedIn = nul
     const reachHashes = new Map(calls.map(c => [c.call, wasmReachableHash(built.made, c.call, { addressOf, codeOf, indirectRoot: CODE })]));
     return {
       unit: first, calls, reachHashes, twins: [...addresses.values()],
+      // two files' own functions of one name that keep their stacks otherwise can't be told apart
+      layouts: async () => {
+        const all = new Map();
+        for (const [name, slots] of (await Promise.all(linked.map(each => each.layouts()))).flat()) {
+          all.set(name, all.has(name) && JSON.stringify(all.get(name)) !== JSON.stringify(slots) ? null : slots);
+        }
+        return [...functionNames(built.made)].flatMap(([number, name]) => (all.has(name) ? [[number, all.get(name)]] : []));
+      },
       ...placeAddresses({
         module: built.made, addressOf, translate: called ? CODE_AS : CODE, typed: called, own: name => name.startsWith(CODE),
         codeOf,

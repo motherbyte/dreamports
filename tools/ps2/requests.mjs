@@ -6,12 +6,12 @@
 
 //
 // A call through a register to a function the check has no twin of is answered the same way (#3032): its number is the
-// address called, and it's given a0 to a3 and t0 to t3, then f12 to f19, and then where the call is.
+// address called, and it's given a0 to a3 and t0 to t3, then f12 to f19, and then where the call is and sp.
 
 /** The kinds of request, in call.cpp's order and the kit's. */
 export const REQUEST = { syscall: 0, di: 1, ei: 2, mfc0: 3, mtc0: 4, cache: 5, call: 6 };
-/** Which pair of words of what a call through a register is given says where the call is. */
-export const CALLED_FROM = 16;
+/** Which pairs of words of what a call through a register is given say where the call is, and sp. */
+export const CALLED_FROM = 16, CALLED_SP = 17;
 
 // The system calls the check answers: those that come back to who made them, and that write nothing in the caller's
 // memory, by what the PlayStation 2's free SDK says of each, as [name, how many of its arguments count]. `points` are

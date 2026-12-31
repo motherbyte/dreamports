@@ -524,6 +524,13 @@ export function namesOf(object) {
   return { defines, functions: [...functions].filter(name => !defines.has(name)), values: [...values].filter(name => !defines.has(name)) };
 }
 
+/** The name of each function of a module wasm-ld wrote with --emit-relocs, by its number, which it keeps once the
+ *  module is filled in with addresses. */
+export function functionNames(module) {
+  const bytes = Uint8Array.from(module), sections = sectionsOf(bytes), { imported } = importsAndExports(bytes, sections);
+  return new Map(symbolsOf(bytes, sections, imported).filter(symbol => symbol.kind === FUNCTION && !symbol.undefined).map(symbol => [symbol.index, symbol.name]));
+}
+
 /**
  * Fills a module in with the console's addresses.
  *   module: what wasm-ld wrote, with --emit-relocs and --allow-undefined

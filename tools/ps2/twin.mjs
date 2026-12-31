@@ -42,7 +42,9 @@
 //
 // A call through a pointer to a function with no twin is answered by one made up, on both sides alike, as a request of
 // the console's system is (requests.mjs), and the twin's is held to the original's (#3032). The function called may
-// change anything, so such a call is made again a few times with something it read changed meanwhile.
+// change anything, so such a call is made again a few times with something it read changed meanwhile. One given a place on
+// the function's own stack is given a local of the twin's, held to what the original wrote there over the whole of it, as
+// the compiler says how long each of a function's locals is (#3052).
 
 import { existsSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -63,13 +65,14 @@ import { openBuild } from '../gba/twin.mjs';
 import { keyIn } from '../gba/match.mjs';
 import { findFunctions, findModuleFunctions, programOf as discProgram, ps2Program } from './functions.mjs';
 import { pointerCalls } from './pointer-calls.mjs';
+import { stackOf } from './stack-places.mjs';
 import { leadsOf, reachedIn } from './reached.mjs';
 import { keepPiece, keepProgram, programReader } from './original-program.mjs';
 import { iopMachine, LOAD, loadModule } from './twin-iop.mjs';
 import { checkProgram, KICKS_CODE, statusOf, unitRegister } from './twin-vu.mjs';
 import { vuInstructionsOf } from './ledger.mjs';
 import { hasMemories, memoriesKey, openMemories, startsIn, takeMemories } from './twin-memories.mjs';
-import { ANSWERED, letsOthersRun, REQUEST, requestText } from './requests.mjs';
+import { ANSWERED, CALLED_SP, letsOthersRun, REQUEST, requestText } from './requests.mjs';
 import { memoriesOfPlay as sharedMemoriesOfPlay } from '../lib/memories-of-play.mjs';
 import { addressAt, buildCaller, CAME_BACK, EE_REGISTERS, ELSEWHERE, endText, EXCEPTION, inImage, KERNEL, KINDS, MISALIGNED, Original, OUT_OF_STEPS, REGISTERS, REQUESTS, REWROTE, SYSCALL, SYSTEM, VU, VU_REGISTERS } from './original.mjs';
 
@@ -377,12 +380,15 @@ export function imageOf(elf) {
 
 // The thread that runs the twins of one module, started again when a twin doesn't come back in time.
 class Runner {
-  constructor(module, seconds, { table = foldTable(), image = IMAGE, twins = [] } = {}) {
+  constructor(module, seconds, { table = foldTable(), image = IMAGE, twins = [], layouts = null } = {}) {
     this.module = module;
     this.seconds = seconds;
     this.table = table;
     this.size = image;
     this.twins = twins;
+    // how the module's functions keep their stacks, asked for the first time a call needs it (#3052)
+    this.layoutsOf = layouts;
+    this.layouts = null;
     this.image = null;
   }
 
@@ -394,6 +400,7 @@ class Runner {
     const ready = await this.next();
     if (ready.stopped) throw new Error(ready.stopped);
     if (this.image) await this.ask({ set: this.image });
+    if (this.layouts) await this.ask({ layouts: this.layouts });
   }
 
   next() {
@@ -429,7 +436,10 @@ class Runner {
       await this.worker.terminate();
       await this.start();
     }
-    return answer;
+    if (answer.stopped !== 'layouts') return answer;
+    this.layouts = await this.layoutsOf();
+    await this.ask({ layouts: this.layouts });
+    return this.call(name, args, changes, chunks, skip, unit, asked);
   }
 
   close() {
@@ -561,8 +571,14 @@ function waitOver(choose, requests, reads) {
 // What a function called through a pointer may change, for a call to be made again with (#3032): one of the words it
 // read, `reads`, [address, bytes, value], as one of its first `count` requests is made, to a value `likely(bytes)`
 // gives. A word that points at something points now and then at another beside it, given likely values where the call
-// read the first, as a place nothing is at is all 0 and says little of which was used.
-function changedBy(choose, count, reads, likely, inMemory) {
+// read the first, as a place nothing is at is all 0 and says little of which was used. One of `places`, on its own
+// stack, is [address, bytes, value, from, to], and changes as one of the requests from `from` up to `to` is made, while
+// the function called may still have it (#3052).
+function changedBy(choose, count, reads, places, likely, inMemory) {
+  if (places.length && (!reads.length || choose.below(2))) {
+    const [address, bytes, , from, to] = places[choose.below(places.length)];
+    return [[from + choose.below(Math.min(to - from, WAITED)), address, bytes, likely(bytes)]];
+  }
   const which = choose.below(Math.min(count, WAITED)), [address, bytes, was] = reads[choose.below(reads.length)];
   if (bytes !== 4 || !inMemory(was) || !choose.below(3)) return [[which, address, bytes, likely(bytes)]];
   const by = BESIDE * (1 + choose.below(8)), of = reads.filter(([at]) => at >= was && at < was + BESIDE).slice(0, 16);
@@ -616,10 +632,10 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
   let changing = null, extras = 0;
   while (compared < options.calls && number - repeats < options.calls * TRIES) {
     if (!again && changing?.left && extras < compared) {
-      const { count: asked, reads: were, left: _, ...call } = changing;
+      const { count: asked, reads: were, places, left: _, ...call } = changing;
       changing.left--;
       repeats++;
-      again = { ...call, answers: { ...call.answers, meanwhile: changedBy(asking, asked, were, bytes => asking.likely(bytes, pointers, numbers, were.map(([, , value]) => value)), machine.inMemory) }, tries: WAITS, extra: true };
+      again = { ...call, answers: { ...call.answers, meanwhile: changedBy(asking, asked, were, places, bytes => asking.likely(bytes, pointers, numbers, [...were, ...places].map(([, , value]) => value)), machine.inMemory) }, tries: WAITS, extra: true };
     }
     number++;
     const turn = Math.floor((number - 1) * sources.length / options.calls) % sources.length;
@@ -642,6 +658,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
     // the original's own saves below its stack, which a twin keeps in its own, and the arguments above it, which the
     // call is given and may change
     const skip = [[placed(sp - SAVES), placed(sp) + room]];
+    const onStack = address => address >= sp - SAVES && address < sp;
     const read = address => placed(address) >= 0 && !(address >= sp - SAVES && address < sp + room) && !(address >= f.code.from && address < f.code.to);
     const registers = from ? [...from.registers] : Array.from({ length: machine.words }, () => choose.next());
     // what play gave the function, read back from where a caller puts it
@@ -654,7 +671,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       value: (bytes, { reads }) => choose.likely(bytes, pointers, numbers, reads.map(([, , value]) => value)),
     }));
     const args = varied ? [...varied.args] : asPlayed ? f.params.map((type, k) => machine.played(registers, from.image, sp, places[k], type)) : argumentsOf(f.params, choose, pointers);
-    let answers = again ? again.answers : asking && (earlier?.answers ? { ...earlier.answers, meanwhile: asking.below(4) ? earlier.answers.meanwhile : meanwhileOf(asking, pool) } : answersOf(asking, pool, through ? gives : null));
+    let answers = again ? again.answers : asking && (earlier?.answers ? { ...earlier.answers, meanwhile: asking.below(4) ? earlier.answers.meanwhile.filter(([, address]) => !onStack(address)) : meanwhileOf(asking, pool.filter(([address]) => !onStack(address))) } : answersOf(asking, pool.filter(([address]) => !onStack(address)), through ? gives : null));
     let changes = varied ? [...varied.changes] : [];
     if (answers) ({ answers, changes } = answersChanged(answers, changes));
     if (!asPlayed && !varied && pool.length && choose.below(2)) {
@@ -664,12 +681,25 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       }
     }
     // what was put in memory for it, before what a caller puts on the stack
-    const put = [...changes], reads = [];
+    const put = [...changes], reads = [], unwritten = [], stacked = [];
     if (!from) machine.start(registers, gp);
     // the arguments, as the caller puts them
     if (!asPlayed) f.params.forEach((type, k) => machine.give(registers, changes, sp, places[k], type, args[k]));
     const answer = await original.call({ address: f.address, span: f.size, limit: options.limit, registers, changes, answers }), { requests = [] } = answer;
-    for (const { address, bytes, value } of answer.reads) {
+    // whether a call through a pointer was given a place on the stack, where what's read with nothing written is what
+    // the function called left there: a value like any other the call reads, which later calls change (#3052)
+    const lends = requests.some(({ kind, given }) => kind === REQUEST.call && given.slice(0, 16).some((word, n) => n % 2 === 0 && word >= given[CALLED_SP * 2] && word < sp));
+    for (const { address, bytes, value, fresh } of answer.reads) {
+      if (lends && onStack(address)) {
+        stacked.push([address, bytes, value]);
+        if (fresh) {
+          unwritten.push([address, bytes, value]);
+          if (!pooled.has(address)) {
+            pooled.add(address);
+            pool.push([address, bytes]);
+          }
+        }
+      }
       // a word that points back into the function's own code is a switch's table, the compiler's and not the caller's
       if (!read(address) || (bytes === 4 && value >= f.code.from && value < f.code.to)) continue;
       reads.push([address, bytes, value]);
@@ -677,7 +707,8 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
         pooled.add(address);
         pool.push([address, bytes]);
       }
-      if (bytes === 4 && machine.inMemory(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
+      // a place on its own stack is none a caller could give it
+      if (bytes === 4 && machine.inMemory(value) && !onStack(value) && pointers.length < 256 && !pointers.includes(value >>> 0)) pointers.push(value >>> 0);
     }
     const reason = answer.end === CAME_BACK ? null
       : answer.end === KERNEL || answer.end === SYSCALL || answer.end === SYSTEM || answer.end === REQUESTS ? 'kernel' : answer.end === ELSEWHERE ? 'elsewhere' : answer.end === EXCEPTION ? 'exception'
@@ -700,7 +731,7 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       continue;
     }
     // vector unit 0's registers, which the EE's code reaches in macro mode, as the call starts
-    const twin = await runner.call(f.call, args, changes, answer.chunks, skip, machine.unit ? { number: 0, words: machine.unit(registers) } : null, answers && { requests, meanwhile: answers.meanwhile, own: machine.own, needs: f.calls });
+    const twin = await runner.call(f.call, args, changes, answer.chunks, skip, machine.unit ? { number: 0, words: machine.unit(registers) } : null, answers && { requests, meanwhile: answers.meanwhile, own: machine.own, needs: f.calls, frame: { from: skip[0][0], to: placed(sp), end: skip[0][1], code: f.code, stack: f.stack }, fresh: lends ? answer.reads.filter(({ fresh }) => fresh).map(({ address, fresh }) => [placed(address), fresh]) : [] });
     const call = { number, args, changes, requests, meanwhile: answers?.meanwhile.filter(([n]) => n < requests.length && letsOthersRun(requests[n].kind)) ?? [], hardware: answer.hardware, ...(from ? { from: { play: from.play, number: from.number, asPlayed } } : {}) };
     if (twin.never) return { compared, aside, ran, result: { kind: 'never', ...call } };
     if (twin.stopped === 'unbuilt') {
@@ -733,10 +764,18 @@ export async function checkFunction({ f, original, runner, gp, options, choose, 
       compared++;
       const calls = requests.some(({ kind }) => kind === REQUEST.call);
       through ||= calls;
-      changing = calls && reads.length ? { args, changes: put, answers, count: requests.length, reads, left: EXTRAS } : null;
+      // what of each place on its stack it was given may change: what it reads itself, and as often anything there, as
+      // a later call may be given the same
+      const lent = (twin.places ?? []).map(({ which, address, bytes, lasts }) => ({ from: sp + address - placed(sp), bytes, when: [which, lasts ? requests.length : which + 1] }));
+      const places = stacked.flatMap(([address, bytes, value]) => lent.filter(place => address >= place.from && address + bytes <= place.from + place.bytes).map(({ when }) => [address, bytes, value, ...when]));
+      for (let n = Math.max(lent.length && EXTRAS, places.length); n; n--) {
+        const { from: start, bytes, when } = lent[asking.below(lent.length)], at = start + asking.below(bytes), word = at - (at % 4);
+        places.push(word >= start && word + 4 <= start + bytes ? [word, 4, 0, ...when] : [at, 1, 0, ...when]);
+      }
+      changing = calls && (reads.length || places.length) ? { args, changes: put, answers, count: requests.length, reads, places, left: EXTRAS } : null;
     }
     answer.ran.forEach((ways, i) => { if (ways) ran.set(f.address + i * 4, (ran.get(f.address + i * 4) ?? 0) | ways); });
-    before.keep({ args, changes: put, reads: [...answersRead(requests, answers?.status), ...reads], answers }, Buffer.from(answer.ran).toString('latin1'));
+    before.keep({ args, changes: put, reads: [...answersRead(requests, answers?.status), ...reads, ...unwritten], answers }, Buffer.from(answer.ran).toString('latin1'));
   }
   from?.drop();
   return { compared, aside, ran, result: null };
@@ -755,7 +794,14 @@ export function callText(name, { number, args, changes, from, requests = [], mea
 }
 
 // where a twin's requests of the console's system part from the original's
-function askedText({ which, ours, theirs, word, differs, short }) {
+function askedText({ which, ours, theirs, word, differs, short, place }) {
+  // a place on the function's own stack given to a call through a pointer
+  if (place) {
+    const call = `request ${which + 1}, ${requestText(theirs)}`, argument = `argument ${place.argument + 1}`, byte = value => `0x${value.toString(16).toUpperCase().padStart(2, '0')}`;
+    if (place.none) return `${call}, is given a place on the function's own stack as ${argument}, and the twin gives it ${at(ours.args[place.argument])}, which is no local of its own`;
+    if (place.least) return `${call}, is given a place on the function's own stack as ${argument}, where the original keeps at least ${count(place.least)} bytes, and the twin's local has ${count(place.bytes)}`;
+    return `${call}, is given a place on the function's own stack as ${argument}, and ${place.offset ? `${count(place.offset)} bytes on from it` : 'there'} the twin's local has ${byte(place.ours)} and the original ${byte(place.theirs)}, which may be left from an earlier use of the same place`;
+  }
   // a call through a pointer that's given less than the original's code gives it
   if (short) {
     const many = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`, both = ({ integers, floats }) => [integers || !floats ? many(integers, 'whole number') : null, floats ? many(floats, 'float') : null].filter(Boolean).join(' and ');
@@ -797,7 +843,7 @@ export function outcome(f, { compared, aside, result }, { calls, seconds }) {
     kept: `the original changed ${aside.keptText}, which a function keeps for its caller`,
     unbuilt: `the twin calls ${aside.unbuiltText}, which nothing built is the twin of`,
     code: 'the original wrote its own code memory, which a program in C can\'t follow',
-    stack: 'a call through a pointer was given an address of the function\'s own stack, or more than the registers hold, which the check can\'t compare',
+    stack: 'a call through a pointer was given more than the registers hold, or a place on the stack the check can\'t follow',
     mismatch: 'a call through a pointer met a function that takes or gives something else, which WebAssembly stops',
   }).filter(([key]) => aside[key]).sort(([a], [b]) => aside[b] - aside[a]).map(([key, text]) => `${text} (${count(aside[key])} calls)`).join(', and ');
   if (!compared) return { kind: 'unchecked', line: `no call could be compared: ${why}.` };
@@ -833,7 +879,7 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
     }
     if (linked.unit.unknown.includes(twin.name)) functions.push({ name: twin.name, address: twin.address, kind: 'unchecked', line: 'it takes or gives a type its file never completes, so the check can\'t call it' });
   }
-  const runner = new Runner(foldAddresses(linked.module, { table: TABLE, written: WRITTEN }), all.seconds, { table: machine.table(), image: KINDS[machine.kind].image, twins: linked.twins });
+  const runner = new Runner(foldAddresses(linked.module, { table: TABLE, written: WRITTEN }), all.seconds, { table: machine.table(), image: KINDS[machine.kind].image, twins: linked.twins, layouts: linked.layouts });
   try {
     const { image, gp } = program;
     await original.image(image);
@@ -855,7 +901,10 @@ export async function checkFile({ elf = null, program = { image: imageOf(elf), g
       const f = { ...call, params: types.slice(0, call.params.length), returns: call.returns ? types.at(-1) : null, size, code: { from: call.address, to: call.address + size } };
       f.numbers = numbersIn(program.wordAt, f, machine.inMemory);
       // its calls through a pointer, and how much each is surely given
-      if (machine.asks) f.calls = pointerCalls(program.wordAt, f);
+      if (machine.asks) {
+        f.calls = pointerCalls(program.wordAt, f);
+        f.stack = stackOf(program.wordAt, f);
+      }
       const checked = await checkFunction({ f, original, runner, gp, options: all, choose, image, memories: memories?.of(f.address) ?? [], machine });
       const { kind, line } = outcome(f, checked, all);
       // jumps and nops nothing leads to never run, so no call is asked to (#2824): a module's for the IOP all count
