@@ -20,10 +20,13 @@
 // $1FFF, with the address the call comes back to pushed on it, as JSR, JSL or an interrupt pushes it, whichever the
 // function comes back with. A contract's `if` is asked first, and a call it refuses is drawn again. The original's own
 // pushes below its stack aren't compared, as a twin keeps its own stack. As the PlayStation's check does, the check
-// learns as it goes: the original says what each call read, and later calls change a few of those values, mostly to
-// numbers at the edges of what a value holds. The same memory is a proof of the paths the calls took, and of no other,
-// so the original also says which of its instructions ran and which way each branch went, and a function counts as
-// proven only when every instruction ran and each branch went both ways.
+// learns as it goes: the original says what each call read, and later calls change a few of those values. About half of
+// the calls go on from one made before, kept for each way through the function any took, with a little of it changed: a
+// register or a flag the contract names, or some of what that call read, to a number the function's own code has
+// (numbers.mjs), a value the call read, or an edge of what fits there (../lib/call-variations.mjs). The same memory is
+// a proof of the paths the calls took, and of no other, so the original also says which of its instructions ran and
+// which way each branch went, and a function counts as proven only when every instruction ran and each branch went both
+// ways.
 
 import { existsSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -38,12 +41,14 @@ import { versionTwins } from '../lib/twins.mjs';
 import { asksForProofs, codeAsItIs, keepProofs, keptText } from '../lib/proofs.mjs';
 import { readUnreachable, waysLeft } from '../lib/played.mjs';
 import { foldAddresses } from '../lib/wasm-fold.mjs';
+import { variations } from '../lib/call-variations.mjs';
 import { versionOf, writtenIn } from '../../src/lib/languages.mjs';
 import { KEPT_FROM, openBuild } from '../gba/twin.mjs';
 import { modeOf, narrowXY } from './65816.mjs';
 import { BLOCKS, HARDWARE, mapOf, NOTHING, placeIn, readCartridge, ROM, SAVE, WORK, WRAM } from './cartridge.mjs';
 import { contractsIn, NAMES } from './contracts.mjs';
 import { addressOf, follow, instructionsIn } from './functions.mjs';
+import { numbersIn } from './numbers.mjs';
 import { buildCaller, CAME_BACK, CPU_AT, ELSEWHERE, endText, hex, imageAfter, imageSize, inImage, named, NOWHERE, Original, OUT_OF_STEPS, PPU_AT, RAN, RTI, RTL, RTS, SRAM_AT, STOPPED, WAITS } from './original.mjs';
 
 const WORKER = fileURLToPath(new URL('./twin-worker.mjs', import.meta.url));
@@ -63,8 +68,9 @@ export const DEFAULTS = {
   seconds: 2,        // how long a twin may take over one call
   limit: 1000000,    // how many instructions the original may run in one call
 };
-// how many calls may be made for each one that has to be compared, and how many draws a contract's `if` may refuse
-const TRIES = 4, REFUSED = 64;
+// how many calls may be made for each one that has to be compared, how many draws a contract's `if` may refuse, and how
+// many of those go on from the same earlier call before one is made up from nothing
+const TRIES = 4, REFUSED = 64, FROM_EARLIER = 16;
 // where a call's stack starts, and how far below it the original's own pushes may go
 const STACK = 0x1FFF, PUSHES = 0x200;
 // the direct pages and data banks games give their functions most
@@ -193,42 +199,101 @@ function wayOf(code) {
   return ops.includes(0x6B) ? RTL : ops.includes(0x40) ? RTI : RTS;
 }
 
+/** What a call read, [address, bytes, value] each: bytes read in a row taken two at a time, as the processor reads a
+ *  value of 16 bits, its low byte first, and one that's left a byte. Reads don't say how wide each was, so `late` starts
+ *  the pairs a byte later, as after a byte read alone, and a loop over bytes is why `inWord` changes one of the two as
+ *  often. */
+export function wordsOf(reads, late = false) {
+  const words = [];
+  for (let i = 0; i < reads.length;) {
+    let end = i + 1;
+    while (end < reads.length && reads[end].address === reads[end - 1].address + 1) end++;
+    if (late && end - i > 2) words.push([reads[i].address, 1, reads[i++].value]);
+    for (; i + 1 < end; i += 2) words.push([reads[i].address, 2, reads[i].value | reads[i + 1].value << 8]);
+    if (i < end) words.push([reads[i].address, 1, reads[i++].value]);
+  }
+  return words;
+}
+
+// one of `values` or, now and then, one beside it, of so many bytes
+const near = (choose, values, bytes) => (values[choose.below(values.length)] + [0, 0, 0, 0, 1, -1][choose.below(6)]) & (bytes === 1 ? 0xFF : 0xFFFF);
+const valuesOf = reads => reads.map(([, , value]) => value);
+
+/** A value for a place a call read, for one that goes on from it: a number of the function's own code half the time, or
+ *  one the call read, or any. */
+const valueFrom = (choose, bytes, numbers, reads) => (choose.below(2) ? near(choose, numbers, bytes) : choose.below(2) ? near(choose, valuesOf(reads), bytes) : choose.sized(bytes));
+
+/** `value` for a place of so many bytes that holds `was`: the whole of it, or, where it fits in one byte of a word, now
+ *  and then only that one. */
+const inWord = (choose, bytes, was, value) => {
+  if (bytes === 1 || value > 0xFF || choose.below(2)) return value;
+  return choose.below(2) ? (was & 0xFF00) | value : (was & 0xFF) | value << 8;
+};
+
+/** Changes a byte at a time, as the original and the twin take them, each byte once, as the last of them has it. */
+function asBytes(changes) {
+  const bytes = new Map();
+  for (const [address, size, value] of changes) for (let i = 0; i < size; i++) bytes.set(address + i, (value >> (8 * i)) & 0xFF);
+  return [...bytes].map(([address, value]) => [address, 1, value]);
+}
+const placedIn = (map, changes) => changes.map(([address, , value]) => [inImage(map, address), value]).filter(([at]) => at >= 0);
+
+/** A register or a flag for a call that goes on from `call`, where it was `was`: a flag the other way, the direct page
+ *  and the data bank as any call gets them, and A, X and Y any, or a number of the function's own code or one the call
+ *  read, or one beside it. */
+function registerFrom(choose, name, was, { narrow, drawn, numbers, call }) {
+  if (!['A', 'X', 'Y', 'D', 'DB'].includes(name)) return 1 - was;
+  if (name === 'D' || name === 'DB' || choose.below(2)) return drawn()[name];
+  return near(choose, call.reads.length && !choose.below(3) ? valuesOf(call.reads) : numbers, narrow && name !== 'A' ? 1 : 2);
+}
+
 /**
  * Calls one function of the original and its twin until `options.calls` calls were compared. `f` is { label, address,
- * offset, size, mode, leaves, way, call, contract }. Answers { compared, aside, ran, result }, `result` null while every
- * call compared was the same, or what wasn't.
+ * offset, size, mode, leaves, way, call, contract, numbers }, `numbers` those its own code has (numbers.mjs). Answers
+ * { compared, aside, ran, result }, `result` null while every call compared was the same, or what wasn't.
  */
-async function checkFunction({ f, map, original, runner, options, choose }) {
-  const pool = new Map(), ran = new Map(), aside = {};
+export async function checkFunction({ f, map, original, runner, options, choose }) {
+  const pool = [], pooled = new Set(), ran = new Map(), aside = {};
+  const numbers = [...new Set([0, ...f.numbers ?? []])], before = variations(choose.below);
   const narrow = narrowXY(f.mode), emulation = f.mode === 'e';
   const p8 = (f.mode === 'e' || f.mode.startsWith('a8') ? 0x20 : 0) | (narrow ? 0x10 : 0);
-  const bcd = /\bBCD\b/.test(`${f.contract.call} ${f.contract.given ?? ''}`);
+  // what the contract names, which is what a call that goes on from another changes: the function is given nothing else
+  const names = new Set(`${f.contract.call} ${f.contract.given ?? ''}`.match(/\b[A-Z]+\b/g)), bcd = names.has('BCD');
+  const given = NAMES.filter(name => name !== 'S' && names.has(name));
   const back = f.way === RTS ? f.address & 0xFF0000 : 0x7E0000;
+  // registers made up from nothing
+  const anyRegisters = () => {
+    const flags = choose.next();
+    const drawn = {
+      A: choose.number(), X: choose.number(), Y: choose.number(), S: emulation ? 0x1FF : STACK,
+      D: choose.below(4) ? PAGES[choose.below(PAGES.length)] : choose.number(), DB: choose.below(4) ? (choose.below(5) ? BANKS[choose.below(BANKS.length)] : f.address >> 16) : choose.next() & 0xFF,
+      N: flags & 1, V: flags >> 1 & 1, Z: flags >> 2 & 1, C: flags >> 3 & 1, I: flags >> 4 & 1, BCD: bcd ? flags >> 5 & 1 : 0,
+    };
+    if (narrow) drawn.X &= 0xFF, drawn.Y &= 0xFF;
+    return drawn;
+  };
   let compared = 0, number = 0;
   while (compared < options.calls && number < options.calls * TRIES) {
     number++;
     let registers = null, changes = [];
+    const earlier = before.next();
     for (let draw = 0; draw < REFUSED && !registers; draw++) {
-      const flags = choose.next();
-      const drawn = {
-        A: choose.number(), X: choose.number(), Y: choose.number(), S: emulation ? 0x1FF : STACK,
-        D: choose.below(4) ? PAGES[choose.below(PAGES.length)] : choose.number(), DB: choose.below(4) ? (choose.below(5) ? BANKS[choose.below(BANKS.length)] : f.address >> 16) : choose.next() & 0xFF,
-        N: flags & 1, V: flags >> 1 & 1, Z: flags >> 2 & 1, C: flags >> 3 & 1, I: flags >> 4 & 1, BCD: bcd ? flags >> 5 & 1 : 0,
-      };
-      if (narrow) drawn.X &= 0xFF, drawn.Y &= 0xFF;
-      const made = [];
-      if (pool.size && choose.below(2)) {
-        const places = [...pool];
+      const varied = earlier && draw < FROM_EARLIER ? before.vary(earlier, {
+        argument: (k, args) => registerFrom(choose, given[k], args[k], { narrow, drawn: anyRegisters, numbers, call: earlier }),
+        value: (bytes, { reads }, was) => inWord(choose, bytes, was, valueFrom(choose, bytes, numbers, reads)),
+      }) : null;
+      const drawn = varied ? { ...earlier.registers, ...Object.fromEntries(given.map((name, k) => [name, varied.args[k]])) } : anyRegisters();
+      const made = varied ? varied.changes : [];
+      if (!varied && pool.length && choose.below(2)) {
         for (let k = 1 + choose.below(3); k; k--) {
-          const [address, bytes] = places[choose.below(places.length)];
-          const value = choose.sized(bytes);
-          for (let i = 0; i < bytes; i++) made.push([address + i, 1, (value >> (8 * i)) & 0xFF]);
+          const [address, bytes] = pool[choose.below(pool.length)];
+          made.push([address, bytes, choose.sized(bytes)]);
         }
       }
-      const placed = made.map(([address, , value]) => [inImage(map, address), value]).filter(([at]) => at >= 0);
+      const bytes = asBytes(made), placed = placedIn(map, bytes);
       const asked = await runner.call({ given: f.call, registers: drawn, changes: placed });
-      if (asked.never || asked.stopped) return { compared, aside, ran, result: asked.never ? { kind: 'never', number, registers: drawn, changes: made } : { kind: 'stopped', why: asked.stopped, number, registers: drawn, changes: made } };
-      if (asked.given) [registers, changes] = [drawn, made];
+      if (asked.never || asked.stopped) return { compared, aside, ran, result: asked.never ? { kind: 'never', number, registers: drawn, changes: bytes } : { kind: 'stopped', why: asked.stopped, number, registers: drawn, changes: bytes } };
+      if (asked.given) [registers, changes] = [drawn, bytes];
     }
     if (!registers) {
       aside.refused = (aside.refused ?? 0) + 1;
@@ -238,11 +303,15 @@ async function checkFunction({ f, map, original, runner, options, choose }) {
     const skip = [[Math.max(0, registers.S - PUSHES + 1), registers.S + 1]];
     const p = p8 | registers.N << 7 | registers.V << 6 | registers.Z << 1 | registers.C | registers.I << 2 | registers.BCD << 3;
     const answer = await original.call({ address: f.address, span: f.size, limit: options.limit, way: f.way, back, registers: { a: registers.A, x: registers.X, y: registers.Y, s: registers.S, d: registers.D, db: registers.DB, p, e: emulation ? 1 : 0 }, changes });
-    for (const { address } of answer.reads) {
-      // a byte of the cartridge's ROM isn't in the image, and the stack's is the call's own
+    // a byte of the cartridge's ROM isn't in the image, and the stack's is the call's own
+    const reads = wordsOf(answer.reads.filter(({ address }) => {
       const at = inImage(map, address);
-      if (at < 0 || (at >= skip[0][0] && at < skip[0][1])) continue;
-      pool.set(address, 1);
+      return at >= 0 && (at < skip[0][0] || at >= skip[0][1]);
+    }), !choose.below(4));
+    for (const [address, bytes] of reads) {
+      if (pooled.has(address * 4 + bytes)) continue;
+      pooled.add(address * 4 + bytes);
+      pool.push([address, bytes]);
     }
     const reason = answer.end === CAME_BACK ? null : { [OUT_OF_STEPS]: 'steps', [WAITS]: 'waits', [STOPPED]: 'stopped', [ELSEWHERE]: 'elsewhere', [NOWHERE]: 'nowhere' }[answer.end] ?? 'other';
     if (reason) {
@@ -254,7 +323,7 @@ async function checkFunction({ f, map, original, runner, options, choose }) {
     const left = modeOf(answer.registers.p, answer.registers.e);
     if (left !== (f.leaves ?? f.mode)) return { compared, aside, ran, result: { kind: 'mode', left, ...call } };
     const theirs = flagsOf(answer.registers);
-    const placed = changes.map(([address, , value]) => [inImage(map, address), value]).filter(([at]) => at >= 0);
+    const placed = placedIn(map, changes);
     const twin = await runner.call({ call: f.call, registers, changes: placed, chunks: answer.chunks, skip, theirs, hardware: answer.hardware, changed: f.contract.changed });
     if (twin.never) return { compared, aside, ran, result: { kind: 'never', ...call } };
     if (twin.stopped === 'unbuilt') {
@@ -269,6 +338,7 @@ async function checkFunction({ f, map, original, runner, options, choose }) {
     if (twin.differs) return { compared, aside, ran, result: { kind: 'differs', memory: twin.differs, ...call } };
     compared++;
     answer.ran.forEach((ways, i) => { if (ways & 7) ran.set(f.offset + i, (ran.get(f.offset + i) ?? 0) | (ways & 7)); });
+    before.keep({ args: given.map(name => registers[name]), registers, changes, reads }, Buffer.from(answer.ran).toString('latin1'));
   }
   return { compared, aside, ran, result: null };
 }
@@ -461,7 +531,7 @@ export async function checkVersion({ game, codeMap, copyPath, options: asked = {
             continue;
           }
           const { code } = follow({ rom: cart.rom, map }, [{ address: call.address, mode, call: true }]);
-          const f = { label: call.contract.label, address: call.address, offset, size: mapped.size, mode, leaves: call.contract.leaves, way: wayOf(code), call: call.call, contract: call.contract };
+          const f = { label: call.contract.label, address: call.address, offset, size: mapped.size, mode, leaves: call.contract.leaves, way: wayOf(code), call: call.call, contract: call.contract, numbers: numbersIn({ code, rom: cart.rom, offset, size: mapped.size }) };
           const checked = await checkFunction({ f, map, original: caller, runner, options, choose });
           const { kind, line } = outcome(f, checked, options);
           const { total, left } = waysLeft(instructions(mapped), offset, checked.ran, ruledOut);
