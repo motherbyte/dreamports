@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "enh/3046-other-characters-acts",
+  "commit": "6834f32892b011db82a863d84a115d2d55ef66bc",
+  "made": "2026-12-31T12:00:11.487Z",
+  "about": "Five whole acts played as Tails, Knuckles and Amy, every frame the same as the original"
+}

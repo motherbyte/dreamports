@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-angel-island-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-angel-island-act-1.json",
+  "recordingSha1": "134605d48a26eeb7fa36fb6b724f643293d302f2",
+  "commit": "6834f32892b011db82a863d84a115d2d55ef66bc",
+  "base": "dec40b7515662fc2431155315763aae0e11f4c5d",
+  "sideBySide": true,
+  "video": "ab8191f7bfc65fc1b259829a93a65100d616919f",
+  "measures": {
+    "from": 6560,
+    "to": 6859,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 6620,
+      "why": "where the original first runs code main's proof doesn't count, at 08043160"
+    },
+    "newFrames": 240,
+    "base": "dec40b7515662fc2431155315763aae0e11f4c5d"
+  }
+}

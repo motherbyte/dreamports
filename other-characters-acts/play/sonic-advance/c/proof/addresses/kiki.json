@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "sa2__Task_8053A38": "0801D651",
+    "CreateKikiProjectile": "0801D7C8",
+    "Task_KikiProjMain": "0801D8B5",
+    "Task_KikiProjSplit": "0801D9C1",
+    "CreateKikiProjectilePiece": "0801DA58",
+    "Task_ProjPieceMain": "0801DB11",
+    "TaskDestructor_KikiProj": "0801DC41"
+  }
+}

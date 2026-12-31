@@ -1,0 +1,18 @@
+{
+  "addresses": {
+    "gCurTask": "03001F90",
+    "CreateBubbleContainingAir": "08090D3D",
+    "Task_BubbleContainingAir": "08090E21",
+    "Task_BubbleContainingAirAfter": "08091125",
+    "UpdateSpriteAnimation": "080034CC",
+    "VramMalloc": "08006B54",
+    "DisplaySprite": "08004159",
+    "gSineTable": "0809B3F0",
+    "Div": "080997E5",
+    "m4aSongNumStart": "080977E5",
+    "m4aSongNumStop": "080978B0",
+    "gStageCamera": "030059D0",
+    "gStageWater": "03006080",
+    "PlayerSetHeight": "08045138"
+  }
+}

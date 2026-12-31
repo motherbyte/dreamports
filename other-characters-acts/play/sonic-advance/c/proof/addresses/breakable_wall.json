@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "Task_BreakableWall": "08027A55",
+    "Task_BreakableWall2": "08027D59",
+    "iwram_end": "0300642C",
+    "OamMalloc": "080047FD",
+    "gStagePartner": "03005AB0"
+  }
+}

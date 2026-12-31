@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "knuckles-secret-base-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/knuckles-secret-base-act-1.json",
+  "recordingSha1": "01023edc07e9e495051a620404ffe39582c302c9",
+  "commit": "6834f32892b011db82a863d84a115d2d55ef66bc",
+  "base": "dec40b7515662fc2431155315763aae0e11f4c5d",
+  "sideBySide": true,
+  "video": "ea44fc29a86d9f4570c2f7d06bcf080a13121c32",
+  "measures": {
+    "from": 8594,
+    "to": 8893,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 8654,
+      "why": "where the original first runs code main's proof doesn't count, at 08043160"
+    },
+    "newFrames": 240,
+    "base": "dec40b7515662fc2431155315763aae0e11f4c5d"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "amy-secret-base-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/amy-secret-base-act-1.json",
+  "recordingSha1": "a7d86bc3df3769c07bb4a4ffd4b53e5bb02f0382",
+  "commit": "6834f32892b011db82a863d84a115d2d55ef66bc",
+  "base": "dec40b7515662fc2431155315763aae0e11f4c5d",
+  "sideBySide": true,
+  "video": "d33be9e677f6b32014cfe6b03223dc063d446131",
+  "measures": {
+    "from": 0,
+    "to": 299,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 64,
+    "same": 222,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, though it proves all the code it runs",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "dec40b7515662fc2431155315763aae0e11f4c5d"
+  }
+}

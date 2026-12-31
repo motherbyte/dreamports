@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "tails-secret-base-act-1",
+  "recordingFile": "games/sonic-advance/proof/recordings/tails-secret-base-act-1.json",
+  "recordingSha1": "983afc657025cc9c1c49c133e9656de8a53915fe",
+  "commit": "6834f32892b011db82a863d84a115d2d55ef66bc",
+  "base": "dec40b7515662fc2431155315763aae0e11f4c5d",
+  "sideBySide": true,
+  "video": "9d7fdf964d376f7aacefbb40e1e16f8078549bd7",
+  "measures": {
+    "from": 4028,
+    "to": 4327,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 4088,
+      "why": "where the original first runs code main's proof doesn't count, at 0804802C"
+    },
+    "newFrames": 240,
+    "base": "dec40b7515662fc2431155315763aae0e11f4c5d"
+  }
+}
