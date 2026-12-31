@@ -40,6 +40,8 @@ function github(late) {
       const state = url.searchParams.get('state') ?? 'open', label = url.searchParams.get('labels'), size = Number(url.searchParams.get('per_page') ?? 30), page = Number(url.searchParams.get('page') ?? 1);
       return issues.filter(issue => (state === 'all' || issue.state === state) && (!label || issue.labels.some(l => l.name === label))).reverse().slice((page - 1) * size, page * size).map(shown);
     }
+    // an edited comment, at issues/comments/<id>
+    if (number === 'comments') return Object.assign(issues.flatMap(each => each.said).find(comment => comment.id === Number(under)), body);
     const issue = issues.find(each => each.number === Number(number));
     if (under === 'comments' && method === 'POST') {
       const comment = { id: said++, body: body.body, user: { login: who }, created_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z') };
@@ -69,24 +71,25 @@ const answer = await (await fetch(process.env.STAND_IN_GITHUB + path, { method, 
 process.stdout.write(args.includes('--jq') ? answer.login + '\\n' : JSON.stringify(answer));
 `;
 
-test('two people who start a game at once never get the same functions, with none of its tasks open yet', { timeout: 240_000 }, async t => {
+// a copy of the project's tools for each of `copies`, a stand-in for GitHub they share, and what runs a tool in one,
+// signed in as `loginOf` says
+async function apart(t, copies, loginOf = copy => copy) {
   mkdirSync(join(LOCAL, 'tmp'), { recursive: true });
   const root = mkdtempSync(join(LOCAL, 'tmp', 'two-people-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'gh.mjs'), GH);
-  const people = ['ana', 'ben'], everyone = [...people, 'cy'];
-  for (const who of everyone) {
+  for (const who of copies) {
     for (const path of ['.github', 'kit', 'src', 'tools', join('games', GAME), 'package.json']) {
       cpSync(join(REPO, path), join(root, who, path), { recursive: true, filter: from => !['node_modules', '.dreamports'].includes(basename(from)) });
     }
     // git's own folder is each one's, as the notes the tools keep are in it (lib/taking.mjs)
     execFileSync('git', ['init', '-q'], { cwd: join(root, who) });
   }
-  const { issues, done, server } = github(40);
+  const site = github(40), { server } = site;
   await new Promise(ready => { server.listen(0, '127.0.0.1', ready); });
   t.after(() => server.close());
   const dp = (who, ...args) => new Promise(resolve => {
-    const env = { ...process.env, DREAMPORTS_GH: join(root, 'gh.mjs'), STAND_IN_GITHUB: `http://127.0.0.1:${server.address().port}/`, STAND_IN_LOGIN: who };
+    const env = { ...process.env, DREAMPORTS_GH: join(root, 'gh.mjs'), STAND_IN_GITHUB: `http://127.0.0.1:${server.address().port}/`, STAND_IN_LOGIN: loginOf(who), DREAMPORTS_SESSION: who };
     execFile(process.execPath, [join(root, who, 'tools', 'dp.mjs'), ...args], { cwd: join(root, who), env, maxBuffer: 1 << 24 }, (error, out, err) => resolve(out + err));
   });
   const takes = async who => {
@@ -100,6 +103,12 @@ test('two people who start a game at once never get the same functions, with non
     }
     assert.fail(`${who} got no task: ${found}`);
   };
+  return { ...site, root, dp, takes };
+}
+
+test('two people who start a game at once never get the same functions, with none of its tasks open yet', { timeout: 240_000 }, async t => {
+  const people = ['ana', 'ben'], everyone = [...people, 'cy'];
+  const { issues, done, root, dp, takes } = await apart(t, everyone);
   const [ana, ben] = await Promise.all(people.map(takes));
   const functions = number => listedIn(issues.find(issue => issue.number === number).body);
   assert.ok(functions(ana).length >= 1 && functions(ben).length >= 1);
@@ -128,6 +137,30 @@ test('two people who start a game at once never get the same functions, with non
   const cy = Number(/^Take #(\d+) /m.exec(await dp('cy', 'find', GAME, '--take'))?.[1]);
   assert.ok(cy && ![ana, ben].includes(cy));
   assert.deepEqual(functions(cy).filter(key => theirs.flat().includes(key)), []);
+});
+
+test('one person on two computers never makes a task twice, and can carry one on from the other', { timeout: 240_000 }, async t => {
+  const { issues, dp, takes } = await apart(t, ['desk', 'laptop'], () => 'ana');
+  const [desk, laptop] = await Promise.all(['desk', 'laptop'].map(takes));
+  assert.notEqual(desk, laptop, 'both at once');
+  const claims = number => issues.find(issue => issue.number === number).said;
+  assert.match(claims(desk)[0].body, /^\/claim\n\n<!-- copy [0-9a-f]{8} at \S+Z -->$/, 'a claim names its copy by digits that say nothing');
+  // each goes on with its own, and says of the other's that it's made elsewhere
+  const again = await dp('laptop', 'find', GAME, '--take');
+  assert.match(again, new RegExp(`Carry on with #${laptop} `));
+  assert.doesNotMatch(again, /To carry on with it in this copy/);
+  assert.match(again, new RegExp(`#${desk} .* is being made in another copy of the project`));
+  assert.match(await dp('laptop', 'claim', String(desk)), new RegExp(`#${desk} isn't this copy of the project's to make`));
+  // the desk's goes quiet and the laptop gives its own back, so the desk's is what the laptop carries on with
+  const old = new Date(Date.now() - 5 * 3600_000).toISOString();
+  for (const comment of claims(desk)) Object.assign(comment, { created_at: old, body: comment.body.replace(/at \S+Z/, `at ${old.slice(0, 16)}Z`) });
+  claims(laptop).push({ id: 900, body: '/release', user: { login: 'ana' }, created_at: new Date(Date.now() + 1000).toISOString() });
+  const quiet = await dp('laptop', 'find', GAME, '--take');
+  assert.match(quiet, new RegExp(`Carry on with #${desk} [\\s\\S]*was last at work on it 5 hours ago[\\s\\S]*To carry on with it in this copy: npm run dp -- claim ${desk}`));
+  assert.match(await dp('laptop', 'claim', String(desk)), new RegExp(`#${desk} is yours`));
+  assert.match(await dp('desk', 'claim', String(desk)), /isn't this copy of the project's to make/, 'now the desk is the other one');
+  assert.match(await dp('desk', 'claim', String(desk), '--here'), new RegExp(`#${desk} is yours`), 'and takes it back when told to');
+  assert.match(await dp('laptop', 'claim', String(desk)), /isn't this copy of the project's to make/);
 });
 
 // two issues for one task, and what's said on each

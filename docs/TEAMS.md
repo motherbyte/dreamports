@@ -90,7 +90,7 @@ A train carries nothing of its own, and its checks hold it to that. **Builds on*
 
 A stack rides whole, through its top one, with every one of its pull requests named. A change to a kit, the tools, the workflows or the site goes by itself, as it starts every test it can reach. A push to a pull request that's aboard means the train is made again, as it no longer has its newest commit. A train is merged with a merge commit, never squashed, or GitHub wouldn't know what it carried.
 
-Whoever has the active `/claim` comment (or is assigned to the issue) has it. Either way, the game's page in the Make tab on dreamports.net shows how many pieces are still free a few minutes later ([The Make pages](MAKE.md)).
+Whoever has the active `/claim` comment (or is assigned to the issue) has it. Someone at work on two computers is one person in two copies of the project, so a claim made with the tools also names its copy, by eight digits drawn at random that say nothing of the computer, in a part of the comment nobody sees on the page. While one copy is at work on a task, `find` gives the other the next one. A copy counts as at work for two hours after its claim last said so, and the tools write that time again once an hour while they run, except on Radicle, where a comment can't be changed. After that the other copy can carry on with the task, or sooner with `npm run dp -- claim <id> --here`, once the first has stopped for good. What the first didn't push is only there. Either way, the game's page in the Make tab on dreamports.net shows how many pieces are still free a few minutes later ([The Make pages](MAKE.md)).
 
 ## A console's kit
 

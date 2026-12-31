@@ -222,6 +222,9 @@ export function sessions({ dir = notesFolder(), folder = REPO, all, mine, sessio
   };
 }
 
+/** The note of the task this folder's session makes, as it is, or null. */
+export const noteHere = (dir = notesFolder(), folder = REPO) => read(folderFile(dir, folder));
+
 /**
  * Marks that the tools ran in this folder now, which keeps its session's note counting, and writes the processes
  * above this one into it, so a session that carried on under new ones counts as running again (#2440). A note whose

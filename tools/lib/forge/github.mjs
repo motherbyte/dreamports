@@ -113,6 +113,10 @@ export function createGitHubDriver(tier, { api = githubApi, whoami = signedInAs 
       return normalizeComment(raw);
     },
 
+    editComment(commentId, body) {
+      return api(`repos/${repo}/issues/comments/${commentId}`, { method: 'PATCH', body: { body } });
+    },
+
     listLabels() {
       return paginate(`repos/${repo}/labels`) ?? [];
     },

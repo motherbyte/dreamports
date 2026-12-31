@@ -169,6 +169,10 @@ export function createForgejoDriver(tier, { request = defaultRequest, env = proc
       return normalizeComment(raw);
     },
 
+    editComment(commentId, body) {
+      return call(`/repos/${repo}/issues/comments/${commentId}`, { method: 'PATCH', body: { body } });
+    },
+
     listLabels() {
       labelCache = paginate(`/repos/${repo}/labels`) ?? [];
       return labelCache;

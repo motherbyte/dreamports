@@ -10,6 +10,7 @@ import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { LOCAL } from './paths.mjs';
 import { chainOf, processes, stillHere } from './taking.mjs';
+import { sayAtWork } from './copy.mjs';
 
 /** The tools that take a folder's version one at a time. */
 export const LOCKED = ['prove', 'ready', 'update'];
@@ -85,12 +86,14 @@ export function lock(tool, version, { dir = join(LOCAL, 'locks'), pid = process.
 }
 
 /**
- * What every tool does as it starts in this folder (tools/dp.mjs): marks the folder's note (lib/taking.mjs), and for
+ * What every tool does as it starts in this folder (tools/dp.mjs): marks the folder's note (lib/taking.mjs), tells the
+ * person's other computers its task is being made (lib/copy.mjs), and for
  * prove, ready and update takes the version. Returns what gives the version back, and throws when another session
  * has it.
  */
 export function enter(tool, args) {
   stillHere();
+  sayAtWork();
   const version = LOCKED.includes(tool) ? versionIn(args) : null;
   if (!version) return () => {};
   const { held, release } = lock(tool, version);
