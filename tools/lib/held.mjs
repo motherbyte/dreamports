@@ -45,13 +45,14 @@ export function heldIn(pieces, language = 'c') {
   return held;
 }
 
-const fileOf = (dir, version) => join(dir, `held-${version.replaceAll('/', '-')}.json`);
+/** The file a version's note is in. */
+export const heldFile = (version, dir = notesFolder()) => join(dir, `held-${version.replaceAll('/', '-')}.json`);
 
 /** Keeps what a version's open tasks hold for the tools that don't ask the forge. A note that can't be kept is only that. */
 export function noteHeld(version, held, dir = notesFolder()) {
   try {
     mkdirSync(dir, { recursive: true });
-    writeWhole(fileOf(dir, version), JSON.stringify(held));
+    writeWhole(heldFile(version, dir), JSON.stringify(held));
   } catch {
     // the tools cut the tasks without it
   }
@@ -61,7 +62,7 @@ export function noteHeld(version, held, dir = notesFolder()) {
 /** What a version's open tasks held when find or tasks last asked, or none when neither has here. */
 export function heldNoted(version, dir = notesFolder()) {
   try {
-    const held = JSON.parse(readFileSync(fileOf(dir, version), 'utf8'));
+    const held = JSON.parse(readFileSync(heldFile(version, dir), 'utf8'));
     return Array.isArray(held) ? held.filter(task => typeof task?.name === 'string' && Array.isArray(task.keys)) : [];
   } catch {
     return [];

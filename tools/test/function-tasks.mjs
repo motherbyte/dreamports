@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
+import { heldFile } from '../lib/held.mjs';
 import { withBuildTools } from '../gba/build.mjs';
 import { buildCompilers, isCompilerBuilt } from '../gba/agbcc.mjs';
 import { addressFinder, matchFile } from '../gba/match.mjs';
@@ -83,7 +84,7 @@ const dp = (...args) => {
 };
 const kept = () => keptLines(VERSION);
 const issues = () => JSON.parse(readFileSync(github, 'utf8'));
-const tidy = () => { for (const path of [gameFolder(NAME), join(LOCAL, 'match', NAME), join(LOCAL, 'tasks', `${NAME}.lock`)]) rmSync(path, { recursive: true, force: true }); };
+const tidy = () => { for (const path of [gameFolder(NAME), join(LOCAL, 'match', NAME), join(LOCAL, 'tasks', `${NAME}.lock`), heldFile(VERSION)]) rmSync(path, { recursive: true, force: true }); };
 // the program's own text, with one thing replaced, written as the game's
 const program = readFileSync(join(HERE, 'program.c'), 'utf8');
 const write = (...replaced) => {

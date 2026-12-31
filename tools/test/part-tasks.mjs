@@ -38,6 +38,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, wr
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
+import { heldFile } from '../lib/held.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { readCodeMap } from '../lib/proof-files.mjs';
 import { beyondProof, groupsOf } from '../lib/proofs.mjs';
@@ -82,7 +83,7 @@ async function flow(machine) {
   const tidy = () => {
     const media = existsSync(MEDIA) ? readdirSync(MEDIA).filter(file => file.startsWith(GAME)).map(file => join(MEDIA, file)) : [];
     for (const path of [gameFolder(GAME), work, join(LOCAL, 'results', GAME), join(LOCAL, 'captures', GAME), join(LOCAL, 'c', 'twins', GAME), join(LOCAL, 'match', GAME), join(LOCAL, 'twin', GAME),
-      join(LOCAL, 'tasks', `${GAME}.lock`), join(PROGRESS, `${GAME}.svg`), join(PROGRESS, `${GAME}-c.svg`), ...media]) rmSync(path, { recursive: true, force: true });
+      join(LOCAL, 'tasks', `${GAME}.lock`), heldFile(VERSION), join(PROGRESS, `${GAME}.svg`), join(PROGRESS, `${GAME}-c.svg`), ...media]) rmSync(path, { recursive: true, force: true });
   };
   const write = options => {
     for (const [file, text] of Object.entries(machine.source(options))) {
