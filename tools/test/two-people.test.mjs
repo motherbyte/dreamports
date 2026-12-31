@@ -8,9 +8,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { execFile } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { listedIn } from '../lib/held.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { closeTwins, overtaken } from '../tasks.mjs';
 import { portablePiecesOf, twinsOf } from '../lib/claims.mjs';
@@ -73,11 +74,13 @@ test('two people who start a game at once never get the same functions, with non
   const root = mkdtempSync(join(LOCAL, 'tmp', 'two-people-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'gh.mjs'), GH);
-  const people = ['ana', 'ben'];
-  for (const who of people) {
+  const people = ['ana', 'ben'], everyone = [...people, 'cy'];
+  for (const who of everyone) {
     for (const path of ['.github', 'kit', 'src', 'tools', join('games', GAME), 'package.json']) {
       cpSync(join(REPO, path), join(root, who, path), { recursive: true, filter: from => !['node_modules', '.dreamports'].includes(basename(from)) });
     }
+    // git's own folder is each one's, as the notes the tools keep are in it (lib/taking.mjs)
+    execFileSync('git', ['init', '-q'], { cwd: join(root, who) });
   }
   const { issues, done, server } = github(40);
   await new Promise(ready => { server.listen(0, '127.0.0.1', ready); });
@@ -98,12 +101,33 @@ test('two people who start a game at once never get the same functions, with non
     assert.fail(`${who} got no task: ${found}`);
   };
   const [ana, ben] = await Promise.all(people.map(takes));
-  const functions = number => [...issues.find(issue => issue.number === number).body.matchAll(/^- `([^`]+)`/gm)].map(([, key]) => key);
+  const functions = number => listedIn(issues.find(issue => issue.number === number).body);
   assert.ok(functions(ana).length >= 1 && functions(ben).length >= 1);
   assert.deepEqual(functions(ana).filter(key => functions(ben).includes(key)), [], 'no function is both people\'s');
   const open = issues.filter(issue => issue.state === 'open').map(issue => issue.title);
   assert.equal(new Set(open).size, open.length, 'and no task is open twice');
   assert.ok(done.length <= open.length - 1 + 3, `few were opened for nothing: ${done.length} for ${open.length - 1}`);
+
+  // while both work, main changes what the tools can check, so the tasks nobody has are cut in another way (#3070)
+  const file = join('games', GAME, 'proof', 'calls.json'), theirs = [ana, ben].map(functions), first = functions(ana)[0];
+  const listed = async () => [...(await dp('ana', 'proofs', `${GAME}/c`, first)).matchAll(/^ {2}0x([0-9A-F]{8}) /gm)].map(([, key]) => key);
+  assert.deepEqual((await listed()).sort(), [...theirs[0]].sort());
+  const calls = JSON.parse(readFileSync(join(REPO, file), 'utf8'));
+  calls.functions = calls.functions.map(([key, called, why], i) => [key, called, ...(i % 9 === 0 && !theirs.flat().includes(key) ? ['kernel'] : why && i % 2 ? [why] : [])]);
+  for (const who of everyone) writeFileSync(join(root, who, file), `${JSON.stringify(calls, null, 2)}\n`);
+  assert.deepEqual((await listed()).sort(), [...theirs[0]].sort(), 'a task keeps its functions');
+  // the tasks are written again by one of them, a part the other has recorded in their own folder among them
+  const part = issues.find(issue => /^Task: Two players in C$/.test(issue.title)) ?? { number: 9000, title: 'Task: Two players in C', state: 'open', labels: [{ name: GAME }], user: { login: 'ana' }, created_at: '2026-01-02T00:00:00Z', said: [] };
+  if (!issues.includes(part)) issues.push(part);
+  const recorded = `### Game folder\n\n${GAME}\n\n### What it is\n\nTwo players:\n\n- \`${calls.functions.at(-1)[0]}\`, 8 bytes: no twin yet\n\n### Taking it\n\n- [ ] I'm taking this task myself.`;
+  Object.assign(part, { body: recorded, assignees: [{ login: 'ana' }] });
+  assert.match(await dp('ben', 'tasks', `${GAME}/c`, '--update', '--yes'), /written again|stand now already/);
+  assert.deepEqual([functions(ana), functions(ben)], theirs);
+  assert.equal(part.body, recorded, 'and one\'s folder never empties the list of another\'s part');
+  // and a third task, opened from the new cut, has nothing of theirs
+  const cy = Number(/^Take #(\d+) /m.exec(await dp('cy', 'find', GAME, '--take'))?.[1]);
+  assert.ok(cy && ![ana, ben].includes(cy));
+  assert.deepEqual(functions(cy).filter(key => theirs.flat().includes(key)), []);
 });
 
 // two issues for one task, and what's said on each

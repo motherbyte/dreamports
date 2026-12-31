@@ -14,11 +14,12 @@ import { REPO } from './paths.mjs';
 import { lastPassed, passed, treeOf } from './both-passed.mjs';
 import { parseCodeMap } from './proof-files.mjs';
 import { currentPortMap } from '../portmap.mjs';
-import { parsePartFunctions, partGroups } from './part-functions.mjs';
+import { aroundHeld, parsePartFunctions, partGroups } from './part-functions.mjs';
+import { heldNoted } from './held.mjs';
 import { CALLS, parseCalls } from './calls.mjs';
 import { progressOf } from './progress.mjs';
 import { keptProofs } from './proof-pieces.mjs';
-import { groupNamed, groupsOf, parseProofs } from './proofs.mjs';
+import { groupNamed, parseProofs } from './proofs.mjs';
 
 /** The issue a branch is for, from its name: numeric id (feat/741-...) or Radicle hex id (feat/a1b2c3d-...), or null. */
 export function issueOfBranch(branch) {
@@ -88,9 +89,9 @@ const ranLine = (last, game) => (last.joined
  * of a version that keeps its proofs, or when every function in that task has a proof in `proofs` and, for a part
  * task, the part is recorded and proven in `gameplay`.
  */
-export function taskCloses(title, { codeMap = null, parts = [], partFunctions = null, calls = null, proofs = null, gameplay = null } = {}) {
+export function taskCloses(title, { codeMap = null, parts = [], partFunctions = null, calls = null, proofs = null, gameplay = null, held = [] } = {}) {
   if (!title || !codeMap || !proofs) return true;
-  const groups = partFunctions && parts.length ? partGroups(parts, partFunctions.parts, codeMap, calls?.functions) : groupsOf(codeMap);
+  const groups = partFunctions && parts.length ? partGroups(parts, partFunctions.parts, codeMap, calls?.functions, held) : aroundHeld(codeMap, held);
   const group = groupNamed(groups, title);
   if (!group) return true;
   if (group.part && !group.recorded) return false;
@@ -250,7 +251,7 @@ export function knownOf({ game, branch, commit, base, about, preview, clips, log
       const partFunctions = pfText ? parsePartFunctions(pfText) : null;
       const callsText = read(`${shared}/${CALLS}`);
       const proofs = parseProofs(kept);
-      closes = taskCloses(title, { codeMap, parts, partFunctions, calls: callsText ? parseCalls(callsText) : null, proofs, gameplay: after?.gameplay ?? null });
+      closes = taskCloses(title, { codeMap, parts, partFunctions, calls: callsText ? parseCalls(callsText) : null, proofs, gameplay: after?.gameplay ?? null, held: heldNoted(game) });
     }
   } catch {
     // leave Closes when the proof files can't be read

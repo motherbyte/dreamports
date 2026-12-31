@@ -23,6 +23,7 @@ import { HERE } from './lib/files.mjs';
 import { commitReader, numberLines, proofAt } from './lib/pull-request.mjs';
 import { asksForProofs, groupNamed } from './lib/proofs.mjs';
 import { tasksOf } from './lib/part-functions.mjs';
+import { heldNoted } from './lib/held.mjs';
 import { readCodeMap, readRecordings } from './lib/proof-files.mjs';
 import { readProof } from './readme.mjs';
 import { forget, lastPassed, notePassed, onlyNotesSince, treeOf } from './lib/both-passed.mjs';
@@ -168,7 +169,7 @@ export async function run(args) {
     recordStep(name, preResults[i]);
     preOut.set(name, `${preResults[i].stdout}\n${preResults[i].stderr}`);
   });
-  const part = task && readCodeMap(game) ? groupNamed(tasksOf(game, readCodeMap(game)), task) : null;
+  const part = task && readCodeMap(game) ? groupNamed(tasksOf(game, readCodeMap(game), { held: heldNoted(game) }), task) : null;
   const proofsStale = failed.includes('proofs') && /changed since|proven on main/.test(preOut.get('proofs') ?? '');
   const stopOnProofs = failed.includes('proofs') && (!task || !part?.part || proofsStale);
   if (failed.includes('notes') || failed.includes('port map') || failed.includes('credit') || stopOnProofs) {

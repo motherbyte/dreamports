@@ -8,7 +8,8 @@
 // What it shows: `tasks` opens twenty tasks at once with the game's label and the next as those close, with zero
 // holder issues and zero sub-issue limits, and twenty more once somebody has every one; `find`, `find --take`, `claim`, and the Make pages' portable discovery see
 // every task; deterministic `/claim` grants a claim instantly with zero bot; `proofs --check --task` goes by the
-// functions; and when the code map finds a function more, `tasks --update` renames affected open tasks in place.
+// functions; and when the code map finds a function more, each open task keeps the functions it lists (lib/held.mjs, #3070),
+// and the one found gets a task of its own.
 //
 // Then the same game with its parts for tasks, one of them of 600 functions (lib/part-functions.mjs, #2784): `tasks`
 // opens that part's functions in tasks of 10 to 20 that name it, `find --take` hands those out and never the part's
@@ -21,6 +22,7 @@ import { LOCAL, REPO, gameFolder, proofFolder } from '../lib/paths.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, readCodeMap } from '../lib/proof-files.mjs';
 import { CALLS, writeCalls } from '../lib/calls.mjs';
+import { heldFile, listedIn } from '../lib/held.mjs';
 import { formatPartFunctions, PART_FUNCTIONS, tasksOf } from '../lib/part-functions.mjs';
 import { codeAsItIs, groupNamed, groupsOf, keepProofs, keptText, readProofs } from '../lib/proofs.mjs';
 import { portablePiecesOf } from '../lib/claims.mjs';
@@ -51,7 +53,7 @@ const dpAs = (login, ...args) => {
 const site = () => JSON.parse(readFileSync(kept, 'utf8'));
 const change = edit => { const now = site(); edit(now); writeFileSync(kept, JSON.stringify(now)); };
 const first = run => run.out.trim().split('\n')[0], last = run => run.out.trim().split('\n').at(-1);
-const tidy = () => { for (const path of [gameFolder(NAME), join(runsFile(NAME), '..'), join(LOCAL, 'locks', `proofs-${NAME}-c`), join(LOCAL, 'tasks', `${NAME}.lock`)]) rmSync(path, { recursive: true, force: true }); };
+const tidy = () => { for (const path of [gameFolder(NAME), join(runsFile(NAME), '..'), join(LOCAL, 'locks', `proofs-${NAME}-c`), join(LOCAL, 'tasks', `${NAME}.lock`), heldFile(VERSION)]) rmSync(path, { recursive: true, force: true }); };
 
 // the game's code: 1,440 small functions close together from 0x08000100, which make 120 groups of twelve,
 // and 280 apart from 0x08010000, each a group of its own (400 groups total)
@@ -66,7 +68,7 @@ const writeTwins = functions => writeFileSync(join(gameFolder(VERSION), 'src', '
 const groups = () => groupsOf(readCodeMap(VERSION));
 const openTasks = () => site().issues.filter(issue => issue.state === 'open' && functionsOfTask(issue));
 function finish(tasks) {
-  const all = groups(), keys = tasks.flatMap(task => groupNamed(all, task.title).functions.map(f => ({ key: f.key })));
+  const keys = tasks.flatMap(task => listedIn(task.body)).map(key => ({ key }));
   keepProofs(VERSION, codeAsItIs(VERSION), { kind: 'bytes', proven: keys });
   change(now => { for (const task of tasks) now.issues.find(issue => issue.number === task.number).state = 'closed'; });
 }
@@ -228,16 +230,15 @@ try {
   check(run.status === 0 && /each of its 12 functions has its proof/.test(run.out), 'and is, once each of its functions has its proof');
 
   console.log('The code map finds a function more:');
-  const before = Object.fromEntries(openTasks().map(task => [task.number, { title: task.title }]));
+  const before = Object.fromEntries(openTasks().map(task => [task.number, { title: task.title, keys: listedIn(task.body).join() }]));
   writeCodeMap(sha1, [...SMALL, ...APART, FOUND]);
   writeTwins([...SMALL, ...APART, FOUND]);
-  check(groups().length === 401 && groups()[5].name === 'Functions 080002E0 to 08000330' && groups()[6].name === 'Functions 08000338 to 08000390', 'its group and each after it end one function sooner, so their names change');
+  check(groups().length === 401 && groups()[5].name === 'Functions 080002E0 to 08000330' && groups()[6].name === 'Functions 08000338 to 08000390', 'cut again, its group and each after it end one function sooner');
   run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
-  check(run.status === 0 && openTasks().length === 20 && /Opened 1 task/.test(run.out), `an open task is still its group's, by its first function, so only the one that closed is replaced: ${last(run)}`);
+  check(run.status === 0 && openTasks().length === 20 && /Opened 1 task/.test(run.out), `the open tasks stay, so only the one that closed is replaced: ${last(run)}`);
   run = dp('tasks', VERSION, '--repo', REPOSITORY, '--update', '--yes');
-  const renamed = openTasks().filter(task => before[task.number] && before[task.number].title !== task.title);
-  check(run.status === 0 && renamed.length === 15 && openTasks().every(task => groupNamed(groups(), task.title).name === task.title.replace(/^Task: | in C$/g, '')),
-    `tasks --update gives the ${renamed.length} whose groups moved their new names`);
+  const same = openTasks().filter(task => before[task.number]?.title === task.title && before[task.number].keys === listedIn(task.body).join());
+  check(run.status === 0 && same.length === 19 && same.every(task => before[task.number].keys.split(',').length === 12), `and each of the ${same.length} open before keeps its name and its functions, with tasks --update too`);
   run = dp('find', NAME, '--take', '--repo', REPOSITORY);
   check(/Take #\d+ Functions 08000160 to 080001B8 in C/.test(run.out), `and find goes on handing them out: ${first(run)}`);
 
@@ -262,14 +263,18 @@ try {
   now = site();
   const tasks = now.issues.filter(issue => functionsOfTask(issue));
   check(!refusedByTool && !openTasks().length, `every run of tasks went through, ${rounds} of them`);
-  check(tasks.length === 401 && tasks.every(task => task.state === 'closed'), `${tasks.length} tasks were opened and closed in all, one for each of its 401 groups`);
+  const listed = tasks.flatMap(task => listedIn(task.body));
+  check(tasks.length === 402 && tasks.every(task => task.state === 'closed') && new Set(listed).size === 1721, `${tasks.length} tasks were opened and closed in all, with every one of its functions, the one found late too`);
+  // one of a closed task can be cut into a later one, which then says it's proven: nobody writes it twice
+  const again = tasks.flatMap((task, i) => listedIn(task.body).filter(key => tasks.slice(0, i).some(other => listedIn(other.body).includes(key))).map(key => task.body.split('\n').find(line => line.startsWith(`- \`${key}\``))));
+  check(again.every(line => / proven by the same /.test(line)), `and none was to be written twice: ${again.length} listed again${again.length ? `, as ${again[0]}` : ''}`);
   run = dp('tasks', VERSION, '--repo', REPOSITORY, '--yes');
   check(run.status === 0 && /Every function of test-function-homes\/c in the cartridge has its proof, so it needs no task/.test(run.out) && site().issues.length === now.issues.length, `and nothing is left to open: ${last(run)}`);
-  check(now.issues.filter(holdsTasks).length === 0 && !now.refused.length && !now.log.some(line => line.includes('/sub_issues')), 'zero holder issues, zero sub_issues calls, and zero refusals across 401 tasks');
+  check(now.issues.filter(holdsTasks).length === 0 && !now.refused.length && !now.log.some(line => line.includes('/sub_issues')), 'zero holder issues, zero sub_issues calls, and zero refusals across 402 tasks');
   const { pieces, free } = freeNow();
-  check(pieces.length === 401 && free === 0, 'the tools and Make pages read all 401 tasks flat by label, with none free');
+  check(pieces.length === 402 && free === 0, 'the tools and Make pages read all 402 tasks flat by label, with none free');
   run = dp('find', NAME, '--repo', REPOSITORY);
-  check(run.status === 0 && /Done \(401\)/.test(run.out) && /Functions proven in C: +1721 of 1721/.test(run.out), 'find counts them all as done, and every function as proven');
+  check(run.status === 0 && /Done \(402\)/.test(run.out) && /Functions proven in C: +1721 of 1721/.test(run.out), 'find counts them all as done, and every function as proven');
 
   console.log('The same game with its parts for tasks, one of 600 functions:');
   for (const file of ['proofs', 'proofs.json']) rmSync(join(proofFolder(VERSION), file), { recursive: true, force: true });

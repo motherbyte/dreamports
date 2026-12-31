@@ -39,6 +39,7 @@ import { join } from 'node:path';
 import { REPO } from './lib/paths.mjs';
 import { asksForProofs, countsOf, groupNamed, KINDS, stateOf } from './lib/proofs.mjs';
 import { atHand, leftOf, tasksOf, waitsFor, waitsOnTasks } from './lib/part-functions.mjs';
+import { heldNoted, heldNow } from './lib/held.mjs';
 import { readProof } from './readme.mjs';
 import { functionTasks } from './tasks.mjs';
 import { readCodeMap } from './lib/proof-files.mjs';
@@ -185,12 +186,13 @@ function list(here, claims) {
  * waits on them, with those of them that are open, and `inOrder(pieces)` the pieces as its groups come, so a part's
  * functions come before the next part's recording. `can(piece)` says whether a task can be finished with what's proven
  * now, where the game keeps what calls what (#2807), and `needs(piece)` what one that can't waits for, in a few words.
+ * `tasks` are the game's pieces, whose open ones keep the functions they list (lib/held.mjs), or none where nobody asked.
  */
-function functionsOf(version) {
+function functionsOf(version, tasks) {
   if (!asksForProofs(version)) return null;
   const codeMap = readCodeMap(version);
   if (!codeMap) return null;
-  const groups = tasksOf(version, codeMap), states = new Map(stateOf(version, { codeMap }).map(state => [state.key, state]));
+  const groups = tasksOf(version, codeMap, { held: tasks ? heldNow(version, tasks) : heldNoted(version) }), states = new Map(stateOf(version, { codeMap }).map(state => [state.key, state]));
   const played = new Set((readProof(version)?.gameplay?.parts ?? []).filter(part => part.proven).map(part => part.name));
   const groupOf = piece => groupNamed(groups, pieceOf(piece).name), big = groups.some(group => group.divided);
   const divided = pieces => {
@@ -246,7 +248,7 @@ function taken(game, local, claims, team, { language, languageNamed, named }) {
   // a version made a function at a time goes by its functions' proofs (lib/proofs.mjs)
   const made = new Map();
   const madeOf = wanted => {
-    if (!made.has(wanted)) made.set(wanted, has(wanted) ? functionsOf(version(wanted)) : null);
+    if (!made.has(wanted)) made.set(wanted, has(wanted) ? functionsOf(version(wanted), pieces) : null);
     return made.get(wanted);
   };
   // in each language, in its own order, as the languages come in theirs
@@ -373,7 +375,7 @@ function show(game, local, claims, team, all) {
   // a version made a function at a time: how many of its functions have each proof
   const byFunction = new Map();
   for (const name of [local?.name, ...versions.map(v => v.name)].filter(Boolean)) {
-    const made = functionsOf(name);
+    const made = functionsOf(name, claims?.piecesOf(game, entry));
     if (!made) continue;
     const counts = countsOf([...made.states.values()]), language = versionOf(name).language;
     byFunction.set(language, made);

@@ -134,7 +134,7 @@ export function whose(note, { all, mine, folder, session, now = Date.now(), over
 
 // where the notes are kept: git's own folder, which a clone's worktrees share
 let cachedNotesFolder = null;
-function notesFolder() {
+export function notesFolder() {
   if (cachedNotesFolder) return cachedNotesFolder;
   // Fast path: when REPO/.git is a plain directory (the normal clone case), its git common dir is REPO/.git itself,
   // avoiding a `git rev-parse` subprocess on every single tool invocation.

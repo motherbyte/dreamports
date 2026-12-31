@@ -63,6 +63,7 @@ on:
       - 'tools/lib/dreamport.mjs'
       - 'tools/lib/explore.h'
       - 'tools/lib/files.mjs'
+      - 'tools/lib/held.mjs'
       - 'tools/lib/libraries.mjs'
       - 'tools/lib/lock.mjs'
       - 'tools/lib/new-game.mjs'
