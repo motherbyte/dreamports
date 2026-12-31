@@ -32,7 +32,8 @@
 // A twin is proven with what it calls, so where the game keeps which functions each calls (calls.mjs, #2807), its small
 // tasks go by that and not by the code map's order alone: first the functions that wait on nothing missing, those that
 // call none before those that call them, and then, in the code map's order, those that can't be proven yet or stand on
-// one. What the first of a part's functions call and the part doesn't run is in the part's tasks with them, even when a
+// one. A small circle of functions that call each other is one piece, always whole in one task (#3026). What the first
+// of a part's functions call and the part doesn't run is in the part's tasks with them, even when a
 // part after it runs it, so each task stands only on those before it. Only one that can be finished with what's proven
 // now is opened or handed out (`atHand`).
 
@@ -42,7 +43,7 @@ import { sharedProofFolder } from './paths.mjs';
 import { readParts } from './proof-files.mjs';
 import { beyondProof, groupsOf, inProgramOrder, MOST_IN_TASK, smallGroups } from './proofs.mjs';
 import { layoutOf, playedIn, startedIn } from './played.mjs';
-import { reachedFrom, readCalls, turnsOf } from './calls.mjs';
+import { circlesOf, reachedFrom, readCalls, turnsOf } from './calls.mjs';
 import { versionOf } from '../../src/lib/languages.mjs';
 
 export const PART_FUNCTIONS = 'part-functions.json';
@@ -134,7 +135,7 @@ export function partsRanIn(parts, frames, codeMap, records, find) {
  * `divided`. The functions no part runs are cut so too, and come last whether or not every part has its line.
  *
  * With `calls`, which functions each calls (calls.mjs, the Map parseCalls gives), a big game's small tasks go by them,
- * as the start of this file says, and each has them as its `calls`, for waitsFor. A part's have the functions its own
+ * as the start of this file says, and each has them as its `calls`, for waitsFor, and the circles in it as `circles`. A part's have the functions its own
  * call and it doesn't run too, `added` saying how many of a task's are.
  */
 export function partGroups(parts, ran, codeMap, calls = null) {
@@ -170,14 +171,25 @@ export function partGroups(parts, ran, codeMap, calls = null) {
 // those of `others` that the ones of `functions` which wait on nothing missing call, however far down
 function cutter(codeMap, calls) {
   if (!calls) return { tasks: functions => smallGroups(codeMap, functions), neededBy: () => [] };
-  const turns = turnsOf(calls);
+  const all = circlesOf(calls), turns = turnsOf(calls, all);
+  const circles = all.filter(circle => turns.has(circle[0])), circleOf = new Map(circles.flatMap(circle => circle.map(key => [key, circle])));
   const free = functions => functions.filter(f => turns.has(f.key));
   return {
     tasks(functions) {
       const ordered = inProgramOrder(codeMap, functions);
+      // a circle's functions come together, where the first of them is
+      const pieces = new Map();
+      for (const f of free(ordered)) {
+        const piece = circleOf.get(f.key) ?? f;
+        pieces.set(piece, [...pieces.get(piece) ?? [], f]);
+      }
       // a stable sort, so those of one turn stay in the code map's order
-      const first = free(ordered).sort((a, b) => turns.get(a.key) - turns.get(b.key)), later = ordered.filter(f => !turns.has(f.key));
-      return [...smallGroups(codeMap, first, { asGiven: true }), ...smallGroups(codeMap, later)].map(group => ({ ...group, calls }));
+      const first = [...pieces.values()].sort(([a], [b]) => turns.get(a.key) - turns.get(b.key)), later = ordered.filter(f => !turns.has(f.key));
+      const together = f => pieces.get(circleOf.get(f.key) ?? f).length;
+      return [...smallGroups(codeMap, first.flat(), { asGiven: true, together }), ...smallGroups(codeMap, later)].map(group => {
+        const own = new Set(group.functions.map(f => f.key)), whole = circles.filter(circle => circle.every(key => own.has(key)));
+        return { ...group, calls, ...(whole.length ? { circles: whole } : {}) };
+      });
     },
     neededBy(functions, others) {
       const reached = reachedFrom(free(functions).map(f => f.key), calls);

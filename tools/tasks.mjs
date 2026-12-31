@@ -234,7 +234,7 @@ export function functionTaskText(version, group, states) {
     '### What it is', '',
     `${group.name}: ${madeOfText(group)}. ${many ? 'Each' : 'It'} needs its twin in \`games/${version}/\`, written by hand with every path of the original's, and its proof (\`docs/STANDARD.md#twins-and-their-proof\`):`,
     '', ...group.functions.map(line), '',
-    ...(group.calls ? [`${standsText(version, group, states)}`, ''] : []),
+    ...(group.calls ? [`${standsText(version, group, states)}${circlesText(group)}`, ''] : []),
     `\`npm run dp -- read ${game} <address>\` prints a function from your own copy. \`npm run dp -- match ${version} <address>\` says whether its twin comes out as the original's bytes, and \`npm run dp -- twin ${version} <address>\` whether it leaves the same memory as the original's over thousands of calls that take every path of it. Each keeps what it proves, and nothing else does. \`npm run dp -- proofs ${version} ${group.first}\` lists these functions as they stand now.`,
     '',
     '### Done when', '',
@@ -243,6 +243,9 @@ export function functionTaskText(version, group, states) {
     '### Taking it', '', '- [ ] I\'m taking this task myself.',
   ].join('\n');
 }
+
+// the functions of a task that call each other, which can only be proven together, as a sentence each
+const circlesText = ({ circles = [] }) => circles.map(circle => ` ${circle.slice(0, -1).map(key => `\`${key}\``).join(', ')} and \`${circle.at(-1)}\` call each other in a circle, so write all of them before you check any.`).join('');
 
 // what a task of functions is made of, as its first sentence says it
 function madeOfText(group) {

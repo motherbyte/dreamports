@@ -643,22 +643,29 @@ export function groupsOf(codeMap) {
  * code or its program do, whatever lies between two of them, and what would be left over with too few goes in with the
  * task before, or shares its functions with it. So only a list with fewer than LEAST_IN_TASK gives a smaller one, and
  * the same list always comes out cut the same. With `asGiven` it's cut in the order it's in, as a list that goes by
- * what calls what is (#2807).
+ * what calls what is (#2807), and `together` then says how many of the list's functions from this one on stay in one
+ * task, up to LEAST_IN_TASK, as those that call each other in a circle do (#3026): 1 for one that stands alone.
  */
-export function smallGroups(codeMap, functions, { asGiven = false } = {}) {
-  const groups = [];
+export function smallGroups(codeMap, functions, { asGiven = false, together = () => 1 } = {}) {
+  const list = asGiven ? functions : inProgramOrder(codeMap, functions), groups = [], starts = new Set();
   let group = [], bytes = 0;
-  for (const f of asGiven ? functions : inProgramOrder(codeMap, functions)) {
-    if (group.length >= MOST_IN_TASK || (group.length >= LEAST_IN_TASK && (bytes + f.size > MOST_BYTES || program(f) !== program(group.at(-1))))) {
+  for (let at = 0; at < list.length;) {
+    const piece = list.slice(at, at + together(list[at])), size = piece.reduce((sum, f) => sum + f.size, 0);
+    if (group.length + piece.length > MOST_IN_TASK || (group.length >= LEAST_IN_TASK && (bytes + size > MOST_BYTES || program(piece[0]) !== program(group.at(-1))))) {
       groups.push(group);
       group = [];
       bytes = 0;
     }
-    group.push(f);
-    bytes += f.size;
+    group.push(...piece);
+    starts.add(piece[0]);
+    bytes += size;
+    at += piece.length;
   }
   if (group.length && group.length < LEAST_IN_TASK && groups.length) {
-    const both = [...groups.pop(), ...group], half = Math.ceil(both.length / 2);
+    const both = [...groups.pop(), ...group];
+    // in halves, or as near to it as leaves every piece whole
+    let half = Math.ceil(both.length / 2);
+    for (let off = 0; !starts.has(both[half]); half += off % 2 ? off : -off) off++;
     groups.push(...(both.length <= MOST_IN_TASK ? [both] : [both.slice(0, half), both.slice(half)]));
   } else if (group.length) groups.push(group);
   return groups.map(functions => ({ name: groupName(functions), first: functions[0].key, functions }));
