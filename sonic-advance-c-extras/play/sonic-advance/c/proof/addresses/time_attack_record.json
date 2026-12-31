@@ -1,0 +1,32 @@
+{
+  "addresses": {
+    "TaskDestructor_TimeAttackRecord": "080617F9",
+    "Task_TimeAttackRecord": "08061111",
+    "Task_TimeAttackRecordName": "080617FD",
+    "Task_TimeAttackRecordTimes": "0806144D",
+    "sRecordActs": "08683FE8",
+    "sRecordAmyBackLayout": "0868B810",
+    "sRecordAmyBackPalette": "0868B150",
+    "sRecordAmyBackTiles": "0868B350",
+    "sRecordAmyLayout": "0868E0D0",
+    "sRecordAmyTiles": "0868C850",
+    "sRecordArrowOffsets": "08683FF0",
+    "sRecordKnucklesBackLayout": "08688410",
+    "sRecordKnucklesBackPalette": "08687A50",
+    "sRecordKnucklesBackTiles": "08687C50",
+    "sRecordKnucklesLayout": "0868AC50",
+    "sRecordKnucklesTiles": "08689450",
+    "sRecordNames": "08683FF8",
+    "sRecordSonicBackLayout": "0868F190",
+    "sRecordSonicBackPalette": "0868E5D0",
+    "sRecordSonicBackTiles": "0868E7D0",
+    "sRecordSonicLayout": "08691AD0",
+    "sRecordSonicTiles": "086901D0",
+    "sRecordTailsBackLayout": "08692850",
+    "sRecordTailsBackPalette": "08691FD0",
+    "sRecordTailsBackTiles": "086921D0",
+    "sRecordTailsLayout": "086954D0",
+    "sRecordTailsTiles": "08693890",
+    "sRecordZones": "08683FD0"
+  }
+}

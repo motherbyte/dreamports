@@ -1,0 +1,32 @@
+{
+  "addresses": {
+    "SpStageTransformSprite": "0802BDDC",
+    "gUnknown_030057E0": "030057E0",
+    "gUnknown_087B97F8": "087B97F8",
+    "gUnknown_08480104": "08480104",
+    "gUnknown_0848010C": "0848010C",
+    "gUnknown_0848018C": "0848018C",
+    "gUnknown_084801C4": "084801C4",
+    "gUnknown_084801E0": "084801E0",
+    "gUnknown_08480210": "08480210",
+    "SpStageCreateFallEffect": "0802B1E4",
+    "SpStageShareGraphics": "0802B5AC",
+    "SpStageObjectCheckHit": "0802B63C",
+    "SpStageObjectCollide": "0802B854",
+    "SpStageObjectMove": "0802BBC0",
+    "SpStageObjectProject": "0802BC3C",
+    "Task_SpStageObjectInit": "0802BEAD",
+    "SpStageCreateBumperRings": "0802C01C",
+    "Task_SpStageObjectUnk_802C09C": "0802C09D",
+    "Task_SpStageObjectUnk_802C1F4": "0802C1F5",
+    "SpStageCreateBumperSparks": "0802C2AC",
+    "Task_SpStageBumperMessage": "0802C459",
+    "Task_SpStageEndMarker": "0802D30D",
+    "Task_SpStageObjectMain": "0802D34D",
+    "Task_SpStageObjectBurst": "0802D3B5",
+    "Task_SpStageObjectDestroy": "0802D421",
+    "SpStageObjectCheckOrbit": "0802D434",
+    "Task_SpStageMessage": "0802D495",
+    "Task_SpStageFallEffect": "0802D4D9"
+  }
+}

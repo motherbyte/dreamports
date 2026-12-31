@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/2505-sonic-advance-extras",
+  "commit": "fe84b697de573975c773b00a19f623ef9dfe978a",
+  "made": "2026-12-31T00:03:36.098Z",
+  "about": "Sonic Advance's Bug fixes, Rush boost and wide view in its C version, in the parts they missed."
+}
