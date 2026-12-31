@@ -67,7 +67,8 @@
 //   span / 4    one byte for each instruction of the function (span / 8 on vector unit 1): 1 when it ran, 2 when a
 //   bytes       branch there went to its target, 4 when it went on past it
 //   reads       a count, then each place it read, the first time: address, bytes and the value it read; on vector unit
-//               1 none, as its own memory is read directly
+//               1 none, as its own memory is read directly. With requests answered, the bytes are the low byte, and
+//               above them a bit for each byte that's in the call's own stack and nothing had written yet
 //   chunks      a count, then each 256 bytes of the image it wrote: where they are, in 256s, and the bytes as it left
 //               them
 //   kicks       a count, then each packet sent by XGKICK: its address in the data memory, its length in bytes, and
@@ -79,9 +80,11 @@
 //               the memories a function really starts from (twin-memories.mjs)
 //   requests    a count, then each request of the console's system: its kind (0 a system call, 1 di, 2 ei, 3 mfc0,
 //               4 mtc0, 5 cache, 6 a call through a register), its number (the system call's, the register's, the
-//               operation's or the address called), its answer, what it was given, two words for each of 17, a system
-//               call's six arguments, or for a call a0 to a3 and t0 to t3, f12 to f19, and where the JALR is, and the
-//               256s of the image written since the one before, as the chunks are
+//               operation's or the address called), its answer, what it was given, two words for each of 18, a system
+//               call's six arguments, or for a call a0 to a3 and t0 to t3, f12 to f19, where the JALR is and sp, and the
+//               256s of the image written since the one before, as the chunks are; and, for a call given a place on
+//               the call's own stack, a count and then each stretch of it written since the call started, from sp up,
+//               where it starts and ends in the image
 
 #include <algorithm>
 #include <cfenv>
@@ -114,7 +117,7 @@
 
 enum Kind { EE, IOP, VU1 };
 enum { END_BACK, END_STEPS, END_EXCEPTION, END_ELSEWHERE, END_KERNEL, END_MISALIGNED, END_VU, END_SYSCALL, END_REWROTE, END_SYSTEM, END_REQUESTS };
-enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096, MOST_REQUESTS = 512, SYSTEM_GIVEN = 6, GIVEN = 17 };
+enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096, MOST_REQUESTS = 512, SYSTEM_GIVEN = 6, GIVEN = 18, OWN_STACK = 0x10000 };
 enum Asks { ASK_SYSCALL, ASK_DI, ASK_EI, ASK_MFC0, ASK_MTC0, ASK_CACHE, ASK_CALL };
 
 // Where each memory of a processor is in the image: its place there, its address as the processor sees it, its size.
@@ -200,12 +203,16 @@ struct Start {
 struct Request {
   uint32 kind, number, answer, given[GIVEN][2];
   std::vector<std::pair<uint32, std::vector<uint8>>> chunks;
+  std::vector<std::pair<uint32, uint32>> written;
 };
 static std::vector<Request> requests;
 // whether requests are answered in this call, and which 256s were written since the last
 static bool answering;
 static std::vector<uint8> sinceMarked;
 static std::vector<uint32> since;
+// the call's own stretch of the stack in the image, below where it starts, and which bytes of it were written since (#3052)
+static uint32 stackFrom, stackTo;
+static std::vector<uint8> stackWritten;
 // the functions the check has twins of ('T'), in order
 static std::vector<uint32> twins;
 
@@ -256,11 +263,15 @@ static void wrote(uint32 at, uint32 bytes) {
       since.push_back(c);
     }
   }
+  if(answering && at < stackTo && at + bytes > stackFrom) {
+    for(uint32 n = std::max(at, stackFrom); n < std::min(at + bytes, stackTo); n++) stackWritten[n - stackFrom] = 1;
+  }
   pageWritten[at / PAGE] = pageWritten[(at + bytes - 1) / PAGE] = 1;
   if(!codePages.empty() && codePages[at >> 12]) codeWritten = true;
 }
 
-// the first time a call reads a place, what it read there, in whole words
+// the first time a call reads a place, what it read there, in whole words, and which of its bytes are of the call's own
+// stack with nothing written there yet
 static void noteRead(uint32 address, uint32 at, uint32 bytes) {
   for(uint32 i = 0; i < bytes; i += 4) {
     uint32 size = bytes < 4 ? bytes : 4, n = at + i;
@@ -270,8 +281,12 @@ static void noteRead(uint32 address, uint32 at, uint32 bytes) {
     if(readCount == MOST_READS) continue;
     uint32 value = 0;
     memcpy(&value, image + n, size);
+    uint32 fresh = 0;
+    if(answering && n >= stackFrom && n + size <= stackTo) {
+      for(uint32 k = 0; k < size; k++) fresh |= stackWritten[n + k - stackFrom] ? 0 : 1u << k;
+    }
     reads[readCount][0] = address + i;
-    reads[readCount][1] = size;
+    reads[readCount][1] = size | fresh << 8;
     reads[readCount][2] = value;
     readCount++;
   }
@@ -728,6 +743,19 @@ int main(int argc, char **argv) {
       for(uint32 n = 0; n < 8; n++) memcpy(asked.given[n], &gpr[4 + n], 8);
       for(uint32 n = 0; n < 8; n++) asked.given[8 + n][0] = cpu->m_State.nCOP1[12 + n];
       asked.given[16][0] = from;
+      uint32 sp = gpr[29].nV[0] & 0x1FFFFFFFu;
+      asked.given[17][0] = gpr[29].nV[0];
+      // given a place on the call's own stack, what of it was written
+      bool places = false;
+      for(uint32 n = 0; n < 8; n++) {
+        uint32 at = gpr[4 + n].nV[0] & 0x1FFFFFFFu;
+        places |= sp >= stackFrom && at >= sp && at < stackTo;
+      }
+      for(uint32 n = sp; places && n < stackTo; n++) {
+        if(!stackWritten[n - stackFrom]) continue;
+        if(!asked.written.empty() && asked.written.back().second == n) asked.written.back().second++;
+        else asked.written.push_back({n, n + 1});
+      }
       uint32 answer = asked.answer;
       keepRequest(std::move(asked), true);
       // what a function doesn't keep for its caller: at, v1, the arguments and t0 to t9, and f0 to f19
@@ -800,6 +828,12 @@ int main(int argc, char **argv) {
     };
 
     answering = kind == EE && !answers.empty();
+    if(answering) {
+      uint32 sp = cpu->m_State.nGPR[29].nV[0] & 0x1FFFFFFFu;
+      stackTo = sp <= 0x02000000u ? sp : 0;
+      stackFrom = stackTo > OWN_STACK ? stackTo - OWN_STACK : 0;
+      stackWritten.assign(stackTo - stackFrom, 0);
+    }
     if(!setjmp(out)) {
       for(;;) {
         uint32 pc = cpu->m_State.nPC;
@@ -965,6 +999,11 @@ int main(int argc, char **argv) {
       for(const auto &[c, bytes] : asked.chunks) {
         sayWord(c);
         say(bytes.data(), CHUNK);
+      }
+      sayWord(static_cast<uint32>(asked.written.size()));
+      for(const auto &[from, to] : asked.written) {
+        sayWord(from);
+        sayWord(to);
       }
     }
     fflush(stdout);

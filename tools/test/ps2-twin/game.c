@@ -246,3 +246,36 @@ int around(struct thing *of, int number) {
   int gave = told(of, number);
   return gave + of->count;
 }
+
+struct extent { int x, y; };
+
+/** 0x00100520: two numbers a function of a thing's own leaves in a place on the stack, added when the second is small */
+int measured(struct thing *of) {
+  struct extent size;
+  ((void (*)(struct thing *, struct extent *))of->table[0].code)(of, &size);
+  return size.y < 8 ? size.x + size.y : size.x;
+}
+
+struct letter { int number, read; u8 text[12]; };
+
+/** 0x00100558: a structure filled on the stack, given to a function of a thing's own, and what that leaves in it */
+int posted(struct thing *of, int number, int with) {
+  struct letter letter;
+  letter.number = number;
+  letter.read = 0;
+  fill(letter.text, 12, with);
+  ((void (*)(struct thing *, struct letter *))of->table[1].code)(of, &letter);
+  return letter.read;
+}
+
+/** 0x001005A4: a place given on to a function of a thing's own, and what's there after it */
+int lent(struct thing *of, int *where) {
+  ((void (*)(struct thing *, int *))of->table[0].code)(of, where);
+  return *where;
+}
+
+/** 0x001005D8: the same place on the stack read again by who lent it */
+int lender(struct thing *of, int number) {
+  int gave = lent(of, &number);
+  return gave + number;
+}

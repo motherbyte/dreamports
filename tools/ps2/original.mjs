@@ -26,7 +26,7 @@ import { WINDOWS_BUILD, windowsTools } from '../gba/windows.mjs';
 const CALL = fileURLToPath(new URL('./call.cpp', import.meta.url));
 const CHUNK = 256;
 // how many pairs of words a request says it was given (call.cpp, GIVEN)
-const GIVEN = 17;
+const GIVEN = 18;
 /** How long a page of an image is, as the starts a call is watched for give them. */
 export const PAGE = 4096;
 
@@ -343,7 +343,8 @@ export class Original {
    * and with `registers`, the words of its processor's registers (EE_REGISTERS, IOP_REGISTERS, VU_REGISTERS), ra the
    * address it comes back to. `limit` is how many instructions it may run. Answers { end, detail, pc, steps, hardware,
    * vu0, registers, ran, reads, chunks, kicks }: `ran` a byte for each instruction of the function, 1 ran, 2 went to its
-   * target, 4 went on; `reads` each place read, { address, bytes, value }; `chunks` each 256 bytes of the image the
+   * target, 4 went on; `reads` each place read, { address, bytes, value, fresh }, `fresh` a bit for each of its bytes
+   * that's in the call's own stack and nothing had written, when `answers` are given; `chunks` each 256 bytes of the image the
    * function wrote, { at, bytes }; `kicks` each packet a microprogram sent the GS, { at, bytes }. With `watch`, a list
    * of addresses, also `starts`: for each of them its 1st, 3rd, 9th start and so on as the processor reached it,
    * { address, number, steps, registers, pages }, `pages` the image's 4 KB pages written since the start before, each
@@ -353,8 +354,9 @@ export class Original {
    * register as it starts, the system calls that are answered, the answers in turn, each null for what the request was
    * given first or a value, and what changes while a request is made, each [which request, address, bytes, value].
    * Then `requests` is each it made, { kind, number, answer, given, chunks }: `given` two words for each of six
-   * arguments, or for a call through a register its sixteen and where it was made (call.cpp), `chunks` what was written
-   * since the one before.
+   * arguments, or for a call through a register its sixteen, where it was made and sp (call.cpp), `chunks` what was
+   * written since the one before, and `written`, for a call given a place on the function's own stack, each stretch of
+   * the stack written by then, [from, to] in the image.
    */
   async call({ address, span, limit = 1000000, registers, changes = [], watch = [], answers = null }) {
     const count = WORDS[this.kind];
@@ -367,7 +369,7 @@ export class Original {
     const ran = Uint8Array.from(await this.take(Math.floor(span / KINDS[this.kind].step)));
     const [readCount] = await this.words(1);
     const flat = await this.words(readCount * 3);
-    const reads = Array.from({ length: readCount }, (_, i) => ({ address: flat[i * 3], bytes: flat[i * 3 + 1], value: flat[i * 3 + 2] }));
+    const reads = Array.from({ length: readCount }, (_, i) => ({ address: flat[i * 3], bytes: flat[i * 3 + 1] & 0xFF, value: flat[i * 3 + 2], fresh: flat[i * 3 + 1] >>> 8 }));
     const chunks = await this.chunks();
     const [kickCount] = await this.words(1);
     const kicks = [];
@@ -392,7 +394,8 @@ export class Original {
     const requests = [];
     for (let i = 0; i < requestCount; i++) {
       const [kind, number, answer, ...given] = await this.words(3 + 2 * GIVEN);
-      requests.push({ kind, number: number | 0, answer, given, chunks: await this.chunks() });
+      const chunks = await this.chunks(), [stretches] = await this.words(1), ends = await this.words(stretches * 2);
+      requests.push({ kind, number: number | 0, answer, given, chunks, written: Array.from({ length: stretches }, (_, n) => [ends[n * 2], ends[n * 2 + 1]]) });
     }
     return { end, detail, pc, steps, hardware, vu0: Boolean(flags & 1), registers: left, ran, reads, chunks, kicks, starts, requests };
   }

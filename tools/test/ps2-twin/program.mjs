@@ -45,6 +45,12 @@
 //   chain      follows a list from a0, asking each thing on it for the next through its table, and gives how many
 //   handed     calls the first of them with a place on its own stack
 //   around     calls told, and gives what it gives back and a0's count then
+//   measured   calls the first of them with a place on its own stack for two numbers, which it leaves as they are, and
+//              gives back the first, with the second when that's less than 8
+//   posted     fills a structure of two numbers and 12 bytes on its own stack, the bytes through fill, calls the second
+//              of them with it, and gives back its second number then
+//   lent       calls the first of them with the place it's given, and gives back what's there then
+//   lender     lends lent a place on its own stack with a number in it, and gives back what lent gives and what's there
 // and after them the program's values, the switch's table, the table of functions, a buffer, its mode, its semaphore
 // and its total.
 
@@ -191,13 +197,24 @@ const PROGRAM = [
   ld('ra', 0, 'sp'), jr('ra'), addiu('sp', 'sp', 32),
   here('around'), addiu('sp', 'sp', -16), sd('ra', 0, 'sp'), sd('s0', 8, 'sp'), jal('told'), daddu('s0', 'a0', 'zero'),
   lw('v1', 4, 's0'), ld('ra', 0, 'sp'), addu('v0', 'v0', 'v1'), ld('s0', 8, 'sp'), jr('ra'), addiu('sp', 'sp', 16),
+  here('measured'), addiu('sp', 'sp', -48), sd('ra', 32, 'sp'), lw('v0', 0, 'a0'), lw('v0', 4, 'v0'), jalr('v0'), daddu('a1', 'sp', 'zero'),
+  lw('v1', 4, 'sp'), slti('a0', 'v1', 8), beq('a0', 'zero', 'measuredOut'), lw('v0', 0, 'sp'), addu('v0', 'v0', 'v1'),
+  here('measuredOut'), ld('ra', 32, 'sp'), jr('ra'), addiu('sp', 'sp', 48),
+  here('posted'), addiu('sp', 'sp', -64), sd('ra', 48, 'sp'), sd('s0', 32, 'sp'), daddu('s0', 'a0', 'zero'), sw('a1', 0, 'sp'), sw('zero', 4, 'sp'),
+  addiu('a0', 'sp', 8), jal('fill'), addiu('a1', 'zero', 12), lw('v0', 0, 's0'), daddu('a0', 's0', 'zero'), lw('v0', 12, 'v0'), jalr('v0'), daddu('a1', 'sp', 'zero'),
+  lw('v0', 4, 'sp'), ld('ra', 48, 'sp'), ld('s0', 32, 'sp'), jr('ra'), addiu('sp', 'sp', 64),
+  here('lent'), addiu('sp', 'sp', -16), sd('ra', 0, 'sp'), sd('s0', 8, 'sp'), daddu('s0', 'a1', 'zero'), lw('v0', 0, 'a0'), lw('v0', 4, 'v0'), jalr('v0'), nop,
+  lw('v0', 0, 's0'), ld('ra', 0, 'sp'), ld('s0', 8, 'sp'), jr('ra'), addiu('sp', 'sp', 16),
+  here('lender'), addiu('sp', 'sp', -32), sd('ra', 16, 'sp'), sw('a1', 0, 'sp'), jal('lent'), daddu('a1', 'sp', 'zero'),
+  lw('v1', 0, 'sp'), addu('v0', 'v0', 'v1'), ld('ra', 16, 'sp'), jr('ra'), addiu('sp', 'sp', 32),
   here('end'),
 ];
 
 /** The program's functions, in order, each from its label to the next one's. */
 export const FUNCTIONS = ['start', 'main', 'sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick',
   'hardware', 'kernel', 'forever', 'misaligned', 'vu0', 'shine', 'ten', 'moded', 'play', 'highest', 'first', 'run',
-  'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until', 'told', 'weighed', 'chain', 'handed', 'around'];
+  'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until', 'told', 'weighed', 'chain', 'handed', 'around',
+  'measured', 'posted', 'lent', 'lender'];
 
 /** The program's words where it loads, every label's address, and each function's { name, address, size }. */
 export function madeUpProgram() {

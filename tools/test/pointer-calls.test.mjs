@@ -14,7 +14,7 @@ const given = (...code) => {
   const found = pointerCalls(address => words[(address - AT) / 4] ?? null, { address: AT, size: code.length * 4 });
   return Object.fromEntries([...found].map(([address, call]) => [(address - AT) / 4, call]));
 };
-const call = (integers, floats = 0, stack = false) => ({ integers, floats, stack });
+const call = (integers, floats = 0) => ({ integers, floats });
 
 test('an argument is surely given where a call is all that can use it', () => {
   assert.deepEqual(given('addiu $v0, $zero, 1', ...BACK), {});
@@ -34,13 +34,6 @@ test('what another way may use, or another call, isn\'t said to be given', () =>
   // a call leaves nothing in them for the next
   assert.deepEqual(given('jalr $v0', 'addiu $a0, $zero, 1', 'jalr $v1', 'nop', ...BACK), { 0: call(1), 2: call(0) });
   assert.deepEqual(given('jal 0x200000', 'addiu $a0, $zero, 1', 'jalr $v1', 'nop', ...BACK), { 2: call(0) });
-});
-
-test('a place on the function\'s own stack is told on any way that brings one', () => {
-  assert.deepEqual(given('jalr $v0', 'addiu $a1, $sp, 16', ...BACK), { 0: call(2, 0, true) });
-  assert.deepEqual(given('addiu $s0, $sp, 16', 'jalr $v0', 'nop', 'jalr $v1', 'daddu $a0, $s0, $zero', ...BACK), { 1: call(0), 3: call(1, 0, true) }, 'kept across a call');
-  assert.deepEqual(given('addiu $a0, $sp, 16', 'jal 0x200000', 'nop', 'jalr $v0', 'nop', ...BACK), { 3: call(0) }, 'and gone after one');
-  assert.deepEqual(given('jalr $v0', 'lw $a0, 16($sp)', ...BACK), { 0: call(1) }, 'what the stack holds is no place on it');
 });
 
 test('a made-up function hands its arguments on bit for bit, and what it\'s given back', () => {
