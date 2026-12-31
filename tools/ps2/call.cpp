@@ -30,19 +30,31 @@
 //   'C' call    runs a function from that memory with some of it changed: where it starts, how many bytes long it is,
 //               how many instructions it may run, its registers (REGISTERS words, in the order of struct below), and
 //               the changes, a count and then each one's address, bytes (1, 2 or 4) and value, and the addresses to
-//               watch for, a count and then each. On the EE and the IOP a call ends when the processor comes back to
-//               where ra pointed as it started; on vector unit 1 at its E bit. Answers how it ended, the words below,
-//               and then the memory every call starts from is as it was.
+//               watch for, a count and then each; and how the console's system answers the EE, below. On the EE and
+//               the IOP a call ends when the processor comes back to where ra pointed as it started; on vector unit 1
+//               at its E bit. Answers how it ended, the words below, and then the memory every call starts from is as
+//               it was.
 //   'R' range   where the code a call may run is, two words, from and to: a call that goes outside it, but back to
 //               where it came from, ends as one the check can't follow. With none, anywhere the processor has code.
 //               Answers 'k'.
 //   'Q'         ends the program.
 //
+// How the console's system answers a call of the EE's, the last a call is given: the Status register as it starts; the
+// numbers of the system calls that are answered, a count and then each; the answers, a count and then two words each,
+// whether it's a value of its own and the value, or else what the request was given in a0, the first request having the
+// first answer and so on, round again past the last; and what another thread or an interrupt changes as a system call
+// is made or interrupts come on, a count and then for each which request, an address, bytes and a value. With no answers a system call ends the call,
+// and di, ei, mfc0, mtc0 and cache are the emulator's own. With some, each of those and each system call is a request,
+// kept with the memory written since the one before it: a system call's answer goes to v0; di's says whether it took,
+// 0 for not yet, as the console's sometimes hasn't by the next instruction; mfc0 gives Status as it stands, Count a
+// little on or as its answer says, and any other register what was written to it, or its answer.
+//
 // What a call answers, in words but for the bytes of what ran and of the memory:
 //   end         0 came back, 1 ran out of instructions, 2 an exception, 3 went where the check can't follow, 4 went into
 //               the kernel's memory, 5 read or wrote where none of its size starts, 6 started a vector unit's
-//               microprogram, 7 called the kernel with SYSCALL, 8 ran code it had written itself, on the EE or the IOP
-//   detail      the exception, the address it went to or reached, or the kernel call's number, from v1
+//               microprogram, 7 called the kernel with SYSCALL, 8 ran code it had written itself, on the EE or the
+//               IOP, 9 ran an instruction of the system's that has no answer, 10 made more requests than are kept
+//   detail      the exception, the address it went to or reached, or the kernel call's number, from v1, or the instruction
 //   pc          where it was when it ended
 //   steps       how many instructions it ran (pairs, on vector unit 1)
 //   hardware    how many reads and writes went to the hardware's registers
@@ -61,6 +73,10 @@
 //               as they were, and the image's 4 KB pages written since the start before, a count and then each one's
 //               number and bytes; the first has every page that isn't zeros. It's how a made-up program's play gives
 //               the memories a function really starts from (twin-memories.mjs)
+//   requests    a count, then each request of the console's system: its kind (0 a system call, 1 di, 2 ei, 3 mfc0,
+//               4 mtc0, 5 cache), its number (the system call's, the register's or the operation's), its answer, what
+//               it was given, two words for each of six, and the 256s of the image written since the one before, as
+//               the chunks are
 
 #include <algorithm>
 #include <cfenv>
@@ -92,8 +108,9 @@
 #include "ee/VUShared.h"
 
 enum Kind { EE, IOP, VU1 };
-enum { END_BACK, END_STEPS, END_EXCEPTION, END_ELSEWHERE, END_KERNEL, END_MISALIGNED, END_VU, END_SYSCALL, END_REWROTE };
-enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096 };
+enum { END_BACK, END_STEPS, END_EXCEPTION, END_ELSEWHERE, END_KERNEL, END_MISALIGNED, END_VU, END_SYSCALL, END_REWROTE, END_SYSTEM, END_REQUESTS };
+enum { CHUNK = 256, MOST_READS = 1024, PAGE = 4096, MOST_REQUESTS = 512, GIVEN = 6 };
+enum Asks { ASK_SYSCALL, ASK_DI, ASK_EI, ASK_MFC0, ASK_MTC0, ASK_CACHE };
 
 // Where each memory of a processor is in the image: its place there, its address as the processor sees it, its size.
 struct Region { uint32 at, address, bytes; bool hardware; };
@@ -174,6 +191,17 @@ struct Start {
   std::vector<std::pair<uint32, std::vector<uint8>>> pages;
 };
 
+// a request of the console's system, and the image's 256s written since the one before
+struct Request {
+  uint32 kind, number, answer, given[GIVEN][2];
+  std::vector<std::pair<uint32, std::vector<uint8>>> chunks;
+};
+static std::vector<Request> requests;
+// whether requests are answered in this call, and which 256s were written since the last
+static bool answering;
+static std::vector<uint8> sinceMarked;
+static std::vector<uint32> since;
+
 [[noreturn]] static void stop(uint32 how, uint32 what) {
   ended = how;
   detail = what;
@@ -214,7 +242,13 @@ static uint32 place(uint32 address, uint32 bytes) {
 }
 
 static void wrote(uint32 at, uint32 bytes) {
-  for(uint32 c = at / CHUNK; c <= (at + bytes - 1) / CHUNK; c++) dirty[c] = 1;
+  for(uint32 c = at / CHUNK; c <= (at + bytes - 1) / CHUNK; c++) {
+    dirty[c] = 1;
+    if(answering && !sinceMarked[c]) {
+      sinceMarked[c] = 1;
+      since.push_back(c);
+    }
+  }
   pageWritten[at / PAGE] = pageWritten[(at + bytes - 1) / PAGE] = 1;
   if(!codePages.empty() && codePages[at >> 12]) codeWritten = true;
 }
@@ -341,8 +375,16 @@ public:
   }
 };
 
+// whether an EE instruction asks the console's system for something: SYSCALL, any of coprocessor 0's but its branches,
+// and CACHE
+static bool isRequest(uint32 opcode) {
+  uint32 op = opcode >> 26;
+  return (op == 0 && (opcode & 0x3F) == 0x0C) || (op == 0x10 && ((opcode >> 21) & 0x1F) != 8) || op == 0x2F;
+}
+
 // The EE's blocks, as the emulator makes them for a game with no settings of its own in its GameConfig.xml, which is
 // every game as the tools run the emulator: it looks for that file in its resources folder, and the tools give it none.
+// A block ends before a request of the console's system, so the check sees each as it comes.
 class EeStepper : public Stepper<CGenericMipsExecutor<BlockLookupTwoWay>> {
 public:
   EeStepper(CMIPS &context) : Stepper(context, 0x20000000, BLOCK_CATEGORY_PS2_EE) {}
@@ -352,6 +394,18 @@ protected:
     auto block = std::make_shared<CEeBasicBlock>(context, start, end, m_blockCategory);
     block->Compile();
     return block;
+  }
+  void PartitionFunction(uint32 start) override {
+    for(uint32 address = start; address < start + MAX_BLOCK_SIZE; address += 4) {
+      uint32 opcode = m_context.m_pMemoryMap->GetInstruction(address);
+      if(address != start && isRequest(opcode)) {
+        CreateBlock(start, address - 4);
+        SetupBlockLinks(start, address - 4, MIPS_INVALID_PC);
+        return;
+      }
+      if(m_context.m_pArch->IsInstructionBranch(&m_context, address, opcode) != MIPS_BRANCH_NONE) break;
+    }
+    Stepper::PartitionFunction(start);
   }
 };
 using IopStepper = Stepper<CGenericMipsExecutor<BlockLookupOneWay>>;
@@ -431,6 +485,7 @@ int main(int argc, char **argv) {
   image = static_cast<uint8 *>(aligned_alloc(16, imageSize));
 #endif
   dirty.assign(imageSize / CHUNK + 1, 0);
+  sinceMarked.assign(imageSize / CHUNK + 1, 0);
   readBefore.assign(imageSize + 16, 0);
   codePages.assign(imageSize / 0x1000 + 1, 0);
   pageWritten.assign(imageSize / PAGE + 1, 0);
@@ -505,6 +560,20 @@ int main(int argc, char **argv) {
     if(count) readExactly(changes.data(), count * 12);
     std::vector<uint32> watch(word());
     if(!watch.empty()) readExactly(watch.data(), watch.size() * 4);
+    uint32 status = word(), counted = 0;
+    auto list = [](uint32 each) {
+      std::vector<uint32> words(word() * each);
+      if(!words.empty()) readExactly(words.data(), words.size() * 4);
+      return words;
+    };
+    const std::vector<uint32> answered = list(1), answers = list(2), meanwhile = list(4);
+    uint32 system[32] = {};
+    bool systemWritten[32] = {};
+    // not until the changes below are made, which the first request isn't told of
+    answering = false;
+    for(uint32 c : since) sinceMarked[c] = 0;
+    since.clear();
+    requests.clear();
     std::vector<Start> starts;
     std::vector<std::pair<uint32, uint32>> started;
     std::fill(pageWritten.begin(), pageWritten.end(), 0);
@@ -610,6 +679,76 @@ int main(int argc, char **argv) {
       starts.push_back(std::move(kept));
     };
 
+    // a request of the console's system, answered as the check says, and the processor past it
+    auto ask = [&](uint32 pc, uint32 opcode) {
+      if(requests.size() == MOST_REQUESTS) stop(END_REQUESTS, MOST_REQUESTS);
+      uint32 op = opcode >> 26, field = (opcode >> 21) & 0x1F, rt = (opcode >> 16) & 0x1F, rd = (opcode >> 11) & 0x1F;
+      auto &gpr = cpu->m_State.nGPR;
+      size_t which = requests.size(), slot = which % (answers.size() / 2) * 2;
+      bool own = answers[slot] != 0;
+      uint32 value = answers[slot + 1];
+      Request asked{};
+      auto set = [&](uint32 n, uint32 low) {
+        if(!n) return;
+        gpr[n].nV[0] = low;
+        gpr[n].nV[1] = low & 0x80000000u ? 0xFFFFFFFFu : 0;
+      };
+      if(op == 0) {
+        asked.kind = ASK_SYSCALL;
+        asked.number = gpr[3].nV[0];
+        uint32 plain = asked.number & 0x80000000u ? 0u - asked.number : asked.number;
+        if(std::find(answered.begin(), answered.end(), plain) == answered.end()) stop(END_SYSCALL, asked.number);
+        for(uint32 n = 0; n < GIVEN; n++) memcpy(asked.given[n], &gpr[4 + n], 8);
+        asked.answer = own ? value : gpr[4].nV[0];
+        set(2, asked.answer);
+      } else if(op == 0x2F) {
+        asked.kind = ASK_CACHE;
+        asked.number = rt;
+        asked.given[0][0] = gpr[field].nV[0] + static_cast<uint32>(static_cast<int16>(opcode & 0xFFFF));
+      } else if(opcode == 0x42000039) {
+        asked.kind = ASK_DI;
+        asked.answer = own && value == 0 ? 0 : 1;
+        if(asked.answer) status &= ~static_cast<uint32>(CMIPS::STATUS_EIE);
+      } else if(opcode == 0x42000038) {
+        asked.kind = ASK_EI;
+        status |= CMIPS::STATUS_EIE;
+      } else if(field == 0 && !(opcode & 0x7FF)) {
+        asked.kind = ASK_MFC0;
+        asked.number = rd;
+        if(rd == CCOP_SCU::STATUS) asked.answer = status;
+        else if(rd == CCOP_SCU::COUNT) asked.answer = counted = own ? value : counted + 64;
+        else asked.answer = systemWritten[rd] ? system[rd] : own ? value : 0;
+        set(rt, asked.answer);
+      } else if(field == 4 && !(opcode & 0x7FF)) {
+        asked.kind = ASK_MTC0;
+        asked.number = rd;
+        uint32 now = asked.given[0][0] = gpr[rt].nV[0];
+        if(rd == CCOP_SCU::STATUS) status = now;
+        else if(rd == CCOP_SCU::COUNT) counted = now;
+        else system[rd] = now, systemWritten[rd] = true;
+      } else {
+        stop(END_SYSTEM, opcode);
+      }
+      for(uint32 c : since) {
+        asked.chunks.push_back({c, std::vector<uint8>(image + c * CHUNK, image + (c + 1) * CHUNK)});
+        sinceMarked[c] = 0;
+      }
+      since.clear();
+      requests.push_back(std::move(asked));
+      // another thread, or an interrupt's own code, may run as a system call is made and as interrupts come on
+      bool others = op == 0 || opcode == 0x42000038;
+      for(size_t n = 0; n < meanwhile.size(); n += 4) {
+        if(!others || meanwhile[n] != which) continue;
+        uint32 at = place(meanwhile[n + 1], meanwhile[n + 2]);
+        memcpy(image + at, &meanwhile[n + 3], meanwhile[n + 2]);
+        wrote(at, meanwhile[n + 2]);
+      }
+      if(pc >= start && pc - start < span) ran[(pc - start) / 4] |= 1;
+      steps++;
+      cpu->m_State.nPC = pc + 4;
+    };
+
+    answering = kind == EE && !answers.empty();
     if(!setjmp(out)) {
       for(;;) {
         uint32 pc = cpu->m_State.nPC;
@@ -631,6 +770,13 @@ int main(int argc, char **argv) {
         // until it met where it comes back to
         if(pc < codeFrom || pc >= codeTo) stop(END_ELSEWHERE, pc);
         if(kind == VU1 && pc >= 0x4000u) stop(END_ELSEWHERE, pc);
+        if(answering) {
+          uint32 opcode = cpu->m_pMemoryMap->GetInstruction(pc);
+          if(isRequest(opcode)) {
+            ask(pc, opcode);
+            continue;
+          }
+        }
         // a block's quota runs out after one pass, so a block that branches back to its own start, which the emulator
         // runs again inside itself while it has quota left, comes back here each time round as well; what it does is
         // the same either way, as nothing of a block's own start keeps anything
@@ -640,6 +786,8 @@ int main(int argc, char **argv) {
         else if(kind == IOP) block = static_cast<IopStepper *>(cpu->m_executor.get())->Run(pc);
         else block = static_cast<VuStepper *>(cpu->m_executor.get())->Run(pc);
         auto [begin, end] = block;
+        // a request just after a branch, which the emulator ran with the branch, unseen
+        if(answering && isRequest(cpu->m_pMemoryMap->GetInstruction(end))) stop(END_SYSTEM, cpu->m_pMemoryMap->GetInstruction(end));
         // a call that ran code it wrote itself is nothing a twin can follow, and what it does from there is chance's
         if(codeRemade && kind != VU1) {
           uint32 from = begin & 0x1FFFFFFFu, bytes = end - begin + 4;
@@ -749,6 +897,18 @@ int main(int argc, char **argv) {
       for(const auto &[page, bytes] : kept.pages) {
         sayWord(page);
         say(bytes.data(), PAGE);
+      }
+    }
+    sayWord(static_cast<uint32>(requests.size()));
+    for(const auto &asked : requests) {
+      sayWord(asked.kind);
+      sayWord(asked.number);
+      sayWord(asked.answer);
+      say(asked.given, sizeof asked.given);
+      sayWord(static_cast<uint32>(asked.chunks.size()));
+      for(const auto &[c, bytes] : asked.chunks) {
+        sayWord(c);
+        say(bytes.data(), CHUNK);
       }
     }
     fflush(stdout);

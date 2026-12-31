@@ -32,7 +32,14 @@
 //   first      the byte a0 points at, or 7 when a0 is 0, with the jump to its end a compiler that optimises nothing
 //              leaves after another, which nothing leads to
 //   run        the words from a0 up to a1 copied to a2, and where the copy ends
-// and after them the program's values, the switch's table, the table of functions, a buffer and its mode.
+//   signal     asks the console's system for SignalSema, whose number goes in v1
+//   waitFor    asks it for WaitSema
+//   locked     adds a0 to the program's total while it holds the program's semaphore, and gives the total
+//   quiet      adds one to the total with interrupts off, tried until they are, and on again only if they were
+//   maker      makes a semaphore from a structure on its stack, and keeps it as the program's unless it was refused
+//   until      sleeps until the program's flag is set, and gives it
+// and after them the program's values, the switch's table, the table of functions, a buffer, its mode, its semaphore, its
+// total and its flag.
 
 /** Where the program loads and starts, and where its stack starts. */
 export const LOAD = 0x00100000;
@@ -57,6 +64,11 @@ const srl = (rd, rt, sa) => r('zero', rt, rd, sa, 2);
 const jr = rs => r(rs, 'zero', 'zero', 0, 8);
 const jalr = rs => r(rs, 'zero', 'ra', 0, 9);
 const syscall = 0x0C;
+// interrupts off and on, a wait until that's so (SYNC.P), a system register read, and logic and tests for them
+const di = 0x42000039, ei = 0x42000038, syncP = 0x0000040F;
+const mfc0 = (rt, reg) => ((0x10 << 26) | (R[rt] << 16) | (reg << 11)) >>> 0;
+const and = (rd, rs, rt) => r(rs, rt, rd, 0, 0x24);
+const slti = (rt, rs, imm) => i(10, rs, rt, imm);
 const lw = (rt, offset, base) => i(0x23, base, rt, offset);
 const sw = (rt, offset, base) => i(0x2B, base, rt, offset);
 const sb = (rt, offset, base) => i(0x28, base, rt, offset);
@@ -139,12 +151,29 @@ const PROGRAM = [
   here('run'), beq('a0', 'a1', 'runOut'), nop,
   here('runLoop'), lw('v0', 0, 'a0'), addiu('a0', 'a0', 4), addiu('a2', 'a2', 4), bne('a0', 'a1', 'runLoop'), sw('v0', -4, 'a2'),
   here('runOut'), jr('ra'), daddu('v0', 'a2', 'zero'),
+  here('signal'), addiu('v1', 'zero', 66), syscall, jr('ra'), nop,
+  here('waitFor'), addiu('v1', 'zero', 68), syscall, jr('ra'), nop,
+  here('locked'), addiu('sp', 'sp', -32), sd('ra', 0, 'sp'), sd('s0', 8, 'sp'), daddu('s0', 'a0', 'zero'),
+  hi('a0', 'lock'), jal('waitFor'), lwLo('a0', 'a0', 'lock'),
+  hi('v1', 'total'), lwLo('v0', 'v1', 'total'), addu('v0', 'v0', 's0'), swLo('v0', 'v1', 'total'), daddu('s0', 'v0', 'zero'),
+  hi('a0', 'lock'), jal('signal'), lwLo('a0', 'a0', 'lock'),
+  daddu('v0', 's0', 'zero'), ld('ra', 0, 'sp'), ld('s0', 8, 'sp'), jr('ra'), addiu('sp', 'sp', 32),
+  here('quiet'), mfc0('a1', 12), lui('a2', 1), and('a1', 'a1', 'a2'), beq('a1', 'zero', 'quietIn'), nop,
+  here('quietOff'), di, syncP, mfc0('v0', 12), and('v0', 'v0', 'a2'), bne('v0', 'zero', 'quietOff'), nop,
+  here('quietIn'), hi('v1', 'total'), lwLo('v0', 'v1', 'total'), addiu('v0', 'v0', 1), swLo('v0', 'v1', 'total'), beq('a1', 'zero', 'quietOut'), nop, ei,
+  here('quietOut'), jr('ra'), nop,
+  here('maker'), addiu('sp', 'sp', -32), sw('a0', 4, 'sp'), sw('a1', 8, 'sp'), sw('zero', 20, 'sp'), daddu('a0', 'sp', 'zero'), addiu('v1', 'zero', 64), syscall,
+  slti('a1', 'v0', 0), bne('a1', 'zero', 'makerOut'), nop, hi('v1', 'lock'), swLo('v0', 'v1', 'lock'),
+  here('makerOut'), jr('ra'), addiu('sp', 'sp', 32),
+  here('until'), hi('a0', 'flag'), lwLo('v0', 'a0', 'flag'), bne('v0', 'zero', 'untilOut'), nop, addiu('v1', 'zero', 50), syscall, b('until'), nop,
+  here('untilOut'), jr('ra'), nop,
   here('end'),
 ];
 
 /** The program's functions, in order, each from its label to the next one's. */
 export const FUNCTIONS = ['start', 'main', 'sum', 'fill', 'lookup', 'twice', 'wide', 'scale', 'eight', 'copy16', 'biggest', 'likely', 'pick',
-  'hardware', 'kernel', 'forever', 'misaligned', 'vu0', 'shine', 'ten', 'moded', 'play', 'highest', 'first', 'run'];
+  'hardware', 'kernel', 'forever', 'misaligned', 'vu0', 'shine', 'ten', 'moded', 'play', 'highest', 'first', 'run',
+  'signal', 'waitFor', 'locked', 'quiet', 'maker', 'until'];
 
 /** The program's words where it loads, every label's address, and each function's { name, address, size }. */
 export function madeUpProgram() {
@@ -168,6 +197,9 @@ export function madeUpProgram() {
   labels.functions = dataAt + 32;
   labels.buffer = dataAt + 48;
   labels.mode = dataAt + 64;
+  labels.lock = dataAt + 68;
+  labels.total = dataAt + 72;
+  labels.flag = dataAt + 76;
   // the halves of each address were worked out before the values had theirs: once more, now that they have
   pc = LOAD;
   code.length = 0;

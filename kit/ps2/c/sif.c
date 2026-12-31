@@ -285,6 +285,7 @@ void sif_ticks(uint32_t ticks) {
     queued -= 8 + size;
     __builtin_memmove(queue, queue + 8 + size, queued);
     processed = 0;
-    if (ee_handler) ee_handler();
+    if (ee_handler && ee_interrupts_on()) ee_handler();
+    else if (ee_handler) ee_interrupt_waits(ee_handler);
   }
 }

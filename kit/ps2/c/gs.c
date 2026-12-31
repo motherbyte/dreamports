@@ -695,7 +695,9 @@ static void set_half(uint64_t *reg, uint32_t address, uint32_t value) {
 
 // the GS's interrupt, for the events in `events` that IMR lets through
 static void raise(uint32_t events) {
-  if (interrupt && events & ~(uint32_t)(imr >> 8) & EVENTS) interrupt();
+  if (!interrupt || !(events & ~(uint32_t)(imr >> 8) & EVENTS)) return;
+  if (ee_interrupts_on()) interrupt();
+  else ee_interrupt_waits(interrupt);
 }
 
 void gs_on_interrupt(void (*handler)(void)) { interrupt = handler; }

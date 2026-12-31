@@ -41,6 +41,7 @@ static void started(void) {
 /** Starts the game. */
 EXPORT("dp_start") void dp_start(void) {
   ps2_clock_power();
+  ee_kernel_power();
   gs_power();
   iop_bios_power();
   pad_power();
