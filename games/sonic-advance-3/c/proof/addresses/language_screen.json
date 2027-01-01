@@ -1,6 +1,5 @@
 {
   "addresses": {
-    "CreateNameEntryScreen": "0809198C",
     "DrawBackground": "080BCFFC",
     "sLanguageScreenConfirm": "080D6D30",
     "sLanguageScreenCursor": "080D6C90",

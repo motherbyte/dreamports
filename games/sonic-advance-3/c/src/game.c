@@ -17,6 +17,7 @@ extern struct Task *gUnknown_03001CFC;
 
 void CreateLanguageScreen(s16 selected, u8 *tiles, s16 *chosen, u8 *active);
 void StartGame(void);
+void CreateLogos(s16 scene);
 void Task_StartIntro(void);
 void LaunchLanguageScreen(void);
 void ResetScreenRegisters(void);
@@ -78,6 +79,15 @@ void StartGame(void) {
     }
   }
   TIME(0x0800027C, 0x08000282, BACK);
+}
+
+/** LaunchGameIntro, 0x08000300: the makers' logos, which the intro follows. */
+void LaunchGameIntro(void) {
+  TIME(0x08000300, 0x08000304, 0x080003B9);
+  ResetScreenRegisters();
+  TIME(0x08000306, 0x0800030A, 0x080A1D15);
+  CreateLogos(1);
+  TIME(0x0800030C, 0x0800030E, BACK);
 }
 
 /** LaunchLanguageScreen, 0x08000390: the language's screen, as at a first start. */
