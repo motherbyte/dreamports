@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/1304-chao-hunt-stages",
+  "commit": "620b21aafec4b1dbfa15ef7ba55b85b55fdc837e",
+  "made": "2027-01-01T04:34:25.573Z",
+  "about": "Chao Hunt for three and four players in all four of its gardens, in teams or each alone, with the link cable's own timing."
+}

@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-4-players-round",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-4-players-round.json",
+  "recordingSha1": "4138b8dde228ecac650a49c4fb317be27249d936",
+  "commit": "620b21aafec4b1dbfa15ef7ba55b85b55fdc837e",
+  "base": "f466a72ffeaf106ff7a5daddf996d806fc967ea1",
+  "sideBySide": true,
+  "video": "babf1fec9dab3bd4e25a8bee0f77d877939969bc",
+  "measures": {
+    "from": 4260,
+    "to": 4559,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, and no code map says which of its code is new",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "f466a72ffeaf106ff7a5daddf996d806fc967ea1"
+  }
+}
