@@ -13,7 +13,8 @@
 // clock-check CARTRIDGE FRAMES
 //
 // Each line of the picture the emulator draws, as its H-blank starts, the clock has to say it's drawn then too
-// (gba_clock_on_line), the same line at the same time, with the frames all timed.
+// (gba_clock_on_line), the same line at the same time, with the frames all timed. Each DMA a line's H-blank starts has to
+// read its first value at the same time too (gba_clock_on_line_copy), the same channel's.
 //
 // It prints a line per frame, as JSON, with what the emulator's frame ended after, and one at the end: how many
 // instructions were compared, how many differed, and the first that did, how many interrupts the clock took, and how
@@ -56,8 +57,9 @@ static void wrote(uint32_t address, uint32_t value, int bytes) {
 	if (!watching || gba->performingDMA || address >> 24 != 4) return;
 	for (int i = 0; i < bytes && writeCount < MOST; i += 2) { writes[writeCount][0] = address + i; writes[writeCount++][1] = (value >> (8 * i)) & 0xFFFF; }
 }
-static uint32_t load32(struct ARMCore* c, uint32_t a, int* cy) { reach(a); return memory.load32(c, a, cy); }
-static uint32_t load16(struct ARMCore* c, uint32_t a, int* cy) { reach(a); return memory.load16(c, a, cy); }
+static void copying(void);
+static uint32_t load32(struct ARMCore* c, uint32_t a, int* cy) { copying(); reach(a); return memory.load32(c, a, cy); }
+static uint32_t load16(struct ARMCore* c, uint32_t a, int* cy) { copying(); reach(a); return memory.load16(c, a, cy); }
 static uint32_t load8(struct ARMCore* c, uint32_t a, int* cy) { reach(a); return memory.load8(c, a, cy); }
 static void store32(struct ARMCore* c, uint32_t a, int32_t v, int* cy) { reach(a); wrote(a, (uint32_t) v, 4); memory.store32(c, a, v, cy); }
 static void store16(struct ARMCore* c, uint32_t a, int16_t v, int* cy) { reach(a); wrote(a & ~1u, (uint16_t) v, 2); memory.store16(c, a, v, cy); }
@@ -104,6 +106,23 @@ static void clockDrew(int y) {
 		clockLine[clockLines] = y;
 		clockLineAt[clockLines++] = gba_clock_now();
 	}
+}
+
+// the copies each line's H-blank started, the emulator's and the clock's: which channel's, and when it read its first value
+static uint64_t emulatorCopyAt[LINES_KEPT], clockCopyAt[LINES_KEPT];
+static int emulatorCopy[LINES_KEPT], clockCopy[LINES_KEPT], emulatorCopies, clockCopies;
+static void copying(void) {
+	if (!gba->performingDMA || emulatorCopies >= LINES_KEPT) return;
+	int n = gba->performingDMA >> 1;
+	const struct GBADMA* d = &gba->memory.dma[n];
+	if (GBADMARegisterGetTiming(d->reg) != GBA_DMA_TIMING_HBLANK || d->nextCount != d->count) return;
+	emulatorCopy[emulatorCopies] = n;
+	emulatorCopyAt[emulatorCopies++] = (uint64_t) mTimingCurrentTime(&gba->timing);
+}
+static void clockCopied(int n) {
+	if (clockCopies >= LINES_KEPT) return;
+	clockCopy[clockCopies] = n;
+	clockCopyAt[clockCopies++] = gba_clock_now();
 }
 
 static struct ARMCore* cpu;
@@ -224,6 +243,7 @@ int main(int argc, char** argv) {
 	drawScanline = gba->video.renderer->drawScanline;
 	gba->video.renderer->drawScanline = emulatorDrew;
 	gba_clock_on_line(clockDrew);
+	gba_clock_on_line_copy(clockCopied);
 	frames = atoi(argv[2]);
 	// with a third argument, a frame the clock isn't told of, as a game leaves its time alone between the stretches it
 	// times: the clock stops as that frame starts, and goes on from the emulator's time at the first instruction after
@@ -260,10 +280,21 @@ int main(int argc, char** argv) {
 			}
 		}
 	}
-	printf("{\"compared\":%ld,\"differ\":%ld,\"first\":{\"pc\":%u,\"op\":%u,\"clock\":%llu,\"emulator\":%llu},\"framesDiffer\":%d,\"interrupts\":%ld,\"unasked\":%ld,\"missed\":%ld,\"lines\":{\"emulator\":%d,\"clock\":%d,\"differ\":%d,\"first\":%d,\"emulatorAt\":%llu,\"clockAt\":%llu},\"dma\":{\"lines\":%d,\"differ\":%d,\"on\":%d,\"first\":%d,\"emulator\":%d,\"clock\":%d}}\n",
+	// the lines' copies, each the same channel's at the same time by both, but for the last, which the emulator may not have got to
+	int copiesDiffer = 0, firstCopy = -1;
+	if (skip < 0) {
+		for (int i = 0; i < clockCopies; i++)
+			if (i >= emulatorCopies || clockCopy[i] != emulatorCopy[i] || clockCopyAt[i] != emulatorCopyAt[i]) {
+				if (firstCopy < 0) firstCopy = i;
+				copiesDiffer++;
+			}
+		if (clockCopies + 1 < emulatorCopies) copiesDiffer++;
+	}
+	printf("{\"compared\":%ld,\"differ\":%ld,\"first\":{\"pc\":%u,\"op\":%u,\"clock\":%llu,\"emulator\":%llu},\"framesDiffer\":%d,\"interrupts\":%ld,\"unasked\":%ld,\"missed\":%ld,\"lines\":{\"emulator\":%d,\"clock\":%d,\"differ\":%d,\"first\":%d,\"emulatorAt\":%llu,\"clockAt\":%llu},\"dma\":{\"lines\":%d,\"differ\":%d,\"on\":%d,\"first\":%d,\"emulator\":%d,\"clock\":%d},\"copies\":{\"emulator\":%d,\"clock\":%d,\"differ\":%d,\"first\":%d,\"emulatorAt\":%llu,\"clockAt\":%llu}}\n",
 		compared, differ, firstPc, firstOp, (unsigned long long) firstClock, (unsigned long long) firstEmulator, framesDiffer, interrupts, unasked, missed,
 		emulatorLines, clockLines, linesDiffer, firstLine, firstLine >= 0 && firstLine < emulatorLines ? (unsigned long long) emulatorLineAt[firstLine] : 0ULL, firstLine >= 0 ? (unsigned long long) clockLineAt[firstLine] : 0ULL,
-		dmaLines, dmaDiffer, dmaOn, firstDma, firstDma >= 0 ? emulatorDma[firstDma / 4][firstDma % 4] : 0, firstDma >= 0 ? clockDma[firstDma / 4][firstDma % 4] : 0);
+		dmaLines, dmaDiffer, dmaOn, firstDma, firstDma >= 0 ? emulatorDma[firstDma / 4][firstDma % 4] : 0, firstDma >= 0 ? clockDma[firstDma / 4][firstDma % 4] : 0,
+		emulatorCopies, clockCopies, copiesDiffer, firstCopy, firstCopy >= 0 && firstCopy < emulatorCopies ? (unsigned long long) emulatorCopyAt[firstCopy] : 0ULL, firstCopy >= 0 ? (unsigned long long) clockCopyAt[firstCopy] : 0ULL);
 	if (timeFile[0]) {
 		const uint32_t* kept = dp_time_trace();
 		FILE* out = kept ? fopen(timeFile, "wb") : NULL;
@@ -273,5 +304,5 @@ int main(int argc, char** argv) {
 		}
 	}
 	core->deinit(core);
-	return differ || framesDiffer || unasked || missed || linesDiffer ? 1 : 0;
+	return differ || framesDiffer || unasked || missed || linesDiffer || copiesDiffer ? 1 : 0;
 }

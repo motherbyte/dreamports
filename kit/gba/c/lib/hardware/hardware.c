@@ -434,11 +434,22 @@ static void console_vblank(void) {
   if ((gba_io[IO_DISPSTAT >> 1] & STAT_VCOUNT_IRQ) && (gba_io[IO_DISPSTAT >> 1] >> 8) == 160) console_interrupt(IRQ_VCOUNT);
 }
 
+// Whether the clock is drawing this line, at its H-blank: it then starts the line's channels itself when the console
+// does, a few cycles later (console_line_copy), so a store the processor does in between is in the copy.
+static int console_line_timed;
+static void console_draw_line(int y) {
+  console_line_timed = 1;
+  gba_draw_line_now(y);
+  console_line_timed = 0;
+}
+static void console_line_copy(int n) {
+  if ((dma[n].control & 0xB000) == 0xA000) dma_run(&dma[n]);
+}
 // After each line the kit draws: its H-blank DMA and interrupt, and the next line's count and its interrupt.
 void console_hblank(int y) {
   console_line = y;
   console_io[IO_VCOUNT >> 1] = (u16)y;
-  dma_at(2);
+  if (!console_line_timed) dma_at(2);
   if (gba_io[IO_DISPSTAT >> 1] & STAT_HBLANK_IRQ) console_interrupt(IRQ_HBLANK);
   console_line = y + 1;
   console_io[IO_VCOUNT >> 1] = (u16)(y + 1);
@@ -648,7 +659,8 @@ void console_power_on(void) {
   // each swi's way back leaves the BIOS's addresses as the console's code reads them, after any interrupt its wait took
   gba_clock_on_swi_back(gba_stack_swi_back);
   // each line of the picture drawn as the console draws it, when its time reaches the line's H-blank
-  gba_clock_on_line(gba_draw_line_now);
+  gba_clock_on_line(console_draw_line);
+  gba_clock_on_line_copy(console_line_copy);
   console_io[IO_RCNT >> 1] = 0x8000;
   // the sound's bias in the middle of its 10-bit range, as the console starts it: the sound library keeps it when it
   // sets the bias's rate, so a sample below 0 swings below the middle, rather than clipped at 0

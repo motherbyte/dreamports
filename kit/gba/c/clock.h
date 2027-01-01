@@ -110,6 +110,11 @@ void gba_clock_on_wait(uint16_t (*read)(void), void (*write)(uint16_t value));
  *  is when the emulator draws it: gba_draw_line_now for a game that draws each line as the console does. */
 void gba_clock_on_line(void (*line)(int y));
 
+/** What the clock calls as DMA channel `n`, started by a line's H-blank, reads its first value, 3 cycles after the
+ *  H-blank in the console's time and later when another channel or the processor's instruction holds it: a game that
+ *  makes its channels' copies itself makes this one's now, so a store the processor does in between is in it. */
+void gba_clock_on_line_copy(void (*copy)(int n));
+
 /** The frame the clock is in, from 0 at power-on. */
 uint32_t gba_clock_frame(void);
 

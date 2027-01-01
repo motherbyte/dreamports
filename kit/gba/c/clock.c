@@ -182,6 +182,8 @@ static void (*swi_back)(void);
 void gba_clock_on_swi_back(void (*back)(void)) { swi_back = back; }
 static void (*line_drawn)(int y);
 void gba_clock_on_line(void (*line)(int y)) { line_drawn = line; }
+static void (*line_copies)(int n);
+void gba_clock_on_line_copy(void (*copy)(int n)) { line_copies = copy; }
 static uint32_t interrupt_address;
 
 // the kit's memory for the game (kit/c/kit.c), where the program the clock is in has it: a test of the clock alone has none
@@ -378,7 +380,11 @@ static void dma_unit(int n) {
 
 static void dma_due(void) {
   struct dma *d = &dma[active_dma];
-  if (d->next_count == d->count) d->when = NOW;
+  if (d->next_count == d->count) {
+    d->when = NOW;
+    // a line's copy, which starts here, 3 cycles after the line's H-blank, and reads what the memory holds now
+    if (line_copies && ((d->control >> 12) & 3) == 2) line_copies(active_dma);
+  }
   if (d->next_count & 0xFFFFF) dma_unit(active_dma);
   else {
     int timing = (d->control >> 12) & 3;
