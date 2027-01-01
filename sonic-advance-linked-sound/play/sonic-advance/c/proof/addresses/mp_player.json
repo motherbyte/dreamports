@@ -1,0 +1,17 @@
+{
+  "addresses": {
+    "CreateMultiplayerPlayer": "080130A4",
+    "gPlayerCharacterIdleAnims": "084A6F04",
+    "sa2__sub_800DE44": "0800C848",
+    "sa2__sub_800D0A0": "080097E4",
+    "sa2__sub_800DA4C": "0800A3A8",
+    "sa2__sub_800DD54": "0800C760",
+    "CreateItemTask_Confusion": "0804B794",
+    "sa2__sub_801707C": "080140F8",
+    "sa2__sub_8017670": "080146F0",
+    "sa2__sub_8017F34": "08014FD8",
+    "sa2__sub_80181E0": "08015160",
+    "LaunchPlayer": "08015708",
+    "sa2__sub_8018120": "0801575C"
+  }
+}

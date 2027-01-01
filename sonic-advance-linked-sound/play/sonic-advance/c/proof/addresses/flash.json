@@ -1,0 +1,21 @@
+{
+  "addresses": {
+    "ReadFlash": "08098FB5",
+    "EraseFlashSector": "03006428",
+    "ProgramFlashSectorAndVerifyNBytes": "0809918D",
+    "sTimerNum": "0300042C",
+    "gTimerReg": "03000434",
+    "gSetup512KInfos": "087B947C",
+    "ProgramFlashSector": "03006418",
+    "EraseFlashChip": "03006424",
+    "WaitForFlashWrite": "03006414",
+    "gFlashMaxTime": "03000424",
+    "gFlash": "0300641C",
+    "PollFlashStatus": "03000428",
+    "sTimerCount": "0300042E",
+    "gFlashTimeoutFlag": "03000430",
+    "gSavedIme": "03000438",
+    "DefaultFlash512K": "087B9540",
+    "VerifyFlashSector": "08099061"
+  }
+}

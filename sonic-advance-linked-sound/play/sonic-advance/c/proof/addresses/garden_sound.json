@@ -1,0 +1,21 @@
+{
+  "addresses": {
+    "gGardenSoundMainRAM_Buffer": "03002358",
+    "gGardenCgb3Vol": "02012224",
+    "gGardenCgbChans": "03005700",
+    "gGardenCgbFreqTable": "020121D0",
+    "gGardenCgbScaleTable": "0201214C",
+    "gGardenClockTable": "02012234",
+    "gGardenFreqTable": "02012104",
+    "gGardenMPlayJumpTable": "03005670",
+    "gGardenMPlayJumpTableTemplate": "02011FC0",
+    "gGardenMPlayMemAccArea": "030058C0",
+    "gGardenMPlayTable": "020129DC",
+    "gGardenNoiseTable": "020121E8",
+    "gGardenPcmSamplesPerVBlankTable": "02012134",
+    "gGardenScaleTable": "02012050",
+    "gGardenSongTable": "02012A0C",
+    "gGardenSoundInfo": "030046C0",
+    "gGardenXcmdTable": "02012268"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3081-linked-sound",
+  "commit": "6d0731e0e073dc4e6ae819a9c0e544d348a8a538",
+  "made": "2027-01-01T10:11:05.968Z",
+  "about": "Linked recordings compare each console's sound, not only its picture"
+}
