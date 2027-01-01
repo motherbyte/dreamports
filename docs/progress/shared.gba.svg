@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="352" viewBox="0 0 480 352">
-<title>Game Boy Advance: 99.85% of its known shared code proven, 13,518 of 13,538 bytes and 161 of 163 functions, in 5 libraries, taken by 1 game.</title>
+<title>Game Boy Advance: 99.85% of its known shared code proven, 13,518 of 13,538 bytes and 161 of 163 functions, in 5 libraries, taken by 3 games.</title>
 <style>text{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace}.page{fill:#050a24}.block{fill:#0f1847}.text{fill:#eef4ff}.dim{fill:#a9b8e6}.track{fill:#26346e}.bytes{fill:#3fb950}.memory{fill:#58a6ff}.written{fill:#d29922}.unwritten{fill:#68728f}@media (prefers-color-scheme:light){.page{fill:#eef2fa}.block{fill:#dde4f3}.text{fill:#0b1533}.dim{fill:#3f4d73}.track{fill:#c3cde6}.bytes{fill:#1a7f37}.memory{fill:#0969da}.written{fill:#9a6700}.unwritten{fill:#737f9d}}</style>
 <rect class="page" width="480" height="352" rx="6"/>
 <text class="dim" x="9" y="18" font-size="11">Game Boy Advance's shared code</text>
 <text class="text" x="9" y="42" font-size="22" font-weight="700">99.85% proven</text>
 <text class="dim" x="9" y="60" font-size="11">13,518 of 13,538 bytes, 161 of 163 functions</text>
-<text class="dim" x="9" y="74" font-size="11">5 libraries, taken by 1 game</text>
+<text class="dim" x="9" y="74" font-size="11">5 libraries, taken by 3 games</text>
 <rect class="bytes" x="9" y="83" width="8" height="8"/>
 <text class="dim" x="22" y="91" font-size="10">proven, same bytes (161)</text>
 <rect class="memory" x="190.8" y="83" width="8" height="8"/>
@@ -14,35 +14,35 @@
 <text class="dim" x="22" y="107" font-size="10">written (1)</text>
 <rect class="unwritten" x="190.8" y="99" width="8" height="8"/>
 <text class="dim" x="203.8" y="107" font-size="10">not written (1)</text>
-<g><title>gba/m4a: 93 of 95 functions proven, 7,024 of 7,044 bytes, 94/95 written, taken by 1 version</title>
+<g><title>gba/m4a: 93 of 95 functions proven, 7,024 of 7,044 bytes, 94/95 written, taken by 3 versions</title>
 <rect class="block" x="9" y="120" width="332" height="92" rx="3"/>
 <text class="text" x="16" y="135" font-size="11" font-weight="700">m4a</text>
 <text class="dim" x="16" y="147" font-size="10">94/95 written</text>
 <rect class="track" x="16" y="151" width="318" height="3" rx="1.5"/>
 <rect class="bytes" x="16" y="151" width="317.1" height="3"/>
 </g>
-<g><title>gba/libgcc: 34 of 34 functions proven, 3,466 of 3,466 bytes, 34/34 written, taken by 1 version</title>
+<g><title>gba/libgcc: 34 of 34 functions proven, 3,466 of 3,466 bytes, 34/34 written, taken by 3 versions</title>
 <rect class="block" x="349" y="120" width="122" height="92" rx="3"/>
 <text class="text" x="356" y="135" font-size="11" font-weight="700">libgcc</text>
 <text class="dim" x="356" y="147" font-size="10">34/34 written</text>
 <rect class="track" x="356" y="151" width="108" height="3" rx="1.5"/>
 <rect class="bytes" x="356" y="151" width="108" height="3"/>
 </g>
-<g><title>gba/libgcc-more: 26 of 26 functions proven, 2,824 of 2,824 bytes, 26/26 written, taken by 1 version</title>
+<g><title>gba/libgcc-more: 26 of 26 functions proven, 2,824 of 2,824 bytes, 26/26 written, taken by 3 versions</title>
 <rect class="block" x="9" y="220" width="362" height="62" rx="3"/>
 <text class="text" x="16" y="235" font-size="11" font-weight="700">libgcc-more</text>
 <text class="dim" x="16" y="247" font-size="10">26/26 written</text>
 <rect class="track" x="16" y="251" width="348" height="3" rx="1.5"/>
 <rect class="bytes" x="16" y="251" width="348" height="3"/>
 </g>
-<g><title>gba/bios: 6 of 6 functions proven, 28 of 28 bytes, 6/6 written, taken by 1 version</title>
+<g><title>gba/bios: 6 of 6 functions proven, 28 of 28 bytes, 6/6 written, taken by 3 versions</title>
 <rect class="block" x="379" y="220" width="92" height="62" rx="3"/>
 <text class="text" x="386" y="235" font-size="11" font-weight="700">bios</text>
 <text class="dim" x="386" y="247" font-size="10">6/6 written</text>
 <rect class="track" x="386" y="251" width="78" height="3" rx="1.5"/>
 <rect class="bytes" x="386" y="251" width="78" height="3"/>
 </g>
-<g><title>gba/newlib: 2 of 2 functions proven, 176 of 176 bytes, 2/2 written, taken by 1 version</title>
+<g><title>gba/newlib: 2 of 2 functions proven, 176 of 176 bytes, 2/2 written, taken by 3 versions</title>
 <rect class="block" x="9" y="290" width="462" height="52" rx="3"/>
 <text class="text" x="16" y="305" font-size="11" font-weight="700">newlib</text>
 <text class="dim" x="464" y="305" font-size="10" text-anchor="end">2/2 written</text>
