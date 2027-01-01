@@ -22,7 +22,7 @@ import { compileFile, matchFile } from '../gba/match.mjs';
 import { ensureCaller } from '../gba/twin.mjs';
 import { firstFiles } from '../lib/new-game.mjs';
 import { formatCodeMap, hex } from '../lib/proof-files.mjs';
-import { buildGame, buildWasm, cKit } from '../lib/c.mjs';
+import { buildGame, buildWasm, cKit, twinsHeader } from '../lib/c.mjs';
 import { sharedCode } from '../libraries.mjs';
 import { libraryIds, namesOnly, readLibrary } from '../lib/libraries.mjs';
 import { localPortMap } from '../portmap.mjs';
@@ -264,7 +264,8 @@ try {
 }
 
 // each library the kit has, as match builds it, from its folder alone with the compiler its library.json names, and
-// for a Dreamport, on its console's kit, with what a version gives it left to the version
+// for a Dreamport, on its console's kit, with what a version gives it left to the version. The console's own work in a
+// Dreamport ("twins": false) is only for a game of twins, so it has the twins.h the build writes for one, of no twins
 console.log('The kit\'s libraries:');
 for (const id of libraryIds()) {
   const library = readLibrary(id);
@@ -292,10 +293,15 @@ for (const id of libraryIds()) {
     check(!wrong, `${id} builds with ${given.name}, as match builds it${wrong ? `: ${wrong.error}` : ''}`);
   }
   for (const each of library.consoles) {
-    const kit = cKit(each);
+    const kit = cKit(each), given = [];
+    if (library.twins === false) {
+      given.push(join(work, 'kit', `${id.replace('/', '-')}-twins`));
+      mkdirSync(given[0], { recursive: true });
+      writeFileSync(join(given[0], 'twins.h'), twinsHeader([]));
+    }
     let error = null;
     try {
-      await buildWasm(library.files, join(work, 'kit', `${id.replace('/', '-')}.wasm`), { ...kit, folders: [...kit.folders, library.folder], flags: [...(kit.twinFlags ?? []), '-Wl,--allow-undefined'] });
+      await buildWasm(library.files, join(work, 'kit', `${id.replace('/', '-')}.wasm`), { ...kit, folders: [...kit.folders, library.folder, ...given], flags: [...(kit.twinFlags ?? []), '-Wl,--allow-undefined'] });
     } catch (e) {
       error = e.message;
     }
