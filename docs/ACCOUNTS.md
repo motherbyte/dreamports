@@ -43,7 +43,9 @@ To set or change a secret: `npx wrangler secret put <NAME>` for dreamports.net, 
 1. The button opens `/api/oauth/<service>/start`. The Worker notes, in a cookie that lasts ten minutes, which service it is, a random `state` and a PKCE verifier, then sends the player to the service's own page.
 2. The player signs in there and says yes. The service sends them back to `/api/oauth/<service>/callback` with a code. The Worker checks the `state`, trades the code (with the verifier and the app's secret) for the account's id, and forgets the rest. For Steam, Steam itself confirms the answer it signed.
 3. If that account already signs in to a profile, the player is signed in. If not, the Worker notes the account for half an hour and the profile asks for a name; picking one makes the profile, and **Cancel** forgets the account.
-4. The Worker sends the player back to `/profile/` with how it went: `?signed-in`, `?new`, `?linked`, or `?trouble=` `cancelled`, `taken`, `expired` or `failed`, each with `&way=<service>`. The profile reads it once and puts the address back to plain `/profile/`.
+4. The Worker sends the player back to `/profile/`, which hands them on to `/account/`, with how it went: `?signed-in`, `?new`, `?linked`, or `?trouble=` `cancelled`, `taken`, `expired` or `failed`, each with `&way=<service>`. The profile reads it once and puts the address back to plain `/account/`.
+
+`/account/` is the page of the site where a player signs in and looks after their profile. `/profile/` is the launcher's own Profile screen, which is signed in from there as an app is, with a code, and keeps its token in the browser's own storage for the site (`launcher/web/store.js`).
 
 A signed-in player can link another account from **Signs in with** on their profile (`/api/oauth/<service>/start?link`). An account that already signs in to another profile can't be linked, and a profile's last way in can't be unlinked. Unlinking an account also signs the profile out on every other device and takes away every app sign-in, so whoever signed in through it is out too.
 
@@ -57,7 +59,7 @@ A signed-in player can link another account from **Signs in with** on their prof
 | Each achievement, by game and id, with when it was earned | The point of the profile | The player; everyone, once the profile is public |
 | Whether the profile is public | The player's choice; off by default | The player |
 | Each session: a SHA-256 of its cookie's value, and when it started and ends | To keep the player signed in for a year, or until they sign out | Nobody but the player, in their data download |
-| Each signed-in app (`app_tokens`): an id, a SHA-256 of its `dpa_` token, its label, when it signed in, when it was last used, and when it ends | To let the launcher read and save achievements without seeing the rest of the profile, and to stand in for Turnstile's check when the player sends a report from it ([`REPORTS.md`](REPORTS.md#from-the-launcher)); can be taken away from `/profile/` | The player sees labels and dates in `/profile/` and their data download; tokens are never kept or shown again |
+| Each signed-in app (`app_tokens`): an id, a SHA-256 of its `dpa_` token, its label, when it signed in, when it was last used, and when it ends | To let the launcher read and save achievements without seeing the rest of the profile, and to stand in for Turnstile's check when the player sends a report from it ([`REPORTS.md`](REPORTS.md#from-the-launcher)); can be taken away from `/account/` | The player sees labels and dates in `/account/` and their data download; tokens are never kept or shown again |
 | Short-lived app sign-in grants (`app_grants`): a SHA-256 of a 60-second `127.0.0.1` PKCE code or 10-minute `XXXX-XXXX` device code | To finish signing an app in | Nobody; removed once claimed, denied, or expired |
 | For half an hour after an account new to the site signs in: a SHA-256 of a cookie's value, the service and the account's id | So the player can pick a name | Nobody; it goes once the profile is made, the player cancels, or the half hour ends |
 
@@ -111,10 +113,10 @@ All of it is under `/api/`, answers in JSON, and is never cached. Anything that 
 | `GET /api/me/data` | Everything the profile keeps, as a file to download |
 | `DELETE /api/me/ways/<service>` | Unlinks that account, unless it's the profile's last way in |
 | `DELETE /api/me/apps/<id>` | Takes away one signed-in app token |
-| `POST /api/app/loopback/approve` | Browser consent from `/profile/` for an app listening on `http://127.0.0.1:<port>/callback`; issues a 60-second single-use PKCE code |
+| `POST /api/app/loopback/approve` | Browser consent from `/account/` for an app listening on `http://127.0.0.1:<port>/callback`; issues a 60-second single-use PKCE code |
 | `POST /api/app/token` | Trades a loopback `code` and PKCE `verifier` for a `dpa_` token limited to achievements (no cross-site `Origin`) |
-| `POST /api/app/device/start` | Starts a browserless device sign-in and returns `device_code`, `user_code` (`XXXX-XXXX`), and `/profile/?app=code` |
-| `POST /api/app/device/lookup` | Browser check from `/profile/` showing the waiting device's label before consent |
+| `POST /api/app/device/start` | Starts a browserless device sign-in and returns `device_code`, `user_code` (`XXXX-XXXX`), and `/profile/?app=code`, which hands on to `/account/` |
+| `POST /api/app/device/lookup` | Browser check from `/account/` showing the waiting device's label before consent |
 | `POST /api/app/device/approve` | Browser consent allowing the waiting device code |
 | `POST /api/app/device/deny` | Browser action cancelling the waiting device code |
 | `POST /api/app/device/poll` | Device check with `device_code` returning `pending`, `cancelled`, `expired` (`410`), or `approved` with a one-time `dpa_` token |

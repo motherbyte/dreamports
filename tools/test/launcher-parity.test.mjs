@@ -1,13 +1,14 @@
 // Holds the launcher on the site to the launcher on a computer: the same presses leave both in the same state, and the same
 // screens come out as the same picture (launcher/parity.mjs), whatever games games/ holds.
 import assert from 'node:assert/strict';
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { GAMES, STEPS, buildRepoStubModules, checkParity, runNativeTrace } from '../../launcher/parity.mjs';
 import { buildLauncher, sdl3Flags } from '../lib/c.mjs';
-import { findChrome } from '../lib/chrome.mjs';
+import { findChrome, go, openChrome } from '../lib/chrome.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
+import { serveRepository } from '../lib/server.mjs';
 
 const work = join(LOCAL, 'tmp', `launcher-parity-test-${process.pid}`);
 
@@ -89,4 +90,39 @@ describe('the launcher on a computer and on the site', { skip: !sdl3Flags() && '
     visitsEveryScreen(today);
     assert.deepEqual(statesOf('more', gamesWithMore()), today);
   });
+});
+
+test('the built site opens the launcher at its address, and its address follows it', { skip: !existsSync(join(REPO, 'dist/launcher/launcher.wasm')) ? 'The site is not built' : !withSite && 'There is no Chrome on this computer' }, async () => {
+  const rules = /Content-Security-Policy: (default-src.*)/.exec(readFileSync(join(REPO, 'public/_headers'), 'utf8'))[1];
+  const server = await serveRepository({
+    root: join(REPO, 'dist'),
+    async answer(_request, response, path) {
+      response.setHeader('content-security-policy', rules);
+      if (!path.startsWith('/api/')) return false;
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end('{}');
+      return true;
+    },
+  });
+  const page = await openChrome({ profile: join(work, 'site-chrome'), headless: true, fresh: true, webgl: true });
+  const until = async (what, says) => {
+    const end = Date.now() + 30_000;
+    while (!await page.evaluate(what).catch(() => false)) {
+      assert.ok(Date.now() < end, `${says}: it is at ${await page.evaluate('location.pathname')}`);
+      await new Promise(done => setTimeout(done, 100));
+    }
+  };
+  const shown = "document.documentElement.classList.contains('is-shown')";
+  try {
+    // a game's own page from before goes to its page in the launcher
+    await go(page, `${server.url}/play/sonic-advance/`);
+    await until(`${shown} && location.pathname === '/dreamports/sonic-advance-dreamport/'`, 'the launcher shows at the game\'s page');
+    // a person presses a key once they've seen the page
+    await new Promise(done => setTimeout(done, 500));
+    for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until("location.pathname !== '/dreamports/sonic-advance-dreamport/'", 'the address follows the launcher back to the row');
+  } finally {
+    await page.close();
+    await server.close();
+  }
 });

@@ -209,7 +209,7 @@ kbd {
 .mk-s3 { stop-color: var(--mk-s3); }
 .mk-eye { fill: var(--mk-eye); }
 
-/* the eye while it closes into the lid, as the logo moves into the pose asleep (src/scripts/mark-morph.ts) */
+/* the eye while it closes into the lid, as the logo moves into the pose asleep (the site's first launcher) */
 .mk-eye-line {
   stroke: var(--mk-eye);
   stroke-linecap: round;
@@ -252,7 +252,7 @@ kbd {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* The rows of labels behind it all (Labels.astro, docs/LABELS.md), the site's own scenes in every place nobody
+/* The rows of labels behind it all (docs/LABELS.md), the site's own scenes in every place nobody
    has asked for: quiet, tinted the site's blue, fainter around the game, out of the way of every press, and gone in
    the full-screen views and while a game opens. A game's page keeps them, so the same place is behind its picture
    from the row to the page and back (#1417). Only the rows move, each as one layer, so nothing is drawn again as
@@ -770,7 +770,7 @@ kbd {
 
 /* a game, opened inside the page by Play (#1443): the menu goes to night, the game's page loads behind the cover, and
    the night comes off it once the game has drawn. What plays between them draws on two layers of its own, one over the
-   game and one under it (#1446, src/scripts/launch-transitions.ts) */
+   game and one under it (#1446, the site's first launcher) */
 .game {
   position: fixed;
   inset: 0;
@@ -3140,7 +3140,7 @@ dialog.card[open] {
 }
 
 /* the other languages, folded under C's. With the page's script (data-glide) they open with a glide (#1243): the
-   space opens, then each line arrives in turn and the bars fill as their numbers count (launcher.ts). Closing is
+   space opens, then each line arrives in turn and the bars fill as their numbers count (the site's first launcher). Closing is
    quicker and plain, and with calm motion it all happens at once. */
 .mk-others {
   margin-top: 6px;

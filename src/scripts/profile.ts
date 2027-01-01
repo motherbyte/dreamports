@@ -1,6 +1,6 @@
 // Profiles: signing in with an account the player already has, picking a name the first time, the
-// player's own profile, and other players' public ones. The launcher (launcher.ts) opens and closes their views and tells each one when it
-// opens, with a `view-open` event; this fills them from the site's API (worker/index.ts).
+// player's own profile, and other players' public ones. This fills their pages,
+// /account/ and /players/<name>/, from the site's API (worker/index.ts).
 
 import { NAME_PATTERN, WAYS, achievementsDataOf, deviceKeyOf, isWay, type Way } from '../lib/players';
 import { showTitle } from '../lib/title';

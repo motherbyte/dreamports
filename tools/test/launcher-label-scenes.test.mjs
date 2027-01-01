@@ -141,7 +141,7 @@ test('softening is the site\'s, byte for byte, on clear pixels and seams too', (
   cases.forEach((c, i) => same(got[i], steady(madeUp(c.width, c.height, c.seed), c.width, c.seams), c.width, `made-up pixels ${c.width} x ${c.height}`));
 });
 
-// a row as src/scripts/labels.ts builds it for a screen of one pixel to a picture's, with no labels showing
+// a row as the site's first launcher builds it for a screen of one pixel to a picture's, with no labels showing
 function siteRow(row, r) {
   const { places, invite } = row;
   const lefts = places.map((_, k) => places.slice(0, k).reduce((a, b) => a + b, 0));

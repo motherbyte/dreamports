@@ -6,9 +6,15 @@
 import { startLauncher } from './start.js';
 
 const root = document.documentElement, canvas = document.getElementById('launcher');
-const shown = () => root.classList.add('is-shown');
+// a box in the text under the launcher can take the keys as the page opens (autofocus), which are the launcher's
+const keysToLauncher = () => document.activeElement?.closest?.('.launcher') && document.activeElement.blur();
+const shown = () => {
+  keysToLauncher();
+  root.classList.add('is-shown');
+};
 
 try {
+  keysToLauncher();
   await startLauncher({ canvas, shown });
   // the player quit: the browser closes the window when it's one it opened for the site, such as an app's. Any other
   // starts over, at the menu

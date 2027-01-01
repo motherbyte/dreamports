@@ -1071,7 +1071,7 @@ static void emit_ui_trace(
 
 static void toggle_ui_menu_sounds(dp_host *host, const launcher_opts *opts) {
   if (s_menu_sounds) {
-    /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+    /* Play 'off' before turning menu sounds off, matching the site's first launcher toggleSound(). */
     play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
     s_menu_sounds = 0;
   } else {
@@ -3971,7 +3971,7 @@ static int game_fx_cover(
 }
 
 /* The menu's half of a transition: the way to night as a game starts, and the way back off the menu after it.
-   Told by the clock at the site's lengths (src/scripts/launch-transitions.ts); Calm fades through night.
+   Told by the clock at the site's lengths (the site's first launcher); Calm fades through night.
    Returns 0 if the window closed during the transition, 1 otherwise. */
 static int play_catalog_transition(
   dp_host *host,
@@ -5234,7 +5234,7 @@ static int run_settings_screen(
       }
     } else if (act == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE) {
       if (look.menu_sounds) {
-        /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+        /* Play 'off' before turning menu sounds off, matching the site's first launcher toggleSound(). */
         play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
         look.menu_sounds = 0;
       } else {
@@ -7895,13 +7895,13 @@ static int run_game_module(
   if (!opts->headless) dp_host_set_screensaver(host, 0);
 
   /* the game's half of the transition the menu began: night comes off the game's first frames the way the player
-     picked, and goes back over its last when it is quit (`reveal` and `hide` in src/scripts/launch-transitions.ts) */
+     picked, and goes back over its last when it is quit (`reveal` and `hide` in the site's first launcher) */
   int fx_on = catalog_mode && !opts->headless && !opts->ui_keys_script;
   dp_transition_kind fx_kind = (use_profile && profile) ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
   if (use_profile && profile && dp_motion_parse(profile->settings.motion, NULL) == DP_MOTION_CALM) fx_kind = DP_TRANSITION_FADE;
   const dp_media_frame *fx_picture = NULL;
   if (fx_kind == DP_TRANSITION_DIVE) {
-    /* launch-transitions.ts settle(): once the opening cover has shown, Dive reveals with a plain fade */
+    /* the site's first launcher settle(): once the opening cover has shown, Dive reveals with a plain fade */
     if (!opening_cover_shown && s_dive_flew && sync_game && sync_game->preview.frame_count > 0u) {
       fx_picture = &sync_game->preview.frames[0];
     } else {
@@ -12546,7 +12546,7 @@ static int run_catalog_mode(
     }
     if (act == DP_CATALOG_ACT_TOGGLE_SOUND) {
       if (local_menu_sounds) {
-        /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+        /* Play 'off' before turning menu sounds off, matching the site's first launcher toggleSound(). */
         play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
         local_menu_sounds = 0;
       } else {

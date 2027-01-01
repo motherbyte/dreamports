@@ -1,6 +1,6 @@
 /*
  * Cached drifting blue-tinted pixel-art background rows matching
- * dreamports.net (src/components/Labels.astro and src/scripts/labels.ts).
+ * dreamports.net (docs/LABELS.md).
  * Pure C11, zero SDL3 headers.
  *
  * SPDX-License-Identifier: MIT
@@ -26,7 +26,7 @@ void dp_labels_bg_destroy(dp_labels_bg *bg);
 
 /**
  * Reads `<labels_dir>/labels.json`, filters entries active at `now_utc_ms` (within
- * 30 UTC days of `start` `YYYY-MM-DD`, matching `src/scripts/labels.ts`; pass `<= 0`
+ * 30 UTC days of `start` `YYYY-MM-DD`, matching the site's first launcher; pass `<= 0`
  * to use the current UTC wall clock), decodes each label image (`240 x 60` PNG or
  * lossless WebP) inside `labels_dir`, and invalidates cached row strips so the next
  * draw places them into the rows furthest from the center first.

@@ -1303,7 +1303,7 @@ static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
 #define MK_OTHERS_CLOSE_MS DP_TOK_MS_OTHERS_CLOSE
 #define MK_OTHERS_SETTLE_MS (DP_TOK_MS_OTHERS_BAR + DP_TOK_MS_OTHERS_BAR_WAIT + DP_TOK_MS_OTHERS_ROW_STAGGER * 5u + 10u)
 
-/* 300 ms horizontal card shake when activating an empty/unopenable slot (nope() in launcher.ts) */
+/* 300 ms horizontal card shake when activating an empty/unopenable slot (nope() in the site's first launcher) */
 static int shake_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
   if (!ui || ui->shake_ms == 0u || ui->motion == DP_MOTION_CALM) return 0;
   double p = (double)(ui->shake_ms - 1u) / (double)MOVE_SHAKE_MS;
@@ -1786,7 +1786,7 @@ static void blit_thumb_opacity(
 }
 
 /* ---------- The chosen game wakes up: its recording plays over its still (wakeRow(), play(), stop(), scan() and
-   showExtra() in src/scripts/launcher.ts; .screen .clip and .scan in src/styles/global.css) ---------- */
+   showExtra() in the site's first launcher; .screen .clip and .scan in src/styles/global.css) ---------- */
 
 #define CLIP_WAKE_MS ((uint32_t)DP_TOK_MS_WAKE_WAIT) /* wakeRow(): a moment after the row settles on a game */
 #define CLIP_FIRST_WAKE_MS 400u /* the first, once the menu is ready: wakeRow(400) */
@@ -3871,7 +3871,7 @@ static void ins_draw_meter_ex(
   dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
   double frac = (percent_hundredths > 0 && bar_scale > 0.001) ? ((double)percent_hundredths / 10000.0) * bar_scale : 0.0;
   /* while its bar fills, a number counts with it, as the bar's share of its track; a version not measured yet keeps
-     its words (launcher.ts, the Other languages fold's count()) */
+     its words (the site's first launcher, the Other languages fold's count()) */
   if (counting && percent_hundredths >= 0 && bar_scale < 1.0) {
     snprintf(num, sizeof num, "%d%%", (int)floor(frac * 100.0 + 0.5));
   }
@@ -3881,7 +3881,7 @@ static void ins_draw_meter_ex(
 /* Progress's two numbers on a game's page, `n` 0 for Code ported and 1 for Gameplay proven, as they show right now:
    after another language is picked each bar glides from the number it showed to the new version's `to`, the second
    a moment after the first, and its number counts with it, then says its own words again (progressOf() in
-   src/scripts/launcher.ts). One not measured yet keeps its words while its bar empties. */
+   the site's first launcher). One not measured yet keeps its words while its bar empties. */
 static void ins_progress_shown(const dp_catalog_ui *ui, int n, int to, char *num, size_t num_sz, double *frac) {
   dp_proof_format_percent(to, 0, num, num_sz);
   double b = to > 0 ? (double)to / 10000.0 : 0.0;
@@ -9830,7 +9830,7 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
     return grid_scroll_by(ui, cat, wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP, 0);
   }
 
-  /* Row wheel pacing matching src/scripts/launcher.ts: at most one move per 130 ms. */
+  /* Row wheel pacing matching the site's first launcher: at most one move per 130 ms. */
   if (ui->wheel_has_last && ui->anim_ms < ui->wheel_last_ms + 130u) return 0;
 
   if (at_sys) {
@@ -10048,7 +10048,7 @@ int dp_catalog_ui_drag(
       ui->drag_last_x = mouse_x;
       ui->drag_last_ms = ui->anim_ms;
     }
-    /* Match launcher.ts: frac = start - dx / (S * 0.8), rubber-banded by 0.3 past either end. */
+    /* Match the site's first launcher: frac = start - dx / (S * 0.8), rubber-banded by 0.3 past either end. */
     double max_f = (double)(count - 1);
     double frac = ui->drag_start_frac - (double)dx / drag_span;
     if (frac < 0.0) frac *= 0.3;
@@ -10083,7 +10083,7 @@ int dp_catalog_ui_drag(
     ui->drag_moved = 0;
     if (was_moved) {
       if (out_suppress_click) *out_suppress_click = 1;
-      /* Match launcher.ts endDrag(): fling = clamp((-v * 260) / (S * 0.8), -3, 3). */
+      /* Match the site's first launcher endDrag(): fling = clamp((-v * 260) / (S * 0.8), -3, 3). */
       double fling = (-ui->drag_v * 260.0) / drag_span;
       if (fling < -3.0) fling = -3.0;
       if (fling > 3.0) fling = 3.0;

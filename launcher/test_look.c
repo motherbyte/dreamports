@@ -293,7 +293,7 @@ static void test_mark_transitions_and_audio(void) {
     CHECK(mid_hash != hash_pixels(menu, (int)pxn), "transition mid-frame modifies pixels");
   }
 
-  /* each move at the site's length, and its frames at chosen moments (src/scripts/launch-transitions.ts) */
+  /* each move at the site's length, and its frames at chosen moments (the site's first launcher) */
   {
     const int TW = DP_CATALOG_WIDTH, TH = DP_CATALOG_HEIGHT;
     const uint32_t MENU = px_rgba(0xECu, 0xF4u, 0xFCu, 255u);

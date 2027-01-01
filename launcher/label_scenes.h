@@ -77,7 +77,7 @@ dp_label_rows *dp_label_layout(int width, int height, int labels, int tall);
 void dp_label_layout_free(dp_label_rows *rows);
 
 /**
- * A row's picture as src/scripts/labels.ts builds it for a screen of one pixel to a picture's: each
+ * A row's picture as the site's first launcher builds it for a screen of one pixel to a picture's: each
  * place's scene, or the invitation, side by side, then softened as a whole. `rgba` holds
  * `row->half` x 60 pixels. A place a label holds is drawn as its scene. Returns 0 with no memory.
  */

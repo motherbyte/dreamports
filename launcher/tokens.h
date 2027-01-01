@@ -767,7 +767,7 @@
 #define DP_TOK_MS_OTHERS_BAR_WAIT 180
 #define DP_TOK_MS_OTHERS_ROW_STAGGER 70
 
-/* a game's progress moving to another language's numbers (progressOf() in src/scripts/launcher.ts): each bar glides
+/* a game's progress moving to another language's numbers (progressOf() in the site's first launcher): each bar glides
    on cubic-bezier(.4, 0, .2, 1), the second this long after the first, and each number counts with its bar */
 #define DP_TOK_MS_PROGRESS_GLIDE 700
 #define DP_TOK_MS_PROGRESS_STAGGER 90

@@ -1,5 +1,5 @@
 /*
- * The native launcher's Settings screen, drawn as the site's Settings card (src/components/SettingsCard.astro):
+ * The native launcher's Settings screen, drawn as the Settings card of the site's first launcher was:
  * menu sounds, appearance, motion, early Dreamports, transitions and the logo, then the settings only the
  * launcher has (sound, scaling, touch buttons, controls, the profile file and syncing), with Forget my choices
  * under them. Supports the site's opening/closing transitions, 4-step switch knob animation, logo crossfade,
