@@ -1,0 +1,12 @@
+{
+  "addresses": {
+    "gSineTable": "08097AA4",
+    "Sqrt": "0809714C",
+    "sTriangleStep": "080984F4",
+    "gFlags": "03001840",
+    "gHBlankCopyTarget": "03002878",
+    "gHBlankCopySize": "03002A80",
+    "gBgOffsetsHBlankPrimary": "03001884",
+    "gBgAffineRegs": "03001920"
+  }
+}

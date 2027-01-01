@@ -118,10 +118,11 @@ export function findLibrary({ library, files, built, rom, codeMap }) {
   }
 
   // first every function with one place it can be, then those another one's calls name
-  const functions = new Map(), values = new Map(), problems = [];
+  const functions = new Map(), values = new Map(), problems = [], names = new Set(wanted.map(f => f.name));
   const give = (name, given, from) => {
-    // a function's address kept as a value is odd, as Thumb code's is, and the version gives it as the code map does
-    const map = candidates.has(name) ? functions : values, address = candidates.has(name) ? given & ~1 : given;
+    // a function's address kept as a value is odd, as Thumb code's is, and the version gives it as the code map does,
+    // one the code map has with another size too (#3077)
+    const map = candidates.has(name) ? functions : values, address = names.has(name) ? given & ~1 : given;
     const had = map.get(name);
     if (had === undefined) map.set(name, address);
     else if (had !== address) problems.push(`${name} is at 0x${had.toString(16).toUpperCase()} by one function and 0x${address.toString(16).toUpperCase()} by ${from}`);

@@ -188,3 +188,15 @@ test('an NES function is masked at each address its instructions name, and nowhe
   other[7] = 0x06;
   assert.notEqual(shortHash(other), shortHash(one));
 });
+
+test('a library that is the console\'s own work has no twins, and says so', () => {
+  const hardware = readLibrary('gba/hardware');
+  assert.equal(hardware.twins, false);
+  assert.deepEqual(hardware.functions, []);
+  assert.ok(hardware.files.length);
+  // any other library's C is twins, each listed
+  assert.equal(readLibrary('gba/bios').twins, true);
+  const said = text => ({ read: () => JSON.stringify(text), list: () => ['a.c'] });
+  assert.throws(() => readLibrary('gba/hardware', said({ about: 'x', twins: false, functions: [['A', 4, 'a.c']] })), /"twins" only as false/);
+  assert.throws(() => readLibrary('gba/hardware', said({ about: 'x', twins: true, functions: [] })), /"twins" only as false/);
+});

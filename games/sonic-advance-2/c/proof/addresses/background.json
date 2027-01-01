@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "gTilemapsRef": "03002260",
+    "gVramGraphicsCopyQueue": "030027A0",
+    "gVramGraphicsCopyQueueIndex": "03002A84",
+    "gBackgroundsCopyQueue": "03001800",
+    "gBackgroundsCopyQueueIndex": "0300287C",
+    "gBgSprites_Unknown2": "03002280",
+    "gBgSprites_Unknown1": "03004D80"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "addresses": {
+    "gProfileScreenNextVramAddress": "03005B50",
+    "gProfileScreenSubMenuNextVramAddress": "03005B54"
+  }
+}

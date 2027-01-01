@@ -1,0 +1,15 @@
+{
+  "addresses": {
+    "sTimerNum": "0300042C",
+    "ReadFlashId": "080967C0",
+    "gSetup512KInfos": "08C86E38",
+    "EraseFlashChip": "03005BA8",
+    "EraseFlashSector": "03005BAC",
+    "gFlashMaxTime": "03005BB0",
+    "gSavedIme": "03000434",
+    "gTimerReg": "03000430",
+    "gFlashTimeoutFlag": "03005B90",
+    "sTimerCount": "0300042E",
+    "VerifyFlashSectorNBytes": "08096B79"
+  }
+}

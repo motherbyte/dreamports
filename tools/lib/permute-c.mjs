@@ -52,7 +52,8 @@ export function extractFunctionSpan(sourceText, functionName) {
   while ((m = re.exec(masked)) !== null) {
     // Reject calls inside expressions by checking what precedes the identifier.
     const before = masked.slice(0, m.index).trimEnd();
-    if (!before || /[=;{}(),+\-*/&|^!<>?:\[]$/.test(before) && !before.endsWith('}')) continue;
+    // A `*` before it is a pointer given back: a product's call has no body after it, which is looked for below.
+    if (!before || /[=;{}(),+\-/&|^!<>?:\[]$/.test(before) && !before.endsWith('}')) continue;
     // Match closing paren of parameter list.
     const parenOpen = masked.indexOf('(', m.index);
     let depth = 0;

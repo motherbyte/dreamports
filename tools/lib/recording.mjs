@@ -22,7 +22,8 @@
 //     "start" (default vs=<players>); "held" is the first player's, and "others" the rest's, a list of such lists.
 //   "clip": optional, the frames the clip shows: { "at", "frames" }, with at least 300 frames, five seconds, or all of
 //     a shorter recording's, which share refuses until it runs on further. Without one, prove's clip starts a second
-//     before the first frame the step changed (lib/clips.mjs)
+//     before the first frame the step changed, and when the Dreamport stops inside it, it's the five seconds before
+//     (lib/clips.mjs)
 //   "saves": optional, and only in a player's report, kept in .dreamports/reports/ (docs/REPORTS.md): the saves the
 //     game began from, { "<key>": "<file>" }, each a file beside the recording, under the key the Dreamport keeps
 //     it by. prove starts the Dreamport from them, and the original from the one that is a cartridge's save memory. A

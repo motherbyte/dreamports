@@ -40,6 +40,7 @@ import { HERE } from './lib/files.mjs';
 import { aboutNames, ADDRESSES, keptNames, nameFiles, pieceOf, writeKept } from './lib/proof-pieces.mjs';
 import { librariesFile, LIBRARY, libraryIds, namesOnly, readLibrary, versionLibraries } from './lib/libraries.mjs';
 import { asksForProofs, stateOf, stateText } from './lib/proofs.mjs';
+import { isShared, moveFile, moveLabels, pairGames } from './lib/reuse-files.mjs';
 import { findReusableTwins } from './lib/reuse-twins.mjs';
 import { extractFunctionSpan } from './lib/permute-c.mjs';
 import { versionTwins } from './lib/twins.mjs';
@@ -51,20 +52,27 @@ import { CONSOLES } from './consoles.mjs';
 import { versionOf, writtenIn } from '../src/lib/languages.mjs';
 import { sharedText } from '../src/lib/shared-map.mjs';
 
-const USAGE = 'Usage: npm run dp -- libraries [<version>] [--find | --hash | --frames] [--shared <game> <game>] [--reuse <from-version> <to-version> [--write]] [--check]';
+const USAGE = 'Usage: npm run dp -- libraries [<version>] [--find | --hash | --frames] [--shared <game> <game>] [--reuse <from-version> <to-version> [--write [<file of C>...]]] [--check]';
 // each console's way of finding a library in a game, for the consoles that have one
 const FINDERS = { gba: './gba/libraries.mjs', nes: './nes/libraries.mjs', ps1: './ps1/libraries.mjs' };
 const count = n => n.toLocaleString('en');
 const plural = (n, word, words = `${word}s`) => `${count(n)} ${n === 1 ? word : words}`;
 const inRepo = path => relative(REPO, path).split(sep).join('/');
 
+// how many bytes a library's twin says its routine runs on for, `dp:run <bytes>` in the comment before it, or its own size
+function runOf(f) {
+  const text = readFileSync(f.file, 'utf8'), at = text.search(new RegExp(`^[^\\n/*;]*\\b${f.name}\\([^;]*\\)\\s*\\{`, 'm'));
+  const before = at < 0 ? '' : text.slice(0, at).trimEnd(), open = before.endsWith('*/') ? before.lastIndexOf('/*') : before.length;
+  return Number(/\bdp:run (\d+)/.exec(before.slice(open))?.[1] ?? f.size);
+}
+
 export async function run(args) {
   const check = args.includes('--check'), finding = args.includes('--find'), hashing = args.includes('--hash'), sharing = args.includes('--shared'), framing = args.includes('--frames'), reusing = args.includes('--reuse'), write = args.includes('--write');
   const rest = args.filter(arg => !['--check', '--find', '--hash', '--shared', '--frames', '--reuse', '--write'].includes(arg));
   for (const arg of rest) if (arg.startsWith('--')) throw new Error(`libraries has no ${arg}.\n${USAGE}`);
   if (reusing) {
-    if (rest.length !== 2) throw new Error(`--reuse needs two versions, such as sonic-advance/c sonic-advance-2/c.\n${USAGE}`);
-    return reuseTwins(rest[0], rest[1], { write });
+    if (rest.length < 2 || (rest.length > 2 && !write)) throw new Error(`--reuse needs two versions, such as sonic-advance/c sonic-advance-2/c.\n${USAGE}`);
+    return reuseTwins(rest[0], rest[1], { write, asked: rest.slice(2) });
   }
   if (write) throw new Error(`--write is for --reuse.\n${USAGE}`);
   if (sharing) {
@@ -112,7 +120,7 @@ export const STATES = ['bytes', 'memory', 'written', 'unwritten'];
  * copy's, which isn't here, so a proof counts by its twin's mark alone, as `proofs --check` counts it without one.
  */
 export function sharedCode(versions = keptVersions()) {
-  const libraries = libraryIds().map(id => readLibrary(id));
+  const libraries = libraryIds().map(id => readLibrary(id)).filter(library => library.twins);
   const best = new Map(), takenBy = new Map();
   const keyOf = (id, library, f) => `${id}\n${library.id}\n${f.file ? inRepo(f.file) : ''}\n${f.name}`;
   for (const version of versions) {
@@ -316,7 +324,7 @@ function leadingCommentBefore(source, start) {
 }
 
 // --reuse: copy unique proven twins whose masked bytes match unproven functions in another game on the same console
-async function reuseTwins(fromVersion, toVersion, { write = false } = {}) {
+async function reuseTwins(fromVersion, toVersion, { write = false, asked = [] } = {}) {
   if (writtenIn(versionOf(fromVersion).language) !== 'c' || writtenIn(versionOf(toVersion).language) !== 'c') {
     throw new Error('--reuse compares versions in C, such as sonic-advance/c sonic-advance-2/c.');
   }
@@ -331,6 +339,10 @@ async function reuseTwins(fromVersion, toVersion, { write = false } = {}) {
   const finder = await finderOf(from.original.console);
   const fromStates = stateOf(fromVersion, { codeMap: fromCodeMap });
   const fromTwins = versionTwins(fromVersion);
+  if (from.original.console === 'gba') {
+    return reuseFiles({ fromVersion, toVersion, write, asked, twins: fromTwins, states: fromStates, shortHash: finder.shortHash, from: { functions: fromCodeMap.functions, read: from.read }, to: { functions: toCodeMap.functions, read: to.read } });
+  }
+  if (asked.length) throw new Error(`--reuse takes files by name only on the Game Boy Advance.\n${USAGE}`);
   const toTwins = versionTwins(toVersion);
   const existingNames = new Set(toTwins.definedIn.keys());
   const existingToKeys = new Set();
@@ -399,6 +411,91 @@ async function reuseTwins(fromVersion, toVersion, { write = false } = {}) {
     }
     console.log(`Applied to ${inRepo(targetFile)}. Next: run npm run dp -- match ${toVersion} ${inRepo(targetFile)} (or twin for unmatched functions).`);
   }
+  return 0;
+}
+
+// --reuse on the Game Boy Advance: the files of C of one game whose functions another has too, each taken whole with its
+// headers and every address changed for the other game's (lib/reuse-files.mjs, #3077)
+const SHARED_ENOUGH = 1 / 4;
+function reuseFiles({ fromVersion, toVersion, write, asked, twins, states, shortHash, from, to }) {
+  const pairs = pairGames({ from, to, shortHash });
+  const sizes = new Map(from.functions.map(f => [f.address, f.size]));
+  const proven = new Set(states.filter(st => st.kind && !st.why && st.twin).map(st => st.twin.name));
+  const sourceFolder = join(gameFolder(fromVersion), 'src'), targetFolder = join(gameFolder(toVersion), 'src');
+  const ready = versionTwins(toVersion), writtenThere = new Set([...ready.twins.values()].flatMap(all => [...all]));
+  const files = [];
+  for (const [file, defined] of twins.twinsOf) {
+    if (!file.startsWith(sourceFolder + sep)) continue;
+    // a twin of a function the code map has in pieces is the twin of every piece, and shared only with all of them
+    const own = defined.filter(twin => twin.address !== null && sizes.has(twin.address) && proven.has(twin.name)).map(twin => {
+      const last = twin.through ?? twin.address;
+      return { ...twin, size: last - twin.address + sizes.get(last), pieces: from.functions.filter(f => f.address >= twin.address && f.address <= last).map(f => f.address) };
+    });
+    const here = own.filter(twin => isShared(twin, pairs) && !writtenThere.has(pairs.functions.get(twin.address)));
+    if (!here.length) continue;
+    const bytes = list => list.reduce((sum, twin) => sum + twin.size, 0);
+    files.push({ file, helpers: defined.filter(twin => twin.address === null).map(twin => twin.name), name: relative(sourceFolder, file).split(sep).join('/'), own, here, bytes: bytes(here), of: bytes(own) });
+  }
+  files.sort((x, y) => y.bytes / y.of - x.bytes / x.of || y.bytes - x.bytes);
+  for (const name of asked) if (!files.some(each => each.name === basename(name))) throw new Error(`${fromVersion} has no ${basename(name)} with a function ${toVersion} still needs.`);
+  const chosen = files.filter(each => (asked.length ? asked.some(name => basename(name) === each.name) : each.bytes / each.of >= SHARED_ENOUGH || each.here.length / each.own.length > 1 / 2));
+  const sum = (list, of) => list.reduce((total, each) => total + of(each), 0);
+  for (const each of chosen) console.log(`  ${each.name}: ${each.here.length} of its ${plural(each.own.length, 'function')}, ${count(each.bytes)} of ${count(each.of)} bytes`);
+  const rest = files.filter(each => !chosen.includes(each));
+  console.log(`${plural(sum(chosen, each => each.here.length), 'function')}, ${count(sum(chosen, each => each.bytes))} bytes, of ${fromVersion}'s have the same code in ${toVersion}, in ${plural(chosen.length, 'file')}.${rest.length ? ` ${plural(rest.length, 'other file')} with less than a quarter in common, ${plural(sum(rest, each => each.here.length), 'function')}, mostly a few lines alike by chance: name one after --write to take it.` : ''}`);
+  if (!write) {
+    console.log(`Nothing is written without --write. With it, each comes over with its headers and this game's addresses, and ${toVersion} then proves each function on its own copy.`);
+    return 0;
+  }
+
+  const outDir = join(LOCAL, 'reuse', ...toVersion.split('/'));
+  const where = address => pairs.functions.get(address) ?? pairs.calls.get(address) ?? pairs.values.get(address);
+  const moved = new Map(), skipped = [], unknown = new Map(), given = new Map(twins.named);
+  for (const [name, all] of twins.twins) if (all.size === 1) given.set(name, [...all][0]);
+  for (const each of chosen) {
+    if (existsSync(join(targetFolder, each.name))) {
+      skipped.push(each.name);
+      continue;
+    }
+    const made = moveFile({ source: readFileSync(each.file, 'utf8'), twins: each.own, helpers: each.helpers, pairs, given });
+    moved.set(each.name, made.text);
+    if (made.unknown.length) unknown.set(each.name, made.unknown);
+    if (made.left.length) {
+      mkdirSync(outDir, { recursive: true });
+      writeFileSync(join(outDir, each.name), `// What ${fromVersion}'s ${each.name} has that ${toVersion}'s code has another way: a start for its own\n${made.left.map(twin => `\n${twin.text}\n`).join('')}`);
+    }
+  }
+  // the headers they include, and those include, that the version hasn't got
+  const headers = new Map(), looked = [...moved.values()];
+  while (looked.length) {
+    for (const [, name] of looked.pop().matchAll(/^\s*#include "([^"]+)"/gm)) {
+      const file = join(sourceFolder, name);
+      if (headers.has(name) || !existsSync(file)) continue;
+      const missing = new Set(), text = moveLabels(readFileSync(file, 'utf8'), where, missing, given);
+      headers.set(name, existsSync(join(targetFolder, name)) ? null : text);
+      looked.push(text);
+      if (missing.size && headers.get(name) !== null) unknown.set(name, [...missing]);
+    }
+  }
+  mkdirSync(targetFolder, { recursive: true });
+  for (const [name, text] of [...moved, ...headers]) if (text !== null) writeFileSync(join(targetFolder, name), text);
+
+  // the names each file needs the address of, a value's and a function's nobody has written here yet, in its own piece
+  const proof = `games/${toVersion}/proof`, names = keptNames(HERE, proof), now = versionTwins(toVersion), unplaced = new Map();
+  for (const [file, text] of moved) {
+    for (const name of new Set(text.replace(/\/\*[\s\S]*?\*\/|\/\/.*|"[^"\n]*"/g, ' ').match(/\b[A-Za-z_]\w*\b/g))) {
+      if (!given.has(name) || names.has(name) || now.named.has(name) || now.definedIn.has(name)) continue;
+      const address = where(given.get(name)) ?? (where(given.get(name) | 1) ?? 0) - 1;
+      if (address >= 0) names.set(name, { address: hex(address), piece: pieceOf(`src/${file}`) });
+      else unplaced.set(name, [...unplaced.get(name) ?? [], file]);
+    }
+  }
+  writeKept(REPO, HERE, proof, ADDRESSES, nameFiles(proof, names, aboutNames(HERE, proof)));
+  console.log(`Written: ${plural(moved.size, 'file')} of C and ${plural([...headers.values()].filter(text => text !== null).length, 'header')} in games/${toVersion}/src/, and the names they need in ${proof}/addresses/. What those files have that this game has another way is in ${inRepo(outDir)}/.`);
+  if (skipped.length) console.log(`Left as they are, as the version has a file of the name: ${skipped.join(', ')}.`);
+  if (unplaced.size) console.log(`Names with no address found in this copy, to give by hand: ${[...unplaced].map(([name, at]) => `${name} (${at.join(', ')})`).join(', ')}.`);
+  if (unknown.size) console.log(`Addresses and labels still the other game's:\n${[...unknown].map(([name, all]) => `  ${name}: ${all.join(', ')}`).join('\n')}`);
+  console.log(`Next: npm run dp -- match ${toVersion}, then npm run dp -- twin ${toVersion} on each match can't prove.`);
   return 0;
 }
 
@@ -478,6 +575,8 @@ export function checkLibraries(versions = keptVersions()) {
     if (!existsSync(notice) || !readFileSync(notice, 'utf8').trim()) problems.push(`${inRepo(notice)} isn't there: each library has a notice that names each source its twins were written from, by repository and commit, or says it was written from nothing but the console's own code.`);
     const listed = new Map(library.functions.filter(f => f.file).map(f => [`${f.file}\n${f.name}`, f]));
     for (const id of library.consoles) for (const name of readdirSync(library.folder).filter(each => /\.[ch]$/.test(each))) place(id, name, inRepo(join(library.folder, name)));
+    // what is the console's own work names the console's own places, and has no twins
+    if (!library.twins) continue;
     for (const file of [...library.files, ...readdirSync(library.folder).filter(name => name.endsWith('.h')).map(name => join(library.folder, name)), ...(library.frames ? [library.frames] : [])]) {
       const text = readFileSync(file, 'utf8');
       // a library names no address of any game: where its copy has each thing is the version's to say
@@ -523,7 +622,8 @@ export function checkLibraries(versions = keptVersions()) {
       for (const [name, address] of each.functions) {
         const f = each.library.functions.find(one => one.name === name && each.files.includes(one.file));
         if (!sizes.has(address)) problems.push(`${where} gives ${each.id}'s ${name} 0x${hex(address)}, where the code map has no function starting.`);
-        else if (sizes.get(address) !== f.size) problems.push(`${where} gives ${each.id}'s ${name} 0x${hex(address)}, where the code map's function is ${count(sizes.get(address))} bytes, and the library's is ${count(f.size)}: it isn't the library's function, or another variant's.`);
+        // a routine whose twin says its run, as one code map holds in pieces another can hold whole (#3077)
+        else if (sizes.get(address) !== f.size && !(sizes.get(address) > f.size && sizes.get(address) <= runOf(f))) problems.push(`${where} gives ${each.id}'s ${name} 0x${hex(address)}, where the code map's function is ${count(sizes.get(address))} bytes, and the library's is ${count(f.size)}: it isn't the library's function, or another variant's.`);
       }
     }
   }
