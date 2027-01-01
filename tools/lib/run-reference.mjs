@@ -198,7 +198,7 @@ let runs = 0;
 
 // each frame's sound, from the file the original wrote, read as it's needed: a long recording's holds tens of
 // megabytes. Once this has opened it, nothing else needs its name, so it goes as runReference ends
-function soundIn(file, frames) {
+export function soundIn(file, frames) {
   const fd = openSync(file, 'r'), lengths = new Uint32Array(frames), at = new Float64Array(frames), word = Buffer.alloc(4);
   for (let frame = 0, position = 0; frame < frames; frame++) {
     readSync(fd, word, 0, 4, position);

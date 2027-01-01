@@ -248,7 +248,7 @@ async function start() {
   // read, which its sound on the audio thread reads too
   const optionals = { [SLOT.rush]: copies.rush, [SLOT.sa2]: copies.sa2 };
   const url = new URL('./game.wasm', import.meta.url);
-  games = await Promise.all(players.map((_, id) => loadGame(url, rom, { save: id === 0 ? 'onsoku.save' : null, heard: id === 0, optionals })));
+  games = await Promise.all(players.map((_, id) => loadGame(url, rom, { save: id === 0 ? 'onsoku.save' : null, slot: id, optionals })));
   game = games[0];
   picker.hidden = true;
   stage.hidden = false;
