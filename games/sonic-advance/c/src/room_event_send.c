@@ -4,6 +4,8 @@
 #include "stage_init.h"
 #include "multiplayer.h"
 #include "task.h"
+#include "time_calls.h"
+#include "time_room_event_send.h"
 
 // how many the ring holds, a power of two
 #define ROOM_EVENTS 16
@@ -41,10 +43,26 @@ void Task_MultiplayerEventMgr_Send(void) {
   struct SioRoundPacket *send = &gSioSend.round;
   u32 bit = send->unk8 & EVENT_BIT(id);
   u8 i;
+  TIME_WALK_FROM(at, 0x080179E4);
 
   for (i = 0; i < MAX_PLAYERS && ((gMultiplayerConnections >> i) & 1); i++) {
     struct SioRoundPacket *recv;
 
+#ifndef MATCHING
+    {
+      struct SioRoundPacket *packet = &gSioRecv[i].round;
+
+      TIME_WALK(sendEventRuns, at,
+                TIME_IF(SEND_EVENT_LINKED, TRUE) | TIME_IF(SEND_EVENT_RECEIVED, gMultiSioStatusFlags & SIO_RECEIVED(i))
+                    | TIME_IF(SEND_EVENT_ROUND, packet->kind == SIO_KIND_ROUND) | TIME_IF(SEND_EVENT_TOLD, bit != 0)
+                    | TIME_IF(SEND_EVENT_ANSWERED, packet->unk8 & EVENT_BIT(id))
+                    | TIME_IF(SEND_EVENT_DIFFERS, (bit == 0) != !(packet->unk8 & EVENT_BIT(id)))
+                    | TIME_IF(SEND_EVENT_LAST, i + 1 >= MAX_PLAYERS)
+                    | TIME_IF(SEND_EVENT_NEXT_LINKED, (gMultiplayerConnections >> (i + 1)) & 1)
+                    | TIME_IF(SEND_EVENT_WAITING, gUnknown_03005014 != gUnknown_03005000),
+                DMA3);
+    }
+#endif
     if (!(gMultiSioStatusFlags & SIO_RECEIVED(i))) {
       return;
     }
@@ -54,6 +72,10 @@ void Task_MultiplayerEventMgr_Send(void) {
     }
   }
 
+#ifndef MATCHING
+  // (no console linked)
+  if (i == 0) TIME_WALK(sendEventRuns, at, TIME_IF(SEND_EVENT_WAITING, gUnknown_03005014 != gUnknown_03005000), DMA3);
+#endif
   if (gUnknown_03005014 == gUnknown_03005000) {
     DMA3_FILL16(0, &gSioSend.round.eventType, 6);
   } else {
@@ -63,6 +85,12 @@ void Task_MultiplayerEventMgr_Send(void) {
   }
 }
 
+// (for the console's time: on to the console after `i`)
+#define HEAR_NEXT(i)                                                                                                  \
+  TIME_WALK(hearEventRuns, at,                                                                                       \
+            TIME_IF(HEAR_EVENT_LAST, (i) + 1 >= MAX_PLAYERS) | TIME_IF(HEAR_EVENT_NEXT_OWN, (i) + 1 == id)           \
+                | TIME_IF(HEAR_EVENT_NEXT_LINKED, (gMultiplayerConnections >> ((i) + 1)) & 1))
+
 /** Task_MultiplayerEventMgr_Receive, 0x08017B08: what each of the other consoles tells done here, once: its bit is then
  *  turned over in the packet to send, which answers it. */
 void Task_MultiplayerEventMgr_Receive(void) {
@@ -70,16 +98,29 @@ void Task_MultiplayerEventMgr_Receive(void) {
   struct SioRoundPacket *send = &gSioSend.round;
   u8 i;
 
+  TIME_WALK_FROM(at, 0x08017B08);
+  TIME_WALK(hearEventRuns, at,
+            TIME_IF(HEAR_EVENT_FIRST_OWN, id == 0) | TIME_IF(HEAR_EVENT_NEXT_LINKED, gMultiplayerConnections & 1));
   for (i = 0; i < MAX_PLAYERS; i++) {
     union SioPacket *recv;
 
     if (i == id) {
+      HEAR_NEXT(i);
       continue;
     }
     if (!((gMultiplayerConnections >> i) & 1)) {
       break;
     }
+#ifndef MATCHING
+    recv = &gSioRecv[i];
+    TIME_WALK(hearEventRuns, at,
+              TIME_IF(HEAR_EVENT_RECEIVED, gMultiSioStatusFlags & SIO_RECEIVED(i))
+                  | TIME_IF(HEAR_EVENT_ROUND, recv->round.kind == SIO_KIND_ROUND)
+                  | TIME_IF(HEAR_EVENT_NEWS, (recv->round.unk8 & EVENT_BIT(i)) != (send->unk8 & EVENT_BIT(i)))
+                  | TIME_IF(HEAR_EVENT_KNOWN, (u8)(recv->round.eventType - 1) < ROOM_EVENT_CHAO_COLLECTED));
+#endif
     if (!(gMultiSioStatusFlags & SIO_RECEIVED(i))) {
+      HEAR_NEXT(i);
       continue;
     }
 
@@ -89,7 +130,9 @@ void Task_MultiplayerEventMgr_Receive(void) {
         CALL(gRoomEventHandlers[recv->round.eventType - 1])(recv, i);
       }
       send->unk8 ^= EVENT_BIT(i);
+      TIME_WALK_TO(0x08017B84, hearEventRuns, at, 0);
     }
+    HEAR_NEXT(i);
   }
 }
 

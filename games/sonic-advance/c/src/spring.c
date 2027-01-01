@@ -8,6 +8,8 @@
 #include "spring.h"
 #include "time_objects.h"
 #include "extra_hooks.h"
+#include "time_calls.h"
+#include "time_spring.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 worldX, s16 worldY, struct StagePlayer *p);
@@ -730,10 +732,18 @@ bool32 sub_8022640(struct Sprite *s, struct MapEntity *me, struct Spring *spring
       if (i < 4 && tasks[i] != NULL) goto next;
     }
 #else
-    for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
-      if (i != SIO_ID) {
-        struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
+    u32 at = 0x08022610, teams = TIME_IF(SPRING_ROUND_TEAM_RACE, gGameMode == GAME_MODE_MULTI_PLAYER)
+        | TIME_IF(SPRING_ROUND_TEAM_HUNT, gGameMode == GAME_MODE_TEAM_PLAY);
 
+    if (gMultiplayerPlayerTasks[0] == NULL) TIME_WALK(springRoundRuns, at, teams);
+    for (i = 0; i < 4 && gMultiplayerPlayerTasks[i] != NULL; i++) {
+      struct MultiplayerPlayerState *mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
+
+      TIME_WALK(springRoundRuns, at,
+                teams | TIME_IF(SPRING_ROUND_ANYONE, TRUE) | TIME_IF(SPRING_ROUND_OWN, i == SIO_ID)
+                    | TIME_IF(SPRING_ROUND_HOLDS, mpp->unk5C & 0x4) | TIME_IF(SPRING_ROUND_LAST, i + 1 >= 4)
+                    | TIME_IF(SPRING_ROUND_ANOTHER, i + 1 < 4 && gMultiplayerPlayerTasks[i + 1] != NULL));
+      if (i != SIO_ID) {
         if (mpp->unk5C & 0x4) {
           otherHeld = TRUE;
         }

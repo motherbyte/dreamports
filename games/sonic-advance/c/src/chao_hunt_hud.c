@@ -7,6 +7,8 @@
 #include "stage_init.h"
 #include "multiplayer.h"
 #include "task.h"
+#include "time_calls.h"
+#include "time_chao_hunt_hud.h"
 
 s32 Div(s32 num, s32 denom);
 s32 Mod(s32 num, s32 denom);
@@ -38,6 +40,10 @@ void TaskDestructor_ChaoHuntHUD(struct Task *t);
 #define gCourseTime gUnknown_03005034
 // the rings or Chao each player holds
 #define gMultiplayerCharRings gUnknown_03004FE8
+// (for the console's time: how a round is counted, and whose turn it is)
+#define HUD_TIME                                                                                                     \
+  (TIME_IF(HUNT_HUD_RINGS, gGameMode == GAME_MODE_COLLECT_RINGS) | TIME_IF(HUNT_HUD_ALONE, gGameMode == GAME_MODE_CHAO_HUNT) \
+   | TIME_IF(HUNT_HUD_TEAMS, gGameMode == GAME_MODE_TEAM_PLAY))
 #define TEAM_OF(id) ((gMultiplayerConnections & (0x10 << (id))) >> ((id) + 4))
 
 /** The counters' task: what's behind each count, and the digits, plain and red. */
@@ -136,6 +142,10 @@ void Task_ChaoHuntHUD(void) {
   u32 id;
   u16 number;
   u16 seconds;
+#ifndef MATCHING
+  u32 at = 0x0801B6C4, start = TIME_IF(HUNT_HUD_LONG, gCourseTime >= ONE_MINUTE) | TIME_IF(HUNT_HUD_ODD, gCourseTime & 2)
+      | TIME_IF(HUNT_HUD_OVER, gStageFlags & 1) | TIME_IF(HUNT_HUD_TWENTY, gCourseTime < TWENTY_SECONDS);
+#endif
 
   if (gCourseTime < ONE_MINUTE && (gCourseTime & 2)) {
     digits = hud->redDigits;
@@ -143,6 +153,13 @@ void Task_ChaoHuntHUD(void) {
     digits = hud->digits;
   }
 
+  TIME_WALK(huntHudRuns, at, start);
+#ifndef MATCHING
+  if (!(gStageFlags & 1) && gCourseTime < TWENTY_SECONDS) {
+    TIME_MOD(gCourseTime, 60);
+    TIME_WALK(huntHudRuns, at, TIME_IF(HUNT_HUD_ON_SECOND, Mod(gCourseTime, 60) == 0));
+  }
+#endif
   if (!(gStageFlags & 1) && gCourseTime < TWENTY_SECONDS && Mod(gCourseTime, 60) == 0) {
     m4aSongNumStart(SE_TIMER);
   }
@@ -150,10 +167,14 @@ void Task_ChaoHuntHUD(void) {
   s = &digits[DIGIT_COLON];
   s->y = 32;
   s->x = 24;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
   s->x = 48;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
 
+  TIME_WALK(huntHudRuns, at, 0);
+  TIME_DIV(gCourseTime, 60);
   inSeconds = Div(gCourseTime, 60);
   left = (u16)(gCourseTime - inSeconds * 60);
   seconds = inSeconds;
@@ -161,31 +182,43 @@ void Task_ChaoHuntHUD(void) {
   s = &digits[(number >> 4) & 0xF];
   s->x = 56;
   s->y = 32;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
   s = &digits[number & 0xF];
   s->x = 64;
   s->y = 32;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
 
+  TIME_WALK(huntHudRuns, at, 0);
+  TIME_DIV(seconds, 60);
   inMinutes = Div(seconds, 60);
   left = (u16)(seconds - inMinutes * 60);
   number = inMinutes;
+  TIME_WALK(huntHudRuns, at, 0);
   seconds = Base10DigitsToHexNibbles(left);
   s = &digits[(seconds >> 4) & 0xF];
   s->x = 32;
   s->y = 32;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
   s = &digits[seconds & 0xF];
   s->x = 40;
   s->y = 32;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
 
+  TIME_WALK(huntHudRuns, at, 0);
+  TIME_DIV(number, 60);
   left = (u16)(number - Div(number, 60) * 60);
+  TIME_WALK(huntHudRuns, at, 0);
   s = &digits[Base10DigitsToHexNibbles(left) & 0xF];
   s->x = 16;
   s->y = 32;
+  TIME_WALK(huntHudRuns, at, 0);
   DisplaySprite(s);
 
+  TIME_WALK(huntHudRuns, at, TIME_IF(HUNT_HUD_LINKED, gMultiplayerConnections & 1));
   for (id = 0; id < MAX_PLAYERS && ((gMultiplayerConnections >> id) & 1) && !(gGameMode == GAME_MODE_TEAM_PLAY && id == 2);
        id++) {
     digits = hud->digits;
@@ -204,9 +237,14 @@ void Task_ChaoHuntHUD(void) {
         if (id == TEAM_OF(i)) {
           break;
         }
+        TIME_WALK(huntHudRuns, at,
+                  HUD_TIME | TIME_IF(HUNT_HUD_NO_MORE, i + 1 >= MAX_PLAYERS)
+                      | TIME_IF(HUNT_HUD_MATE, i + 1 < MAX_PLAYERS && id == TEAM_OF(i + 1)));
       }
       s->palId = gMultiplayerCharacters[i];
     }
+    TIME_WALK_TO(0x0801B8F0, huntHudRuns, at, HUD_TIME | TIME_IF(HUNT_HUD_FIRST_MATE, TRUE));
+    TIME_WALK(huntHudRuns, at, 0);
     DisplaySprite(s);
 
     if (gGameMode == GAME_MODE_TEAM_PLAY) {
@@ -217,11 +255,20 @@ void Task_ChaoHuntHUD(void) {
         if (id == TEAM_OF(j)) {
           count += gMultiplayerCharRings[j];
         }
+        TIME_WALK(huntHudRuns, at,
+                  HUD_TIME | TIME_IF(HUNT_HUD_ANYONE, TRUE) | TIME_IF(HUNT_HUD_ON_TEAM, id == TEAM_OF(j))
+                      | TIME_IF(HUNT_HUD_LAST_MATE, j + 1 >= MAX_PLAYERS)
+                      | TIME_IF(HUNT_HUD_ANOTHER, j + 1 < MAX_PLAYERS && gMultiplayerPlayerTasks[j + 1] != NULL));
       }
+      TIME_WALK_TO(0x0801B95E, huntHudRuns, at, HUD_TIME);
+      TIME_WALK(huntHudRuns, at, 0);
       count = Base10DigitsToHexNibbles(count);
     } else {
+      TIME_WALK_TO(0x0801B95E, huntHudRuns, at, HUD_TIME);
+      TIME_WALK(huntHudRuns, at, 0);
       count = Base10DigitsToHexNibbles(gMultiplayerCharRings[id]);
     }
+    TIME_WALK(huntHudRuns, at, TIME_IF(HUNT_HUD_HUNDREDS, count > 0xFF) | TIME_IF(HUNT_HUD_TENS, count > 0xF));
 
     if (count > 0xFF) {
       s = &digits[(count >> 8) & 0xF];
@@ -231,10 +278,12 @@ void Task_ChaoHuntHUD(void) {
       s = &digits[(count >> 4) & 0xF];
       s->x = hud->backdrop.x + 11;
       s->y = 14;
+      TIME_WALK(huntHudRuns, at, 0);
       DisplaySprite(s);
       s = &digits[count & 0xF];
       s->x = hud->backdrop.x + 19;
       s->y = 14;
+      TIME_WALK(huntHudRuns, at, 0);
       DisplaySprite(s);
     } else if (count > 0xF) {
       s = &digits[(count >> 4) & 0xF];
@@ -244,6 +293,7 @@ void Task_ChaoHuntHUD(void) {
       s = &digits[count & 0xF];
       s->x = hud->backdrop.x + 15;
       s->y = 14;
+      TIME_WALK(huntHudRuns, at, 0);
       DisplaySprite(s);
     } else {
       s = &digits[count & 0xF];
@@ -251,6 +301,10 @@ void Task_ChaoHuntHUD(void) {
       s->y = 14;
       DisplaySprite(s);
     }
+    TIME_WALK(huntHudRuns, at,
+              TIME_IF(HUNT_HUD_LAST, id + 1 >= MAX_PLAYERS)
+                  | TIME_IF(HUNT_HUD_NEXT_LINKED, (gMultiplayerConnections >> (id + 1)) & 1)
+                  | TIME_IF(HUNT_HUD_TEAMS, gGameMode == GAME_MODE_TEAM_PLAY) | TIME_IF(HUNT_HUD_BOTH, id + 1 == 2));
   }
 }
 

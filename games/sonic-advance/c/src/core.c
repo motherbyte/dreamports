@@ -196,9 +196,13 @@ void EngineMainLoop(void) {
     if (sLastCalledVblankFuncId == VBLANK_FUNC_ID_NONE) {
       TIME(0x080008BA, 0x080008C4, 0x08001225, IW);
       GetInput();
+#ifndef MATCHING
+      if (gMultiSioEnabled) TIME(0x080008C6, 0x080008D6, 0x08006D55, IW);
+      else TIME(0x080008C6, 0x080008CC, 0x080008DD, IW);
+#endif
       if (gMultiSioEnabled) gMultiSioStatusFlags = MultiSioMain(gMultiSioSend, gMultiSioRecv, 0);
 #ifndef MATCHING
-      else TIME(0x080008C6, 0x080008CC, 0x080008DD, IW);
+      if (gMultiSioEnabled) TIME(0x080008D8, 0x080008DA, 0x080008DD, IW);
 #endif
       TIME(0x080008DC, 0x080008DE, 0x080016AD);
       TasksExec();
