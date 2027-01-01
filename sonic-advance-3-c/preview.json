@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance-3/c",
+  "title": "Sonic Advance 3 Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3082-sonic-advance-3-functions",
+  "commit": "c2f07c7a4d4d531de554b781678295a0a5b4a0d5",
+  "made": "2027-01-01T11:55:12.562Z",
+  "about": ""
+}

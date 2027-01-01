@@ -1,0 +1,12 @@
+{
+  "addresses": {
+    "gSpriteTables": "083314F0",
+    "gStageData": "030008A0",
+    "gTilemaps": "080D0624",
+    "LoadCompletedSaveGame": "08001E48",
+    "LoadSaveGame": "08001E84",
+    "Task_StartIntro": "08000285",
+    "gUnknown_03001CFC": "03001CFC",
+    "gTilemapsRef": "03003570"
+  }
+}

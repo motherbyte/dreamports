@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "DrawBackground": "080BCFFC",
+    "sLanguageScreenConfirm": "080D6D30",
+    "sLanguageScreenCursor": "080D6C90",
+    "sLanguageScreenLanguages": "080D6D40",
+    "sLanguageScreenOptionsConfirm": "080D6C98",
+    "sLanguageScreenPalette": "080D6890",
+    "sLanguageScreenTitles": "080D6D70"
+  }
+}

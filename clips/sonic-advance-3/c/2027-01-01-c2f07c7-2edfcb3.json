@@ -1,0 +1,26 @@
+{
+  "clip": "dreamports",
+  "recording": "name-entry",
+  "recordingFile": "games/sonic-advance-3/proof/recordings/name-entry.json",
+  "recordingSha1": "c8f101d1a6b1dc358257ac1bc4a7e49d88985800",
+  "commit": "c2f07c7a4d4d531de554b781678295a0a5b4a0d5",
+  "base": "4ba3e2d55897c1bb8f276e401713ed91f0d5cbe2",
+  "sideBySide": true,
+  "video": "2edfcb3930c06f57e6421905ab7224cde231e434",
+  "measures": {
+    "from": 1330,
+    "to": 1629,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "the first that differed on main and matches now"
+    },
+    "newFrames": 300,
+    "base": "4ba3e2d55897c1bb8f276e401713ed91f0d5cbe2"
+  }
+}
