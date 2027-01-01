@@ -1,0 +1,34 @@
+---
+// A page about a profile on the site: the player's own account, at /account/, where the launcher sends them to sign in
+// and where everything the profile keeps can be seen, taken or deleted, or another player's public profile, at
+// /players/<name>/. src/scripts/account.ts runs it.
+import Mark from './Mark.astro';
+import PlayerCard from './PlayerCard.astro';
+import ProfileCard from './ProfileCard.astro';
+import { keepsAchievements, released } from '../lib/dreamports';
+import { gameUrl, getGames } from '../lib/site';
+
+interface Props {
+  show: 'profile' | 'player';
+}
+
+const { show } = Astro.props;
+// each game that keeps achievements: its name and page, by the name in its address under /play/
+const games: Record<string, { title: string; href: string }> = {};
+for (const game of await getGames()) {
+  if (released(game) && keepsAchievements(game.data.game)) games[game.data.game] = { title: game.data.title, href: gameUrl(game) };
+}
+---
+
+<div class="launcher is-laid" data-view={show}>
+  <header class="topbar">
+    <div class="side">
+      <Mark id="mark-corner" alone />
+    </div>
+  </header>
+  {show === 'profile' ? <ProfileCard games={games} /> : <PlayerCard games={games} />}
+</div>
+
+<script>
+  import '../scripts/account';
+</script>

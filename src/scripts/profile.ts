@@ -76,7 +76,7 @@ function readAppPending(): AppPending | null {
     if (raw.kind === 'code') {
       const code = typeof raw.code === 'string' ? normalizeDeviceCode(raw.code) ?? undefined : undefined;
       const label = typeof raw.label === 'string' ? cleanAppLabel(raw.label) : undefined;
-      return code && label ? { kind: 'code', code, label } : { kind: 'code' };
+      return label && !code ? { kind: 'code' } : { kind: 'code', code, label };
     }
   } catch {}
   return null;
@@ -269,104 +269,6 @@ async function claimDevice(games: Games) {
   }
 }
 
-// ---------- A Dreamport's page ----------
-
-function earnedOnDevice(game: string): Record<string, number> {
-  try {
-    return JSON.parse(localStorage.getItem(deviceKeyOf(game)) ?? 'null') ?? {};
-  } catch {
-    return {};
-  }
-}
-
-// its achievements, on its own page (src/components/Achievements.astro) and on its Achievements page
-// (src/components/AchievementsCard.astro): each earned one's trophy is gold, those on this device and those the profile
-// had when the site last said from the first frame, and what's new as soon as it answers
-function startAchievements(box: HTMLElement) {
-  const game = box.dataset.game!;
-  const card = box.closest('dialog')!;
-  const page = document.querySelector<HTMLDialogElement>(`dialog[data-card="achievements"][data-play="${game}"]`)!;
-  const items = [...page.querySelectorAll<HTMLElement>('.ach')];
-  const tiles = [...box.querySelectorAll<HTMLElement>('.ach-tile:not(.ach-more)')];
-  const counts = [box, page].map((el) => el.querySelector<HTMLElement>('.ach-count')!);
-  const bars = [box, page].map((el) => el.querySelector<HTMLElement>('.ach-bar i')!);
-  const note = page.querySelector<HTMLElement>('.ach-note')!;
-  const body = page.querySelector<HTMLElement>('.card-body')!;
-  const word = page.querySelector<HTMLElement>('.ach-wait')!;
-  // what the trophies show, once they show anything
-  let shown = '';
-  let slow = 0;
-  function fill(group: string, list: HTMLElement[]) {
-    const section = page.querySelector<HTMLElement>(`[data-group="${group}"]`)!;
-    section.hidden = !list.length;
-    section.querySelector('.pf-count')!.textContent = String(list.length);
-    section.querySelector('ul')!.append(...list);
-  }
-  function paint(earned: Record<string, number>) {
-    const before = shown;
-    shown = JSON.stringify(earned);
-    if (shown === before) return;
-    const has = (item: HTMLElement) => Object.hasOwn(earned, item.dataset.id!);
-    const on = items.filter(has).sort((a, b) => earned[b.dataset.id!] - earned[a.dataset.id!]);
-    const off = items.filter((item) => !has(item));
-    for (const item of items) {
-      item.classList.toggle('is-on', has(item));
-      item.querySelector('.ach-trophy')!.setAttribute('aria-label', has(item) ? 'Earned' : 'Locked');
-      const time = item.querySelector('time')!;
-      const at = new Date(earned[item.dataset.id!]);
-      time.hidden = !has(item) || Number.isNaN(at.getTime());
-      if (!time.hidden) {
-        time.textContent = day.format(at);
-        time.setAttribute('datetime', at.toISOString());
-      }
-    }
-    fill('earned', on);
-    fill('locked', off);
-    // the row shows the earned ones first
-    const order = [...on, ...off];
-    tiles.forEach((tile, i) => {
-      tile.classList.toggle('is-on', has(order[i]));
-      tile.title = order[i].querySelector('.set-label')!.textContent!;
-    });
-    for (const count of counts) count.textContent = `${on.length} / ${items.length}`;
-    for (const bar of bars) bar.style.width = `${(on.length / items.length) * 100}%`;
-    // what the site says differently comes in softly, in the place it stays
-    if (before && page.open) body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
-  }
-  // signed in with nothing noted yet: nothing says what's earned or locked until the site does, with a word only if the
-  // wait is long enough to wonder about
-  function hold(on: boolean) {
-    const held = page.classList.contains('is-waiting');
-    page.classList.toggle('is-waiting', on);
-    box.classList.toggle('is-waiting', on);
-    clearTimeout(slow);
-    word.textContent = '';
-    if (on) slow = window.setTimeout(() => (word.textContent = LOADING), 1000);
-    else if (held && page.open) body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
-  }
-  const known = () => ({ ...earnedOnDevice(game), ...earnedNoted()?.[game] });
-  async function show() {
-    note.hidden = !!playerNoted();
-    // what already shows stays while the site is asked again
-    if (playerNoted() && !earnedNoted() && !shown) hold(true);
-    else paint(known());
-    if (!playerNoted()) return;
-    await askSite();
-    hold(false);
-    paint(known());
-    note.hidden = !!playerNoted();
-  }
-  for (const dlg of [card, page]) {
-    dlg.addEventListener('view-open', show);
-    // back from the game with the browser's own Back, where this page is shown as it was left
-    addEventListener('pageshow', (e) => {
-      if (e.persisted && dlg.open) show();
-    });
-  }
-}
-
-for (const box of document.querySelectorAll<HTMLElement>('.achievements[data-game]')) startAchievements(box);
-
 // ---------- The player's own profile ----------
 
 // what went wrong on an account's own page, as the worker names it in the address it sends the
@@ -409,8 +311,8 @@ function startProfile(card: HTMLDialogElement) {
   let slow = 0;
   let turn = 0;
   // where the worker sent the player back to, after an account's own page: read once, then the
-  // address goes back to plain /profile/
-  let back: URLSearchParams | null = location.pathname === '/profile/' && location.search ? new URLSearchParams(location.search) : null;
+  // address goes back to plain /account/
+  let back: URLSearchParams | null = location.pathname === '/account/' && location.search ? new URLSearchParams(location.search) : null;
   if (back) history.replaceState(history.state, '', location.pathname + location.hash);
   let badAppLink = false;
   if (back?.has('app')) {
@@ -427,7 +329,10 @@ function startProfile(card: HTMLDialogElement) {
         badAppLink = true;
       }
     } else if (mode === 'code') {
-      writeAppPending({ kind: 'code' });
+      // the launcher puts its code after the #, so nobody has to type it
+      const code = normalizeDeviceCode(decodeURIComponent(location.hash.slice(1)));
+      if (code) history.replaceState(history.state, '', location.pathname);
+      writeAppPending({ kind: 'code', code: code ?? undefined });
     }
   }
 
@@ -462,6 +367,12 @@ function startProfile(card: HTMLDialogElement) {
     }
     appConsent.hidden = true;
     appCodeForm.hidden = false;
+    // a code that came with the address is looked up at once, which leaves only Allow to press
+    if (pending.code) {
+      appCodeInput.value = pending.code;
+      writeAppPending({ kind: 'code' });
+      queueMicrotask(() => lookUp());
+    }
   }
 
   function renderAppsList(profile: Profile) {
@@ -697,8 +608,7 @@ function startProfile(card: HTMLDialogElement) {
     );
   }
 
-  appCodeForm.addEventListener('submit', (e) => {
-    e.preventDefault();
+  const lookUp = () =>
     step(async () => {
       const code = normalizeDeviceCode(appCodeInput.value);
       if (!code) {
@@ -717,6 +627,9 @@ function startProfile(card: HTMLDialogElement) {
       renderAppBox();
       appAllow.focus();
     });
+  appCodeForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    lookUp();
   });
 
   appCodeCancel.addEventListener('click', () => {
@@ -892,4 +805,4 @@ function startPlayer(card: HTMLDialogElement, games: Games) {
 const profileCard = document.getElementById('card-profile') as HTMLDialogElement | null;
 const playerCard = document.getElementById('card-player') as HTMLDialogElement | null;
 if (profileCard) startProfile(profileCard);
-if (profileCard && playerCard) startPlayer(playerCard, JSON.parse(profileCard.dataset.games ?? '{}'));
+if (playerCard) startPlayer(playerCard, JSON.parse(playerCard.dataset.games ?? '{}'));

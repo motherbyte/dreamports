@@ -33,6 +33,9 @@ const HOST = ['launcher/host/sdl3.c', 'launcher/host/sdl3_canvas.c', 'launcher/h
 const KIT = ['kit/c/host.c', 'kit/c/host-disc.c', 'kit/c/host-unpack.c'];
 // a module's entrypoints, each game's under names of its own
 const ENTRY = ['describe', 'draw_list', 'set_view', 'extras_supported', 'rumble', 'state', 'state_restored'];
+// what the launcher's screens do another way on a page (place.c, site.c)
+const HERE_INSTEAD = ['-Ddp_sync_begin_loopback=web_sync_begin', ...['fetch_manifest', 'fetch_manifest_ex', 'compare_installed', 'install_game', 'install_game_ex'].map(name => `-Ddp_downloads_${name}=web_${name}`),
+  '-Ddp_downloads_check_updates_cached=web_check_updates'];
 /** What leaves the launcher waiting until the page comes back to it. */
 export const WAITS = ['page.wait', 'page.fetch', 'thread.sleep', 'thread.rest', 'game.load', 'wasi_snapshot_preview1.path_open', 'wasi_snapshot_preview1.fd_read'];
 
@@ -57,12 +60,13 @@ function tree(extra = {}) {
   return root;
 }
 
-export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'launcher.wasm'), { log = console.log, part = null } = {}) {
-  const games = webGames();
+export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'launcher.wasm'), { log = console.log, part = null, more = [] } = {}) {
+  // `more` is games of a test's own, by what their modules say of them (moduleMetaHeader)
+  const games = [...webGames(), ...more.map(meta => meta.gameId)];
   const made = {};
   const own = [];
   for (const [i, game] of games.entries()) {
-    const meta = { ...await gameModuleMeta(gameFolderFor(game)), hasExtraSet: false, hasViewSet: false };
+    const meta = { ...(more.find(meta => meta.gameId === game) ?? await gameModuleMeta(gameFolderFor(game))), hasExtraSet: false, hasViewSet: false };
     made[`web/game${i}/module-meta.h`] = moduleMetaHeader(meta);
     own.push({ source: 'kit/c/host-launcher.c', object: `game${i}.o`, flags: ['-DKIT_MODULE', '-DDP_MODULE_BUILDING', ...(CONSOLES[meta.consoleId].disc ? ['-DKIT_DISC'] : []),
       `-Iweb/game${i}`, ...ENTRY.map(name => `-Ddp_module_${name}=web_game${i}_${name}`)] });
@@ -74,7 +78,7 @@ export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'lau
   const sources = [
     ...cFiles('launcher').filter(path => !/\/test_/.test(path) && !LEFT_OUT.has(path.split('/').at(-1))),
     ...HOST, ...cFiles('launcher/web'), ...KIT, 'web/games.c',
-  ].map(source => ({ source, object: `${source.replaceAll('/', '_')}.o`, flags: source.startsWith('kit/') ? ['-DKIT_MODULE', '-DKIT_DISC'] : source === 'launcher/main.c' ? ['-Ddp_sync_begin_loopback=web_sync_begin'] : [] })).concat(own);
+  ].map(source => ({ source, object: `${source.replaceAll('/', '_')}.o`, flags: source.startsWith('kit/') ? ['-DKIT_MODULE', '-DKIT_DISC'] : source === 'launcher/main.c' ? HERE_INSTEAD : [] })).concat(own);
   const files = tree(made);
   // a file built before, from the same words, by the same compiler and with the same headers, is taken as it was
   const keep = join(LOCAL, 'launcher', 'web', 'objects');
@@ -95,7 +99,7 @@ export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'lau
   const many = Math.min(4, Math.ceil(availableParallelism() / 2), Math.ceil(left.length / 4));
   if (!part && many > 1) {
     await Promise.all(Array.from({ length: many }, (_, i) => promisify(execFile)(process.execPath,
-      [fileURLToPath(import.meta.url), '--part', left.filter((_, n) => n % many === i).map(each => each.object).join(',')], { cwd: REPO }).catch(() => {})));
+      [fileURLToPath(import.meta.url), ...(more.length ? ['--more', JSON.stringify(more)] : []), '--part', left.filter((_, n) => n % many === i).map(each => each.object).join(',')], { cwd: REPO }).catch(() => {})));
   }
   const { runClang } = await loadClang();
   for (const { source, object, flags } of sources) {
@@ -146,8 +150,9 @@ export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'lau
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv[2] === '--part') {
-    await buildWebLauncher(undefined, { part: process.argv[3].split(',') });
+  const given = name => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
+  if (given('--part')) {
+    await buildWebLauncher(undefined, { part: given('--part').split(','), more: JSON.parse(given('--more') ?? '[]') });
     process.exit(0);
   }
   const from = Date.now();

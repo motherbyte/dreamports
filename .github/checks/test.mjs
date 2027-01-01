@@ -625,7 +625,7 @@ test('every tools/test/*.test.mjs is in either the light part or the launcher pa
       if (dep.startsWith('launcher/')) lightLauncherImports.push(`${file} -> ${dep}`);
     }
   }
-  assert.deepEqual(lightLauncherImports, ['tools/test/port-maps.test.mjs -> launcher/parity.mjs']);
+  assert.deepEqual(lightLauncherImports, ['tools/test/port-maps.test.mjs -> launcher/games-now.mjs']);
 });
 
 test('every repository path named by launcher tests, launcher/*.mjs and launcher C headers starts the launcher part (#2846)', () => {

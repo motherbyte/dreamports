@@ -79,6 +79,13 @@ export default function games() {
           sent.push(`${name} to ${name}/${LANGUAGES[language].folder}`);
         }
         if (sent.length) logger.info(`Sent on: ${sent.join(', ')}`);
+        // a game's own page is for its tools: a player who opens it goes on to the launcher (public/to-launcher.js)
+        for (const name of found.find(({ kind }) => kind === GAMES).names) {
+          for (const page of ['index.html', ...OTHER_LANGUAGES.map((language) => join(LANGUAGES[language].folder, 'index.html'))]) {
+            const at = join(site, 'play', name, page);
+            if (await exists(at)) await writeFile(at, (await readFile(at, 'utf8')).replace(/<head>/i, '$&\n<script src="/to-launcher.js"></script>'));
+          }
+        }
         // what every console's games read about their console (kit/consoles.js)
         await copyFile(join(root, 'kit', 'consoles.js'), join(site, 'kit', 'consoles.js'));
 

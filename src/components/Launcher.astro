@@ -1,268 +1,80 @@
 ---
-// The whole site is this one screen: a top bar whose filters turn like a carousel (or the search
-// field, while a search is on), one row of games across the middle, corner buttons at the bottom, quiet rows of
-// labels and the site's own designs behind it all (Labels.astro), and cards
-// that take the row's place as full screens. Every page shows it, with its own card open: a
-// game's own page opens that game's card, its achievements/ page under it its Achievements page, /make/<game>/ a
-// Dreamport's page in the Make row, /about/ opens about, /profile/ the player's profile and /players/<name>/ another
-// player's public one.
-// Without JavaScript the row is a plain list of links, and on a card's page the card is the
-// page's text in the row's place.
+// A page of the menu. What shows on it is the launcher itself, the native one's own C (launcher/web/), drawn on the
+// canvas here and started by /launcher/open.js at the place the page's address names, so the site and the app are one.
+// Under it is the page's own text, the row as a plain list of links or the page's card, for search engines, screen
+// readers, and a browser that can't run the launcher, which shows the text instead: no JavaScript is needed for it.
 import AboutCard from './AboutCard.astro';
 import AchievementsCard from './AchievementsCard.astro';
 import Mark from './Mark.astro';
 import InspectCard from './InspectCard.astro';
-import Key from './Key.astro';
-import Labels from './Labels.astro';
 import MakeCard from './MakeCard.astro';
-import PlayerCard from './PlayerCard.astro';
-import ProfileCard from './ProfileCard.astro';
-import SettingsCard from './SettingsCard.astro';
 import Slot from './Slot.astro';
 import TrophySprite from './TrophySprite.astro';
-import { FILTERS, SECTIONS, getGames, type Filter, type FilterKey, type Game } from '../lib/site';
-import { beingMade, makeView, portedEnough, released, systemFor } from '../lib/dreamports';
-import type { System } from '../lib/systems';
+import { FILTERS, getGames, type FilterKey, type Game } from '../lib/site';
+import { beingMade, makeView, released } from '../lib/dreamports';
 import { making as readMaking } from '../lib/making';
 
 interface Props {
   filter: FilterKey;
-  // The game the row starts on.
+  // The game the page is about.
   selected?: string;
-  // The card that is open when the page loads.
-  open?: 'about' | 'achievements' | 'inspect' | 'make' | 'profile' | 'player';
-}
-
-// a place in a row: a system, a game, a Dreamport's place in the Make row, or the way to start one
-interface Place {
-  game?: Game;
-  system?: System & { early: boolean };
-  of?: string;
-  make?: boolean;
-  start?: boolean;
-  free?: { help: string };
+  // The card the page has in the row's place.
+  open?: 'about' | 'achievements' | 'inspect' | 'make' | 'profile';
 }
 
 const { filter, selected, open } = Astro.props;
 const games = await getGames();
-// those with a place in their row and a page of their own
-const forPlayers = games.filter(released);
-// the Dreamports being made, each with a page in the Make row
-const making = games.filter((game) => beingMade(game.data));
-// their pieces and steps, from GitHub
-const github = await readMaking();
-const githubOf = (game: Game) => github?.[game.data.game];
-const freeOf = (game: Game) => makeView(game.data, githubOf(game)).free;
-// A row holds the systems its games are for, then every game, both in alphabetical order, and the launcher shows one or
-// the other (src/scripts/launcher.ts). In the Make row no system counts as early: it shows every Dreamport being made.
+const current = FILTERS.find((f) => f.key === filter)!;
+const game = games.find((each) => each.id === selected);
+// what GitHub says of the Dreamports being made, for the Make row and a Dreamport's page in it
+const github = filter === 'make' ? await readMaking() : null;
+const githubOf = (each: Game) => github?.[each.data.game];
 const inOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare;
 // a title without the word every one of them ends in, so that a game comes before its sequels
-const named = (game: Game) => game.data.title.replace(/ Dreamport$/, '');
-const bySystem = (list: Game[], make = false): Place[] => {
-  const games = list.map((game) => ({ game, system: systemFor(game) })).sort((a, b) => inOrder(named(a.game), named(b.game)));
-  const systems = [...new Map(games.map(({ system }) => [system.id, system])).values()].sort((a, b) => inOrder(a.name, b.name));
-  const early = (id: string) => !make && !games.some((g) => g.system.id === id && portedEnough(g.game));
-  return [
-    ...systems.map((system): Place => ({ system: { ...system, early: early(system.id) }, make })),
-    ...games.map(({ game, system }): Place => ({ game, of: system.id, make, free: make ? freeOf(game) : undefined })),
-  ];
-};
-const rows = FILTERS.map((f) => ({
-  filter: f,
-  // the Make row holds the Dreamports being made, then the way to start one, which stays with the systems
-  list: f.key === 'make' ? [...bySystem(making, true), { start: true }] : bySystem(forPlayers.filter((game) => f.kinds.includes(game.data.kind))),
-}));
-const current = rows.find((row) => row.filter.key === filter)!;
-const selIndex = Math.max(0, current.list.findIndex((place) => !!place.game && place.game.id === selected));
-// where a filter stands on the top bar, 0 being the middle, so the page starts with them in place
-const ringAt = (i: number) => i - FILTERS.indexOf(current.filter);
-const Heading = open ? 'h2' : 'h1';
-// Every address that shows a filter: its own, and the older one for the games in it.
-const pathsFor = (f: Filter) =>
-  [f.path, ...SECTIONS.filter((s) => f.kinds.includes(s.kind)).map((s) => `/${s.path}/`)].join(' ');
+const named = (each: Game) => each.data.title.replace(/ Dreamport$/, '');
+const row = games
+  .filter((each) => (filter === 'make' ? beingMade(each.data) : released(each) && current.kinds.includes(each.data.kind)))
+  .sort((a, b) => inOrder(named(a), named(b)));
+const Heading = open && open !== 'profile' ? 'h2' : 'h1';
 ---
 
-<div class="launcher" id="launcher" data-filter={filter} data-sel={selIndex} data-view={open}>
-  <Labels />
+<div class="launcher" data-view={open === 'profile' ? undefined : open}>
   <header class="topbar">
     <div class="side">
       <Mark id="mark-corner" alone />
     </div>
-    <div class="filters">
-      <button type="button" class="shoulder" id="btn-l" aria-label="Previous filter" aria-keyshortcuts="L Q">L</button>
-      <div class="tabs" role="tablist" aria-label="Filters">
-        {
-          FILTERS.map((f, i) => (
-            <a
-              class="tab"
-              role="tab"
-              id={`tab-${i}`}
-              href={f.path}
-              data-filter={f.key}
-              data-title={f.title}
-              data-paths={pathsFor(f)}
-              aria-selected={f.key === filter ? 'true' : 'false'}
-              aria-controls="row"
-              tabindex={f.key === filter ? undefined : -1}
-              style={`--at: ${ringAt(i)}`}
-            >
-              {f.label}
-            </a>
-          ))
-        }
-        <i class="tab-mark" id="tab-mark" aria-hidden="true" style={`--len: ${current.filter.label.length}`}></i>
-      </div>
-      <button type="button" class="shoulder" id="btn-r" aria-label="Next filter" aria-keyshortcuts="R E">R</button>
-      <div class="search" id="search" role="search" hidden>
-        <svg class="s-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M1 0h4v1H1zM0 1h1v4H0zM5 1h1v4H5zM1 5h4v1H1zM5 5h2v2H5zM7 7h2v2H7z"></path>
-        </svg>
-        <input
-          type="search"
-          id="search-input"
-          placeholder={`Search ${current.filter.label}`}
-          aria-label={`Search ${current.filter.label}`}
-          aria-controls="row"
-          autocomplete="off"
-          autocapitalize="off"
-          spellcheck="false"
-          enterkeyhint="search"
-        />
-        <button type="button" class="search-end" id="search-end" aria-label="End the search" aria-keyshortcuts="Escape">
-          <Key label="Esc" pad="B" round />
-          <svg viewBox="0 0 7 7" shape-rendering="crispEdges" aria-hidden="true">
-            <path d="M0 0h1v1H0zM6 0h1v1H6zM1 1h1v1H1zM5 1h1v1H5zM2 2h1v1H2zM4 2h1v1H4zM3 3h1v1H3zM2 4h1v1H2zM4 4h1v1H4zM1 5h1v1H1zM5 5h1v1H5zM0 6h1v1H0zM6 6h1v1H6z"></path>
-          </svg>
-        </button>
-      </div>
-    </div>
-    <div class="side end">
-      <div class="status">
-        <svg id="ico-pad" class="is-off" viewBox="0 0 13 8" shape-rendering="crispEdges" role="img" aria-label="A controller is connected"></svg>
-        <button type="button" class="status-sound" id="btn-sound" role="switch" aria-checked="false" aria-label="Menu sounds" aria-keyshortcuts="M">
-          <Key label="M" pad="RS" round />
-          <svg id="ico-sound" viewBox="0 0 11 9" shape-rendering="crispEdges" aria-hidden="true"></svg>
-        </button>
-      </div>
-    </div>
+    <nav class="filters tabs" aria-label="Filters">
+      {
+        FILTERS.map((f) => (
+          <a class="tab" href={f.path} aria-current={f.key === filter ? 'true' : undefined}>
+            {f.label}
+          </a>
+        ))
+      }
+    </nav>
+    <div class="side end"></div>
   </header>
 
-  <main class="stage" id="stage">
+  <main class="stage">
     <Heading class="sr-only">Dreamports</Heading>
-    <div class="row" id="row" aria-label={`Games: ${current.filter.label}`}>
-      {current.list.map((place, i) => <Slot {...place} index={i} />)}
-    </div>
-    {/* the system whose Dreamports the row shows, once one is picked */}
-    <p class="sys-head" id="sys-head" hidden><i class="sys-icon" aria-hidden="true"></i><span id="sys-name"></span></p>
-    <div class="cursor" id="cursor" aria-hidden="true">
-      <i class="c-tl" data-dx="-1" data-dy="-1"></i>
-      <i class="c-tr" data-dx="1" data-dy="-1"></i>
-      <i class="c-bl" data-dx="-1" data-dy="1"></i>
-      <i class="c-br" data-dx="1" data-dy="1"></i>
-    </div>
-    <div class="nameplate" id="nameplate" aria-hidden="true">
-      <Key label="Enter" pad="A" round />
-      <span class="np-text"
-        ><span class="np-name" id="np-name"></span><span class="np-detail" id="np-detail"></span><span
-          class="np-numbers"
-          id="np-numbers"></span
-        ><span class="np-help" id="np-help"></span></span
-      >
+    <div class="row" aria-label={`Games: ${current.label}`}>
+      {row.map((each, i) => <Slot game={each} index={i} make={filter === 'make'} free={filter === 'make' ? makeView(each.data, githubOf(each)).free : undefined} />)}
+      {filter === 'make' && <Slot start index={row.length} />}
     </div>
   </main>
 
   <nav class="corners" aria-label="Menu">
-    <div class="corner-group">
-      <button type="button" class="corner no-label" id="btn-systems" aria-label="Back to the systems" aria-keyshortcuts="Escape" hidden>
-        <Key label="Esc" pad="B" round />
-        <svg class="c-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M3 1h1v1H3zM2 2h2v1H2zM1 3h8v1H1zM0 4h9v1H0zM1 5h8v1H1zM2 6h2v1H2zM3 7h1v1H3z"></path>
-        </svg>
-      </button>
-      <button type="button" class="corner no-label" id="btn-settings" aria-label="Settings" aria-keyshortcuts="S">
-        <Key label="S">
-          <svg viewBox="0 0 5 4"><path d="M0 0h5v1H0zM0 1.5h5v1H0zM0 3h5v1H0z"></path></svg>
-        </Key>
-        <svg class="c-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M0 1h9v1H0zM5 0h2v3H5zM0 4h9v1H0zM1 3h2v3H1zM0 7h9v1H0zM4 6h2v3H4z"></path>
-        </svg>
-      </button>
-      <a class="corner no-label" id="btn-about" href="/about/" aria-label="About" aria-keyshortcuts="A">
-        <Key label="A" pad="Y" round />
-        <svg class="c-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M2 0h5v1H2zM1 1h1v1H1zM7 1h1v1H7zM0 2h1v5H0zM8 2h1v5H8zM1 7h1v1H1zM7 7h1v1H7zM2 8h5v1H2zM4 2h1v1H4zM4 4h1v3H4z"></path>
-        </svg>
-      </a>
-    </div>
-    <div class="corner-group">
-      <a class="corner no-label" id="btn-profile" href="/profile/" aria-label="Profile" aria-keyshortcuts="P">
-        <Key label="P" pad="X" round />
-        <svg class="c-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M3 0h3v4H3zM1 5h7v1H1zM0 6h9v3H0z"></path>
-        </svg>
-      </a>
-      <button
-        type="button"
-        class="corner no-label"
-        id="btn-search"
-        aria-label={`Search ${current.filter.label}`}
-        aria-controls="search"
-        aria-expanded="false"
-        aria-keyshortcuts="/"
-      >
-        <Key label="/">
-          <svg viewBox="0 0 5 4"><path d="M0 0h3v1H0zM0 1h1v1H0zM2 1h3v1H2zM0 2h3v1H0zM4 2h1v1H4zM2 3h3v1H2z"></path></svg>
-        </Key>
-        <svg class="c-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M1 0h4v1H1zM0 1h1v4H0zM5 1h1v4H5zM1 5h4v1H1zM5 5h2v2H5zM7 7h2v2H7z"></path>
-        </svg>
-      </button>
-    </div>
+    <div class="corner-group"><a class="corner" href="/about/">About</a></div>
+    <div class="corner-group"><a class="corner" href="/account/">Profile</a></div>
   </nav>
 
-  <p class="pad-hint" id="pad-hint" hidden>
-    <svg viewBox="0 0 13 8" shape-rendering="crispEdges" aria-hidden="true"></svg>
-    <span>Controller? Tap the screen.</span>
-  </p>
-
-  <SettingsCard />
-  <AboutCard open={open === 'about'} />
-  <ProfileCard open={open === 'profile'} />
-  <PlayerCard open={open === 'player'} />
-  {forPlayers.map((game) => <InspectCard game={game} open={open === 'inspect' && game.id === selected} />)}
-  {forPlayers.map((game) => <AchievementsCard game={game} open={open === 'achievements' && game.id === selected} />)}
-  {making.map((game) => <MakeCard game={game} open={open === 'make' && game.id === selected} github={githubOf(game)} />)}
+  {open === 'about' && <AboutCard open />}
+  {open === 'inspect' && game && <InspectCard game={game} open />}
+  {open === 'achievements' && game && <AchievementsCard game={game} open />}
+  {open === 'make' && game && <MakeCard game={game} open github={githubOf(game)} />}
+  {(open === 'inspect' || open === 'achievements') && <TrophySprite />}
 </div>
 
-<div class="game" id="game" hidden>
-  <div class="game-cover" id="game-cover">
-    <div class="bo-inner">
-      <Mark id="mark-open" />
-      <p class="bo-line">Opening <span id="bo-name"></span><span class="bo-dots"></span></p>
-      <button type="button" class="bo-back" id="bo-back" aria-label="Back" hidden>
-        <Key label="Esc" pad="B" round />
-        <svg class="c-icon" viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true">
-          <path d="M3 1h1v1H3zM2 2h2v1H2zM1 3h8v1H1zM0 4h9v1H0zM1 5h8v1H1zM2 6h2v1H2zM3 7h1v1H3z"></path>
-        </svg>
-      </button>
-    </div>
-  </div>
-</div>
-
-{
-  rows.map((row) => (
-    <template id={`slots-${row.filter.key}`}>
-      {row.list.map((place, i) => <Slot {...place} index={i} />)}
-    </template>
-  ))
-}
-
-<div class="sr-only" aria-live="polite" id="live"></div>
-
-<TrophySprite />
-
-<script>
-  // the profile first, so it hears the launcher open its card when a page starts on it
-  import '../scripts/profile';
-  import '../scripts/launcher';
-</script>
+<div class="launcher-wait" aria-hidden="true"><Mark id="mark-wait" alone /></div>
+<canvas class="launcher-screen" id="launcher" tabindex="-1" aria-hidden="true"></canvas>
+<script is:inline type="module" src="/launcher/open.js"></script>

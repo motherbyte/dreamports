@@ -1,20 +1,19 @@
 ---
-// Another player's public profile, as a full screen in the menu's place, at /players/<name>/.
+// Another player's public profile, at /players/<name>/.
 // src/scripts/profile.ts fills it from the address.
 import ViewBar from './ViewBar.astro';
 
 interface Props {
-  // Open when the page loads, at /players/<name>/.
-  open?: boolean;
+  // The games that keep achievements, by name, each with its title and page.
+  games: Record<string, { title: string; href: string }>;
 }
 
-const { open = false } = Astro.props;
-const Title = open ? 'h1' : 'h2';
+const { games } = Astro.props;
 ---
 
-<dialog class="card view card-profile card-player" id="card-player" data-card="player" aria-labelledby="player-title" open={open}>
+<dialog class="card view card-profile card-player" id="card-player" data-card="player" data-games={JSON.stringify(games)} aria-labelledby="player-title" open>
   <div class="card-body">
-    <Title class="card-title" id="player-title">Player</Title>
+    <h1 class="card-title" id="player-title">Player</h1>
     <div class="pf-body">
       <p class="pf-status" id="pl-status" role="status" aria-live="polite"></p>
       <p class="pf-since" id="pl-since"></p>

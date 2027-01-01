@@ -246,6 +246,8 @@ static const char *row_words(const dp_download_list *list, int row, char *sub, s
     if (lr->state == DP_DL_STATE_UPDATE) {
       snprintf(sub, sub_size, "Version %s (current %s)  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified",
                lr->version, DP_LAUNCHER_VERSION, kb);
+    } else if (!kb) {
+      snprintf(sub, sub_size, "Version %s  \xC2\xB7  On dreamports.net", lr->version);
     } else {
       snprintf(sub, sub_size, "Version %s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified", lr->version, kb);
     }
@@ -254,8 +256,10 @@ static const char *row_words(const dp_download_list *list, int row, char *sub, s
     return "Dreamports Launcher";
   }
   const dp_download_item *it = &list->items[row - dl_has_launcher(list)];
+  /* one that came with the launcher, as all of them do on dreamports.net, was never downloaded or verified apart */
   unsigned kb = (unsigned)((it->size_bytes + 1023u) / 1024u);
-  snprintf(sub, sub_size, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified", it->platform[0] ? it->platform : it->game_id, kb);
+  if (!kb) snprintf(sub, sub_size, "%s  \xC2\xB7  On dreamports.net", it->platform[0] ? it->platform : it->game_id);
+  else snprintf(sub, sub_size, "%s  \xC2\xB7  %u KiB  \xC2\xB7  Ed25519 verified", it->platform[0] ? it->platform : it->game_id, kb);
   *state = it->state;
   *is_launcher = 0;
   return it->title[0] ? it->title : it->game_id;
@@ -1691,6 +1695,7 @@ void dp_downloads_ui_render(
                    target_triple, (unsigned long long)list->manifest_serial);
         } else {
           snprintf(tbuf, sizeof tbuf, "Ed25519 verified (%s)", target_triple);
+          if (!list->items[0].size_bytes) snprintf(tbuf, sizeof tbuf, "Every one of them is here, on dreamports.net");
         }
         dp_font_draw_clipped(band, W, BH, lay.x0, text_y(lay.sub_y + oy, SUB_LINE, DP_FONT_13_5),
                              lay.cw, DP_FONT_13_5, pal->dim, tbuf);

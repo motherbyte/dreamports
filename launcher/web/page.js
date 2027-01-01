@@ -47,7 +47,7 @@ void main() {
 }`;
 
 /** `canvas` fills the page. `memory()`, `wait` and `files` are as launcher.js has them. */
-export function createPage({ canvas, memory, wait, files, place = () => {}, shown = () => {}, sound = new URL('./sound.js', import.meta.url), ask = fetch.bind(globalThis), open = url => globalThis.open(url, '_blank', 'noopener') }) {
+export function createPage({ canvas, memory, wait, files, place = () => {}, shown = () => {}, named = title => { document.title = title; }, sound = new URL('./sound.js', import.meta.url), ask = fetch.bind(globalThis), open = url => globalThis.open(url, '_blank', 'noopener') }) {
   const text = at => {
     const all = new Uint8Array(memory());
     return words.decode(all.slice(at, all.indexOf(0, at)));
@@ -385,7 +385,7 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
     now: () => performance.now(),
     place: at => place(text(at)),
     window_get: what => [shape.w, shape.h, shape.pw, shape.ph, shape.scale, ...shape.safe, full() ? 1 : 0, dark.matches ? 2 : 1, Math.round(shape.hz)][what] ?? 0,
-    window_title(at) { document.title = text(at); },
+    window_title(at) { named(text(at)); },
     window_fullscreen(on) {
       const root = document.documentElement;
       const go = on ? root.requestFullscreen ?? root.webkitRequestFullscreen : document.exitFullscreen ?? document.webkitExitFullscreen;

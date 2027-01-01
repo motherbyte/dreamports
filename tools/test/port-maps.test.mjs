@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { gamesAsTheyAre } from '../../launcher/parity.mjs';
+import { gamesAsTheyAre } from '../../launcher/games-now.mjs';
 import { HERE } from '../lib/files.mjs';
 import { LOCAL, REPO } from '../lib/paths.mjs';
 import { proofVersions } from '../lib/proof-files.mjs';

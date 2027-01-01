@@ -14,9 +14,11 @@ interface Props {
   image?: { src: string; width: number; height: number; alt: string };
   // A page search engines leave out, such as the one every player's profile shares.
   noindex?: boolean;
+  // A page of the menu, which the launcher shows over the page's own text.
+  launcher?: boolean;
 }
 
-const { title, description, canonical: canonicalPath, image, noindex = false } = Astro.props;
+const { title, description, canonical: canonicalPath, image, noindex = false, launcher = false } = Astro.props;
 const fullTitle = pageTitle(title);
 const canonical = new URL(canonicalPath ?? Astro.url.pathname, Astro.site);
 const social = image ?? {
@@ -29,7 +31,7 @@ const socialImage = new URL(social.src, Astro.site);
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-launcher={launcher ? '' : undefined}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
@@ -38,6 +40,8 @@ const socialImage = new URL(social.src, Astro.site);
     <meta name="description" content={description} />
     {noindex && <meta name="robots" content="noindex" />}
     {!noindex && <link rel="canonical" href={canonical} />}
+    {launcher && <link rel="modulepreload" href="/launcher/open.js" />}
+    {launcher && <link rel="preload" href="/launcher/launcher.wasm" as="fetch" crossorigin />}
     <link rel="preload" href={monocraft700} as="font" type="font/woff2" crossorigin />
     {ICON_LINKS.map(({ rel, own, type }) => <link rel={rel} href={own} type={type} />)}
     <meta name="mobile-web-app-capable" content="yes" />

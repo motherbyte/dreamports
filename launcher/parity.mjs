@@ -1,33 +1,38 @@
-// Behavioral parity check for the Dreamports launcher: runs one shared list of keyboard, controller,
-// and mouse actions against BOTH the native C launcher (--ui-script / --trace-ui) and the website
-// launcher (dist/ in headless Chrome at 1280x760), checking that every screen reaches the exact same
-// state after every single press.
+// The launcher on a computer and the launcher on the site are one program (web/build.mjs), and this holds them to it: the
+// same list of keys, controller buttons, clicks and words played in both (--ui-script, --trace-ui) leaves each in the
+// same state after every press, and the same screens, a game's in-game Settings among them, come out as the same picture.
+// The computer's runs with no window, and the site's in headless Chrome.
 //
 //   node launcher/parity.mjs
 //
+// A screen that differs is written beside a picture of where, in .dreamports/tmp/launcher-parity/.
 // SPDX-License-Identifier: MIT
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { CONSOLES } from '../kit/consoles.js';
 import { parseAchievementsList } from '../src/lib/achievements-parse.mjs';
-import { buildLauncher, sdl3Flags, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
-import { findChrome, go, openChrome, until } from '../tools/lib/chrome.mjs';
+import { buildLauncher, buildModule, buildWasm, cKit, sharedLibExt, sharedLibFlags } from '../tools/lib/c.mjs';
+import { go, openChrome } from '../tools/lib/chrome.mjs';
 import { LOCAL, REPO } from '../tools/lib/paths.mjs';
+import { png } from '../tools/lib/png.mjs';
 import { serveRepository } from '../tools/lib/server.mjs';
-import { currentProgress } from '../tools/lib/progress.mjs';
-import { currentPortMap } from '../tools/portmap.mjs';
+import { gamesAsTheyAre } from './games-now.mjs';
+import { compare } from './look.mjs';
+import { buildWebLauncher } from './web/build.mjs';
+import { webDisk } from './web/disk.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const PARITY_WIDTH = 1280;
 export const PARITY_HEIGHT = 760;
 
 /**
- * The games both launchers show while they're compared, whatever others games/ has. The presses in STEPS are counted
+ * The games both show while they're compared, whatever others games/ has. The presses in STEPS are counted
  * and placed for these rows, and one more game moves them (#2703). A game joins this list only along with the presses
  * its place changes.
  */
@@ -43,7 +48,7 @@ export const GAMES = [
 ];
 
 /**
- * Single shared press sequence exercised identically on both the native C launcher and the web launcher.
+ * The presses played in both.
  * Coordinates assume a 1280x760 viewport (the launcher's own desktop reference size) and the rows of GAMES.
  */
 export const STEPS = [
@@ -253,51 +258,6 @@ function serializeScript(steps) {
   }).join('\n')}\n`;
 }
 
-/**
- * gamesDir, or when a port map kept in it is behind the game's code, or a progress.json behind its recordings' results,
- * as `main` writes those some hours after (tools/portmap.mjs, tools/results.mjs), a copy of it with them made again: the
- * website's numbers are the code's and the results' own, and the launcher reads its from the files. `made` gives a
- * version's of each, as it is now.
- */
-export function gamesAsTheyAre(gamesDir, work, made = { 'port-map.json': currentPortMap, 'progress.json': currentProgress }) {
-  const behind = new Map();
-  for (const game of readdirSync(gamesDir)) {
-    for (const version of [game, `${game}/c`]) {
-      for (const [name, make] of Object.entries(made)) {
-        const kept = join(gamesDir, version, 'proof', name), now = make(version);
-        if (now && (!existsSync(kept) || JSON.stringify(JSON.parse(readFileSync(kept, 'utf8'))) !== JSON.stringify(now))) behind.set(version, { ...behind.get(version), [name]: now });
-      }
-    }
-  }
-  if (!behind.size) return gamesDir;
-  const folder = join(work, 'games-now');
-  mkdirSync(folder, { recursive: true });
-  // a folder's files copied and the folders in it linked, but the ones this changes something under
-  const lay = (from, to, own) => {
-    mkdirSync(to, { recursive: true });
-    for (const entry of readdirSync(from, { withFileTypes: true })) {
-      if (own.includes(entry.name)) continue;
-      if (entry.isFile()) cpSync(join(from, entry.name), join(to, entry.name));
-      else symlinkSync(join(from, entry.name), join(to, entry.name), 'junction');
-    }
-  };
-  const games = new Set([...behind.keys()].map(version => version.split('/')[0]));
-  lay(gamesDir, folder, [...games]);
-  for (const game of games) {
-    lay(join(gamesDir, game), join(folder, game), ['proof', 'c']);
-    if (existsSync(join(gamesDir, game, 'c'))) lay(join(gamesDir, game, 'c'), join(folder, game, 'c'), ['proof']);
-    for (const version of [game, `${game}/c`]) {
-      const proof = join(gamesDir, version, 'proof');
-      if (existsSync(proof)) lay(proof, join(folder, version, 'proof'), []);
-      if (behind.has(version)) {
-        mkdirSync(join(folder, version, 'proof'), { recursive: true });
-        for (const [name, now] of Object.entries(behind.get(version))) writeFileSync(join(folder, version, 'proof', name), JSON.stringify(now));
-      }
-    }
-  }
-  return folder;
-}
-
 /** Runs the shared press sequence against the native C launcher and returns parsed trace objects. */
 export function runNativeTrace(launcher, modulesDir, work, steps = STEPS, gamesDir = join(REPO, 'games')) {
   const scriptPath = join(work, 'ui-script.txt');
@@ -332,316 +292,209 @@ export function runNativeTrace(launcher, modulesDir, work, steps = STEPS, gamesD
   return lines.map(line => JSON.parse(line));
 }
 
-const WEB_PAD_INIT = `
-  window.__pad = {
-    id: 'Standard Gamepad',
-    index: 0,
-    connected: false,
-    mapping: 'standard',
-    axes: [0, 0, 0, 0],
-    timestamp: 0,
-    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
-  };
-  Object.defineProperty(Navigator.prototype, 'getGamepads', {
-    value: () => (window.__pad.connected ? [window.__pad] : []),
-    configurable: true,
-  });
-  window.__connectPad = () => {
-    if (!window.__pad.connected) {
-      window.__pad.connected = true;
-      window.__pad.timestamp = performance.now();
-      const ev = new Event('gamepadconnected');
-      ev.gamepad = window.__pad;
-      window.dispatchEvent(ev);
-    }
-  };
-  window.__padPulse = async (btnIndex) => {
-    window.__connectPad();
-    window.__pad.buttons[btnIndex].pressed = true;
-    window.__pad.buttons[btnIndex].value = 1;
-    window.__pad.timestamp = performance.now();
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.__pad.buttons[btnIndex].pressed = false;
-    window.__pad.buttons[btnIndex].value = 0;
-    window.__pad.timestamp = performance.now();
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  };
-`;
+// a game held at its third frame, with its Settings open
+const IN_GAME = ['--headless', '--hold-key', 'H', '--frames', '3'];
 
-// Leaves only GAMES in the website's rows, and the systems they're for, once the page is read and before the
-// launcher's own script reads them: a module runs after the document turns interactive.
-const WEB_ONLY_GAMES = `
-  document.addEventListener('readystatechange', () => {
-    if (document.readyState !== 'interactive') return;
-    const kept = new Set(${JSON.stringify(GAMES.map(id => `${id}-dreamport`))});
-    for (const row of [document, ...[...document.querySelectorAll('template')].map(template => template.content)]) {
-      for (const slot of row.querySelectorAll('.slot[data-game]')) if (!kept.has(slot.dataset.game)) slot.remove();
-      const systems = new Set([...row.querySelectorAll('.slot[data-of]')].map(slot => slot.dataset.of));
-      for (const slot of row.querySelectorAll('.slot[data-system]')) if (!systems.has(slot.dataset.system)) slot.remove();
-    }
-  });
-`;
+/** The screens compared as pictures: the launcher's words, the keys pressed one a frame, and which dump it's the last frame of. */
+export const PICTURES = [
+  { name: 'systems-light', dump: 'catalog', keys: '........' },
+  { name: 'systems-dark', dump: 'catalog', keys: '........', theme: 'dark' },
+  { name: 'game-light', dump: 'catalog', keys: '.'.repeat(12), words: ['--open', 'game/sonic-advance'] },
+  { name: 'game-early-dark', dump: 'catalog', keys: '.'.repeat(12), words: ['--open', 'game/the-sims'], theme: 'dark' },
+  { name: 'make-light', dump: 'catalog', keys: '.'.repeat(12), words: ['--open', 'make/ghosts-n-goblins'] },
+  { name: 'settings-light', dump: 'settings', keys: '........', words: ['--settings'] },
+  { name: 'settings-dark', dump: 'settings', keys: 'DDDDDDDD', words: ['--settings'], theme: 'dark' },
+  { name: 'about-light', dump: 'about', keys: '........', words: ['--about'] },
+  { name: 'profile-light', dump: 'profile', keys: '........', words: ['--show-profile'] },
+  { name: 'phone-light', dump: 'catalog', keys: '........', words: ['--input-mode', 'touch'], size: '390x844' },
+  { name: 'phone-settings-light', dump: 'settings', keys: '........', words: ['--settings', '--input-mode', 'touch'], size: '390x844' },
+  // in a game: its Settings, in each of its tabs
+  ...[['play', 'DD..'], ['states', `]${'.'.repeat(20)}`], ['display', `]${'.'.repeat(20)}]${'.'.repeat(20)}`], ['extras', `TA${'.'.repeat(20)}`]].flatMap(([tab, keys]) => (
+    ['light', 'dark'].map(theme => ({ name: `in-game-${tab}-${theme}`, dump: 'pause', keys, words: IN_GAME, game: true, theme })))),
+  { name: 'in-game-phone', dump: 'pause', keys: 'DD..', words: [...IN_GAME, '--input-mode', 'touch'], game: true, size: '390x844' },
+];
 
-const PAD_INDEX = {
-  a: 0, b: 1, x: 2, y: 3,
-  lb: 4, l: 4, rb: 5, r: 5,
-  back: 8, select: 8, start: 9,
-  r3: 11, rs: 11,
-  up: 12, down: 13, left: 14, right: 15,
+// A game of the project's own, for what only shows while one plays: nobody's copy is needed for it.
+const MADE_UP = 'parity-game', COPY = Buffer.from('A MADE-UP CARTRIDGE');
+const MADE_UP_C = `#include "console.h"
+#include "page.h"
+#include <stdint.h>
+static uint32_t frames;
+EXPORT("dp_vblank_keys") void dp_vblank_keys(uint32_t keys) { (void)keys; }
+EXPORT("dp_sound_output") void dp_sound_output(int rate, int raw) { (void)rate; (void)raw; }
+EXPORT("dp_extra_set") void dp_extra_set(uint32_t index, int32_t on) { (void)index; (void)on; }
+void game_start(void) { frames = 0; }
+void game_step(uint32_t buttons) { (void)buttons; frames++; }
+void game_draw(void) {
+  uint32_t *px = kit_screen(SCREEN_W, SCREEN_H);
+  for (int i = 0; i < SCREEN_W * SCREEN_H; i++) px[i] = 0xFF102030u + (uint32_t)(i % SCREEN_W) * 2u;
+}
+void game_sound(float *left, float *right, int count) { for (int i = 0; i < count; i++) left[i] = right[i] = 0.0f; }
+`;
+const MADE_UP_META = {
+  gameId: MADE_UP, title: 'Parity Dreamport', consoleId: 'gba', consoleName: 'Game Boy Advance',
+  screenWidth: 64, screenHeight: 48, frameTicks: 1, frameClock: 60, soundRate: 48000, hasTouch: false, usesDisc: false,
+  buttons: ['A', 'B', 'L', 'R', 'SELECT', 'START', 'UP', 'DOWN', 'LEFT', 'RIGHT'],
+  copies: [{
+    id: 'main', label: 'Made-up cartridge', kind: 'cartridge', required: true, extensions: '.gba', maxBytes: 1 << 20,
+    versions: [{ name: 'Made-up', sha1: createHash('sha1').update(COPY).digest('hex'), title: 'PARITY', code: 'PA', sizeBytes: COPY.length }],
+  }],
+  extras: [{ id: 'extra', name: 'An extra', description: 'A made-up extra.', needsCopy: null, defaultOn: false }],
+  hasExtraSet: true, hasViewSet: false,
 };
 
-function keyDescriptor(key) {
-  const special = {
-    ArrowUp: { key: 'ArrowUp', code: 'ArrowUp' },
-    ArrowDown: { key: 'ArrowDown', code: 'ArrowDown' },
-    ArrowLeft: { key: 'ArrowLeft', code: 'ArrowLeft' },
-    ArrowRight: { key: 'ArrowRight', code: 'ArrowRight' },
-    Enter: { key: 'Enter', code: 'Enter', text: '\r' },
-    Escape: { key: 'Escape', code: 'Escape' },
-    Home: { key: 'Home', code: 'Home' },
-    End: { key: 'End', code: 'End' },
-    Tab: { key: 'Tab', code: 'Tab' },
-    Backspace: { key: 'Backspace', code: 'Backspace' },
-    PageUp: { key: 'PageUp', code: 'PageUp' },
-    PageDown: { key: 'PageDown', code: 'PageDown' },
-    Space: { key: ' ', code: 'Space', text: ' ' },
-    '/': { key: '/', code: 'Slash', text: '/' },
-    '[': { key: '[', code: 'BracketLeft', text: '[' },
-    ']': { key: ']', code: 'BracketRight', text: ']' },
-  };
-  if (special[key]) return special[key];
-  if (key.length === 1 && /[a-z]/i.test(key)) {
-    return { key: key.toLowerCase(), code: `Key${key.toUpperCase()}`, text: key.toLowerCase() };
+// the words both are started with for a picture, with where each has its files
+const wordsOf = (picture, at, dump) => [
+  ...(picture.game ? [at.game, at.copy, '--no-remember'] : ['--modules-dir', at.modules]), '--allow-unsigned', '--draw-menus', 'processor',
+  '--ui-size', picture.size ?? `${PARITY_WIDTH}x${PARITY_HEIGHT}`, '--theme', picture.theme ?? 'light', '--entries-dir', at.entries,
+  '--media-dir', at.media, '--profile', at.profile, ...(picture.words ?? []), `--dump-${picture.dump}`, dump, '--ui-keys', picture.keys,
+];
+const QUIET = { SDL_VIDEODRIVER: 'dummy', SDL_AUDIODRIVER: 'dummy', SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT: '0x0000/0x0000' };
+
+// the last frame of a dump: each frame is its width, its height, then its pixels
+function lastOf(bytes, name) {
+  let at = 0, last = null;
+  while (at + 8 <= bytes.length) {
+    const width = bytes.readUInt32LE(at), height = bytes.readUInt32LE(at + 4), size = width * height * 4;
+    if (!size || at + 8 + size > bytes.length) throw new Error(`${name}'s dump is not whole frames`);
+    last = { width, height, rgba: Uint8Array.from(bytes.subarray(at + 8, at + 8 + size)) };
+    at += 8 + size;
   }
-  return { key, code: key };
+  if (!last) throw new Error(`${name}'s dump holds no frame`);
+  for (let i = 3; i < last.rgba.length; i += 4) last.rgba[i] = 255;
+  return last;
 }
 
-async function settleWeb(page) {
-  await page.evaluate(`(async () => {
-    const wait = ms => new Promise(r => setTimeout(r, ms));
-    const row = document.getElementById('row');
-    if (row && (row.classList.contains('out-l') || row.classList.contains('out-r') ||
-                row.classList.contains('in-l') || row.classList.contains('in-r'))) {
-      await wait(240);
-    }
-    for (let pass = 0; pass < 8; pass++) {
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      if (row && (row.classList.contains('out-l') || row.classList.contains('out-r') ||
-                  row.classList.contains('in-l') || row.classList.contains('in-r'))) {
-        await wait(220);
-        continue;
-      }
-      const finite = document.getAnimations({ subtree: true }).filter(a => {
-        const t = a.effect?.getComputedTiming?.();
-        return t && t.iterations !== Infinity && a.playState === 'running';
-      });
-      if (!finite.length) break;
-      await Promise.allSettled(finite.map(a => a.finished));
-    }
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-  })()`);
-}
-
-async function readWebState(page, stepIndex) {
-  return page.evaluate(`((step) => {
-    const root = document.documentElement;
-    const launcher = document.getElementById('launcher');
-    const view = launcher?.dataset.view || 'catalog';
-    const openDlg = document.querySelector('dialog[open]');
-    const tab = document.querySelector('#launcher .tabs .tab[aria-selected="true"]')?.dataset.filter || launcher?.dataset.filter || 'dreamports';
-    const searchInput = document.getElementById('search-input');
-    const searchBox = document.getElementById('search');
-    const searchOpen = !!(searchBox && !searchBox.hidden);
-    const searchQuery = searchOpen ? (searchInput?.value ?? '') : '';
-    const sysHead = document.getElementById('sys-head');
-    let system = null;
-    if (sysHead && !sysHead.hidden) {
-      const title = document.getElementById('sys-name')?.textContent?.trim();
-      const tmpl = document.getElementById('slots-' + tab);
-      const match = tmpl ? [...tmpl.content.querySelectorAll('.slot[data-system]')].find(el => el.dataset.title === title) : null;
-      system = match?.dataset.system ?? null;
-    }
-    const rowSlots = [...document.querySelectorAll('#row .slot')];
-    const slotCount = rowSlots.length || 1;
-    const selSlot = rowSlots.find(s => s.classList.contains('is-sel')) ?? rowSlots[0] ?? null;
-    let selectedKind = 'empty';
-    let selectedId = null;
-    if (selSlot) {
-      if (selSlot.dataset.system) {
-        selectedKind = 'system';
-        selectedId = selSlot.dataset.system;
-      } else if (selSlot.dataset.game) {
-        selectedKind = 'game';
-        selectedId = selSlot.dataset.game.replace(/-dreamport$/, '');
-      } else if (selSlot.dataset.href) {
-        selectedKind = 'start';
-        selectedId = 'start';
-      }
-    }
-    const game = (view === 'inspect' || view === 'make' || view === 'achievements')
-      ? ((openDlg?.dataset.game ?? '').replace(/-dreamport$/, '') || null)
-      : null;
-    let extraIndex = null;
-    if (view === 'inspect' && openDlg) {
-      const tabs = [...openDlg.querySelectorAll('.x-row [role="tab"]')];
-      if (tabs.length) extraIndex = Math.max(0, tabs.findIndex(t => t.getAttribute('aria-selected') === 'true'));
-    }
-    let othersOpen = null;
-    if (view === 'make' && openDlg) {
-      const fold = openDlg.querySelector('details.mk-others');
-      if (fold) othersOpen = fold.classList.contains('is-open') || fold.open;
-    }
-    const aboutSection = view === 'about'
-      ? (document.querySelector('#card-about .about-nav a[aria-current="true"]')?.dataset.sec ?? 'dreamport')
-      : null;
-    const hasChoices = view === 'settings'
-      ? !(document.getElementById('forget-wrap')?.hidden ?? true)
-      : null;
-    const ls = (k) => {
-      try { return localStorage.getItem('dreamports:' + k); } catch { return null; }
-    };
-    const isDark = root.dataset.theme ? root.dataset.theme === 'dark' : false;
-    return {
-      step,
-      screen: view,
-      input: root.dataset.input || 'keys',
-      sound: document.getElementById('btn-sound')?.getAttribute('aria-checked') === 'true',
-      theme: isDark ? 'dark' : 'light',
-      motion: root.dataset.motion === 'calm' ? 'calm' : 'full',
-      early: ls('unfinished') === 'show',
-      transition: ls('transition') || 'pixels',
-      logoPose: ls('logo-pose') || 'leap',
-      logoColour: ls('logo-colour') || 'deep',
-      tab,
-      system,
-      searchOpen,
-      searchQuery,
-      selectedKind,
-      selectedId,
-      slotCount,
-      game,
-      extraIndex,
-      othersOpen,
-      aboutSection,
-      hasChoices,
-    };
-  })(${stepIndex})`);
-}
-
-/** Runs the shared press sequence against the built website in headless Chrome and returns traces. */
-export async function runWebTrace(distDir, work, steps = STEPS) {
-  if (!existsSync(join(distDir, 'index.html'))) {
-    throw new Error(`${distDir}/index.html does not exist: run npm run build first`);
-  }
+/**
+ * The site's launcher in headless Chrome, with the site's files as its disk, the games compared and the made-up one:
+ * { run(words, files), close() }, where `run` starts it with `words` and gives the last frame of, or all of, `back`.
+ */
+async function openSite(work, games, madeUpWasm, program) {
+  const disk = await webDisk({ gamesDir: games, only: GAMES });
+  const text = JSON.stringify(disk.text);
+  const scripts = join(HERE, 'web');
   const server = await serveRepository({
-    root: distDir,
-    answer: async (_req, res, path) => {
-      if (path === '/api/me') {
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({ player: null }));
-        return true;
-      }
-      return false;
+    async answer(_request, response, path) {
+      const [type, body] = path === '/' ? ['text/html', '<!doctype html><style>body { margin: 0 } canvas { display: block; width: 100vw; height: 100vh }</style><canvas></canvas>']
+        : path === '/disk.json' ? ['application/json', text]
+        : path === '/launcher.wasm' ? ['application/wasm', readFileSync(program)]
+        : path === '/game.wasm' ? ['application/wasm', readFileSync(madeUpWasm)]
+        : /^\/web\/[a-z]+\.js$/.test(path) ? ['text/javascript', readFileSync(join(scripts, path.slice(5)))] : [];
+      if (!type) return false;
+      response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      response.end(body);
+      return true;
     },
   });
-  const page = await openChrome({ profile: join(work, 'chrome'), headless: true, fresh: true, controllers: true });
-  try {
-    await page.send('Emulation.setDeviceMetricsOverride', {
-      width: PARITY_WIDTH,
-      height: PARITY_HEIGHT,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
-    await page.send('Emulation.setEmulatedMedia', {
-      media: 'screen',
-      features: [
-        { name: 'prefers-color-scheme', value: 'light' },
-        { name: 'prefers-reduced-motion', value: 'no-preference' },
-      ],
-    });
-    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: WEB_PAD_INIT });
-    await page.send('Page.addScriptToEvaluateOnNewDocument', { source: WEB_ONLY_GAMES });
-    await go(page, `${server.url}/`);
-    await until(page, `document.getElementById('launcher')?.classList.contains('is-laid')`, 'launcher layout', 10_000);
-    await settleWeb(page);
-
-    const states = [await readWebState(page, 0)];
-    for (let i = 0; i < steps.length; i++) {
-      const s = steps[i];
-      if (s.kind === 'key') {
-        const d = keyDescriptor(s.key);
-        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', ...d });
-        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: d.key, code: d.code });
-      } else if (s.kind === 'text') {
-        for (const ch of s.text) {
-          const code = /[a-z]/i.test(ch) ? `Key${ch.toUpperCase()}` : undefined;
-          await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, ...(code ? { code } : {}), text: ch });
-          await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch, ...(code ? { code } : {}) });
+  const page = await openChrome({ profile: join(work, 'chrome'), headless: true, fresh: true, webgl: true });
+  await go(page, `${server.url}/`);
+  return {
+    async run(words, { files = {}, back, last = false }) {
+      // the window is the size the words ask for, as the computer's is
+      const [width, height] = words[words.indexOf('--ui-size') + 1].split('x').map(Number);
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+      const got = await page.evaluate(`(async () => {
+        const { runLauncher } = await import('/web/launcher.js');
+        window.program ??= await WebAssembly.compileStreaming(fetch('/launcher.wasm'));
+        window.disk ??= await fetch('/disk.json').then(answer => answer.json());
+        const said = [];
+        const run = await runLauncher({
+          canvas: document.querySelector('canvas'), program, args: ${JSON.stringify(words)}, env: ${JSON.stringify(QUIET)},
+          games: () => '/game.wasm', say: line => said.push(line), ask: () => Promise.reject(new Error('nothing is asked of a server here')),
+          setup(files) {
+            for (const [path, text] of disk) files.put(path, text);
+            for (const [path, text] of Object.entries(${JSON.stringify(files)})) files.put(path, text);
+            for (const folder of ['/profile', '/tmp', '/out']) files.folder(folder);
+          },
+        });
+        const code = await run.over, file = run.files.get(${JSON.stringify(back)});
+        if (code || !file?.bytes) return { said: said.slice(-20).join('\\n'), code };
+        let bytes = file.bytes.slice(0, file.size);
+        if (${last}) {
+          const sizes = new DataView(bytes.buffer);
+          bytes = bytes.subarray(bytes.length - 8 - sizes.getUint32(0, true) * sizes.getUint32(4, true) * 4);
         }
-      } else if (s.kind === 'pad') {
-        const idx = PAD_INDEX[s.button];
-        if (idx === undefined) throw new Error(`unknown pad button: ${s.button}`);
-        await page.evaluate(`window.__padPulse(${idx})`);
-      } else if (s.kind === 'mouse') {
-        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: s.x, y: s.y });
-        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: s.x, y: s.y, button: 'left', clickCount: 1 });
-        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: s.x, y: s.y, button: 'left', clickCount: 1 });
-      }
-      await settleWeb(page);
-      states.push(await readWebState(page, i + 1));
-    }
-    return states;
-  } finally {
-    await page.close();
-    await server.close();
-  }
+        const url = await new Promise(done => { const reader = new FileReader(); reader.onload = () => done(reader.result); reader.readAsDataURL(new Blob([bytes])); });
+        return { bytes: url.slice(url.indexOf(',') + 1) };
+      })()`);
+      if (got?.bytes === undefined) throw new Error(`the site's launcher ended with ${got?.code}: ${words.join(' ')}\n${got?.said}`);
+      return Buffer.from(got.bytes, 'base64');
+    },
+    async close() {
+      await page.close();
+      await server.close();
+    },
+  };
 }
 
-/** Compares every step between the native C launcher and the website launcher. */
+/** Plays the presses in both launchers and draws the pictures in both. `diffs` and `pictures` say what isn't the same. */
 export async function checkParity({
   launcher = null,
-  distDir = join(REPO, 'dist'),
+  program = null,
   gamesDir = join(REPO, 'games'),
   work = join(LOCAL, 'tmp', 'launcher-parity'),
   steps = STEPS,
+  pictures = PICTURES,
 } = {}) {
   rmSync(work, { recursive: true, force: true });
   mkdirSync(work, { recursive: true });
+  const native = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
+  const games = gamesAsTheyAre(gamesDir, work), modules = buildRepoStubModules(work, games);
+  // with no recordings by it, as the site's has none here: the computer's looks for them beside the games' folder
+  const alone = join(work, 'alone', 'games');
+  mkdirSync(dirname(alone));
+  symlinkSync(games, alone, 'junction');
+  const kit = cKit('made-up'), source = join(work, 'parity-game.c'), copy = join(work, 'parity.gba');
+  const module = join(work, `${MADE_UP}${sharedLibExt()}`), wasm = join(work, 'game.wasm');
+  writeFileSync(source, MADE_UP_C);
+  writeFileSync(copy, COPY);
+  await buildModule([...kit.launcherHost.direct, source], module, { folders: kit.folders, meta: MADE_UP_META });
+  await buildWasm([...kit.sources, source], wasm, { folders: kit.folders });
+  const page = program ?? await buildWebLauncher(join(work, 'launcher.wasm'), { more: [MADE_UP_META] });
+  const nativeStates = runNativeTrace(native, modules, work, steps, games);
+  const site = await openSite(work, games, wasm, page);
+  const diffs = [], off = [];
+  let webStates;
   try {
-    const program = launcher ?? buildLauncher(join(work, process.platform === 'win32' ? 'dreamports-launcher.exe' : 'dreamports-launcher'));
-    const games = gamesAsTheyAre(gamesDir, work);
-    const modulesDir = buildRepoStubModules(work, games);
-    const nativeStates = runNativeTrace(program, modulesDir, work, steps, games);
-    const webStates = await runWebTrace(distDir, work, steps);
-    assert.equal(nativeStates.length, steps.length + 1, `native trace count (${nativeStates.length}) != ${steps.length + 1}`);
-    assert.equal(webStates.length, steps.length + 1, `web trace count (${webStates.length}) != ${steps.length + 1}`);
-    const diffs = [];
-    for (let i = 0; i <= steps.length; i++) {
-      const nat = nativeStates[i];
-      const web = webStates[i];
-      const stepLabel = i === 0 ? 'initial' : steps[i - 1].label;
-      for (const field of Object.keys(web)) {
-        if (nat[field] !== web[field]) {
-          diffs.push({ step: i, label: stepLabel, field, native: nat[field], web: web[field] });
-        }
+    const at = { modules: '/modules', entries: '/modules', media: '/none', profile: '/profile', game: `/modules/${MADE_UP}.so`, copy: '/parity.gba' };
+    const trace = await site.run(['--allow-unsigned', '--ui-size', `${PARITY_WIDTH}x${PARITY_HEIGHT}`, '--system-theme', 'light', '--modules-dir', at.modules,
+      '--media-dir', at.media, '--profile', at.profile, '--ui-script', '/script.txt', '--trace-ui', '/out/trace'], { files: { '/script.txt': serializeScript(steps) }, back: '/out/trace' });
+    webStates = trace.toString().trim().split('\n').map(line => JSON.parse(line));
+    writeFileSync(join(work, 'site-trace.jsonl'), trace);
+    assert.equal(nativeStates.length, steps.length + 1, 'the computer\'s launcher says its state after every press');
+    assert.equal(webStates.length, steps.length + 1, 'and the site\'s does too');
+    for (const [i, one] of nativeStates.entries()) {
+      for (const field of new Set([...Object.keys(one), ...Object.keys(webStates[i])])) {
+        if (JSON.stringify(one[field]) !== JSON.stringify(webStates[i][field])) diffs.push({ step: i, label: i ? steps[i - 1].label : 'initial', field, native: one[field], web: webStates[i][field] });
       }
     }
-    return { total: steps.length + 1, diffs, nativeStates, webStates };
+    for (const picture of pictures) {
+      const dump = join(work, `${picture.name}.bin`), profile = join(work, `profile-${picture.name}`);
+      const done = spawnSync(native, wordsOf(picture, { modules, entries: alone, media: join(work, 'no-media'), profile, game: module, copy }, dump),
+        { cwd: work, encoding: 'utf8', timeout: 60_000, maxBuffer: 1 << 26, env: { ...process.env, ...QUIET } });
+      if (done.status !== 0) throw new Error(`the computer's launcher ended with ${done.status ?? done.signal} at ${picture.name}:\n${done.stderr || done.stdout}`);
+      const here = lastOf(readFileSync(dump), picture.name);
+      rmSync(dump);
+      const there = lastOf(await site.run(wordsOf(picture, at, '/out/dump'), { files: { '/parity.gba': COPY.toString() }, back: '/out/dump', last: true }), picture.name);
+      const found = compare(there, here);
+      if (found.same) continue;
+      writeFileSync(join(work, `${picture.name}.computer.png`), png(here.width, here.height, here.rgba));
+      writeFileSync(join(work, `${picture.name}.site.png`), png(there.width, there.height, there.rgba));
+      if (found.where) writeFileSync(join(work, `${picture.name}.where.png`), png(here.width, here.height, found.where));
+      off.push({ name: picture.name, different: found.different });
+    }
   } finally {
-    // caller may inspect work on failure; clean on CLI success below
+    await site.close();
   }
+  return { total: steps.length + 1, diffs, pictures: off, nativeStates, webStates };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const work = join(LOCAL, 'tmp', 'launcher-parity');
-  const { total, diffs } = await checkParity({ work });
-  if (diffs.length) {
-    console.error(`DIFF: ${diffs.length} field mismatches across ${total} states:`);
-    for (const d of diffs.slice(0, 20)) {
-      console.error(`  step ${d.step} (${d.label}) .${d.field}: native=${JSON.stringify(d.native)} web=${JSON.stringify(d.web)}`);
-    }
-    process.exit(1);
-  }
+  const { total, diffs, pictures } = await checkParity({ work });
+  for (const d of diffs.slice(0, 20)) console.error(`DIFF step ${d.step} (${d.label}) .${d.field}: computer=${JSON.stringify(d.native)} site=${JSON.stringify(d.web)}`);
+  for (const p of pictures) console.error(`DIFF ${p.name}: ${p.different < 0 ? 'another size' : `${p.different} pixels`}, see ${join(work, p.name)}.where.png`);
+  if (diffs.length || pictures.length) process.exit(1);
   rmSync(work, { recursive: true, force: true });
-  console.log(`ok   all ${total} launcher states match 1:1 (key, controller, mouse, text)`);
+  console.log(`ok   the same after each of ${total - 1} presses, and ${PICTURES.length} screens the same`);
 }

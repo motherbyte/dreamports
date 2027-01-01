@@ -2475,6 +2475,66 @@ dialog.card[open] {
   }
 }
 
+/* ---------- The launcher itself, over the page's text (Launcher.astro) ---------- */
+
+.launcher-screen {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  outline: 0;
+  touch-action: none;
+}
+
+:root.is-launcher .launcher-screen {
+  display: block;
+}
+
+:root.is-launcher.is-shown .launcher-screen {
+  opacity: 1;
+}
+
+/* the page's text stays for who reads it aloud, out of sight */
+:root.is-launcher .launcher {
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+:root.is-launcher body {
+  min-height: 100%;
+  background: var(--page-glow), var(--page);
+}
+
+/* and the mark keeps the place while the launcher is on its way, if that takes long enough to wonder about */
+.launcher-wait {
+  display: none;
+}
+
+:root.is-launcher:not(.is-shown) .launcher-wait {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  animation: launcher-wait 0.4s 0.7s ease-out forwards;
+}
+
+.launcher-wait .mark {
+  width: 64px;
+  height: 64px;
+}
+
+@keyframes launcher-wait {
+  to {
+    opacity: 1;
+  }
+}
+
 /* ---------- Without JavaScript: the row is a plain list of games, and cards are pages ---------- */
 
 :root:not(.js) .row {

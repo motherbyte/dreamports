@@ -24,6 +24,6 @@ const { share, title } = game.data;
 const image = share ? { src: share, width: 1200, height: 630, alt: `${title}, from the maker’s own recording` } : undefined;
 ---
 
-<Base title={`${title} · Achievements`} description={`Every achievement in ${title}, and which ones you’ve earned.`} image={image}>
+<Base launcher title={`${title} · Achievements`} description={`Every achievement in ${title}, and which ones you’ve earned.`} image={image}>
   <Launcher filter={filterFor(game.data.kind).key} selected={game.id} open="achievements" />
 </Base>
