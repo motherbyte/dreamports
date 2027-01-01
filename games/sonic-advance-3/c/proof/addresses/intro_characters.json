@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "Task_IntroCharacterStart": "080A3D19",
+    "TaskDestructor_IntroCharacter": "080A4055",
+    "sIntroCharacters": "080D961C"
+  }
+}
