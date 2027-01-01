@@ -1,6 +1,12 @@
 {
   "addresses": {
+    "Task_IntroTitle": "080A2379",
+    "CreateIntroEnd": "080A2D85",
+    "LeaveIntro": "0808AA69",
     "Task_LogosStart": "080A21AD",
-    "TaskDestructor_IntroScene": "080A2975"
+    "TaskDestructor_IntroScene": "080A2975",
+    "gHBlankCopySize": "03003F30",
+    "gHBlankCopyTarget": "03003C5C",
+    "gBgOffsetsHBlankPrimary": "03002B84"
   }
 }
