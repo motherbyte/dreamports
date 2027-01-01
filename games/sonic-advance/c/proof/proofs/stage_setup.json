@@ -7,13 +7,18 @@
     ["0803DC50","bytes","22b47a53c8a7288d","00ac3c9f24b1889f"],
     ["08046C84","bytes","1af93363eb72728e","b58893871272e0e2"],
     ["0804BFF8","bytes","9db36c0c8903c0c5","d29d186841d28b09"],
+    ["0804C18C","memory","86e5d2d2dfbfc5f8","8eb9b434201ec97f",2000],
     ["0804C2B4","bytes","f9903436fc0f6a85","fef393700ecd4f46"],
     ["0804C398","bytes","1a8a4e9a3a402c3d","88faace0997fac8e"],
     ["0804C3C8","bytes","f7ce215de9c6a871","ea8eb4c79324b500"],
+    ["0804C3D8","memory","ed60b5cd4b3e40b3","c2a95db7d3bd6a59",2000],
+    ["0804C564","memory","98530ccfa1561da3","28c196de91bcf6b8",2000],
     ["0804C5A4","bytes","45d28d30a39f8a80","59cd5b5ef6102612"],
     ["0804C634","bytes","5e5adbde44f6ea47","46a9643e5e8e60c7"],
     ["0804C8DC","bytes","c1693243e0d181ae","bb05e5d17b6d3760"],
+    ["0804C92C","memory","2b5283e46b6298d1","b3a975cbaa2a31f2",2000],
     ["0804C9A0","bytes","010832d80692b6a6","a3eba7f984586cc2"],
+    ["0804D02C","memory","f8ab623c1a3c6b05","83452e40d0b66809",2000],
     ["0804D108","bytes","7bd4b847e1e851ab","dbec72deef1bed6a"]
   ],
   "starts": [
