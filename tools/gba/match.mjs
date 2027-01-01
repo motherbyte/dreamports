@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { loadClang } from '../lib/clang.mjs';
+import { inOwnFolder } from '../lib/own-build.mjs';
 import { LOCAL } from '../lib/paths.mjs';
 import { inOrder } from '../lib/stretches.mjs';
 import { namesOf } from '../portmap.mjs';
@@ -409,8 +410,11 @@ function writeMatchCache(file, assembly) {
  * Builds `file` with the console's compiler, as match does, in `work` (<work>.i and <work>.s), and assembles what it
  * wrote: { made, assembly }, `made` as the tools' assembler gives it (thumb.mjs), or { error }, what went wrong.
  */
-export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, files = null }) {
-  mkdirSync(dirname(work), { recursive: true });
+export async function compileFile(given) {
+  return inOwnFolder(given.work, work => compileIn({ ...given, work }));
+}
+
+async function compileIn({ file, root = dirname(file), includes = [dirname(file)], compiler, work, files = null }) {
   let preprocessed;
   try {
     preprocessed = await preprocess(file, root, includes, { files });
@@ -423,7 +427,7 @@ export async function compileFile({ file, root = dirname(file), includes = [dirn
   try {
     const st = statSync(bin);
     const key = createHash('sha1')
-      .update(JSON.stringify([compiler.name, compiler.flags, st.size, Math.trunc(st.mtimeMs)]))
+      .update(JSON.stringify(['own folder', compiler.name, compiler.flags, st.size, Math.trunc(st.mtimeMs)]))
       .update('\0')
       .update(preprocessed)
       .digest('hex');

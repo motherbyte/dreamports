@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname } from 'node:path';
+import { inOwnFolder } from '../lib/own-build.mjs';
 import { compilerPath } from './agbcc.mjs';
 import { preprocess } from './match.mjs';
 import { typesOf } from './stack-map.mjs';
@@ -85,10 +86,13 @@ export async function typesOfFile({ file, root, includes, compiler, work, files 
       }
     } catch {}
   }
-  writeFileSync(`${work}.i`, input);
-  const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
-  if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging records.` };
-  const parsed = typesOf(readFileSync(`${work}.s`, 'utf8'));
+  const records = await inOwnFolder(work, own => {
+    writeFileSync(`${own}.i`, input);
+    const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${own}.s`, `${own}.i`], { encoding: 'utf8' });
+    return cc.error || cc.status !== 0 ? null : readFileSync(`${own}.s`, 'utf8');
+  });
+  if (records === null) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging records.` };
+  const parsed = typesOf(records);
   try {
     writeFileSync(cacheFile, JSON.stringify({ key, values: [...parsed.values], structs: [...parsed.structs] }));
   } catch {}
