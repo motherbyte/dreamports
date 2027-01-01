@@ -188,6 +188,7 @@ typedef struct dp_catalog_ui {
   int search_in_results;
   char search_query[64];
   int early_dreamports;
+  char open_id[128]; /* the game dp_catalog_ui_open_page opened, in the row even when early */
   dp_motion_pref motion;
   dp_logo_pose logo_pose;
   dp_logo_colour logo_colour;
@@ -500,6 +501,9 @@ int dp_catalog_ui_step_input(
  * active tab, and matching `game_id`.
  */
 void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat);
+
+/** Opens the page of a game by its number in `cat`, in the Make row when `make`; only that row when `game` is -1. */
+void dp_catalog_ui_open_page(dp_catalog_ui *ui, const dp_catalog *cat, int game, int make);
 
 /**
  * Describes the active catalog row for canonical parity tracing:

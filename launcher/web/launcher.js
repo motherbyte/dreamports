@@ -16,7 +16,7 @@ const LONG = 4;
  * `program` is the launcher's WebAssembly, compiled. `games(id)` is where a game's own is. `setup(files)` puts the
  * files it starts with in place. Ends with the number the launcher ended with.
  */
-export async function runLauncher({ canvas, program, args, env = {}, games, setup = () => {}, kept = null, say = (line, fd) => (fd === 2 ? console.warn(line) : console.log(line)), ...more }) {
+export async function runLauncher({ canvas, program, args, env = {}, games, setup = () => {}, kept = null, saved, say = (line, fd) => (fd === 2 ? console.warn(line) : console.log(line)), ...more }) {
   let own = null, files = null, now = null, inside = 0;
   const memory = () => own.memory.buffer;
   const [NORMAL, LEAVING] = [0, 1];
@@ -89,7 +89,7 @@ export async function runLauncher({ canvas, program, args, env = {}, games, setu
   const held = createGames({ url: games, own: () => own, wait });
   const call = held.imports.call;
   held.imports.call = (...all) => { inside++; try { return call(...all); } finally { inside--; } };
-  files = createFiles({ args: ['dreamports', ...args], env, memory, wait, kept, say });
+  files = createFiles({ args: ['dreamports', ...args], env, memory, wait, kept, saved, say });
   await setup(files);
   const { page, tell } = createPage({ canvas, memory, wait, files: () => files, ...more });
   own = (await WebAssembly.instantiate(program, { page, thread: threads, game: held.imports, wasi_snapshot_preview1: files.wasi })).exports;

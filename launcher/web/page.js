@@ -47,7 +47,7 @@ void main() {
 }`;
 
 /** `canvas` fills the page. `memory()`, `wait` and `files` are as launcher.js has them. */
-export function createPage({ canvas, memory, wait, files, sound = new URL('./sound.js', import.meta.url), ask = fetch.bind(globalThis), open = url => globalThis.open(url, '_blank', 'noopener') }) {
+export function createPage({ canvas, memory, wait, files, place = () => {}, shown = () => {}, sound = new URL('./sound.js', import.meta.url), ask = fetch.bind(globalThis), open = url => globalThis.open(url, '_blank', 'noopener') }) {
   const text = at => {
     const all = new Uint8Array(memory());
     return words.decode(all.slice(at, all.indexOf(0, at)));
@@ -280,7 +280,7 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
   }, { passive: false });
   let picks = 0;
   const hold = async file => {
-    const path = `/picked/${++picks}/${file.webkitRelativePath || file.name}`;
+    const path = `/picked/${Date.now().toString(36)}-${++picks}/${file.webkitRelativePath || file.name}`;
     // a cartridge is small enough to have at hand; a disc is read where it lies
     if (file.size <= 64 << 20) files().put(path, new Uint8Array(await file.arrayBuffer()));
     else files().blob(path, file);
@@ -359,7 +359,7 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
     choose.click();
   }
 
-  let answer = new Uint8Array(0), lastFrame = 0;
+  let unseen = true, answer = new Uint8Array(0), lastFrame = 0;
   measure();
   happened.length = 0;
   const page = {
@@ -383,6 +383,7 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
       }));
     },
     now: () => performance.now(),
+    place: at => place(text(at)),
     window_get: what => [shape.w, shape.h, shape.pw, shape.ph, shape.scale, ...shape.safe, full() ? 1 : 0, dark.matches ? 2 : 1, Math.round(shape.hz)][what] ?? 0,
     window_title(at) { document.title = text(at); },
     window_fullscreen(on) {
@@ -490,7 +491,7 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
       }
       aim(was);
     },
-    present() { gl.flush(); },
+    present() { gl.flush(); if (unseen) { unseen = false; shown(); } },
     fetch(method, url, token, accept, body, count, ms, most, size) {
       const got = wait(() => {
         const headers = { Accept: text(accept) };

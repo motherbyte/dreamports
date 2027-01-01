@@ -188,10 +188,10 @@ static const char *canonical_console_name(const char *id, const char *fallback) 
 }
 
 /* Whether a game has a place in the row shown: in Make, every Dreamport being made, and in Dreamports, all of them but
- * the early ones, until Settings show those (`shown` and the Make row in the site's launcher). */
+ * the early ones, until Settings show those. One the launcher was opened at the page of has its place too. */
 static int game_in_row(const dp_catalog_ui *ui, const dp_catalog_game *g) {
   if (ui->tab_idx == 1) return g->is_making;
-  return !g->is_early || ui->early_dreamports;
+  return !g->is_early || ui->early_dreamports || (ui->open_id[0] && strcmp(ui->open_id, g->game_id) == 0);
 }
 
 /* whether the row leaves Dreamports out (leftOut) */
@@ -8408,6 +8408,38 @@ static void open_inspect(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->open_url[0] = '\0';
   ui->copy_text[0] = '\0';
   ui->last_sound = DP_UI_SND_SELECT;
+}
+
+void dp_catalog_ui_open_page(dp_catalog_ui *ui, const dp_catalog *cat, int game, int make) {
+  if (!ui || !cat) return;
+  if ((make ? 1 : 0) != ui->tab_idx) {
+    switch_carousel_tab(ui, cat, make, 0);
+    ui->tab_anim_offset = 0.0f;
+    ui->tab_from = ui->tab_idx;
+  }
+  ui->last_sound = -1;
+  if (game < 0 || (uint32_t)game >= cat->count) return;
+  /* an early Dreamport has an address too, and its page shows at it as it does to who has them shown */
+  snprintf(ui->open_id, sizeof ui->open_id, "%s", cat->games[game].game_id);
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = collect_systems(ui, cat, systems);
+  for (int i = 0; i < sys_count; i++) {
+    if (!ci_eq_s(systems[i].id, cat->games[game].console_id)) continue;
+    ui->in_system_view = 1;
+    ui->sys_sel = i;
+    ui->filter_idx = i + 1;
+    snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[i].id);
+  }
+  ui->selected = game;
+  clamp_state(ui, cat);
+  if (ui->selected != game) return;
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  int vpos = 0;
+  (void)count_visible_games(ui, cat, ui->selected, &vpos);
+  ui->cam_x = (float)(vpos < 0 ? 0 : vpos) * (float)lay.card_step;
+  open_inspect(ui, cat);
+  ui->last_sound = -1;
 }
 
 static int catalog_request_quit(dp_catalog_ui *ui) {

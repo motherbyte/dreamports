@@ -6,21 +6,31 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { REPO } from '../../tools/lib/paths.mjs';
+import { gameModuleMeta } from '../../tools/lib/c.mjs';
+import { gameFolderFor } from '../build.mjs';
+import { buildProofSnapshot } from '../sign.mjs';
 import { webGames } from './build.mjs';
 
 /** What the launcher is started with for that disk (launcher.js). */
-export const ARGS = ['--allow-unsigned', '--modules-dir', '/modules', '--entries-dir', '/games', '--media-dir', '/public/media', '--profile', '/profile'];
+export const ARGS = ['--allow-unsigned', '--modules-dir', '/modules', '--media-dir', '/public/media', '--profile', '/profile'];
 
-/** `{ text: [[path, words]], links: [[path, address, size]] }`. */
-export function webDisk() {
-  const text = [], links = [];
+// Sonic Advance's extras by the names its page kept them under, from before #3090
+const OLD_EXTRAS = { 'sonic-advance': { 'onsoku.widescreen': 'widescreen', 'onsoku.rushBoost': 'rush-boost', 'onsoku.boostMode': 'boost-mode', 'onsoku.sa2Tricks': 'mid-air-tricks', 'onsoku.fixBugs': 'bug-fixes' } };
+
+/** `{ text: [[path, words]], links: [[path, address, size]], games }`, `games` as store.js brings over what was kept before. */
+export async function webDisk() {
+  const text = [], links = [], games = {};
   for (const id of webGames()) {
-    text.push([`/modules/${id}.so`, id], [`/games/${id}/entry.md`, readFileSync(join(REPO, 'games', id, 'entry.md'), 'utf8')]);
+    text.push([`/modules/${id}.so`, id], [`/modules/${id}.entry.md`, readFileSync(join(REPO, 'games', id, 'entry.md'), 'utf8')]);
+    const proof = buildProofSnapshot(join(REPO, 'games', id), id);
+    if (proof) text.push([`/modules/${id}.proof.json`, `${JSON.stringify(proof)}\n`]);
+    const meta = await gameModuleMeta(gameFolderFor(id));
+    games[id] = { versions: Object.fromEntries(meta.copies.flatMap(copy => copy.versions).map(version => [version.sha1, version.name])), extras: OLD_EXTRAS[id] ?? {} };
   }
   text.push(['/public/labels/labels.json', readFileSync(join(REPO, 'public/labels/labels.json'), 'utf8')]);
   for (const name of readdirSync(join(REPO, 'public/media')).sort()) {
     if (/-share\.png$/.test(name)) continue;
     links.push([`/public/media/${name}`, `/media/${name}`, statSync(join(REPO, 'public/media', name)).size]);
   }
-  return { text, links };
+  return { text, links, games };
 }

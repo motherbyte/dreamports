@@ -6,6 +6,8 @@
 
 const OK = 0, BADF = 8, EXIST = 20, INVAL = 28, ISDIR = 31, NOENT = 44, NOTDIR = 54, NOTEMPTY = 55, NOTSUP = 58, IO = 29;
 const DIR = 3, FILE = 4, CHAR = 2;
+/** The largest copy that's read whole when it's opened: any cartridge, which a game reads in the middle of a frame. */
+const WHOLE = 64 << 20;
 const utf8 = new TextEncoder(), words = new TextDecoder();
 
 const clean = path => {
@@ -24,7 +26,7 @@ const nameOf = path => path.slice(path.lastIndexOf('/') + 1);
  * until the promise is over, then gives what it came to (launcher.js). `kept` is where what it writes under /profile/
  * goes: { put(path, bytes), remove(path) }.
  */
-export function createFiles({ args, env = {}, memory, wait, kept = null, say = () => {} }) {
+export function createFiles({ args, env = {}, memory, wait, kept = null, saved = () => {}, say = () => {} }) {
   const files = new Map([['/', { dir: true, names: new Set() }]]);
   const open = new Map(), missing = new Set();
   let next = 4;
@@ -44,7 +46,10 @@ export function createFiles({ args, env = {}, memory, wait, kept = null, say = (
     return files.get(at);
   }
   /** A file whose bytes are here. */
-  const put = (path, bytes) => add(path, { bytes: typeof bytes === 'string' ? utf8.encode(bytes) : bytes, size: bytes.length });
+  const put = (path, given) => {
+    const held = typeof given === 'string' ? utf8.encode(given) : given;
+    return add(path, { bytes: held, size: held.length });
+  };
   /** A file of the site's, got when it's first opened. */
   const link = (path, url, size = 0) => add(path, { url, size });
   /** A Blob, such as the player's own copy, read where it lies. */
@@ -57,6 +62,7 @@ export function createFiles({ args, env = {}, memory, wait, kept = null, say = (
   const keeps = path => kept && path.startsWith('/profile/');
   const keep = path => {
     const file = files.get(path);
+    if (path.startsWith('/saved/') && file?.bytes && !/\.tmp/.test(path)) saved(nameOf(path), file.bytes.slice(0, file.size));
     if (keeps(path) && file?.bytes) kept.put(path, file.bytes.slice(0, file.size));
   };
 
@@ -230,8 +236,10 @@ export function createFiles({ args, env = {}, memory, wait, kept = null, say = (
         return OK;
       };
       // what's over was asked for here, so the program is still where it was, and this is asked once more
-      if (!file.url || file.bytes || how & 8) return take();
-      const got = wait(() => fetch(file.url).then(async answer => (answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null)).catch(() => null));
+      const small = file.blob?.size <= WHOLE;
+      if (!(file.url || small) || file.bytes || how & 8) return take();
+      const got = wait(() => (small ? file.blob.arrayBuffer().then(whole => new Uint8Array(whole))
+        : fetch(file.url).then(async answer => (answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null))).catch(() => null));
       if (got === undefined) return OK;
       if (!got) return IO;
       file.bytes = got;

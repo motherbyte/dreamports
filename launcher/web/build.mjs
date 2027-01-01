@@ -74,7 +74,7 @@ export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'lau
   const sources = [
     ...cFiles('launcher').filter(path => !/\/test_/.test(path) && !LEFT_OUT.has(path.split('/').at(-1))),
     ...HOST, ...cFiles('launcher/web'), ...KIT, 'web/games.c',
-  ].map(source => ({ source, object: `${source.replaceAll('/', '_')}.o`, flags: source.startsWith('kit/') ? ['-DKIT_MODULE', '-DKIT_DISC'] : [] })).concat(own);
+  ].map(source => ({ source, object: `${source.replaceAll('/', '_')}.o`, flags: source.startsWith('kit/') ? ['-DKIT_MODULE', '-DKIT_DISC'] : source === 'launcher/main.c' ? ['-Ddp_sync_begin_loopback=web_sync_begin'] : [] })).concat(own);
   const files = tree(made);
   // a file built before, from the same words, by the same compiler and with the same headers, is taken as it was
   const keep = join(LOCAL, 'launcher', 'web', 'objects');
