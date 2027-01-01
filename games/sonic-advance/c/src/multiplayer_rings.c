@@ -303,7 +303,10 @@ void RingsScatterMultipak_FlippedGravity(void) {
   s32 drawn = 0;
   s32 i;
 
+  TIME_WALK_FROM(at, 0x080415C0);
+  TIME_WALK(scatterUpOwnRuns, at, 0);
   UpdateSpriteAnimation(s);
+  TIME_WALK(scatterUpOwnRuns, at, 0);
 
   for (i = 0; i < SCATTERED_RINGS; i++) {
     s32 ringX, ringY, screenX, screenY;
@@ -311,6 +314,9 @@ void RingsScatterMultipak_FlippedGravity(void) {
     struct PlayerSpriteInfo *body;
 
     if (ring->timer == 0) {
+      TIME_WALK(scatterUpOwnRuns, at, 0);
+      TIME_WALK_TO(0x08041A7A, scatterUpOwnRuns, at, 0);
+      TIME_WALK(scatterUpOwnRuns, at, TIME_IF(SCATTER_UP_OWN_LAST, i + 1 >= SCATTERED_RINGS));
       ring++;
       continue;
     }
@@ -324,11 +330,41 @@ void RingsScatterMultipak_FlippedGravity(void) {
 
     p = &gStagePlayer;
     body = p->bodySprite;
+#ifndef MATCHING
+    {
+      struct HitboxSides *box = (struct HitboxSides *)&body->s.hitboxes[0].left;
+      u16 rings = gUnknown_03004FEC;
+
+      TIME_WALK(scatterUpOwnRuns, at,
+                TIME_IF(SCATTER_UP_OWN_ALIVE, TRUE) | TIME_IF(SCATTER_UP_OWN_TOO_SOON, ring->timer > catchable)
+                    | TIME_IF(SCATTER_UP_OWN_HELD, (s8)p->unk40 == 15) | TIME_IF(SCATTER_UP_OWN_HURT, (s16)p->unk1C != 0)
+                    | TIME_IF(SCATTER_UP_OWN_AWAY, (s8)p->unk40 == 40) | TIME_IF(SCATTER_UP_OWN_DEAD, p->moveState & 0x80)
+                    | TIME_ALONG(SCATTER_UP_OWN_ACROSS, ringX, -8, 8, p->x >> 8, box->left, box->right)
+                    | TIME_ALONG(SCATTER_UP_OWN_DOWN, ringY, -16, 0, p->y >> 8, box->top, box->bottom)
+                    | TIME_IF(SCATTER_UP_OWN_PARTNER, (s8)gUnknown_03005088 == 2));
+      if (at == 0x08041770) {
+        u32 caught = TIME_IF(SCATTER_UP_OWN_RING_RUSH, gCurrentLevel == 13)
+            | TIME_IF(SCATTER_UP_OWN_SAME_HUNDRED, Div((u16)(rings + 1), 100) == Div(rings, 100))
+            | TIME_IF(SCATTER_UP_OWN_STORY, gGameMode == 0) | TIME_IF(SCATTER_UP_OWN_COLLECTING, gGameMode == GAME_MODE_COLLECT_RINGS)
+            | TIME_IF(SCATTER_UP_OWN_OVER, (u16)(rings + 1) > 255);
+
+        TIME_WALK(scatterUpOwnRuns, at, caught);
+        if (gCurrentLevel != 13) {
+          TIME_DIV((u16)(rings + 1), 100);
+          TIME_WALK(scatterUpOwnRuns, at, caught);
+          TIME_DIV(rings, 100);
+          TIME_WALK(scatterUpOwnRuns, at, caught);
+        }
+      }
+    }
+#endif
     if (PLAYER_CAN_CATCH(p, ring)) {
       struct HitboxSides *sides = (struct HitboxSides *)&body->s.hitboxes[0].left;
 
       if (HITBOX_TOUCHES_RING(p->x >> 8, p->y >> 8, ringX, ringY, sides)) {
         CATCH_RING(ring, ringX, ringY);
+        TIME_WALK_TO(0x08041A7A, scatterUpOwnRuns, at, 0);
+        TIME_WALK(scatterUpOwnRuns, at, TIME_IF(SCATTER_UP_OWN_LAST, i + 1 >= SCATTERED_RINGS));
         ring++;
         continue;
       }
@@ -349,10 +385,28 @@ void RingsScatterMultipak_FlippedGravity(void) {
     }
 
     // the other consoles' players: whoever touches it, its own console counts it
+    TIME_WALK(scatterUpOthersRuns, at, TIME_IF(SCATTER_UP_OTHERS_TOO_SOON, ring->timer > catchable));
     if (ring->timer <= catchable) {
       u8 id;
 
       for (id = 0; id < MAX_PLAYERS; id++) {
+#ifndef MATCHING
+        struct MpPlayer *other = gMultiplayerPlayerTasks[id] != NULL ? TASK_DATA(gMultiplayerPlayerTasks[id]) : NULL;
+        u8 look = other == NULL ? 0 : other->s.graphics.anim;
+
+        if (other != NULL && gGameMode != GAME_MODE_COLLECT_RINGS)
+          look -= gPlayerCharacterIdleAnims[(s8)gMultiplayerCharacters[other->unk56]];
+        TIME_WALK(scatterUpOthersRuns, at,
+                  TIME_IF(SCATTER_UP_OTHERS_OWN, id == SIO_ID()) | TIME_IF(SCATTER_UP_OTHERS_THERE, other != NULL)
+                      | TIME_IF(SCATTER_UP_OTHERS_COLLECTING, gGameMode == GAME_MODE_COLLECT_RINGS)
+                      | TIME_IF(SCATTER_UP_OTHERS_HIT, look == 19) | TIME_IF(SCATTER_UP_OTHERS_DYING, look == 21)
+                      | (other == NULL ? 0
+                                       : TIME_IF(SCATTER_UP_OTHERS_UNABLE, other->unk54 & 4)
+                                 | TIME_ALONG(SCATTER_UP_OTHERS_ACROSS, ringX, -8, 8, other->x, other->s.hitboxes[0].left,
+                                              other->s.hitboxes[0].right)
+                                 | TIME_ALONG(SCATTER_UP_OTHERS_DOWN, ringY, -16, 0, other->y, other->s.hitboxes[0].top,
+                                              other->s.hitboxes[0].bottom)));
+#endif
         if (id != SIO_ID() && gMultiplayerPlayerTasks[id] != NULL) {
           struct MpPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[id]);
           u8 pose;
@@ -368,24 +422,31 @@ void RingsScatterMultipak_FlippedGravity(void) {
             if (HITBOX_TOUCHES_RING(mpp->x, mpp->y, ringX, ringY, (struct HitboxSides *)&mpp->s.hitboxes[0].left)) {
               CreateCollectRingEffect(ringX, ringY);
               ring->timer = 0;
+              TIME_WALK(scatterUpOthersRuns, at, 0);
               goto next;
             }
           }
         }
+        TIME_WALK(scatterUpOthersRuns, at, TIME_IF(SCATTER_UP_OTHERS_LAST, id + 1 >= MAX_PLAYERS));
       }
     }
 
     // the ceiling is this gravity's floor
+    TIME_WALK(scatterUpFallsRuns, at, TIME_IF(SCATTER_UP_FALLS_RISING, ring->velY < 0));
     if (ring->velY < 0) {
       s32 res = sa2__sub_801F100(ringY - 16, ringX, ring->layer, -8, CODE(sa2__sub_801EC3C));
+      TIME_WALK(scatterUpFallsRuns, at, TIME_IF(SCATTER_UP_FALLS_ON_CEILING, res <= 0));
       if (res <= 0) {
         ring->y -= res << 8;
         ring->velY = (ring->velY >> 2) - ring->velY;
       }
     }
 
+    TIME_WALK(scatterUpFallsRuns, at,
+              TIME_IF(SCATTER_UP_FALLS_BOUNCES_BACK, rs->flags & 1) | TIME_IF(SCATTER_UP_FALLS_FALLING, ring->velY > 0));
     if ((rs->flags & 1) && ring->velY > 0) {
       s32 res = sa2__sub_801F100(ringY, ringX, ring->layer, 8, CODE(sa2__sub_801EC3C));
+      TIME_WALK(scatterUpFallsRuns, at, TIME_IF(SCATTER_UP_FALLS_ON_FLOOR, res <= 0));
       if (res <= 0) {
         ring->y += res << 8;
         ring->velY = (ring->velY >> 2) - ring->velY;
@@ -393,6 +454,11 @@ void RingsScatterMultipak_FlippedGravity(void) {
     }
 
     ring->velY -= gravity;
+    TIME_WALK(scatterUpFallsRuns, at,
+              TIME_IF(SCATTER_UP_FALLS_OFF_ACROSS, !(screenX + 8 > 0 && screenX + 8 < 256))
+                  | TIME_IF(SCATTER_UP_FALLS_ABOVE, screenY <= -8) | TIME_IF(SCATTER_UP_FALLS_BELOW, screenY >= 168)
+                  | TIME_IF(SCATTER_UP_FALLS_LASTING, ring->timer > 31) | TIME_IF(SCATTER_UP_FALLS_BLINKS, gUnknown_03005120 & 2)
+                  | TIME_IF(SCATTER_UP_FALLS_FIRST_DRAWN, !drawn) | TIME_IF(SCATTER_UP_FALLS_COPIES, s->oamBaseIndex != 0xFF));
 
     if (screenX + 8 > 0 && screenX + 8 < 256 && screenY > -8 && screenY < 168) {
       if (ring->timer > 31 || !(gUnknown_03005120 & 2)) {
@@ -401,10 +467,12 @@ void RingsScatterMultipak_FlippedGravity(void) {
           s->x = screenX;
           s->y = screenY;
           DisplaySprite(s);
+          TIME_WALK(scatterUpFallsRuns, at, 0);
           drawn = 1;
         } else {
           struct OamData *first = &gOamMallocBuffer[s->oamBaseIndex];
           struct OamData *copy = OamMalloc((s->oamFlags & 0x7C0) >> 6);
+          TIME_WALK(scatterUpFallsRuns, at, TIME_IF(SCATTER_UP_FALLS_FULL, iwram_end == copy), DMA3);
 
           if (iwram_end != copy) {
             DMA3_COPY16(first, copy, 6);
@@ -419,6 +487,8 @@ void RingsScatterMultipak_FlippedGravity(void) {
 
     ring->timer--;
   next:
+    TIME_WALK_TO(0x08041A7A, scatterUpOwnRuns, at, 0);
+    TIME_WALK(scatterUpOwnRuns, at, TIME_IF(SCATTER_UP_OWN_LAST, i + 1 >= SCATTERED_RINGS));
     ring++;
   }
 }
@@ -426,9 +496,12 @@ void RingsScatterMultipak_FlippedGravity(void) {
 /** Task_RingsScatter_MP_Multipak, 0x08041FCC: the scattered rings of a multiplayer game, a frame on, by which way
  *  gravity pulls. */
 void Task_RingsScatter_MP_Multipak(void) {
+  TIME_WALK_FROM(at, 0x08041FCC);
+  TIME_WALK(scatterWayRuns, at, TIME_IF(SCATTER_WAY_FLIPPED, gStageFlags & 0x80));
   if (gStageFlags & 0x80) {
     RingsScatterMultipak_FlippedGravity();
   } else {
     RingsScatterMultipak_NormalGravity();
   }
+  TIME_WALK(scatterWayRuns, at, 0);
 }

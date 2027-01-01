@@ -179,6 +179,23 @@ void m4aSongNumStartOrChange(u16 n)
     const struct Song *song = &songTable[n];
     const struct MusicPlayer *mplay = &mplayTable[song->ms];
 
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStartOrChange) && defined(ADDRESS_MPlayStart)
+    M4A_TIME(m4aSongNumStartOrChange, 0x0, 0x1E,
+             M4A_AT(m4aSongNumStartOrChange, mplay->info->songHeader == song->header ? 0x34 : 0x20),
+             M4A_ROM, M4A_ROM, M4A_REACH(mplay->info), M4A_ROM);
+    if (mplay->info->songHeader != song->header) {
+        M4A_TIME(m4aSongNumStartOrChange, 0x20, 0x26, M4A_AT(MPlayStart, 0));
+    } else {
+        M4A_TIME(m4aSongNumStartOrChange, 0x34, 0x3A,
+                 M4A_AT(m4aSongNumStartOrChange, (mplay->info->status & MUSICPLAYER_STATUS_TRACK) == 0 ? 0x40 : 0x3C),
+                 M4A_REACH(&mplay->info->status), M4A_REACH(&mplay->info->status));
+        if (mplay->info->status & MUSICPLAYER_STATUS_TRACK)
+            M4A_TIME(m4aSongNumStartOrChange, 0x3C, 0x3E,
+                     M4A_AT(m4aSongNumStartOrChange, mplay->info->status & MUSICPLAYER_STATUS_PAUSE ? 0x40 : 0x48));
+        if ((mplay->info->status & MUSICPLAYER_STATUS_TRACK) == 0 || (mplay->info->status & MUSICPLAYER_STATUS_PAUSE))
+            M4A_TIME(m4aSongNumStartOrChange, 0x40, 0x46, M4A_AT(MPlayStart, 0));
+    }
+#endif
     if (mplay->info->songHeader != song->header) {
         MPlayStart(mplay->info, song->header);
     } else {
@@ -186,6 +203,9 @@ void m4aSongNumStartOrChange(u16 n)
             MPlayStart(mplay->info, song->header);
         }
     }
+#if defined(M4A_TIMED) && defined(ADDRESS_m4aSongNumStartOrChange) && defined(ADDRESS_MPlayStart)
+    M4A_TIME(m4aSongNumStartOrChange, 0x48, 0x4A, M4A_BACK);
+#endif
 }
 
 void m4aSongNumStartOrContinue(u16 n)

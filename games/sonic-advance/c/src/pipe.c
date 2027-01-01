@@ -4,6 +4,9 @@
 #include "sprite.h"
 #include "stage_objects.h"
 #include "task.h"
+#include "time_calls.h"
+#include "time_pipe.h"
+#include "time_told.h"
 
 // the pipes' mouths: Secret Base's and the others', upright and lying, then Cosmic Angel's two acts'
 #define ANIM_PIPE_ENTER_6_1_V 584
@@ -223,6 +226,16 @@ void CreateEntity_PipeEntrance(struct MapEntity *me, u16 regionX, u16 regionY, u
   SET_MAP_ENTITY_INITIALIZED(me);
 }
 
+// what the runs of a pipe's way in ask, as things are now: what its touch with the player came to
+#define PIPE_IN_TIME(into, res)                                                                                        \
+  (TIME_IF(TIME_FIRST, pipe->unk3C == 0) | TIME_IF(PIPE_IN_ALIVE, IS_ALIVE(p))                                         \
+   | TIME_IF(PIPE_IN_MOUTH, pipe->unk59 <= 1) | TIME_IF(PIPE_IN_SECOND, pipe->unk59 != 0)                              \
+   | TIME_IF(PIPE_IN_ANGEL, gCurrentLevel == LEVEL_COSMIC_ANGEL_ACT_2)                                                 \
+   | TIME_IF(PIPE_IN_INVERTED, GRAVITY_IS_INVERTED) | TIME_IF(PIPE_IN_INTO, into)                                      \
+   | TIME_IF(PIPE_IN_ABOVE, (res) & 0x40000) | TIME_IF(PIPE_IN_THIRD, pipe->unk59 == 2)                                \
+   | TIME_IF(PIPE_IN_BELOW, (res) & 0x20000) | TIME_IF(PIPE_IN_FOURTH, pipe->unk59 == 3)                               \
+   | TIME_IF(PIPE_IN_RIDES, pipe->unk58) | TIME_PLACE(worldX, worldY, screenX, screenY))
+
 /** Task_PipeEntrance, 0x080956B4: an entrance waiting for its character: once they come at its mouth from the side
  *  it faces, they curl up, stop, and are its to pull in for 90 frames. A character who has died is shown so. Off the
  *  screen it goes. */
@@ -253,6 +266,8 @@ void Task_PipeEntrance(void) {
   s->y = worldY - gStageCamera.y;
 
   collided = 0;
+  TIME_WALK_FROM(at, 0x080956B4);
+  TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(FALSE, 0));
 
   if (IS_ALIVE(p)) {
     if (pipe->unk59 == 0 || pipe->unk59 == 1) {
@@ -267,7 +282,7 @@ void Task_PipeEntrance(void) {
             mask = 0x10000;
           }
 
-          if (sub_80096B0(s, worldX, worldY, p) & mask) {
+          if (TOLD(sub_80096B0(s, worldX, worldY, p), TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(told & mask, 0))) & mask) {
             collided = 1;
           }
         } else {
@@ -277,7 +292,7 @@ void Task_PipeEntrance(void) {
             mask = 0x100008;
           }
 
-          if (sub_80096B0(s, worldX, worldY, p) & mask) {
+          if (TOLD(sub_80096B0(s, worldX, worldY, p), TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(told & mask, 0))) & mask) {
             collided = 1;
           }
         }
@@ -289,7 +304,7 @@ void Task_PipeEntrance(void) {
             mask = 0x100008;
           }
 
-          if (sub_80096B0(s, worldX, worldY, p) & mask) {
+          if (TOLD(sub_80096B0(s, worldX, worldY, p), TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(told & mask, 0))) & mask) {
             collided = 1;
           }
         } else {
@@ -299,7 +314,7 @@ void Task_PipeEntrance(void) {
             mask = 0x10000;
           }
 
-          if (sub_80096B0(s, worldX, worldY, p) & mask) {
+          if (TOLD(sub_80096B0(s, worldX, worldY, p), TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(told & mask, 0))) & mask) {
             collided = 1;
           }
         }
@@ -329,6 +344,7 @@ void Task_PipeEntrance(void) {
 
         p->unk6D[0] = 0;
 
+        TIME_WALK(pipeInRuns, at, 0);
         PIPE_CURL_UP(p);
 
         gCurTask->main = CODE(Task_8095D28);
@@ -339,6 +355,7 @@ void Task_PipeEntrance(void) {
       qPlayerX = p->x;
       qPlayerY = p->y;
       res = sub_80096B0(s, worldX, worldY, p);
+      TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(res & 0x60000, res));
 
       if (res & 0x60000) {
         if ((res & 0x40000) && pipe->unk59 == 2) {
@@ -365,6 +382,7 @@ void Task_PipeEntrance(void) {
 
           p->unk6D[0] = 0;
 
+          TIME_WALK(pipeInRuns, at, 0);
           PIPE_CURL_UP(p);
 
           gCurTask->main = CODE(Task_8095D28);
@@ -394,6 +412,7 @@ void Task_PipeEntrance(void) {
 
           p->unk6D[0] = 0;
 
+          TIME_WALK(pipeInRuns, at, 0);
           PIPE_CURL_UP(p);
 
           gCurTask->main = CODE(Task_8095D28);
@@ -409,6 +428,8 @@ void Task_PipeEntrance(void) {
     p->unk40 = CHARSTATE_DEAD;
   }
 
+  TIME_WALK_TO(0x080959A8, pipeInRuns, at, 0);
+  TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(FALSE, 0));
   if (IS_OUT_OF_CAM_RANGE(screenX, screenY)) {
     if (pipe->unk58) {
       p->moveState &= ~MOVESTATE_IA_OVERRIDE;
@@ -419,13 +440,16 @@ void Task_PipeEntrance(void) {
     }
 
     TaskDestroy(gCurTask);
+    TIME_WALK(pipeInRuns, at, 0);
     return;
   }
 
   UpdateSpriteAnimation(s);
+  TIME_WALK(pipeInRuns, at, PIPE_IN_TIME(FALSE, 0));
 
   if (pipe->unk3C == 0) {
     DisplaySprite(s);
+    TIME_WALK(pipeInRuns, at, 0);
   }
 }
 
@@ -444,6 +468,17 @@ void Task_8095D28(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x08095A30);
+  TIME_WALK(pipeLineRuns, at,
+            TIME_IF(TIME_FIRST, pipe->unk3C == 0) | TIME_IF(PIPE_LINE_ALIVE, IS_ALIVE(p))
+                | TIME_IF(PIPE_LINE_WAITS, pipe->unk3F != 0) | TIME_IF(PIPE_LINE_LEVEL_DOWN, p->y == worldY << 8)
+                | TIME_IF(PIPE_LINE_ABOVE, p->y < worldY << 8)
+                | TIME_IF(PIPE_LINE_PASSES_DOWN,
+                          p->y < worldY << 8 ? p->y + 0x180 > worldY << 8 : p->y - 0x180 < worldY << 8)
+                | TIME_IF(PIPE_LINE_LEVEL_ACROSS, p->x == worldX << 8) | TIME_IF(PIPE_LINE_LEFT, p->x < worldX << 8)
+                | TIME_IF(PIPE_LINE_PASSES_ACROSS,
+                          p->x < worldX << 8 ? p->x + 0x180 > worldX << 8 : p->x - 0x180 < worldX << 8)
+                | TIME_IF(PIPE_LINE_HALFWAY, pipe->unk3F == 46));
   if (IS_ALIVE(p)) {
     if (pipe->unk3F != 0) {
       if (p->y != (worldY << 8)) {
@@ -480,6 +515,7 @@ void Task_8095D28(void) {
 
       if (--pipe->unk3F == 45) {
         m4aSongNumStart(SE_SPIN_ATTACK);
+        TIME_WALK(pipeLineRuns, at, 0);
       }
     } else {
       pipe->unk40 = worldX;
@@ -491,15 +527,18 @@ void Task_8095D28(void) {
     }
 
     Player_TransitionCancelFlyingAndBoost(p);
+    TIME_WALK(pipeLineRuns, at, 0);
     p->unk40 = CHARSTATE_SPINATTACK;
   } else {
     p->moveState &= ~MOVESTATE_IA_OVERRIDE;
   }
 
   UpdateSpriteAnimation(s);
+  TIME_WALK(pipeLineRuns, at, TIME_IF(TIME_FIRST, pipe->unk3C == 0));
 
   if (pipe->unk3C == 0) {
     DisplaySprite(s);
+    TIME_WALK(pipeLineRuns, at, 0);
   }
 }
 
@@ -525,11 +564,22 @@ void Task_8095E90(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x08095B98);
+#define PIPE_RIDE_TIME                                                                                                 \
+  (TIME_IF(TIME_FIRST, pipe->unk3C == 0) | TIME_IF(PIPE_RIDE_RIDES, pipe->unk58)                                       \
+   | TIME_IF(PIPE_RIDE_ALIVE, IS_ALIVE(p)) | TIME_IF(PIPE_RIDE_HERE, (s8)p->unk6D[0] == pipe->unk3D)                   \
+   | TIME_PLACE(worldX, worldY, screenX, screenY))
+  TIME_WALK(pipeRideRuns, at, PIPE_RIDE_TIME, (u32)pipe->unk48);
   if (pipe->unk58) {
     if (IS_ALIVE(p)) {
       if ((s8)p->unk6D[0] == pipe->unk3D) {
         s32 alongX = Div(pipe->unk48 * pipe->unk3F, pipe->unk3E);
-        s32 alongY = Div(pipe->unk4C * pipe->unk3F, pipe->unk3E);
+        s32 alongY;
+
+        TIME_DIV(pipe->unk48 * pipe->unk3F, pipe->unk3E);
+        TIME_WALK(pipeRideRuns, at, PIPE_RIDE_TIME, (u32)pipe->unk4C);
+        alongY = Div(pipe->unk4C * pipe->unk3F, pipe->unk3E);
+        TIME_DIV(pipe->unk4C * pipe->unk3F, pipe->unk3E);
 
         p->x = (pipe->unk40 + alongX) << 8;
         p->y = (pipe->unk44 + alongY) << 8;
@@ -538,6 +588,9 @@ void Task_8095E90(void) {
         p->speedAirX = p->speedGroundX;
 
         pipe->unk3F++;
+        TIME_WALK(pipeRideRuns, at,
+                  PIPE_RIDE_TIME | TIME_IF(PIPE_RIDE_ACROSS_THERE, (p->x >> 8) == pipe->unk40 + pipe->unk48)
+                      | TIME_IF(PIPE_RIDE_DOWN_THERE, (p->y >> 8) == pipe->unk44 + pipe->unk4C));
 
         if (((p->x >> 8) == pipe->unk40 + pipe->unk48) && ((p->y >> 8) == pipe->unk44 + pipe->unk4C)) {
           if ((s8)p->unk6D[0] == pipe->unk3D) {
@@ -554,7 +607,9 @@ void Task_8095E90(void) {
             p->moveState |= MOVESTATE_IA_OVERRIDE;
             p->unk40 = CHARSTATE_SPINATTACK;
 
+            TIME_WALK(pipeRideRuns, at, PIPE_RIDE_TIME);
             PIPE_CURL_UP(p);
+            TIME_WALK(pipeRideRuns, at, PIPE_RIDE_TIME);
           } while (0);
 
           pipe->unk58 = 1;
@@ -585,14 +640,20 @@ void Task_8095E90(void) {
       }
 
       TaskDestroy(gCurTask);
+      TIME_WALK(pipeRideRuns, at, 0);
       return;
     }
   }
 
+  TIME_WALK_TO(0x08095DE4, pipeRideRuns, at, 0);
+  TIME_WALK(pipeRideRuns, at, 0);
   UpdateSpriteAnimation(s);
+  TIME_WALK(pipeRideRuns, at, PIPE_RIDE_TIME);
 
   if (pipe->unk3C == 0) {
     DisplaySprite(s);
+    TIME_WALK(pipeRideRuns, at, 0);
+#undef PIPE_RIDE_TIME
   }
 }
 
@@ -807,6 +868,11 @@ void Task_8096724(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x0809642C);
+  TIME_WALK(pipeLeaveRuns, at,
+            TIME_IF(TIME_FIRST, pipe->unk3C == 0) | TIME_IF(PIPE_LEAVE_FLIES, pipe->unk3E != 0)
+                | TIME_IF(PIPE_LEAVE_ALIVE, IS_ALIVE(p)) | TIME_IF(PIPE_LEAVE_LAST, pipe->unk3E == 1)
+                | TIME_PLACE(worldX, worldY, screenX, screenY));
   if (pipe->unk3E != 0) {
     if (IS_ALIVE(p)) {
       pipe->unk3E--;
@@ -831,14 +897,17 @@ void Task_8096724(void) {
       }
 
       TaskDestroy(gCurTask);
+      TIME_WALK(pipeLeaveRuns, at, 0);
       return;
     }
   }
 
   UpdateSpriteAnimation(s);
+  TIME_WALK(pipeLeaveRuns, at, TIME_IF(TIME_FIRST, pipe->unk3C == 0));
 
   if (pipe->unk3C == 0) {
     DisplaySprite(s);
+    TIME_WALK(pipeLeaveRuns, at, 0);
   }
 }
 
@@ -858,10 +927,16 @@ void Task_PipeExit(void) {
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x080960A8);
+  TIME_WALK(pipeOutRuns, at,
+            TIME_IF(TIME_FIRST, pipe->unk3C == 0) | TIME_IF(PIPE_OUT_ALIVE, IS_ALIVE(p))
+                | TIME_IF(PIPE_OUT_LED, p->moveState & MOVESTATE_IA_OVERRIDE)
+                | TIME_IF(PIPE_OUT_BEFORE, (s8)p->unk6D[0] < pipe->unk3D));
   if (IS_ALIVE(p)) {
     if (p->moveState & MOVESTATE_IA_OVERRIDE) {
       if ((s8)p->unk6D[0] < pipe->unk3D) {
-        if (Coll_Player_Entity_Intersection(s, worldX, worldY, p)) {
+        if (TOLD(Coll_Player_Entity_Intersection(s, worldX, worldY, p),
+                 TIME_WALK(pipeOutRuns, at, TIME_IF(PIPE_OUT_INTO, told)))) {
           pipe->unk3E = 0;
           Player_TransitionCancelFlyingAndBoost(p);
           p->moveState &= ~MOVESTATE_STOOD_ON_OBJ;
@@ -883,6 +958,7 @@ void Task_PipeExit(void) {
           p->unk3A = 0;
           p->unk6D[0] = 0x7F;
 
+          TIME_WALK(pipeOutRuns, at, 0);
           PIPE_CURL_UP(p);
 
           gCurTask->main = CODE(Task_809656C);
@@ -898,17 +974,22 @@ void Task_PipeExit(void) {
     p->unk40 = CHARSTATE_DEAD;
   }
 
+  TIME_WALK_TO(0x08096208, pipeOutRuns, at, 0);
+  TIME_WALK(pipeOutRuns, at, TIME_IF(TIME_FIRST, pipe->unk3C == 0) | TIME_PLACE(worldX, worldY, s->x, s->y));
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     if (pipe->unk3C == 0) {
       SET_MAP_ENTITY_NOT_INITIALIZED(me, pipe->base.meX);
     }
     TaskDestroy(gCurTask);
+    TIME_WALK(pipeOutRuns, at, 0);
     return;
   }
 
   UpdateSpriteAnimation(s);
+  TIME_WALK(pipeOutRuns, at, TIME_IF(TIME_FIRST, pipe->unk3C == 0));
 
   if (pipe->unk3C == 0) {
     DisplaySprite(s);
+    TIME_WALK(pipeOutRuns, at, 0);
   }
 }

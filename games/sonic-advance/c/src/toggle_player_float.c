@@ -8,6 +8,8 @@
 #include "task.h"
 #include "toggle_player_float.h"
 #include "extra_hooks.h"
+#include "time_calls.h"
+#include "time_toggle_player_float.h"
 
 struct MP2KPlayerState;
 void m4aMPlayFadeOut(struct MP2KPlayerState *mplayInfo, u16 speed);
@@ -91,11 +93,16 @@ void Task_PlayerFloatMain(void) {
   x -= gStageCamera.x;
   y -= gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x0808EF90);
+  TIME_WALK(floatRuns, at, TIME_PLACE(x + gStageCamera.x, y + gStageCamera.y, x, y));
   if (IS_OUT_OF_CAM_RANGE(x, y)) {
     s32 i;
 
     i = 0;
     do {
+      TIME_WALK(floatRuns, at,
+                TIME_IF(TIME_FIRST, i == 0) | TIME_IF(FLOAT_MARKED, TASK_MEMBER(PlayerFloat, gCurTask, u8, unk3A[i]) == 1)
+                    | TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088) | TIME_IF(FLOAT_SOUNDING, sounding == 1));
 #ifndef MATCHING
       // with the bugs fixed a living character inside its box as it goes has their speed up halved, which the
       // cartridge means to do by a mark that nothing sets (floats.js)
@@ -109,16 +116,22 @@ void Task_PlayerFloatMain(void) {
       } else
 #endif
       if (TASK_MEMBER(PlayerFloat, gCurTask, u8, unk3A[i]) == 1) {
+        TIME_DIV(PLAYER_AT(i).speedAirY, HALF);
         PLAYER_AT(i).speedAirY = Div(PLAYER_AT(i).speedAirY, HALF);
+        TIME_WALK(floatRuns, at,
+                  TIME_IF(TIME_FIRST, i == 0) | TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088)
+                      | TIME_IF(FLOAT_SOUNDING, sounding == 1));
       }
     } while (++i < (s8)gUnknown_03005088);
 
     if (sounding == 1) {
       m4aSongNumStop(SE_UPDRAFT);
+      TIME_WALK(floatRuns, at, 0);
     }
 
     SET_MAP_ENTITY_NOT_INITIALIZED(me, meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(floatRuns, at, 0);
     return;
   }
 
@@ -126,15 +139,31 @@ void Task_PlayerFloatMain(void) {
   y += gStageCamera.y;
 
   i = 0;
+#define FLOAT_TIME(pushed, high)                                                                                       \
+  (TIME_IF(TIME_FIRST, i == 0) | TIME_IF(FLOAT_FLOATING, (s8)PLAYER_AT(i).unk40 == CHARSTATE_FLOATING)                 \
+   | TIME_IF(FLOAT_SOUNDING, sounding != 0) | TIME_IF(FLOAT_ALIVE, !(PLAYER_AT(i).moveState & MOVESTATE_DEAD))         \
+   | TIME_IF(FLOAT_PAST_LEFT, x <= (PLAYER_AT(i).x >> 8))                                                              \
+   | TIME_IF(FLOAT_BEFORE_RIGHT, x + me->d[2] * TILE_WIDTH >= (PLAYER_AT(i).x >> 8))                                   \
+   | TIME_IF(FLOAT_PAST_TOP, y <= (PLAYER_AT(i).y >> 8))                                                               \
+   | TIME_IF(FLOAT_BEFORE_FOOT, y + me->d[3] * TILE_WIDTH >= (PLAYER_AT(i).y >> 8))                                    \
+   | TIME_IF(FLOAT_SILENT, (s8)me->d[0] != 0)                                                                          \
+   | TIME_IF(FLOAT_FAST, PLAYER_AT(i).speedAirY - (pushed) < -UPDRAFT_TOP_SPEED)                                       \
+   | TIME_IF(FLOAT_AMY, PLAYER_AT(i).character == CHARACTER_AMY) | TIME_IF(FLOAT_HIGH, high))
+#define FLOAT_NEXT                                                                                                     \
+  TIME_WALK_TO(0x0808F3C4, floatRuns, at, 0);                                                                          \
+  TIME_WALK(floatRuns, at, TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088))
   do {
+    TIME_WALK(floatRuns, at, FLOAT_TIME(UPDRAFT_PUSH, FALSE));
     if ((s8)PLAYER_AT(i).unk40 != CHARSTATE_FLOATING) {
       if (sounding != 0) {
         m4aMPlayFadeOut(&gMPlayInfo_SE2, SOUND_FADE_STEPS);
         sounding = 0;
+        TIME_WALK(floatRuns, at, FLOAT_TIME(UPDRAFT_PUSH, FALSE));
       }
     }
 
     if (PLAYER_AT(i).moveState & MOVESTATE_DEAD) {
+      FLOAT_NEXT;
       continue;
     }
 
@@ -145,6 +174,7 @@ void Task_PlayerFloatMain(void) {
           if ((s8)me->d[0] == 0) {
             sounding = 1;
             m4aSongNumStart(SE_UPDRAFT);
+            TIME_WALK(floatRuns, at, FLOAT_TIME(UPDRAFT_PUSH, FALSE));
           }
         }
       }
@@ -166,6 +196,7 @@ void Task_PlayerFloatMain(void) {
         PLAYER_AT(i).unk40 = CHARSTATE_FALLING;
       }
 
+      TIME_WALK(floatRuns, at, FLOAT_TIME(0, FALSE));
       if (PLAYER_AT(i).character == CHARACTER_AMY) {
         PLAYER_AT(i).moveState |= MOVESTATE_2000000;
       }
@@ -173,6 +204,7 @@ void Task_PlayerFloatMain(void) {
       res = sa2__sub_801F100(PLAYER_AT(i).y >> 8, PLAYER_AT(i).x >> 8, PLAYER_AT(i).unk27, GROUND_STEP,
                              CODE(sa2__sub_801EC3C));
 
+      TIME_WALK(floatRuns, at, FLOAT_TIME(0, res > GROUND_NEAR));
       if (res > GROUND_NEAR) {
         PLAYER_AT(i).moveState |= MOVESTATE_IN_AIR;
         PLAYER_AT(i).moveState &= ~MOVESTATE_100;
@@ -185,7 +217,10 @@ void Task_PlayerFloatMain(void) {
       TASK_MEMBER(PlayerFloat, gCurTask, u8, unk3A[i]) = TASK_MEMBER(PlayerFloat, gCurTask, u8, unk38[i]);
     }
 
+    FLOAT_NEXT;
   } while (++i < (s8)gUnknown_03005088);
+#undef FLOAT_TIME
+#undef FLOAT_NEXT
 
   TASK_MEMBER(PlayerFloat, gCurTask, u8, sounding) = sounding;
   TASK_MEMBER(PlayerFloat, gCurTask, u8, unk3E) = unk3E;

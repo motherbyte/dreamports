@@ -47,13 +47,16 @@ void sub_8007858(u8 bg, u8 minY, u8 maxY, u16 x, u16 y) {
   cursor = &((u16 *)gBgOffsetsHBlankPrimary)[minY * 2];
   y = (y - minY) & 0x1FF;
   x &= 0x1FF;
+  TIME(0x080067A0, 0x080067E0, minY >= maxY ? 0x080067FDu : 0x080067E3u, IW, IW, IW, IW, IW);
   while (minY < maxY) {
     *cursor = x;
     cursor++;
     *cursor = y--;
     cursor++;
     minY++;
+    TIME(0x080067E2, 0x080067FA, minY < maxY ? 0x080067E3u : 0x080067FDu, IW, IW);
   }
+  TIME(0x080067FC, 0x08006800, BACK);
 }
 
 /** 0x0800681C, sub_80078D4: the lines from `minY` to `maxY` all scrolled by the same x and y. */
@@ -63,10 +66,13 @@ void sub_80078D4(u8 bg, u8 minY, u8 maxY, u16 x, u16 y) {
   gFlags |= FLAGS_EXECUTE_HBLANK_COPY;
   gHBlankCopyTarget = (void *)&REG_BG0HOFS_BYTES[bg * 4];
   gHBlankCopySize = 4;
+  TIME(0x0800681C, 0x0800684E, minY >= maxY ? 0x0800687Du : 0x08006851u, IW, IW, IW, IW);
   if (minY < maxY) {
     fillVal = (x %= 512u) | ((y % 512u) << 16);
     DMA3_FILL32(fillVal, &((u16 *)gBgOffsetsHBlankPrimary)[minY * 2], (maxY - minY) * 4);
+    TIME(0x08006850, 0x0800687A, 0x0800687Du, 0x040000D4u, IW, 0x040000D8u, 0x040000DCu, 0x040000DCu);
   }
+  TIME(0x0800687C, 0x08006882, BACK);
 }
 
 /** 0x080068A0, sub_8007958: the lines from `minY` to `maxY` pushed left and right in turn, by `width` and then
@@ -78,6 +84,10 @@ void sub_8007958(u8 bg, u8 minY, u8 maxY, s16 width, s8 step, u16 x, u16 y) {
   gHBlankCopyTarget = (void *)&REG_BG0HOFS_BYTES[bg * 4];
   gHBlankCopySize = 4;
   cursor = &((u16 *)gBgOffsetsHBlankPrimary)[minY * 2];
+#ifndef MATCHING
+  TIME(0x080068A0, 0x080068F4, minY >= maxY ? 0x08006929u : 0x080068F7u, IW, IW, IW, IW, IW);
+  if (minY < maxY) TIME(0x080068F6, 0x080068F8, 0x080068FBu);
+#endif
   while (minY < maxY) {
 #ifndef MATCHING
     sa_wide_line_true(cursor, width + x); // for the widescreen view: where it really is, past the register's 9 bits
@@ -89,7 +99,9 @@ void sub_8007958(u8 bg, u8 minY, u8 maxY, s16 width, s8 step, u16 x, u16 y) {
     width = -(width + step);
     step = -step;
     minY++;
+    TIME(0x080068FA, 0x08006926, minY < maxY ? 0x080068FBu : 0x08006929u, IW, IW);
   }
+  TIME(0x08006928, 0x08006934, BACK);
 }
 
 /** 0x08005170, sub_8006228: one edge of a window, line by line, along a straight line from (param1, param2) to (param3, param4), the other edge at param5. As SAT-R's decompilation writes it. */

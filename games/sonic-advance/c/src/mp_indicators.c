@@ -54,6 +54,9 @@ void TaskDestructor_OpponentPositionIndicator(struct Task *t);
 /** CreateOpponentPositionIndicator, 0x080157C4: the arrow for a player, in the colours of their character, or of their
  *  place on the link in a round from a single cartridge. */
 void CreateOpponentPositionIndicator(u8 id) {
+#ifndef MATCHING
+  TIME(0x080157C4, 0x080157DA, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(sa2__Task_801951C), sizeof(struct OpponentIndicator), 0x2001, 0,
                               CODE(TaskDestructor_OpponentPositionIndicator));
   struct OpponentIndicator *indicator = TASK_DATA(t);
@@ -71,9 +74,13 @@ void CreateOpponentPositionIndicator(u8 id) {
   s->qAnimDelay = 0;
   s->prevVariant = -1;
   s->animSpeed = SPRITE_ANIM_SPEED_1;
+  TIME(0x080157DC, 0x08015814, gGameMode == GAME_MODE_SINGLE_PAK ? 0x0801584Du : 0x08015817u, IW, IW, IW, IW, IW, IW,
+       IW, IW, IW, IW);
   if (gGameMode != GAME_MODE_SINGLE_PAK) {
+    TIME(0x08015816, 0x08015822, 0x08015853u, IW, IW);
     s->palId = gMultiplayerCharacters[id];
   } else {
+    TIME(0x0801584C, 0x08015850, 0x08015853u, IW);
     s->palId = id;
   }
   s->hitboxes[0].index = -1;
@@ -83,6 +90,7 @@ void CreateOpponentPositionIndicator(u8 id) {
   transform->width = 0x100;
   transform->height = 0x100;
   transform->rotation = 0;
+  TIME(0x08015852, 0x0801587A, BACK, IW, IW, IW, IW, IW, IW, IW);
 }
 
 // (for the console's time: the line's sides, halved as far as they are by now)
@@ -170,6 +178,7 @@ void sa2__Task_801951C(void) {
   transform->rotation = (angle + 256) & ONE_TURN;
 
   distance = dx * dx + dy * dy;
+  TIME_WALK_TO(0x080159CE, arrowRuns, at, 0);
   TIME_WALK(arrowRuns, at, TIME_IF(ARROW_NOT_NEAR, distance >= NEAR) | TIME_IF(ARROW_FAR, distance > FAR), (u32)dx, (u32)dy);
   if (distance < NEAR) {
     s->animSpeed = 0x18;

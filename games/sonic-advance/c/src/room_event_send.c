@@ -138,17 +138,24 @@ void Task_MultiplayerEventMgr_Receive(void) {
 
 /** CreateMultiplayerSendEventMgr, 0x080181AC: the task that sends, with both packets and the ring emptied. */
 struct Task *CreateMultiplayerSendEventMgr(void) {
+#ifndef MATCHING
+  TIME(0x080181AC, 0x080181BE, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(Task_MultiplayerEventMgr_Send), 0, SEND_PRIORITY, 0, NULL);
 
   DMA3_FILL32(0, gMultiSioSend, sizeof(gMultiSioSend));
   DMA3_FILL32(0, gMultiSioRecv, sizeof(gMultiSioRecv));
   DMA3_FILL32(0, gUnknown_030050A0, sizeof(gUnknown_030050A0));
   gUnknown_03005014 = gUnknown_03005000 = 0;
+  TIME(0x080181C0, 0x08018200, BACK, DMA3, DMA3, DMA3, IW, IW);
   return t;
 }
 
 /** CreateMultiplayerReceiveEventMgr, 0x08018230: the task that receives, with both packets and the ring emptied. */
 struct Task *CreateMultiplayerReceiveEventMgr(void) {
+#ifndef MATCHING
+  TIME(0x08018230, 0x08018242, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(Task_MultiplayerEventMgr_Receive), 0, RECEIVE_PRIORITY, 0, NULL);
 
   DMA3_FILL32(0, gMultiSioSend, sizeof(gMultiSioSend));
@@ -156,5 +163,6 @@ struct Task *CreateMultiplayerReceiveEventMgr(void) {
   DMA3_FILL32(0, gUnknown_030050A0, sizeof(gUnknown_030050A0));
   gUnknown_03005000 = 0;
   gUnknown_03005014 = 0;
+  TIME(0x08018244, 0x08018284, BACK, DMA3, DMA3, DMA3, IW, IW);
   return t;
 }

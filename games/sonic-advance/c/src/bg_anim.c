@@ -5,6 +5,7 @@
 #include "core.h"
 #include "screen.h"
 #include "time.h"
+#include "time_objects.h"
 
 /** Which background a sprite is drawn into, in its flags. */
 #define SPRITE_FLAG_MASK_BG_ID 0x18000
@@ -178,29 +179,45 @@ void DisplaySprite_BG(struct Sprite *s) {
   gBgSprites[gBgSpritesCount] = s;
   gBgSpritesCount++;
 
+  TIME(0x08002888, 0x080028AA, s->dimensions == (void *)-1 ? 0x0800294Bu : 0x080028ADu, IW, IW, IW, IW, IW);
   if (s->dimensions != (void *)-1) {
     u32 bg;
 
     dims = s->dimensions;
     bg = (s->frameFlags & SPRITE_FLAG_MASK_BG_ID) >> 15;
+#ifndef MATCHING
+    TIME(0x080028AC, 0x080028BA, bg <= 1 ? 0x08002919u : 0x080028BDu, IW);
+    if (bg > 1) TIME(0x080028BC, 0x080028C6, !(gDispCnt & 3) ? 0x08002919u : 0x080028C9u, IW);
+#endif
     if (bg > 1 && (gDispCnt & 3)) {
       s32 x, y;
 
+      TIME(0x080028C8, 0x080028D8, 0x080997E9u, ROM, IW);
+      TIME_MOD(dims->offsetX - s->x, 16);
       x = Mod(dims->offsetX - s->x, 16);
       gBgAffineRegs[bg - 2].x = x << 8;
 
+      TIME(0x080028DA, 0x080028FA, 0x080997E9u, IW, ROM, IW);
+      TIME_MOD(dims->offsetY - s->y, 8);
       y = Mod(dims->offsetY - s->y, 8);
       gBgAffineRegs[bg - 2].y = y << 8;
+      TIME(0x080028FC, 0x08002904, 0x0800294Bu, IW);
     } else {
       s32 x, y;
 
+      TIME(0x08002918, 0x08002928, 0x080997E9u, ROM, IW);
+      TIME_MOD(dims->offsetX - s->x, 16);
       x = Mod(dims->offsetX - s->x, 16);
       gBgScrollRegs[bg][0] = x;
 
+      TIME(0x0800292A, 0x08002942, 0x080997E9u, IW, ROM, IW);
+      TIME_MOD(dims->offsetY - s->y, 8);
       y = Mod(dims->offsetY - s->y, 8);
       gBgScrollRegs[bg][1] = y;
+      TIME(0x08002944, 0x08002948, 0x0800294Bu, IW);
     }
   }
+  TIME(0x0800294A, 0x08002952, BACK);
 }
 
 /** sub_80031E8, 0x080031E8: a line of text written on a background. Each character's tile is copied from the font to

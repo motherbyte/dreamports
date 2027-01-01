@@ -233,7 +233,16 @@ void console_store16(u32 at, u16 value);
  *  with where the original's processor is fetching as it starts, which a register nobody can read gives its first unit. */
 void console_dma3_into(u32 src, void *dest, u32 control, u32 fetching);
 #define BG_SPRITE_STORE16(at, value) console_store16((u32)(at), (value))
-#define BG_SPRITE_OAM(from, to, fetching) console_dma3_into((u32)(from), to, 0x80000003, (fetching))
+#define BG_SPRITE_OAM(from, to, fetching)                              \
+  do {                                                                 \
+    console_dma3_into((u32)(from), to, 0x80000003, (fetching));        \
+    bg_sprite_oam_time((u32)(from));                                   \
+  } while (0)
+// the same copy's start as the console's time takes it, onto the original's stack
+static void bg_sprite_oam_time(u32 from) {
+  const u32 words[3] = { from, 0x03007E00u, 0x80000003u };
+  for (u32 i = 0; i < 6; i++) gba_clock_written(0x040000D4u + i * 2, (u16)(words[i / 2] >> (i % 2 * 16)));
+}
 #define ARM_LDR(at) ({ u32 at_ = (u32)(at), w_ = *(const u32 *)(at_ & ~3u), by_ = (at_ & 3) * 8; by_ ? w_ >> by_ | w_ << (32 - by_) : w_; })
 #define ARM_LDRH(at) ({ u32 at_ = (u32)(at), h_ = *(const u16 *)(at_ & ~1u); at_ & 1 ? h_ >> 8 | h_ << 24 : h_; })
 #define ARM_LDRSH(at) ({ u32 at_ = (u32)(at); at_ & 1 ? (s32)*(const s8 *)at_ : (s32)*(const s16 *)at_; })
@@ -242,6 +251,15 @@ void console_dma3_into(u32 src, void *dest, u32 control, u32 fetching);
 // where the stack pointer was as the function was called.
 #include "stack.h"
 #define BG_SPRITE_LEFTOVER(local, at) ((local) = (u32)gba_stack_peek((u32)gba_stack_asm_sp(-0x64 + (at)), 4))
+#endif
+#ifndef MATCHING
+
+// the console's time from a sprite's end to the next one's start, or past the last one
+#define BG_SPRITE_NEXT(i)                                                                              \
+  do {                                                                                                 \
+    TIME(0x08002E26, 0x08002E32, (u8)((i) + 1) >= gBgSpritesCount ? 0x08002E37u : 0x08002E35u, IW); \
+    if ((u8)((i) + 1) < gBgSpritesCount) TIME(0x08002E34, 0x08002E34, 0x0800298Fu);                 \
+  } while (0)
 #endif
 
 /** 0x08002958, sa2__sub_80039E4, dp:unaligned: in the V-blank, each sprite the game put on a background is drawn into
@@ -261,7 +279,7 @@ bool32 sa2__sub_80039E4(void) {
 
   BG_SPRITE_LEFTOVER(held, 0x24);
 
-  // (timed up to the first sprite: the display's status looked at at its load's time, and the ways out before it)
+  // (the display's status is looked at at its load's time)
   TIME(0x08002958, 0x08002968, 0x0800296B);
   if (!(REG_READ16(REG_DISPSTAT) & DISPSTAT_VBLANK)) {
     TIME(0x0800296A, 0x08002972, 0x08002975, 0x04000004);
@@ -277,17 +295,33 @@ bool32 sa2__sub_80039E4(void) {
   }
   TIME(0x0800297C, 0x08002982, 0x08002987, IW);
 
+  TIME(0x08002986, 0x0800298A, 0x0800298Fu);
   for (i = 0; i < gBgSpritesCount; i = (u8)(i + 1)) {
     s = (u32)gBgSprites[i];
     dims = ARM_LDR(s + 0x0C);
-    if (dims == 0xFFFFFFFF) continue;
+    TIME(0x0800298E, 0x080029A4, dims != 0xFFFFFFFF ? 0x080029A9u : 0x080029A7u, IW, IW);
+    if (dims == 0xFFFFFFFF) {
+      TIME(0x080029A6, 0x080029A6, 0x08002E27u);
+      BG_SPRITE_NEXT(i);
+      continue;
+    }
 
     flags = ARM_LDR(s + 0x10);
     bgId = (flags & 0x18000) >> 15;
     cnt = gBgCntRegs[bgId];
     bgVram = ((cnt & 0xC) << 12) + VRAM;
     bgBase = ((cnt & 0x1F00) << 3) + VRAM;
+#ifndef MATCHING
+    TIME(0x080029A8, 0x080029DE, !(cnt & 0x80) ? 0x080029E5u : 0x080029E1u, IW, IW);
+    if (cnt & 0x80) TIME(0x080029E0, 0x080029E2, 0x080029E5u);
+#endif
     if (cnt & 0x80) tileShift = 6;
+#ifndef MATCHING
+    TIME(0x080029E4, 0x080029E6, bgId > 1 ? 0x080029EBu : 0x080029E9u);
+    if (bgId <= 1) TIME(0x080029E8, 0x080029E8, 0x08002BA1u);
+    else TIME(0x080029EA, 0x080029F4, gDispCnt & 3 ? 0x080029F9u : 0x080029F7u, IW);
+    if (bgId > 1 && !(gDispCnt & 3)) TIME(0x080029F6, 0x080029F6, 0x08002BA1u);
+#endif
     // the frame's pieces: the tables' list of each animation's pieces, this animation's, and this frame's first
     from = ARM_LDR((u32)gRefSpriteTablesFull + 8);
     anim = ARM_LDRH(s + 0x0A);
@@ -297,6 +331,11 @@ bool32 sa2__sub_80039E4(void) {
     if (bgId > 1 && (gDispCnt & 3) != 0) {
       // a rotating background: a byte a tile, its rows as wide as the background, 16 pixels at a time across
       rowBytes = (0x100000u << (cnt >> 14)) >> 16;
+#ifndef MATCHING
+      TIME(0x080029F8, 0x08002A2E, 0 < ARM_LDRH(dims + 2) ? 0x08002A33u : 0x08002A31u, IW, IW, ROM, ROM, ROM, ROM);
+      if (0 < ARM_LDRH(dims + 2)) TIME(0x08002A32, 0x08002A3A, 0x08002A3Du);
+      else TIME(0x08002A30, 0x08002A30, 0x08002E27u);
+#endif
       for (part = 0; part < ARM_LDRH(dims + 2); part = nextPart) {
         BG_SPRITE_OAM(from, oam, 0x08002A4E);
         from += 6;
@@ -308,35 +347,70 @@ bool32 sa2__sub_80039E4(void) {
         tile = (u16)(((ARM_LDR(s + 4) - bgVram) >> tileShift) + (oam[2] & 0x3FF)) & 0xFF;
         rows = (u8)(tilesY - 1);
         nextPart = (u8)(part + 1);
-        if (tilesY == 0) continue;
+        TIME(0x08002A3C, 0x08002ADE, tilesY == 0 ? 0x08002B8Du : 0x08002AE1u, DMA3, IW, IW, ROM, ROM, IW, ROM, IW, ROM,
+             (u32)((s32)((oam[0] & 0xFF) + y) >> 3), IW, IW);
+        if (tilesY == 0) {
+          TIME(0x08002B8C, 0x08002B9A, nextPart >= ARM_LDRH(dims + 2) ? 0x08002B9Fu : 0x08002B9Du, ROM);
+#ifndef MATCHING
+          if (nextPart < ARM_LDRH(dims + 2)) TIME(0x08002B9C, 0x08002B9C, 0x08002A3Du);
+#endif
+#ifndef MATCHING
+          else TIME(0x08002B9E, 0x08002B9E, 0x08002E27u);
+#endif
+          continue;
+        }
+        TIME(0x08002AE0, 0x08002AE6, 0x08002AE9u);
         for (;;) {
           at = row + (u32)((s32)((oam[1] & 0x1FF) + x) >> 3);
           left = (u8)(tilesX - 1);
+          TIME(0x08002AE8, 0x08002B06, tilesX == 0 ? 0x08002B67u : 0x08002B09u, IW);
           if (tilesX != 0) {
+            TIME(0x08002B08, 0x08002B08, 0x08002B0Bu);
             for (;;) {
+              TIME(0x08002B0A, 0x08002B10, at & 1 ? 0x08002B45u : 0x08002B13u);
               if (!(at & 1)) {
+                TIME(0x08002B12, 0x08002B14, 0x08002B53u);
                 held = tile;
               } else {
                 held = (u16)(held | (u32)tile << 8);
                 BG_SPRITE_STORE16(at, (u16)held);
+                TIME(0x08002B44, 0x08002B50, 0x08002B53u, at);
               }
               tile = (u16)(tile + 1);
               at++;
+              TIME(0x08002B52, 0x08002B64, left != 0 ? 0x08002B0Bu : 0x08002B67u);
               if (left == 0) break;
               left = (u8)(left - 1);
             }
           }
           // a byte left over at an odd address: the processor's halfword load there turns the halfword round, so
           // the byte beside it it meant to keep comes back 0, and goes in so
+          TIME(0x08002B66, 0x08002B6C, !(at & 1) ? 0x08002B7Du : 0x08002B6Fu);
           if (at & 1) BG_SPRITE_STORE16(at, (u16)held);
+#ifndef MATCHING
+          if (at & 1) TIME(0x08002B6E, 0x08002B7A, 0x08002B7Du, at, at);
+#endif
           row += (u32)(s32)(s8)rowBytes;
+          TIME(0x08002B7C, 0x08002B8A, rows != 0 ? 0x08002AE9u : 0x08002B8Du);
           if (rows == 0) break;
           rows = (u8)(rows - 1);
         }
+#ifndef MATCHING
+        TIME(0x08002B8C, 0x08002B9A, nextPart >= ARM_LDRH(dims + 2) ? 0x08002B9Fu : 0x08002B9Du, ROM);
+        if (nextPart < ARM_LDRH(dims + 2)) TIME(0x08002B9C, 0x08002B9C, 0x08002A3Du);
+        else TIME(0x08002B9E, 0x08002B9E, 0x08002E27u);
+#endif
       }
     } else {
       // a tiled background: a halfword a tile, with the sprite's palette and its flips, 8 pixels at a time
       rowBytes = (u8)((gBgCntRegs[bgId] >> 14) - 2) <= 1 ? 0x40 : 0x20;
+#ifndef MATCHING
+      TIME(0x08002BA0, 0x08002BB4, rowBytes != 0x40 ? 0x08002BBBu : 0x08002BB7u, IW);
+      if (rowBytes == 0x40) TIME(0x08002BB6, 0x08002BB8, 0x08002BBBu);
+      TIME(0x08002BBA, 0x08002BE8, 0 < ARM_LDRH(dims + 2) ? 0x08002BEDu : 0x08002BEBu, IW, IW, ROM, ROM, ROM, ROM);
+      if (0 < ARM_LDRH(dims + 2)) TIME(0x08002BEC, 0x08002BEC, 0x08002BEFu);
+      else TIME(0x08002BEA, 0x08002BEA, 0x08002E27u);
+#endif
       for (part = 0; part < ARM_LDRH(dims + 2); part = nextPart) {
         u32 oamY, oamX, shapeSize, flip;
         s32 across;
@@ -350,20 +424,45 @@ bool32 sa2__sub_80039E4(void) {
         oam[2] = (u16)(oam[2] + (*(const u8 *)(s + 0x25) << 12));
 
         flip = *(const u8 *)dims;
+        TIME(0x08002BEE, 0x08002C60, !(((flip >> 1) ^ (ARM_LDR(s + 0x10) >> 11)) & 1) ? 0x08002CBFu : 0x08002C63u, DMA3,
+             IW, IW, ROM, ROM, IW, IW, IW, IW, ROM);
         if (((flip >> 1) ^ (ARM_LDR(s + 0x10) >> 11)) & 1) {
+#ifndef MATCHING
+          TIME(0x08002C62, 0x08002C76, !(flip & 1) ? 0x08002CA1u : 0x08002C79u, IW, ROM);
+          if (flip & 1) TIME(0x08002C78, 0x08002C84, 0x08002CB1u, IW, ROM);
+          else TIME(0x08002CA0, 0x08002CAE, 0x08002CB1u, IW, ROM, ROM);
+          TIME(0x08002CB0, 0x08002CBC, 0x08002CCDu);
+#endif
           oam[1] ^= 0x2000;
           y = ARM_LDRSH(s + 0x18) + ((*(const u8 *)dims & 1) ? ARM_LDRSH(dims + 0x0A) : (s32)(ARM_LDRH(dims + 6) - ARM_LDRSH(dims + 0x0A))) - 8;
           oamY = (u16)-oamY;
         } else {
           y = ARM_LDRSH(s + 0x18) - ARM_LDRSH(dims + 0x0A);
+          TIME(0x08002CBE, 0x08002CCA, 0x08002CCDu, IW, ROM);
         }
+        TIME(0x08002CCC, 0x08002CE0, ((ARM_LDR(s + 0x10) >> 10) & 1) == (flip & 1) ? 0x08002D29u : 0x08002CE3u, IW,
+             ROM);
         if (((ARM_LDR(s + 0x10) >> 10) & 1) != (*(const u8 *)dims & 1u)) {
+#ifndef MATCHING
+          TIME(0x08002CE2, 0x08002CFA, !(flip & 1) ? 0x08002D0Bu : 0x08002CFDu, IW, IW, ROM);
+          if (flip & 1) TIME(0x08002CFC, 0x08002D08, 0x08002D1Bu, IW, ROM);
+          else TIME(0x08002D0A, 0x08002D18, 0x08002D1Bu, IW, ROM, ROM);
+          TIME(0x08002D1A, 0x08002D26, 0x08002D39u);
+#endif
           oam[1] ^= 0x1000;
           x = ARM_LDRSH(s + 0x16) + ((*(const u8 *)dims & 1) ? ARM_LDRSH(dims + 0x08) : (s32)(ARM_LDRH(dims + 4) - ARM_LDRSH(dims + 0x08))) - 8;
           oamX = (u16)-oamX;
         } else {
           x = ARM_LDRSH(s + 0x16) - ARM_LDRSH(dims + 0x08);
+          TIME(0x08002D28, 0x08002D36, 0x08002D39u, IW, ROM);
         }
+#ifndef MATCHING
+        TIME(0x08002D38, 0x08002D56, !(oam[1] & 0x1000) ? 0x08002D5Du : 0x08002D59u, IW);
+        if (oam[1] & 0x1000) TIME(0x08002D58, 0x08002D5A, 0x08002D5Du);
+        TIME(0x08002D5C, 0x08002D64, !(oam[1] & 0x2000) ? 0x08002D6Fu : 0x08002D67u);
+        if (oam[1] & 0x2000) TIME(0x08002D66, 0x08002D6C, 0x08002D73u);
+        else TIME(0x08002D6E, 0x08002D70, 0x08002D73u);
+#endif
         x &= ~0xF;
         y &= ~7;
         step = (oam[1] & 0x1000) ? -2 : 2;
@@ -373,13 +472,25 @@ bool32 sa2__sub_80039E4(void) {
         tile = (u16)(((ARM_LDR(s + 4) - bgVram) >> tileShift) + (oam[2] & 0xF3FF) + ((oam[1] & 0x3000) >> 2));
         rows = (u8)(tilesY - 1);
         nextPart = (u8)(part + 1);
-        if (tilesY == 0) continue;
+        TIME(0x08002D72, 0x08002DBE, tilesY == 0 ? 0x08002E15u : 0x08002DC1u, (u32)((s32)(y + (s16)oamY) >> 2), IW, IW,
+             IW);
+        if (tilesY == 0) {
+          TIME(0x08002E14, 0x08002E22, nextPart >= ARM_LDRH(dims + 2) ? 0x08002E27u : 0x08002E25u, ROM);
+#ifndef MATCHING
+          if (nextPart < ARM_LDRH(dims + 2)) TIME(0x08002E24, 0x08002E24, 0x08002BEFu);
+#endif
+          continue;
+        }
+        TIME(0x08002DC0, 0x08002DD0, 0x08002DD3u);
         for (;;) {
           at = row + (u32)((s32)((s16)oamX + x) >> 2);
           left = (u8)(tilesX - 1);
+          TIME(0x08002DD2, 0x08002DE6, tilesX == 0 ? 0x08002E07u : 0x08002DE9u);
           if (tilesX != 0) {
+            TIME(0x08002DE8, 0x08002DEC, 0x08002DEFu);
             for (;;) {
               BG_SPRITE_STORE16(at, tile);
+              TIME(0x08002DEE, 0x08002E04, left != 0 ? 0x08002DEFu : 0x08002E07u, at);
               tile = (u16)(tile + 1);
               at += (u32)step;
               if (left == 0) break;
@@ -387,13 +498,22 @@ bool32 sa2__sub_80039E4(void) {
             }
           }
           row += (u32)across;
+          TIME(0x08002E06, 0x08002E12, rows != 0 ? 0x08002DD3u : 0x08002E15u);
           if (rows == 0) break;
           rows = (u8)(rows - 1);
         }
+#ifndef MATCHING
+        TIME(0x08002E14, 0x08002E22, nextPart >= ARM_LDRH(dims + 2) ? 0x08002E27u : 0x08002E25u, ROM);
+        if (nextPart < ARM_LDRH(dims + 2)) TIME(0x08002E24, 0x08002E24, 0x08002BEFu);
+#endif
       }
     }
+    BG_SPRITE_NEXT(i);
   }
   gBgSpritesCount = 0;
+  TIME(0x08002E36, 0x08002E3A, 0x08002E3Du, IW);
+  TIME(0x08002E3C, 0x08002E3C, 0x08002E3Fu);
+  TIME(0x08002E3E, 0x08002E4C, BACK);
   return TRUE;
 }
 
@@ -461,6 +581,13 @@ u8 console_load8(u32 at);
 // (through the kit's stack, from where the running function's own frame starts, so the stack knows how far down it went)
 #define BG_FRAME(frame, at, value) gba_stack_store((s32)((frame) + (at) - gba_stack_sp()), (u32)(value), 4)
 #endif
+// what the BIOS leaves under the frame as it divides: where the division goes back to, and the caller's r2, which the C
+// can't see
+#ifdef MATCHING
+#define BG_DIV_LEFT(frame, back, r2) ((void)0)
+#else
+#define BG_DIV_LEFT(frame, back, r2) (BG_FRAME(frame, -4, back), BG_FRAME(frame, -8, r2))
+#endif
 #define L(at) BG_SLOT(frame, at)
 #define S(at, value) BG_FRAME(frame, at, value)
 // (for the console's time: where a field of the background `bg` is, and a division by the BIOS's stub at 0x080997E4,
@@ -501,8 +628,9 @@ static void bg_rows_by_tile(const struct Background *bg, u32 to, u32 from, u16 r
 
 // A level's map, built of blocks of tiles that the block map names a byte each, from the column and row kept at 16
 // and 20: as much of each block's rows at a time as the background shows, each row by DMA. One that scrolls keeps its
-// block column, the column in it, a run's bytes and the next column in other places than one that doesn't.
-static void bg_copy_level(struct Background *bg, u32 frame, int scrolled) {
+// block column, the column in it, a run's bytes and the next column in other places than one that doesn't. `r2` is
+// what the original has in that register at each division.
+static void bg_copy_level(struct Background *bg, u32 frame, int scrolled, u32 r2) {
   s32 i = 0;
   if (!(i < (s32)bg->targetTilesX)) return;
   // (timed when it scrolls: each column's and row's division by the BIOS, as its stub's swi, and each row's DMA)
@@ -515,6 +643,7 @@ static void bg_copy_level(struct Background *bg, u32 frame, int scrolled) {
       BG_DIV_TIME(at, bg->xTiles);
     }
     blockX = Div(at, bg->xTiles);
+    BG_DIV_LEFT(frame, scrolled ? 0x08002485 : 0x08001E71, r2);
     S(scrolled ? 36 : 24, blockX);
     xt = bg->xTiles;
     inX = at - blockX * xt;
@@ -530,6 +659,7 @@ static void bg_copy_level(struct Background *bg, u32 frame, int scrolled) {
     S(scrolled ? 44 : 32, cols * (s32)L(8));
     S(scrolled ? 52 : 56, cols + i);
     if (scrolled) TIME(0x080024A6, 0x080024B8, j < rowsLeft ? 0x080024BB : 0x08002567, cols);
+    r2 = scrolled ? L(8) : (u32)i;
     if (j < rowsLeft) {
       do {
         s32 atY = (s32)L(20) + j;
@@ -540,6 +670,7 @@ static void bg_copy_level(struct Background *bg, u32 frame, int scrolled) {
           BG_DIV_TIME(atY, bg->yTiles);
         }
         blockY = Div(atY, bg->yTiles);
+        BG_DIV_LEFT(frame, scrolled ? 0x080024C7 : 0x08001EB1, r2);
         yTiles = bg->yTiles;
         inY = atY - blockY * yTiles;
         count = yTiles - inY;
@@ -571,12 +702,15 @@ static void bg_copy_level(struct Background *bg, u32 frame, int scrolled) {
           step = L(0) * L(8);
           do {
             BG_COPY(from, to, L(60));
+#ifndef MATCHING
             if (scrolled) TIME(0x08002548, 0x0800255E, count != 1 ? 0x08002549 : 0x08002561, 0x040000D4, 0x040000D8, 0x040000DC, 0x040000DC);
+#endif
             to += L(12);
             from += step;
           } while (--count != 0);
         }
         if (scrolled) TIME(0x08002560, 0x08002564, j < (s32)bg->targetTilesY ? 0x080024BB : 0x08002567, BG_AT(40));
+        r2 = bg->targetTilesY;
       } while (j < (s32)bg->targetTilesY);
     }
     i = (s32)L(scrolled ? 52 : 56);
@@ -719,7 +853,7 @@ static void bg_copy_scrolled(struct Background *bg, u32 flags, u32 bgId, u32 xTi
     S(20, (u16)((bg->scrollY >> 3) + bg->unk20));
     TIME(0x08002454, 0x08002476, 0 < (s32)bg->targetTilesX ? 0x08002479 : 0x08002571, BG_AT(30), BG_AT(50), BG_AT(32),
          BG_AT(38));
-    bg_copy_level(bg, frame, 1);
+    bg_copy_level(bg, frame, 1, tileX);
     return;
   }
 
@@ -911,7 +1045,7 @@ bool32 sa2__sub_8002B20(void) {
       TIME(0x08001B94, 0x08001B9C, 0x08001E51);
       S(16, bg->unk1E);
       S(20, bg->unk20);
-      bg_copy_level(bg, frame, 0);
+      bg_copy_level(bg, frame, 0, bg->unk20);
     } else {
       TIME(0x08001B94, 0x08001B9A, 0x08001B9F);
       bg_copy_whole(bg, flags, affine, xTiles, frame);

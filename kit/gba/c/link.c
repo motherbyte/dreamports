@@ -40,8 +40,11 @@ static uint64_t asked, taken;       // when the processor was asked for an inter
 static uint32_t back;               // the waits of its way back to the code it stops
 static int32_t longer;              // how much longer than its usual way the interrupt's function took
 // how much later than the clock says the processor's work is, by the interrupts since the V-blank before, and since the
-// frame's work started, which waits for the blank lines to be over whatever came in them
+// frame's work started, which waits for the blank lines to be over whatever came in them, but for work in those lines
+// that took past their end, when the frame's goes straight on from it
 static uint64_t put_back, put_back_from, behind;
+static uint64_t blank_over;         // when the work in the blank lines was over
+static uint32_t last_look;          // and from there to the frame's work, when none of those lines is left
 
 /** The game's own copy of the registers, by how far each is from 0x04000000, and what runs its interrupt function for
  *  the interrupts in `flags`, as IF has them. */
@@ -61,11 +64,6 @@ uint16_t gba_link_control(uint16_t kept) {
   if (!in_mode()) return kept;
   if (!gba_linked()) return (uint16_t)((kept & ~(CNT_NUMBER | CNT_ERROR)) | CNT_CHILD | CNT_ALL_READY);
   return (uint16_t)((kept & ~(CNT_CHILD | CNT_ALL_READY | CNT_NUMBER | CNT_ERROR)) | (me ? CNT_CHILD : 0) | (all_ready ? CNT_ALL_READY : 0) | number << 4);
-}
-
-void gba_link_busy(void) {
-  busy = gba_clock_now();
-  behind = 0;
 }
 
 void gba_link_wait(uint32_t cycles) {
@@ -89,8 +87,27 @@ static uint64_t vblank_before(uint64_t when) {
   while (frame && gba_clock_frame_end(frame) > when) frame--;
   return gba_clock_frame_end(frame);
 }
+void gba_link_blank_over(uint32_t cycles) {
+  blank_over = gba_clock_now();
+  last_look = cycles;
+}
+
+// how much later the frame's work starts by the interrupts in the blank lines before it: only by what they put the work
+// in those lines past their end
+static uint64_t late_by(uint64_t cycles) {
+  const uint64_t started = blank_over + last_look + cycles;
+  return blank_over < vblank_before(busy) || started <= busy ? 0 : started - busy;
+}
+
+void gba_link_busy(void) {
+  busy = gba_clock_now();
+  behind = put_back_from == vblank_before(busy) ? late_by(put_back) : 0;
+}
+
 static int at_work(uint64_t when) { return when >= busy && busy >= vblank_before(when); }
 static uint64_t put_back_at(uint64_t when) { return at_work(when) ? behind : vblank_before(when) == put_back_from ? put_back : 0; }
+
+uint64_t gba_link_really(uint64_t when) { return gba_linked() && in_mode() ? when + put_back_at(when) : when; }
 
 // the processor asked for an interrupt at `when`, which waits for the instruction under way, a copy that runs then, or
 // another interrupt's function; gives when the interrupt's own function starts
@@ -125,9 +142,17 @@ static void interrupt(uint16_t flag) {
   if (at_work(taken)) {
     behind += cycles;
     if (waiting) now += cycles;
+    gba_link_sound_later(taken, UINT64_MAX, cycles);
   } else {
+    const int before = busy > taken && vblank_before(busy) == vblank_before(taken);
+    const uint64_t was = before ? late_by(put_back_at(taken)) : 0;
     put_back = put_back_at(taken) + cycles;
     put_back_from = vblank_before(taken);
+    const uint64_t later = before ? late_by(put_back) - was : 0;
+    gba_link_sound_later(taken, busy > taken ? busy : UINT64_MAX, cycles);
+    if (later) gba_link_sound_later(busy, UINT64_MAX, (uint32_t)later);
+    behind += later;
+    if (waiting) now += later;
   }
 }
 

@@ -7,6 +7,7 @@
 #include "multiplayer.h"
 #include "time_calls.h"
 #include "time_mp_chao.h"
+#include "time.h"
 
 // the picture of a Chao sitting, and the tiles it takes
 #define ANIM_CHAO_SITTING 704
@@ -85,6 +86,9 @@ void TaskDestructor_Chao(struct Task *t);
 /** CreateMultiplayerChao, 0x08028004: a Chao sitting at one of its course's places, standing on the ground or, in the
  *  last course's last places, upside down on the ceiling. */
 struct Task *CreateMultiplayerChao(u8 place, u8 id) {
+#ifndef MATCHING
+  TIME(0x08028004, 0x0802802A, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(Task_802816C), sizeof(struct Chao), 0x2000, 0, CODE(TaskDestructor_Chao));
   struct Chao *chao = TASK_DATA(t);
   struct Sprite *s = &chao->s;
@@ -93,6 +97,14 @@ struct Task *CreateMultiplayerChao(u8 place, u8 id) {
   s->frameFlags = SPRITE_PRIORITY(2);
 
   x = gUnknown_080B8570[gCurrentLevel - LEVEL_CHAO_HUNT_A][place][0];
+#ifndef MATCHING
+  TIME(0x0802802C, 0x08028056, gCurrentLevel != LEVEL_CHAO_HUNT_D ? 0x08028089u : 0x08028059u, IW, IW, IW, ROM, IW);
+  if (gCurrentLevel == LEVEL_CHAO_HUNT_D) TIME(0x08028058, 0x0802805A, place < FIRST_PLACE_ON_CEILING ? 0x08028089u :
+                                               0x0802805Du);
+  if (gCurrentLevel == LEVEL_CHAO_HUNT_D && place >= FIRST_PLACE_ON_CEILING) TIME(0x0802805C, 0x08028076, 0x080280A3u,
+                                                                                  IW, IW, ROM);
+  else TIME(0x08028088, 0x080280A0, 0x080280A3u, IW, ROM);
+#endif
   if (gCurrentLevel == LEVEL_CHAO_HUNT_D && place >= FIRST_PLACE_ON_CEILING) {
     s->frameFlags |= SPRITE_FLIP_Y;
     s->frameFlags |= SPRITE_PRIORITY(2);
@@ -111,6 +123,7 @@ struct Task *CreateMultiplayerChao(u8 place, u8 id) {
 
   s->x = (chao->qWorldX >> 8) - gStageCamera.x;
   s->y = (chao->qWorldY >> 8) - gStageCamera.y;
+  TIME(0x080280A2, 0x080280EC, 0x08006B55u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   s->graphics.dest = VramMalloc(TILES_CHAO_SITTING);
   s->oamFlags = SPRITE_OAM_ORDER(16 - id);
   s->graphics.size = 0;
@@ -122,6 +135,7 @@ struct Task *CreateMultiplayerChao(u8 place, u8 id) {
   s->animSpeed = SPRITE_ANIM_SPEED_1;
   s->palId = 0;
 
+  TIME(0x080280EE, 0x0802812E, BACK, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   return t;
 }
 
@@ -499,25 +513,39 @@ void Task_ChaoFalls(void) {
   struct Sprite *s = &chao->s;
   struct MpPlayer *mpp = TASK_DATA(gMultiplayerPlayerTasks[chao->player]);
 
+  TIME(0x080288E0, 0x0802890E, !(mpp->s.frameFlags & SPRITE_FLIP_Y) ? 0x08028925u : 0x08028911u, IW, IW, IW, IW, IW,
+       IW);
   if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+    TIME(0x08028910, 0x08028914, 0x08028929u, IW);
     chao->qSpeedY -= 0x28;
   } else {
+    TIME(0x08028924, 0x08028926, 0x08028929u, IW);
     chao->qSpeedY += 0x28;
   }
   chao->qWorldX += chao->qSpeedX;
   chao->qWorldY += chao->qSpeedY;
 
+  TIME(0x08028928, 0x08028948, !(mpp->s.frameFlags & SPRITE_FLIP_Y) ? 0x08028975u : 0x0802894Bu, IW, IW, IW, IW, IW, IW,
+       IW, IW);
   if (mpp->s.frameFlags & SPRITE_FLIP_Y) {
+    TIME(0x0802894A, 0x08028960, 0x080401E9u, IW);
     res = sa2__sub_801F100((chao->qWorldY >> 8), (chao->qWorldX >> 8), (mpp->unk54 >> 7) % 2u, -8, sa2__sub_801EC3C);
+    TIME(0x08028962, 0x08028964, res >= 0 ? 0x080289ADu : 0x08028967u);
     if (res < 0) {
+      TIME(0x08028966, 0x0802896C, 0x08028997u, IW);
+      TIME(0x08028996, 0x080289AA, 0x080289ADu, IW, IW, IW, IW, IW);
       chao->qWorldY -= res << 8;
       s->graphics.anim = ANIM_CHAO_SHOCKED;
       s->variant = 2;
       gCurTask->main = CODE(Task_ChaoLands);
     }
   } else {
+    TIME(0x08028974, 0x0802898A, 0x080401E9u, IW);
     res = sa2__sub_801F100((chao->qWorldY >> 8), (chao->qWorldX >> 8), (mpp->unk54 >> 7) % 2u, +8, sa2__sub_801EC3C);
+    TIME(0x0802898C, 0x0802898E, res >= 0 ? 0x080289ADu : 0x08028991u);
     if (res < 0) {
+      TIME(0x08028990, 0x08028994, 0x08028997u, IW);
+      TIME(0x08028996, 0x080289AA, 0x080289ADu, IW, IW, IW, IW, IW);
       chao->qWorldY += res << 8;
       s->graphics.anim = ANIM_CHAO_SHOCKED;
       s->variant = 2;
@@ -526,8 +554,11 @@ void Task_ChaoFalls(void) {
   }
   s->x = (chao->qWorldX >> 8) - gStageCamera.x;
   s->y = (chao->qWorldY >> 8) - gStageCamera.y;
+  TIME(0x080289AC, 0x080289C6, 0x080034CDu, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x080289C8, 0x080289CC, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x080289CE, 0x080289D4, BACK);
 }
 
 /** Task_ChaoLands, 0x080289EC: a Chao dazed where it fell, which follows its player again once that ends. */

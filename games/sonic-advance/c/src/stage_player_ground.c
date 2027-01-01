@@ -3,6 +3,7 @@
 #include "stage_init.h"
 #include "extra_hooks.h"
 #include "time.h"
+#include "time_told.h"
 
 typedef s32 (*SensorFunc)(s32 pos, s32 other, u32 layer, u8 *outRotation);
 s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, SensorFunc func);
@@ -686,24 +687,36 @@ void PlayerFloorCollisionUp(struct StagePlayer *p) {
   u32 rot;
 #endif
 
+  TIME(0x08043544, 0x08043588, 0x0803FA41u, IW, IW, IW, IW, IW);
   first = PlayerSensorCast(py - p->unkF, (x >>= 8) + (2 + p->unkE), layer, -8, &p->unk18, CODE(GetTileHeightAndRotation));
 
   py -= p->unkF;
   x -= 2;
   x -= p->unkE;
+  TIME(0x0804358A, 0x080435B0, 0x0803FA41u, IW, IW);
   second = PlayerSensorCast(py, x, layer, -8, &p->unk19, CODE(GetTileHeightAndRotation));
 
   nearest = second;
+  TIME(0x080435B2, 0x080435B8, second <= first ? 0x080435BDu : 0x080435BBu);
   if (second > first) {
+    TIME(0x080435BA, 0x080435BA, 0x080435BDu);
     nearest = first;
   }
 
+  TIME(0x080435BC, 0x080435BE, nearest == 0 ? 0x08043607u : 0x080435C1u);
   if (nearest != 0) {
+    TIME(0x080435C0, 0x080435C2, nearest >= 0 ? 0x080435E1u : 0x080435C5u);
     if (nearest < 0) {
+      TIME(0x080435C4, 0x080435CA, nearest < -11 ? 0x0804363Fu : 0x080435CDu);
       if (nearest < -11) {
+        TIME(0x0804363E, 0x0804364C, BACK);
         return;
       }
       y -= nearest << 8;
+#ifndef MATCHING
+      TIME(0x080435CC, 0x080435D6, first < second ? 0x0804360Bu : 0x080435D9u);
+      if (first >= second) TIME(0x080435D8, 0x080435D8, 0x0804360Fu);
+#endif
       if (first < second) {
         found = p->unk18;
       } else {
@@ -711,15 +724,24 @@ void PlayerFloorCollisionUp(struct StagePlayer *p) {
       }
     } else {
       s32 speed = p->speedAirX;
+      TIME(0x080435E0, 0x080435E6, speed >= 0 ? 0x080435EBu : 0x080435E9u, IW);
       if (speed < 0) {
+        TIME(0x080435E8, 0x080435E8, 0x080435EBu);
         speed = -speed;
       }
       speed = (speed >> 8) + 3;
+      TIME(0x080435EA, 0x080435F0, speed <= 11 ? 0x080435F5u : 0x080435F3u);
       if (speed > 11) {
+        TIME(0x080435F2, 0x080435F2, 0x080435F5u);
         speed = 11;
       }
 
+      TIME(0x080435F4, 0x080435F6, nearest <= speed ? 0x080435CDu : 0x080435F9u);
       if (nearest <= speed) {
+#ifndef MATCHING
+        TIME(0x080435CC, 0x080435D6, first < second ? 0x0804360Bu : 0x080435D9u);
+        if (first >= second) TIME(0x080435D8, 0x080435D8, 0x0804360Fu);
+#endif
         y -= nearest << 8;
         if (first < second) {
           found = p->unk18;
@@ -727,12 +749,15 @@ void PlayerFloorCollisionUp(struct StagePlayer *p) {
           found = p->unk19;
         }
       } else {
+        TIME(0x080435F8, 0x08043604, 0x0804363Fu, IW, IW);
+        TIME(0x0804363E, 0x0804364C, BACK);
         p->moveState |= 2;
         p->moveState &= ~0x20;
         return;
       }
     }
   } else {
+    TIME(0x08043606, 0x08043608, first >= second ? 0x0804360Fu : 0x0804360Bu);
     if (first < second) {
       found = p->unk18;
     } else {
@@ -740,11 +765,18 @@ void PlayerFloorCollisionUp(struct StagePlayer *p) {
     }
   }
 
+#ifndef MATCHING
+  if (first < second) TIME(0x0804360A, 0x0804360C, 0x08043611u, IW);
+  else TIME(0x0804360E, 0x0804360E, 0x08043611u, IW);
+#endif
   rot = found;
+  TIME(0x08043610, 0x0804361C, rot & 1 ? 0x0804363Fu : 0x0804361Fu, IW);
   p->y = y;
   if (!(rot & 1)) {
     p->unk14 = rot;
+    TIME(0x0804361E, 0x0804362A, !(gStageFlags & 0x80) ? 0x0804363Fu : 0x0804362Du, IW, IW);
     if (gStageFlags & 0x80) {
+      TIME(0x0804362C, 0x0804363C, 0x0804363Fu, IW, IW);
       rot = p->unk14;
       found = (rot + 64) << 24;
       found = -found;
@@ -753,6 +785,7 @@ void PlayerFloorCollisionUp(struct StagePlayer *p) {
       p->unk14 = found;
     }
   }
+  TIME(0x0804363E, 0x0804364C, BACK);
 }
 
 /** PlayerFloorCollisionRight, 0x08043654: the same with the player turned onto a wall to its left: the wall at its
@@ -772,24 +805,36 @@ void PlayerFloorCollisionRight(struct StagePlayer *p) {
   u32 rot;
 #endif
 
+  TIME(0x08043654, 0x08043698, 0x0803FA41u, IW, IW, IW, IW, IW);
   first = PlayerSensorCast(px - p->unkF, (y >>= 8) - (2 + p->unkE), layer, -8, &p->unk18, CODE(GetTileWidthAndRotation));
 
   px -= p->unkF;
   y += 2;
   y += p->unkE;
+  TIME(0x0804369A, 0x080436C0, 0x0803FA41u, IW, IW);
   second = PlayerSensorCast(px, y, layer, -8, &p->unk19, CODE(GetTileWidthAndRotation));
 
   nearest = second;
+  TIME(0x080436C2, 0x080436C8, second <= first ? 0x080436CDu : 0x080436CBu);
   if (second > first) {
+    TIME(0x080436CA, 0x080436CA, 0x080436CDu);
     nearest = first;
   }
 
+  TIME(0x080436CC, 0x080436CE, nearest == 0 ? 0x08043717u : 0x080436D1u);
   if (nearest != 0) {
+    TIME(0x080436D0, 0x080436D2, nearest >= 0 ? 0x080436F1u : 0x080436D5u);
     if (nearest < 0) {
+      TIME(0x080436D4, 0x080436DA, nearest < -11 ? 0x0804374Fu : 0x080436DDu);
       if (nearest < -11) {
+        TIME(0x0804374E, 0x0804375C, BACK);
         return;
       }
       x -= nearest << 8;
+#ifndef MATCHING
+      TIME(0x080436DC, 0x080436E6, first < second ? 0x0804371Bu : 0x080436E9u);
+      if (first >= second) TIME(0x080436E8, 0x080436E8, 0x0804371Fu);
+#endif
       if (first < second) {
         found = p->unk18;
       } else {
@@ -797,15 +842,24 @@ void PlayerFloorCollisionRight(struct StagePlayer *p) {
       }
     } else {
       s32 speed = p->speedAirY;
+      TIME(0x080436F0, 0x080436F6, speed >= 0 ? 0x080436FBu : 0x080436F9u, IW);
       if (speed < 0) {
+        TIME(0x080436F8, 0x080436F8, 0x080436FBu);
         speed = -speed;
       }
       speed = (speed >> 8) + 3;
+      TIME(0x080436FA, 0x08043700, speed <= 11 ? 0x08043705u : 0x08043703u);
       if (speed > 11) {
+        TIME(0x08043702, 0x08043702, 0x08043705u);
         speed = 11;
       }
 
+      TIME(0x08043704, 0x08043706, nearest <= speed ? 0x080436DDu : 0x08043709u);
       if (nearest <= speed) {
+#ifndef MATCHING
+        TIME(0x080436DC, 0x080436E6, first < second ? 0x0804371Bu : 0x080436E9u);
+        if (first >= second) TIME(0x080436E8, 0x080436E8, 0x0804371Fu);
+#endif
         x -= nearest << 8;
         if (first < second) {
           found = p->unk18;
@@ -813,12 +867,15 @@ void PlayerFloorCollisionRight(struct StagePlayer *p) {
           found = p->unk19;
         }
       } else {
+        TIME(0x08043708, 0x08043714, 0x0804374Fu, IW, IW);
+        TIME(0x0804374E, 0x0804375C, BACK);
         p->moveState |= 2;
         p->moveState &= ~0x20;
         return;
       }
     }
   } else {
+    TIME(0x08043716, 0x08043718, first >= second ? 0x0804371Fu : 0x0804371Bu);
     if (first < second) {
       found = p->unk18;
     } else {
@@ -826,11 +883,18 @@ void PlayerFloorCollisionRight(struct StagePlayer *p) {
     }
   }
 
+#ifndef MATCHING
+  if (first < second) TIME(0x0804371A, 0x0804371C, 0x08043721u, IW);
+  else TIME(0x0804371E, 0x0804371E, 0x08043721u, IW);
+#endif
   rot = found;
+  TIME(0x08043720, 0x0804372C, rot & 1 ? 0x0804374Fu : 0x0804372Fu, IW);
   p->x = x;
   if (!(rot & 1)) {
     p->unk14 = rot;
+    TIME(0x0804372E, 0x0804373A, !(gStageFlags & 0x80) ? 0x0804374Fu : 0x0804373Du, IW, IW);
     if (gStageFlags & 0x80) {
+      TIME(0x0804373C, 0x0804374C, 0x0804374Fu, IW, IW);
       rot = p->unk14;
       found = (rot + 64) << 24;
       found = -found;
@@ -839,6 +903,7 @@ void PlayerFloorCollisionRight(struct StagePlayer *p) {
       p->unk14 = found;
     }
   }
+  TIME(0x0804374E, 0x0804375C, BACK);
 }
 
 /** PlayerFloorCollisionLeft, 0x08043764: the same with the player turned onto a wall to its right: the
@@ -858,24 +923,36 @@ void PlayerFloorCollisionLeft(struct StagePlayer *p) {
   u32 rot;
 #endif
 
+  TIME(0x08043764, 0x080437A6, 0x0803FA41u, IW, IW, IW, IW, IW);
   first = PlayerSensorCast(px + p->unkF, (y >>= 8) + (2 + p->unkE), layer, 8, &p->unk18, CODE(GetTileWidthAndRotation));
 
   px += p->unkF;
   y -= 2;
   y -= p->unkE;
+  TIME(0x080437A8, 0x080437CC, 0x0803FA41u, IW, IW);
   second = PlayerSensorCast(px, y, layer, 8, &p->unk19, CODE(GetTileWidthAndRotation));
 
   nearest = second;
+  TIME(0x080437CE, 0x080437D4, second <= first ? 0x080437D9u : 0x080437D7u);
   if (second > first) {
+    TIME(0x080437D6, 0x080437D6, 0x080437D9u);
     nearest = first;
   }
 
+  TIME(0x080437D8, 0x080437DA, nearest == 0 ? 0x0804381Fu : 0x080437DDu);
   if (nearest != 0) {
+    TIME(0x080437DC, 0x080437DE, nearest >= 0 ? 0x080437F9u : 0x080437E1u);
     if (nearest < 0) {
+      TIME(0x080437E0, 0x080437E6, nearest < -11 ? 0x08043857u : 0x080437E9u);
       if (nearest < -11) {
+        TIME(0x08043856, 0x08043864, BACK);
         return;
       }
       x += nearest << 8;
+#ifndef MATCHING
+      TIME(0x080437E8, 0x080437EE, first < second ? 0x08043823u : 0x080437F1u);
+      if (first >= second) TIME(0x080437F0, 0x080437F0, 0x08043827u);
+#endif
       if (first < second) {
         found = p->unk18;
       } else {
@@ -883,15 +960,24 @@ void PlayerFloorCollisionLeft(struct StagePlayer *p) {
       }
     } else {
       s32 speed = p->speedAirY;
+      TIME(0x080437F8, 0x080437FE, speed >= 0 ? 0x08043803u : 0x08043801u, IW);
       if (speed < 0) {
+        TIME(0x08043800, 0x08043800, 0x08043803u);
         speed = -speed;
       }
       speed = (speed >> 8) + 3;
+      TIME(0x08043802, 0x08043808, speed <= 11 ? 0x0804380Du : 0x0804380Bu);
       if (speed > 11) {
+        TIME(0x0804380A, 0x0804380A, 0x0804380Du);
         speed = 11;
       }
 
+      TIME(0x0804380C, 0x0804380E, nearest <= speed ? 0x080437E9u : 0x08043811u);
       if (nearest <= speed) {
+#ifndef MATCHING
+        TIME(0x080437E8, 0x080437EE, first < second ? 0x08043823u : 0x080437F1u);
+        if (first >= second) TIME(0x080437F0, 0x080437F0, 0x08043827u);
+#endif
         x += nearest << 8;
         if (first < second) {
           found = p->unk18;
@@ -899,12 +985,15 @@ void PlayerFloorCollisionLeft(struct StagePlayer *p) {
           found = p->unk19;
         }
       } else {
+        TIME(0x08043810, 0x0804381C, 0x08043857u, IW, IW);
+        TIME(0x08043856, 0x08043864, BACK);
         p->moveState |= 2;
         p->moveState &= ~0x20;
         return;
       }
     }
   } else {
+    TIME(0x0804381E, 0x08043820, first >= second ? 0x08043827u : 0x08043823u);
     if (first < second) {
       found = p->unk18;
     } else {
@@ -912,11 +1001,18 @@ void PlayerFloorCollisionLeft(struct StagePlayer *p) {
     }
   }
 
+#ifndef MATCHING
+  if (first < second) TIME(0x08043822, 0x08043824, 0x08043829u, IW);
+  else TIME(0x08043826, 0x08043826, 0x08043829u, IW);
+#endif
   rot = found;
+  TIME(0x08043828, 0x08043834, rot & 1 ? 0x08043857u : 0x08043837u, IW);
   p->x = x;
   if (!(rot & 1)) {
     p->unk14 = rot;
+    TIME(0x08043836, 0x08043842, !(gStageFlags & 0x80) ? 0x08043857u : 0x08043845u, IW, IW);
     if (gStageFlags & 0x80) {
+      TIME(0x08043844, 0x08043854, 0x08043857u, IW, IW);
       rot = p->unk14;
       found = (rot + 64) << 24;
       found = -found;
@@ -925,6 +1021,7 @@ void PlayerFloorCollisionLeft(struct StagePlayer *p) {
       p->unk14 = found;
     }
   }
+  TIME(0x08043856, 0x08043864, BACK);
 }
 
 /** PlayerFloorCollision, 0x0804386C: the floor's check by which way the player is turned, down, up or either side, and

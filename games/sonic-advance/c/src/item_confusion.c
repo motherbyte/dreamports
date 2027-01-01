@@ -6,6 +6,8 @@
 #include "sprite.h"
 #include "stage_init.h"
 #include "task.h"
+#include "time_calls.h"
+#include "time_item_confusion.h"
 
 #define ANIM_CONFUSION 794
 #define TILES_CONFUSION 8
@@ -58,11 +60,17 @@ void Task_Item_Confusion(void) {
   u32 odd;
   struct StageCamera *cam = &gStageCamera;
 
+  TIME_WALK_FROM(at, 0x0804BD3C);
+  TIME_WALK_TO(0x0804BD5C, confusionRuns, at, TIME_IF(CONFUSION_ALONE, gGameMode <= 1));
   if (gGameMode > 1) {
     struct MpPlayer *player = TASK_DATA(gMultiplayerPlayerTasks[playerId]);
 
+    TIME_WALK(confusionRuns, at,
+              TIME_IF(CONFUSION_CONFUSED, player->unk57 & (ITEM_CONFUSION | ITEM_SLOW_DOWN))
+                  | TIME_IF(CONFUSION_INVERTED, GRAVITY_IS_INVERTED()));
     if (!(player->unk57 & (ITEM_CONFUSION | ITEM_SLOW_DOWN))) {
       TaskDestroy(gCurTask);
+      TIME_WALK(confusionRuns, at, 0);
       return;
     }
 
@@ -78,6 +86,7 @@ void Task_Item_Confusion(void) {
     }
 
     UpdateSpriteAnimation(s);
+    TIME_WALK(confusionRuns, at, TIME_IF(CONFUSION_EVEN_TIME, gStageTime & 2) | TIME_IF(CONFUSION_ONE, playerId & 1));
 
     odd = playerId;
     {
@@ -87,10 +96,14 @@ void Task_Item_Confusion(void) {
       u32 one = 1;
 #endif
       odd &= one;
-      if (((gStageTime & 2) && odd != one) || (!(gStageTime & 2) && odd != 0)) DisplaySprite(s);
+      if (((gStageTime & 2) && odd != one) || (!(gStageTime & 2) && odd != 0)) {
+        DisplaySprite(s);
+        TIME_WALK(confusionRuns, at, 0);
+      }
     }
   } else {
     TaskDestroy(gCurTask);
+    TIME_WALK(confusionRuns, at, 0);
     return;
   }
 }
