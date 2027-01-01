@@ -1502,4 +1502,5 @@ void NameEntryShowName(struct NameEntryScreen *screen) {
 
 /** TaskDestructor_NameEntryScreen, 0x080935C8: nothing to give back when the screen ends. */
 void TaskDestructor_NameEntryScreen(struct Task *t) {
+  TIME(0x080935C8, 0x080935C8, BACK);
 }
