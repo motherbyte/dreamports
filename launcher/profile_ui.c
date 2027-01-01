@@ -770,9 +770,15 @@ static int pf_draw_centered_wrapped(
 
 static void pf_build_flow_row(const dp_profile_view *view, char *fdesc, size_t fdesc_size, pf_row_spec *out) {
   if (view && view->flow_kind == 2 && view->flow_code && view->flow_code[0]) {
-    snprintf(fdesc, fdesc_size, "Code: %s   Open %s to approve.",
-             view->flow_code, (view->flow_url && view->flow_url[0]) ? view->flow_url : "your browser");
-    out->label = "Waiting for device-code sign-in";
+    /* short enough to read here and type on another device: where a profile is looked after has a place for the code */
+    const char *host = view->flow_url ? strstr(view->flow_url, "://") : NULL;
+    host = host ? host + 3 : NULL;
+    if (host && host[0]) {
+      snprintf(fdesc, fdesc_size, "Code: %s   Open %.*s/account to approve.", view->flow_code, (int)strcspn(host, "/?#"), host);
+    } else {
+      snprintf(fdesc, fdesc_size, "Code: %s   Open your browser to approve.", view->flow_code);
+    }
+    out->label = "Waiting for your code";
   } else {
     snprintf(fdesc, fdesc_size, "Finish signing in from your browser window.");
     out->label = "Waiting for browser sign-in";

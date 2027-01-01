@@ -117,10 +117,16 @@ test('the built site opens the launcher at its address, and its address follows 
     // a game's own page from before goes to its page in the launcher
     await go(page, `${server.url}/play/sonic-advance/`);
     await until(`${shown} && location.pathname === '/dreamports/sonic-advance-dreamport/'`, 'the launcher shows at the game\'s page');
-    // a person presses a key once they've seen the page
-    await new Promise(done => setTimeout(done, 500));
-    for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-    await until("location.pathname !== '/dreamports/sonic-advance-dreamport/'", 'the address follows the launcher back to the row');
+    // the launcher takes keys once the page has come in, a moment later: pressed again each second until then
+    const escape = async () => {
+      for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    };
+    const again = setInterval(() => void escape().catch(() => {}), 1000);
+    try {
+      await until("location.pathname !== '/dreamports/sonic-advance-dreamport/'", 'the address follows the launcher back to the row');
+    } finally {
+      clearInterval(again);
+    }
   } finally {
     await page.close();
     await server.close();
