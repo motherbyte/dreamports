@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "gEwramHeap": "02002650",
+    "gVramHeapNone": "020226D0",
+    "gVramHeapState": "03006640",
+    "gVramHeapMaxTileSlots": "03002B88",
+    "gVramHeapStartAddr": "03002C50"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "gBgCntRegs": "030035C0",
+    "gUnknown_03003C58": "03003C58",
+    "sVblankFuncs": "082B44E8"
+  }
+}

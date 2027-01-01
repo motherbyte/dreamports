@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "gHBlankCopySize": "03003F30",
+    "gFlags": "03002B40",
+    "gBgOffsetsHBlankPrimary": "03002B84",
+    "gHBlankCopyTarget": "03003C5C",
+    "__udivsi3": "080C87C8"
+  }
+}

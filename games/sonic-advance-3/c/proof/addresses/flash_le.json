@@ -1,0 +1,6 @@
+{
+  "addresses": {
+    "gFlash": "03006C34",
+    "WaitForFlashWrite": "03006C2C"
+  }
+}

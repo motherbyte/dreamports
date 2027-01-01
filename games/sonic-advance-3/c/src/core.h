@@ -1,102 +1,206 @@
-// Sonic Advance 3 Dreamport in C: what its files share. Each is written from the original, a function at a time, as
-// the JavaScript version's file of the same name in games/sonic-advance-3/src/ is, and names the original's functions
-// as it does, with the addresses of the USA copy, as `npm run dp -- read` prints it.
+// The engine every screen of Sonic Advance 3 runs on: the start, the loop that runs once a frame, and what the
+// console's interrupts do.
+#ifndef CORE_H
+#define CORE_H
+#include "console.h"
+#include "sprite.h"
 
-#ifndef SA3_CORE_H
-#define SA3_CORE_H
+// gFlags
+#define FLAGS_UPDATE_BACKGROUND_PALETTES 0x1
+#define FLAGS_EXECUTE_HBLANK_COPY 0x4
+#define FLAGS_EXECUTE_HBLANK_CALLBACKS 0x8
+#define FLAGS_EXECUTE_VBLANK_CALLBACKS 0x10
+#define FLAGS_20 0x20
+#define FLAGS_NO_FLASH_MEMORY 0x100
+#define FLAGS_200 0x200
+#define FLAGS_PAUSE_GAME 0x400
+#define FLAGS_PAUSED 0x800
+#define FLAGS_SKIP_INTRO 0x1000
+#define FLAGS_UPDATE_WITH_CPU_SET 0x4000
+#define FLAGS_8000 0x8000
+#define FLAGS_10000 0x10000
+/** The console sleeps at the next frame, until its buttons wake it. */
+#define FLAGS_40000 0x40000
+#define FLAGS_RUNNING_ON_GB_PLAYER 0x80000
 
-#include "gba.h"
+#define VBLANK_FUNC_ID_NONE 0xFF
 
-// the C library functions the kit gives (kit/c/libc.c)
-void *memcpy(void *restrict to, const void *restrict from, size_t n);
-void *memset(void *to, int value, size_t n);
+// gDispCnt, as the console's own register of the name
+#define DISPCNT_OBJ_1D_MAP 0x0040
+#define DISPCNT_BG0_ON 0x0100
+#define DISPCNT_BG1_ON 0x0200
+#define DISPCNT_OBJ_ON 0x1000
+#define DISPCNT_FORCED_BLANK 0x0080
+#define DISPCNT_BG2_ON 0x0400
+#define DISPCNT_WIN0_ON 0x2000
 
-// --- the player's copy: offsets in the file, and pointers as the cartridge has them ----------------------------------
-#define ROM_BASE 0x08000000u
-static inline uint32_t rom_u8(uint32_t at) { return at < gba_rom_size ? gba_rom[at] : 0; }
-static inline uint32_t rom_u16(uint32_t at) { return rom_u8(at) | rom_u8(at + 1) << 8; }
-static inline uint32_t rom_u32(uint32_t at) { return rom_u16(at) | rom_u16(at + 2) << 16; }
-static inline int32_t rom_s16(uint32_t at) { return (int16_t)rom_u16(at); }
-static inline int32_t rom_s32(uint32_t at) { return (int32_t)rom_u32(at); }
-/** The file offset a pointer at `at` points to. */
-static inline uint32_t rom_ptr(uint32_t at) { return rom_u32(at) - ROM_BASE; }
+// the buttons
+#define A_BUTTON 0x0001
+#define B_BUTTON 0x0002
+#define SELECT_BUTTON 0x0004
+#define START_BUTTON 0x0008
 
-// --- the engine (core.c) ---------------------------------------------------------------------------------------------
-enum { FLAGS_UPDATE_BG_PALETTES = 0x1, FLAGS_UPDATE_OBJ_PALETTES = 0x2 };
-#define OBJ_VRAM 0x10000u
 
-typedef struct Task Task;
-typedef void (*TaskMain)(Task *);
-struct Task {
-  TaskMain main;
-  void *data;
-  uint16_t priority;
+/** What the game last asked of the console's three blending registers, which go to them once a frame. */
+struct BlendRegs {
+  /* 0x00 */ u16 bldCnt;
+  /* 0x02 */ u16 bldAlpha;
+  /* 0x04 */ u16 bldY;
 };
 
-typedef struct {
-  uint16_t flags, flagsPreVBlank;
-  // the RAM copies of the display registers (gDispCnt, gBgCntRegs, gBgScrollRegs, gWinRegs, gBldRegs)
-  uint16_t dispCnt, bgCnt[4], bgScroll[8], winRegs[6], bldCnt, bldAlpha, bldY;
-  uint16_t bgPalette[256], objPalette[256];
-  uint16_t oamBuffer[128 * 4];
-  // the keys (gInput and the rest)
-  uint16_t input, prevInput, pressed, released, repeated;
-  uint8_t repeatCounters[10], firstRepeat[10], nextRepeat[10];
-  // the frames of the console's start-up still to go, and the screen to open on the next frame
-  int startUp;
-  void (*main)(void);
-  // the save a game with nothing saved has (0x08001DDC), kept only until the page closes for now
-  uint8_t language;
-} Core;
+typedef void (*HBlankIntrFunc)(u8 vcount);
+typedef void (*IntrFunc)(void);
+typedef void (*VBlankFunc)(void);
 
-extern Core c;
-
-void core_init(void);
-void core_step(uint16_t held);
-Task *create_task(TaskMain main, void *data, uint16_t priority);
-void destroy_task(Task *t);
-void queue_graphics(uint32_t src, uint32_t dest, uint32_t size);
-void queue_background(uint32_t layout, uint16_t xTiles, uint32_t layoutVram, uint16_t targetTilesX, uint16_t targetTilesY,
-                      uint16_t flags);
-int alloc_oam(uint32_t order);
-extern uint16_t oam_malloc[128 * 4];
-void default_display(void);
-
-// the sound the screens start, on the kit's sound engine: 0x080BA1F4, m4aSongNumStart
-static inline void play_song(int song) { gba_sound_play(song); }
-
-// --- sprites (sprite.c) -----------------------------------------------------------------------------------------------
-enum {
-  SPRITE_ROT_SCALE = 0x1F, SPRITE_ROT_SCALE_ENABLE = 0x20, SPRITE_DOUBLE_SIZE = 0x40, SPRITE_X_FLIP = 0x400,
-  SPRITE_Y_FLIP = 0x800, SPRITE_PRIORITY = 0x3000, SPRITE_OBJ_MODE = 0x180,
+/** A rotating background's registers, as the game keeps them to give the console once a frame. */
+struct BgAffineReg {
+  /* 0x00 */ s16 pa, pb, pc, pd;
+  /* 0x08 */ s32 x, y;
 };
 
-typedef struct { int32_t index; int8_t left, top, right, bottom; } Hitbox;
+/** Where every sprite is moved by, on the whole screen. */
+struct SpriteOffset {
+  /* 0x00 */ s16 x, y;
+};
 
-/** A sprite (struct Sprite), with its tiles `tiles` as a VRAM offset. */
-typedef struct {
-  uint32_t tiles;
-  uint16_t anim, prevAnim;
-  uint8_t variant, prevVariant;
-  int32_t frameNum;
-  uint32_t frameFlags;
-  uint16_t animCursor;
-  int16_t qAnimDelay;
-  uint8_t animSpeed, palId;
-  uint16_t oamFlags;
-  int16_t x, y;
-  int oamBaseIndex;
-  Hitbox hitboxes[16];
-} Sprite;
+/** The input recorder, for the game's demos: whether it records, plays back or neither. */
+struct InputRecorder {
+  /* 0x00 */ u8 filler0[8];
+  /* 0x08 */ u8 mode;
+};
 
-void sprite_init(Sprite *s, uint32_t tiles, uint16_t anim, uint8_t variant, uint16_t oamFlags);
-int update_sprite(Sprite *s);
-void display_sprite(Sprite *s);
+extern u32 gFlags;
+extern u32 gFlagsPreVBlank;
+extern u8 gExecSoundMain;
+extern u8 sLastCalledVblankFuncId;
+extern u8 gMultiSioEnabled;
+extern u32 gMultiSioStatusFlags;
+extern u32 gMultiSioSend[6];
+extern u32 gMultiSioRecv[24];
+extern u16 gDispCnt;
+extern u16 gBgCntRegs[4];
+extern s16 gBgScrollRegs[4][2];
+extern struct BlendRegs gBldRegs;
+extern u8 gBgSprites_Unknown1[16];
+extern u8 gBgSprites_Unknown2[4][4];
+extern u16 gPressedKeys;
+extern u8 gNumHBlankIntrs;
+extern HBlankIntrFunc gHBlankIntrs[4];
+extern u16 gInput;
+extern u16 gPrevInput;
+extern u16 gReleasedKeys;
+extern u16 gRepeatedKeys;
+extern u8 gRepeatedKeysTestCounter[10];
+#define RECORDER_RECORD 1
+#define RECORDER_PLAYBACK 2
+#define KEYS_MASK 0x3FF
+enum { REG_KEYINPUT = 0x130 };
+extern u8 gBackgroundsCopyQueueCursor;
+extern u8 gBackgroundsCopyQueueIndex;
+extern u8 gBgSpritesCount;
+extern u8 gVramGraphicsCopyCursor;
+extern u8 gVramGraphicsCopyQueueIndex;
+extern struct SpriteOffset gSpriteOffset;
+/** The tiles waiting to go to video memory. */
+extern struct GraphicsData gVramGraphicsCopyQueue[32];
+extern u8 gOamFreeIndex;
+extern u8 gOamFirstPausedIndex;
+/** A sprite of the console's list: three attributes, and a byte the engine links its own list with. */
+struct OamData {
+  /* 0x00 */ u16 attr0;
+  /* 0x02 */ u16 attr1;
+  /* 0x04 */ u16 attr2;
+  /* 0x06 */ u8 fractional;
+  /* 0x07 */ u8 integer;
+};
+extern struct OamData gOamBuffer[128];
+extern struct OamData gOamMallocBuffer[128];
+extern s8 gOamMallocOrders_StartIndex[32];
+extern s8 gOamMallocOrders_EndIndex[32];
+extern u16 gObjPalette[0x100];
+extern u16 gBgPalette[0x100];
+extern struct BgAffineReg gBgAffineRegs[2];
+/** What the next sprites drawn turned and stretched use, each set of the four numbers they are given taken in turn. */
+extern u8 gNextFreeAffineIndex;
+extern u16 gSpriteTransformRotation;
+extern s16 gSpriteTransformScaleX, gSpriteTransformScaleY, gSpriteTransformScaleUnknown;
+extern s16 gSpriteTransformX, gSpriteTransformY;
+extern u16 gUnknown_03003F3C, gUnknown_03006204;
+extern s32 gUnknown_030035A4;
+extern u8 gUnknown_0300620C;
+extern u8 *gUnknown_03002BF0;
+extern u8 gUnknown_03002C60;
+/** What the game's colours are changed by before they go to the screen, or NULL. */
+extern void *gUnknown_03003C08;
+/** Each of a colour's 32 shades, in its place for each of the three colours. */
+extern u16 gRgbMap[3][32];
+extern u16 gWinRegs[6];
+extern u32 gPseudoRandom;
+extern u8 gKeysFirstRepeatIntervals[10];
+extern u8 gKeysContinuedRepeatIntervals[10];
+extern struct InputRecorder gInputRecorder;
+extern u16 gPhysicalInput;
+extern u32 *gInputPlaybackData;
+extern u32 gFrameCount;
+extern IntrFunc gIntrTable[16];
+extern const IntrFunc gIntrTableTemplate[16];
+/** The two buffers of a background's place on each line, which take turns. */
+extern u16 gBgOffsetsBuffer[2][0x140];
+extern void *gBgOffsetsHBlankPrimary;
+extern void *gBgOffsetsHBlankSecondary;
+extern void *gHBlankCopyTarget;
+extern u8 gHBlankCopySize;
+extern u8 gNumHBlankCallbacks;
+extern HBlankIntrFunc gHBlankCallbacks[4];
+extern u8 gNumVBlankCallbacks;
+extern u8 gNumVBlankIntrs;
+extern VBlankFunc gVBlankCallbacks[4];
+extern VBlankFunc gVBlankIntrs[4];
+extern u16 gVramHeapMaxTileSlots;
+/** The console's interrupt handler, ARM code, which EngineInit copies to the fast work memory to run there. */
+extern const u32 IntrMain[0x80];
+extern u32 gIntrMainBuf[0x80];
 
-// --- backgrounds (background.c) ---------------------------------------------------------------------------------------
-void draw_background(int id, uint32_t dest, uint32_t layoutVram, uint16_t targetTilesX, uint16_t targetTilesY, uint16_t flags);
-
-// --- the screens -------------------------------------------------------------------------------------------------------
-void language_screen(void);
+void AgbMain(void);
+void EngineInit(void);
+void GameInit(void);
+void EngineMainLoop(void);
+void GetInput(void);
+void UpdateScreenDma(void);
+void ClearOamBufferDma(void);
+void UpdateScreenCpuSet(void);
+void ClearOamBufferCpuSet(void);
+void HBlankIntr(void);
+void VCountIntr(void);
+void Dma0Intr(void);
+void Dma1Intr(void);
+void Dma2Intr(void);
+void Dma3Intr(void);
+void Timer0Intr(void);
+void Timer2Intr(void);
+void Timer3Intr(void);
+void Timer3IntrExt(void);
+void KeypadIntr(void);
+void GamepakIntr(void);
+void DummyFunc(void);
+void InputRecorderWrite(u16 input);
+u16 InputRecorderRead(void);
+u32 MultiSioMain(void *send, void *recv, u32 loadRequest);
+void sub_80C2C34(u8 bg, u8 from, u8 to, u16 x, u16 y);
+void sub_80C2CB0(u8 bg, u8 from, u8 to, u16 x, u16 y);
+void sub_80C2D34(u8 bg, u8 from, u8 to, s16 width, s8 unk, u16 x, u16 y);
+void m4aSongNumStart(u16 song);
+void m4aSoundMain(void);
+void m4aSoundInit(void);
+void m4aSoundMode(u32 mode);
+u16 IdentifyFlash(void);
+u16 SetFlashTimerIntr(u8 timer, IntrFunc *intrFunc);
+void MultiSioInit(u32 connectedFlags);
+void VBlankIntrWait(void);
+void sub_80BC7FC(void);
+void GBPlayerSioStart(void);
+void InitRgbMap(void);
+/** The registers `resetFlags` says put back, and the program at 0x02000000 from its start (soft_reset.c). */
+void SoftResetExram(u32 resetFlags);
 
 #endif

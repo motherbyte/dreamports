@@ -1,0 +1,11 @@
+{
+  "functions": [
+    ["080BCFFC","bytes","4306f6d5476968f9","6314c02e363bb687"],
+    ["080BE308","memory","2186b84bf684936c","1812aac089ce633a",20000],
+    ["080BEAB0","memory","60cc47da5dcdcabc","7de8fbb69f5095b7",2000]
+  ],
+  "starts": [
+    ["080BE308","2186b84bf684936c","1812aac089ce633a",10],
+    ["080BEAB0","60cc47da5dcdcabc","7de8fbb69f5095b7",10]
+  ]
+}

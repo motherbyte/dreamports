@@ -5,6 +5,7 @@
       "at": {
         "gMaxLines": "00000000",
         "gNumMusicPlayers": "00000004",
+        "gDefaultSoundMode": "0093F500",
         "gSoundInfo": "02001400",
         "gMPlayJumpTable": "020023B0",
         "gCgbChans": "02002440",

@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "gInputRecorderHeads": "03006C10",
+    "gInputRecorderTapeBuffer": "03006C1C",
+    "gInputPlaybackData": "03006860",
+    "TaskCreate": "080BCB6C"
+  }
+}

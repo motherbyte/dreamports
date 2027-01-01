@@ -1,0 +1,15 @@
+{
+  "addresses": {
+    "sTimerNum": "03000440",
+    "sTimerCount": "03000442",
+    "gFlashTimeoutFlag": "03006C24",
+    "gTimerReg": "03000444",
+    "gFlashMaxTime": "03006C44",
+    "gSavedIme": "03000448",
+    "ProgramFlashSector": "03006C30",
+    "gSetup512KInfos": "082B9738",
+    "EraseFlashChip": "03006C3C",
+    "EraseFlashSector": "03006C40",
+    "PollFlashStatus": "03006C28"
+  }
+}
