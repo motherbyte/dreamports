@@ -9,10 +9,13 @@
 //
 // SPDX-License-Identifier: MIT
 
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { CONSOLES } from '../../kit/consoles.js';
 import { binaryen } from '../../tools/lib/binaryen.mjs';
 import { gameModuleMeta, moduleMetaHeader } from '../../tools/lib/c.mjs';
@@ -31,7 +34,7 @@ const KIT = ['kit/c/host.c', 'kit/c/host-disc.c', 'kit/c/host-unpack.c'];
 // a module's entrypoints, each game's under names of its own
 const ENTRY = ['describe', 'draw_list', 'set_view', 'extras_supported', 'rumble', 'state', 'state_restored'];
 /** What leaves the launcher waiting until the page comes back to it. */
-export const WAITS = ['page.wait', 'page.fetch', 'game.load', 'wasi_snapshot_preview1.path_open', 'wasi_snapshot_preview1.fd_read'];
+export const WAITS = ['page.wait', 'page.fetch', 'thread.sleep', 'thread.rest', 'game.load', 'wasi_snapshot_preview1.path_open', 'wasi_snapshot_preview1.fd_read'];
 
 const cFiles = folder => readdirSync(join(REPO, folder)).filter(name => name.endsWith('.c')).map(name => `${folder}/${name}`);
 /** The games the site has in C. */
@@ -54,8 +57,7 @@ function tree(extra = {}) {
   return root;
 }
 
-export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'launcher.wasm'), { log = console.log } = {}) {
-  const { runClang } = await loadClang();
+export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'launcher.wasm'), { log = console.log, part = null } = {}) {
   const games = webGames();
   const made = {};
   const own = [];
@@ -84,29 +86,43 @@ export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'lau
   const common = headers.digest('hex');
   const wordsOf = path => path.split('/').reduce((at, part) => at?.[part], files) ?? '';
   const objects = {}, wrong = [];
-  for (const { source, object, flags } of sources) {
+  const heldAt = ({ source, flags }) => {
     const own = flags.filter(flag => flag.startsWith('-Iweb/')).map(flag => wordsOf(`${flag.slice(2)}/module-meta.h`)).join('');
-    const held = join(keep, `${createHash('sha256').update([common, source, ...FLAGS, ...flags, ...INCLUDE, wordsOf(source), own].join('\0')).digest('hex')}.o`);
+    return join(keep, `${createHash('sha256').update([common, source, ...FLAGS, ...flags, ...INCLUDE, wordsOf(source), own].join('\0')).digest('hex')}.o`);
+  };
+  // the compiler builds a file at a time, so many of them are shared out among a few of it
+  const left = sources.filter(each => !existsSync(heldAt(each)));
+  const many = Math.min(4, Math.ceil(availableParallelism() / 2), Math.ceil(left.length / 4));
+  if (!part && many > 1) {
+    await Promise.all(Array.from({ length: many }, (_, i) => promisify(execFile)(process.execPath,
+      [fileURLToPath(import.meta.url), '--part', left.filter((_, n) => n % many === i).map(each => each.object).join(',')], { cwd: REPO }).catch(() => {})));
+  }
+  const { runClang } = await loadClang();
+  for (const { source, object, flags } of sources) {
+    if (part && !part.includes(object)) continue;
+    const held = heldAt({ source, flags });
     if (existsSync(held)) { objects[object] = new Uint8Array(readFileSync(held)); continue; }
     let said = '';
     const hear = bytes => { if (bytes) said += new TextDecoder().decode(bytes); };
     try {
       const got = await runClang(['clang', ...FLAGS, ...flags, ...INCLUDE, '-c', '-o', object, source], files, { stdout: hear, stderr: hear, fetchProgress: () => {} });
       objects[object] = got[object];
-      writeFileSync(held, got[object]);
+      writeFileSync(`${held}.${process.pid}`, got[object]);
+      renameSync(`${held}.${process.pid}`, held);
     } catch (error) {
       wrong.push(`${source} didn't build for the browser: ${said || error.message}`);
       continue;
     }
     if (/warning:/.test(said)) log(said);
   }
+  if (part) return out;
   if (wrong.length) throw new Error(wrong.join('\n'));
   let said = '';
   const hear = bytes => { if (bytes) said += new TextDecoder().decode(bytes); };
   let linked;
   try {
     linked = await runClang(['clang', '--target=wasm32-wasip1', '-o', 'launcher.wasm', ...Object.keys(objects), '-lwasi-emulated-signal', '-lwasi-emulated-process-clocks', '-lwasi-emulated-getpid',
-      '-Wl,-z,stack-size=4194304', '-Wl,--export=__stack_pointer', '-Wl,--export=malloc', '-Wl,--max-memory=2147483648'], objects, { stdout: hear, stderr: hear, fetchProgress: () => {} });
+      '-Wl,-z,stack-size=4194304', '-Wl,--export=__stack_pointer', '-Wl,--export=malloc', '-Wl,--export=free', '-Wl,--max-memory=2147483648'], objects, { stdout: hear, stderr: hear, fetchProgress: () => {} });
   } catch (error) {
     throw new Error(`The launcher didn't link for the browser: ${said || error.message}`);
   }
@@ -130,6 +146,10 @@ export async function buildWebLauncher(out = join(LOCAL, 'launcher', 'web', 'lau
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === '--part') {
+    await buildWebLauncher(undefined, { part: process.argv[3].split(',') });
+    process.exit(0);
+  }
   const from = Date.now();
   const out = await buildWebLauncher(process.argv[2]);
   console.log(`${out}: ${(readFileSync(out).length / 1e6).toFixed(2)} MB in ${((Date.now() - from) / 1000).toFixed(1)} s`);

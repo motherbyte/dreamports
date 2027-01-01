@@ -64,8 +64,8 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
 
   /* ---- What happened, until the launcher asks ---- */
   const happened = [];
-  const tell = (type, i = [], f = [], said = '') => { happened.push({ type, i, f, said }); wake?.(); };
-  let wake = null;
+  const tell = (type, i = [], f = [], said = '') => { happened.push({ type, i, f, said }); wake.forEach(go => go()); };
+  const wake = new Set();
 
   /* ---- The window ---- */
   const dark = matchMedia('(prefers-color-scheme: dark)');
@@ -366,7 +366,7 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
     wait(ms) {
       wait(() => new Promise(go => {
         let timer = 0, frame = 0;
-        const on = () => { clearTimeout(timer); cancelAnimationFrame(frame); wake = null; go(); };
+        const on = () => { clearTimeout(timer); cancelAnimationFrame(frame); wake.delete(on); go(); };
         if (ms < 0) {
           frame = requestAnimationFrame(now => {
             const took = now - lastFrame;
@@ -378,7 +378,7 @@ export function createPage({ canvas, memory, wait, files, sound = new URL('./sou
           timer = setTimeout(on, QUIET);
         } else {
           timer = setTimeout(on, ms);
-          if (ms > 5) wake = on;
+          if (ms > 5) wake.add(on);
         }
       }));
     },

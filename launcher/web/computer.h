@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include "threads.h"
 #ifndef SO_RCVTIMEO
 #define SO_RCVTIMEO 66
 #define SO_SNDTIMEO 67
