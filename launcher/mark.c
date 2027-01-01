@@ -669,7 +669,7 @@ int dp_ui_sound_synth(
 ) {
   if (!out_l || !out_r || max_frames <= 0 || sample_rate <= 0.0) return 0;
 
-  /* Exact recipes from sound.play() in src/scripts/launcher.ts, plus celebratory unlock chime. */
+  /* Exact recipes from sound.play() in the site's first launcher, plus celebratory unlock chime. */
   ui_tone_spec tones[3];
   int tone_count = 0;
 
@@ -756,7 +756,7 @@ int dp_ui_sound_synth(
   return count;
 }
 
-/* --- Settings Dolphin Shape Morph & Colour Flow (src/scripts/mark-morph.ts) ----------------- */
+/* --- Settings Dolphin Shape Morph & Colour Flow (the site's first launcher) ----------------- */
 
 #define DP_MM_MOVE_MS DP_TOK_MS_MARK_MORPH
 #define DP_MM_FADE_OUT_MS DP_TOK_MS_MARK_CALM_OUT
@@ -993,7 +993,7 @@ static void mm_mix(dp_mark_morph *m, float e) {
   const mm_turn *t = &m->turn;
   mm_look *out = &m->now;
 
-  /* Edge-angle body bend (mark-morph.ts bent()) */
+  /* Edge-angle body bend (the site's first launcher bent()) */
   double x = 0.0, y = 0.0;
   for (int i = 0; i < DP_MM_BODY_N; i++) {
     out->body[2 * i] = (float)x;
@@ -1509,7 +1509,7 @@ static void mm_tessellate_star(const float star_q[DP_MM_STAR_N * 2], float out_p
   }
 }
 
-/* Rigid similarity fit matching Sleep's body vertices around the fluke to now.body (mark-morph.ts flukeAt()) */
+/* Rigid similarity fit matching Sleep's body vertices around the fluke to now.body (the site's first launcher flukeAt()) */
 static void mm_fluke_fit(
   const float *cur_body,
   float *out_pts,

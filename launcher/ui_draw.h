@@ -580,7 +580,7 @@ typedef struct dp_ui_view_anim {
 
 /**
  * Where part `part` of a full-screen view stands and how strongly it shows, as the site's viewIn() and viewOut() move
- * a view's parts (src/scripts/launcher.ts): opening, each rises min(W,H) * 0.04 px (12 to 32) and fades in over
+ * a view's parts (the site's first launcher): opening, each rises min(W,H) * 0.04 px (12 to 32) and fades in over
  * 480 ms, the first 60 ms in and each next one 60 ms later; a view taking another's place (`replacing`) starts its
  * first part at once and 32 ms along. Closing, every part sinks min(W,H) * 0.02 px (6 to 16) and fades out over
  * 160 ms from wherever its opening had brought it (`open_ms`). Calm motion fades the whole view in over 160 ms and

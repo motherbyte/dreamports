@@ -11,7 +11,15 @@
   }
   const { poses = [], colours = [], links = [], iconsAt = '', param = '' } = config;
   const root = document.documentElement;
-  root.classList.add('js');
+  if (root.hasAttribute('data-launcher')) {
+    // how an account's own page and the apps come back to a profile, whose page is the account's now (#3090)
+    if (location.pathname === '/profile/' && location.search) {
+      location.replace(`/account/${location.search}${location.hash}`);
+      return;
+    }
+    // the launcher shows over the page's text (src/components/Launcher.astro), where the browser can run it
+    if (typeof WebAssembly === 'object' && typeof WebGL2RenderingContext === 'function') root.classList.add('is-launcher');
+  } else root.classList.add('js');
   // opened from the Home Screen, the site is an app, where even the text of its cards doesn't select
   if (navigator.standalone === true || matchMedia('(display-mode: standalone)').matches) root.classList.add('app');
   root.dataset.input = matchMedia('(pointer: coarse)').matches ? 'touch' : 'keys';

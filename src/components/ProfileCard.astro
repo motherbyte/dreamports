@@ -1,41 +1,31 @@
 ---
-// The player's profile, as a full screen in the menu's place: signing in with an account the player
+// The player's account on the site, at /account/: signing in with an account the player
 // already has, picking a name the first time, then the achievements the profile keeps.
 // src/scripts/profile.ts fills it, and the worker (worker/index.ts) does the signing in.
 import ViewBar from './ViewBar.astro';
 import WayIcon from './WayIcon.astro';
-import { keepsAchievements, released } from '../lib/dreamports';
 import { MINIMUM_AGE, WAYS, type Way } from '../lib/players';
-import { gameUrl, getGames, pageTitle } from '../lib/site';
 
 interface Props {
-  // Open when the page loads, at /profile/.
-  open?: boolean;
+  // The games that keep achievements, by name, each with its title and page.
+  games: Record<string, { title: string; href: string }>;
 }
 
-const { open = false } = Astro.props;
-const Title = open ? 'h1' : 'h2';
+const { games } = Astro.props;
 const ways = Object.entries(WAYS) as [Way, string][];
-// each game that keeps achievements: its name and page, by the name in its address under /play/
-const games: Record<string, { title: string; href: string }> = {};
-for (const game of await getGames()) {
-  if (released(game) && keepsAchievements(game.data.game)) games[game.data.game] = { title: game.data.title, href: gameUrl(game) };
-}
 ---
 
 <dialog
   class="card view card-profile"
   id="card-profile"
   data-card="profile"
-  data-path="/profile/"
-  data-title={pageTitle('Profile')}
   data-games={JSON.stringify(games)}
   data-state="wait"
   aria-labelledby="profile-title"
-  open={open}
+  open
 >
   <div class="card-body">
-    <Title class="card-title" id="profile-title">Profile</Title>
+    <h1 class="card-title" id="profile-title">Profile</h1>
     <div class="pf-body">
       <p class="pf-status" id="pf-status" role="status" aria-live="polite"></p>
 
@@ -135,9 +125,9 @@ for (const game of await getGames()) {
             </button>
           </div>
         </div>
-        <h3 class="pf-heading">Achievements</h3>
+        <h2 class="pf-heading">Achievements</h2>
         <div class="pf-games" id="pf-games"></div>
-        <h3 class="pf-heading">Signs in with</h3>
+        <h2 class="pf-heading">Signs in with</h2>
         <div class="set-list pf-links">
           {
             ways.map(([way, name]) => (
@@ -161,7 +151,7 @@ for (const game of await getGames()) {
             ))
           }
         </div>
-        <h3 class="pf-heading">Apps</h3>
+        <h2 class="pf-heading">Apps</h2>
         <div class="set-list pf-apps" id="pf-apps"></div>
         <p class="card-note">
           <a class="linkish" href="/api/me/data" download>Download my data</a> ·{' '}

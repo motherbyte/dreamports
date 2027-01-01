@@ -78,7 +78,9 @@ const QUIET = ['--js-flags=--optimize-for-size', '--disable-extensions', '--disa
 // would save 18 MB, and end the browser wherever they can't start, such as on GitHub's machines or with a dead DISPLAY
 // Several pages can play at once (prove), and the browser slows the timers of every page but the one in front, which
 // would hold back a game that waits on one, so no page is treated as being behind
+// `DRAWS` lets a page with no window draw in WebGL, by the processor, the same on every computer
 // Block all outbound network resolution in headless proof runs so untrusted game JS cannot exfiltrate local ROMs or files
+const DRAWS = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
 const UNSEEN = ['--headless=new', '--hide-scrollbars', '--mute-audio', '--disable-gpu', '--window-size=320,240',
   '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', ...QUIET];
@@ -89,7 +91,7 @@ const UNSEEN = ['--headless=new', '--hide-scrollbars', '--mute-audio', '--disabl
  * with nothing of its own saved, in the same browser, so the next recording needn't start a browser again, and
  * `port`, which `joinChrome` takes to open more pages in it. `close()` ends the browser, with every page.
  */
-export async function openChrome({ profile, headless = true, fresh = true, controllers = !headless }) {
+export async function openChrome({ profile, headless = true, fresh = true, controllers = !headless, webgl = false }) {
   if (headless) stopUnseenBrowserOf(profile);
   if (fresh) await emptied(profile);
   mkdirSync(profile, { recursive: true });
@@ -98,7 +100,7 @@ export async function openChrome({ profile, headless = true, fresh = true, contr
   const args = [
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     '--autoplay-policy=no-user-gesture-required',
-    ...(headless ? UNSEEN : QUIET),
+    ...(headless ? webgl ? [...UNSEEN.filter(flag => flag !== '--disable-gpu'), ...DRAWS] : UNSEEN : QUIET),
     'about:blank',
   ];
   // a window a person plays in is one to see, which the tools ask for nothing else to be on Windows (no-windows.mjs)

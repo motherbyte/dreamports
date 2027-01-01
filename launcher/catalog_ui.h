@@ -115,7 +115,7 @@ typedef struct {
   char search_query[64];
 } dp_catalog_row_state;
 
-/* A recording playing on a game's screen, over its still (play() in src/scripts/launcher.ts). */
+/* A recording playing on a game's screen, over its still (play() in the site's first launcher). */
 typedef struct dp_ui_clip {
   dp_video *video;     /* NULL when the slot is free (sync mode) */
   dp_video_async *async_video; /* non-NULL when async background H.264 decoding is active */
@@ -188,6 +188,7 @@ typedef struct dp_catalog_ui {
   int search_in_results;
   char search_query[64];
   int early_dreamports;
+  char open_id[128]; /* the game dp_catalog_ui_open_page opened, in the row even when early */
   dp_motion_pref motion;
   dp_logo_pose logo_pose;
   dp_logo_colour logo_colour;
@@ -254,7 +255,7 @@ typedef struct dp_catalog_ui {
   int page_game, page_item, page_extra, page_scroll, page_is_make; /* the page as it last stood, to draw while it goes */
   uint32_t *page_a, *page_s;     /* two pictures the size of the window, to put the layers together */
   int page_cap_px;
-  /* how the main screen moves, each told by the clock as the site's are (src/scripts/launcher.ts) */
+  /* how the main screen moves, each told by the clock as the site's are (the site's first launcher) */
   float cam_from, cam_to, cam_last; /* the row's glide from one place to the next, 420 ms */
   uint32_t cam_ms;
   uint32_t cam_dur;                 /* duration of the current row glide (420 ms, or 160..260 ms on drag snap-back) */
@@ -500,6 +501,9 @@ int dp_catalog_ui_step_input(
  * active tab, and matching `game_id`.
  */
 void dp_catalog_ui_reclamp(dp_catalog_ui *ui, const dp_catalog *cat);
+
+/** Opens the page of a game by its number in `cat`, in the Make row when `make`; only that row when `game` is -1. */
+void dp_catalog_ui_open_page(dp_catalog_ui *ui, const dp_catalog *cat, int game, int make);
 
 /**
  * Describes the active catalog row for canonical parity tracing:

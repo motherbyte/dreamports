@@ -24,6 +24,7 @@
 #include "media.h"
 #include "net.h"
 #include "pause_ui.h"
+#include "place.h"
 #include "rewind.h"
 #include "profile.h"
 #include "profile_archive.h"
@@ -90,6 +91,7 @@ typedef struct launcher_opts {
   int modules_dir_count;
   const char *entries_dir;
   const char *media_dir;
+  const char *open_place; /* where it opens, place.h */
   const char *dump_catalog_path;
   const char *profile_arg;
   const char *console_arg;
@@ -1069,7 +1071,7 @@ static void emit_ui_trace(
 
 static void toggle_ui_menu_sounds(dp_host *host, const launcher_opts *opts) {
   if (s_menu_sounds) {
-    /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+    /* Play 'off' before turning menu sounds off, matching the site's first launcher toggleSound(). */
     play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
     s_menu_sounds = 0;
   } else {
@@ -1175,7 +1177,7 @@ static void usage(const char *prog) {
   fprintf(
     stderr,
     "Usage: %s [<module.so> [<copy>...]] [--modules-dir <dir>] [--entries-dir <dir>]\n"
-    "          [--media-dir <dir>] [--profile <dir>] [--console <id>]\n"
+    "          [--open <place>] [--media-dir <dir>] [--profile <dir>] [--console <id>]\n"
     "          [--save <path>] [--start-point <words>] [--optional <slot>=<path>]\n"
     "          [--extra <id>=0|1] [--copies-store <path>] [--setup] [--controls]\n"
     "          [--achievements] [--settings] [--viewer] [--viewer-info]\n"
@@ -3969,7 +3971,7 @@ static int game_fx_cover(
 }
 
 /* The menu's half of a transition: the way to night as a game starts, and the way back off the menu after it.
-   Told by the clock at the site's lengths (src/scripts/launch-transitions.ts); Calm fades through night.
+   Told by the clock at the site's lengths (the site's first launcher); Calm fades through night.
    Returns 0 if the window closed during the transition, 1 otherwise. */
 static int play_catalog_transition(
   dp_host *host,
@@ -5232,7 +5234,7 @@ static int run_settings_screen(
       }
     } else if (act == DP_SETTINGS_ACT_MENU_SOUNDS_TOGGLE) {
       if (look.menu_sounds) {
-        /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+        /* Play 'off' before turning menu sounds off, matching the site's first launcher toggleSound(). */
         play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
         look.menu_sounds = 0;
       } else {
@@ -7893,13 +7895,13 @@ static int run_game_module(
   if (!opts->headless) dp_host_set_screensaver(host, 0);
 
   /* the game's half of the transition the menu began: night comes off the game's first frames the way the player
-     picked, and goes back over its last when it is quit (`reveal` and `hide` in src/scripts/launch-transitions.ts) */
+     picked, and goes back over its last when it is quit (`reveal` and `hide` in the site's first launcher) */
   int fx_on = catalog_mode && !opts->headless && !opts->ui_keys_script;
   dp_transition_kind fx_kind = (use_profile && profile) ? dp_transition_parse(profile->settings.transition, NULL) : DP_TRANSITION_PIXELS;
   if (use_profile && profile && dp_motion_parse(profile->settings.motion, NULL) == DP_MOTION_CALM) fx_kind = DP_TRANSITION_FADE;
   const dp_media_frame *fx_picture = NULL;
   if (fx_kind == DP_TRANSITION_DIVE) {
-    /* launch-transitions.ts settle(): once the opening cover has shown, Dive reveals with a plain fade */
+    /* the site's first launcher settle(): once the opening cover has shown, Dive reveals with a plain fade */
     if (!opening_cover_shown && s_dive_flew && sync_game && sync_game->preview.frame_count > 0u) {
       fx_picture = &sync_game->preview.frames[0];
     } else {
@@ -11993,6 +11995,37 @@ static void catalog_scan_job_cancel(catalog_scan_job *job) {
   if (free_here) catalog_scan_job_destroy(job);
 }
 
+/* ---- Where the player is (place.h) ---- */
+static dp_place_fn s_place_fn;
+static char s_place[96];
+void dp_place_on(dp_place_fn fn) { s_place_fn = fn; }
+static void place_is(const char *what, const char *game) {
+  if (!s_place_fn) return;
+  char now[96];
+  snprintf(now, sizeof now, "%s%s%s", what, game && game[0] ? "/" : "", game ? game : "");
+  if (strcmp(now, s_place) == 0) return;
+  snprintf(s_place, sizeof s_place, "%s", now);
+  s_place_fn(s_place);
+}
+/* opens the place the launcher was started at: what the screen after the row is asked for with, or none */
+static int open_place(const char *place, dp_catalog_ui *ui, const dp_catalog *cat, int *io_game) {
+  if (strcmp(place, "settings") == 0) return DP_CATALOG_ACT_SETTINGS;
+  if (strcmp(place, "about") == 0) return DP_CATALOG_ACT_ABOUT;
+  if (strcmp(place, "profile") == 0) return DP_CATALOG_ACT_PROFILE;
+  if (strcmp(place, "make") == 0) {
+    dp_catalog_ui_open_page(ui, cat, -1, 1);
+    return DP_CATALOG_ACT_NONE;
+  }
+  const char *id = strchr(place, '/');
+  for (uint32_t i = 0; id && i < cat->count; i++) {
+    if (strcmp(cat->games[i].game_id, id + 1) != 0) continue;
+    dp_catalog_ui_open_page(ui, cat, (int)i, strncmp(place, "make/", 5) == 0);
+    *io_game = (int)i;
+    return strncmp(place, "achievements/", 13) == 0 ? DP_CATALOG_ACT_ACHIEVEMENTS : DP_CATALOG_ACT_NONE;
+  }
+  return DP_CATALOG_ACT_NONE;
+}
+
 static int run_catalog_mode(
   const char *argv0,
   launcher_opts *opts,
@@ -12490,6 +12523,11 @@ static int run_catalog_mode(
       ui, &cat, use_profile ? profile : NULL, step_keys,
       ev.mouse_x, ev.mouse_y, eff_clicked, &game_idx
     );
+    if (opts->open_place && !scan_job) {
+      act = open_place(opts->open_place, ui, &cat, &game_idx);
+      opts->open_place = NULL;
+      state_changed = 1;
+    }
     if (act != DP_CATALOG_ACT_NONE) state_changed = 1;
     int wants_text = dp_catalog_ui_wants_text_input(ui);
     if (wants_text && (ev.text_input[0] || ev.text_backspace)) {
@@ -12508,7 +12546,7 @@ static int run_catalog_mode(
     }
     if (act == DP_CATALOG_ACT_TOGGLE_SOUND) {
       if (local_menu_sounds) {
-        /* Play 'off' before turning menu sounds off, matching launcher.ts toggleSound(). */
+        /* Play 'off' before turning menu sounds off, matching the site's first launcher toggleSound(). */
         play_ui_sound(host, 1, opts, DP_UI_SND_OFF);
         local_menu_sounds = 0;
       } else {
@@ -12584,6 +12622,16 @@ static int run_catalog_mode(
     if (!opening_child) {
       const char *scr = (ui->pane == DP_CATALOG_VIEW_INSPECT) ? (ui->ins_is_make ? "make" : "inspect") : "catalog";
       emit_ui_trace(host, theme, scr, NULL, NULL, NULL);
+    }
+    if (!scan_job) {
+      const char *at = ui->selected >= 0 && (uint32_t)ui->selected < cat.count ? cat.games[ui->selected].game_id : NULL;
+      if (act == DP_CATALOG_ACT_SETTINGS) place_is("settings", NULL);
+      else if (act == DP_CATALOG_ACT_ABOUT) place_is("about", NULL);
+      else if (act == DP_CATALOG_ACT_PROFILE) place_is("profile", NULL);
+      else if (act == DP_CATALOG_ACT_ACHIEVEMENTS) place_is("achievements", at);
+      else if (act == DP_CATALOG_ACT_PLAY || act == DP_CATALOG_ACT_QUICK_PLAY) place_is("playing", at);
+      else if (ui->pane == DP_CATALOG_VIEW_INSPECT && at) place_is(ui->ins_is_make ? "make" : "game", at);
+      else place_is(ui->tab_idx == 1 ? "make" : "", NULL);
     }
 
     if (opening_child && prev_search_active) {
@@ -12924,6 +12972,8 @@ static int dp_launcher_main(int argc, char **argv) {
       opts->modules_dirs[opts->modules_dir_count++] = argv[++i];
     } else if (strcmp(argv[i], "--entries-dir") == 0 && i + 1 < argc) {
       opts->entries_dir = argv[++i];
+    } else if (strcmp(argv[i], "--open") == 0 && i + 1 < argc) {
+      opts->open_place = argv[++i];
     } else if (strcmp(argv[i], "--media-dir") == 0 && i + 1 < argc) {
       opts->media_dir = argv[++i];
     } else if (strcmp(argv[i], "--dump-catalog") == 0 && i + 1 < argc) {

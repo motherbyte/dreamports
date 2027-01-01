@@ -188,10 +188,10 @@ static const char *canonical_console_name(const char *id, const char *fallback) 
 }
 
 /* Whether a game has a place in the row shown: in Make, every Dreamport being made, and in Dreamports, all of them but
- * the early ones, until Settings show those (`shown` and the Make row in the site's launcher). */
+ * the early ones, until Settings show those. One the launcher was opened at the page of has its place too. */
 static int game_in_row(const dp_catalog_ui *ui, const dp_catalog_game *g) {
   if (ui->tab_idx == 1) return g->is_making;
-  return !g->is_early || ui->early_dreamports;
+  return !g->is_early || ui->early_dreamports || (ui->open_id[0] && strcmp(ui->open_id, g->game_id) == 0);
 }
 
 /* whether the row leaves Dreamports out (leftOut) */
@@ -1303,7 +1303,7 @@ static int bump_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
 #define MK_OTHERS_CLOSE_MS DP_TOK_MS_OTHERS_CLOSE
 #define MK_OTHERS_SETTLE_MS (DP_TOK_MS_OTHERS_BAR + DP_TOK_MS_OTHERS_BAR_WAIT + DP_TOK_MS_OTHERS_ROW_STAGGER * 5u + 10u)
 
-/* 300 ms horizontal card shake when activating an empty/unopenable slot (nope() in launcher.ts) */
+/* 300 ms horizontal card shake when activating an empty/unopenable slot (nope() in the site's first launcher) */
 static int shake_shift(const dp_catalog_ui *ui, const catalog_layout *lay) {
   if (!ui || ui->shake_ms == 0u || ui->motion == DP_MOTION_CALM) return 0;
   double p = (double)(ui->shake_ms - 1u) / (double)MOVE_SHAKE_MS;
@@ -1786,7 +1786,7 @@ static void blit_thumb_opacity(
 }
 
 /* ---------- The chosen game wakes up: its recording plays over its still (wakeRow(), play(), stop(), scan() and
-   showExtra() in src/scripts/launcher.ts; .screen .clip and .scan in src/styles/global.css) ---------- */
+   showExtra() in the site's first launcher; .screen .clip and .scan in src/styles/global.css) ---------- */
 
 #define CLIP_WAKE_MS ((uint32_t)DP_TOK_MS_WAKE_WAIT) /* wakeRow(): a moment after the row settles on a game */
 #define CLIP_FIRST_WAKE_MS 400u /* the first, once the menu is ready: wakeRow(400) */
@@ -3871,7 +3871,7 @@ static void ins_draw_meter_ex(
   dp_proof_format_percent(percent_hundredths, 0, num, sizeof num);
   double frac = (percent_hundredths > 0 && bar_scale > 0.001) ? ((double)percent_hundredths / 10000.0) * bar_scale : 0.0;
   /* while its bar fills, a number counts with it, as the bar's share of its track; a version not measured yet keeps
-     its words (launcher.ts, the Other languages fold's count()) */
+     its words (the site's first launcher, the Other languages fold's count()) */
   if (counting && percent_hundredths >= 0 && bar_scale < 1.0) {
     snprintf(num, sizeof num, "%d%%", (int)floor(frac * 100.0 + 0.5));
   }
@@ -3881,7 +3881,7 @@ static void ins_draw_meter_ex(
 /* Progress's two numbers on a game's page, `n` 0 for Code ported and 1 for Gameplay proven, as they show right now:
    after another language is picked each bar glides from the number it showed to the new version's `to`, the second
    a moment after the first, and its number counts with it, then says its own words again (progressOf() in
-   src/scripts/launcher.ts). One not measured yet keeps its words while its bar empties. */
+   the site's first launcher). One not measured yet keeps its words while its bar empties. */
 static void ins_progress_shown(const dp_catalog_ui *ui, int n, int to, char *num, size_t num_sz, double *frac) {
   dp_proof_format_percent(to, 0, num, num_sz);
   double b = to > 0 ? (double)to / 10000.0 : 0.0;
@@ -8410,6 +8410,38 @@ static void open_inspect(dp_catalog_ui *ui, const dp_catalog *cat) {
   ui->last_sound = DP_UI_SND_SELECT;
 }
 
+void dp_catalog_ui_open_page(dp_catalog_ui *ui, const dp_catalog *cat, int game, int make) {
+  if (!ui || !cat) return;
+  if ((make ? 1 : 0) != ui->tab_idx) {
+    switch_carousel_tab(ui, cat, make, 0);
+    ui->tab_anim_offset = 0.0f;
+    ui->tab_from = ui->tab_idx;
+  }
+  ui->last_sound = -1;
+  if (game < 0 || (uint32_t)game >= cat->count) return;
+  /* an early Dreamport has an address too, and its page shows at it as it does to who has them shown */
+  snprintf(ui->open_id, sizeof ui->open_id, "%s", cat->games[game].game_id);
+  console_entry systems[MAX_FILTER_CONSOLES];
+  int sys_count = collect_systems(ui, cat, systems);
+  for (int i = 0; i < sys_count; i++) {
+    if (!ci_eq_s(systems[i].id, cat->games[game].console_id)) continue;
+    ui->in_system_view = 1;
+    ui->sys_sel = i;
+    ui->filter_idx = i + 1;
+    snprintf(ui->filter_console, sizeof ui->filter_console, "%.23s", systems[i].id);
+  }
+  ui->selected = game;
+  clamp_state(ui, cat);
+  if (ui->selected != game) return;
+  catalog_layout lay;
+  compute_layout(ui, cat, &lay);
+  int vpos = 0;
+  (void)count_visible_games(ui, cat, ui->selected, &vpos);
+  ui->cam_x = (float)(vpos < 0 ? 0 : vpos) * (float)lay.card_step;
+  open_inspect(ui, cat);
+  ui->last_sound = -1;
+}
+
 static int catalog_request_quit(dp_catalog_ui *ui) {
   if (ui->interactive_quit_confirm) {
     ui->quit_confirm_open = 1;
@@ -9798,7 +9830,7 @@ int dp_catalog_ui_scroll_wheel(dp_catalog_ui *ui, const dp_catalog *cat, int whe
     return grid_scroll_by(ui, cat, wheel_y > 0 ? -INS_WHEEL_STEP : INS_WHEEL_STEP, 0);
   }
 
-  /* Row wheel pacing matching src/scripts/launcher.ts: at most one move per 130 ms. */
+  /* Row wheel pacing matching the site's first launcher: at most one move per 130 ms. */
   if (ui->wheel_has_last && ui->anim_ms < ui->wheel_last_ms + 130u) return 0;
 
   if (at_sys) {
@@ -10016,7 +10048,7 @@ int dp_catalog_ui_drag(
       ui->drag_last_x = mouse_x;
       ui->drag_last_ms = ui->anim_ms;
     }
-    /* Match launcher.ts: frac = start - dx / (S * 0.8), rubber-banded by 0.3 past either end. */
+    /* Match the site's first launcher: frac = start - dx / (S * 0.8), rubber-banded by 0.3 past either end. */
     double max_f = (double)(count - 1);
     double frac = ui->drag_start_frac - (double)dx / drag_span;
     if (frac < 0.0) frac *= 0.3;
@@ -10051,7 +10083,7 @@ int dp_catalog_ui_drag(
     ui->drag_moved = 0;
     if (was_moved) {
       if (out_suppress_click) *out_suppress_click = 1;
-      /* Match launcher.ts endDrag(): fling = clamp((-v * 260) / (S * 0.8), -3, 3). */
+      /* Match the site's first launcher endDrag(): fling = clamp((-v * 260) / (S * 0.8), -3, 3). */
       double fling = (-ui->drag_v * 260.0) / drag_span;
       if (fling < -3.0) fling = -3.0;
       if (fling > 3.0) fling = 3.0;

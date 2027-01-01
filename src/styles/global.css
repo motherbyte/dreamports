@@ -153,12 +153,9 @@ abbr.caps {
 
 /* a pixel frame, 2 px with the corner pixels left out, as on the insert cartridge screen */
 kbd,
-.shoulder,
 .key,
 .tile,
-.nameplate,
 .corner,
-.pad-hint,
 .search,
 .set-list,
 .seg,
@@ -170,7 +167,6 @@ kbd,
 .achievements,
 .ach-tile,
 .about-nav a[aria-current='true'],
-.bo-back,
 .mk-help,
 .mk-copy,
 dialog.card {
@@ -213,7 +209,7 @@ kbd {
 .mk-s3 { stop-color: var(--mk-s3); }
 .mk-eye { fill: var(--mk-eye); }
 
-/* the eye while it closes into the lid, as the logo moves into the pose asleep (src/scripts/mark-morph.ts) */
+/* the eye while it closes into the lid, as the logo moves into the pose asleep (the site's first launcher) */
 .mk-eye-line {
   stroke: var(--mk-eye);
   stroke-linecap: round;
@@ -244,11 +240,8 @@ kbd {
   --s: min(300px, 72vw);
   --bz: 8px;
   --th: calc((var(--s) - var(--bz) * 2) * 0.625 + var(--bz) * 2);
-  --cg: 9px;
   --ca: 21px;
-  --rise: 6px;
   --row-y: 50%;
-  --cell: 6px;
 
   position: fixed;
   inset: 0;
@@ -259,13 +252,12 @@ kbd {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* The rows of labels behind it all (Labels.astro, docs/LABELS.md), the site's own scenes in every place nobody
+/* The rows of labels behind it all (docs/LABELS.md), the site's own scenes in every place nobody
    has asked for: quiet, tinted the site's blue, fainter around the game, out of the way of every press, and gone in
    the full-screen views and while a game opens. A game's page keeps them, so the same place is behind its picture
    from the row to the page and back (#1417). Only the rows move, each as one layer, so nothing is drawn again as
    they drift. */
 .labels {
-  --labels-o: 0.32;
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -279,118 +271,9 @@ kbd {
   pointer-events: none;
 }
 
-.labels.is-ready {
-  opacity: 1;
-}
-
 .launcher[data-view]:not([data-view='inspect'], [data-view='make'], [data-view='achievements']) .labels {
   opacity: 0;
   transition-duration: 0.3s;
-}
-
-.label-tints {
-  position: absolute;
-}
-
-.label-rows {
-  position: absolute;
-  inset: 0;
-}
-
-.label-row {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 60px;
-}
-
-.label-track {
-  position: absolute;
-  top: 0;
-  left: 0;
-  height: 60px;
-  opacity: var(--labels-o);
-  animation: labels-left linear infinite;
-  will-change: transform;
-}
-
-.label-track.go-right {
-  animation-name: labels-right;
-}
-
-.launcher[data-view]:not([data-view='inspect'], [data-view='make'], [data-view='achievements']) .label-track {
-  animation-play-state: paused;
-}
-
-:root[data-motion='calm'] .label-track {
-  animation: none;
-}
-
-@keyframes labels-left {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-
-  to {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-@keyframes labels-right {
-  from {
-    transform: translate3d(-50%, 0, 0);
-  }
-
-  to {
-    transform: translate3d(0, 0, 0);
-  }
-}
-
-.label-track :is(img, canvas) {
-  position: absolute;
-  top: 0;
-  height: 60px;
-  max-width: none;
-  image-rendering: pixelated;
-  filter: url(#label-tint);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .labels {
-    --labels-o: 0.3;
-  }
-
-  :root:not([data-theme='light']) .label-track :is(img, canvas) {
-    filter: url(#label-tint-dark);
-  }
-}
-
-:root[data-theme='dark'] .labels {
-  --labels-o: 0.3;
-}
-
-:root[data-theme='dark'] .label-track :is(img, canvas) {
-  filter: url(#label-tint-dark);
-}
-
-/* around the game the rows fade to a third: the page's own background over them, more of it nearer the game. Its
-   width follows the game's, which is a third of a computer's screen and two thirds of a phone's. Browsers take no
-   max() in a gradient's size, and a gradient they don't take would hide the rows altogether. */
-.label-clear {
-  --clear: radial-gradient(calc(var(--s) * 1.6) 53% at 50% var(--row-y), rgba(0, 0, 0, 0.65) 55%, transparent 100%);
-  position: absolute;
-  inset: 0;
-  background: var(--page-glow), var(--page);
-  -webkit-mask-image: var(--clear);
-  mask-image: var(--clear);
-}
-
-/* the games beside the chosen one are faded, and the rows don't show through them */
-.launcher.has-labels:not([data-view]) .slot::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--page);
 }
 
 /* top bar */
@@ -440,55 +323,11 @@ kbd {
   color: var(--ink);
 }
 
-.status-sound {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 8px;
-  border: 0;
-  background: none;
-  color: inherit;
-  cursor: pointer;
-}
-
-.status-sound:hover {
-  background: var(--hover);
-}
-
 .status svg {
   display: block;
   height: 13px;
   width: auto;
   fill: currentColor;
-}
-
-#ico-sound.is-off {
-  color: var(--dim);
-}
-
-#ico-pad.is-off {
-  display: none;
-}
-
-/* with little room beside the filters, the hint goes first and then the controller's icon: the speaker always stays */
-@media (max-width: 619px) {
-  #ico-pad:not(.is-off) + .status-sound .key {
-    display: none;
-  }
-}
-
-@media (max-width: 519px) {
-  .status-sound .key {
-    display: none;
-  }
-}
-
-@media (max-width: 437px) {
-  #ico-pad {
-    display: none;
-  }
 }
 
 .filters {
@@ -537,17 +376,6 @@ kbd {
   transition: color 0.2s ease;
 }
 
-/* it glides only as it turns, not when the font arrives or the window changes size */
-.tabs.is-turning .tab {
-  transition:
-    translate var(--ms-tab) var(--glide),
-    color 0.2s ease;
-}
-
-.tabs.is-turning .tab-mark {
-  transition: width var(--ms-tab) var(--glide);
-}
-
 /* a fingertip's worth to press, above and below the word */
 .tab::after {
   content: '';
@@ -569,56 +397,6 @@ kbd {
   outline-offset: 3px;
 }
 
-/* what goes on out of sight while the value it stands in for comes back in at the other edge */
-.tab-gone {
-  pointer-events: none;
-}
-
-.tab-mark {
-  position: absolute;
-  bottom: 7px;
-  left: 50%;
-  width: calc(var(--len, 0) * 1ch + 14px);
-  height: 4px;
-  background: var(--sky);
-  pointer-events: none;
-  translate: -50% 0;
-}
-
-.shoulder {
-  --frame: var(--chip);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 22px;
-  margin: 2px;
-  padding: 0;
-  border: 0;
-  background: var(--chip);
-  color: var(--on-chip);
-  font: 700 12px/1 var(--font);
-  cursor: pointer;
-  transition: transform 0.1s ease;
-}
-
-.shoulder:hover {
-  --frame: var(--sky);
-  background: var(--sky);
-  color: #0a1738;
-}
-
-.shoulder:active,
-.shoulder.is-pressed {
-  transform: translateY(2px);
-}
-
-/* the search field, in the filters' place while a search is on */
-.launcher.is-searching .filters > :not(.search),
-.launcher.is-searching #btn-search {
-  visibility: hidden;
-}
-
 .search {
   --frame: var(--line);
   position: absolute;
@@ -638,13 +416,6 @@ kbd {
 .search:has(input:focus-visible) {
   outline: 2px solid var(--blue);
   outline-offset: 4px;
-}
-
-.s-icon {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  fill: var(--dim);
 }
 
 .search input {
@@ -680,40 +451,6 @@ kbd {
   .search input {
     font-size: 16px;
   }
-}
-
-.search-end {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-  height: 24px;
-  padding: 0 6px;
-  border: 0;
-  background: none;
-  color: var(--dim);
-  cursor: pointer;
-}
-
-/* a fingertip's worth to press, round the small × */
-.search-end::after {
-  content: '';
-  position: absolute;
-  inset: -8px -6px;
-}
-
-.search-end:hover {
-  background: var(--hover);
-  color: var(--ink);
-}
-
-/* its × says what it does, beside its key or controller button, which say how to press it */
-.search-end > svg {
-  display: block;
-  width: 11px;
-  height: 11px;
-  fill: currentColor;
 }
 
 /* button hints: keyboard keys or controller buttons, whichever the visitor is using */
@@ -785,35 +522,6 @@ kbd {
     translate var(--ms-swap-in) var(--glide);
 }
 
-.row.out-l,
-.row.out-r {
-  opacity: 0;
-  transition-duration: 0.17s;
-  transition-timing-function: ease-in;
-}
-
-.row.out-l {
-  translate: -7% 0;
-}
-
-.row.out-r {
-  translate: 7% 0;
-}
-
-.row.in-l,
-.row.in-r {
-  opacity: 0;
-  transition: none;
-}
-
-.row.in-l {
-  translate: -7% 0;
-}
-
-.row.in-r {
-  translate: 7% 0;
-}
-
 .slot {
   position: absolute;
   left: 50%;
@@ -829,13 +537,6 @@ kbd {
     opacity 0.3s ease;
   cursor: pointer;
   outline: none;
-}
-
-.row.is-dragging .slot,
-.row.no-anim,
-.row.no-anim :is(.slot, .lift, .glow),
-.row.light-now .glow {
-  transition: none;
 }
 
 .lift {
@@ -899,10 +600,6 @@ kbd {
 
 .screen .clip:not([src]) {
   visibility: hidden;
-}
-
-.screen.is-awake .clip {
-  opacity: 1;
 }
 
 /* one pass of light down the screen as it wakes */
@@ -980,183 +677,6 @@ kbd {
   mask: var(--icon) center / contain no-repeat;
 }
 
-/* the system whose Dreamports the row shows, over the row */
-.sys-head {
-  position: absolute;
-  z-index: 4;
-  left: 50%;
-  top: calc(var(--row-y) - var(--rise) - var(--th) / 2 - var(--cg) - 8px);
-  translate: -50% -100%;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 20px;
-  white-space: nowrap;
-}
-
-.sys-head[hidden] {
-  display: none;
-}
-
-.sys-head .sys-icon {
-  width: 22px;
-  height: 22px;
-}
-
-/* an empty place, when a search finds nothing */
-.hollow {
-  position: absolute;
-  inset: 0;
-  display: block;
-  background: var(--hollow);
-  border: 2px dashed var(--line);
-}
-
-/* the cursor: four pixel corners around the selected slot. The row slides under it. */
-.cursor {
-  position: absolute;
-  z-index: 3;
-  left: 50%;
-  top: calc(var(--row-y) - var(--rise));
-  width: calc(var(--s) + var(--cg) * 2);
-  height: calc(var(--th) + var(--cg) * 2);
-  translate: -50% -50%;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
-}
-
-.cursor i {
-  position: absolute;
-  width: var(--ca);
-  height: var(--ca);
-  border: 0 solid var(--blue);
-  animation: breathe 2s steps(1, end) infinite;
-}
-
-.cursor .c-tl { left: 0; top: 0; border-width: 4px 0 0 4px; --dx: -2px; --dy: -2px; }
-.cursor .c-tr { right: 0; top: 0; border-width: 4px 4px 0 0; --dx: 2px; --dy: -2px; }
-.cursor .c-bl { left: 0; bottom: 0; border-width: 0 0 4px 4px; --dx: -2px; --dy: 2px; }
-.cursor .c-br { right: 0; bottom: 0; border-width: 0 4px 4px 0; --dx: 2px; --dy: 2px; }
-
-@keyframes breathe {
-  0% {
-    translate: 0 0;
-  }
-
-  50% {
-    translate: var(--dx) var(--dy);
-  }
-}
-
-/* the label under the selected game */
-.nameplate {
-  --frame: var(--line);
-  position: absolute;
-  z-index: 4;
-  left: 50%;
-  top: calc(var(--row-y) - var(--rise) + var(--th) / 2 + var(--cg) + 16px);
-  translate: -50% 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  /* its own width, not just the half of the screen to the right of its starting point */
-  width: max-content;
-  max-width: calc(100% - 36px);
-  padding: 5px 14px 5px 8px;
-  overflow: hidden;
-  background: var(--paper);
-  color: var(--ink);
-  white-space: nowrap;
-  cursor: pointer;
-  transition: opacity 0.25s ease;
-}
-
-.np-text {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-
-.np-name,
-.np-detail,
-.np-numbers {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* gliding to a new text's size, the label uncovers the text at the width the script holds it to: fitted to each
-   width in between, it would be cut with an ellipsis and its lines would wrap */
-.nameplate.is-gliding .np-text {
-  flex: none;
-}
-
-/* a title too long for the screen, as on a phone, goes on to a second line, so the name and its tag are always whole
-   (#1207); the label's other lines keep to one */
-.np-name {
-  font-size: 14px;
-  line-height: 18px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.np-detail {
-  color: var(--dim);
-  font-size: 11.5px;
-  line-height: 14px;
-}
-
-/* a Dreamport's two numbers, code ported and gameplay proven: side by side, or one under the other on a narrow screen */
-.np-numbers {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 1.2em;
-  color: var(--blue);
-  font-size: 11.5px;
-  line-height: 14px;
-}
-
-.np-numbers:empty,
-.np-detail:empty,
-.np-help:empty {
-  display: none;
-}
-
-/* in the Make row, what pressing it leads to, such as how many pieces are free to take */
-.np-help {
-  display: block;
-  max-width: 46ch;
-  color: var(--dim);
-  font-size: 11.5px;
-  line-height: 14px;
-  white-space: normal;
-  text-wrap: pretty;
-}
-
-.nameplate.is-empty {
-  color: var(--dim);
-  padding-left: 14px;
-}
-
-.nameplate.is-empty .key,
-.nameplate.is-empty .np-detail {
-  display: none;
-}
-
-:root[data-input='touch'] .nameplate {
-  padding-left: 14px;
-}
-
-.launcher:has(.slot:focus-visible) .nameplate {
-  outline: 2px solid var(--blue);
-  outline-offset: 4px;
-}
-
 /* corner buttons */
 .corners {
   position: absolute;
@@ -1183,13 +703,6 @@ kbd {
   flex: none;
   gap: 10px;
   pointer-events: auto;
-}
-
-/* Back to the systems on its way out: it fades where it stood while the buttons after it glide into its place (#1208) */
-.corner.is-leaving {
-  position: absolute;
-  top: 0;
-  pointer-events: none;
 }
 
 .corner {
@@ -1255,223 +768,14 @@ kbd {
   transform: none;
 }
 
-/* in the Home Screen app on an iPhone or iPad, how to get a controller seen; the script places it */
-.pad-hint {
-  --frame: var(--line);
-  position: absolute;
-  z-index: 5;
-  left: 50%;
-  top: calc(var(--top-h, 56px) + 16px);
-  translate: -50% 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: max-content;
-  max-width: calc(100% - 36px);
-  margin: 0;
-  padding: 7px 14px 7px 10px;
-  background: var(--paper);
-  color: var(--ink);
-  font-size: 13.5px;
-  line-height: 18px;
-  text-wrap: balance;
-  pointer-events: none;
-}
-
-.pad-hint svg {
-  flex: none;
-  width: auto;
-  height: 11px;
-  fill: currentColor;
-}
-
 /* a game, opened inside the page by Play (#1443): the menu goes to night, the game's page loads behind the cover, and
    the night comes off it once the game has drawn. What plays between them draws on two layers of its own, one over the
-   game and one under it (#1446, src/scripts/launch-transitions.ts) */
+   game and one under it (#1446, the site's first launcher) */
 .game {
   position: fixed;
   inset: 0;
   z-index: 10;
   background: #050a24;
-}
-
-.game.is-waiting {
-  visibility: hidden;
-}
-
-.game-fx {
-  position: fixed;
-  inset: 0;
-  z-index: 11;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.game-fx-back {
-  z-index: 9;
-}
-
-.game-fx > * {
-  position: absolute;
-}
-
-.game-fx-night {
-  inset: 0;
-  background: #050a24;
-}
-
-.game-fx-grid {
-  left: 0;
-  top: 0;
-  width: 100%;
-  image-rendering: pixelated;
-}
-
-.game-fx-beam {
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 3px;
-  margin-top: -1.5px;
-  background: #bfe6ff;
-  box-shadow: 0 0 18px 4px #8fd1ff;
-}
-
-.game-fx-flyer {
-  transform-origin: 0 0;
-  image-rendering: pixelated;
-}
-
-.game-frame {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
-
-.game-cover {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding-left: max(24px, env(safe-area-inset-left, 0px));
-  padding-right: max(24px, env(safe-area-inset-right, 0px));
-  background: var(--night);
-  text-align: center;
-}
-
-/* a game that opens at once shows night alone; one that takes longer says what's opening */
-.game-cover .bo-inner {
-  opacity: 0;
-  animation: game-wait var(--ms-cover-fade) ease-out var(--ms-cover-wait) forwards;
-}
-
-.game-cover .bo-line {
-  color: var(--cover-sky);
-}
-
-@keyframes game-wait {
-  to {
-    opacity: 1;
-  }
-}
-
-/* under the night, nothing of the menu draws */
-.launcher.is-under {
-  visibility: hidden;
-}
-
-.bo-inner {
-  display: grid;
-  justify-items: center;
-  gap: 18px;
-  max-width: 32em;
-}
-
-.bo-inner .mark {
-  width: var(--cover-mark);
-  height: var(--cover-mark);
-}
-
-.bo-line {
-  margin: 0;
-  color: var(--blue);
-  font-size: 14px;
-  line-height: 20px;
-}
-
-/* their room is kept, so the line stays still as they count */
-.bo-dots {
-  display: inline-block;
-  width: 3ch;
-  text-align: left;
-}
-
-.bo-dots::after {
-  content: '';
-  animation: dots var(--ms-cover-dots) steps(1, end) infinite;
-}
-
-@keyframes dots {
-  0% {
-    content: '';
-  }
-
-  25% {
-    content: '.';
-  }
-
-  50% {
-    content: '..';
-  }
-
-  75% {
-    content: '...';
-  }
-}
-
-.bo-back {
-  --frame: var(--cover-sky);
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  height: var(--bo-back-h);
-  margin: 2px;
-  padding: 0 10px;
-  border: 0;
-  background: var(--cover-sky);
-  color: var(--cover-on-sky);
-  font: 400 14px var(--font);
-  cursor: pointer;
-}
-
-.bo-back .key {
-  --frame: rgba(10, 23, 56, 0.14);
-  background: rgba(10, 23, 56, 0.14);
-  color: var(--cover-on-sky);
-}
-
-.bo-back:hover {
-  --frame: var(--cover-sky-hover);
-  background: var(--cover-sky-hover);
-}
-
-.bo-back:focus-visible {
-  outline-color: var(--cover-sky);
-  outline-offset: 5px;
-}
-
-.bo-back .c-icon {
-  display: block;
-  width: 15px;
-  height: 15px;
-  fill: currentColor;
-}
-
-:root[data-input='touch'] .bo-back {
-  padding: 0 16px;
 }
 
 /* ---------- Cards that open over the menu ---------- */
@@ -1555,85 +859,8 @@ dialog.card[open] {
   font: 400 13.5px/20px var(--font);
 }
 
-/* the logo's row: its name, then the logo, big and in the middle so a change to it is easy to watch, then under it
-   its two choices, both the same width: side by side where both fit on a line, and its pose over its colour where
-   they don't, as on a phone held upright (#1328, #1334) */
-.set-logo {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: center;
-  gap: 14px;
-  padding-bottom: 16px;
-}
-
-.set-logo .set-label {
-  justify-self: start;
-}
-
-.set-mark {
-  width: 96px;
-  height: 96px;
-  margin: 14px 0;
-  /* a pose picked under calm motion fades in (src/scripts/mark-morph.ts) */
-  transition: opacity 0.14s ease;
-}
-
-/* a colour picked flows through the logo */
-.set-mark stop {
-  transition: stop-color 0.5s ease;
-}
-
-.set-mark .mk-eye {
-  transition:
-    fill 0.5s ease,
-    stroke 0.5s ease;
-}
-
-.set-mark :is(.mk-line, .mk-lid) {
-  transition: stroke 0.5s ease;
-}
-
-.set-mark.is-out {
-  opacity: 0;
-}
-
-.set-picks {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px 12px;
-  width: 100%;
-}
-
-/* a screen wide enough for the two side by side is often a short one, a laptop's: the logo takes a little less room
-   over and under it there, so Settings fits with nothing to scroll */
-@media (min-width: 700px) {
-  .set-mark {
-    margin: 6px 0;
-  }
-}
-
-.set-picks .seg {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  flex: none;
-  width: min(228px, 100%);
-  text-align: center;
-}
-
-/* a line under the logo's choices */
-.set-after {
-  justify-self: start;
-  margin-top: 0;
-}
-
 .set-desc:empty {
   display: none;
-}
-
-/* a switch's frame ends where a choice's does, so the two line up down the right of Settings */
-.card-settings .switch {
-  margin-right: -2px;
 }
 
 .switch {
@@ -1722,20 +949,8 @@ dialog.card[open] {
   outline-offset: 2px;
 }
 
-/* in Settings the note's links have a line of their own under it */
-.card-settings .card-note {
-  margin: 14px 2px 0;
-}
-
 .card-note {
   margin: 18px 2px 4px;
-  color: var(--dim);
-  font: 400 13.5px/20px var(--font);
-}
-
-/* what can be done about the note, on a line of its own under it */
-.card-links {
-  margin: 10px 2px 4px;
   color: var(--dim);
   font: 400 13.5px/20px var(--font);
 }
@@ -2245,16 +1460,6 @@ dialog.card[open] {
   white-space: nowrap;
 }
 
-.np-name .dp-tag {
-  padding: 0 0.5em;
-  line-height: 16px;
-  vertical-align: 1px;
-}
-
-.bo-line .dp-tag {
-  vertical-align: 1px;
-}
-
 .pf-game-head .dp-tag {
   vertical-align: 1px;
 }
@@ -2435,31 +1640,6 @@ dialog.card[open] {
   }
 }
 
-.twinkle {
-  animation: twinkle 3.6s steps(1, end) infinite;
-}
-
-@keyframes twinkle {
-  0%,
-  82%,
-  100% {
-    opacity: 1;
-  }
-
-  86%,
-  94% {
-    opacity: 0.25;
-  }
-
-  90% {
-    opacity: 0.7;
-  }
-}
-
-.gate-nudge {
-  animation: nudge 0.36s ease;
-}
-
 @keyframes nudge {
   0%,
   100% {
@@ -2472,6 +1652,66 @@ dialog.card[open] {
 
   75% {
     translate: 6px 0;
+  }
+}
+
+/* ---------- The launcher itself, over the page's text (Launcher.astro) ---------- */
+
+.launcher-screen {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  outline: 0;
+  touch-action: none;
+}
+
+:root.is-launcher .launcher-screen {
+  display: block;
+}
+
+:root.is-launcher.is-shown .launcher-screen {
+  opacity: 1;
+}
+
+/* the page's text stays for who reads it aloud, out of sight */
+:root.is-launcher .launcher {
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+:root.is-launcher body {
+  min-height: 100%;
+  background: var(--page-glow), var(--page);
+}
+
+/* and the mark keeps the place while the launcher is on its way, if that takes long enough to wonder about */
+.launcher-wait {
+  display: none;
+}
+
+:root.is-launcher:not(.is-shown) .launcher-wait {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  animation: launcher-wait 0.4s 0.7s ease-out forwards;
+}
+
+.launcher-wait .mark {
+  width: 64px;
+  height: 64px;
+}
+
+@keyframes launcher-wait {
+  to {
+    opacity: 1;
   }
 }
 
@@ -2629,11 +1869,6 @@ dialog.card[open] {
     flex-wrap: wrap;
   }
 
-  /* in Settings a row is its name and its switch or choice, on one line, the choice on the right (#1328) */
-  .card-settings .set-row {
-    flex-wrap: nowrap;
-  }
-
   .about {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
@@ -2766,16 +2001,6 @@ dialog.card[open] {
     padding-left: 8px;
   }
 
-  .search-end {
-    padding: 0 4px;
-  }
-
-  .shoulder {
-    width: 26px;
-    height: 20px;
-    font-size: 11px;
-  }
-
   .corner {
     height: 32px;
     font-size: 12px;
@@ -2789,19 +2014,6 @@ dialog.card[open] {
   .corner-group {
     gap: 8px;
   }
-
-  .pad-hint {
-    font-size: 12px;
-    line-height: 16px;
-  }
-}
-
-/* a phone keeps room in the top bar for the dolphin and the speaker: the side values can be pressed themselves, so L and
-   R go */
-@media (max-width: 509px) {
-  .shoulder {
-    display: none;
-  }
 }
 
 /* with less room round the search field's icon and its ×, it keeps "Search Dreamports". Its Esc hint goes, as on touch
@@ -2810,14 +2022,6 @@ dialog.card[open] {
   .search {
     gap: 4px;
     padding-left: 6px;
-  }
-
-  .search-end {
-    padding: 0 3px;
-  }
-
-  .search-end .key {
-    display: none;
   }
 }
 
@@ -2887,36 +2091,16 @@ dialog.card[open] {
   transition: opacity 0.2s ease;
 }
 
-:root[data-motion='calm'] .cursor i,
-:root[data-motion='calm'] .twinkle,
-:root[data-motion='calm'] .bo-dots::after {
-  animation: none;
-}
-
 :root[data-motion='calm'] .row,
-:root[data-motion='calm'] .switch-knob,
-:root[data-motion='calm'] .set-mark :is(stop, .mk-eye, .mk-line, .mk-lid) {
+:root[data-motion='calm'] .switch-knob {
   transition: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root:not([data-motion='full']) .twinkle {
-    animation: none;
-  }
-
-  :root:not([data-motion='full']) .set-mark :is(stop, .mk-eye, .mk-line, .mk-lid) {
-    transition: none;
-  }
 }
 
 @media (forced-colors: active) {
   .key,
-  .shoulder,
   .btn,
   .corner,
   .search,
-  .nameplate,
-  .pad-hint,
   .tile,
   .set-list,
   .seg,
@@ -2925,10 +2109,6 @@ dialog.card[open] {
   .ach-tile,
   dialog.card {
     border: 1px solid ButtonText;
-  }
-
-  .cursor i {
-    border-color: Highlight;
   }
 
   .tab[aria-selected='true'] {
@@ -2971,14 +2151,8 @@ dialog.card[open] {
   opacity: 0;
 }
 
-.launcher:is([data-view='inspect'], [data-view='make'], [data-view='achievements']) .slot.is-sel .lift,
-.launcher.is-landing .slot.is-sel .lift {
+.launcher:is([data-view='inspect'], [data-view='make'], [data-view='achievements']) .slot.is-sel .lift {
   visibility: hidden;
-}
-
-/* a game's picture on its way back to the row: its place there has no light yet, as the picture brings its own */
-.launcher.is-landing .slot .glow {
-  opacity: 0;
 }
 
 /* and what its page was playing gives way to the row's picture as it lifts off, before it has gone far */
@@ -3030,7 +2204,6 @@ dialog.card[open] {
 /* what a view holds, between the two bars */
 .view .inspect,
 .view .about,
-.view.card-settings .card-body,
 .view.card-profile .card-body,
 .view.card-achievements .card-body {
   flex: 1;
@@ -3224,13 +2397,6 @@ dialog.card[open] {
   --trophy-l: #c3c9d6;
 }
 
-.ach.is-on,
-.ach-tile.is-on {
-  --trophy-g: #ffc510;
-  --trophy-s: #b57308;
-  --trophy-l: #ffffa5;
-}
-
 .ach-tile {
   --frame: var(--line);
   display: grid;
@@ -3282,12 +2448,6 @@ dialog.card[open] {
 
 .ach:not(.is-on) .set-label {
   color: var(--dim);
-}
-
-/* signed in, and what's earned isn't known yet: nothing says so until it is */
-.is-waiting .ach-count,
-.is-waiting .ach-group {
-  visibility: hidden;
 }
 
 .ach-wait {
@@ -3635,18 +2795,10 @@ dialog.card[open] {
 }
 
 /* settings and profiles: one column in the middle */
-.view.card-settings .card-body,
 .view.card-profile .card-body {
   max-width: var(--col-max);
   padding-top: 30px;
   padding-bottom: 24px;
-}
-
-/* Settings with its logo's two choices side by side is as tall as a laptop's screen: a little less under it there */
-@media (min-width: 700px) {
-  .view.card-settings .card-body {
-    padding-bottom: 16px;
-  }
 }
 
 /* a Dreamport's Achievements page, in the same column: its name and how many are earned stay in place, and the list
@@ -3885,7 +3037,6 @@ dialog.card[open] {
     padding: 20px 16px 24px;
   }
 
-  .view.card-settings .card-body,
   .view.card-profile .card-body {
     padding: 22px 16px 8px;
   }
@@ -3989,30 +3140,14 @@ dialog.card[open] {
 }
 
 /* the other languages, folded under C's. With the page's script (data-glide) they open with a glide (#1243): the
-   space opens, then each line arrives in turn and the bars fill as their numbers count (launcher.ts). Closing is
+   space opens, then each line arrives in turn and the bars fill as their numbers count (the site's first launcher). Closing is
    quicker and plain, and with calm motion it all happens at once. */
 .mk-others {
   margin-top: 6px;
 }
 
-.mk-others[data-glide] > .mk-more {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows var(--ms-others-close) var(--glide);
-}
-
-.mk-others[data-glide].is-open > .mk-more {
-  grid-template-rows: 1fr;
-  transition-duration: var(--ms-others-open);
-}
-
 .mk-more-in {
   min-height: 0;
-}
-
-/* clipped only while it moves, so nothing inside, such as a focus ring, is cut once it's open */
-.mk-others[data-glide]:not(.is-settled) .mk-more-in {
-  overflow: hidden;
 }
 
 .mk-lang > * {
@@ -4029,39 +3164,6 @@ dialog.card[open] {
 
 .mk-lang > :nth-child(n + 4) {
   --row: 3;
-}
-
-.mk-others[data-glide] .mk-lang > * {
-  opacity: 0;
-  translate: 0 8px;
-  transition:
-    opacity 200ms ease,
-    translate 200ms ease;
-}
-
-.mk-others[data-glide].is-open .mk-lang > * {
-  opacity: 1;
-  translate: 0 0;
-  transition:
-    opacity 380ms ease,
-    translate var(--ms-others-open) var(--glide);
-  transition-delay: calc(60ms + var(--row) * var(--ms-others-row-stagger));
-}
-
-.mk-others[data-glide] .meter-bar i {
-  scale: 0 1;
-  transform-origin: left;
-  transition: scale 160ms ease;
-}
-
-.mk-others[data-glide].is-open .meter-bar i {
-  scale: 1 1;
-  transition: scale var(--ms-others-bar) var(--glide);
-  transition-delay: calc(var(--ms-others-bar-wait) + var(--row) * var(--ms-others-row-stagger));
-}
-
-:root[data-motion='calm'] .mk-others[data-glide] :is(.mk-more, .mk-lang > *, .meter-bar i, summary svg) {
-  transition: none;
 }
 
 .mk-next {
@@ -4141,13 +3243,8 @@ dialog.card[open] {
   opacity: 1;
 }
 
-.mk-icon .i-done,
-.mk-copy.is-copied .i-copy {
+.mk-icon .i-done {
   display: none;
-}
-
-.mk-copy.is-copied .i-done {
-  display: inline;
 }
 
 /* without JavaScript nothing copies, so the sentence is plain text to select */
@@ -4223,10 +3320,6 @@ dialog.card[open] {
 .mk-earlier[open] summary svg,
 .mk-others:is([open]:not([data-glide]), .is-open) > summary svg {
   rotate: 90deg;
-}
-
-.mk-others[data-glide] > summary svg {
-  transition: rotate var(--ms-view-in) var(--glide);
 }
 
 .mk-earlier ol {

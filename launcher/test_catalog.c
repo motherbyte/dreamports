@@ -489,7 +489,7 @@ static void test_proof_and_row(const char *mod_dir, const char *games_dir, const
         "DP_UI_TAB_PREV returns to Dreamports with falling filter sound");
 
   /* the chosen card wakes 150 ms after the row settles on it, its recording fading in over 180 ms with one pass of
-     light, and a game's page plays it once its picture has landed (wakeRow(), play(), startShow() in launcher.ts) */
+     light, and a game's page plays it once its picture has landed (wakeRow(), play(), startShow() in the site's first launcher) */
   if (media_dir) {
     dp_catalog_set_media_dir(catp, media_dir);
     snprintf(catp->games[0].clip, sizeof catp->games[0].clip, "%s", "sonic-advance-2-dreamport");

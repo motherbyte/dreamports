@@ -1476,7 +1476,7 @@ const char *dp_host_android_native_lib_dir(void) {
 #endif
 }
 
-/* Non-directional controller menu buttons matching src/scripts/launcher.ts (X=Profile, Y=About/Trophies, Start=Settings, Select=Search). */
+/* Non-directional controller menu buttons matching the site's first launcher (X=Profile, Y=About/Trophies, Start=Settings, Select=Search). */
 static uint32_t sample_gamepad_ui_keys(dp_host *host, SDL_Gamepad *pad) {
   if (!pad || !host) return 0u;
   uint32_t held = 0u;
@@ -2743,7 +2743,7 @@ void dp_host_poll(dp_host *host, dp_host_events *out) {
 
     pad_ui = sample_gamepad_ui_keys(host, host->gamepad);
     pad_dir = sample_gamepad_ui_dir(host);
-    /* Right stick vertical scrolls open views (launcher.ts: |ry| > 0.2 -> ry * 16 px). */
+    /* Right stick vertical scrolls open views (the site's first launcher: |ry| > 0.2 -> ry * 16 px). */
     if (ry > 6553 || ry < -6553) {
       int dy = (int)((double)ry / 32767.0 * 16.0);
       if (dy == 0) dy = ry > 0 ? 1 : -1;
@@ -4256,6 +4256,8 @@ dp_ui_input_mode dp_host_input_mode(const dp_host *host) {
 void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode) {
   if (!host) return;
   host->input_mode = mode;
+  /* told from the start that it's a touch screen: a game has its buttons before the first touch */
+  if (mode == DP_UI_INPUT_TOUCH) host->touch_seen = 1;
   if (mode == DP_UI_INPUT_PAD) host->pointer_away = 1;
   pace_pointer(host);
 }

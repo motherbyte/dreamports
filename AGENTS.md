@@ -19,7 +19,7 @@ Never describe something as working or complete unless a recorded check establis
 | `games/` | The games made here, one folder each, with `entry.md`, served at `/play/<game>/` (`games/README.md`) |
 | `kit/` | What the games on one console share, one folder per console, served at `/kit/<console>/` |
 | `tools/` | The proof tools, run on the contributor's computer only (`tools/README.md`) |
-| `src/` | The Astro site: pages, launcher (`src/scripts/launcher.ts`), styles, and what it reads from `proof/` (`src/lib/`) |
+| `src/` | The Astro site: pages, which open the launcher in `launcher/` itself (`launcher/web/`, `launcher/README.md`, In a browser), styles, and what it reads from `proof/` (`src/lib/`) |
 | `worker/` | The Worker: accounts, profiles and achievements |
 | `public/` | Files served as they are, with the games' recordings in `public/media/` and the labels behind the launcher in `public/labels/` (`docs/LABELS.md`) |
 

@@ -282,6 +282,12 @@ export const LAUNCHER = [...new Set([
   'src/lib/achievements-parse.mjs',
   'src/lib/entries.mjs',
   'public/media/',
+  // the built site opening the launcher (launcher-parity.test.mjs)
+  'public/_headers',
+  'public/boot.js',
+  'public/to-launcher.js',
+  'src/components/Launcher.astro',
+  'src/integrations/launcher.mjs',
   'tools/lib/wasm2c.mjs',
   'tools/lib/wasm-compile-worker.mjs',
   'tools/lib/binaryen.mjs',
@@ -518,6 +524,8 @@ export function starts(file, target, repo) {
   if (file.endsWith('.test.mjs') || /^\.github\/[^/]+\/test\.mjs$/.test(file)) return false;
   if (under(file, target.everything)) return true;
   if (file in OWN_TESTS) return false;
+  // the site opens the launcher, which its build makes (src/integrations/launcher.mjs)
+  if (target.site && file.startsWith('launcher/') && !docOf(file)) return true;
   if (target.launcher) {
     if (matchesLauncher(file) || target.reaches.has(file)) return true;
     if (file.startsWith('games/') || under(file, SITE) || under(file, LIGHT) || file.endsWith('.md') || file.startsWith('launcher/')) return false;

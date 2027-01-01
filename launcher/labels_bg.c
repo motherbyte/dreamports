@@ -1,6 +1,6 @@
 /*
  * The drifting rows of pixel-art scenes behind the launcher, as dreamports.net shows them
- * (src/scripts/labels.ts, src/components/Labels.astro, src/styles/global.css): the same rows, the
+ * (the site's first launcher): the same rows, the
  * same scenes in the same places (label_scenes.c), tinted the site's blue, fainter around the game,
  * each row gliding the other way from the one below it at the site's own pace.
  * Pure C11, zero SDL3 headers.
@@ -24,14 +24,14 @@
 
 #define LABEL_ROW_H DP_TOK_LABEL_ROW_H
 #define LABEL_PLACE_W DP_TOK_LABEL_PLACE_W
-/* labels.ts DAYS: each community label shows for 30 UTC days from its start date */
+/* the site's first launcher DAYS: each community label shows for 30 UTC days from its start date */
 #define LABEL_ACTIVE_DAYS ((int64_t)DP_TOK_LABEL_ACTIVE_DAYS)
 #define LABEL_DAY_MS (24LL * 60LL * 60LL * 1000LL)
 #define LABEL_MAX_JSON_BYTES (1024u * 1024u)
 #define LABEL_MAX_ITEMS 256
-/* labels.ts SPEED: pixels a second */
+/* the site's first launcher SPEED: pixels a second */
 #define LABEL_SPEED_PX DP_TOK_LABEL_SPEED_PX
-/* labels.ts waits this long after the window's size last changed before it draws the rows again, in milliseconds */
+/* the site's first launcher waits this long after the window's size last changed before it draws the rows again, in milliseconds */
 #define LABEL_SETTLE_MS DP_TOK_LABEL_SETTLE_MS
 
 /* One row: its untinted picture, light/dark tinted caches, and how it moves. */
@@ -102,7 +102,7 @@ static uint8_t clamp_u8(float v) {
 }
 
 /*
- * Labels.astro's filter: feComponentTransfer softens the contrast and lifts the colour, towards white in
+ * the site's first launcher's filter: feComponentTransfer softens the contrast and lifts the colour, towards white in
  * light mode and the night blue in dark, and feColorMatrix gives half of it the sky blue's colour. A
  * filter's step keeps each part between 0 and 1, so the first step's result is held there before the second.
  */
@@ -410,7 +410,7 @@ int dp_labels_bg_label_count(const dp_labels_bg *bg) {
   return bg ? bg->label_count : 0;
 }
 
-/* Number.toFixed(2), in hundredths: the times labels.ts gives the browser are written to two places. */
+/* Number.toFixed(2), in hundredths: the times the site's first launcher gives the browser are written to two places. */
 static uint64_t hundredths(double seconds) {
   return (uint64_t)floor(seconds * 100.0 + 0.5);
 }
@@ -468,7 +468,7 @@ static int ensure_rows_tint(dp_labels_bg *bg, dp_theme_mode mode) {
 }
 
 /*
- * The rows of a window `w` x `h`, as labels.ts builds them: the layout's places, any active community
+ * The rows of a window `w` x `h`, as the site's first launcher builds them: the layout's places, any active community
  * labels placed into the rows furthest from the game first, scenes or invitations everywhere else,
  * softened as a whole, then tinted. Each row's track is twice its picture, and moves one picture's
  * width in `half / SPEED` seconds, starting `(r * 29) % seconds` into it.

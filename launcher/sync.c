@@ -36,7 +36,9 @@ static void set_err(char *buf, size_t sz, const char *msg) {
 }
 
 const char *dp_sync_default_label(void) {
-#if defined(_WIN32)
+#if defined(__wasm__)
+  return "Dreamports in a browser";
+#elif defined(_WIN32)
   return "Dreamports on Windows";
 #elif defined(__APPLE__)
   return "Dreamports on macOS";

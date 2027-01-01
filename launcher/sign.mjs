@@ -231,7 +231,7 @@ function formatSnapshotPart(part) {
   };
 }
 
-function buildProofSnapshot(gameDir, gameId) {
+export function buildProofSnapshot(gameDir, gameId) {
   const sharedProofDir = join(gameDir, 'proof');
   const original = readJsonOptional(join(sharedProofDir, 'original.json'));
   if (!original) return null;

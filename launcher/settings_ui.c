@@ -1,6 +1,6 @@
 /*
- * The native launcher's Settings screen, drawn as the site's Settings card (src/components/SettingsCard.astro and
- * its rules in src/styles/global.css): a column 760 wide in the middle, its title, then one box with a row for
+ * The native launcher's Settings screen, drawn as the Settings card of the site's first launcher
+ * was: a column 760 wide in the middle, its title, then one box with a row for
  * each setting, its name on the left and its switch or choice on the right, without a taller description row (#1328);
  * Rumble adds one short line under its name inside the row it already has. The logo's row shows the logo big with its
  * pose and colour under it. The settings only the launcher has come

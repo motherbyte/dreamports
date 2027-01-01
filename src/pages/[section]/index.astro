@@ -16,6 +16,6 @@ const { section } = Astro.props;
 const filter = filterFor(section.kind);
 ---
 
-<Base title={section.title} description={section.lead} canonical={filter.path}>
+<Base launcher title={section.title} description={section.lead} canonical={filter.path}>
   <Launcher filter={filter.key} />
 </Base>

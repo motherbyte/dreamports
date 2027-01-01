@@ -1,7 +1,7 @@
 /*
  * Pre-aligned La Plata dolphin pose geometry and Leap nearest-edge ties,
  * baked from src/lib/mark.ts and src/lib/mark-poses.ts using the alignment
- * algorithm of src/scripts/mark-morph.ts (1/10-unit fixed point in [0, 1000]).
+ * algorithm of the site's first launcher (1/10-unit fixed point in [0, 1000]).
  *
  * SPDX-License-Identifier: MIT
  */

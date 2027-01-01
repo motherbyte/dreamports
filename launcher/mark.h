@@ -106,7 +106,7 @@ void dp_mark_draw(
 void dp_mark_tint_palette(dp_theme_palette *pal, dp_logo_colour colour, dp_theme_mode mode);
 
 /**
- * Settings dolphin shape-morph and colour-flow engine matching `src/scripts/mark-morph.ts`
+ * Settings dolphin shape-morph and colour-flow engine matching the site's first launcher
  * (760 ms edge-angle body bend + inner-part riding + eye-to-lid close + tail fluke rigid fit
  * on Full motion, 150 ms fade-out / 140 ms fade-in on Calm motion) and `src/styles/global.css`
  * (500 ms CSS ease colour flow on Full motion).
@@ -134,12 +134,12 @@ void dp_mark_morph_draw(
   int size
 );
 
-/** How long one move of a transition lasts, in ms, as `src/scripts/launch-transitions.ts` has it. */
+/** How long one move of a transition lasts, in ms, as the site's first launcher has it. */
 uint32_t dp_transition_ms(dp_transition_kind kind, dp_fx_phase phase);
 
 /**
  * Renders one animation frame of a launch/return transition (`Pixels`, `Power`, `Dive`, or Calm's fade)
- * matching `src/scripts/launch-transitions.ts` without mutating caller source buffers. `t` is how far
+ * matching the site's first launcher without mutating caller source buffers. `t` is how far
  * through the move it is, 0 to 1 of `dp_transition_ms()`. The card is the game's picture on the menu, which
  * Dive flies, and `ground` the page's own colour, which shows as Dive dims the menu.
  */
@@ -163,7 +163,7 @@ void dp_transition_render(
 /**
  * The game's half of a transition, as a layer to lay over the whole window while the game shows under it:
  * `DP_FX_REVEAL` takes night off the game once it has drawn, and `DP_FX_HIDE` puts it back as the game is quit
- * (`reveal` and `hide` in `src/scripts/launch-transitions.ts`). Writes RGBA with alpha, clear where the game shows.
+ * (`reveal` and `hide` in the site's first launcher). Writes RGBA with alpha, clear where the game shows.
  * `picture` is what Dive flew to the middle, if it flew one; `t` is 0 to 1 of `dp_transition_ms()`.
  */
 void dp_transition_layer(
