@@ -8,18 +8,18 @@ Plays in your browser. No emulator, nothing to install. Platform: Game Boy Advan
 
 <!-- dreamports-status -->
 
-![Sonic Advance 3 Dreamport’s progress in C. Code ported: 0.46% (3,904/842,030 bytes). Gameplay proven: 0.56% (15,258/406,442 instructions and branch ways, 1/67 parts).](../../docs/progress/sonic-advance-3-c.svg)
+![Sonic Advance 3 Dreamport’s progress in C. Code ported: 6.97% (58,704/842,030 bytes). Gameplay proven: 0.62% (12,037/405,694 instructions and branch ways, 2/67 parts).](../../docs/progress/sonic-advance-3-c.svg)
 
 <details>
 <summary>JavaScript version: code ported 11.04%, gameplay proven 11.13%</summary>
 
-![Sonic Advance 3 Dreamport’s progress in JavaScript. Code ported: 11.04% (93,000/842,030 bytes). Gameplay proven: 11.13% (65,236/406,850 instructions and branch ways, 7/67 parts).](../../docs/progress/sonic-advance-3.svg)
+![Sonic Advance 3 Dreamport’s progress in JavaScript. Code ported: 11.04% (93,000/842,030 bytes). Gameplay proven: 11.13% (65,236/406,834 instructions and branch ways, 7/67 parts).](../../docs/progress/sonic-advance-3.svg)
 
 </details>
 
 | Version | Folder | Code ported | Gameplay proven |
 | :--- | :--- | :--- | :--- |
-| C | [`c/`](c/) | 0.46% | 0.56% (1 of 67 parts) |
+| C | [`c/`](c/) | 6.97% | 0.62% (2 of 67 parts) |
 | JavaScript | `./` | 11.04% | 11.13% (7 of 67 parts) |
 
 Lead: NahuelGenchi · [▶&nbsp;Play](https://dreamports.net/play/sonic-advance-3/) · [Tracking issue #295](https://github.com/motherbyte/dreamports/issues/295) · [All Dreamports](../../docs/STATUS.md)
