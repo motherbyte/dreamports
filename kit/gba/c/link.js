@@ -8,29 +8,34 @@
 // looks early after a frame it looked late in misses a packet it would otherwise have. So a console stops at each
 // (gba_link_wait, link.c), its frame unfinished, and here the consoles go on in the order of their times, each once the
 // transfers before its own are carried. The parent's timer starts each transfer. A console between the parent and the
-// last one takes it a little after, as long as a transfer lasts, and the last one's time runs behind the rest, by the
-// same cycles with 2, 3 and 4 of them, as the consoles linked in mGBA 0.10.5 do, which the original is played in: so its
-// packets reach the others a frame later than theirs reach it. There a console's frames also slip a little once it's
-// linked, by 2 or 4 cycles whenever an interrupt of the cable comes with a line of the screen, and on the whole more on
-// every console than on the parent, which over a long race decides whether a packet is ready in time.
+// last one is asked to take it a little after, as long as a transfer lasts, and the last one's time runs behind the
+// rest, by the same cycles with 2, 3 and 4 of them, as the consoles linked in mGBA 0.10.5 do, which the original is
+// played in: so its packets reach the others a frame later than theirs reach it. There a console's screen also slips a
+// little once it's linked, by 2 cycles whenever a line of it comes with an interrupt of the cable, each console's by its
+// own (clock.c).
 
-const BETWEEN = 3260, LAST = -114745, SLIP = 0.015, NOBODY = 0xFFFF;
+// from a transfer's start, in the parent's time, to when each other console is asked to take it, in its own; and the
+// least from the parent's interrupt function's start to the transfer's
+const BETWEEN = 3015, LAST = -114970, SOONEST = 160, NOBODY = 0xFFFF;
 
 /** The cable between `games`, each what loadGame gave, the parent first. */
 export function createCable(games) {
   const ports = games.map(({ game }) => game), last = ports.length - 1, ids = ports.map((_, id) => id);
-  // from a transfer's start, in the parent's time, to when each console has it, in its own
   const apart = ids.map(id => (id === 0 ? 0 : id === last ? LAST : BETWEEN));
-  let linked = 0;   // the frames every console has been in the mode for
   ports.forEach((port, id) => port.dp_link_join(ports.length, id));
-  const after = id => (id ? apart[id] - Math.round(SLIP * linked) : 0);
-  const at = id => ports[id].dp_link_at() - after(id);
+  const at = id => ports[id].dp_link_at() - (id ? apart[id] + SOONEST : 0);
   const earliest = some => some.reduce((first, id) => (at(id) < at(first) ? id : first));
 
-  function carry(when) {
-    if (!ports[0].dp_link_starts(when)) return;
+  function carry(next) {
+    const started = ports[0].dp_link_starts(next);
+    if (started < 0) return;
     const sent = [0, 1, 2, 3].map(id => ports[id]?.dp_link_sends() ?? NOBODY);
-    ports.forEach((port, id) => port.dp_link_received(when + after(id), ...sent));
+    for (const id of ids) {
+      const when = started + apart[id];
+      // one that stopped just before it goes on first
+      while (id && ports[id].dp_link_waits() && ports[id].dp_link_at() < when) games[id].goOn();
+      ports[id].dp_link_received(when, ...sent);
+    }
   }
 
   return {
@@ -39,7 +44,6 @@ export function createCable(games) {
     endFrame() {
       const all = ports.every(port => port.dp_link_ready()) ? 1 : 0;
       for (const port of ports) port.dp_link_all_ready(all);
-      if (all) linked++;
       for (;;) {
         const waiting = ids.filter(id => ports[id].dp_link_waits()), first = earliest(waiting.length ? waiting : ids);
         const next = ports[0].dp_link_next();

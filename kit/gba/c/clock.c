@@ -87,10 +87,14 @@ static int block_time(uint32_t pc_register, uint32_t address, int words, int wri
 }
 
 // the pipeline filled again after a jump, from where it lands
+static int pipeline_waits(uint32_t to, int thumb) {
+  int region = (to >> 24) & 15;
+  return thumb ? wait.n16[region] + wait.s16[region] : wait.n32[region] + wait.s32[region];
+}
 static int jump_time(uint32_t to, int thumb) {
   wait.prefetched = 0;
   wait.region = (to >> 24) & 15;
-  return thumb ? 2 + wait.n16[wait.region] + wait.s16[wait.region] : 2 + wait.n32[wait.region] + wait.s32[wait.region];
+  return 2 + pipeline_waits(to, thumb);
 }
 
 // a multiply's extra cycles, by how many of its first register's bytes aren't all 0 or all 1
@@ -180,23 +184,95 @@ static void (*line_drawn)(int y);
 void gba_clock_on_line(void (*line)(int y)) { line_drawn = line; }
 static uint32_t interrupt_address;
 
-// the latest stretches in which the processor couldn't take an interrupt for longer than an instruction or two, as a
-// copy held it or it kept interrupts off, and the last time it could (gba_link_let_in, link.h)
-enum { HELD = 64, HELD_LEAST = 40 };
-static struct { int64_t from, to; } held[HELD];
-static uint32_t held_count;
+// the kit's memory for the game (kit/c/kit.c), where the program the clock is in has it: a test of the clock alone has none
+extern void *kit_alloc(size_t size) __attribute__((weak));
+// the latest times the processor could take an interrupt, each instruction's start with them on, on a console joined to
+// a cable: more than a frame's, as the cable asks of a frame once its work is done, and an interrupt waits for the
+// instruction under way, a copy that holds the processor, and a handler (gba_link_let_in, link.h). A halted processor
+// takes one at once, which the latest of its waits say.
+enum { STARTS = 1 << 17, FREE = 16 };
+static uint32_t *starts, starts_count;
+static uint8_t *ways_back, way_back;   // and the waits of going back to each after an interrupt, by the memory it's in
+static struct { int64_t from, to; } halts[FREE];
+static uint32_t halts_count;
 static int64_t could_at;
-static void could_take(void) {
-  if (NOW - could_at > HELD_LEAST && !irq.quiet) {
-    held[held_count % HELD].from = could_at;
-    held[held_count++ % HELD].to = NOW;
-  }
+void gba_link_keep_starts(void) {
+  if (starts || !kit_alloc) return;
+  starts = (uint32_t *)kit_alloc(STARTS * sizeof *starts);
+  ways_back = (uint8_t *)kit_alloc(STARTS);
+}
+static void could_take(int waits) {
   could_at = NOW;
+  if (!starts) return;
+  ways_back[starts_count % STARTS] = (uint8_t)waits;
+  starts[starts_count++ % STARTS] = (uint32_t)could_at;
+}
+static void could_take_since(int64_t from) {
+  if (starts) {
+    halts[halts_count % FREE].from = from;
+    halts[halts_count++ % FREE].to = NOW;
+  }
+  could_take(0);
+}
+// the latest copies the console started by itself, at a line's end or for the sound, which hold the processor wherever it
+// is, the cable's interrupt function too: more than a frame's
+enum { COPIES = 1024 };
+static struct { int64_t from, to; } copies[COPIES];
+static uint32_t copies_count;
+static void copy_held(int64_t from, int64_t to) {
+  if (!starts) return;
+  if (copies_count && copies[(copies_count - 1) % COPIES].to == from) copies[(copies_count - 1) % COPIES].to = to;
+  else {
+    copies[copies_count % COPIES].from = from;
+    copies[copies_count++ % COPIES].to = to;
+  }
+}
+uint64_t gba_link_held(uint64_t from, uint64_t to) {
+  uint32_t kept = copies_count < COPIES ? copies_count : COPIES, back = 0;
+  while (back < kept && copies[(copies_count - 1 - back) % COPIES].from >= (int64_t)from) back++;
+  for (; back; back--) {
+    uint32_t i = (copies_count - back) % COPIES;
+    if (copies[i].from >= (int64_t)to) break;
+    to += (uint64_t)(copies[i].to - copies[i].from);
+  }
+  return to;
 }
 uint64_t gba_link_let_in(uint64_t when) {
-  for (int i = 0; i < HELD; i++)
-    if (held[i].from < (int64_t)when && (int64_t)when < held[i].to) return (uint64_t)held[i].to;
-  return when;
+  way_back = 0;
+  if (!starts || !starts_count || (int64_t)when >= could_at) return when;
+  // the first start at `when` or after it, among those kept, the latest first
+  uint32_t ago = (uint32_t)(could_at - (int64_t)when), low = 0, high = starts_count < STARTS ? starts_count : STARTS;
+  while (low < high) {
+    uint32_t middle = (low + high) / 2;
+    if ((uint32_t)could_at - starts[(starts_count - 1 - middle) % STARTS] <= ago) low = middle + 1;
+    else high = middle;
+  }
+  if (!low) return when;
+  uint32_t first = (starts_count - low) % STARTS;
+  int64_t taken = could_at - ((uint32_t)could_at - starts[first]);
+  way_back = ways_back[first];
+  // or a wait for an interrupt, which one wakes at any time of it, if that comes sooner
+  for (int i = 0; i < FREE; i++) {
+    int64_t from = halts[i].from > (int64_t)when ? halts[i].from : (int64_t)when;
+    if (from >= halts[i].to || from > taken) continue;
+    taken = from;
+    way_back = 0;
+  }
+  return (uint64_t)taken;
+}
+uint32_t gba_link_way_back(void) { return way_back; }
+// In the emulator an interrupt the processor takes puts what comes after it in the same turn 2 cycles late, as `tick`
+// has it for the game's own: a line of the screen that comes while the cable's waits for the instruction under way, and
+// so each line after it. What comes while a copy or another handler holds the processor has turns of its own. The clock
+// has gone past the cable's interrupt by then: the lines still to come are put later.
+enum { INSTRUCTION = 16 };   // more than any instruction takes
+void gba_link_beside_line(uint64_t asked, uint64_t taken) {
+  if (taken < asked || taken - asked >= INSTRUCTION) return;
+  // the last line's start at `taken` or before it, and its H-blank's, as the display goes now
+  int64_t start = video.when - (video.hblank ? LINE - HBLANK : LINE), since = ((int64_t)taken - start) % LINE;
+  if (since < 0) since += LINE;
+  int64_t waited = (int64_t)(taken - asked);
+  if (since <= waited || (since >= LINE - HBLANK && since - (LINE - HBLANK) <= waited)) video.when += 2;
 }
 
 static void irq_test(int64_t late) {
@@ -278,6 +354,7 @@ static void dma_unit(int n) {
   uint32_t width = 2u << ((d->control >> 10) & 1);
   int from = (d->next_source >> 24) & 15, to = (d->next_dest >> 24) & 15;
   int time = 2;
+  int64_t from_time = d->when;
   if (d->count == d->next_count) time += width == 4 ? wait.n32[from] + wait.n32[to] : wait.n16[from] + wait.n16[to];
   else time += width == 4 ? wait.s32[from] + wait.s32[to] : wait.s16[from] + wait.s16[to];
   d->when += time;
@@ -295,6 +372,7 @@ static void dma_unit(int n) {
     d->next_count = 0x80000000u;
     if (from < CARTRIDGE || to < CARTRIDGE) d->when += 2;
   }
+  if ((d->control >> 12) & 3) copy_held(from_time, d->when);
   dma_update();
 }
 
@@ -566,8 +644,6 @@ static void pay_frames(void);
 // (odd in Thumb code) and when it started, in cycles from power-on, low word first. Nothing is kept until the program
 // the game runs in asks for a frame (dp_time_ask), and what's kept stays.
 static struct { uint32_t frame, room, *words; } timed = { 0xFFFFFFFFu, 0, 0 };
-// the kit's memory for the game (kit/c/kit.c), where the program the clock is in has it: a test of the clock alone has none
-extern void *kit_alloc(size_t size) __attribute__((weak));
 #ifdef __wasm__
 #define EXPORT_TIME(name) __attribute__((export_name(name)))
 #else
@@ -608,7 +684,7 @@ static void begin(uint32_t pc, int thumb) {
   int kept = !only_asked;
   only_asked = 0;
   run_events();
-  if (irq.taken || (irq.on && !irq.off)) could_take();
+  if (irq.taken || (irq.on && !irq.off)) could_take(pipeline_waits(pc, thumb));
   while (irq.taken) {
     irq.taken = 0;
     pay_frames();
@@ -827,6 +903,7 @@ void gba_clock_on_wait(uint16_t (*read)(void), void (*write)(uint16_t value)) {
 // processor is asked about an interrupt, which wakes it whether or not it takes it. A frame whose end goes by with
 // another after it before the processor wakes is over with no instruction to end it after.
 static void halt(void) {
+  int64_t from = NOW;
   irq.halted = 1;
   run_events();
   while (irq.halted) {
@@ -839,7 +916,7 @@ static void halt(void) {
       if (frame_wait) frame_wait();
     }
   }
-  could_at = NOW;   // halted, it takes one at once
+  could_take_since(from);
 }
 
 void gba_clock_stop(void) { running = 0; }
@@ -864,7 +941,8 @@ void gba_clock_start(void) {
   master = cycles = 0;
   memset(&irq, 0, sizeof irq);
   irq.when = INT64_MAX;
-  memset(held, 0, sizeof held);
+  memset(halts, 0, sizeof halts);
+  halts_count = starts_count = copies_count = 0;
   could_at = 0;
   memset(&video, 0, sizeof video);
   video.when = FIRST_HBLANK;
@@ -1676,6 +1754,7 @@ void gba_clock_resume(uint64_t time) {
   // the timers and the sound's DMA go on to `time` as they would have, an event at a time, each at its own time: a
   // DMA that holds the processor past `time` leaves it there
   // (the interrupts of that stretch were the game's own to take: none is raised for it)
+  int64_t from = NOW;
   irq.quiet = 1;
   while (NOW < (int64_t)time) {
     int64_t next = next_event(), to = next > NOW && next < (int64_t)time ? next : (int64_t)time;
@@ -1683,7 +1762,7 @@ void gba_clock_resume(uint64_t time) {
     run_events();
   }
   irq.quiet = 0;
-  could_at = NOW;
+  could_take_since(from);
   // the frames whose ends went by meanwhile are over: the next instruction doesn't end them again
   frame = video.vblanks;
 }

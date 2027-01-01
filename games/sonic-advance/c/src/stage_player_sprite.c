@@ -2,6 +2,8 @@
 // the other players, and Tails's tails, in C.
 #include "stage_init.h"
 #include "time.h"
+#include "time_calls.h"
+#include "time_stage_player_sprite.h"
 
 void m4aSongNumStop(u16 n);
 
@@ -359,6 +361,9 @@ top:
     UpdateSpriteAnimation((struct Sprite *)s);
 
     TIME(0x08046426, 0x0804642C, gGameMode <= 1 ? 0x08046431u : 0x0804642Fu, IW);
+#ifndef MATCHING
+    if (gGameMode > 1) TIME(0x0804642E, 0x0804642E, 0x0804685Bu);
+#endif
     if (gGameMode <= 1) {
       TIME(0x08046430, 0x08046436, 0x080037D1u);
       TransformSprite((struct Sprite *)s, psi);
@@ -636,6 +641,14 @@ top:
 
   send = (struct PlayerSpriteSio *)gMultiSioSend;
   mpp = TASK_DATA(gMultiplayerPlayerTasks[SPRITE_SIO_ID]);
+  TIME_WALK_FROM(at, 0x0804685A);
+  TIME_WALK(sendLookRuns, at,
+            TIME_IF(SEND_LOOK_SINGLE_PAK, gGameMode == 6) | TIME_IF(SEND_LOOK_HUNT, gGameMode == 4 || gGameMode == 5)
+                | TIME_IF(SEND_LOOK_TURNED, s->frameFlags & 0x20) | TIME_IF(SEND_LOOK_FACES_LEFT, p->moveState & 1)
+                | TIME_IF(SEND_LOOK_INVERTED, gStageFlags & 0x80) | TIME_IF(SEND_LOOK_DEAD, p->moveState & 0x80)
+                | TIME_IF(SEND_LOOK_FINISHED, mpp->unk5C & 1) | TIME_IF(SEND_LOOK_HURT, (s16)p->unk1C != 0)
+                | TIME_IF(SEND_LOOK_HIDDEN, p->moveState & 0x100000) | TIME_IF(SEND_LOOK_LAYER, p->unk27 != 0)
+                | TIME_IF(SEND_LOOK_LOST, lost) | TIME_IF(SEND_LOOK_STANDING, gStagePlayer.moveState & 8));
   send->unk0 = 0x1000;
   send->x = (p->x >> 8) + p->unk50;
   send->y = p->y >> 8;
@@ -707,6 +720,14 @@ top:
     u8 i;
     for (i = 0; i < 4; i++) {
       s32 id = SPRITE_SIO_ID;
+#ifndef MATCHING
+      struct Task *task = gMultiplayerPlayerTasks[i];
+
+      TIME_WALK_TO(0x08046A72, sendLookRuns, at,
+                   TIME_IF(SEND_LOOK_FIRST_OWN, id == 0) | TIME_IF(SEND_LOOK_ANYONE, gMultiplayerPlayerTasks[0] != NULL)
+                       | TIME_IF(SEND_LOOK_ON_THIS,
+                                 task != NULL && gStagePlayer.unk28 == (u32)&((struct PlayerSpriteOther *)TASK_DATA(task))->s));
+#endif
       if (id != i) {
         struct PlayerSpriteOther *other;
         if (gMultiplayerPlayerTasks[i] == NULL) {
@@ -718,6 +739,9 @@ top:
           mpp->unk64 = i;
         }
       }
+      TIME_WALK(sendLookRuns, at,
+                TIME_IF(SEND_LOOK_LAST, i + 1 >= 4) | TIME_IF(SEND_LOOK_NEXT_OWN, id == i + 1)
+                    | TIME_IF(SEND_LOOK_NEXT_THERE, i + 1 < 4 && gMultiplayerPlayerTasks[i + 1] != NULL));
     }
   }
 

@@ -58,6 +58,13 @@ void MultiSioInit(u32 connectedFlags) {
 u32 MultiSioRecvBufChange(void) {
   u16 *last[4];
   u32 i, received;
+#ifndef MATCHING
+  static const u32 reaches[] = { IW, 0x04000208, IW, IW, IW, IW, IW, 0x04000208, IW };
+
+  // up to the store that keeps the interrupts off: what the cable carries before it is for this frame
+  gba_clock_run_arm(0x03004F70, 0x03004F84, 0x03004F88, reaches, 1);
+  gba_link_wait(0);
+#endif
 
   REG_WRITE16(REG_IME, 0);
   for (i = 0; i < 4; i++) last[i] = gMultiSioArea.lastRecvBufp[i];
@@ -66,6 +73,9 @@ u32 MultiSioRecvBufChange(void) {
   received = *(u32 *)gMultiSioArea.syncRecvFlag;
   *(u32 *)gMultiSioArea.syncRecvFlag = 0;
   REG_WRITE16(REG_IME, 1);
+#ifndef MATCHING
+  gba_clock_run_arm(0x03004F88, 0x03004FA8, BACK, reaches + 1, 8);
+#endif
   return received;
 }
 
@@ -77,6 +87,9 @@ void MultiSioIntr(void) {
   u16 recv[4];
   s32 counter, i;
   u16 *swap;
+  // how many cycles longer its way here is than that of a halfword sent and four kept, from the fast work memory, where
+  // each instruction takes its own time alone
+  s32 longer = 0;
 
   for (i = 0; i < 4; i++) recv[i] = REG_READ16(REG_SIOMULTI0 + 2 * i);
   gMultiSioArea.hardError = REG_READ16(REG_SIOCNT) & SIO_ERROR;
@@ -86,20 +99,25 @@ void MultiSioIntr(void) {
     swap = gMultiSioArea.nextSendBufp;
     gMultiSioArea.nextSendBufp = gMultiSioArea.currentSendBufp;
     gMultiSioArea.currentSendBufp = swap;
+    longer += 4;
   } else if (counter >= 0) {
     REG_WRITE16(REG_SIOMLT_SEND, ARM_WORD_LOW16((u32)gMultiSioArea.currentSendBufp + (u32)counter * 2));
   }
   if (counter < 13) gMultiSioArea.sendBufCounter = counter + 1;
+  else longer -= 1;
 
   for (i = 3; i >= 0; i--) {
     s32 n = gMultiSioArea.recvBufCounter[i];
     if (recv[i] == MULTI_SIO_SYNC_DATA && n > 11) {
       n = -1;
+      longer -= 5;
     } else {
       u16 *buf = gMultiSioArea.currentRecvBufp[i];
       // STRH: the halfword at the address with its lowest bit dropped
       *(u16 *)(((u32)buf + (u32)n * 2) & ~1u) = recv[i];
+      if (recv[i] == MULTI_SIO_SYNC_DATA) longer += 2;
       if (n == 11) {
+        longer += 9;
         gMultiSioArea.currentRecvBufp[i] = gMultiSioArea.lastRecvBufp[i];
         gMultiSioArea.lastRecvBufp[i] = buf;
         gMultiSioArea.syncRecvFlag[i] = 1;
@@ -109,6 +127,9 @@ void MultiSioIntr(void) {
     gMultiSioArea.recvBufCounter[i] = n;
   }
 
+#ifndef MATCHING
+  gba_link_longer(longer);
+#endif
   if (gMultiSioArea.type) {
     REG_WRITE16(REG_TM3CNT_H, 0);
     REG_WRITE16(REG_SIOCNT, REG_READ16(REG_SIOCNT) | SIO_ENABLE);

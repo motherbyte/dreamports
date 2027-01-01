@@ -39,6 +39,7 @@ struct HookSio {
   /* 0x02 */ s16 x;
   /* 0x04 */ s16 y;
 };
+#ifdef MATCHING
 /** The link's register, whose two bits say which player this console is. */
 struct HookSioBits {
   u16 baudRate : 2;
@@ -47,6 +48,9 @@ struct HookSioBits {
   u16 id : 2;
 };
 #define HOOK_SIO_ID (((volatile struct HookSioBits *)0x04000128)->id)
+#else
+#define HOOK_SIO_ID ((u32)((REG_READ16(REG_SIOCNT) >> 4) & 3))
+#endif
 
 extern u8 gGameMode;
 void m4aSongNumStop(u16 n);

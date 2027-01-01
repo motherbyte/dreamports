@@ -2,6 +2,9 @@
 // hits it, and how the two push, carry and stop one another.
 #include "stage_init.h"
 #include "multiplayer.h"
+#include "time_memcpy.h"
+#include "time_calls.h"
+#include "time_multiplayer_collision.h"
 
 // what a test gives back
 #define HIT_BY_ATTACK 0x00000001
@@ -66,6 +69,14 @@ bool32 sa2__sub_800DE44(struct StagePlayer *p);
 // stage_init.h's STAND_UP as a loop of one turn, past which the original's compiler doesn't reuse the zeros it has
 #define STAND_UP_ONCE(p) do STAND_UP(p) while (0)
 
+// (for the console's time: whether the player leaves the air, and has only now landed on the other)
+#define HEAD_TIME                                                                                                     \
+  (TIME_IF(SOLID_HEAD_PUSHED, res < 0) | TIME_IF(SOLID_HEAD_FLIER, gStagePlayer.character == 2)                       \
+   | TIME_IF(SOLID_HEAD_GLIDES, (s8)gStagePlayer.unk3D == 1) | TIME_IF(SOLID_HEAD_CLIMBS, (s8)gStagePlayer.unk3D == 3) \
+   | TIME_IF(SOLID_HEAD_AMY, gStagePlayer.character == 3)                                                            \
+   | TIME_IF(SOLID_HEAD_DIVES, gStagePlayer.moveState & MOVESTATE_4000000)                                           \
+   | TIME_IF(SOLID_HEAD_HAMMER, (s8)gStagePlayer.unk3E != 0) | TIME_IF(SOLID_HEAD_FRESH, !stood))
+
 /** sa2__sub_800D0A0, 0x080097E4 to 0x0800A392: this console's player against another console's, at x, y and with
  *  their speed, as something solid: one lands on the other's head, bumps their own on the other's feet, or is stopped
  *  or thrown by their side. Gives back which it was. */
@@ -80,6 +91,21 @@ u32 sa2__sub_800D0A0(struct Sprite *s, s16 x, s16 y, s16 qSpeedX, s16 qSpeedY, u
   s8 otherSide[4] = {-(gStagePlayer.unkE + 5), 1 - mpp->unk58[0], gStagePlayer.unkE + 5, mpp->unk58[0] - 1};
   s8 other[4] = {-gStagePlayer.unkE, -mpp->unk58[0], gStagePlayer.unkE, mpp->unk58[0]};
   s32 res;
+#ifndef MATCHING
+  u32 at = 0x080097E4;
+
+  for (res = 0; res < 4; res++) {
+    TIME_WALK(solidRuns, at, 0);
+    TIME_MEMCPY(IW, IW, 4);
+  }
+  TIME_WALK(solidRuns, at,
+            TIME_IF(SOLID_NO_BOX, s->hitboxes[0].index == -1) | TIME_IF(SOLID_DEAD, gStagePlayer.moveState & MOVESTATE_DEAD)
+                | TIME_IF(SOLID_OFF_ACROSS, x != gStagePlayer.x >> 8) | TIME_IF(SOLID_OFF_DOWN, y != gStagePlayer.y >> 8)
+                | TIME_IF(SOLID_SAME_LAYER, layer == gStagePlayer.unk27)
+                | TIME_IF(SOLID_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)
+                | TIME_IF(SOLID_ON_THIS, gStagePlayer.unk28 == (u32)s));
+  TIME_WALK(solidEndRuns, at, 0);
+#endif
 
   if (s->hitboxes[0].index == -1 || (gStagePlayer.moveState & MOVESTATE_DEAD)
       || (x == gStagePlayer.x >> 8 && y == gStagePlayer.y >> 8)) {
@@ -95,19 +121,36 @@ u32 sa2__sub_800D0A0(struct Sprite *s, s16 x, s16 y, s16 qSpeedX, s16 qSpeedY, u
     stood = TRUE;
   }
 
+#ifndef MATCHING
+  {
+    u32 ways = TIME_IF(SOLID_UNDER_INVERTED, gravity) | TIME_IF(SOLID_UNDER_LOWER, py >> 8 > y)
+        | TIME_IF(SOLID_UNDER_RISING, gStagePlayer.speedAirY - qSpeedY < 0)
+        | TIME_IF(SOLID_UNDER_SINKING, gStagePlayer.speedAirY + qSpeedY < 0);
+
+    TIME_WALK(solidRuns, at,
+              TIME_ALONG(SOLID_ACROSS, x, other[0], other[2], px >> 8, own[0], own[2])
+                  | TIME_ALONG(SOLID_DOWN, y, other[1], other[3], py >> 8, own[1], own[3]) | TIME_IF(SOLID_INVERTED, gravity)
+                  | TIME_IF(SOLID_LOWER, py >> 8 > y) | TIME_IF(SOLID_FALLING, gStagePlayer.speedAirY - qSpeedY >= 0)
+                  | TIME_IF(SOLID_RISING, gStagePlayer.speedAirY + qSpeedY >= 0));
+    TIME_WALK(solidUnderRuns, at, ways);
+  }
+#endif
   if (y != py >> 8 && SIDES_TOUCH(x, y, other, px >> 8, py >> 8, own)) {
     if ((!gravity && py >> 8 <= y && gStagePlayer.speedAirY - qSpeedY >= 0)
         || (gravity && py >> 8 > y && gStagePlayer.speedAirY + qSpeedY >= 0)) {
       // on the other's head
       if (!gravity) {
         py += ((y + other[1] - own[3]) << 8) - (gStagePlayer.y & ~0xFF);
+        TIME_WALK(solidHeadRuns, at, 0);
         res = sa2__sub_801F100((py >> 8) - gStagePlayer.unkF, px >> 8, layer, -8, CODE(sa2__sub_801EC3C));
+        TIME_WALK(solidHeadRuns, at, HEAD_TIME);
         if (res < 0) {
           gStagePlayer.moveState &= ~MOVESTATE_SPIN_ATTACK;
           LEAVE_AIR(&gStagePlayer);
           STAND_UP_ONCE(&gStagePlayer);
           gStagePlayer.speedAirY = 0;
           gStagePlayer.y -= res << 8;
+          TIME_WALK(solidHeadRuns, at, 0);
         } else {
           result |= MOVESTATE_STOOD_ON_OBJ;
           gStagePlayer.moveState |= MOVESTATE_STOOD_ON_OBJ;
@@ -184,6 +227,11 @@ u32 sa2__sub_800D0A0(struct Sprite *s, s16 x, s16 y, s16 qSpeedX, s16 qSpeedY, u
     }
   }
 
+  TIME_WALK_TO(0x0800A372, solidSideRuns, at,
+               TIME_IF(SOLID_SIDE_STEEP, (((gStagePlayer.unk14 + 0x20) & 0xC0) >> 6) & 1)
+                   | TIME_ALONG(SOLID_SIDE_ACROSS, x, otherSide[0], otherSide[2], px >> 8, ownSide[0], ownSide[2])
+                   | TIME_ALONG(SOLID_SIDE_DOWN, y, otherSide[1], otherSide[3], py >> 8, ownSide[1], ownSide[3])
+                   | TIME_IF(SOLID_SIDE_TO_RIGHT, px >> 8 <= x));
   // on a slope steeper than that the sides don't count
   if (!((((gStagePlayer.unk14 + 0x20) & 0xC0) >> 6) & 1)
       && SIDES_TOUCH(x, y, otherSide, px >> 8, py >> 8, ownSide)) {
@@ -355,6 +403,12 @@ u32 sa2__sub_800D0A0(struct Sprite *s, s16 x, s16 y, s16 qSpeedX, s16 qSpeedY, u
   }
 
 done:
+#ifndef MATCHING
+  // (the ways the two push each other aren't told)
+  if (at != 0x0800A378) at = 0x0800A372;
+#endif
+  TIME_WALK(solidEndRuns, at,
+            TIME_IF(SOLID_END_STOOD, stood) | TIME_IF(SOLID_END_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ));
   if (stood && !(gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)) {
     gStagePlayer.moveState &= ~MOVESTATE_20;
     gStagePlayer.moveState |= MOVESTATE_IN_AIR;
@@ -378,6 +432,23 @@ u32 sa2__sub_800DA4C(struct Sprite *s, s16 x, s16 y, s32 speedX, s32 speedY, u8 
   struct MpPlayer *mpp;
   u32 result = 0;
   struct StagePlayer *p = &gStagePlayer;
+#ifndef MATCHING
+  u32 at = 0x0800A3A8;
+
+  mpp = TASK_DATA(gMultiplayerPlayerTasks[SIO_ID()]);
+  own = &mpp->s;
+  TIME_WALK(attackRuns, at,
+            TIME_IF(ATTACK_DEAD, p->moveState & MOVESTATE_DEAD) | TIME_IF(ATTACK_SAME_LAYER, layer == p->unk27)
+                | TIME_IF(ATTACK_MOVES_ACROSS, p->speedAirX != 0 || p->speedAirY != 0)
+                | TIME_IF(ATTACK_NO_ATTACK, BOX(s, 1).index == -1)
+                | TIME_ALONG(ATTACK_HIT_ACROSS, x, BOX(s, 1).left, BOX(s, 1).right, mpp->x, BOX(own, 0).left, BOX(own, 0).right)
+                | TIME_ALONG(ATTACK_HIT_DOWN, y, BOX(s, 1).top, BOX(s, 1).bottom, mpp->y, BOX(own, 0).top, BOX(own, 0).bottom)
+                | TIME_IF(ATTACK_OWN_ATTACK, BOX(own, 1).index != -1) | TIME_IF(ATTACK_BOX, BOX(s, 0).index != -1)
+                | TIME_ALONG(ATTACK_ACROSS, x, BOX(s, 0).left, BOX(s, 0).right, mpp->x, BOX(own, 1).left, BOX(own, 1).right)
+                | TIME_ALONG(ATTACK_DOWN, y, BOX(s, 0).top, BOX(s, 0).bottom, mpp->y, BOX(own, 1).top, BOX(own, 1).bottom)
+                | TIME_IF(ATTACK_FROM_RIGHT, mpp->x > x) | TIME_IF(ATTACK_FROM_ABOVE, mpp->y > y)
+                | TIME_IF(ATTACK_NO_OWN_BOX, BOX(own, 0).index == -1));
+#endif
 
   if (p->moveState & MOVESTATE_DEAD) return 0;
 
