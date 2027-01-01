@@ -223,6 +223,14 @@ export function soundOf(original, machine = { sound: 65536, frame: [280896, 1677
   return compare;
 }
 
+/** What `compare` found different in a frame's sound, in words. */
+export function soundSaid({ side, band, original, dreamport, dB, silent }) {
+  const where = `around ${band.toLocaleString('en')} Hz, on the ${side}`;
+  return silent === 'dreamport' ? `the Dreamport is silent, and the original ${original} steps loud ${where}`
+    : silent === 'original' ? `the original is silent, and the Dreamport ${dreamport} steps loud ${where}`
+      : `${where}, the original is ${original} steps loud and the Dreamport ${dreamport}, ${dB} dB apart`;
+}
+
 // A PlayStation 2 game's sound is proven exactly instead (docs/STANDARD.md): each frame, what the game gave the sound
 // chip, its sound list, hashed as its draw list is, and the samples the chip mixed of it, every one the same as the
 // original's in its emulator (kit/ps2/c/spu2.c, tools/libretro/play.patch).

@@ -39,7 +39,7 @@ import { buildForComputer, buildIfC, buildQuickly, canPlayQuickly, givesNextKeys
 import { openNativeRunner } from './lib/native-prove.mjs';
 import { atOnce, busyCores } from './lib/at-once.mjs';
 import { mp4 } from './lib/mp4.mjs';
-import { makeFilter, soundOf, soundListsOf, NEAR } from './lib/sound.mjs';
+import { makeFilter, soundOf, soundListsOf, soundSaid, NEAR } from './lib/sound.mjs';
 import { compareState, describeState } from './lib/state.mjs';
 import { compareMemory, describeMemory, memoryBytes, memorySpec, workMemoryOf } from './lib/memory.mjs';
 import { makeMemoryHash } from './lib/memory-hash.mjs';
@@ -576,10 +576,10 @@ async function laneFor({ game, quick, paced, computer = false, program = null, q
       const own = parts.filter(p => p.recording === name && Array.isArray(p.frames) && p.frames.length === 2 && p.frames.every(Number.isInteger));
       try {
         if (recording.players && own.some(part => part.reaches !== undefined)) throw new Error('A recording that links several consoles can\'t prove a part that names what it reaches yet, as only one console\'s memory is read.');
-        if (recording.players && memory) log(`\n${name} links several consoles, whose work memory isn't compared yet: only its pictures and sound are.`);
+        if (recording.players && memory) log(`\n${name} links several consoles, whose work memory isn't compared yet.`);
         // one that couldn't play says nothing of the proof, which goes on
         const follows = follow && follower?.play(recording, page.port).catch(() => null);
-        const { seen, ...result } = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, keysLate: ways.keysLate, log, say })
+        const { seen, ...result } = recording.players ? await proveLinked({ page, game, recording, copy, server, main, quick, asked, codeMap: reference.seesInstructions === true ? codeMap : null, keysLate: ways.keysLate, machine: reference.machine, log, say })
           : await prove({ page, computer, program, quickly, reference, game, recording, copy, server, codeMap, main, before: before[name], asked, askedState, parts: own, couldProve: partsItCouldProve(name, parts), kinds, route, memory, ...ways, paced, quick, time, skipUnchangedClips, log, say });
         // what the original shows is checked however the frames compare, and a linked recording, played by more than one
         // console, isn't read
@@ -1196,12 +1196,8 @@ async function prove({ page, computer = false, program = null, quickly = null, r
         : by === 'list' ? `what it gave the sound chip differs, ${ours.things} things in the Dreamport's sound list and ${theirs.things} in the original's`
           : `it gave the sound chip the same, and the chip mixed ${ours.samples === theirs.samples ? `other samples, ${ours.samples} of them` : `${ours.samples} samples, where the original's mixed ${theirs.samples}`}`}.`);
     } else if (soundDifferent.length) {
-      const { frame, side, band, original: theirs, dreamport: ours, dB, silent } = firstSound;
-      const where = `around ${band.toLocaleString('en')} Hz, on the ${side}`;
       log(`  Frames whose sound differs: ${listed(soundDiffers)}.${madeSound ? '' : ' The Dreamport makes no sound yet.'}`);
-      log(`  The first is frame ${frame}: ${silent === 'dreamport' ? `the Dreamport is silent, and the original ${theirs} steps loud ${where}`
-        : silent === 'original' ? `the original is silent, and the Dreamport ${ours} steps loud ${where}`
-          : `${where}, the original is ${theirs} steps loud and the Dreamport ${ours}, ${dB} dB apart`}.`);
+      log(`  The first is frame ${firstSound.frame}: ${soundSaid(firstSound)}.`);
     }
     if (unheard.size) log(`  The sound of frames ${listed(stretchesOf([...unheard].sort((a, b) => a - b)))} isn't compared, next to the frames only the original has.`);
     if (compareSound.dips.length) log(`  Frames where one band of the sound dips for a moment, as two voices on one note cancel, which counts as the same: ${listed(stretchesOf(compareSound.dips))}.`);

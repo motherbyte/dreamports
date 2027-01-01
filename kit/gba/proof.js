@@ -17,6 +17,8 @@
 //   next frame holds, for a game that reads its buttons in the V-blank at the end of this one (input.js nextHeld)
 // - `heard`: in play mode, what the last frame sounded like: an Int16Array of its samples, left and right, at the
 //   console's mix rate (65536 a second) and in its 10-bit units around the bias, or null for a game with no sound
+// - `sounds`: the same for every screen of a page with several players (watch(screen, input, slot)), in the order of
+//   their slots, each null for a console whose sound the page doesn't make (listen(play, rate, seconds, slot))
 // - `video`: in play mode, the video hardware (video.js) that drew the last frame, which prove compares with the original's
 // - `drawList`: in play mode, on a console whose kit keeps one, the hash of what the last frame gave the console's graphics
 //   chip, which a game proven by draw lists is compared by (kit/c/game.js, docs/STANDARD.md), and `drawListBytes()` the
@@ -42,8 +44,10 @@ export const proof = asked === null ? null : createProof(asked === 'record' ? 'r
 function createProof(mode) {
   let screen = null, wanted = null, running = null, drawn = null, started;
   const slots = [];   // each player's screen and input, when a page has several of them on one link (watch())
-  // the game's sound, which fills two lists of samples at `rate` with what plays next, and what the last frame played
-  let sound = null, rate = 0, played = 0, heard = null, frameTime = FRAME_CYCLES / CPU_HZ;
+  // each console's sound by its slot, which fills two lists of samples at `rate` with what plays next, and what the last
+  // frame played
+  const sounds = [];
+  let heard = [];
   // what the frames wait for, such as the sound engine starting (wait()), and what the frame running now waits for to
   // end, such as its disc's sectors (hold())
   let waiting = 0, holding = null;
@@ -53,13 +57,13 @@ function createProof(mode) {
   const picture = () => screen?.getContext('2d')?.getImageData(0, 0, screen.width, screen.height) ?? null;
   // a frame's sound: the samples a frame's time holds at the sound's rate, 1097 or 1098 of them at the console's mix
   // rate, kept in its 10-bit units (the sound's 1 is 512 of them), or null for a game with no sound
-  const hear = () => {
-    if (!sound) return null;
-    const step = rate * frameTime;
-    const count = Math.floor((played + 1) * step) - Math.floor(played * step);
-    played++;
+  const hear = own => {
+    if (!own) return null;
+    const step = own.rate * own.seconds;
+    const count = Math.floor((own.played + 1) * step) - Math.floor(own.played * step);
+    own.played++;
     const left = new Float32Array(count), right = new Float32Array(count), samples = new Int16Array(count * 2);
-    sound(left, right);
+    own.play(left, right);
     for (let i = 0; i < count; i++) { samples[i * 2] = Math.round(left[i] * 512); samples[i * 2 + 1] = Math.round(right[i] * 512); }
     return samples;
   };
@@ -108,15 +112,16 @@ function createProof(mode) {
       // frame has ended, when it was held up (hold()). The sound the frame queued then plays for a frame's time
       holding = null;
       queueMicrotask(() => {
-        const end = () => { heard = hear(); done(picture()); };
+        const end = () => { heard = Array.from(sounds, hear); done(picture()); };
         if (holding) holding.then(end, end);
         else end();
       });
       return 1;
     },
     /** In play mode, names what plays the game's sound: `play(left, right)` fills both with its next samples, at
-     *  `sampleRate` (sound/audio.js), a frame lasting `seconds` on a console that isn't the Game Boy Advance. */
-    listen(play, sampleRate, seconds = frameTime) { sound = play; rate = sampleRate; frameTime = seconds; },
+     *  `sampleRate` (sound/audio.js), a frame lasting `seconds` on a console that isn't the Game Boy Advance. A page with
+     *  several players names each one's with its `slot` (watch()). */
+    listen(play, rate, seconds = FRAME_CYCLES / CPU_HZ, slot = 0) { sounds[slot] = { play, rate, seconds, played: 0 }; },
     /** In play mode, says the frame running now ends, and is drawn, once `promise` settles: a game that paused
      *  partway through it, as one waiting for its disc's sectors does (kit/c/game.js). */
     hold(promise) { holding = promise; },
@@ -160,7 +165,8 @@ function createProof(mode) {
       replays = list.map(frame => ({ held: [...(frame.held ?? [])] }));
     },
     get replaying() { return Math.max(0, replays.length - frames.length); },
-    get heard() { return heard; },
+    get heard() { return heard[0] ?? null; },
+    get sounds() { return slots.map((_, slot) => heard[slot] ?? null); },
     video: null,
     neverInPlay: null,
   };

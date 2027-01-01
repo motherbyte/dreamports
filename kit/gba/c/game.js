@@ -25,11 +25,12 @@ const CALL_WORDS = 5;
 /**
  * Loads the game's WebAssembly from `url` and starts it with `rom` (rom/rom.js), its save memory kept in the browser
  * under `save` (save.js), and the words of the page's address in `query`, which gba_start_point reads (a recording's
- * start point under the proof tools, such as ?proof&unlocked=1), and returns { video, step(keys) }. With `heard` false the
- * game plays no sound, as each GBA after the first of a page with several does: only the first one's is heard.
+ * start point under the proof tools, such as ?proof&unlocked=1), and returns { video, step(keys) }. `slot` is
+ * which GBA it is on a page with several on one link: a player hears only the first one's sound, and the proof tools
+ * every one's (proof.js).
  * `optionals` holds the player's other copies an extra reads, by their slots (kit_optional_read), as Uint8Arrays.
  */
-export async function loadGame(url, rom, { save = null, query = globalThis.location?.search ?? '', heard = true, optionals = null } = {}) {
+export async function loadGame(url, rom, { save = null, query = globalThis.location?.search ?? '', slot = 0, optionals = null } = {}) {
   const { game, code } = await openGame(url, rom.bytes, { save, query, optionals });
   const memory = game.memory;
 
@@ -49,7 +50,7 @@ export async function loadGame(url, rom, { save = null, query = globalThis.locat
     return views;
   };
 
-  const sound = heard ? createSound(game, code, rom) : SILENT;
+  const sound = slot === 0 || proof?.mode === 'play' ? createSound(game, code, rom, slot) : SILENT;
   game.dp_start();
   sound.started();
   // the work memory of a game that keeps it at the console's addresses (memory.c): the bytes there now, or null where
@@ -94,7 +95,7 @@ export async function loadGame(url, rom, { save = null, query = globalThis.locat
 const SILENT = { started() {}, frameDone() {}, muted: false, held: false };
 
 // The game's sound: on the page for the proof tools, or for a player as the game makes it (`chosen`, once it has started).
-function createSound(game, code, rom) {
+function createSound(game, code, rom, slot) {
   const memory = () => game.memory.buffer;
   if (proof?.mode === 'play') {
     game.dp_sound_output(PROOF_RATE, 1);
@@ -106,7 +107,7 @@ function createSound(game, code, rom) {
           const at = game.dp_sound_render(left.length) >> 2, samples = new Float32Array(memory());
           left.set(samples.subarray(at, at + left.length));
           right.set(samples.subarray(at + max, at + max + right.length));
-        }, PROOF_RATE);
+        }, PROOF_RATE, undefined, slot);
       },
       frameDone() {},
       muted: false, held: false,
