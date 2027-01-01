@@ -86,6 +86,9 @@ check(frames.length >= 4 && frames.every(f => f.clock === f.emulator), `and each
 check(frames[0] && frames[0].emulator - FIRST_FRAME_END > 1000, `frame 0 ends after a DMA that holds the processor past its end, ${frames[0] ? frames[0].emulator - FIRST_FRAME_END : '?'} cycles`);
 check(frames.some(f => f.pc < 0x4000), `and a frame ends inside the BIOS's CpuSet: frame ${frames.findIndex(f => f.pc < 0x4000)}`);
 check(total?.lines && total.lines.clock >= 160 * (FRAMES - 1) && total.lines.differ === 0, `the clock says each of the picture's lines is drawn when the emulator draws it, as its H-blank starts: ${total?.lines ? `${total.lines.clock} lines, ${total.lines.differ} differ${total.lines.differ ? `, the first the ${total.lines.first}th, at ${total.lines.clockAt} by the clock and ${total.lines.emulatorAt} in the emulator` : ''}` : '?'}`);
+// each DMA a line's H-blank starts, which a game that makes its channels' copies itself makes as the clock says
+// (gba_clock_on_line_copy): the emulator's reads its first value 3 cycles after the line is drawn, or later when held
+check(total?.copies && total.copies.clock > 100 && total.copies.differ === 0, `and that each copy a line's H-blank starts reads its first value when the emulator's does: ${total?.copies ? `${total.copies.clock} copies, ${total.copies.differ} differ${total.copies.differ ? `, the first the ${total.copies.first}th, at ${total.copies.clockAt} by the clock and ${total.copies.emulatorAt} in the emulator` : ''}` : '?'}`);
 // the DMA channels' controls the clock holds, which a game that runs a channel's copies itself asks it for at each line
 // (gba_clock_dma_control): each the emulator's as the line is drawn, with the program's H-blank DMA 0, V-blank DMA 2 and
 // the sound's DMA 1 each on for some of them
