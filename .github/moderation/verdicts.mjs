@@ -19,8 +19,10 @@ export const accounts = setting => new Set(String(setting ?? '').toLowerCase().s
 export const isTrusted = (item, treatAsPublic) => TRUSTED.has(item.association) && !treatAsPublic.has(item.author.toLowerCase());
 // a standalone comment for the claims workflow (docs/TEAMS.md), which runs only on issues, never PRs/discussions,
 // and never carries links, extra lines or payloads that could hide policy violations behind a /claim prefix
+// But for the one line the tools add, which says which copy of the project a claim is from (tools/lib/copy.mjs)
 export const isClaimsCommand = item => item.kind === 'issue-comment' && item.where === 'issue'
-  && /^\s*\/(?:claim|release)(?:[ \t]+[a-z0-9 .,!?'-]{1,40})?\s*$/i.test(item.text ?? '');
+  && (/^\s*\/(?:claim|release)(?:[ \t]+[a-z0-9 .,!?'-]{1,40})?\s*$/i.test(item.text ?? '')
+    || /^\/claim\s+<!-- copy [0-9a-f]{8}(?: from [0-9a-f]{8})? at \d{4}-\d\d-\d\dT\d\d:\d\dZ -->\s*$/.test(item.text ?? ''));
 
 // The model's answer: one key alone on its last line, which may be wrapped in quotes, backticks or bold, or follow
 // "Answer:". Anything else isn't an answer.

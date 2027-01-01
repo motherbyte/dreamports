@@ -167,3 +167,35 @@ export function resolveTogether(twins, commentsOf, opts = {}) {
 
 /** Issues in the order they were opened: by number, or by id on a forge that has none. */
 export const byNumber = (a, b) => (typeof a.number === 'number' && typeof b.number === 'number' ? a.number - b.number : String(a.id ?? a.number).localeCompare(String(b.id ?? b.number)));
+
+/** How long a copy of the project counts as at work on a task after its claim last said so, in milliseconds: its time is
+ *  written again once an hour while the tools run (tools/lib/copy.mjs), so this leaves an hour for the next to run. */
+export const AT_WORK = 2 * 60 * 60 * 1000;
+
+const COPY = /^<!-- copy ([0-9a-f]{8})(?: from ([0-9a-f]{8}))? at (\d{4}-\d\d-\d\dT\d\d:\d\dZ) -->$/m;
+
+/** A claim's text from one copy of the project, eight digits, at a time in milliseconds, `from` the copy it takes the
+ *  task over from, if any. Nobody sees the second part on the issue's page. */
+export const copyText = ({ copy, from = null, at }) => `/claim\n\n<!-- copy ${copy}${from ? ` from ${from}` : ''} at ${new Date(at).toISOString().slice(0, 16)}Z -->`;
+
+/**
+ * Which copy of the project makes a task `login` has, from the comments of its issue (#3074), so one person at work on
+ * two computers isn't handed it twice: { copy, at }, `at` when it was last at work, or null when none said. The first
+ * claim to name one has it until the task is given back, or a claim says it takes it over from that very copy, so of two
+ * that take it over at once the first does.
+ */
+export function copyMaking(comments, login, now = Date.now()) {
+  let making = null;
+  const theirs = [...(comments ?? [])].filter(c => loginOf(c.user ?? c.author)?.toLowerCase() === String(login).toLowerCase())
+    .map(c => ({ body: String(c.body ?? ''), time: timeOf(c.created_at ?? c.createdAt ?? c.timestamp) })).sort((a, b) => a.time - b.time);
+  for (const { body, time } of theirs) {
+    const command = parseClaimCommand(body);
+    if (command === 'release') making = null;
+    const found = command === 'claim' ? COPY.exec(body.replace(/\r/g, '')) : null;
+    if (!found) continue;
+    const [, copy, from, said] = found, at = Math.min(now, Math.max(time, timeOf(said)));
+    if (!making || from === making.copy) making = { copy, at };
+    else if (copy === making.copy) making.at = Math.max(making.at, at);
+  }
+  return making;
+}

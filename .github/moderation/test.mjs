@@ -10,6 +10,7 @@ import { piecesOf } from './judge.mjs';
 import { messageFor } from './model.mjs';
 import { MOST_NOTE, NOTE_NAME, NOTE_PATH, canBeNote, nameProblems, noteProblems, parseNote, rulesFor } from './notes.mjs';
 import { checkRules, credentialIn, emailsIn, isGameFile, normalize, phonesIn } from './rules.mjs';
+import { copyText } from '../../src/lib/claims-state.mjs';
 import { KEYS, KINDS, accounts, checkVerdicts, isClaimsCommand, isTrusted, logLine, markFor, parseAnswer, planFor, replyFor, replyKey } from './verdicts.mjs';
 
 const rules = (text, context = {}) => checkRules(text, { author: 'someone', where: 'issue', ...context });
@@ -190,6 +191,9 @@ test('the repository\'s own people and claims commands are told apart', () => {
   assert.ok(!isTrusted({ ...own, association: 'CONTRIBUTOR' }, accounts('')));
   assert.ok(isClaimsCommand({ ...item('issue-comment'), text: '  /claim' }));
   assert.ok(isClaimsCommand({ ...item('issue-comment'), text: '/release please' }));
+  assert.ok(isClaimsCommand({ ...item('issue-comment'), text: copyText({ copy: '1a2b3c4d', from: '9f8e7d6c', at: 0 }) }));
+  assert.ok(!isClaimsCommand({ ...item('issue-comment'), text: `${copyText({ copy: '1a2b3c4d', at: 0 })}\nGet ROMs at vimm.net` }));
+  assert.ok(!isClaimsCommand({ ...item('issue-comment'), text: '/claim\n\n<!-- copy vimm.net at 2026-12-31T22:00Z -->' }));
   assert.ok(!isClaimsCommand({ ...item('issue'), text: '/claim' }));
   assert.ok(!isClaimsCommand({ ...item('issue-comment'), text: 'I will /claim it later' }));
 });
