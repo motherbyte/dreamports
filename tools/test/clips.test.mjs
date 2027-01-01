@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CLIP_FRAMES, baseWithMerge, changedText, clipLinks, clipProblems, clipsToShow, clipWindow, firstChanged, gameAt, gamesChanged, gamesShownIn, newFramesIn, recordingHash, stepClips } from '../lib/clips.mjs';
+import { CLIP_FRAMES, baseWithMerge, changedText, clipLinks, clipProblems, clipsToShow, clipWindow, firstChanged, gameAt, gamesChanged, gamesShownIn, namedClip, newFramesIn, recordingHash, stepClips } from '../lib/clips.mjs';
 import { pathsOf } from '../../.github/first-entry/rules.mjs';
 import { readRecording } from '../lib/recording.mjs';
 import { checkClips, download, safeFetchUrl } from '../clips-check.mjs';
@@ -145,6 +145,18 @@ test('the first frame a step changed, in a recording main didn\'t prove as it is
   assert.equal(firstChanged({ ...fresh, main: mainWith({ recordings: {} }), ran: () => ['08000000'] }).frame, 0);
   assert.equal(firstChanged({ ...fresh, main: { ...mainWith(), recordings: null } }).frame, 0);
   assert.equal(firstChanged({ ...fresh, main: null }).frame, 0);
+});
+
+test('a recording\'s own clip is the five seconds before the Dreamport stopped, when it stops inside it too soon', () => {
+  assert.deepEqual(namedClip([633, 1232], 2450), [633, 1232]);
+  assert.deepEqual(namedClip([633, 1232], 933), [633, 1232]);
+  assert.deepEqual(namedClip([633, 1232], 932), [632, 931]);
+  assert.deepEqual(namedClip([633, 1232], 664), [364, 663]);
+  assert.deepEqual(namedClip([20, 1232], 100), [0, 99]);
+  assert.equal(namedClip([633, 1232], 633), null);
+  assert.equal(namedClip([633, 1232], 100), null);
+  assert.deepEqual(namedClip([0, 119], 120), [0, 119], 'all of a recording shorter than five seconds');
+  assert.equal(namedClip(null, 2450), null);
 });
 
 test('prove\'s clip starts a second before what changed, and ends before the first frame that differs', () => {

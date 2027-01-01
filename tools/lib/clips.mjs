@@ -197,6 +197,18 @@ export function clipWindow({ frames, changed, firstDifference }) {
 }
 
 /**
+ * The clip a recording names, [first, last], as far as the Dreamport drew it, `reached` frames: one made a part at a
+ * time stops where its next part has no code. When it stops inside the clip before five seconds of it, the clip is the
+ * five seconds before it stopped, and when it never got to the clip there's none, null, and prove picks the frames
+ * itself (clipWindow).
+ */
+export function namedClip(named, reached) {
+  if (!named || named[0] >= reached) return null;
+  if (Math.min(named[1] + 1, named[0] + CLIP_FRAMES) <= reached) return named;
+  return [Math.max(0, reached - CLIP_FRAMES), reached - 1];
+}
+
+/**
  * Why a clip prove made can't go in a pull request, as sentences, or none when it can. `report` is the report.json
  * prove wrote beside it, or null; `committed` is the recording's file in the commit being shared, or null when it
  * isn't there. The Dreamport's clip on its own, not `sideBySide`, has no original to be in another place from.

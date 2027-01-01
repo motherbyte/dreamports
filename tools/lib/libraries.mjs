@@ -22,6 +22,8 @@
 //   "frames": "m4a_frames.s": for a library whose original has routines in hand-written assembly, its table of them,
 //     their assembly as tools/gba/thumb.mjs reads it, which the console's stack takes each routine's frame from
 //     (tools/README.md, The console's stack)
+//   "twins": false: for C that is the console's own work in a Dreamport, as the GBA's hardware, and no function of a
+//     game, with no "functions" (#3077)
 // }
 //
 // A twin in a library names no address and nothing of any game: it's named as the library's own function, and a
@@ -75,7 +77,8 @@ export function libraryIds(kit = KIT) {
  * A library, read from its library.json and checked: { id, folder, about, consoles, compilers, files,
  * variants, functions, frames }, `files` every .c file of its folder, `variants` a Map of each variant to its files or
  * null, `functions` each { name, size, file, hash }, files as full paths, and null for one nobody has written yet, and
- * `hash` only for a function that has one, and `frames` its table of routines in assembly, or null. Throws, saying
+ * `hash` only for a function that has one, and `frames` its table of routines in assembly, or null, and `twins`
+ * false for a library that is the console's own work. Throws, saying
  * what's wrong, when it isn't one. `from` is whose files it reads, those here or a commit's (files.mjs).
  */
 export function readLibrary(id, from = HERE) {
@@ -110,6 +113,7 @@ export function readLibrary(id, from = HERE) {
       variants.set(name, [...new Set(list)].sort().map(each => join(folder, each)));
     }
   }
+  if (found.twins !== undefined && (found.twins !== false || found.functions?.length)) throw wrong('"twins" only as false, for C that is the console\'s own work and no function of a game, with no "functions"');
   if (!Array.isArray(found.functions)) throw wrong('"functions": [["<name>", <size>, "<file>.c"], ...], each of its twins');
   const functions = [], seen = new Set();
   for (const entry of found.functions) {
@@ -130,7 +134,7 @@ export function readLibrary(id, from = HERE) {
     if (typeof found.frames !== 'string' || !/^[\w.-]+\.s$/.test(found.frames) || !from.list(inRepo(folder)).includes(found.frames)) throw wrong('"frames" as the name of a .s file of its folder, its table of routines in assembly');
     frames = join(folder, found.frames);
   }
-  return { id, folder, about: found.about, consoles, compilers, files: files.map(name => join(folder, name)), variants, functions, frames };
+  return { id, folder, about: found.about, consoles, compilers, files: files.map(name => join(folder, name)), variants, functions, frames, twins: found.twins !== false };
 }
 
 /** Whether a library is its functions' names alone, with none written yet and no C to build, as a library can be

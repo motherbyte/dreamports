@@ -1,0 +1,13 @@
+{
+  "addresses": {
+    "gCurTask": "030026F0",
+    "gTaskPtrs": "03001960",
+    "gNextTask": "030022BC",
+    "gExecSoundMain": "030053B4",
+    "gIwramHeap": "03002B00",
+    "TaskDestroy": "08002690",
+    "gNumTasks": "0300227C",
+    "gTasks": "030009F0",
+    "gEmptyTask": "03001900"
+  }
+}

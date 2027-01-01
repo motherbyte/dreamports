@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "gMultiSioArea": "03000560",
+    "MultiSioRecvBufChangeCode": "080001CC",
+    "gMultiSioRecvFuncBuf": "03000750",
+    "MultiSioIntrCode": "0800020C",
+    "gMultiSioIntrFuncBuf": "03000440"
+  }
+}

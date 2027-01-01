@@ -1,0 +1,22 @@
+{
+  "about": "What of Sonic Advance 2 (USA)'s cartridge nothing can reach, each with why (docs/STANDARD.md#done)",
+  "code": [],
+  "content": [],
+  "ways": [
+    [
+      "08003A16",
+      "not taken",
+      "The branch at 08003A16 goes by the flags the instruction at 08003A14 sets from numbers in the code and what the branch at 08003A0E compared, in the run of instructions from 08003A12, which only that branch comes into, gone its one way, and no word of the cartridge points into, so it's never not taken."
+    ],
+    [
+      "08003B92",
+      "taken",
+      "The branch at 08003B92 goes by whether a piece's width in tiles, kept on the function's own stack, is 0, and is reached only when its height in tiles isn't. Both come from the table of the 12 shapes and sizes at 080984DC, read from 08003AFA at an index of 4 bits, so at one of its 12 pairs or the 4 after them, 080984DC to 080984FB, and divided by 8: every one of the 16 with a height of 8 or more has a width of 8 or more too. So the cmp at 08003B90 never finds 0, and the branch is never taken, as the reading across the function from 080039E4 also finds. The word of the cartridge at 08CB5D20 holds 08003CCC, inside the function, and was set aside as not a way in: it's in data, none of the 64 words around it is an address, no word of the cartridge holds its address, no code works it out, and the nearest place below it anything points to is 08CB41C0, 7008 bytes before it."
+    ],
+    [
+      "08003E72",
+      "taken",
+      "The branch at 08003E72 goes by whether a piece's width in tiles, kept on the function's own stack, is 0, and is reached only when its height in tiles isn't. Both come from the table of the 12 shapes and sizes at 080984DC, read from 08003CAC at an index of 4 bits, so at one of its 12 pairs or the 4 after them, 080984DC to 080984FB, and divided by 8: every one of the 16 with a height of 8 or more has a width of 8 or more too. So the cmp at 08003E70 never finds 0, and the branch is never taken, as the reading across the function from 080039E4 also finds. The word of the cartridge at 08CB5D20 holds 08003CCC, inside the function, and was set aside as not a way in: it's in data, none of the 64 words around it is an address, no word of the cartridge holds its address, no code works it out, and the nearest place below it anything points to is 08CB41C0, 7008 bytes before it."
+    ]
+  ]
+}

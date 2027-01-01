@@ -3,5 +3,9 @@
   "name": "Sonic Advance 2 (USA)",
   "title": "SONICADVANC2",
   "code": "A2NE",
-  "sha1": "7bcd6a07af7c894746fa28073fe0c0e34408022d"
+  "sha1": "7bcd6a07af7c894746fa28073fe0c0e34408022d",
+  "compiler": {
+    "name": "agbcc",
+    "flags": ["-mthumb-interwork", "-O2"]
+  }
 }

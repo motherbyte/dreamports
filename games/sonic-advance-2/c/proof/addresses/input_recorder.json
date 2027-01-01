@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "gInputRecorderHeads": "030053C0",
+    "gInputRecorderTapeBuffer": "030053CC",
+    "EwramMalloc": "08007B40",
+    "gInputPlaybackData": "030053B0",
+    "TaskCreate": "080025E4"
+  }
+}

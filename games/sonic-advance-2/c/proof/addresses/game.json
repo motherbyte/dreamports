@@ -1,0 +1,31 @@
+{
+  "addresses": {
+    "gTilemaps": "080D5CE4",
+    "gSpriteTables": "080F40D4",
+    "gRefSpriteTables": "03002794",
+    "gStageFlags": "03005424",
+    "gPrevStageFlags": "0300544C",
+    "gRingsScatterTask": "030059D8",
+    "gDummyTask": "03005844",
+    "gGameStageTask": "03005848",
+    "gPlayer": "030059E0",
+    "gCamera": "03005960",
+    "gDustEffectBrakingTask": "030059D0",
+    "gWater": "03005660",
+    "gUnknown_0300543C": "0300543C",
+    "gGameMode": "030054CC",
+    "gEntitiesManagerTask": "030054DC",
+    "gSmallAirBubbleCount": "03005B34",
+    "gDemoPlayCounter": "030054C8",
+    "gDestroySpotlights": "030054E4",
+    "gMultiplayerPlayerTasks": "030055A0",
+    "gMultiplayerCharacters": "03005500",
+    "gMultiplayerRanks": "030054B4",
+    "gMultiplayerMissingHeartbeats": "030054D4",
+    "LoadSaveGame": "08072474",
+    "ShowSinglePakResults": "08081C0C",
+    "CreateTitleScreen": "0808B3FC",
+    "LoadCompletedSaveGame": "080724C0",
+    "CreateTitleScreenAndSkipIntro": "0808D41C"
+  }
+}

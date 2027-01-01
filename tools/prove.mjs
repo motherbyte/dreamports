@@ -60,7 +60,7 @@ import { versionOf } from '../src/lib/languages.mjs';
 import { kindsOf, shownOf, showsProblems } from '../src/lib/shows.mjs';
 import { reachedAt, whyUnreached } from '../src/lib/reaches.mjs';
 import { goalsNamed, heldOver, readRoute } from './lib/route.mjs';
-import { CLIP_FRAMES, recordingHash, mainProof, firstChanged, clipWindow, newFramesIn, clipProblems, changedText } from './lib/clips.mjs';
+import { CLIP_FRAMES, recordingHash, mainProof, firstChanged, clipWindow, namedClip, newFramesIn, clipProblems, changedText } from './lib/clips.mjs';
 import { keepRecord, recordOf } from './lib/same-proof.mjs';
 import { currentProgress, keepResults, progressText, readRows } from './lib/progress.mjs';
 import { rowKept } from './lib/results.mjs';
@@ -869,8 +869,13 @@ async function prove({ page, computer = false, program = null, quickly = null, r
     }
     // a game that stopped drew nothing more: the frame it stopped at and every one after differ
     const reached = hashes.length;
-    // the clip the recording names, unless the game stopped before it and drew none of it
-    const clipNamed = clipAt && clipAt[0] < reached ? clipAt : null;
+    // the clip the recording names, or the five seconds before the game stopped inside it
+    const clipNamed = namedClip(clipAt, reached);
+    if (clipNamed && clipNamed[0] < clipAt[0]) {
+      const before = [];
+      for (let f = clipNamed[0]; f <= clipNamed[1]; f++) if (!keptFrames.has(f)) before.push(f);
+      for (const f of await runner.keep(before)) keptFrames.add(f);
+    }
     if (stopped) {
       for (let f = reached; f < frames; f++) {
         hashes.push(null);
