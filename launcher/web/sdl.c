@@ -449,6 +449,7 @@ static bool next_event(SDL_Event *ev) {
         s_word = (s_word + 1) % 32;
         break;
       case SDL_EVENT_MOUSE_MOTION:
+        ev->motion.which = i[1] ? SDL_TOUCH_MOUSEID : 0;
         s_mouse_x = ev->motion.x = f[0];
         s_mouse_y = ev->motion.y = f[1];
         ev->motion.xrel = f[2];
@@ -456,6 +457,7 @@ static bool next_event(SDL_Event *ev) {
         break;
       case SDL_EVENT_MOUSE_BUTTON_DOWN:
       case SDL_EVENT_MOUSE_BUTTON_UP:
+        ev->button.which = i[1] ? SDL_TOUCH_MOUSEID : 0;
         ev->button.button = (Uint8)i[0];
         ev->button.down = ev->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
         s_mouse_x = ev->button.x = f[0];

@@ -4256,6 +4256,8 @@ dp_ui_input_mode dp_host_input_mode(const dp_host *host) {
 void dp_host_set_input_mode(dp_host *host, dp_ui_input_mode mode) {
   if (!host) return;
   host->input_mode = mode;
+  /* told from the start that it's a touch screen: a game has its buttons before the first touch */
+  if (mode == DP_UI_INPUT_TOUCH) host->touch_seen = 1;
   if (mode == DP_UI_INPUT_PAD) host->pointer_away = 1;
   pace_pointer(host);
 }

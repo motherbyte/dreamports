@@ -240,9 +240,10 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
     return [event.clientX - at.left, event.clientY - at.top];
   };
   let last = [0, 0], first = null;
-  function mouse(type, button, x, y) {
-    if (type === MOVE) tell(MOVE, [], [x, y, x - last[0], y - last[1]]);
-    else tell(type, [button], [x, y]);
+  // `finger` says the mouse is a finger, which the launcher shows other help for than for a real one
+  function mouse(type, button, x, y, finger = 0) {
+    if (type === MOVE) tell(MOVE, [0, finger], [x, y, x - last[0], y - last[1]]);
+    else tell(type, [button, finger], [x, y]);
     last = [x, y];
   }
   const pressed = event => [1, 2, 3, 4, 5][event.button] ?? 1;
@@ -251,24 +252,25 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
     const [x, y] = where(event);
     try { canvas.setPointerCapture(event.pointerId); } catch { /* let go already */ }
     if (event.pointerType !== 'touch') { mouse(DOWN, pressed(event), x, y); return; }
+    // as SDL does, the first finger is the mouse too, told first
+    if (first === null) { first = event.pointerId; mouse(MOVE, 0, x, y, 1); mouse(DOWN, 1, x, y, 1); }
     tell(TOUCH, [event.pointerId + 1], [x / shape.w, y / shape.h]);
-    // as SDL does, the first finger is the mouse too
-    if (first === null) { first = event.pointerId; mouse(MOVE, 0, x, y); mouse(DOWN, 1, x, y); }
   });
   canvas.addEventListener('pointermove', event => {
     const all = event.pointerType === 'touch' ? event.getCoalescedEvents?.() ?? [] : [];
     for (const each of all.length ? all : [event]) {
       const [x, y] = where(each);
-      if (event.pointerType === 'touch') tell(TOUCH_MOVE, [event.pointerId + 1], [x / shape.w, y / shape.h]);
-      if (event.pointerType !== 'touch' || event.pointerId === first) mouse(MOVE, 0, x, y);
+      if (event.pointerType !== 'touch') { mouse(MOVE, 0, x, y); continue; }
+      if (event.pointerId === first) mouse(MOVE, 0, x, y, 1);
+      tell(TOUCH_MOVE, [event.pointerId + 1], [x / shape.w, y / shape.h]);
     }
   });
   for (const name of ['pointerup', 'pointercancel']) {
     canvas.addEventListener(name, event => {
       const [x, y] = where(event);
       if (event.pointerType !== 'touch') { mouse(UP, pressed(event), x, y); return; }
+      if (event.pointerId === first) { first = null; mouse(UP, 1, x, y, 1); }
       tell(name === 'pointerup' ? TOUCH_UP : TOUCH_OFF, [event.pointerId + 1], [x / shape.w, y / shape.h]);
-      if (event.pointerId === first) { first = null; mouse(UP, 1, x, y); }
     });
   }
   canvas.addEventListener('contextmenu', event => event.preventDefault());
