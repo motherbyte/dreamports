@@ -1,6 +1,8 @@
 // What prove runs inside a page that has several players' GBAs on one link (kit/gba/proof.js, watch(canvas, input, slot)).
 // It plays the page a frame at a time with every player's buttons, and hashes each player's picture as the original's are
 // hashed (tools/gba/original.c). The first frame whose picture differs from the original's keeps every player's picture.
+// Each console's sound is measured in bands of pitches with the filter prove gives it (lib/sound.mjs, as __makeFilter), as
+// in-page.js measures one console's.
 (() => {
   const asked = new Map(), stopShowing = cancelAnimationFrame.bind(window);
   let askedId = 2 ** 30;
@@ -43,6 +45,18 @@
   };
 
   let kept = null, stopped = null;
+  // the consoles' sound: each has a filter of its own, which runs on through the recording, all of them on a thread beside
+  // the game. Without a filter, as when a play only says which functions ran (follow.mjs), nothing is heard
+  const ear = globalThis.__makeFilter ? new Worker(URL.createObjectURL(new Blob([`const make = ${__makeFilter}, filters = [], heard = [];
+    onmessage = ({ data }) => {
+      if (!data) { postMessage(heard.splice(0)); return; }
+      heard.push(data.map((samples, p) => {
+        if (!samples) return null;
+        const energies = new Float64Array(16);
+        (filters[p] ??= make(${__console.sound}))(samples, energies);
+        return { energies: Array.from(energies), samples: samples.length / 2 };
+      }));
+    };`], { type: 'text/javascript' }))) : null;
   const shown = {}, clip = new Map();
   const FRAME_US = 1e6 * 280896 / 16777216;   // a frame of the console's, in microseconds
   const toBase64 = bytes => {
@@ -64,6 +78,7 @@
           stopped = String(error);
           break;
         }
+        ear?.postMessage(dreamportsProof.sounds ?? [dreamportsProof.heard ?? null]);
         const pictures = dreamportsProof.pictures();
         const mine = pictures.map(hashOf);
         hashes.push(mine);
@@ -75,6 +90,15 @@
       return hashes;
     },
     shown,
+    /** What each console sounded like in each of the frames `run` played since this was last asked: a list for each frame,
+     *  with each console's { energies, samples }, or null for one whose sound the page doesn't make. */
+    sounds() {
+      return new Promise((resolve, reject) => {
+        ear.onmessage = ({ data }) => resolve(data);
+        ear.onerror = error => reject(new Error(`The sound's filter stopped: ${error.message}`));
+        ear.postMessage(null);
+      });
+    },
     /** What the game threw as it stopped, or null while it plays. */
     stoppedBy() { return stopped; },
     /** The clip of these frames, as H.264: the Dreamport's pictures above, and below them the original's, which are

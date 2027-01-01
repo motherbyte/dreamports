@@ -22,6 +22,9 @@
 // as original.c writes it (ran.h): an instruction counts in a frame when any of the consoles ran it then. DP_CONTENT
 // names one for the cartridge's data they used, the same way (used.h), each console's memory followed by itself.
 //
+// DP_SOUND names files to write what each console sounds like to, the first's with .0 after the name, the second's with
+// .1 and so on: for each frame how many samples it made and then each one, as original.c writes SOUND.
+//
 // mGBA links its cores by letting the first GBA run ahead and the others follow with the cycles it gives them
 // (MultiplayerController in mGBA's Qt frontend does it with a thread for each). Here one thread runs them in turn, so
 // a run is the same every time: a GBA runs until it has to wait for another, or has drawn its frame.
@@ -67,6 +70,44 @@ struct player {
 };
 
 static struct player players[MAX_PLAYERS];
+
+// each console's sound, a sample every 256 cycles in its 10-bit steps, taken from mGBA's mix as original.c takes it
+#define SOUND_STEP 256
+struct sound { struct mAVStream stream; struct GBA* gba; int16_t* samples; size_t count, capacity; int32_t cycles; FILE* file; };
+static struct sound sounds[MAX_PLAYERS];
+
+static void heard(struct mAVStream* stream, int16_t left, int16_t right) {
+	struct sound* sound = (struct sound*) stream;
+	for (sound->cycles += sound->gba->audio.sampleInterval; sound->cycles >= SOUND_STEP; sound->cycles -= SOUND_STEP) {
+		if (sound->count + 2 > sound->capacity) {
+			sound->capacity = sound->capacity ? sound->capacity * 2 : 4096;
+			sound->samples = realloc(sound->samples, sound->capacity * sizeof(int16_t));
+			if (!sound->samples) { fprintf(stderr, "No memory for the sound\n"); exit(1); }
+		}
+		sound->samples[sound->count++] = left / 48;
+		sound->samples[sound->count++] = right / 48;
+	}
+}
+
+static void hearSound(int id, struct mCore* core, const char* name) {
+	struct sound* sound = &sounds[id];
+	char path[4096];
+	snprintf(path, sizeof path, "%s.%d", name, id);
+	sound->file = fopen(path, "wb");
+	if (!sound->file) { fprintf(stderr, "Can't write %s\n", path); exit(2); }
+	sound->stream.postAudioFrame = heard;
+	sound->gba = core->board;
+	core->setAVStream(core, &sound->stream);
+}
+
+// the samples a console made since its last frame ended
+static void keepSound(struct sound* sound) {
+	if (!sound->file) return;
+	uint32_t samples = sound->count / 2;
+	fwrite(&samples, 4, 1, sound->file);
+	fwrite(sound->samples, 2, sound->count, sound->file);
+	sound->count = 0;
+}
 static int playerCount;
 static struct GBASIOLockstep lockstep;
 // the buttons, and the frame being run, so that a GBA that has drawn its frame is given the next frame's at once: one that
@@ -223,6 +264,7 @@ static int runPlayer(struct player* player, int untilFrame) {
 			player->core->setKeys(player->core, next < allButtonsSize / 2 ? allButtons[next] : 0);
 			player->done = 1;
 			draw(player);
+			keepSound(&sounds[player - players]);
 			if (wantState) keepState(player);
 			return 1;
 		}
@@ -270,6 +312,7 @@ int main(int argc, char** argv) {
 			fprintf(stderr, "mGBA can't open the copy\n");
 			return 1;
 		}
+		if (getenv("DP_SOUND")) hearSound(i, player->core, getenv("DP_SOUND"));
 		player->core->reset(player->core);
 		if (getenv("DP_CONTENT")) {
 			if (!i) usedOpen(getenv("DP_CONTENT"), (uint32_t) ((struct GBA*) player->core->board)->memory.romSize);
@@ -321,6 +364,7 @@ int main(int argc, char** argv) {
 	fflush(stdout);
 	ranClose();
 	usedClose();
+	for (int i = 0; i < playerCount; i++) if (sounds[i].file) fclose(sounds[i].file);
 	for (int i = 0; i < playerCount; i++) players[i].core->deinit(players[i].core);
 	return 0;
 }
