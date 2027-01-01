@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "gMultiBootRequiredData": "03000400",
+    "MultiBootCheckComplete": "08001060",
+    "MultiBootStartProbe": "08000D74"
+  }
+}

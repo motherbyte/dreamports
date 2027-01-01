@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "gFlash": "03005BA0",
+    "SetReadFlash1": "080969B1",
+    "WaitForFlashWrite": "03005B98"
+  }
+}

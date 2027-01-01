@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "gOamMallocCopiedOrder": "03002710",
+    "gOamFreeIndex": "030018F0",
+    "gOamMallocOrders_StartIndex": "03001850",
+    "gOamMallocBuffer": "030022D0",
+    "gOamMallocOrders_EndIndex": "03004D60",
+    "gOamFirstPausedIndex": "03002AE0"
+  }
+}

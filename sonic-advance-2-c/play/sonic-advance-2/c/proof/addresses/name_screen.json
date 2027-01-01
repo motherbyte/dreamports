@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "sProfileNameScreenNewTitleText": "080D9D50",
+    "sProfileNameScreenEditTitleText": "080D9D80",
+    "sProfileNameScreenArrowTiles": "080D9DB0",
+    "sProfileNameScreenEndButtonText": "080D9DC0",
+    "sProfileNameScreenScrollArrowTiles": "080D9DF0",
+    "Task_ProfileNameScreenMain": "080677ED"
+  }
+}

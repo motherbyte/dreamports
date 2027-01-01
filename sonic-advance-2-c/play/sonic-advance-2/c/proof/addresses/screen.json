@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "gFlagsPreVBlank": "03002790",
+    "gInput": "03002290",
+    "gFrameCount": "03002264",
+    "gVramGraphicsCopyCursor": "03004D5C",
+    "sVblankFuncs": "08097A64"
+  }
+}

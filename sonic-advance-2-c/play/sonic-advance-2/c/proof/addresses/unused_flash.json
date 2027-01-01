@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "VerifyEraseSector_Core": "08097025",
+    "ProgramFlashSector": "03005B9C",
+    "VerifyFlashSector": "08096AE1",
+    "gFlashNumRemainingBytes": "03005BA4"
+  }
+}

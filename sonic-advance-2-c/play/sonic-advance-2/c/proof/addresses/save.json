@@ -1,0 +1,7 @@
+{
+  "addresses": {
+    "gLastWrittenSaveGame": "03005B60",
+    "gLoadedSaveGame": "03005B64",
+    "gSaveSectorDataBuffer": "03005B68"
+  }
+}

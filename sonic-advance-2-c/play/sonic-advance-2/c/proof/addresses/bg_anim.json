@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "gBgSprites": "03004D10",
+    "gAnimCmdTable_BG": "08097A74",
+    "gBgSpritesCount": "03005390",
+    "gDispCnt": "03002840",
+    "gBgScrollRegs": "03002830",
+    "gBgCntRegs": "030022B0",
+    "gBgPalette": "03002880"
+  }
+}

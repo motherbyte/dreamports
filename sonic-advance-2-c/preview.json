@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance-2/c",
+  "title": "Sonic Advance 2 Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3077-sonic-advance-2-functions",
+  "commit": "5b055f5f5eda69bf5189e42ff336ac67b9ee9b0e",
+  "made": "2027-01-01T05:37:02.112Z",
+  "about": "Sonic Advance 2 in C made a function at a time, from its engine to its language screen"
+}
