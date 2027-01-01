@@ -12,13 +12,14 @@
 // and which proofs to keep, is the PlayStation's (../ps1/match.mjs, matchGameOn): only the console's own is here.
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, relative, sep } from 'node:path';
 import { twinsIn, preprocess } from '../gba/match.mjs';
 import { matchGameOn } from '../ps1/match.mjs';
 import { matchObject, objectOf } from '../ps2/match.mjs';
 import { ps1Resolve } from '../ps1/read.mjs';
 import { decode } from '../lib/mips.mjs';
+import { inOwnFolder } from '../lib/own-build.mjs';
 import { inOrder } from '../lib/stretches.mjs';
 import { buildIdo, IDO_VERSIONS } from './ido.mjs';
 import { n64Cartridge, programOf } from './functions.mjs';
@@ -71,8 +72,11 @@ export const wayText = way => `IDO ${way.version} ${way.flags.join(' ')}`;
  * Builds `file` as match does, with IDO's own driver: the C as the tools' preprocessor reads it, as every build of a
  * game's C does, into <work>.i, and IDO's object, <work>.o. Gives { object }, its bytes, or { error }, what IDO said.
  */
-export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, log = () => {} }) {
-  mkdirSync(dirname(work), { recursive: true });
+export async function compileFile(given) {
+  return inOwnFolder(given.work, work => compileIn({ ...given, work }));
+}
+
+async function compileIn({ file, root = dirname(file), includes = [dirname(file)], compiler, work, log = () => {} }) {
   let preprocessed;
   try {
     preprocessed = await preprocess(file, root, includes);

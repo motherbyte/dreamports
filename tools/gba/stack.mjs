@@ -47,6 +47,7 @@ import { withBuildTools } from './build.mjs';
 import { routineMap, stackMap } from './stack-map.mjs';
 import { loadClang } from '../lib/clang.mjs';
 import { buildJobs } from '../lib/jobs.mjs';
+import { inOwnFolder } from '../lib/own-build.mjs';
 import { isTwinsHeaderPath, scopedTwinsHeader } from '../lib/twins.mjs';
 
 const REGISTER = { r0: 0, r1: 1, r2: 2, r3: 3, r4: 4, r5: 5, r6: 6, r7: 7, r8: 8, r9: 9, r10: 10, r11: 11, ip: 12, r12: 12, lr: 14 };
@@ -56,17 +57,19 @@ const hex = n => `0x${(n >>> 0).toString(16).toUpperCase()}u`;
  *  { error }. `includes` are the folders it includes from, `work` where its files go, and `files` the root's, as
  *  filesIn gives them, for a caller that has them. */
 export async function stackOfFile({ file, root, includes, compiler, work, keeps = new Map(), files = null }) {
-  mkdirSync(dirname(work), { recursive: true });
   let preprocessed;
   try {
     preprocessed = await preprocess(file, root, includes, { lines: true, files });
   } catch (error) {
     return { error: error.message };
   }
-  writeFileSync(`${work}.i`, preprocessed);
-  const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${work}.s`, `${work}.i`], { encoding: 'utf8' });
-  if (cc.error || cc.status !== 0) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging lines.` };
-  return stackMap(readFileSync(`${work}.s`, 'utf8'), { keeps });
+  const lines = await inOwnFolder(work, own => {
+    writeFileSync(`${own}.i`, preprocessed);
+    const cc = spawnSync(compilerPath(compiler.name), [...compiler.flags, '-g', '-fhex-asm', '-o', `${own}.s`, `${own}.i`], { encoding: 'utf8' });
+    return cc.error || cc.status !== 0 ? null : readFileSync(`${own}.s`, 'utf8');
+  });
+  if (lines === null) return { error: `${compiler.name} didn't build ${basename(file)} with its debugging lines.` };
+  return stackMap(lines, { keeps });
 }
 
 // --- clang's syntax tree of a file, with every place in it as an offset in the file it's in

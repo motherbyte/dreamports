@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { hex } from '../lib/proof-files.mjs';
+import { inOwnFolder } from '../lib/own-build.mjs';
 import { REPO } from '../lib/paths.mjs';
 import { inOrder, STRETCH_FILE } from '../lib/stretches.mjs';
 import { twinsIn } from '../gba/match.mjs';
@@ -181,10 +182,13 @@ export function objectOf(object) {
  * { object }, the object's bytes, or { error }, what the compiler said. `apart` leaves the kit's float sums as calls
  * (matching/ps2.h).
  */
-export async function compileFile({ file, root = dirname(file), includes = [dirname(file)], compiler, work, apart = false, log = () => {} }) {
+export async function compileFile(given) {
+  return inOwnFolder(given.work, work => compileIn({ ...given, work }));
+}
+
+async function compileIn({ file, root = dirname(file), includes = [dirname(file)], compiler, work, apart = false, log = () => {} }) {
   const sn = compiler.name === 'sn-gcc';
   const gcc = sn ? null : (await ensureEeGcc(compiler.version, log)).gcc;
-  mkdirSync(dirname(work), { recursive: true });
   const temporary = `${work}.tmp`;
   mkdirSync(temporary, { recursive: true });
   try {
