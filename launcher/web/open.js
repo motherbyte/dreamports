@@ -6,12 +6,11 @@
 import { startLauncher } from './start.js';
 
 const root = document.documentElement, canvas = document.getElementById('launcher');
-// a box in the text under the launcher can take the keys as the page opens (autofocus), which are the launcher's
-const keysToLauncher = () => document.activeElement?.closest?.('.launcher') && document.activeElement.blur();
-const shown = () => {
-  keysToLauncher();
-  root.classList.add('is-shown');
-};
+// a box in the text under the launcher takes the keys as the page opens (autofocus), before or after the launcher shows:
+// they're the launcher's
+const keysToLauncher = () => document.activeElement?.matches('.launcher [autofocus]') && document.activeElement.blur();
+addEventListener('focusin', event => root.classList.contains('is-launcher') && event.target.matches?.('.launcher [autofocus]') && event.target.blur());
+const shown = () => root.classList.add('is-shown');
 
 try {
   keysToLauncher();
