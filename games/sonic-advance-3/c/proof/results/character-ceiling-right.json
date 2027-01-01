@@ -3,9 +3,8 @@
   "frames": 41,
   "matched": 0,
   "differs": [[0,40]],
-  "soundDiffers": [[2,5],[9,12],[16,40]],
+  "soundDiffers": [[2,4]],
   "onlyInOriginal": 5073,
-  "saves": {"original":2,"dreamport":0,"same":0},
   "functions": [],
   "played": {
     "places": 421015,
