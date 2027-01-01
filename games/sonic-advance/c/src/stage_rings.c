@@ -3,6 +3,8 @@
 #include "time.h"
 #include "wide.h"
 #include "extra_hooks.h"
+#include "time_calls.h"
+#include "time_stage_rings.h"
 
 int Div(int num, int denom);
 struct OamData *OamMalloc(u8 order);
@@ -326,20 +328,59 @@ void Task_RingsManager(void) {
 
     if (gGameMode > 1) {
       u8 i;
+      TIME_WALK_FROM(at, 0x080080E8);
+      TIME_WALK(otherRingsRuns, at, 0);
       for (i = 0; i < 4; i++) {
         s32 id = RINGS_SIO_ID;
+#ifndef MATCHING
+        struct RingsOtherPlayer *who_ = gMultiplayerPlayerTasks[i] != NULL ? TASK_DATA(gMultiplayerPlayerTasks[i]) : NULL;
+        s32 row = who_ == NULL ? 0 : REGION_OF(who_->y, who_->s.hitboxes[0].top, 0), firstColumn = 0;
+
+        TIME_WALK(otherRingsRuns, at,
+                  TIME_IF(OTHER_RINGS_OWN, i == id) | TIME_IF(OTHER_RINGS_THERE, who_ != NULL)
+                      | TIME_IF(OTHER_RINGS_ROWS,
+                                who_ != NULL && (u16)row <= REGION_OF(who_->y, who_->s.hitboxes[0].bottom, -16))
+                      | TIME_IF(OTHER_RINGS_IN_ROWS, (u16)row < down));
+#endif
         if (i != id && gMultiplayerPlayerTasks[i] != NULL) {
           struct RingsOtherPlayer *other = TASK_DATA(gMultiplayerPlayerTasks[i]);
 
           for (regionY = REGION_OF(other->y, other->s.hitboxes[0].top, 0);
                regionY <= REGION_OF(other->y, other->s.hitboxes[0].bottom, -16) && regionY < down; regionY++) {
+#ifndef MATCHING
+            firstColumn = (u16)REGION_OF(other->x, other->s.hitboxes[0].left, -8);
+            TIME_WALK(otherRingsRuns, at,
+                      TIME_IF(OTHER_RINGS_COLUMNS, firstColumn <= REGION_OF(other->x, other->s.hitboxes[0].right, -8))
+                          | TIME_IF(OTHER_RINGS_IN_COLUMNS, (u32)firstColumn < across));
+#endif
             for (regionX = REGION_OF(other->x, other->s.hitboxes[0].left, -8);
                  regionX <= REGION_OF(other->x, other->s.hitboxes[0].right, -8) && regionX < across; regionX++) {
               u32 offset = RING_LIST(rings, across, regionX, regionY);
+              TIME_WALK(otherRingsRuns, at,
+                        TIME_IF(OTHER_RINGS_LIST, offset != 0)
+                            | TIME_IF(OTHER_RINGS_RING, ((struct RingPlace *)((u8 *)rings - 8 + offset))->x != RING_LIST_END),
+                        regionY);
               if (offset != 0) {
                 ring = (struct RingPlace *)((u8 *)rings - 8 + offset);
 
                 while (ring->x != RING_LIST_END) {
+#ifndef MATCHING
+                  {
+                    u8 pose = other->s.graphics.anim - (u8)gPlayerCharacterIdleAnims[(s8)gMultiplayerCharacters[other->id]];
+
+                    ringX = ring->x * 8 + regionX * 256;
+                    ringY = ring->y * 8 + regionY * 256;
+                    TIME_WALK(otherRingsRuns, at,
+                              TIME_IF(OTHER_RINGS_TAKEN, ring->x == RING_COLLECTED)
+                                  | TIME_ALONG(OTHER_RINGS_ACROSS, ringX, -8, 8, other->x, other->s.hitboxes[0].left,
+                                               other->s.hitboxes[0].right)
+                                  | TIME_ALONG(OTHER_RINGS_DOWN, ringY, -16, 0, other->y, other->s.hitboxes[0].top,
+                                               other->s.hitboxes[0].bottom)
+                                  | TIME_IF(OTHER_RINGS_HIT, pose == 19) | TIME_IF(OTHER_RINGS_DYING, pose == 21)
+                                  | TIME_IF(OTHER_RINGS_UNABLE, other->flags & 4)
+                                  | TIME_IF(OTHER_RINGS_RING, ring[1].x != RING_LIST_END));
+                  }
+#endif
                   if (ring->x == RING_COLLECTED) {
                     ring++;
                     continue;
@@ -356,14 +397,24 @@ void Task_RingsManager(void) {
                     if (!(move == 19 || move == 21) || !(other->flags & 4)) {
                       CreateCollectRingEffect(ringX, ringY);
                       ring->x = RING_COLLECTED;
+                      TIME_WALK(otherRingsRuns, at, TIME_IF(OTHER_RINGS_RING, ring[1].x != RING_LIST_END));
                     }
                   }
                   ring++;
                 }
               }
+              TIME_WALK(otherRingsRuns, at,
+                        TIME_IF(OTHER_RINGS_LAST_COLUMN,
+                                (u16)(regionX + 1) > REGION_OF(other->x, other->s.hitboxes[0].right, -8))
+                            | TIME_IF(OTHER_RINGS_OFF_COLUMNS, (u16)(regionX + 1) >= across));
             }
+            TIME_WALK(otherRingsRuns, at,
+                      TIME_IF(OTHER_RINGS_LAST_ROW,
+                              (u16)(regionY + 1) > REGION_OF(other->y, other->s.hitboxes[0].bottom, -16))
+                          | TIME_IF(OTHER_RINGS_OFF_ROWS, (u16)(regionY + 1) >= down));
           }
         }
+        TIME_WALK(otherRingsRuns, at, TIME_IF(OTHER_RINGS_LAST, i + 1 >= 4));
       }
     }
 

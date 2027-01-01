@@ -4,6 +4,8 @@
 #include "multiplayer.h"
 #include "sprite.h"
 #include "task.h"
+#include "time_calls.h"
+#include "time_mp_indicators.h"
 
 #define INDICATOR_VRAM (OBJ_VRAM0 + 0x2500)
 #define ANIM_INDICATOR 767
@@ -83,6 +85,19 @@ void CreateOpponentPositionIndicator(u8 id) {
   transform->rotation = 0;
 }
 
+// (for the console's time: the line's sides, halved as far as they are by now)
+#define ARROW_TIME                                                                                                   \
+  (TIME_IF(ARROW_RIGHTWARD, stepX >= 0) | TIME_IF(ARROW_DOWNWARD, stepY >= 0)                                        \
+   | TIME_IF(ARROW_ACROSS_SMALL, ABS(stepX) < 2) | TIME_IF(ARROW_DOWN_SMALL, ABS(stepY) < 2)                         \
+   | TIME_IF(ARROW_FAR_ACROSS, ABS(stepX) >= 128) | TIME_IF(ARROW_FAR_DOWN, ABS(stepY) >= 128)                       \
+   | TIME_IF(ARROW_RIGHT_OF, stepX > 0) | TIME_IF(ARROW_BELOW, stepY > 0))
+// (and where it's drawn)
+#define PLACE_TIME                                                                                                   \
+  (TIME_IF(ARROW_IS_RIGHT, angle == TURN_RIGHT) | TIME_IF(ARROW_IS_DOWN, angle == TURN_DOWN)                          \
+   | TIME_IF(ARROW_IS_LEFT, angle == TURN_LEFT) | TIME_IF(ARROW_IS_UP, angle == TURN_UP)                             \
+   | TIME_IF(ARROW_TO_RIGHT, dx > 0) | TIME_IF(ARROW_TO_BELOW, dy > 0) | TIME_IF(ARROW_IN_HEIGHT, y < SCREEN_HEIGHT)  \
+   | TIME_IF(ARROW_IN_TOP, y >= 0))
+
 /** sa2__Task_801951C, 0x08015888: the arrow, drawn while its player is out of the screen: where the line from the
  *  screen's middle to them leaves it, turned their way. */
 void sa2__Task_801951C(void) {
@@ -96,6 +111,16 @@ void sa2__Task_801951C(void) {
   s16 angle, x, y;
   s16 stepX, stepY;
 
+  TIME_WALK_FROM(at, 0x08015888);
+#ifndef MATCHING
+  dx = (u32)(player->x - SCREEN_CENTER_X - gStageCamera.x);
+  dy = (u32)(player->y - SCREEN_CENTER_Y - gStageCamera.y);
+  TIME_WALK(arrowRuns, at,
+            TIME_IF(ARROW_OFF_ACROSS, (u32)(player->x - gStageCamera.x) > SCREEN_WIDTH)
+                | TIME_IF(ARROW_ABOVE, player->y - gStageCamera.y < 0)
+                | TIME_IF(ARROW_UNDER, player->y - gStageCamera.y > SCREEN_HEIGHT) | TIME_IF(ARROW_ACROSS, dx != 0)
+                | TIME_IF(ARROW_DOWN, dy != 0));
+#endif
   if (player->x - gStageCamera.x >= 0 && player->x - gStageCamera.x <= SCREEN_WIDTH) {
     if (player->y - gStageCamera.y >= 0) {
       if (player->y - gStageCamera.y <= SCREEN_HEIGHT) {
@@ -111,18 +136,22 @@ void sa2__Task_801951C(void) {
   stepX = dx;
   stepY = dy;
   if (dx != 0 && dy != 0) {
+    TIME_WALK(arrowRuns, at, ARROW_TIME);
     while (ABS(stepX) >= 128 || ABS(stepY) >= 128) {
       stepX = stepX / 2;
       stepY = stepY / 2;
+      TIME_WALK(arrowRuns, at, ARROW_TIME);
       if (ABS(stepX) < 2) {
         break;
       }
       if (ABS(stepY) < 2) {
         break;
       }
+      TIME_WALK(arrowRuns, at, ARROW_TIME);
     }
   }
 
+  TIME_WALK(arrowRuns, at, ARROW_TIME);
   if (ABS(stepX) < 2) {
     if (stepY > 0) {
       angle = TURN_DOWN;
@@ -141,6 +170,7 @@ void sa2__Task_801951C(void) {
   transform->rotation = (angle + 256) & ONE_TURN;
 
   distance = dx * dx + dy * dy;
+  TIME_WALK(arrowRuns, at, TIME_IF(ARROW_NOT_NEAR, distance >= NEAR) | TIME_IF(ARROW_FAR, distance > FAR), (u32)dx, (u32)dy);
   if (distance < NEAR) {
     s->animSpeed = 0x18;
   } else {
@@ -156,10 +186,16 @@ void sa2__Task_801951C(void) {
   } else {
     s32 nearness = (FAR - distance) >> 16;
     s32 size = Div(nearness * 0x1A0, 0x5FF) + 0x40;
+    TIME_DIV(nearness * 0x1A0, 0x5FF);
+    TIME_WALK(arrowRuns, at, 0);
     transform->width = size;
     transform->height = size;
   }
 
+#ifndef MATCHING
+  y = 0;
+  TIME_WALK(arrowRuns, at, PLACE_TIME);
+#endif
   if (angle == TURN_RIGHT) {
     y = SCREEN_CENTER_Y;
     x = SCREEN_WIDTH;
@@ -175,6 +211,8 @@ void sa2__Task_801951C(void) {
   } else if (dx > 0) {
     s16 slope = Div(SIN(angle) * 256, COS(angle));
     y = ((slope * 15) >> 5) + SCREEN_CENTER_Y;
+    TIME_DIV(SIN(angle) * 256, COS(angle));
+    TIME_WALK(arrowRuns, at, PLACE_TIME);
 
     if (dy > 0) {
       if (y >= SCREEN_HEIGHT) {
@@ -182,6 +220,7 @@ void sa2__Task_801951C(void) {
         y = SCREEN_HEIGHT;
         across = (256 - angle) & ONE_TURN;
         slope = Div(SIN(across) * 256, COS(across));
+        TIME_DIV(SIN(across) * 256, COS(across));
         x = ((slope * 5) >> 4) + SCREEN_CENTER_X;
       } else {
         x = SCREEN_WIDTH;
@@ -192,6 +231,7 @@ void sa2__Task_801951C(void) {
         y = 0;
         across = (256 - angle) & ONE_TURN;
         slope = Div(SIN(across) * 256, COS(across));
+        TIME_DIV(SIN(across) * 256, COS(across));
         x = SCREEN_CENTER_X - ((slope * 5) >> 4);
       } else {
         x = SCREEN_WIDTH;
@@ -200,6 +240,8 @@ void sa2__Task_801951C(void) {
   } else {
     s16 slope = Div(SIN((angle - 512) & ONE_TURN) * 256, COS((angle - 512) & ONE_TURN));
     y = SCREEN_CENTER_Y - ((slope * 15) >> 5);
+    TIME_DIV(SIN((angle - 512) & ONE_TURN) * 256, COS((angle - 512) & ONE_TURN));
+    TIME_WALK(arrowRuns, at, PLACE_TIME);
 
     if (dy > 0) {
       if (y >= SCREEN_HEIGHT) {
@@ -207,6 +249,7 @@ void sa2__Task_801951C(void) {
         y = SCREEN_HEIGHT;
         across = (768 - angle) & ONE_TURN;
         slope = Div(SIN(across) * 256, COS(across));
+        TIME_DIV(SIN(across) * 256, COS(across));
         x = ((slope * 5) >> 4) + SCREEN_CENTER_X;
       } else {
         x = 0;
@@ -217,6 +260,7 @@ void sa2__Task_801951C(void) {
         y = 0;
         across = (768 - angle) & ONE_TURN;
         slope = Div(SIN(across) * 256, COS(across));
+        TIME_DIV(SIN(across) * 256, COS(across));
         x = SCREEN_CENTER_X - ((slope * 5) >> 4);
       } else {
         x = 0;
@@ -228,9 +272,14 @@ void sa2__Task_801951C(void) {
   transform->y = y;
   s->frameFlags &= ~SPRITE_FLAG_MATRIX;
   s->frameFlags |= gUnknown_0300504C++;
+  TIME_WALK_TO(0x08015BBE, arrowRuns, at, 0);
+  TIME_WALK(arrowRuns, at, 0);
   UpdateSpriteAnimation(s);
+  TIME_WALK(arrowRuns, at, 0);
   TransformSprite(s, transform);
+  TIME_WALK(arrowRuns, at, 0);
   DisplaySprite(s);
+  TIME_WALK(arrowRuns, at, 0);
 }
 
 /** TaskDestructor_OpponentPositionIndicator, 0x08015C0C: nothing, as an arrow's tiles have a place of their own. */

@@ -59,7 +59,7 @@ static void game(void) {
     gba_link_busy();
     gba_link_wait((uint32_t)work);
     look();
-    gba_link_wait_on(3000);
+    gba_link_wait((uint32_t)work + 3000);
     send();
     gba_clock_resume(gba_clock_frame_end(gba_clock_frame()));
     kit_wait_frame();

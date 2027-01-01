@@ -7,6 +7,8 @@
 #include "multiplayer.h"
 #include "sprite.h"
 #include "task.h"
+#include "time_calls.h"
+#include "time_mp_player.h"
 
 /** A Chao of the round, as far as this file names it. */
 struct MpChao {
@@ -156,6 +158,10 @@ void Task_CreateMultiplayerPlayer(void) {
   struct MpPlayer *own;
   u32 i;
   s8 character;
+#ifndef MATCHING
+  // (for the console's time: where its work stands, and what each choice came to)
+  u32 at = 0x080133B4, choices = 0;
+#endif
 
   if (gMultiSioStatusFlags & SIO_RECEIVED(player->unk56)) {
     player->unk61 = 0;
@@ -179,16 +185,36 @@ void Task_CreateMultiplayerPlayer(void) {
     }
 
     newItems = ~player->unk57 & recv->round.unkA;
+#ifndef MATCHING
+    {
+      bool32 isOwn = SIO_ID() == player->unk56;
+      struct MpPlayer *carrier = isOwn && player->unk64 != SIO_ID() ? TASK_DATA(gMultiplayerPlayerTasks[player->unk64]) : NULL;
+
+      choices = TIME_IF(MP_PACKET_RECEIVED, TRUE) | TIME_IF(MP_PACKET_ROUND, TRUE)
+          | TIME_IF(MP_PACKET_RIGHTWARD, player->unk44 >= 0) | TIME_IF(MP_PACKET_FAR_ACROSS, ABS(player->unk44) > 64)
+          | TIME_IF(MP_PACKET_DOWNWARD, player->unk48 >= 0) | TIME_IF(MP_PACKET_FAR_DOWN, ABS(player->unk48) > 64)
+          | TIME_IF(MP_PACKET_INVINCIBLE, newItems & ITEM_INVINCIBLE) | TIME_IF(MP_PACKET_SHIELD, newItems & ITEM_SHIELD)
+          | TIME_IF(MP_PACKET_MAGNETIC, newItems & ITEM_MAGNETIC_SHIELD)
+          | TIME_IF(MP_PACKET_CONFUSED, newItems & (ITEM_CONFUSION | ITEM_SLOW_DOWN)) | TIME_IF(MP_PACKET_OWN, isOwn)
+          | TIME_IF(MP_PACKET_FREE, carrier == NULL)
+          | TIME_IF(MP_PACKET_LET_GO, carrier != NULL && (u8)SIO_ID() == carrier->unk64)
+          | TIME_IF(MP_PACKET_CARRIER_CARRIED, carrier != NULL && carrier->unk5C & MP_CARRIED);
+    }
+#endif
     if (newItems & ITEM_INVINCIBLE) {
+      TIME_WALK(mpPacketRuns, at, choices);
       CreateItemTask_Invincibility(player->unk56);
     }
     if (newItems & ITEM_SHIELD) {
+      TIME_WALK(mpPacketRuns, at, choices);
       CreateItemTask_Shield_Normal(player->unk56);
     }
     if (newItems & ITEM_MAGNETIC_SHIELD) {
+      TIME_WALK(mpPacketRuns, at, choices);
       CreateItemTask_Shield_Magnetic(player->unk56);
     }
     if (newItems & (ITEM_CONFUSION | ITEM_SLOW_DOWN)) {
+      TIME_WALK(mpPacketRuns, at, choices);
       CreateItemTask_Confusion(player->unk56);
     }
     player->unk57 = recv->round.unkA;
@@ -208,6 +234,7 @@ void Task_CreateMultiplayerPlayer(void) {
         gStagePlayer.moveState |= MOVESTATE_IN_AIR;
         gStagePlayer.moveState &= ~MOVESTATE_SPINDASH;
         gStagePlayer.moveState &= ~MOVESTATE_100;
+        TIME_WALK(mpPacketRuns, at, choices);
         STAND_UP(&gStagePlayer);
 #ifdef MATCHING
         // the same two stores, in the registers the original's compiler picked
@@ -232,6 +259,7 @@ void Task_CreateMultiplayerPlayer(void) {
       }
     }
 
+    TIME_WALK(mpPacketRuns, at, choices);
     if (gGameMode == GAME_MODE_SINGLE_PAK) {
       u16 packed = recv->round.anim;
       anim = (u8)packed;
@@ -255,6 +283,9 @@ void Task_CreateMultiplayerPlayer(void) {
         if (player->unk5C & MP_CHAO(j)) {
           chao++;
         }
+        TIME_WALK(mpLookRuns, at,
+                  TIME_IF(MP_LOOK_OWN, (u8)SIO_ID() == player->unk56) | TIME_IF(MP_LOOK_HUNT, TRUE)
+                      | TIME_IF(MP_LOOK_HAS_CHAO, player->unk5C & MP_CHAO(j)) | TIME_IF(MP_LOOK_MORE, j + 1 < NUM_CHAO));
       }
       gUnknown_03004FE8[player->unk56] = chao;
     } else {
@@ -262,6 +293,21 @@ void Task_CreateMultiplayerPlayer(void) {
     }
 
     variant = recv->round.unkB & 7;
+#ifndef MATCHING
+    {
+      bool32 standing = (gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ) != 0;
+
+      TIME_WALK_TO(0x0801372E, mpLookRuns, at,
+                   TIME_IF(MP_LOOK_SINGLE_PAK, gGameMode == GAME_MODE_SINGLE_PAK) | TIME_IF(MP_LOOK_THIRD, player->unk56 == 3)
+                       | TIME_IF(MP_LOOK_ANIM8, (u8)recv->round.anim == 8)
+                       | TIME_IF(MP_LOOK_ANIM18, (u8)recv->round.anim == 18));
+      TIME_WALK(mpLookRuns, at,
+                TIME_IF(MP_LOOK_SAME_ANIM, s->graphics.anim == anim)
+                    | TIME_IF(MP_LOOK_SAME_VARIANT, s->variant == variant) | TIME_IF(MP_LOOK_LOOK4, player->unk54 & LOOK_4)
+                    | TIME_IF(MP_LOOK_CARRIED, player->unk5C & MP_CARRIED) | TIME_IF(MP_LOOK_STANDING, standing)
+                    | TIME_IF(MP_LOOK_ON_THIS, gStagePlayer.unk28 == (u32)s));
+    }
+#endif
     if (s->graphics.anim != anim || s->variant != variant) {
       s->hitboxes[0].index = -1;
       s->hitboxes[1].index = -1;
@@ -291,6 +337,12 @@ void Task_CreateMultiplayerPlayer(void) {
   } else {
     player->x += player->unk66 >> 8;
     player->y += player->unk68 >> 8;
+#ifndef MATCHING
+    TIME_WALK(mpPacketRuns, at,
+              TIME_IF(MP_PACKET_RECEIVED, gMultiSioStatusFlags & SIO_RECEIVED(player->unk56))
+                  | TIME_IF(MP_PACKET_ROUND, recv->round.kind == SIO_KIND_ROUND));
+    TIME_WALK(mpLookRuns, at, TIME_IF(MP_LOOK_TOO_LONG, player->unk61 > MAX_MISSED_FRAMES));
+#endif
     if (player->unk61++ > MAX_MISSED_FRAMES) {
       TasksDestroyInPriorityRange(0, 0xFFFF);
       gBackgroundsCopyQueueCursor = gBackgroundsCopyQueueIndex;
@@ -306,6 +358,9 @@ void Task_CreateMultiplayerPlayer(void) {
     if ((s16)gPlayerCharacterIdleAnims[character] <= s->graphics.anim) {
       break;
     }
+    TIME_WALK(mpMoveRuns, at,
+              TIME_IF(MP_MOVE_NONE, character == 0)
+                  | TIME_IF(MP_MOVE_REACHED, character > 0 && (s16)gPlayerCharacterIdleAnims[character - 1] <= s->graphics.anim));
   }
 
   s->x = player->x - gStageCamera.x;
@@ -317,9 +372,15 @@ void Task_CreateMultiplayerPlayer(void) {
     s->hitboxes[0].index = -1;
     s->hitboxes[1].index = -1;
   }
+  TIME_WALK_TO(0x08013878, mpMoveRuns, at, TIME_IF(MP_MOVE_FIRST_REACHED, TRUE));
+  TIME_WALK(mpMoveRuns, at, TIME_IF(MP_MOVE_NEW_ANIM, player->unk54 & LOOK_NEW_ANIM));
   UpdateSpriteAnimation(s);
 
   own = TASK_DATA(gMultiplayerPlayerTasks[SIO_ID()]);
+#define TEAM_TIME                                                                                                     \
+  (TIME_IF(MP_MOVE_TEAM_RACE, gGameMode == GAME_MODE_TEAM_RACE)                                                      \
+   | TIME_IF(MP_MOVE_TEAM_HUNT, gGameMode == GAME_MODE_TEAM_CHAO_HUNT)                                               \
+   | TIME_IF(MP_MOVE_NO_RANK, (s8)gMultiplayerRanks[SIO_ID()] == NO_RANK))
   if (IS_TEAM_MODE() && (s8)gMultiplayerRanks[SIO_ID()] == NO_RANK) {
     // this console's whole team at the goal
     bool32 allThere = TRUE;
@@ -328,12 +389,38 @@ void Task_CreateMultiplayerPlayer(void) {
       if (TEAM(i) == TEAM((u8)SIO_ID()) && !(mate->unk54 & LOOK_100)) {
         allThere = FALSE;
       }
+      TIME_WALK(mpMoveRuns, at,
+                TEAM_TIME | TIME_IF(MP_MOVE_ANYONE, TRUE) | TIME_IF(MP_MOVE_MATE, TEAM(i) == TEAM((u8)SIO_ID()))
+                    | TIME_IF(MP_MOVE_THERE, mate->unk54 & LOOK_100) | TIME_IF(MP_MOVE_LAST, i + 1 >= MAX_PLAYERS)
+                    | TIME_IF(MP_MOVE_ANOTHER, i + 1 < MAX_PLAYERS && gMultiplayerPlayerTasks[i + 1] != NULL)
+                    | TIME_IF(MP_MOVE_ALL_THERE, allThere));
     }
     if (allThere) {
       struct RoomEventBytes *roomEvent = CreateRoomEvent();
       roomEvent->type = ROOM_EVENT_REACHED_GOAL;
     }
   }
+  TIME_WALK(mpMoveRuns, at, TEAM_TIME);
+#ifndef MATCHING
+  {
+    s32 whose = (s8)gMultiplayerCharacters[player->unk56];
+
+    choices = TIME_IF(MP_TOUCH_FLAG1, gStageFlags & STAGE_FLAG_1) | TIME_IF(MP_TOUCH_LOOK4, player->unk54 & LOOK_4)
+        | TIME_IF(MP_TOUCH_OWN_TELEPORT, own->unk57 & ITEM_TELEPORT)
+        | TIME_IF(MP_TOUCH_TELEPORT, gStagePlayer.itemEffect & ITEM_TELEPORT)
+        | TIME_IF(MP_TOUCH_HIS_TELEPORT, player->unk57 & ITEM_TELEPORT)
+        | TIME_IF(MP_TOUCH_FINISHED, own->unk5C & MP_FINISHED) | TIME_IF(MP_TOUCH_HURT, (s16)gStagePlayer.unk1C != 0)
+        | TIME_IF(MP_TOUCH_DEAD, gStagePlayer.moveState & MOVESTATE_DEAD)
+        | TIME_IF(MP_TOUCH_SINGLE_PAK, gGameMode == GAME_MODE_SINGLE_PAK)
+        | TIME_IF(MP_TOUCH_OWN, player->unk56 == (u8)SIO_ID()) | TIME_IF(MP_TOUCH_SONIC, whose < 1)
+        | TIME_IF(MP_TOUCH_TAILS, whose == 1) | TIME_IF(MP_TOUCH_ABOVE_TAILS, whose > 1)
+        | TIME_IF(MP_TOUCH_KNUCKLES, whose == 2) | TIME_IF(MP_TOUCH_AMY, whose > 2)
+        | TIME_IF(MP_TOUCH_HIS_NO_RANK, (s8)gMultiplayerRanks[player->unk56] == NO_RANK)
+        | TIME_IF(MP_TOUCH_CARRIED, player->unk5C & MP_CARRIED)
+        | TIME_IF(MP_TOUCH_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)
+        | TIME_IF(MP_TOUCH_ON_THIS, gStagePlayer.unk28 == (u32)s);
+  }
+#endif
 
   if (!(gStageFlags & STAGE_FLAG_1) && !(player->unk54 & LOOK_4) && !(own->unk57 & ITEM_TELEPORT)
       && !(gStagePlayer.itemEffect & ITEM_TELEPORT) && !(player->unk57 & ITEM_TELEPORT)
@@ -342,20 +429,25 @@ void Task_CreateMultiplayerPlayer(void) {
       if (player->unk56 != SIO_ID()) {
         switch ((s8)gMultiplayerCharacters[player->unk56]) {
           case 0:
+            TIME_WALK(mpTouchRuns, at, choices);
             sa2__sub_8016D20();
             break;
           case 1:
+            TIME_WALK(mpTouchRuns, at, choices);
             sa2__sub_801707C();
             break;
           case 2:
+            TIME_WALK(mpTouchRuns, at, choices);
             sa2__sub_8017670();
             break;
           case 3:
+            TIME_WALK(mpTouchRuns, at, choices);
             sa2__sub_8017C28();
             break;
         }
       }
     } else if (player->unk56 != (u8)SIO_ID()) {
+      TIME_WALK(mpTouchRuns, at, choices);
       sa2__sub_8018120();
     }
   } else if ((gStagePlayer.itemEffect & ITEM_TELEPORT) || (player->unk57 & ITEM_TELEPORT)
@@ -370,6 +462,7 @@ void Task_CreateMultiplayerPlayer(void) {
         if (!(gStagePlayer.itemEffect & ITEM_TELEPORT)) {
           gStagePlayer.moveState &= ~MOVESTATE_400000;
         }
+        TIME_WALK(mpTouchRuns, at, choices);
         roomEvent = CreateRoomEvent();
         roomEvent->type = ROOM_EVENT_8;
         roomEvent->a = player->unk56;
@@ -387,6 +480,23 @@ void Task_CreateMultiplayerPlayer(void) {
     }
   }
 
+  TIME_WALK(mpTouchRuns, at, choices);
+#ifndef MATCHING
+  {
+    bool32 isOwn = player->unk56 == (u8)SIO_ID();
+
+    choices = TIME_IF(MP_DRAW_TURNED, player->unk54 & LOOK_TURNED) | TIME_IF(MP_DRAW_FLIP_X, player->unk54 & LOOK_FLIP_X)
+        | TIME_IF(MP_DRAW_FLIP_Y, player->unk54 & LOOK_FLIP_Y) | TIME_IF(MP_DRAW_HIDDEN, player->unk54 & LOOK_HIDDEN)
+        | TIME_IF(MP_DRAW_ALL, gUnknown_03005120 & 2) | TIME_IF(MP_DRAW_SHAPE, player->unk57 & ITEM_20)
+        | TIME_IF(MP_DRAW_FINISHED, player->unk5C & MP_FINISHED)
+        | TIME_IF(MP_DRAW_NO_RANK, (s8)gMultiplayerRanks[player->unk56] == NO_RANK)
+        | TIME_IF(MP_DRAW_WAITING, player->unk60 != 0) | TIME_IF(MP_DRAW_LOOK4, player->unk54 & LOOK_4)
+        | TIME_IF(MP_DRAW_MULTI_PAK, player->unk5C & MP_2) | TIME_IF(MP_DRAW_LAYER, player->unk54 & LOOK_LAYER)
+        | TIME_IF(MP_DRAW_TEAM_RACE, gGameMode == GAME_MODE_TEAM_RACE)
+        | TIME_IF(MP_DRAW_TEAM_HUNT, gGameMode == GAME_MODE_TEAM_CHAO_HUNT)
+        | TIME_IF(MP_DRAW_OTHER_TEAM, IN_OTHER_TEAM(player)) | TIME_IF(MP_DRAW_OWN, isOwn);
+  }
+#endif
   if (player->unk54 & LOOK_TURNED) {
     s->frameFlags &= ~SPRITE_FLAG_MATRIX;
     s->frameFlags |= (u8)(gOamMatrixIndex++ | SPRITE_FLAG_TURNED);
@@ -398,6 +508,7 @@ void Task_CreateMultiplayerPlayer(void) {
     if (player->unk54 & LOOK_FLIP_Y) {
       transform->width = -transform->width;
     }
+    TIME_WALK(mpDrawRuns, at, choices);
     TransformSprite(s, transform);
   } else {
     s->frameFlags &= ~SPRITE_FLAG_TURNED;
@@ -415,6 +526,7 @@ void Task_CreateMultiplayerPlayer(void) {
   s->frameFlags &= ~SPRITE_FLAG_PRIORITY;
   s->frameFlags |= SPRITE_PRIORITY((player->unk54 & LOOK_PRIORITY) >> 4);
 
+  TIME_WALK(mpDrawRuns, at, choices);
   if (player->unk54 & LOOK_HIDDEN) {
     return;
   }
@@ -433,6 +545,7 @@ void Task_CreateMultiplayerPlayer(void) {
       }
     }
     DisplaySprite(s);
+    TIME_WALK(mpDrawRuns, at, choices);
   }
 }
 
@@ -667,9 +780,32 @@ bool32 sa2__sub_8018300(void) {
   player = TASK_DATA(gCurTask);
   s = &player->s;
   own = TASK_DATA(gMultiplayerPlayerTasks[SIO_ID()]);
+#ifndef MATCHING
+  u32 at = 0x0801527C, looks = ((struct MpPlayer *)player)->s.graphics.anim,
+      fight = TIME_IF(MP_FIGHT_BUSY, (s8)gStagePlayer.unk3D != 0) | TIME_IF(MP_FIGHT_FORWARD, gStagePlayer.speedAirX > 0)
+      | TIME_IF(MP_FIGHT_BACKWARD, gStagePlayer.speedAirX < 0) | TIME_IF(MP_FIGHT_FALLS, gStagePlayer.speedAirY > 0)
+      | TIME_IF(MP_FIGHT_TEAM_RACE, gGameMode == GAME_MODE_TEAM_RACE)
+      | TIME_IF(MP_FIGHT_TEAM_HUNT, gGameMode == GAME_MODE_TEAM_CHAO_HUNT)
+      | TIME_IF(MP_FIGHT_AMY, (s8)gMultiplayerCharacters[player->unk56] == 3)
+      | TIME_IF(MP_FIGHT_HAMMER, looks == ANIM_AMY_HAMMER) | TIME_IF(MP_FIGHT_BIG_HAMMER, looks == ANIM_AMY_BIG_HAMMER)
+      | TIME_IF(MP_FIGHT_FURTHER, player->x >= gStagePlayer.x >> 8)
+      | TIME_IF(MP_FIGHT_HUNT, gGameMode == GAME_MODE_CHAO_HUNT || gGameMode == GAME_MODE_TEAM_CHAO_HUNT)
+      | TIME_IF(MP_FIGHT_ANY_CHAO, own->unk5C & MP_ANY_CHAO) | TIME_IF(MP_FIGHT_FIRST_CHAO, own->unk5C & MP_CHAO(0))
+      | TIME_IF(MP_FIGHT_OWN_ATTACK, ownSprite->hitboxes[1].index != -1)
+      | TIME_IF(MP_FIGHT_HIS_ATTACK, s->hitboxes[1].index != -1)
+      | TIME_IF(MP_FIGHT_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)
+      | TIME_IF(MP_FIGHT_ON_THIS, gStagePlayer.unk28 == (u32)s) | TIME_IF(MP_FIGHT_PUSHED, player->unk4C & TOUCH_20);
+#endif
 
   if (player->unk60 == 0) {
-    u32 hit = sa2__sub_800DA4C(s, player->x, player->y, player->unk66, player->unk68, (player->unk54 >> 7) & 1);
+    u32 hit;
+    TIME_WALK(mpFightRuns, at, TIME_IF(MP_FIGHT_READY, TRUE));
+    hit = sa2__sub_800DA4C(s, player->x, player->y, player->unk66, player->unk68, (player->unk54 >> 7) & 1);
+#ifndef MATCHING
+    fight |= TIME_IF(MP_FIGHT_HIT, hit & TOUCH_HIT) | TIME_IF(MP_FIGHT_RIGHT, hit & TOUCH_RIGHT)
+        | TIME_IF(MP_FIGHT_LEFT, hit & TOUCH_LEFT) | TIME_IF(MP_FIGHT_BELOW, hit & TOUCH_BELOW)
+        | TIME_IF(MP_FIGHT_HURT, hit & TOUCH_HURT);
+#endif
 
     if (hit & TOUCH_HIT) {
       if ((s8)gStagePlayer.unk3D == 0 && (hit & TOUCH_RIGHT)) {
@@ -688,6 +824,7 @@ bool32 sa2__sub_8018300(void) {
       }
       player->unk60 = TOUCH_WAIT;
       if (!(hit & TOUCH_HURT)) {
+        TIME_WALK(mpFightRuns, at, fight);
         return TRUE;
       }
     }
@@ -709,6 +846,8 @@ bool32 sa2__sub_8018300(void) {
 #endif
             CreateItemTask_Confusion(gStagePlayer.character);
             m4aMPlayTempoControl(&gMPlayInfo_BGM, 0x80);
+            TIME_WALK(mpFightRuns, at, fight);
+            TIME_WALK(mpFightRuns, at, fight);
           }
         }
       }
@@ -719,6 +858,7 @@ bool32 sa2__sub_8018300(void) {
         } else {
           gStagePlayer.moveState |= MOVESTATE_FACING_LEFT;
         }
+        TIME_WALK(mpFightRuns, at, fight);
         sa2__sub_800DE44(&gStagePlayer);
       } else {
         if (player->x < gStagePlayer.x >> 8) {
@@ -726,6 +866,7 @@ bool32 sa2__sub_8018300(void) {
         } else {
           gStagePlayer.moveState &= ~MOVESTATE_FACING_LEFT;
         }
+        TIME_WALK(mpFightRuns, at, fight);
         sa2__sub_800DD54(&gStagePlayer);
       }
       player->unk60 = TOUCH_WAIT;
@@ -740,21 +881,27 @@ bool32 sa2__sub_8018300(void) {
             if (own->unk5C & MP_CHAO(i)) {
               break;
             }
+            TIME_WALK(mpFightRuns, at,
+                      fight | TIME_IF(MP_FIGHT_ALL_LOOKED, i + 1 >= NUM_CHAO) | TIME_IF(MP_FIGHT_CHAO, own->unk5C & MP_CHAO(i + 1)));
           }
           own->unk5C &= ~MP_CHAO(i);
           chao = TASK_DATA(((struct Task **)gUnknown_03004FF0)[i]);
           chao->carrier = player->unk56;
           roomEvent = CreateRoomEvent();
+          TIME_WALK(mpFightRuns, at, fight);
           roomEvent->type = ROOM_EVENT_CHAO_COLLECTED;
           roomEvent->a = i;
           roomEvent->b = player->unk56;
         }
       }
+      TIME_WALK_TO(0, mpFightRuns, at, fight);
       return TRUE;
     }
 
+    TIME_WALK(mpFightRuns, at, fight);
     if (ownSprite->hitboxes[1].index == -1 && s->hitboxes[1].index == -1) {
       touch = sa2__sub_800D0A0(s, player->x, player->y, player->unk66, player->unk68, (player->unk54 >> 7) & 1, 0);
+      TIME_WALK(mpFightRuns, at, fight | TIME_IF(MP_FIGHT_PUSHES, touch & TOUCH_20) | TIME_IF(MP_FIGHT_THROWN, touch & TOUCH_200000));
       if ((player->unk4C & TOUCH_20) && !(touch & TOUCH_20)) {
         gStagePlayer.moveState &= ~MOVESTATE_20;
       }
@@ -774,6 +921,7 @@ bool32 sa2__sub_8018300(void) {
     return FALSE;
   }
 
+  TIME_WALK(mpFightRuns, at, fight);
   player->unk60--;
   if (!(gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)) {
     return FALSE;
@@ -782,6 +930,7 @@ bool32 sa2__sub_8018300(void) {
     return FALSE;
   }
   touch = sa2__sub_800D0A0(s, player->x, player->y, player->unk66, player->unk68, (player->unk54 >> 7) & 1, 0);
+  TIME_WALK(mpFightRuns, at, fight | TIME_IF(MP_FIGHT_PUSHES, touch & TOUCH_20) | TIME_IF(MP_FIGHT_THROWN, touch & TOUCH_200000));
   if ((player->unk4C & TOUCH_20) && !(touch & TOUCH_20)) {
     gStagePlayer.moveState &= ~MOVESTATE_20;
   }

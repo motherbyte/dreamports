@@ -5,6 +5,8 @@
 #include "malloc.h"
 #include "stage_init.h"
 #include "multiplayer.h"
+#include "time_calls.h"
+#include "time_mp_chao.h"
 
 // the picture of a Chao sitting, and the tiles it takes
 #define ANIM_CHAO_SITTING 704
@@ -123,6 +125,13 @@ struct Task *CreateMultiplayerChao(u8 place, u8 id) {
   return t;
 }
 
+// (for the console's time: what each choice came to, with `index` the player looked at and `here` what their box did)
+#define CHAO_TIME(index, here)                                                                                       \
+  (TIME_IF(CHAO_WAITS_FREE, chao->player == NOBODY) | TIME_IF(CHAO_WAITS_FIRST, chao->id == 0)                         \
+   | TIME_IF(CHAO_WAITS_SECOND, chao->id == 1) | TIME_IF(CHAO_WAITS_ANYONE, gMultiplayerPlayerTasks[0] != NULL)        \
+   | TIME_IF(CHAO_WAITS_LAST, (index) + 1 >= MAX_PLAYERS)                                                             \
+   | TIME_IF(CHAO_WAITS_ANOTHER, (index) + 1 < MAX_PLAYERS && gMultiplayerPlayerTasks[(index) + 1] != NULL) | (here))
+
 /** Task_802816C, 0x0802813C: a Chao sitting where it is. Given to a player by another console, it follows them;
  *  otherwise the first player who touches it, and isn't out of reach, gets it. */
 void Task_802816C(void) {
@@ -131,7 +140,12 @@ void Task_802816C(void) {
 
   s->graphics.anim = ANIM_CHAO_SITTING;
   s->variant = 0;
+  TIME_WALK_FROM(at, 0x0802813C);
+  TIME_WALK(chaoWaitsRuns, at, 0);
   UpdateSpriteAnimation(s);
+#ifndef MATCHING
+  u32 taken = CHAO_TIME(0, 0);
+#endif
 
   if (chao->player != NOBODY) {
     chao->playerBefore = chao->player;
@@ -154,6 +168,14 @@ void Task_802816C(void) {
       }
 
       mpp = TASK_DATA(gMultiplayerPlayerTasks[i]);
+      TIME_WALK(chaoWaitsRuns, at,
+                CHAO_TIME(i, TIME_IF(CHAO_WAITS_IN_REACH, !(mpp->unk54 & 4))
+                                 | TIME_ALONG(CHAO_WAITS_ACROSS, chao->qWorldX >> 8, s->hitboxes[0].left,
+                                              s->hitboxes[0].right, mpp->x, mpp->s.hitboxes[0].left,
+                                              mpp->s.hitboxes[0].right)
+                                 | TIME_ALONG(CHAO_WAITS_DOWN, chao->qWorldY >> 8, s->hitboxes[0].top,
+                                              s->hitboxes[0].bottom, mpp->y, mpp->s.hitboxes[0].top,
+                                              mpp->s.hitboxes[0].bottom)));
       if (!(mpp->unk54 & 4)) {
 #ifndef MATCHING
         // with the bugs fixed a player with no box out touches nothing, where the cartridge tests the box it had last
@@ -183,7 +205,10 @@ void Task_802816C(void) {
 
   s->x = (chao->qWorldX >> 8) - gStageCamera.x;
   s->y = (chao->qWorldY >> 8) - gStageCamera.y;
+  TIME_WALK_TO(0x08028324, chaoWaitsRuns, at, taken);
+  TIME_WALK(chaoWaitsRuns, at, 0);
   DisplaySprite(s);
+  TIME_WALK(chaoWaitsRuns, at, 0);
 }
 
 /** Task_FirstChaoFollows, 0x08028358: the first Chao following its player: 20 pixels behind them and 28 over their middle,
@@ -198,10 +223,13 @@ void Task_FirstChaoFollows(void) {
 
   struct Chao *chao = TASK_DATA(gCurTask);
   struct Sprite *s;
+  TIME_WALK_FROM(at, 0x08028354);
 
   if (chao->player != chao->playerBefore) {
     chao->playerBefore = chao->player;
+    TIME_WALK(firstChaoRuns, at, 0);
     ChaoLetGo();
+    TIME_WALK(firstChaoRuns, at, 0);
     return;
   }
   chao->playerBefore = chao->player;
@@ -253,11 +281,19 @@ void Task_FirstChaoFollows(void) {
     s->graphics.anim = ANIM_CHAO_FLY;
     s->variant = 0;
   }
+  TIME_WALK(firstChaoRuns, at,
+            TIME_IF(FIRST_CHAO_SAME, TRUE) | TIME_IF(FIRST_CHAO_FLIP_Y, mpp->s.frameFlags & SPRITE_FLIP_Y)
+                | TIME_IF(FIRST_CHAO_FLIP_X, mpp->s.frameFlags & SPRITE_FLIP_X)
+                | TIME_IF(FIRST_CHAO_THERE, (s16)worldX == ((s32)chao->qWorldX >> 8))
+                | TIME_IF(FIRST_CHAO_TURNING, s->graphics.anim == ANIM_CHAO_TURN));
   ChaoFlyTo(worldX, worldY);
   s->x = (chao->qWorldX >> 8) - gStageCamera.x;
   s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
+  TIME_WALK(firstChaoRuns, at, 0);
   UpdateSpriteAnimation(s);
+  TIME_WALK(firstChaoRuns, at, 0);
   DisplaySprite(s);
+  TIME_WALK(firstChaoRuns, at, 0);
 }
 
 /** Task_SecondChaoFollows, 0x080284E8: the second Chao following its player, right over their head: it sits there once it
@@ -271,10 +307,13 @@ void Task_SecondChaoFollows(void) {
 
   struct Chao *chao = TASK_DATA(gCurTask);
   struct Sprite *s;
+  TIME_WALK_FROM(at, 0x080284E8);
 
   if (chao->player != chao->playerBefore) {
     chao->playerBefore = chao->player;
+    TIME_WALK(secondChaoRuns, at, 0);
     ChaoLetGo();
+    TIME_WALK(secondChaoRuns, at, 0);
     return;
   }
   chao->playerBefore = chao->player;
@@ -306,6 +345,10 @@ void Task_SecondChaoFollows(void) {
     s->variant = 0;
   }
 
+  TIME_WALK(secondChaoRuns, at,
+            TIME_IF(SECOND_CHAO_SAME, TRUE) | TIME_IF(SECOND_CHAO_FLIP_Y, mpp->s.frameFlags & SPRITE_FLIP_Y)
+                | TIME_IF(SECOND_CHAO_THERE, mpp->x == ((s32)chao->qWorldX >> 8))
+                | TIME_IF(SECOND_CHAO_TURNING, s->graphics.anim == ANIM_CHAO_TURN));
   if (ChaoFlyTo(worldX, worldY)) {
     s->graphics.anim = ANIM_CHAO_SITTING;
     s->variant = 0;
@@ -315,8 +358,11 @@ void Task_SecondChaoFollows(void) {
     s->x = (chao->qWorldX >> 8) - gStageCamera.x;
     s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
   }
+  TIME_WALK(secondChaoRuns, at, TIME_IF(SECOND_CHAO_ARRIVED, s->graphics.anim == ANIM_CHAO_SITTING));
   UpdateSpriteAnimation(s);
+  TIME_WALK(secondChaoRuns, at, 0);
   DisplaySprite(s);
+  TIME_WALK(secondChaoRuns, at, 0);
 }
 
 /** Task_ThirdChaoFollows, 0x08028680: the third Chao following its player, behind them at the height of their middle: it
@@ -332,10 +378,13 @@ void Task_ThirdChaoFollows(void) {
 
   struct Chao *chao = TASK_DATA(gCurTask);
   struct Sprite *s;
+  TIME_WALK_FROM(at, 0x08028680);
 
   if (chao->player != chao->playerBefore) {
     chao->playerBefore = chao->player;
+    TIME_WALK(thirdChaoRuns, at, 0);
     ChaoLetGo();
+    TIME_WALK(thirdChaoRuns, at, 0);
     return;
   }
   chao->playerBefore = chao->player;
@@ -390,7 +439,19 @@ void Task_ThirdChaoFollows(void) {
 
   firstChao = TASK_DATA((struct Task *)gUnknown_03004FF0[0]);
 
-  if (ChaoFlyTo(worldX, worldY) && (firstChao->player == chao->player)) {
+  TIME_WALK(thirdChaoRuns, at,
+            TIME_IF(THIRD_CHAO_SAME, TRUE) | TIME_IF(THIRD_CHAO_FLIP_Y, mpp->s.frameFlags & SPRITE_FLIP_Y)
+                | TIME_IF(THIRD_CHAO_FLIP_X, mpp->s.frameFlags & SPRITE_FLIP_X)
+                | TIME_IF(THIRD_CHAO_THERE, (s16)worldX == ((s32)chao->qWorldX >> 8))
+                | TIME_IF(THIRD_CHAO_TURNING, s->graphics.anim == ANIM_CHAO_TURN));
+#ifdef MATCHING
+#define THIRD_ARRIVED (ChaoFlyTo(worldX, worldY) && (firstChao->player == chao->player))
+#else
+  u32 arrived = TIME_IF(THIRD_CHAO_ARRIVED, ChaoFlyTo(worldX, worldY));
+  arrived |= TIME_IF(THIRD_CHAO_BOTH, firstChao->player == chao->player);
+#define THIRD_ARRIVED (arrived == (TIME_IF(THIRD_CHAO_ARRIVED, TRUE) | TIME_IF(THIRD_CHAO_BOTH, TRUE)))
+#endif
+  if (THIRD_ARRIVED) {
     s->graphics.anim = ANIM_CHAO_SITTING;
     s->variant = 0;
     s->x = (chao->qWorldX >> 8) - gStageCamera.x;
@@ -399,8 +460,11 @@ void Task_ThirdChaoFollows(void) {
     s->x = (chao->qWorldX >> 8) - gStageCamera.x;
     s->y = ((chao->qWorldY >> 8) - ((sinVal = SIN(theta)) >> 11)) - gStageCamera.y;
   }
+  TIME_WALK(thirdChaoRuns, at, arrived);
   UpdateSpriteAnimation(s);
+  TIME_WALK(thirdChaoRuns, at, 0);
   DisplaySprite(s);
+  TIME_WALK(thirdChaoRuns, at, 0);
 }
 
 /** ChaoLetGo, 0x0802885C: a Chao whose player has just changed thrown up and away from where it was. */
@@ -497,6 +561,13 @@ void Task_ChaoLands(void) {
   DisplaySprite(s);
 }
 
+// (for the console's time: how far it is, halved as far as it is by now)
+#define FLY_TIME                                                                                                     \
+  (TIME_IF(CHAO_FLY_RIGHTWARD, dirX >= 0) | TIME_IF(CHAO_FLY_DOWNWARD, dirY >= 0)                                    \
+   | TIME_IF(CHAO_FLY_ACROSS_SMALL, ABS(dirX) <= 1) | TIME_IF(CHAO_FLY_DOWN_SMALL, ABS(dirY) <= 1)                   \
+   | TIME_IF(CHAO_FLY_FAR_ACROSS, ABS(dirX) > 0x7F) | TIME_IF(CHAO_FLY_FAR_DOWN, ABS(dirY) > 0x7F)                   \
+   | TIME_IF(CHAO_FLY_RIGHT_OF, dirX > 0) | TIME_IF(CHAO_FLY_BELOW, dirY > 0))
+
 /** ChaoFlyTo, 0x08028A7C: a Chao flown up to two pixels towards a place, facing the way it goes. TRUE once it is
  *  there. */
 bool32 ChaoFlyTo(s16 playerX, s16 playerY) {
@@ -518,6 +589,10 @@ bool32 ChaoFlyTo(s16 playerX, s16 playerY) {
   } else {
     s->frameFlags &= ~SPRITE_FLIP_X;
   }
+  TIME_WALK_FROM(at, 0x08028A7C);
+  TIME_WALK(chaoFlyRuns, at,
+            TIME_IF(CHAO_FLY_TO_RIGHT, dx > 0) | TIME_IF(CHAO_FLY_OFF_ACROSS, dx != 0) | TIME_IF(CHAO_FLY_OFF_DOWN, dy != 0)
+                | TIME_IF(CHAO_FLY_FLIP_X, mpp->s.frameFlags & SPRITE_FLIP_X));
   if ((dx == 0) && (dy == 0)) {
     return 1;
   }
@@ -525,15 +600,19 @@ bool32 ChaoFlyTo(s16 playerX, s16 playerY) {
   dirX = dx;
   dirY = dy;
   if ((dx != 0) && (dy != 0)) {
+    TIME_WALK(chaoFlyRuns, at, FLY_TIME);
     while ((ABS(dirX) > 0x7F) || (ABS(dirY) > 0x7F)) {
       dirX /= 2;
       dirY /= 2;
+      TIME_WALK(chaoFlyRuns, at, FLY_TIME);
       if ((ABS(dirX) <= 1) || ABS(dirY) <= 1) {
         break;
       }
+      TIME_WALK(chaoFlyRuns, at, FLY_TIME);
     }
   }
 
+  TIME_WALK(chaoFlyRuns, at, FLY_TIME, (u32)dx, (u32)dy);
   if ((ABS(dirX) <= 1) && (ABS(dirY) > 1)) {
     if (dirY > 0) {
       angle = 0x100;
@@ -549,10 +628,22 @@ bool32 ChaoFlyTo(s16 playerX, s16 playerY) {
       }
     } else {
       angle = (u16)sa2__sub_8004418(dirY, dirX);
+      TIME_WALK(chaoFlyRuns, at, 0, (u32)dx, (u32)dy);
     }
   }
 
+  TIME_SQRT((dx * dx) + (dy * dy));
   qDistance = (Sqrt((dx * dx) + (dy * dy))) << 8;
+#ifndef MATCHING
+  {
+    u32 flown = qDistance > 512 ? 512 : qDistance == 0 ? 1 : (u32)qDistance;
+
+    TIME_WALK(chaoFlyRuns, at,
+              TIME_IF(CHAO_FLY_FAST, qDistance > 512) | TIME_IF(CHAO_FLY_MOVED, qDistance != 0)
+                  | TIME_IF(CHAO_FLY_MOVES, TRUE),
+              flown, flown);
+  }
+#endif
 
   if (qDistance > 512) {
     qDistance = 512;

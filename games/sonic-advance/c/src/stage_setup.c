@@ -5,6 +5,8 @@
 #include "bg_triangles.h"
 #include "pause_menu.h"
 #include "dma.h"
+#include "time_calls.h"
+#include "time_stage_setup.h"
 
 // the VCount interrupt's place in the interrupt table
 #define INTR_INDEX_VCOUNT 3
@@ -870,6 +872,9 @@ struct StageSioBits {
 void Task_GameStageMain(void) {
   u16 sioId = STAGE_SIO_ID;
   u32 timeStep;
+#ifndef MATCHING
+  u32 roundAt = 0x0803D25C, round = 0;
+#endif
 
   if (gGameMode <= 1) {
     TIME(0x0803D25C, 0x0803D26E, 0x0803D271u, 0x04000128u, IW);
@@ -893,6 +898,30 @@ void Task_GameStageMain(void) {
     u32 frames = gFrameCount - gUnknown_03005038;
     timeStep = frames - gUnknown_03005120;
     gUnknown_03005120 = frames;
+#ifndef MATCHING
+    {
+      u32 before = frames - timeStep, buttons = gInput & 0x300;
+      s32 left = (s32)(gUnknown_03005034 - timeStep), seen = sioId;
+
+      if (gStageCamera.unk26 & 4) {
+        if (buttons == 0x300) seen = sioId != 3 ? 3 : 2;
+        else if (buttons == 0x200) seen = sioId == 0 ? 1 : 0;
+        else if (buttons == 0x100) seen = sioId < 2 ? 2 : 1;
+      }
+      round = TIME_IF(ROUND_MAIN_MULTI, TRUE) | TIME_IF(ROUND_MAIN_HUNT, gGameMode > 3)
+          | TIME_IF(ROUND_MAIN_TURN9, (frames & ~0x1FF) != (before & ~0x1FF))
+          | TIME_IF(ROUND_MAIN_TURN12, (frames & ~0xFFF) != (before & ~0xFFF))
+          | TIME_IF(ROUND_MAIN_TURN6, (frames & ~0x3F) != (before & ~0x3F))
+          | TIME_IF(ROUND_MAIN_WATCHING, gStageCamera.unk26 & 4) | TIME_IF(ROUND_MAIN_BOTH, buttons == 0x300)
+          | TIME_IF(ROUND_MAIN_IS_FOURTH, sioId == 3) | TIME_IF(ROUND_MAIN_LEFT, buttons & 0x200)
+          | TIME_IF(ROUND_MAIN_IS_FIRST, sioId == 0) | TIME_IF(ROUND_MAIN_RIGHT, buttons & 0x100)
+          | TIME_IF(ROUND_MAIN_IS_LATE, sioId > 1) | TIME_IF(ROUND_MAIN_LINKED, (gMultiplayerConnections >> seen) & 1)
+          | TIME_IF(ROUND_MAIN_WAITING, gUnknown_03004FE0 != 0) | TIME_IF(ROUND_MAIN_OVER, gStageFlags & 1)
+          | TIME_IF(ROUND_MAIN_COUNTDOWN, gStageFlags & 4) | TIME_IF(ROUND_MAIN_TIME_UP, left <= 0)
+          | TIME_IF(ROUND_MAIN_TEN_MINUTES, gUnknown_03005034 + timeStep > 0x8CA0);
+      TIME_WALK(roundMainRuns, roundAt, round, 0x196225);
+    }
+#endif
 
     if (gGameMode > 3) {
       if ((frames & ~0x1FF) != ((frames - timeStep) & ~0x1FF)) {
@@ -1001,6 +1030,7 @@ void Task_GameStageMain(void) {
     } else {
       gStageFlags |= 1;
       CreateMultiplayerFinishHandler();
+      TIME_WALK(roundMainRuns, roundAt, round);
     }
   } else {
     gUnknown_03005034 += timeStep;
@@ -1030,6 +1060,7 @@ void Task_GameStageMain(void) {
     } else {
       gStageFlags |= 1;
       CreateMultiplayerFinishHandler();
+      TIME_WALK(roundMainRuns, roundAt, round);
     }
   }
 }
