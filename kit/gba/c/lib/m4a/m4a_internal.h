@@ -38,7 +38,15 @@
 #define SOUND_MODE_DA_BIT       0x00B00000
 #define SOUND_MODE_DA_BIT_SHIFT 20
 
+// each game's own channels, volume and rate, a value its proof/libraries.json gives as it gives the number of its
+// players (#3082)
+#ifdef MATCHING
+#define DEFAULT_SOUND_MODE ((u32)gDefaultSoundMode)
+#elif defined(ADDRESS_gDefaultSoundMode)
+#define DEFAULT_SOUND_MODE ADDRESS_gDefaultSoundMode
+#else
 #define DEFAULT_SOUND_MODE (SOUND_MODE_DA_BIT_8 | SOUND_MODE_FREQ_10512 | (15 << SOUND_MODE_MASVOL_SHIFT) | (5 << SOUND_MODE_MAXCHN_SHIFT))
+#endif
 
 #define TONEDATA_TYPE_CGB 0x07
 #define TONEDATA_TYPE_FIX 0x08
@@ -377,6 +385,7 @@ extern const u8 gCgb3Vol[];
 
 #ifdef MATCHING
 extern char gNumMusicPlayers[];
+extern char gDefaultSoundMode[];
 extern char gMaxLines[];
 #endif
 

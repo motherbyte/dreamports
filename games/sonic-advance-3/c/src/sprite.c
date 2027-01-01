@@ -1,200 +1,304 @@
-// Sprites as the engine runs them, as the JavaScript version's sprite.js has them: a sprite keeps its frame's number
-// rather than its address, the frame's flips are in the top two bits of its OAM index, and its palette command copies
-// every colour it names. The scripts and frames are the ROM's sprite tables, at 0x083314F0 (0x080003B8 loads the
-// address).
-
+// Sprites and their animations.
+#include "animation.h"
 #include "core.h"
+#include "sprite.h"
+#include "time.h"
 
-#define TABLES 0x3314F0u
-enum { ANIMATIONS = 0, DIMENSIONS = 1, OAM_DATA = 2, PALETTES = 3, TILES_4BPP = 4, TILES_8BPP = 5 };
-enum { RUNNING = 1, ANIM_CHANGED = -1, ENDED = 0 };
-#define ANIM_OVER 0x4000u
-#define NO_TILES (1u << 19)
-#define NEW_FRAME (1u << 26)
+// A frame's size or offset, a halfword, read by the original's load at `pc` (in Thumb code). A sprite made in memory
+// a finished task left still has that one's frame until its animation gives it one, and the pointer can lead where the
+// console has no memory, where the load reads the code after it (kit/gba/c/README.md, Where the console has no memory).
+#ifdef MATCHING
+#define FRAME_SIZE(at, pc) (*(at))
+#else
+#include "bus.h"
+#define FRAME_SIZE(at, pc) ((u16)gba_load16((u32)(at), (pc) | 1))
+#endif
 
-static const uint8_t OBJ_SIZES[12][2] = {
-  {8, 8}, {16, 16}, {32, 32}, {64, 64}, {16, 8}, {32, 8}, {32, 16}, {64, 32}, {8, 16}, {8, 32}, {16, 32}, {32, 64},
+/** The animation command that plays a sound: its number, then the sound's. */
+struct ACmdPlaySoundEffect {
+  /* 0x00 */ s32 cmdId;
+  /* 0x04 */ u16 songId;
 };
 
-static uint32_t table(int field) { return rom_ptr(TABLES + field * 4); }
+/** How a sprite is turned, stretched and placed: TransformSprite's second value, as the player's sprite info starts. */
+struct SpriteTransform {
+  /* 0x00 */ s16 rotation;
+  /* 0x02 */ s16 scaleX;
+  /* 0x04 */ s16 scaleY;
+  /* 0x06 */ s16 x;
+  /* 0x08 */ s16 y;
+};
 
-void sprite_init(Sprite *s, uint32_t tiles, uint16_t anim, uint8_t variant, uint16_t oamFlags) {
-  memset(s, 0, sizeof *s);
-  s->tiles = tiles;
-  s->anim = anim;
-  s->variant = variant;
-  s->prevAnim = 0xFFFF;
-  s->prevVariant = 0xFF;
-  s->frameNum = -1;
-  s->animSpeed = 0x10;
-  s->oamFlags = oamFlags;
-}
+extern const s16 gSineTable[1280];
+s32 Div(s32 num, s32 denom);
+void *memcpy(void *dest, const void *src, unsigned long n);
+// the eighth of the turn each octant starts at, by whether x and y are below zero and which is larger, and in its
+// lowest bit whether the angle counts back from the eighth's end
+extern const u8 sOctantEighths[8];
 
-// the animation commands, by their negative ids (animCmdTable)
-static int command(Sprite *s, uint32_t at) {
-  switch (rom_s32(at)) {
-    case -1: {   // GetTiles
-      s->animCursor += 3;
-      int32_t index = rom_s32(at + 4);
-      uint32_t count = rom_u32(at + 8);
-      if (s->frameFlags & NO_TILES) return RUNNING;
-      if (index < 0) queue_graphics(table(TILES_8BPP) + (uint32_t)(index * 64), s->tiles, (count * 64) & 0xFFFF);
-      else queue_graphics(table(TILES_4BPP) + index * 32, s->tiles, (count * 32) & 0xFFFF);
-      return RUNNING;
-    }
-    case -2: {   // GetPalette
-      s->animCursor += 3;
-      uint32_t from = table(PALETTES) + rom_s32(at + 4) * 32, count = rom_u16(at + 8), insert = rom_u16(at + 10);
-      for (uint32_t i = 0; i < count; i++) c.objPalette[(s->palId * 16 + insert + i) & 0xFF] = rom_u16(from + i * 2);
-      c.flags |= FLAGS_UPDATE_OBJ_PALETTES;
-      return RUNNING;
-    }
-    case -3: s->animCursor = (uint16_t)(s->animCursor - rom_s32(at + 4)); return RUNNING;   // JumpBack
-    case -4: s->frameFlags |= ANIM_OVER; return ENDED;                                     // End
-    case -5: s->animCursor += 2; play_song(rom_u16(at + 4)); return RUNNING;               // PlaySoundEffect
-    case -6: {                                                                             // AddHitbox
-      s->animCursor += 3;
-      Hitbox *box = &s->hitboxes[rom_u32(at + 4) & 15];
-      int8_t l = (int8_t)rom_u8(at + 8), t = (int8_t)rom_u8(at + 9), r = (int8_t)rom_u8(at + 10), b = (int8_t)rom_u8(at + 11);
-      *box = (Hitbox){ rom_s32(at + 4), l, t, r, b };
-      if (l == r && t == b) box->index = -1;
-      else {
-        if (s->frameFlags & SPRITE_Y_FLIP) { box->top = (int8_t)-b; box->bottom = (int8_t)-t; }
-        if (s->frameFlags & SPRITE_X_FLIP) { box->left = (int8_t)-r; box->right = (int8_t)-l; }
-      }
-      return RUNNING;
-    }
-    case -7:                                                                               // TranslateSprite
-      s->animCursor += 2;
-      s->x = (int16_t)(s->x + rom_s16(at + 4));
-      s->y = (int16_t)(s->y + rom_s16(at + 6));
-      return RUNNING;
-    case -8: s->animCursor += 3; return RUNNING;
-    case -9:                                                                               // SetIdAndVariant
-      s->animCursor += 2;
-      s->anim = (uint16_t)rom_u16(at + 4);
-      s->prevVariant = 0xFF;
-      s->variant = (uint8_t)rom_u16(at + 6);
-      return ANIM_CHANGED;
-    case -10: s->animCursor += 4; return (int)at;                                          // its own address ends the frame's commands
-    case -11: s->animCursor += 2; s->frameFlags = (s->frameFlags & ~SPRITE_PRIORITY) | rom_u32(at + 4) << 12; return RUNNING;
-    case -12: s->animCursor += 2; s->oamFlags = (uint16_t)(rom_u32(at + 4) << 6); return RUNNING;
-    default: s->frameFlags |= ANIM_OVER; return ENDED;   // a command the game's screens never use so far
+/** AngleTo, 0x080BEF84: the angle, of the sine
+ *  table's 1024, from the origin to the point (x, y), or -1 at the origin itself. The smaller side over the larger,
+ *  halved, gives a fraction of an eighth of the turn, and the octant the point is in, counted from the table the
+ *  original keeps, says which eighth and whether it counts back from the eighth's end. */
+s16 AngleTo(s16 x, s16 y) {
+  s16 fraction;
+  s32 result;
+  u8 octant = 0;
+  u8 eighths[8];
+#ifndef MATCHING
+  int divided = 0;
+#endif
+
+  memcpy(eighths, sOctantEighths, sizeof(eighths));
+#ifndef MATCHING
+  {
+    // memcpy's byte by byte copy of the 8 bytes, from the cartridge to the stack
+    int k;
+    TIME(0x080BEF84, 0x080BEF9A, 0x080CA029u);
+    TIME(0x080CA028, 0x080CA032, 0x080CA069u);
+    TIME(0x080CA068, 0x080CA072, 0x080CA075u);
+    for (k = 0; k < 8; k++) TIME(0x080CA074, 0x080CA080, k < 7 ? 0x080CA075u : 0x080CA083u, ROM, IW);
+    TIME(0x080CA082, 0x080CA084, BACK);
   }
-}
+#endif
 
-static uint32_t script_of(const Sprite *s) { return rom_ptr(rom_ptr(table(ANIMATIONS) + s->anim * 4) + s->variant * 4); }
-
-/** 0x080BF0C4, UpdateSpriteAnimation: 1 while the animation runs, 0 once it has ended. */
-int update_sprite(Sprite *s) {
-  if (s->prevVariant != s->variant || s->prevAnim != s->anim) {
-    s->prevVariant = s->variant;
-    s->prevAnim = s->anim;
-    s->animCursor = 0;
-    s->qAnimDelay = 0;
-    s->frameFlags &= ~ANIM_OVER;
-  }
-  if (s->frameFlags & ANIM_OVER) return ENDED;
-  if (s->qAnimDelay > 0) {
-    s->qAnimDelay = (int16_t)(s->qAnimDelay - s->animSpeed * 16);
-    return RUNNING;
-  }
-  uint32_t script = script_of(s);
-  for (uint32_t at = script + s->animCursor * 4; rom_s32(at) < 0; at = script + s->animCursor * 4) {
-    int result = command(s, at);
-    if (result == RUNNING) continue;
-    if (result != ANIM_CHANGED) return result;
-    script = script_of(s);
-    s->animCursor = 0;
-  }
-  uint32_t at = script + s->animCursor * 4;
-  s->qAnimDelay = (int16_t)(s->qAnimDelay + (rom_s32(at) << 8) - s->animSpeed * 0x10);
-  s->frameNum = rom_s32(at + 4);
-  s->frameFlags |= NEW_FRAME;
-  s->animCursor += 2;
-  return RUNNING;
-}
-
-static uint32_t dimensions_of(const Sprite *s) {
-  uint32_t n = (uint32_t)s->frameNum;
-  return rom_ptr(table(DIMENSIONS) + s->anim * 4) + (n >> 28 == 0 ? n * 12 : (n & 0xFFFFFFF) * 16);
-}
-
-/** 0x080BFFB4, DisplaySprite: the sprite's frame into OAM at (x, y), if any of it is on screen. */
-void display_sprite(Sprite *s) {
-  if (s->frameNum == -1) return;
-  uint32_t d = dimensions_of(s), ff = s->frameFlags;
-  uint32_t oamIndex = rom_u16(d), pieces = rom_u16(d + 2);
-  int w = (int)rom_u16(d + 4), h = (int)rom_u16(d + 6), x = s->x, y = s->y;
-  uint32_t attr0 = 0, attr1 = 0, yFlip = 0, xFlip = 0;
-  if (ff & SPRITE_ROT_SCALE_ENABLE) {
-    attr0 |= 0x100;
-    attr1 |= (ff & SPRITE_ROT_SCALE) << 9;
-    if (ff & SPRITE_DOUBLE_SIZE) {
-      x -= w >> 1;
-      y -= h >> 1;
-      w *= 2;
-      h *= 2;
-      attr0 |= 0x200;
-    }
+  TIME(0x080BEF9C, 0x080BEFAA, (x | y) == 0 ? 0x080BEFADu : 0x080BEFB9u);
+  if ((x | y) == 0) {
+    result = -1;
+    TIME(0x080BEFAC, 0x080BEFB0, 0x080BF03Bu);
+    TIME(0x080BF03A, 0x080BF040, BACK);
   } else {
-    y -= ff & SPRITE_Y_FLIP ? h - rom_s16(d + 10) : rom_s16(d + 10);
-    x -= ff & SPRITE_X_FLIP ? w - rom_s16(d + 8) : rom_s16(d + 8);
-    yFlip = ((ff >> 11) & 1) != (oamIndex >> 15);
-    xFlip = ((ff >> 10) ^ (oamIndex >> 14)) & 1;
-  }
-  if (w != 0 && !(x + w >= 0 && x <= SCREEN_W && y + h >= 0 && y <= SCREEN_H)) return;
-  attr0 |= (ff & SPRITE_OBJ_MODE) << 3;
-  uint32_t attr2 = (ff & SPRITE_PRIORITY) >> 2 | (uint32_t)s->palId << 12;
-  uint32_t oamData = rom_ptr(table(OAM_DATA) + s->anim * 4), order = (s->oamFlags & 0x7C0) >> 6;
-  for (uint32_t i = 0; i < pieces; i++) {
-    int k = alloc_oam(order);
-    if (k < 0) return;
-    if (i == 0) s->oamBaseIndex = k;
-    uint32_t src = oamData + ((oamIndex & 0x3FFF) + i) * 6;
-    uint32_t a0 = rom_u16(src), a1 = rom_u16(src + 2), a2 = rom_u16(src + 4);
-    int sprX = (int)(a1 & 0x1FF), sprY = (int)(a0 & 0xFF);
-    a1 &= 0xFE00;
-    a0 &= 0xFE00;
-    if (yFlip || xFlip) {
-      const uint8_t *size = OBJ_SIZES[((a0 & 0xC000) >> 12) | ((a1 & 0xC000) >> 14)];
-      if (yFlip) {
-        a1 ^= 0x2000;
-        sprY = h - size[1] - sprY;
+    TIME(0x080BEFB8, 0x080BEFBA, x > 0 ? 0x080BEFC5u : 0x080BEFBDu);
+    if (x <= 0) {
+      x = -x;
+      octant = 4;
+      TIME(0x080BEFBC, 0x080BEFC2, 0x080BEFC5u);
+    }
+    TIME(0x080BEFC4, 0x080BEFC6, y > 0 ? 0x080BEFD5u : 0x080BEFC9u);
+    if (y <= 0) {
+      y = -y;
+      octant += 2;
+      TIME(0x080BEFC8, 0x080BEFD2, 0x080BEFD5u);
+    }
+    TIME(0x080BEFD4, 0x080BEFDE, x < y ? 0x080BEFF5u : 0x080BEFE1u);
+    if (x >= y) {
+      y *= 128;
+      TIME(0x080BEFE0, 0x080BEFE6, x != 0 ? 0x080BEFEDu : 0x080BEFE9u);
+      if (x == 0) {
+        fraction = y;
+        TIME(0x080BEFE8, 0x080BEFEA, 0x080BF013u);
+      } else {
+        fraction = y / x;
+        TIME(0x080BEFEC, 0x080BEFF2, 0x080BF00Bu);
+        TIME(0x080BF00A, 0x080BF00C, 0x080C85D9u);
+#ifndef MATCHING
+        gba_clock_divsi3(0x080C85D8, y, x, BACK);
+        divided = 1;
+#endif
       }
-      if (xFlip) {
-        a1 ^= 0x1000;
-        sprX = w - size[0] - sprX;
+    } else {
+      octant += 1;
+      x *= 128;
+      TIME(0x080BEFF4, 0x080BF000, y != 0 ? 0x080BF007u : 0x080BF003u);
+      if (y == 0) {
+        fraction = x;
+        TIME(0x080BF002, 0x080BF004, 0x080BF013u);
+      } else {
+        fraction = x / y;
+        TIME(0x080BF006, 0x080BF00C, 0x080C85D9u);
+#ifndef MATCHING
+        gba_clock_divsi3(0x080C85D8, x, y, BACK);
+        divided = 1;
+#endif
       }
     }
-    a0 = ((a0 + ((uint32_t)(y + sprY) & 0xFF)) & 0xFFFF) | attr0;
-    a1 = ((a1 + ((uint32_t)(x + sprX) & 0x1FF)) & 0xFFFF) | attr1;
-    a2 = (a2 | attr2) & 0xFFFF;
-    if (a0 & 0x2000) a2 = (a2 + (a2 & 0x3FF)) & 0xFFFF;
-    a2 = (a2 + ((s->tiles - OBJ_VRAM) >> 5)) & 0xFFFF;
-    oam_malloc[k * 4] = (uint16_t)a0;
-    oam_malloc[k * 4 + 1] = (uint16_t)a1;
-    oam_malloc[k * 4 + 2] = (uint16_t)a2;
-  }
-  // a frame whose tiles are listed one by one (frameNum's top bits): those tiles, the first time it shows
-  if ((uint32_t)s->frameNum >> 28 == 1 && (ff & NEW_FRAME)) {
-    s->frameFlags &= ~NEW_FRAME;
-    uint32_t word = rom_u32(d + 12), count = word >> 24;
-    uint32_t list = rom_ptr(TABLES + 0x18) + (word & 0xFFFFFF) * 4;
-    int32_t first = rom_s32(list);
-    uint32_t size = first >= 0 ? 32 : 64, tiles = table(first >= 0 ? TILES_4BPP : TILES_8BPP);
-    uint32_t from = tiles + (uint32_t)first * size, dest = s->tiles, total = size;
-    list += 4;
-    for (uint32_t i = 1; i < count; i++, list += 4) {
-      uint32_t at = tiles + (uint32_t)rom_s32(list) * size;
-      if (from + total == at) total += size;
-      else {
-        queue_graphics(from, dest, total);
-        dest += total;
-        total = size;
-        from = at;
-      }
+#ifndef MATCHING
+    // after the division its result is made a halfword, and the octant's entry read from the stack
+    if (divided) TIME(0x080BF00E, 0x080BF01E, (eighths[octant] & 1) ? 0x080BF021u : 0x080BF02Du, IW);
+    else TIME(0x080BF012, 0x080BF01E, (eighths[octant] & 1) ? 0x080BF021u : 0x080BF02Du, IW);
+#endif
+
+    if (eighths[octant] & 1) {
+      fraction = 128 - fraction;
+      TIME(0x080BF020, 0x080BF02A, 0x080BF02Du);
     }
-    queue_graphics(from, dest, total);
+
+    {
+      s32 start = eighths[octant] * 128;
+      fraction += start;
+      result = ((u32)(fraction << 22) >> 22);
+    }
+    TIME(0x080BF02C, 0x080BF040, BACK, IW);
   }
+
+  return result;
+}
+
+/** The halfword of the turn and stretch values `which` (0 to 3) of set `set` in the OAM buffer. */
+#define AFFINE_PARAM(set, which) (*(s16 *)&gOamBuffer[(set) * 4 + (which)].fractional)
+
+/** SetAffineParams, 0x080BF4AC, Sonic Advance 2's sub_8005858 as the decompilation names it: the console's turn and
+ *  stretch values of set `set`, for a turn of `angle`, of the sine table's 1024, and the stretches `scaleX` and
+ *  `scaleY`, in 256ths. */
+void SetAffineParams(u16 angle, s16 scaleX, s16 scaleY, u16 set) {
+  s16 *param = &AFFINE_PARAM(set, 0);
+  s16 res;
+
+  res = Div(0x10000, scaleX);
+  param[0 * 4] = ((gSineTable[angle + 256] >> 6) * res) >> 8;
+
+  res = Div(0x10000, scaleX);
+  param[1 * 4] = ((gSineTable[angle] >> 6) * res) >> 8;
+
+  res = Div(0x10000, scaleY);
+  param[2 * 4] = ((-gSineTable[angle] >> 6) * res) >> 8;
+
+  res = Div(0x10000, scaleY);
+  param[3 * 4] = ((gSineTable[angle + 256] >> 6) * res) >> 8;
+}
+
+// (for the console's time: a division by the BIOS's stub at 0x080C719C, its swi and its way back)
+#ifdef MATCHING
+#define SPRITE_DIV_TIME(num, denom)
+#else
+#define SPRITE_DIV_TIME(num, denom)                                                                               \
+  do {                                                                                                            \
+    if (gba_clock_swi(0x080C719C, 6, (u32)(num), (u32)(denom), 0, NULL) == 0) TIME(0x080C719E, 0x080C719E, BACK); \
+  } while (0)
+#endif
+
+/** TransformSprite, 0x080BF56C: a sprite turned by its rotation and stretched by its two scales, its set of the
+ *  console's turn and stretch values worked out, and its place moved so it turns about its frame's own offset. */
+void TransformSprite(struct Sprite *s, struct SpriteTransform *transform) {
+  s16 *param;
+  const struct SpriteDimensions *dims;
+  s16 fromX, fromY;
+  u32 width, height;
+  s32 byX, byY;
+  // (the original keeps these on the stack, each read again every time it's used)
+  volatile s16 m0, m1, m2, m3;
+  volatile s16 cosine, sine;
+  volatile s16 scaleX, scaleY;
+  volatile s32 posX, posY;
+  volatile s16 none0, none1, none2, none3;
+  vu16 set;
+
+#ifndef MATCHING
+  // (for the console's time: where the sprite, its turn and stretch and its frame's sizes are; the original keeps its
+  // values on the stack, which is the fast work memory, and the console's turn and stretch values are there too)
+  u32 sAt = (u32)s, tAt = (u32)transform, dAt;
+  TIME(0x080BF56C, 0x080BF584, s->frameNum != (u32)-1 ? 0x080BF589 : 0x080BF587, sAt);
+  if (s->frameNum == (u32)-1) {
+    TIME(0x080BF586, 0x080BF586, 0x080BF7F7);
+    TIME(0x080BF7F6, 0x080BF804, BACK);
+  }
+#endif
+
+  if (s->frameNum == (u32)-1) return;
+
+  TIME(0x080BF588, 0x080BF58C, (s->frameNum >> 28) != 0 ? 0x080BF5AD : 0x080BF58F);
+  if ((s->frameNum >> 28) == 0) {
+    dims = &gRefSpriteTables->dimensions[s->anim][s->frameNum];
+    TIME(0x080BF58E, 0x080BF5A6, 0x080BF5C1, IW, sAt, (u32)gRefSpriteTables, (u32)&gRefSpriteTables->dimensions[s->anim]);
+  } else {
+    dims = (const struct SpriteDimensions *)((u8 *)gRefSpriteTables->dimensions[s->anim] + s->frameNum * 16);
+    TIME(0x080BF5AC, 0x080BF5BE, 0x080BF5C1, IW, sAt, (u32)gRefSpriteTables, (u32)&gRefSpriteTables->dimensions[s->anim]);
+  }
+#ifndef MATCHING
+  dAt = (u32)dims;
+#endif
+
+  set = s->frameFlags & 0x1F;
+  param = &AFFINE_PARAM(set, 0);
+
+  cosine = gSineTable[(transform->rotation & 0x3FF) + 256] >> 6;
+  sine = gSineTable[transform->rotation & 0x3FF] >> 6;
+  scaleX = transform->scaleX;
+  scaleY = transform->scaleY;
+
+  TIME(0x080BF5C0, 0x080BF628, 0x080C719D, sAt, IW, IW, tAt, ROM, IW, ROM, IW, tAt, IW, tAt, IW, IW);
+
+  // the console's values undo the stretch: one over each scale, turned
+#ifdef MATCHING
+  param[0 * 4] = (cosine * (s16)Div(0x10000, scaleX)) >> 8;
+  param[1 * 4] = (sine * (s16)Div(0x10000, scaleX)) >> 8;
+  param[2 * 4] = (-sine * (s16)Div(0x10000, scaleY)) >> 8;
+  param[3 * 4] = (cosine * (s16)Div(0x10000, scaleY)) >> 8;
+#else
+  {
+    // (each division's result goes through a halfword before it's multiplied)
+    s32 by;
+    SPRITE_DIV_TIME(0x10000, scaleX);
+    by = (s16)Div(0x10000, scaleX);
+    param[0 * 4] = (cosine * by) >> 8;
+    TIME(0x080BF62A, 0x080BF648, 0x080C719D, IW, (u32)by, IW, IW);
+    SPRITE_DIV_TIME(0x10000, scaleX);
+    by = (s16)Div(0x10000, scaleX);
+    param[1 * 4] = (sine * by) >> 8;
+    TIME(0x080BF64A, 0x080BF668, 0x080C719D, IW, (u32)by, IW, IW);
+    SPRITE_DIV_TIME(0x10000, scaleY);
+    by = (s16)Div(0x10000, scaleY);
+    param[2 * 4] = (-sine * by) >> 8;
+    TIME(0x080BF66A, 0x080BF68A, 0x080C719D, IW, (u32)by, IW, IW);
+    SPRITE_DIV_TIME(0x10000, scaleY);
+    by = (s16)Div(0x10000, scaleY);
+    param[3 * 4] = (cosine * by) >> 8;
+    TIME(0x080BF68C, 0x080BF6A8, transform->scaleX >= 0 ? 0x080BF6B1 : 0x080BF6AB, IW, (u32)by, IW, tAt, tAt);
+    if (transform->scaleX < 0) TIME(0x080BF6AA, 0x080BF6AE, 0x080BF6B1, IW);
+    TIME(0x080BF6B0, 0x080BF6BA, transform->scaleY >= 0 ? 0x080BF6C5 : 0x080BF6BD, tAt, tAt);
+    if (transform->scaleY < 0) TIME(0x080BF6BC, 0x080BF6C2, 0x080BF6C5, IW);
+  }
+#endif
+
+  // the sprite's own turn and stretch, by the scales' sizes, to move its place by
+  if (transform->scaleX < 0) scaleX = -transform->scaleX;
+  if (transform->scaleY < 0) scaleY = -transform->scaleY;
+  m0 = (cosine * scaleX) >> 8;
+  m1 = (-sine * scaleX) >> 8;
+  m2 = (sine * scaleY) >> 8;
+  m3 = (cosine * scaleY) >> 8;
+
+  none0 = 0x100;
+  none1 = 0;
+  none2 = 0;
+  none3 = 0x100;
+
+  posX = transform->x;
+  posY = transform->y;
+
+  TIME(0x080BF6C4, 0x080BF756, transform->scaleX <= 0 ? 0x080BF771 : 0x080BF759, IW, IW, (u32)scaleX, IW, IW, IW,
+       (u32)scaleX, IW, IW, IW, (u32)scaleY, IW, IW, IW, (u32)scaleY, IW, IW, IW, IW, IW, tAt, tAt);
+
+  // the frame's offset, from its other side when it's flipped
+  if (transform->scaleX > 0) {
+    fromX = dims->offsetX;
+    width = dims->width;
+    TIME(0x080BF758, 0x080BF75C, 0x080BF77D, dAt, dAt);
+  } else {
+    s32 w = dims->width;
+    fromX = w - dims->offsetX;
+    width = w;
+    TIME(0x080BF770, 0x080BF77A, 0x080BF77D, dAt, dAt);
+  }
+  TIME(0x080BF77C, 0x080BF782, transform->scaleY <= 0 ? 0x080BF78B : 0x080BF785);
+  if (transform->scaleY > 0) {
+    fromY = dims->offsetY;
+    height = dims->height;
+    TIME(0x080BF784, 0x080BF788, 0x080BF797, dAt, dAt);
+  } else {
+    s32 h = dims->height;
+    fromY = h - dims->offsetY;
+    height = h;
+    TIME(0x080BF78A, 0x080BF794, 0x080BF797, dAt, dAt);
+  }
+
+  byX = m0 * (fromX - width / 2) + m1 * (fromY - height / 2) + ((width / 2) << 8);
+  posX -= byX >> 8;
+  byY = m2 * (fromX - width / 2) + m3 * (fromY - height / 2) + ((height / 2) << 8);
+  posY -= byY >> 8;
+
+  s->x = posX;
+  s->y = posY;
+  TIME(0x080BF796, 0x080BF7F4, 0x080BF7F7, IW, (u32)m0, IW, (u32)m1, IW, (u32)m2, IW, (u32)m3, sAt, sAt);
+  TIME(0x080BF7F6, 0x080BF804, BACK);
 }

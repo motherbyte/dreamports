@@ -1,0 +1,87 @@
+{
+  "about": "What of Sonic Advance 3 (USA)'s cartridge nothing can reach, each with why (docs/STANDARD.md#done)",
+  "code": [],
+  "content": [],
+  "ways": [
+    [
+      "08092446",
+      "taken",
+      "The bne at 08092446 is reached only when 0809243E finds 0x4D in the byte at 0x1A of one of the name's letters that are written, r4 plus 0x1DC and 0x28 more for each, and is taken when the halfword at 0xC, its animation, isn't 0x404. What writes a letter of the name gives it 0x404 or 0x405, the halfwords at 080D70CC and 080D70D4, and with 0x405 the byte is 13 at most: 08092A0C stores 0 to 11 with it at 08092AD2, and the other mark's 08092B34 6 to 10. The screen's start takes the letters from the save at 08091DE0, with 0x405 for those of 0x100 or more, and 08000D68, which every save goes through before it's written, puts 0xF1 in place of any over 0x10D but 0xFFFF, the name's end, so those give 0 to 13. 08092994 moves a letter's two values together, and no script of the 14 variants of animation 0x405, or the 256 of 0x404, has a command other than those for tiles, colours, a frame, going back and the end, none of which writes either. So 0x4D always comes with 0x404, and the bne at 08092446 is never taken."
+    ],
+    [
+      "08092532",
+      "not taken",
+      "The branch at 08092532 goes by the flags the instruction at 08092530 sets from what, on every way into it the function's code allows, worked out across the function from 08092308, with what it reads from the cartridge at 080D70E4 to 080D711B and what it keeps on its own stack, can only send it one way, so it's never not taken."
+    ],
+    [
+      "08092560",
+      "not taken",
+      "080924F8 and 080924FA store 0xBA at r4 plus 0x3C, the cursor's place across, and nothing from there to 08092550 writes it: 08092514 and 08092526 write r4 plus 0x40 and 08092518 and 08092520 r4 plus 0x12. So 08092550 to 0809255A make r5 (0xBA minus 0x1A) shifted right by 4, 10, the first time, and one less each time 08092594 takes 0x10 off it, which it does only when a pair of the 14 pairs of halfwords at 080D70E4, each a column and a row of the letters with no letter, whose columns are only 6, 8, 9 and 10 has r5 in its column and r6, set at 0809254E and not written again, in its row. The pairs with column 10 have the rows 6, 9, 12, 15, 18 and 21, those with 9 the rows 6 and 15, and those with 8 the rows 1, 3 and 5, so r5 comes to 8 at the lowest. r8 is the first pair's column, 6, so the bne at 08092560 is never not taken."
+    ],
+    [
+      "080925EE",
+      "taken",
+      "The branch at 080925EE goes by the flags the instruction at 080925EC sets from what, on every way into it the function's code allows, worked out across the function from 08092308, with what it reads from the cartridge at 080D70E4 to 080D711B and what it keeps on its own stack, can only send it one way, so it's never taken."
+    ],
+    [
+      "0809261E",
+      "not taken",
+      "080925B2 and 080925B4 store 0x1A at r4 plus 0x3C, the cursor's place across, and nothing from there to 0809260E writes it: 080925D2 and 080925E2 write r4 plus 0x40 and 080925D4 and 080925DC r4 plus 0x12. So 0809260E to 08092618 make r5 (0x1A minus 0x1A) shifted right by 4, 0, the first time. r8 is the first column of the 14 pairs of halfwords at 080D70E4, each a column and a row of the letters with no letter, whose columns are only 6, 8, 9 and 10, 6, so the bne at 0809261E is taken then, and as its own entries show, the beq at 08092654 is too and the beq at 08092660 isn't, so there is no second time."
+    ],
+    [
+      "08092642",
+      "not taken",
+      "r5 is 0 here, as the entry for 0809261E shows, and 0809263A to 0809263E read a column of the 14 pairs of halfwords at 080D70E4, each a column and a row of the letters with no letter, whose columns are only 6, 8, 9 and 10, as r3 is 1 to 13 from 08092630 and the bhi at 08092638 not taken. None is 0, so the bne at 08092642 is never not taken."
+    ],
+    [
+      "08092654",
+      "not taken",
+      "As the bne at 0809261E and the one at 08092642 are always taken, the only way to 08092650 is the bhi at 08092638, taken, which r3 going up by 1 from 0 at 0809261A takes with 14. Nothing writes r3 before the cmp with 14 at 08092652, so the beq at 08092654 is never not taken."
+    ],
+    [
+      "08092660",
+      "taken",
+      "08092650 sets r2 to 1, and the beq at 08092654, always taken, leaves it, so the cmp with 0 at 0809265E never finds 0 and the beq at 08092660 is never taken."
+    ],
+    [
+      "08092E82",
+      "not taken",
+      "08092E50 and 08092E52 store 0x1A at r5 plus 0x3C, the cursor's place across, and nothing from there to 08092E72 writes memory. So 08092E72 to 08092E7C make r4 (0x1A minus 0x1A) shifted right by 4, 0, the first time. r8 is the first column of the 14 pairs of halfwords at 080D70E4, each a column and a row of the letters with no letter, whose columns are only 6, 8, 9 and 10, 6, so the bne at 08092E82 is taken then, and as their own entries show, the beq at 08092EB0 is too and the beq at 08092EC4 isn't, so there is no second time."
+    ],
+    [
+      "08092EA0",
+      "not taken",
+      "r4 is 0 here, as the entry for 08092E82 shows, and 08092E96 to 08092E9C read a column of the 14 pairs of halfwords at 080D70E4, each a column and a row of the letters with no letter, whose columns are only 6, 8, 9 and 10, as r3 is 1 to 13 from 08092E8C and the bhi at 08092E94 not taken. None is 0, so the bne at 08092EA0 is never not taken."
+    ],
+    [
+      "08092EB0",
+      "not taken",
+      "As the bne at 08092E82 and the one at 08092EA0 are always taken, the only way to 08092EAE is the bhi at 08092E94, taken, which r3 going up by 1 from 0 at 08092E7E takes with 14. So the cmp with 14 at 08092EAE always finds it, and the beq at 08092EB0 is never not taken."
+    ],
+    [
+      "08092EC4",
+      "taken",
+      "The beq at 08092EB0, always taken, goes to 08092EC0, which sets r7 to 1, and nothing else comes to 08092EC2, as 08092EB8 never runs. So the cmp with 0 there never finds 0 and the beq at 08092EC4 is never taken."
+    ],
+    [
+      "08092F02",
+      "not taken",
+      "08092ED0 and 08092ED2 store 0xBA at r5 plus 0x3C, the cursor's place across, and nothing from there to 08092EF2 writes memory. So 08092EF2 to 08092EFC make r4 (0xBA minus 0x1A) shifted right by 4, 10, the first time, and one less each time 08092F36 takes 0x10 off it, which it does only when a pair of the 14 pairs of halfwords at 080D70E4, each a column and a row of the letters with no letter, whose columns are only 6, 8, 9 and 10 has r4 in its column and sl, set at 08092EF0 and not written again, in its row. The pairs with column 10 have the rows 6, 9, 12, 15, 18 and 21, those with 9 the rows 6 and 15, and those with 8 the rows 1, 3 and 5, so r4 comes to 8 at the lowest. r8 is the first pair's column, 6, so the bne at 08092F02 is never not taken."
+    ],
+    [
+      "080BE33A",
+      "not taken",
+      "The branch at 080BE33A goes by the flags the instruction at 080BE338 sets from numbers in the code and what the branch at 080BE332 compared, in the run of instructions from 080BE336, which only that branch comes into, gone its one way, and no word of the cartridge points into, so it's never not taken."
+    ],
+    [
+      "080BE502",
+      "taken",
+      "The branch at 080BE502 goes by the flags the instruction at 080BE500 sets from what, on every way into it the function's code allows, worked out across the function from 080BE308, with what it reads from the cartridge at 082B4F60 to 082B4F7F and what it keeps on its own stack, can only send it one way, so it's never taken."
+    ],
+    [
+      "080BE7D2",
+      "taken",
+      "The branch at 080BE7D2 goes by the flags the instruction at 080BE7D0 sets from what, on every way into it the function's code allows, worked out across the function from 080BE308, with what it reads from the cartridge at 082B4F60 to 082B4F7F and what it keeps on its own stack, can only send it one way, so it's never taken."
+    ]
+  ]
+}

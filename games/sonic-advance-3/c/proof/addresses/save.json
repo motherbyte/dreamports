@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "gLoadedSaveGame": "03000530",
+    "gSaveSectorData": "03000CF0",
+    "gLastWrittenSaveGame": "03000980",
+    "ReadFlash": "080C6A99"
+  }
+}

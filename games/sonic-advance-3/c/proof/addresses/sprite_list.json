@@ -1,0 +1,13 @@
+{
+  "addresses": {
+    "iwram_end": "03006C4C",
+    "gOamMallocCopiedOrder": "03003B80",
+    "gOamFreeIndex": "03002C00",
+    "gOamMallocOrders_StartIndex": "03002B50",
+    "gOamMallocBuffer": "03003750",
+    "gOamMallocOrders_EndIndex": "03006210",
+    "gOamBuffer": "03006240",
+    "gOamFirstPausedIndex": "03003F90",
+    "gOamShapesSizes": "082B4F60"
+  }
+}

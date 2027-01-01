@@ -1,0 +1,22 @@
+{
+  "addresses": {
+    "sNameEntryBanner": "080D703C",
+    "sNameEntryTitles": "080D7044",
+    "sNameEntryArrows": "080D70A4",
+    "sNameEntryMenu": "080D70AC",
+    "sNameEntryLit": "080D70B4",
+    "sNameEntryCursor": "080D70BC",
+    "sNameEntryBlank": "080D70C4",
+    "sNameEntryLetters": "080D70CC",
+    "sNameEntryMoreLetters": "080D70D4",
+    "sNameEntryMore": "080D70DC",
+    "sNameEntryHoles": "080D70E4",
+    "sNameEntryGlow": "080D711C",
+    "sNameEntryRows": "080D712C",
+    "sNameEntryCorners": "080D7142",
+    "sNameEntryTitleSpeeds": "080D6B48",
+    "CreateMultiPakConnectionCheck": "0808CD69",
+    "LaunchSinglePakConnect": "08000341",
+    "LaunchOptionsMenu": "0800035D"
+  }
+}
