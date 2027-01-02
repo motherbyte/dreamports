@@ -1,5 +1,5 @@
 {
-  "about": "Two GBAs linked by cable, from power-on with nothing saved, through VS, the name input, the mode select and the lobby as in vs-2-players-round, to Race, the characters (Amy for the first player, Sonic for the second) and Zone 1 Act 1, the only act there is with nothing saved. Both run through the act: Amy falls behind, and Sonic reaches the goal first and wins. Then the results, which the first player ends with A, the continue screen with Yes, and the race menu again. At frame 4881 the second player's GBA looks for the packets before its own last one is whole, and draws Sonic from his last speed.",
+  "about": "Two GBAs linked by cable, from power-on with nothing saved, through VS, the name input, the mode select and the lobby as in vs-2-players-round, to Race, the characters (Amy for the first player, Sonic for the second) and Zone 1 Act 1, the only act there is with nothing saved. Both run through the act: Amy falls behind, and Sonic reaches the goal first and wins. Then the results, which the first player ends with A, the continue screen with No, and the title screen. At frame 4881 the second player's GBA looks for the packets before its own last one is whole, and draws Sonic from his last speed.",
   "start": "vs=2",
   "frames": 12500,
   "players": 2,
