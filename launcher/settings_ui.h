@@ -89,7 +89,8 @@ typedef enum dp_settings_action {
   DP_SETTINGS_ACT_MENU_VOL_SET = 61,
   DP_SETTINGS_ACT_TOUCH_OPACITY_SET = 62,
   DP_SETTINGS_ACT_DEADZONE_SET = 63,
-  DP_SETTINGS_ACT_CHECK_UPDATES = 64
+  DP_SETTINGS_ACT_CHECK_UPDATES = 64,
+  DP_SETTINGS_ACT_REFRESH_HZ_SET = 65
 } dp_settings_action;
 
 /** Optional callback that refreshes the Catalog underlay (and optional bare underlay without labels) after look changes. */
@@ -134,6 +135,7 @@ typedef struct dp_settings_view {
   int menu_vol_explicit;  /* 1 when menu_sound_volume is explicitly populated */
   int display_filter;     /* 0=Sharp, 1=LCD, 2=CRT */
   int perf_hud;           /* 0=Off, 1=FPS, 2=Detailed */
+  int refresh_hz;         /* 0=60 Hz, 1=75 Hz, 2=120 Hz */
   int pad_style_override; /* 0=Auto, 1=Xbox, 2=PlayStation, 3=Nintendo */
   int stick_deadzone;     /* 5..40 (0 defaults to 22) */
   int rumble_level;       /* 0=Off, 1=Low, 2=High */
@@ -221,6 +223,7 @@ typedef struct dp_settings_ui {
   int last_menu_vol_pct;
   int last_display_filter;
   int last_perf_hud;
+  int last_refresh_hz;
   int last_pad_style;
   int last_stick_deadzone;
   int last_rumble_level;

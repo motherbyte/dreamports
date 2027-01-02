@@ -56,7 +56,8 @@ enum {
   STOP_DISP_PERF_HUD = 30,
   STOP_DISP_TOUCH_MODE = 31,
   STOP_DISP_TOUCH_HAPTICS = 32,
-  STOP_DISP_EDIT_TOUCH = 33
+  STOP_DISP_EDIT_TOUCH = 33,
+  STOP_DISP_REFRESH_HZ = 34
 };
 
 #define MAX_PAUSE_STOPS (32 + (int)DP_CATALOG_MAX_EXTRAS)
@@ -72,6 +73,7 @@ static const char *const SCOPE_LABS[2] = { "Global", "This game" };
 static const char *const ASPECT_LABS[3] = { "Original", "Integer", "Fill" };
 static const char *const FILTER_LABS[3] = { "Sharp", "LCD", "CRT" };
 static const char *const HUD_LABS[3] = { "Off", "FPS", "Detailed" };
+static const char *const REFRESH_LABS[3] = { "60 Hz", "75 Hz", "120 Hz" };
 static const char *const TMODE_LABS[3] = { "Auto", "On", "Off" };
 static const char *const HAPTICS_LABS[3] = { "Off", "Light", "Strong" };
 
@@ -783,13 +785,14 @@ static void compute_layout(const dp_pause_ui *ui, pause_layout *L) {
       }
     }
 
-    int d_rows[10];
+    int d_rows[12];
     int d_cnt = 0;
     if (!ui->size_settled) d_rows[d_cnt++] = STOP_RES_SCALE;
     d_rows[d_cnt++] = STOP_DISP_ASPECT;
     d_rows[d_cnt++] = STOP_DISP_FILTER;
     if (ui->display.can_fullscreen) d_rows[d_cnt++] = STOP_DISP_FULLSCREEN;
     d_rows[d_cnt++] = STOP_DISP_PERF_HUD;
+    d_rows[d_cnt++] = STOP_DISP_REFRESH_HZ;
     d_rows[d_cnt++] = STOP_DISP_TOUCH_MODE;
     if (ui->display.touch_mode != 2) {
       if (ui->display.can_touch_haptic) d_rows[d_cnt++] = STOP_DISP_TOUCH_HAPTICS;
@@ -1656,6 +1659,7 @@ void dp_pause_ui_set_display(dp_pause_ui *ui, const dp_pause_display_opts *opts)
   ui->display.fullscreen = opts->fullscreen ? 1 : 0;
   ui->display.can_fullscreen = opts->can_fullscreen ? 1 : 0;
   ui->display.perf_hud = clamp_int(opts->perf_hud, 0, 2);
+  ui->display.refresh_hz = clamp_int(opts->refresh_hz, 0, 2);
   ui->display.touch_mode = clamp_int(opts->touch_mode, 0, 2);
   ui->display.touch_haptics = clamp_int(opts->touch_haptics, 0, 2);
   ui->display.can_touch_haptic = opts->can_touch_haptic ? 1 : 0;
@@ -2019,6 +2023,12 @@ static void disp_seg_info(
       *out_opts = HUD_LABS;
       *out_count = 3;
       *out_active = clamp_int(ui->display.perf_hud, 0, 2);
+      break;
+    case STOP_DISP_REFRESH_HZ:
+      *out_label = "Refresh rate";
+      *out_opts = REFRESH_LABS;
+      *out_count = 3;
+      *out_active = clamp_int(ui->display.refresh_hz, 0, 2);
       break;
     case STOP_DISP_TOUCH_MODE:
       *out_label = "Touch controls";
@@ -2999,8 +3009,8 @@ static void render_sheet_contents(
       dp_font_draw_clipped(fb, fw, fh, rx, py + dp_font_line_top(DP_FONT_12_5, s->h),
                            s->w - 12, DP_FONT_12_5, hov ? pal->ink : pal->blue, rlbl);
     } else if (s->kind == STOP_DISP_ASPECT || s->kind == STOP_DISP_FILTER ||
-               s->kind == STOP_DISP_PERF_HUD || s->kind == STOP_DISP_TOUCH_MODE ||
-               s->kind == STOP_DISP_TOUCH_HAPTICS) {
+               s->kind == STOP_DISP_PERF_HUD || s->kind == STOP_DISP_REFRESH_HZ ||
+               s->kind == STOP_DISP_TOUCH_MODE || s->kind == STOP_DISP_TOUCH_HAPTICS) {
       if (hov) dp_ui_fill_rect(fb, fw, fh, sx, sy, s->w, s->h, pal->hover);
       if (!s->is_last_in_group) dp_ui_fill_rect(fb, fw, fh, sx, sy + s->h, s->w, 2, pal->line);
       const char *dlbl = "";
@@ -3597,6 +3607,10 @@ static int activate_stop(dp_pause_ui *ui, const pause_stop *s, int *out_extra_id
       ui->display.perf_hud = (ui->display.perf_hud + 1) % 3;
       emit_sound(ui, DP_UI_SND_TICK);
       return DP_PAUSE_ACT_PERF_HUD;
+    case STOP_DISP_REFRESH_HZ:
+      ui->display.refresh_hz = (ui->display.refresh_hz + 1) % 3;
+      emit_sound(ui, DP_UI_SND_TICK);
+      return DP_PAUSE_ACT_REFRESH_HZ;
     case STOP_DISP_TOUCH_MODE:
       ui->display.touch_mode = (ui->display.touch_mode + 1) % 3;
       emit_sound(ui, DP_UI_SND_TICK);
@@ -3867,8 +3881,8 @@ int dp_pause_ui_step_input(
             return DP_PAUSE_ACT_NONE;
           }
           if (s->kind == STOP_DISP_ASPECT || s->kind == STOP_DISP_FILTER ||
-              s->kind == STOP_DISP_PERF_HUD || s->kind == STOP_DISP_TOUCH_MODE ||
-              s->kind == STOP_DISP_TOUCH_HAPTICS) {
+              s->kind == STOP_DISP_PERF_HUD || s->kind == STOP_DISP_REFRESH_HZ ||
+              s->kind == STOP_DISP_TOUCH_MODE || s->kind == STOP_DISP_TOUCH_HAPTICS) {
             const char *dlbl = "";
             const char *const *dopts = NULL;
             int dcnt = 0, dact = 0;
@@ -3882,6 +3896,7 @@ int dp_pause_ui_step_input(
               if (s->kind == STOP_DISP_ASPECT) { ui->display.aspect_mode = sh; return DP_PAUSE_ACT_ASPECT; }
               if (s->kind == STOP_DISP_FILTER) { ui->display.display_filter = sh; return DP_PAUSE_ACT_FILTER; }
               if (s->kind == STOP_DISP_PERF_HUD) { ui->display.perf_hud = sh; return DP_PAUSE_ACT_PERF_HUD; }
+              if (s->kind == STOP_DISP_REFRESH_HZ) { ui->display.refresh_hz = sh; return DP_PAUSE_ACT_REFRESH_HZ; }
               if (s->kind == STOP_DISP_TOUCH_MODE) { ui->display.touch_mode = sh; return DP_PAUSE_ACT_TOUCH_MODE; }
               if (s->kind == STOP_DISP_TOUCH_HAPTICS) { ui->display.touch_haptics = sh; return DP_PAUSE_ACT_TOUCH_HAPTICS; }
             }
@@ -4080,12 +4095,13 @@ int dp_pause_ui_step_input(
       return DP_PAUSE_ACT_NONE;
     }
     if (cur->kind == STOP_DISP_ASPECT || cur->kind == STOP_DISP_FILTER ||
-        cur->kind == STOP_DISP_PERF_HUD || cur->kind == STOP_DISP_TOUCH_MODE ||
-        cur->kind == STOP_DISP_TOUCH_HAPTICS) {
+        cur->kind == STOP_DISP_PERF_HUD || cur->kind == STOP_DISP_REFRESH_HZ ||
+        cur->kind == STOP_DISP_TOUCH_MODE || cur->kind == STOP_DISP_TOUCH_HAPTICS) {
       int *field = &ui->display.aspect_mode;
       int act_id = DP_PAUSE_ACT_ASPECT;
       if (cur->kind == STOP_DISP_FILTER) { field = &ui->display.display_filter; act_id = DP_PAUSE_ACT_FILTER; }
       else if (cur->kind == STOP_DISP_PERF_HUD) { field = &ui->display.perf_hud; act_id = DP_PAUSE_ACT_PERF_HUD; }
+      else if (cur->kind == STOP_DISP_REFRESH_HZ) { field = &ui->display.refresh_hz; act_id = DP_PAUSE_ACT_REFRESH_HZ; }
       else if (cur->kind == STOP_DISP_TOUCH_MODE) { field = &ui->display.touch_mode; act_id = DP_PAUSE_ACT_TOUCH_MODE; }
       else if (cur->kind == STOP_DISP_TOUCH_HAPTICS) { field = &ui->display.touch_haptics; act_id = DP_PAUSE_ACT_TOUCH_HAPTICS; }
       int cur_v = clamp_int(*field, 0, 2);

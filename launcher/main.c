@@ -243,8 +243,11 @@ static void apply_host_global_prefs(dp_host *host, const dp_profile *profile, in
     int filt = profile->settings.display_filter;
     if (filt < 0 || filt > 2) filt = 0;
     dp_host_set_display_filter(host, (dp_display_filter)filt);
+    dp_host_set_refresh_hz(host, profile->settings.refresh_hz);
     dp_host_set_stick_deadzone(host, profile->settings.stick_deadzone);
     dp_host_set_rumble_level(host, profile->settings.rumble_level);
+  } else {
+    dp_host_set_refresh_hz(host, 60);
   }
   dp_ui_set_pad_style(effective_pad_style(dp_host_pad_style(host)));
 }
@@ -4325,6 +4328,7 @@ static void fill_settings_view(
     view->menu_sound_volume = profile->settings.menu_sound_volume;
     view->display_filter = profile->settings.display_filter;
     view->perf_hud = profile->settings.perf_hud;
+    view->refresh_hz = dp_profile_refresh_hz_index(profile->settings.refresh_hz);
     view->pad_style_override = profile->settings.pad_style_override;
     view->stick_deadzone = profile->settings.stick_deadzone;
     view->rumble_level = profile->settings.rumble_level;
@@ -5481,6 +5485,19 @@ static int run_settings_screen(
       char pnote[64];
       snprintf(pnote, sizeof pnote, "Performance HUD: %s", PLBL[pval]);
       dp_settings_ui_set_note(ui, pnote, 0);
+    } else if (act == DP_SETTINGS_ACT_REFRESH_HZ_SET) {
+      int rval = ui->out_value;
+      if (rval < 0 || rval > 2) rval = 0;
+      int hz = dp_profile_refresh_hz_from_index(rval);
+      if (use_profile) {
+        profile->settings.refresh_hz = hz;
+        schedule_settings_save(profile, 1);
+      }
+      dp_host_set_refresh_hz(host, hz);
+      play_ui_sound(host, look.menu_sounds, opts, DP_UI_SND_TICK);
+      char rnote[64];
+      snprintf(rnote, sizeof rnote, "Refresh rate: %d Hz", hz);
+      dp_settings_ui_set_note(ui, rnote, 0);
     } else if (act == DP_SETTINGS_ACT_PAD_STYLE_SET) {
       int sval = ui->out_value;
       if (sval < 0 || sval > 3) sval = 0;
@@ -6389,6 +6406,7 @@ static void sync_pause_display_opts(
   int is_game_scope,
   int display_filter,
   int perf_hud,
+  int refresh_hz,
   int touch_haptics,
   int game_speed
 ) {
@@ -6401,6 +6419,7 @@ static void sync_pause_display_opts(
   d.fullscreen = dp_host_fullscreen(host);
   d.can_fullscreen = dp_host_can_fullscreen();
   d.perf_hud = perf_hud;
+  d.refresh_hz = dp_profile_refresh_hz_index(refresh_hz);
   d.touch_mode = (int)opts->touch_mode;
   d.touch_haptics = touch_haptics;
   d.can_touch_haptic = dp_host_can_touch_haptic(host);
@@ -6434,6 +6453,7 @@ static int run_pause_sheet(
   int *io_game_speed,
   int *io_display_filter,
   int *io_perf_hud,
+  int *io_refresh_hz,
   int *io_touch_haptics,
   int speed_locked,
   unlock_hook_ctx *hud_ctx,
@@ -6519,9 +6539,11 @@ static int run_pause_sheet(
   int cur_speed = io_game_speed ? *io_game_speed : 100;
   int cur_filter = io_display_filter ? *io_display_filter : (use_profile ? profile->settings.display_filter : 0);
   int cur_perf = io_perf_hud ? *io_perf_hud : (use_profile ? profile->settings.perf_hud : 0);
+  int cur_refresh_hz = io_refresh_hz ? dp_profile_normalize_refresh_hz(*io_refresh_hz)
+    : (use_profile && profile ? dp_profile_normalize_refresh_hz(profile->settings.refresh_hz) : 60);
   int cur_haptics = io_touch_haptics ? *io_touch_haptics : (use_profile ? profile->settings.touch_haptics : 1);
   dp_pause_ui_set_speed(ui, cur_speed);
-  sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+  sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_refresh_hz, cur_haptics, cur_speed);
   /* only a finger on the game itself brings the touch buttons out, so this can't change while the sheet is open */
   dp_touch_rect in_room;
   ui->size_settled = dp_host_game_behind(host, opts->touch_mode, ui->base_game_w, ui->base_game_h, 0, 0, &in_room);
@@ -6810,7 +6832,7 @@ static int run_pause_sheet(
           schedule_settings_save(profile, 1);
         }
       }
-      sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+      sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_refresh_hz, cur_haptics, cur_speed);
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_OPACITY) {
       opts->touch_opacity = ui->touch_opacity;
@@ -6930,7 +6952,7 @@ static int run_pause_sheet(
       }
     } else if (act == DP_PAUSE_ACT_DISPLAY_SCOPE) {
       is_game_scope = ui->display.is_game_scope ? 1 : 0;
-      sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+      sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_refresh_hz, cur_haptics, cur_speed);
       dp_pause_ui_set_note(ui, is_game_scope ? "Editing display overrides for this game only." : "Editing global display settings.", 0);
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_DISPLAY_RESET) {
@@ -6945,17 +6967,20 @@ static int run_pause_sheet(
         opts->touch_opacity = dp_touch_clamp_opacity(profile->settings.touch_opacity);
         opts->touch_mode = (dp_touch_mode)profile->settings.touch_mode;
         cur_filter = profile->settings.display_filter;
+        cur_refresh_hz = dp_profile_normalize_refresh_hz(profile->settings.refresh_hz);
         if (io_display_filter) *io_display_filter = cur_filter;
+        if (io_refresh_hz) *io_refresh_hz = cur_refresh_hz;
         ui->display_scale = opts->display_scale;
         ui->integer_scale = opts->integer_scale;
         ui->touch_opacity = opts->touch_opacity;
         dp_pause_ui_set_volume(ui, (int)(opts->volume * 100.0f + 0.5f));
         dp_host_set_display_scale(host, opts->display_scale);
         dp_host_set_display_filter(host, (dp_display_filter)cur_filter);
+        dp_host_set_refresh_hz(host, cur_refresh_hz);
         dp_host_set_volume(host, opts->volume);
         dp_host_set_touch_opacity(host, opts->touch_opacity);
         dp_pause_ui_invalidate_bg(ui);
-        sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+        sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_refresh_hz, cur_haptics, cur_speed);
         dp_pause_ui_set_note(ui, "Reset per-game display overrides to global.", 0);
         play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_OFF);
       }
@@ -7004,6 +7029,21 @@ static int run_pause_sheet(
       if (use_profile) {
         profile->settings.perf_hud = cur_perf;
         schedule_settings_save(profile, 1);
+      }
+      play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
+    } else if (act == DP_PAUSE_ACT_REFRESH_HZ) {
+      cur_refresh_hz = dp_profile_refresh_hz_from_index(ui->display.refresh_hz);
+      if (io_refresh_hz) *io_refresh_hz = cur_refresh_hz;
+      dp_host_set_refresh_hz(host, cur_refresh_hz);
+      if (use_profile) {
+        if (is_game_scope && game_cfg) {
+          game_cfg->refresh_hz = cur_refresh_hz;
+          (void)dp_profile_save_game_config(profile, game_cfg, err, sizeof err);
+          ui->display.has_game_override = 1;
+        } else {
+          profile->settings.refresh_hz = cur_refresh_hz;
+          schedule_settings_save(profile, 1);
+        }
       }
       play_ui_sound(host, s_menu_sounds, opts, DP_UI_SND_TICK);
     } else if (act == DP_PAUSE_ACT_TOUCH_MODE) {
@@ -7138,13 +7178,16 @@ static int run_pause_sheet(
         ui->touch_opacity = opts->touch_opacity;
         if (use_profile && profile) {
           if (!is_game_scope) cur_filter = profile->settings.display_filter;
+          if (!is_game_scope) cur_refresh_hz = dp_profile_normalize_refresh_hz(profile->settings.refresh_hz);
           cur_perf = profile->settings.perf_hud;
           cur_haptics = profile->settings.touch_haptics;
           if (io_display_filter) *io_display_filter = cur_filter;
           if (io_perf_hud) *io_perf_hud = cur_perf;
+          if (io_refresh_hz) *io_refresh_hz = cur_refresh_hz;
           if (io_touch_haptics) *io_touch_haptics = cur_haptics;
+          dp_host_set_refresh_hz(host, cur_refresh_hz);
         }
-        sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_haptics, cur_speed);
+        sync_pause_display_opts(ui, host, opts, game_cfg, is_game_scope, cur_filter, cur_perf, cur_refresh_hz, cur_haptics, cur_speed);
         dp_pause_ui_invalidate_bg(ui);
       }
       if (sub_closed) {
@@ -7329,7 +7372,7 @@ static int offer_after_stop(
     int closed = 0;
     int res = run_pause_sheet(
       host, mod, copies, last_game_frame, has_game_frame, rec, NULL, touch_visible, opts, profile, auth, use_profile,
-      controls, resolved_cc, p2_controls, achievements, theme, sync_game, NULL, NULL, NULL, NULL, NULL, NULL, 1, NULL,
+      controls, resolved_cc, p2_controls, achievements, theme, sync_game, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 1, NULL,
       io_script_pos, dump, hosted, &sheet, NULL, NULL, &closed
     );
     if (closed && out_window_closed) *out_window_closed = 1;
@@ -7485,6 +7528,7 @@ static int run_game_module(
   }
 
   int active_filter = (use_profile && profile) ? profile->settings.display_filter : 0;
+  int active_refresh_hz = (use_profile && profile) ? dp_profile_normalize_refresh_hz(profile->settings.refresh_hz) : 60;
   if (use_profile && profile) {
     (void)dp_profile_load_game_config(profile, info->game_id, game_cfg, err, sizeof err);
     if (!opts->display_scale_set && !opts->int_scale_set && game_cfg->display_scale != DP_GAME_CFG_INHERIT) {
@@ -7492,6 +7536,7 @@ static int run_game_module(
       opts->integer_scale = (opts->display_scale != DP_DISPLAY_SCALE_FIT) ? 1 : 0;
     }
     if (game_cfg->display_filter != DP_GAME_CFG_INHERIT) active_filter = game_cfg->display_filter;
+    if (game_cfg->refresh_hz != DP_GAME_CFG_INHERIT) active_refresh_hz = dp_profile_normalize_refresh_hz(game_cfg->refresh_hz);
     if (!opts->volume_set && game_cfg->volume != DP_GAME_CFG_INHERIT) {
       opts->volume = (float)game_cfg->volume / 100.0f;
     }
@@ -7763,6 +7808,7 @@ static int run_game_module(
   }
   apply_host_global_prefs(host, profile, use_profile);
   dp_host_set_display_filter(host, (dp_display_filter)(active_filter >= 0 && active_filter <= 2 ? active_filter : 0));
+  dp_host_set_refresh_hz(host, active_refresh_hz);
   dp_host_set_volume(host, opts->volume);
   dp_host_set_muted(host, opts->muted);
   dp_host_set_touch_opacity(host, opts->touch_opacity);
@@ -7917,6 +7963,9 @@ static int run_game_module(
   uint32_t prev_save_backups = save_guard.backup_created;
   int speed_locked = (opts->headless || buttons_file || dump_out || sound_out || opts->max_frames >= 0) ? 1 : 0;
   int active_speed = 100;
+  double step_accum = 0.0;
+  uint64_t ratio_tick = 0u;
+  uint32_t latched_buttons = 0u;
   int active_perf_hud = (use_profile && profile && !opts->headless) ? profile->settings.perf_hud : 0;
   int active_touch_haptics = (use_profile && profile) ? profile->settings.touch_haptics : 1;
   uint64_t perf_win_start_ns = next_frame_at;
@@ -8034,7 +8083,7 @@ static int run_game_module(
       int pres = run_pause_sheet(
         host, &mod, copies, &last_frame, has_last_frame, rec, rewind, ev.touch_controls_visible,
         opts, profile, auth, use_profile, controls, &resolved_cc, &p2_controls, achievements, theme, sync_game,
-        game_cfg, &touch_custom, &active_speed, &active_filter, &active_perf_hud, &active_touch_haptics,
+        game_cfg, &touch_custom, &active_speed, &active_filter, &active_perf_hud, &active_refresh_hz, &active_touch_haptics,
         speed_locked, &unlock_ctx,
         pause_script_pos, pause_dump, catalog_mode, NULL, &vol_rewind_sec, &state_loaded, &pause_closed
       );
@@ -8070,15 +8119,19 @@ static int run_game_module(
         break;
       }
       dp_host_set_display_filter(host, (dp_display_filter)(active_filter >= 0 && active_filter <= 2 ? active_filter : 0));
+      dp_host_set_refresh_hz(host, active_refresh_hz);
       dp_host_set_touch_layout_custom(host, info->console_id, touch_custom_is_default(&touch_custom) ? NULL : &touch_custom);
       if (active_perf_hud == DP_PERF_HUD_OFF) dp_host_clear_hud_slot(host, DP_HUD_SLOT_PERF);
       vsync_mult = opts->headless ? 0 : dp_host_set_smart_vsync(host, target_fps);
       if (!opts->headless) dp_host_set_screensaver(host, 0);
       toast_queue_resume(&unlock_ctx, current_ui_motion() == DP_MOTION_CALM);
-      next_frame_at = dp_host_now_ns();
-      perf_win_start_ns = next_frame_at;
+      next_frame_at = 0ULL;
+      step_accum = 0.0;
+      ratio_tick = 0u;
+      latched_buttons = 0u;
+      perf_win_start_ns = dp_host_now_ns();
       perf_win_frames = 0u;
-      perf_last_ns = next_frame_at;
+      perf_last_ns = perf_win_start_ns;
       last_save_guard_ns = 0ULL;
       continue;
     }
@@ -8126,10 +8179,13 @@ static int run_game_module(
       vsync_mult = opts->headless ? 0 : dp_host_set_smart_vsync(host, target_fps);
       if (!opts->headless) dp_host_set_screensaver(host, 0);
       toast_queue_resume(&unlock_ctx, current_ui_motion() == DP_MOTION_CALM);
-      next_frame_at = dp_host_now_ns();
-      perf_win_start_ns = next_frame_at;
+      next_frame_at = 0ULL;
+      step_accum = 0.0;
+      ratio_tick = 0u;
+      latched_buttons = 0u;
+      perf_win_start_ns = dp_host_now_ns();
       perf_win_frames = 0u;
-      perf_last_ns = next_frame_at;
+      perf_last_ns = perf_win_start_ns;
       last_save_guard_ns = 0ULL;
       continue;
     }
@@ -8177,7 +8233,10 @@ static int run_game_module(
       vsync_mult = opts->headless ? 0 : dp_host_set_smart_vsync(host, target_fps);
       if (!opts->headless) dp_host_set_screensaver(host, 0);
       toast_queue_resume(&unlock_ctx, current_ui_motion() == DP_MOTION_CALM);
-      next_frame_at = dp_host_now_ns();
+      next_frame_at = 0ULL;
+      step_accum = 0.0;
+      ratio_tick = 0u;
+      latched_buttons = 0u;
       last_save_guard_ns = 0ULL;
       continue;
     }
@@ -8232,110 +8291,137 @@ static int run_game_module(
     }
     const dp_input *stop_input = NULL;
     const char *stop_fallback = NULL;
+    dp_input cur_in;
+    memset(&cur_in, 0, sizeof cur_in);
     if (opts->stop_at >= 0 && frame_no == opts->stop_at) {
       opts->stop_at = -1;
       stop_fallback = "The game stopped, as the test asked";
       goto game_stopped;
     }
-    if (rewind && dp_rewind_due(rewind)) {
-      dp_state_part parts[DP_REWIND_MOST_PARTS];
-      int part_count = mod.state_fn(parts, DP_REWIND_MOST_PARTS);
-      if (part_count > 0) (void)dp_rewind_keep(rewind, parts, part_count);
-    }
-    if (!api->step(&step_in) || api->stopped()) {
-      stop_input = &step_in;
-      stop_fallback = "game step failed";
-      goto game_stopped;
-    }
-    if (rewind) dp_rewind_played(rewind, &step_in);
-    if (!dp_report_session_record_frame(rec, step_in.buttons)) {
-      record_game_error(out_err, out_err_size, "out of memory recording report frames");
-      exit_code = 1;
-      break;
-    }
-
-    int extra_steps = (!speed_locked && active_speed >= 200) ? (active_speed / 100 - 1) : 0;
-    for (int es = 0; es < extra_steps; es++) {
-      if (rewind && dp_rewind_due(rewind)) {
-        dp_state_part parts[DP_REWIND_MOST_PARTS];
-        int part_count = mod.state_fn(parts, DP_REWIND_MOST_PARTS);
-        if (part_count > 0) (void)dp_rewind_keep(rewind, parts, part_count);
+    int steps = 1;
+    if (!speed_locked) {
+      latched_buttons |= step_in.buttons;
+      double effective_game_fps = target_fps * ((double)active_speed / 100.0);
+      double present_hz = (double)active_refresh_hz;
+      int locked_ratio = 0;
+      if (effective_game_fps > 0.1 && present_hz >= effective_game_fps * 0.985) {
+        int ticks_per_step = (int)llround(present_hz / effective_game_fps);
+        if (ticks_per_step >= 1 && ticks_per_step <= 4) {
+          double expected = effective_game_fps * (double)ticks_per_step;
+          if (fabs(present_hz - expected) / expected <= 0.015) {
+            steps = (ratio_tick % (uint64_t)ticks_per_step == 0u) ? 1 : 0;
+            ratio_tick++;
+            locked_ratio = 1;
+          }
+        }
+      } else if (effective_game_fps > present_hz * 1.015) {
+        int mult_steps = (int)llround(effective_game_fps / present_hz);
+        if (mult_steps >= 1 && mult_steps <= 6) {
+          double expected = present_hz * (double)mult_steps;
+          if (fabs(effective_game_fps - expected) / expected <= 0.015) {
+            steps = mult_steps;
+            locked_ratio = 1;
+          }
+        }
       }
-      if (!api->step(&step_in) || api->stopped()) {
-        stop_input = &step_in;
-        stop_fallback = "game step failed";
-        goto game_stopped;
+      if (!locked_ratio) {
+        step_accum += effective_game_fps / present_hz;
+        steps = (int)floor(step_accum + 1e-9);
+        if (steps > 4) { steps = 4; step_accum = 0.0; }
+        else step_accum -= (double)steps;
       }
-      if (rewind) dp_rewind_played(rewind, &step_in);
-      if (!dp_report_session_record_frame(rec, step_in.buttons)) {
-        record_game_error(out_err, out_err_size, "out of memory recording report frames");
-        exit_code = 1;
-        break;
-      }
-      int sc = sound_count(sound_frame, samples_per_frame);
-      if (sc > sample_room) {
-        free(left);
-        free(right);
-        sample_room = sc > 0 ? sc : 1;
-        left = (float *)calloc((size_t)sample_room, sizeof(float));
-        right = (float *)calloc((size_t)sample_room, sizeof(float));
-        if (!left || !right) {
-          record_game_error(out_err, out_err_size, "Out of memory.");
+      if (steps == 0 && !has_last_frame) steps = 1;
+    }
+    dp_frame frame = last_frame;
+    if (steps > 0) {
+      for (int si = 0; si < steps; si++) {
+        cur_in = step_in;
+        if (!speed_locked && si == 0) {
+          cur_in.buttons |= latched_buttons;
+          latched_buttons = 0u;
+        }
+        if (rewind && dp_rewind_due(rewind)) {
+          dp_state_part parts[DP_REWIND_MOST_PARTS];
+          int part_count = mod.state_fn(parts, DP_REWIND_MOST_PARTS);
+          if (part_count > 0) (void)dp_rewind_keep(rewind, parts, part_count);
+        }
+        if (!api->step(&cur_in) || api->stopped()) {
+          stop_input = &cur_in;
+          stop_fallback = "game step failed";
+          goto game_stopped;
+        }
+        if (rewind) dp_rewind_played(rewind, &cur_in);
+        if (!dp_report_session_record_frame(rec, cur_in.buttons)) {
+          record_game_error(out_err, out_err_size, "out of memory recording report frames");
           exit_code = 1;
           break;
         }
+        if (si + 1 < steps) {
+          int sc = sound_count(sound_frame, samples_per_frame);
+          if (sc > sample_room) {
+            free(left);
+            free(right);
+            sample_room = sc > 0 ? sc : 1;
+            left = (float *)calloc((size_t)sample_room, sizeof(float));
+            right = (float *)calloc((size_t)sample_room, sizeof(float));
+            if (!left || !right) {
+              record_game_error(out_err, out_err_size, "Out of memory.");
+              exit_code = 1;
+              break;
+            }
+          }
+          if (!api->sound_render(left, right, sc) || api->stopped()) {
+            stop_fallback = "game sound failed";
+            goto game_stopped;
+          }
+          frame_no++;
+          sound_frame++;
+        }
       }
-      if (!api->sound_render(left, right, sc) || api->stopped()) {
-        stop_fallback = "game sound failed";
+      if (exit_code != 0) break;
+      if (mod.rumble_fn && !rumble_away && !opts->headless && !buttons_file) game_rumble_step(host, &mod, &rumble);
+
+      memset(&frame, 0, sizeof frame);
+      int drew_3d = 0;
+      if (mod.draw_list_fn) {
+        dp_draw_list_view dl;
+        memset(&dl, 0, sizeof dl);
+        if (mod.draw_list_fn(&dl) && dl.struct_size == (uint32_t)sizeof(dl) && dl.format != DP_DRAW_LIST_NONE) {
+          const dp_gpu_frame *gframe = NULL;
+          dp_gpu_frame decoded;
+          if (dl.format == DP_DRAW_LIST_PS2_GS && dl.bytes && dl.byte_size > 0u && dl.byte_size != 0xFFFFFFFFu) {
+            int gw = dl.width > 0 ? dl.width : (info->screen_width > 0 ? info->screen_width : 640);
+            int gh = dl.height > 0 ? dl.height : (info->screen_height > 0 ? info->screen_height : 448);
+            if (!dp_gpu_decode_ps2_gs(dl.bytes, dl.byte_size, gw, gh, &gpu_frame_buf, err, sizeof err)) {
+              record_game_error(out_err, out_err_size, err[0] ? err : "failed to decode PS2 GS draw list");
+              exit_code = 1;
+              break;
+            }
+            decoded = dp_gpu_frame_buf_view(&gpu_frame_buf);
+            gframe = &decoded;
+          } else if (dl.format == DP_DRAW_LIST_GPU_CMDS && dl.gpu_frame) {
+            gframe = (const dp_gpu_frame *)dl.gpu_frame;
+          }
+          if (gframe && gframe->width > 0 && gframe->height > 0) {
+            int need_rb = (dump_out != NULL || opts->headless ||
+                           opts->dump_pause_path != NULL || opts->dump_stopped_path != NULL) ? 1 : 0;
+            if (!dp_host_render_3d_ex(host, gframe, need_rb, &frame, err, sizeof err)) {
+              record_game_error(out_err, out_err_size, err[0] ? err : "3D GPU render failed");
+              exit_code = 1;
+              break;
+            }
+            drew_3d = 1;
+            used_3d = 1;
+          }
+        }
+      }
+      if (!drew_3d && (!api->draw(&frame) || api->stopped())) {
+        stop_fallback = "game draw failed";
         goto game_stopped;
       }
-      frame_no++;
-      sound_frame++;
+      last_frame = frame;
+      has_last_frame = 1;
     }
-    if (exit_code != 0) break;
-    if (mod.rumble_fn && !rumble_away && !opts->headless && !buttons_file) game_rumble_step(host, &mod, &rumble);
-
-    dp_frame frame;
-    memset(&frame, 0, sizeof frame);
-    int drew_3d = 0;
-    if (mod.draw_list_fn) {
-      dp_draw_list_view dl;
-      memset(&dl, 0, sizeof dl);
-      if (mod.draw_list_fn(&dl) && dl.struct_size == (uint32_t)sizeof(dl) && dl.format != DP_DRAW_LIST_NONE) {
-        const dp_gpu_frame *gframe = NULL;
-        dp_gpu_frame decoded;
-        if (dl.format == DP_DRAW_LIST_PS2_GS && dl.bytes && dl.byte_size > 0u && dl.byte_size != 0xFFFFFFFFu) {
-          int gw = dl.width > 0 ? dl.width : (info->screen_width > 0 ? info->screen_width : 640);
-          int gh = dl.height > 0 ? dl.height : (info->screen_height > 0 ? info->screen_height : 448);
-          if (!dp_gpu_decode_ps2_gs(dl.bytes, dl.byte_size, gw, gh, &gpu_frame_buf, err, sizeof err)) {
-            record_game_error(out_err, out_err_size, err[0] ? err : "failed to decode PS2 GS draw list");
-            exit_code = 1;
-            break;
-          }
-          decoded = dp_gpu_frame_buf_view(&gpu_frame_buf);
-          gframe = &decoded;
-        } else if (dl.format == DP_DRAW_LIST_GPU_CMDS && dl.gpu_frame) {
-          gframe = (const dp_gpu_frame *)dl.gpu_frame;
-        }
-        if (gframe && gframe->width > 0 && gframe->height > 0) {
-          int need_rb = (dump_out != NULL || opts->headless ||
-                         opts->dump_pause_path != NULL || opts->dump_stopped_path != NULL) ? 1 : 0;
-          if (!dp_host_render_3d_ex(host, gframe, need_rb, &frame, err, sizeof err)) {
-            record_game_error(out_err, out_err_size, err[0] ? err : "3D GPU render failed");
-            exit_code = 1;
-            break;
-          }
-          drew_3d = 1;
-          used_3d = 1;
-        }
-      }
-    }
-    if (!drew_3d && (!api->draw(&frame) || api->stopped())) {
-      stop_fallback = "game draw failed";
-      goto game_stopped;
-    }
-    last_frame = frame;
-    has_last_frame = 1;
     uint64_t hud_now_ns = dp_host_now_ns();
     toast_queue_step(&unlock_ctx, hud_now_ns, current_ui_motion() == DP_MOTION_CALM);
     if (!opts->headless && active_perf_hud != DP_PERF_HUD_OFF && perf_pixels) {
@@ -8349,8 +8435,8 @@ static int run_game_module(
         double secs = (double)(hud_now_ns - perf_win_start_ns) / 1000000000.0;
         dp_perf_hud_stats pstats;
         memset(&pstats, 0, sizeof pstats);
-        pstats.fps = secs > 0.001 ? (float)((double)perf_win_frames / secs) : (float)target_fps;
-        pstats.target_fps = (float)target_fps;
+        pstats.fps = secs > 0.001 ? (float)((double)perf_win_frames / secs) : (float)(speed_locked ? target_fps : (double)active_refresh_hz);
+        pstats.target_fps = (float)(speed_locked ? target_fps : (double)active_refresh_hz);
         pstats.frame_ms = perf_ema_ms;
         dp_audio_stats astats;
         dp_host_audio_stats(host, &astats);
@@ -8384,55 +8470,66 @@ static int run_game_module(
         fx_revealing = 0;
       }
     }
-    if (!dp_host_present(host, &frame)) {
-      record_game_error(out_err, out_err_size, "host present failed");
-      exit_code = 1;
-      break;
+    if (steps > 0) {
+      int count = sound_count(sound_frame, samples_per_frame);
+      if (count > sample_room) {
+        free(left);
+        free(right);
+        sample_room = count > 0 ? count : 1;
+        left = (float *)calloc((size_t)sample_room, sizeof(float));
+        right = (float *)calloc((size_t)sample_room, sizeof(float));
+        if (!left || !right) {
+          record_game_error(out_err, out_err_size, "Out of memory.");
+          exit_code = 1;
+          break;
+        }
+      }
+      if (!api->sound_render(left, right, count) || api->stopped()) {
+        stop_fallback = "game sound failed";
+        goto game_stopped;
+      }
+      if (sound_out) write_sound_samples(sound_out, left, right, count);
+      if (!dp_host_push_audio(host, left, right, count)) {
+        record_game_error(out_err, out_err_size, "host audio output failed");
+        exit_code = 1;
+        break;
+      }
+      if (!dp_host_present(host, &frame)) {
+        record_game_error(out_err, out_err_size, "host present failed");
+        exit_code = 1;
+        break;
+      }
+      if (dump_out) write_frame_pixels(dump_out, host, &frame);
+      frame_no++;
+      sound_frame++;
+    } else {
+      if (!dp_host_present_again(host)) {
+        record_game_error(out_err, out_err_size, "host present failed");
+        exit_code = 1;
+        break;
+      }
     }
-    if (dump_out) write_frame_pixels(dump_out, host, &frame);
     if (unlock_ctx.io_failed) {
       record_game_error(out_err, out_err_size, "failed saving achievement progress");
       exit_code = 1;
       break;
     }
 
-    int count = sound_count(sound_frame, samples_per_frame);
-    if (count > sample_room) {
-      free(left);
-      free(right);
-      sample_room = count > 0 ? count : 1;
-      left = (float *)calloc((size_t)sample_room, sizeof(float));
-      right = (float *)calloc((size_t)sample_room, sizeof(float));
-      if (!left || !right) {
-        record_game_error(out_err, out_err_size, "Out of memory.");
-        exit_code = 1;
-        break;
-      }
-    }
-    if (!api->sound_render(left, right, count) || api->stopped()) {
-      stop_fallback = "game sound failed";
-      goto game_stopped;
-    }
-    if (sound_out) write_sound_samples(sound_out, left, right, count);
-    if (!dp_host_push_audio(host, left, right, count)) {
-      record_game_error(out_err, out_err_size, "host audio output failed");
-      exit_code = 1;
-      break;
-    }
-
-    frame_no++;
-    sound_frame++;
     if (!opts->headless) {
-      uint64_t pace_ns = (!speed_locked && active_speed == 50) ? (frame_ns * 2ULL) : frame_ns;
-      if (vsync_mult == 1 && (speed_locked || active_speed == 100)) {
-        next_frame_at = dp_host_now_ns();
+      if (!speed_locked) {
+        dp_host_pace_ui_frame(host, &next_frame_at, NULL);
       } else {
-        next_frame_at += pace_ns;
-        uint64_t now = dp_host_now_ns();
-        if (next_frame_at > now) {
-          dp_host_delay_ns(next_frame_at - now);
-        } else if (now - next_frame_at > pace_ns) {
-          next_frame_at = now;
+        uint64_t pace_ns = frame_ns;
+        if (vsync_mult == 1) {
+          next_frame_at = dp_host_now_ns();
+        } else {
+          next_frame_at += pace_ns;
+          uint64_t now = dp_host_now_ns();
+          if (next_frame_at > now) {
+            dp_host_delay_ns(next_frame_at - now);
+          } else if (now - next_frame_at > pace_ns) {
+            next_frame_at = now;
+          }
         }
       }
     }
@@ -8477,7 +8574,10 @@ static int run_game_module(
       vsync_mult = opts->headless ? 0 : dp_host_set_smart_vsync(host, target_fps);
       if (!opts->headless) dp_host_set_screensaver(host, 0);
       toast_queue_resume(&unlock_ctx, current_ui_motion() == DP_MOTION_CALM);
-      next_frame_at = dp_host_now_ns();
+      next_frame_at = 0ULL;
+      step_accum = 0.0;
+      ratio_tick = 0u;
+      latched_buttons = 0u;
       last_save_guard_ns = 0ULL;
     }
   }

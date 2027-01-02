@@ -308,6 +308,9 @@ struct dp_host {
   uint64_t ui_dt_rem_ns;
   int display_index;
   char display_name[128];
+  int refresh_hz;
+  int vsync_interval;
+  int is_browser;
 };
 
 static void SDLCALL sdl3_audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount) {
@@ -1793,6 +1796,13 @@ static int open_window(dp_host *host, const dp_host_config *config) {
   host->place.width = win_w;
   host->place.height = win_h;
   host->display_index = -1;
+  {
+    const char *vdrv_open = SDL_GetCurrentVideoDriver();
+    host->is_browser = (!host->headless && vdrv_open && strcmp(vdrv_open, "browser") == 0) ? 1 : 0;
+  }
+  host->refresh_hz = 60;
+  host->vsync_interval = 0;
+  if (host->is_browser) SDL_SetHint("DP_REFRESH_HZ", "60");
   refresh_display_info(host);
   return 1;
 }
@@ -4514,11 +4524,38 @@ void dp_host_set_text_input(dp_host *host, int enabled) {
   else (void)SDL_StopTextInput(host->window);
 }
 
+static void apply_vsync_interval(dp_host *host, int interval) {
+  if (!host || host->headless || !host->renderer) return;
+  if (interval < 0) interval = 0;
+  if (interval == host->vsync_interval && (interval != 0) == (host->vsync_enabled != 0)) return;
+  if (SDL_SetRenderVSync(host->renderer, interval)) {
+    host->vsync_interval = interval;
+    host->vsync_enabled = interval != 0 ? 1 : 0;
+  } else if (interval > 1 && SDL_SetRenderVSync(host->renderer, 1)) {
+    host->vsync_interval = 1;
+    host->vsync_enabled = 1;
+  } else {
+    host->vsync_interval = 0;
+    host->vsync_enabled = 0;
+  }
+}
+
 void dp_host_set_vsync(dp_host *host, int enabled) {
   if (!host || host->headless || !host->renderer) return;
-  int want = enabled ? 1 : 0;
-  if (want == host->vsync_enabled) return;
-  host->vsync_enabled = SDL_SetRenderVSync(host->renderer, want) ? want : 0;
+  apply_vsync_interval(host, enabled ? 1 : 0);
+}
+
+void dp_host_set_refresh_hz(dp_host *host, int hz) {
+  if (!host) return;
+  int norm = (hz == 120) ? 120 : (hz == 75) ? 75 : 60;
+  host->refresh_hz = norm;
+  if (host->is_browser) {
+    SDL_SetHint("DP_REFRESH_HZ", norm == 120 ? "120" : norm == 75 ? "75" : "60");
+  }
+}
+
+int dp_host_get_refresh_hz(const dp_host *host) {
+  return (host && (host->refresh_hz == 75 || host->refresh_hz == 120)) ? host->refresh_hz : 60;
 }
 
 double dp_host_display_refresh_hz(const dp_host *host) {
@@ -4538,17 +4575,22 @@ int dp_host_set_smart_vsync(dp_host *host, double target_fps) {
   }
   double hz = dp_host_display_refresh_hz(host);
   if (!(hz > 1.0)) {
-    dp_host_set_vsync(host, 0);
+    if (host->is_browser) dp_host_set_vsync(host, 1);
+    else dp_host_set_vsync(host, 0);
     return 0;
   }
   int mult = (int)llround(hz / target_fps);
   if (mult >= 1 && mult <= 8) {
     double expected = target_fps * (double)mult;
     double rel = fabs(hz - expected) / expected;
-    if (rel <= 0.005) {
+    if (rel <= 0.012) {
       dp_host_set_vsync(host, 1);
       return host->vsync_enabled ? mult : 0;
     }
+  }
+  if (host->is_browser) {
+    dp_host_set_vsync(host, 1);
+    return 0;
   }
   dp_host_set_vsync(host, 0);
   return 0;
@@ -4600,21 +4642,36 @@ void dp_host_pace_ui_frame(dp_host *host, uint64_t *io_last_frame_ns, uint32_t *
     if (out_dt_ms) *out_dt_ms = 16u;
     return;
   }
-  const uint64_t cap60_ns = 16666667ULL;
+  int target_hz = host ? dp_host_get_refresh_hz(host) : 60;
+  uint64_t target_period_ns = 1000000000ULL / (uint64_t)target_hz;
   uint64_t now = SDL_GetTicksNS();
   uint64_t prev = io_last_frame_ns ? *io_last_frame_ns : 0ULL;
-  if (prev > 0ULL && now >= prev) {
+  if (host && host->is_browser && host->vsync_enabled) {
+    /* On the browser, requestAnimationFrame in page.js paces the frame rate; never sleep with setTimeout. */
+  } else if (prev > 0ULL && now >= prev) {
     uint64_t elapsed = now - prev;
     double hz = host ? dp_host_display_refresh_hz(host) : 0.0;
-    int high_hz_vsync = (host && host->vsync_enabled && hz > 62.0);
-    int need_sleep = (!host || !host->vsync_enabled || elapsed < 2000000ULL || high_hz_vsync);
+    int vsync_paced = 0;
+    if (host && host->vsync_enabled && hz > 1.0) {
+      int mult = (int)llround(hz / (double)target_hz);
+      if (mult >= 1 && mult <= 4) {
+        double expected = (double)target_hz * (double)mult;
+        if (fabs(hz - expected) / expected <= 0.015) {
+          apply_vsync_interval(host, mult);
+          vsync_paced = (host->vsync_interval == mult);
+        }
+      }
+      if (!vsync_paced && host->vsync_interval != 1) {
+        apply_vsync_interval(host, 1);
+      }
+    }
+    int need_sleep = (!vsync_paced && (!host || !host->vsync_enabled || elapsed < 2000000ULL || hz > (double)target_hz + 2.0));
     if (need_sleep) {
-      uint64_t target_ns = cap60_ns;
-      if (high_hz_vsync && elapsed >= 2000000ULL) {
-        /* On high-Hz VSync displays (>60 Hz), leave half a refresh period headroom so the next
-           present lands cleanly on a VSync edge around 60 Hz without missing a beat. */
+      uint64_t target_ns = target_period_ns;
+      if (host && host->vsync_enabled && hz > (double)target_hz + 2.0 && elapsed >= 2000000ULL) {
+        /* On high-Hz VSync displays with non-integer ratios, leave half a refresh period headroom. */
         uint64_t half_period = (uint64_t)(500000000.0 / hz);
-        if (half_period < cap60_ns - 2000000ULL) target_ns = cap60_ns - half_period;
+        if (half_period < target_period_ns - 2000000ULL) target_ns = target_period_ns - half_period;
       }
       if (elapsed < target_ns) {
         SDL_DelayPrecise(target_ns - elapsed);

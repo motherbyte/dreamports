@@ -5,8 +5,8 @@
 
 const words = new TextDecoder(), utf8 = new TextEncoder();
 const QUIET = 250;
-/** How much sound waits to be played, in seconds: more than the longest a frame is usually late. */
-const AHEAD = 0.06;
+/** How much sound waits to be played, in seconds: keeps latency tight while covering a frame. */
+const AHEAD = 0.025;
 
 // SDL's events (SDL3/SDL.h)
 const THEME = 0x108, BACKGROUND = 0x103, FOREGROUND = 0x106, EXPOSED = 0x204, RESIZED = 0x206, PIXELS = 0x207, FOCUS = 0x20E, BLUR = 0x20F, SCALE = 0x214,
@@ -64,7 +64,19 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
 
   /* ---- What happened, until the launcher asks ---- */
   const happened = [];
-  const tell = (type, i = [], f = [], said = '') => { happened.push({ type, i, f, said }); wake.forEach(go => go()); };
+  let wakeFrame = 0, hiddenFallback = null;
+  const flushWake = () => {
+    wakeFrame = 0;
+    const all = [...wake];
+    all.forEach(go => go());
+  };
+  const tell = (type, i = [], f = [], said = '') => {
+    happened.push({ type, i, f, said });
+    if (type === BACKGROUND && hiddenFallback) hiddenFallback();
+    if (!wake.size) return;
+    if (document.hidden) flushWake();
+    else if (!wakeFrame) wakeFrame = requestAnimationFrame(flushWake);
+  };
   const wake = new Set();
 
   /* ---- The window ---- */
@@ -98,9 +110,9 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
   for (const name of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(name, () => { tell(full() ? FULL : LEFT_FULL); measure(); });
 
   /* ---- Drawing ---- */
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: true, powerPreference: 'low-power' });
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   if (!gl) throw new Error('This browser can\'t draw the launcher: it has no WebGL 2.');
-  let program, fit, kind, sized, box, order, pictures, nextPicture, into, mixed, bound;
+  let program, fit, kind, sized, box, order, boxCap, orderCap, pictures, nextPicture, into, mixed, bound;
   function ready() {
     const part = (type, source) => {
       const made = gl.createShader(type);
@@ -117,6 +129,8 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
     [fit, kind, sized] = ['fit', 'kind', 'size'].map(name => gl.getUniformLocation(program, name));
     box = gl.createBuffer();
     order = gl.createBuffer();
+    boxCap = 0;
+    orderCap = 0;
     gl.bindVertexArray(gl.createVertexArray());
     gl.bindBuffer(gl.ARRAY_BUFFER, box);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, order);
@@ -190,9 +204,17 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
     gl.uniform1i(kind, made ? scale : 3);
     room();
     mix(blend);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STREAM_DRAW);
+    if (vertices.byteLength > boxCap) {
+      boxCap = Math.max(vertices.byteLength, 4096);
+      gl.bufferData(gl.ARRAY_BUFFER, boxCap, gl.DYNAMIC_DRAW);
+    }
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
     if (indices) {
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STREAM_DRAW);
+      if (indices.byteLength > orderCap) {
+        orderCap = Math.max(indices.byteLength, 1024);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, orderCap, gl.DYNAMIC_DRAW);
+      }
+      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, indices);
       gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_INT, 0);
     } else gl.drawArrays(gl.TRIANGLES, 0, vertices.length / 8);
   }
@@ -361,26 +383,76 @@ export function createPage({ canvas, memory, wait, files, place = () => {}, show
     choose.click();
   }
 
-  let unseen = true, answer = new Uint8Array(0), lastFrame = 0;
+  let unseen = true, answer = new Uint8Array(0), lastRafAt = 0, nextFrameAt = 0;
+  const hzDeltas = [];
   measure();
   happened.length = 0;
+  const COMMON_HZ = [60, 75, 90, 120, 144, 165, 240];
+  const noteRafDelta = now => {
+    if (lastRafAt > 0) {
+      const took = now - lastRafAt;
+      if (took > 2 && took < 50) {
+        hzDeltas.push(took);
+        if (hzDeltas.length > 24) hzDeltas.shift();
+        if (hzDeltas.length >= 6) {
+          const sorted = [...hzDeltas].sort((a, b) => a - b);
+          const rawHz = 1000 / sorted[sorted.length >> 1];
+          let snapped = rawHz;
+          for (const c of COMMON_HZ) {
+            if (Math.abs(rawHz - c) / c <= 0.02) { snapped = c; break; }
+          }
+          shape.hz = snapped;
+        }
+      }
+    }
+    lastRafAt = now;
+  };
   const page = {
     wait(ms) {
       wait(() => new Promise(go => {
-        let timer = 0, frame = 0;
-        const on = () => { clearTimeout(timer); cancelAnimationFrame(frame); wake.delete(on); go(); };
+        let timer = 0, frame = 0, done = false;
+        const on = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          cancelAnimationFrame(frame);
+          wake.delete(on);
+          if (hiddenFallback === armHidden) hiddenFallback = null;
+          go();
+        };
+        const armHidden = () => {
+          if (!timer && !done) timer = setTimeout(() => { lastRafAt = 0; nextFrameAt = 0; on(); }, QUIET);
+        };
         if (ms < 0) {
-          frame = requestAnimationFrame(now => {
-            const took = now - lastFrame;
-            if (took > 3 && took < 50) shape.hz += (1000 / took - shape.hz) * 0.05;
-            lastFrame = now;
-            on();
-          });
-          // a page nobody sees is given no frames, and the launcher goes on all the same
-          timer = setTimeout(on, QUIET);
+          const targetHz = -ms >= 30 ? -ms : 60;
+          const targetPeriod = 1000 / targetHz;
+          if (document.hidden) {
+            armHidden();
+            return;
+          }
+          hiddenFallback = armHidden;
+          const stepRaf = () => {
+            frame = requestAnimationFrame(now => {
+              if (done) return;
+              noteRafDelta(now);
+              const dispPeriod = 1000 / Math.max(30, shape.hz);
+              if (nextFrameAt <= 0 || now - nextFrameAt > targetPeriod || nextFrameAt - now > targetPeriod * 2) {
+                nextFrameAt = now;
+              }
+              if (shape.hz > targetHz * 1.05 && now + 0.45 * dispPeriod < nextFrameAt) {
+                stepRaf();
+                return;
+              }
+              nextFrameAt += targetPeriod;
+              if (nextFrameAt < now) nextFrameAt = now + targetPeriod;
+              on();
+            });
+          };
+          stepRaf();
         } else {
+          lastRafAt = 0;
           timer = setTimeout(on, ms);
-          if (ms > 5) wake.add(on);
+          wake.add(on);
         }
       }));
     },

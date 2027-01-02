@@ -73,7 +73,8 @@ typedef enum dp_pause_ui_action {
   DP_PAUSE_ACT_PERF_HUD = 27,
   DP_PAUSE_ACT_TOUCH_MODE = 28,
   DP_PAUSE_ACT_TOUCH_HAPTICS = 29,
-  DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT = 30
+  DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT = 30,
+  DP_PAUSE_ACT_REFRESH_HZ = 31
 } dp_pause_ui_action;
 
 typedef struct dp_pause_state_slot {
@@ -94,6 +95,7 @@ typedef struct dp_pause_display_opts {
   int fullscreen;
   int can_fullscreen;
   int perf_hud;           /* 0 = Off, 1 = FPS, 2 = Detailed */
+  int refresh_hz;         /* 0 = 60 Hz, 1 = 75 Hz, 2 = 120 Hz */
   int touch_mode;         /* 0 = Auto, 1 = On, 2 = Off */
   int touch_haptics;      /* 0 = Off, 1 = Light, 2 = Strong */
   int can_touch_haptic;   /* 1 where touch buttons can vibrate this device */

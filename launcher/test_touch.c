@@ -1275,6 +1275,11 @@ static void test_settings_tabs_and_sliders(void) {
   assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
   assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_PERF_HUD_SET);
   assert(sui->out_value == 1);
+  assert(dp_settings_ui_step_input(sui, DP_UI_DOWN, -1, -1, 0) == DP_SETTINGS_ACT_NONE);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_REFRESH_HZ_SET);
+  assert(sui->out_value == 1);
+  assert(dp_settings_ui_step_input(sui, DP_UI_RIGHT, -1, -1, 0) == DP_SETTINGS_ACT_REFRESH_HZ_SET);
+  assert(sui->out_value == 2);
 
   /* LB/RB tab switching into Tab 2 (Controls & Touch) */
   assert(dp_settings_ui_step_input(sui, DP_UI_TAB_NEXT, -1, -1, 0) == DP_SETTINGS_ACT_NONE);

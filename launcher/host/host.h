@@ -505,6 +505,12 @@ void dp_host_set_text_input(dp_host *host, int enabled);
 /** Enables or disables renderer VSync on non-headless windows. */
 void dp_host_set_vsync(dp_host *host, int enabled);
 
+/** Sets target launcher/game refresh rate (60, 75, or 120 Hz; defaults to 60). */
+void dp_host_set_refresh_hz(dp_host *host, int hz);
+
+/** Returns the configured target refresh rate (60, 75, or 120 Hz). */
+int dp_host_get_refresh_hz(const dp_host *host);
+
 /** Returns the active display refresh rate in Hz (e.g. 60.0, 120.0, 144.0), or 0.0 when headless/unknown. */
 double dp_host_display_refresh_hz(const dp_host *host);
 

@@ -99,6 +99,7 @@ static int test_extended_profile_features(const char *dir) {
   ASSERT_TRUE(p->settings.menu_sound_volume == 100);
   ASSERT_TRUE(p->settings.display_filter == 0);
   ASSERT_TRUE(p->settings.perf_hud == 0);
+  ASSERT_TRUE(p->settings.refresh_hz == 60);
   ASSERT_TRUE(p->settings.stick_deadzone == 22);
   ASSERT_TRUE(p->settings.rumble_level == 2);
   ASSERT_TRUE(p->settings.pad_style_override == 0);
@@ -110,6 +111,7 @@ static int test_extended_profile_features(const char *dir) {
   p->settings.menu_sound_volume = 65;
   p->settings.display_filter = 2;
   p->settings.perf_hud = 2;
+  p->settings.refresh_hz = 120;
   p->settings.stick_deadzone = 15;
   p->settings.rumble_level = 1;
   p->settings.pad_style_override = 2;
@@ -124,6 +126,7 @@ static int test_extended_profile_features(const char *dir) {
   ASSERT_TRUE(p2->settings.menu_sound_volume == 65);
   ASSERT_TRUE(p2->settings.display_filter == 2);
   ASSERT_TRUE(p2->settings.perf_hud == 2);
+  ASSERT_TRUE(p2->settings.refresh_hz == 120);
   ASSERT_TRUE(p2->settings.stick_deadzone == 15);
   ASSERT_TRUE(p2->settings.rumble_level == 1);
   ASSERT_TRUE(p2->settings.pad_style_override == 2);
@@ -134,7 +137,7 @@ static int test_extended_profile_features(const char *dir) {
 
   /* Forget choices keeps non-site gameplay/hardware settings intact */
   dp_profile_forget_choices(&p2->settings);
-  ASSERT_TRUE(p2->settings.stick_deadzone == 15 && p2->settings.display_filter == 2);
+  ASSERT_TRUE(p2->settings.stick_deadzone == 15 && p2->settings.display_filter == 2 && p2->settings.refresh_hz == 120);
 
   /* 2. Play history & favorites */
   dp_history_store hist;
@@ -174,10 +177,11 @@ static int test_extended_profile_features(const char *dir) {
   ASSERT_TRUE(dp_profile_game_config_is_default(&gcfg));
   ASSERT_TRUE(gcfg.display_scale == DP_GAME_CFG_INHERIT && gcfg.display_filter == DP_GAME_CFG_INHERIT &&
               gcfg.volume == DP_GAME_CFG_INHERIT && gcfg.touch_opacity == DP_GAME_CFG_INHERIT &&
-              gcfg.touch_mode == DP_GAME_CFG_INHERIT);
+              gcfg.touch_mode == DP_GAME_CFG_INHERIT && gcfg.refresh_hz == DP_GAME_CFG_INHERIT);
 
   gcfg.display_scale = DP_DISPLAY_SCALE_3X;
   gcfg.display_filter = 1;
+  gcfg.refresh_hz = 75;
   gcfg.volume = 80;
   gcfg.touch_opacity = 75;
   gcfg.touch_mode = 2;
@@ -190,7 +194,7 @@ static int test_extended_profile_features(const char *dir) {
   ASSERT_TRUE(dp_profile_save_game_config(p, &gcfg, err, sizeof err));
   ASSERT_TRUE(dp_profile_load_game_config(p, "sonic-advance", &gcfg2, err, sizeof err));
   ASSERT_TRUE(gcfg2.display_scale == DP_DISPLAY_SCALE_3X && gcfg2.display_filter == 1 &&
-              gcfg2.volume == 80 && gcfg2.touch_opacity == 75 && gcfg2.touch_mode == 2);
+              gcfg2.volume == 80 && gcfg2.touch_opacity == 75 && gcfg2.touch_mode == 2 && gcfg2.refresh_hz == 75);
   ASSERT_TRUE(gcfg2.extra_count == 300u);
   int ev = -1;
   ASSERT_TRUE(dp_game_config_get_extra(&gcfg2, "extra-299", &ev) && ev == 1);

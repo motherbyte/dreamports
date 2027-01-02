@@ -1344,19 +1344,29 @@ int main(void) {
           ui->display.perf_hud != 1) {
         return fail("Right on Performance HUD should step to FPS (1)");
       }
-      /* Stop 7: Touch controls */
+      /* Stop 7: Refresh rate */
+      dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REFRESH_HZ ||
+          ui->display.refresh_hz != 1) {
+        return fail("Right on Refresh rate should step to 75 Hz (1)");
+      }
+      if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_REFRESH_HZ ||
+          ui->display.refresh_hz != 2) {
+        return fail("Right on Refresh rate should step to 120 Hz (2)");
+      }
+      /* Stop 8: Touch controls */
       dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
       if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOUCH_MODE ||
           ui->display.touch_mode != 1) {
         return fail("Right on Touch controls should step to On (1)");
       }
-      /* Stop 8: Touch haptics */
+      /* Stop 9: Touch haptics */
       dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
       if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_TOUCH_HAPTICS ||
           ui->display.touch_haptics != 1) {
         return fail("Right on Touch haptics should step to Light (1)");
       }
-      /* Stop 9: Touch opacity, Stop 10: Edit touch layout */
+      /* Stop 10: Touch opacity, Stop 11: Edit touch layout */
       dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
       dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
       if (dp_pause_ui_step_input(ui, DP_UI_ACTIVATE, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_EDIT_TOUCH_LAYOUT) {
@@ -1370,7 +1380,7 @@ int main(void) {
       ui->touch_opacity = 60;
       ui->focus = 0;
       dp_pause_ui_render(ui, &frame);
-      for (int i = 0; i < 8; i++) dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
+      for (int i = 0; i < 9; i++) dp_pause_ui_step_input(ui, DP_UI_DOWN, 0, 0, 0, 0, &extra_idx);
       if (dp_pause_ui_step_input(ui, DP_UI_RIGHT, 0, 0, 0, 0, &extra_idx) != DP_PAUSE_ACT_OPACITY ||
           ui->display.touch_haptics != 0) {
         return fail("without a vibrator Down should skip Touch haptics to Touch opacity");
