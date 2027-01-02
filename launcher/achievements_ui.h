@@ -23,8 +23,11 @@ extern "C" {
 
 #define DP_ACHIEVEMENTS_UI_WIDTH DP_SETUP_WIDTH
 #define DP_ACHIEVEMENTS_UI_HEIGHT DP_SETUP_HEIGHT
+#define DP_ACHIEVEMENT_TOAST_MIN_WIDTH 116
 #define DP_ACHIEVEMENT_TOAST_WIDTH 320
-#define DP_ACHIEVEMENT_TOAST_HEIGHT 56
+#define DP_ACHIEVEMENT_TOAST_HEIGHT 40
+#define DP_HUD_TOAST_WIDTH 320
+#define DP_HUD_TOAST_HEIGHT 56
 #define DP_ACHIEVEMENTS_UI_MAX_ORDERED 512
 #define DP_HUD_TOAST_QUEUE_MAX 8
 #define DP_PERF_HUD_MAX_W 340
@@ -59,7 +62,7 @@ typedef struct dp_hud_toast_queue {
   dp_hud_toast_item items[DP_HUD_TOAST_QUEUE_MAX];
   int count;
   uint32_t elapsed_ms;
-  uint32_t pixels[DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT];
+  uint32_t pixels[DP_HUD_TOAST_WIDTH * DP_HUD_TOAST_HEIGHT];
 } dp_hud_toast_queue;
 
 typedef enum dp_perf_hud_mode {
@@ -254,8 +257,8 @@ int dp_achievements_ui_step_input(
 );
 
 /**
- * Renders an in-game trophy unlock notification toast into `pixels` (`width` x `height`,
- * expected DP_ACHIEVEMENT_TOAST_WIDTH x DP_ACHIEVEMENT_TOAST_HEIGHT) and fills `out_frame`.
+ * Renders an in-game trophy unlock notification toast (trophy and title only) into `pixels`
+ * (`width` x `height`, up to DP_ACHIEVEMENT_TOAST_WIDTH x DP_ACHIEVEMENT_TOAST_HEIGHT) and fills `out_frame`.
  */
 void dp_achievements_render_toast(
   const char *title,
@@ -267,8 +270,8 @@ void dp_achievements_render_toast(
 );
 
 /**
- * Extended toast renderer supporting optional description text, Beaten/Mastered emerald/gold
- * accents, and a "+N more" overflow badge in the header.
+ * Renders a trophy unlock notification toast (trophy and title only) with accent border styling.
+ * Header kicker, description, and overflow fields on `opts` are ignored.
  */
 void dp_achievements_render_toast_ex(
   const dp_achievement_toast_opts *opts,
@@ -299,8 +302,9 @@ int dp_hud_toast_queue_tick(
 );
 
 /**
- * Renders the active head toast into `q->pixels` (320x56 with "+N more" overflow badge when queued)
- * and fills `out_frame` ready for `dp_host_set_hud_slot(DP_HUD_SLOT_TOAST, ...)`. Returns 1 when drawn.
+ * Renders the active head toast into `q->pixels` (content-sized W x 40 with trophy and title only
+ * for DP_TOAST_TROPHY; 320 x 56 with "+N more" overflow badge for other HUD toasts) and fills
+ * `out_frame` ready for `dp_host_set_hud_slot(DP_HUD_SLOT_TOAST, ...)`. Returns 1 when drawn.
  */
 int dp_hud_toast_queue_render(dp_hud_toast_queue *q, dp_theme_mode mode, dp_frame *out_frame);
 

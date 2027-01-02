@@ -6093,7 +6093,7 @@ static void on_game_unlock(const char *id, void *userdata) {
     dp_toast_accent accent = DP_TOAST_ACCENT_DEFAULT;
     if (gstat == DP_GAME_STATUS_MASTERED) accent = DP_TOAST_ACCENT_MASTERED;
     else if (desc && desc->beaten) accent = DP_TOAST_ACCENT_BEATEN;
-    hud_push_toast(ctx, DP_TOAST_TROPHY, accent, 0, NULL, title, (desc && desc->description) ? desc->description : NULL);
+    hud_push_toast(ctx, DP_TOAST_TROPHY, accent, 0, NULL, title, NULL);
   }
 }
 
