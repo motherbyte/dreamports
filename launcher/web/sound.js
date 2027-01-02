@@ -8,6 +8,7 @@ registerProcessor('dreamports-launcher', class extends AudioWorkletProcessor {
     this.pieces = [];
     this.at = 0;
     this.played = 0;
+    this.reported = 0;
     this.port.onmessage = event => this.pieces.push(event.data);
   }
   process(_, [[left, right = left]]) {
@@ -17,7 +18,13 @@ registerProcessor('dreamports-launcher', class extends AudioWorkletProcessor {
       for (let n = 0; n < count; n++, i++, this.at++) { left[i] = piece[this.at * 2]; right[i] = piece[this.at * 2 + 1]; }
       if (this.at * 2 >= piece.length) { this.pieces.shift(); this.at = 0; }
     }
-    if (i) { this.played += i; this.port.postMessage(this.played); }
+    if (i) {
+      this.played += i;
+      if (this.played - this.reported >= 384 || !this.pieces.length) {
+        this.reported = this.played;
+        this.port.postMessage(this.played);
+      }
+    }
     return true;
   }
 });

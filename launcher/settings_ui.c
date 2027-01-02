@@ -39,6 +39,7 @@ typedef enum set_item_id {
   SID_SCALE,
   SID_FILTER,
   SID_PERF_HUD,
+  SID_REFRESH_HZ,
   SID_CONTROLS,
   SID_PAD_STYLE,
   SID_DEADZONE,
@@ -133,11 +134,11 @@ static const set_item_id TAB0_BOXES[] = {
 
 static const set_item_id TAB1_ROWS[] = {
   SID_VOLUME, SID_MENU_VOLUME, SID_MUTE, SID_FULLSCREEN,
-  SID_SCALE, SID_FILTER, SID_PERF_HUD, SID_BACK
+  SID_SCALE, SID_FILTER, SID_PERF_HUD, SID_REFRESH_HZ, SID_BACK
 };
 static const set_item_id TAB1_BOXES[] = {
   SID_VOLUME, SID_MENU_VOLUME, SID_MUTE, SID_FULLSCREEN,
-  SID_SCALE, SID_FILTER, SID_PERF_HUD
+  SID_SCALE, SID_FILTER, SID_PERF_HUD, SID_REFRESH_HZ
 };
 
 static const set_item_id TAB2_ROWS[] = {
@@ -327,6 +328,7 @@ static int kind_of_sid(set_item_id sid) {
     case SID_TRANSITION:
     case SID_FILTER:
     case SID_PERF_HUD:
+    case SID_REFRESH_HZ:
     case SID_PAD_STYLE:
     case SID_RUMBLE:
     case SID_TOUCH_MODE:
@@ -1145,6 +1147,7 @@ static const char *const POSE_LABS[3] = { "Leap", "Jump", "Sleep" };
 static const char *const COL_LABS[3] = { "Deep", "Soft", "Lagoon" };
 static const char *const FILTER_LABS[3] = { "Sharp", "LCD", "CRT" };
 static const char *const HUD_LABS[3] = { "Off", "FPS", "Detailed" };
+static const char *const REFRESH_LABS[3] = { "60 Hz", "75 Hz", "120 Hz" };
 static const char *const PAD_STYLE_FULL[4] = { "Auto", "Xbox", "PlayStation", "Nintendo" };
 static const char *const PAD_STYLE_MED[4] = { "Auto", "Xbox", "PS", "Nintendo" };
 static const char *const PAD_STYLE_SHORT[4] = { "Auto", "Xbox", "PS", "Nint." };
@@ -1241,6 +1244,12 @@ static void row_text_of(const dp_settings_ui *ui, const dp_settings_view *v, con
       memcpy(t->labels, HUD_LABS, sizeof HUD_LABS);
       t->count = 3;
       t->active = clamp_int(v->perf_hud, 0, 2);
+      break;
+    case SID_REFRESH_HZ:
+      t->label = "Refresh rate";
+      memcpy(t->labels, REFRESH_LABS, sizeof REFRESH_LABS);
+      t->count = 3;
+      t->active = clamp_int(v->refresh_hz, 0, 2);
       break;
     case SID_CONTROLS:
       t->label = (tab == TAB_CONTROLS_TOUCH) ? "Configure controls..." : "Controls";
@@ -1993,6 +2002,7 @@ void dp_settings_ui_render(
   ui->last_menu_vol_pct = effective_menu_vol(v);
   ui->last_display_filter = clamp_int(v->display_filter, 0, 2);
   ui->last_perf_hud = clamp_int(v->perf_hud, 0, 2);
+  ui->last_refresh_hz = clamp_int(v->refresh_hz, 0, 2);
   ui->last_pad_style = clamp_int(v->pad_style_override, 0, 3);
   ui->last_stick_deadzone = effective_deadzone(v);
   ui->last_rumble_level = clamp_int(v->rumble_level, 0, 2);
@@ -2267,6 +2277,12 @@ static int action_for_sid(dp_settings_ui *ui, set_item_id sid, int delta) {
       ui->out_value = next;
       return DP_SETTINGS_ACT_PERF_HUD_SET;
     }
+    case SID_REFRESH_HZ: {
+      int next = (ui->last_refresh_hz + (delta < 0 ? 2 : 1)) % 3;
+      ui->last_refresh_hz = next;
+      ui->out_value = next;
+      return DP_SETTINGS_ACT_REFRESH_HZ_SET;
+    }
     case SID_PAD_STYLE: {
       int next = (ui->last_pad_style + (delta < 0 ? 3 : 1)) % 4;
       ui->last_pad_style = next;
@@ -2436,6 +2452,7 @@ static int pointer_target(dp_settings_ui *ui, const settings_layout *lay, int mx
   cur.logo_colour = ui->last_colour;
   cur.display_filter = ui->last_display_filter;
   cur.perf_hud = ui->last_perf_hud;
+  cur.refresh_hz = ui->last_refresh_hz;
   cur.pad_style_override = ui->last_pad_style;
   cur.rumble_level = ui->last_rumble_level;
   cur.touch_mode = ui->last_touch_mode;
@@ -2523,6 +2540,14 @@ static int pointer_target(dp_settings_ui *ui, const settings_layout *lay, int mx
           ui->last_perf_hud = hit;
           ui->out_value = hit;
           *out_click = DP_SETTINGS_ACT_PERF_HUD_SET;
+        }
+        return row;
+      }
+      if (sid == SID_REFRESH_HZ) {
+        if (!ui->view_synced || hit != ui->last_refresh_hz) {
+          ui->last_refresh_hz = hit;
+          ui->out_value = hit;
+          *out_click = DP_SETTINGS_ACT_REFRESH_HZ_SET;
         }
         return row;
       }
@@ -2952,11 +2977,12 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_TICK;
       return DP_SETTINGS_ACT_DEADZONE_DOWN;
     }
-    if (cur_sid == SID_FILTER || cur_sid == SID_PERF_HUD || cur_sid == SID_PAD_STYLE ||
+    if (cur_sid == SID_FILTER || cur_sid == SID_PERF_HUD || cur_sid == SID_REFRESH_HZ || cur_sid == SID_PAD_STYLE ||
         cur_sid == SID_RUMBLE || cur_sid == SID_TOUCH_MODE || cur_sid == SID_TOUCH_HAPTICS) {
       int *fld = &ui->last_display_filter;
       int act = DP_SETTINGS_ACT_FILTER_SET;
       if (cur_sid == SID_PERF_HUD) { fld = &ui->last_perf_hud; act = DP_SETTINGS_ACT_PERF_HUD_SET; }
+      else if (cur_sid == SID_REFRESH_HZ) { fld = &ui->last_refresh_hz; act = DP_SETTINGS_ACT_REFRESH_HZ_SET; }
       else if (cur_sid == SID_PAD_STYLE) { fld = &ui->last_pad_style; act = DP_SETTINGS_ACT_PAD_STYLE_SET; }
       else if (cur_sid == SID_RUMBLE) { fld = &ui->last_rumble_level; act = DP_SETTINGS_ACT_RUMBLE_SET; }
       else if (cur_sid == SID_TOUCH_MODE) { fld = &ui->last_touch_mode; act = DP_SETTINGS_ACT_TOUCH_MODE_SET; }
@@ -3026,12 +3052,13 @@ int dp_settings_ui_step_input(
       ui->last_sound = DP_UI_SND_TICK;
       return DP_SETTINGS_ACT_DEADZONE_UP;
     }
-    if (cur_sid == SID_FILTER || cur_sid == SID_PERF_HUD || cur_sid == SID_PAD_STYLE ||
+    if (cur_sid == SID_FILTER || cur_sid == SID_PERF_HUD || cur_sid == SID_REFRESH_HZ || cur_sid == SID_PAD_STYLE ||
         cur_sid == SID_RUMBLE || cur_sid == SID_TOUCH_MODE || cur_sid == SID_TOUCH_HAPTICS) {
       int *fld = &ui->last_display_filter;
       int max_v = 2;
       int act = DP_SETTINGS_ACT_FILTER_SET;
       if (cur_sid == SID_PERF_HUD) { fld = &ui->last_perf_hud; act = DP_SETTINGS_ACT_PERF_HUD_SET; }
+      else if (cur_sid == SID_REFRESH_HZ) { fld = &ui->last_refresh_hz; act = DP_SETTINGS_ACT_REFRESH_HZ_SET; }
       else if (cur_sid == SID_PAD_STYLE) { fld = &ui->last_pad_style; max_v = 3; act = DP_SETTINGS_ACT_PAD_STYLE_SET; }
       else if (cur_sid == SID_RUMBLE) { fld = &ui->last_rumble_level; act = DP_SETTINGS_ACT_RUMBLE_SET; }
       else if (cur_sid == SID_TOUCH_MODE) { fld = &ui->last_touch_mode; act = DP_SETTINGS_ACT_TOUCH_MODE_SET; }

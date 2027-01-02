@@ -28,6 +28,10 @@ GAME(size) extern uint32_t web_game_size(void);
 /** Copies between the game's memory and this one: 0 when the game's doesn't reach that far. */
 GAME(get) extern int web_game_get(uint32_t at, void *to, uint32_t size);
 GAME(put) extern int web_game_put(uint32_t at, const void *from, uint32_t size);
+/** Compact writable snapshot of the game's memory (skips sparse console gaps and read-only ROM copies). */
+GAME(state_size) extern uint32_t web_game_state_size(void);
+GAME(state_get) extern uint32_t web_game_state_get(void *to, uint32_t cap);
+GAME(state_put) extern int web_game_state_put(const void *from, uint32_t size);
 
 static char wanted[64];
 static enum { WAITING, RUNNING, STOPPED } state;
@@ -103,6 +107,7 @@ static uint8_t *take(copy *into, uint32_t at, uint32_t size) {
 int kit_module_stopped(void) { return state == STOPPED; }
 
 static copy picture, sound, list, kept;
+static uint32_t kept_size;
 static void let_go(copy *c) {
   free(c->bytes);
   c->bytes = NULL;
@@ -115,27 +120,31 @@ void kit_module_shutdown(void) {
   let_go(&sound);
   let_go(&list);
   let_go(&kept);
+  kept_size = 0u;
   if (state != WAITING) web_game_free();
   state = WAITING;
 }
 
-/* between two frames all a game is lies in its memory: what the compiler keeps outside is where it was at the start */
+/* between two frames all a game is lies in its writable memory: compact slices skip sparse gaps and ROM copies */
 int kit_module_state(kit_module_part *parts, int most) {
   if (state == WAITING || most < 1) return 0;
-  uint32_t size = web_game_size();
+  uint32_t size = web_game_state_size();
   hand_over();
-  enum { WAITING_, RUNNING_, STOPPED_ } before = (int)state;
-  uint8_t *bytes = take(&kept, 0u, size);
-  state = (int)before;
-  if (!bytes) return 0;
-  parts[0].bytes = bytes;
-  parts[0].size = size;
+  if (size > kept.cap) {
+    uint8_t *grown = (uint8_t *)realloc(kept.bytes, size);
+    if (!grown) return 0;
+    kept.bytes = grown;
+    kept.cap = size;
+  }
+  kept_size = web_game_state_get(kept.bytes, size);
+  if (!kept_size) return 0;
+  parts[0].bytes = kept.bytes;
+  parts[0].size = kept_size;
   return 1;
 }
 void kit_module_state_back(void) {
-  if (state == WAITING || !kept.bytes) return;
-  uint32_t size = web_game_size();
-  (void)web_game_put(0u, kept.bytes, size < kept.cap ? size : kept.cap);
+  if (state == WAITING || !kept.bytes || !kept_size) return;
+  (void)web_game_state_put(kept.bytes, kept_size);
   state = RUNNING;
 }
 

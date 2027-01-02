@@ -86,7 +86,14 @@ bool SDL_Init(SDL_InitFlags flags) { (void)flags; return true; }
 bool SDL_InitSubSystem(SDL_InitFlags flags) { (void)flags; return true; }
 void SDL_Quit(void) {}
 const char *SDL_GetError(void) { return ""; }
-bool SDL_SetHint(const char *name, const char *value) { (void)name; (void)value; return true; }
+static int s_refresh_hz = 60;
+bool SDL_SetHint(const char *name, const char *value) {
+  if (name && value && strcmp(name, "DP_REFRESH_HZ") == 0) {
+    int hz = atoi(value);
+    s_refresh_hz = (hz == 120) ? 120 : (hz == 75) ? 75 : 60;
+  }
+  return true;
+}
 const char *SDL_GetCurrentVideoDriver(void) { return "browser"; }
 bool SDL_OpenURL(const char *url) { return web_open(url) != 0; }
 bool SDL_SetClipboardText(const char *text) { return web_copy(text) != 0; }
@@ -270,7 +277,7 @@ bool SDL_RenderClear(SDL_Renderer *renderer) {
 bool SDL_RenderPresent(SDL_Renderer *renderer) {
   web_present();
   feed_audio();
-  if (renderer->vsync) web_wait(-1.0);
+  if (renderer->vsync) web_wait(-(double)s_refresh_hz);
   feed_audio();
   return true;
 }

@@ -89,6 +89,7 @@ typedef struct dp_profile_settings {
   int touch_haptics;       /* 0=Off, 1=Light, 2=Strong, default 1 */
   int auto_check_updates;  /* 0/1, default 1 */
   int game_speed_default;  /* 50..300 (100 = 1x), default 100 */
+  int refresh_hz;          /* 60, 75, or 120, default 60 */
 } dp_profile_settings;
 
 typedef struct dp_profile_auth {
@@ -143,6 +144,7 @@ typedef struct dp_game_config {
   int volume;         /* DP_GAME_CFG_INHERIT (-1), or 0..100 */
   int touch_opacity;  /* DP_GAME_CFG_INHERIT (-1), or 20..100 */
   int touch_mode;     /* DP_GAME_CFG_INHERIT (-1), or 0=Auto, 1=On, 2=Off */
+  int refresh_hz;     /* DP_GAME_CFG_INHERIT (-1), or 60, 75, 120 */
   dp_game_extra_pref *extras;
   uint32_t extra_count;
   uint32_t extra_capacity;
@@ -268,6 +270,15 @@ int dp_profile_normalize_server_url(const char *raw, char *out, size_t out_size)
 
 /** Validates and normalizes `raw` release base URL (`https://host[/path]` or loopback `http://...`). */
 int dp_profile_normalize_releases_url(const char *raw, char *out, size_t out_size);
+
+/** Normalizes refresh rate to one of 60, 75, or 120 Hz (defaults to 60). */
+int dp_profile_normalize_refresh_hz(int hz);
+
+/** Converts a refresh rate (60, 75, 120) to its UI segment index (0, 1, 2). */
+int dp_profile_refresh_hz_index(int hz);
+
+/** Converts a UI segment index (0, 1, 2) to its refresh rate (60, 75, 120). */
+int dp_profile_refresh_hz_from_index(int idx);
 
 /**
  * Validates and normalizes one source of signed releases: a release base URL as above, or a folder given as

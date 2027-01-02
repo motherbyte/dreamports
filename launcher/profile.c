@@ -87,6 +87,24 @@ static int clamp_int(int v, int lo, int hi) {
   return v;
 }
 
+int dp_profile_normalize_refresh_hz(int hz) {
+  if (hz == 75) return 75;
+  if (hz == 120) return 120;
+  return 60;
+}
+
+int dp_profile_refresh_hz_index(int hz) {
+  if (hz == 75) return 1;
+  if (hz == 120) return 2;
+  return 0;
+}
+
+int dp_profile_refresh_hz_from_index(int idx) {
+  if (idx == 1) return 75;
+  if (idx == 2) return 120;
+  return 60;
+}
+
 static void defaults_of(dp_profile_settings *s) {
   memset(s, 0, sizeof *s);
   snprintf(s->name, sizeof s->name, "Player");
@@ -116,6 +134,7 @@ static void defaults_of(dp_profile_settings *s) {
   s->touch_haptics = 1;
   s->auto_check_updates = 1;
   s->game_speed_default = 100;
+  s->refresh_hz = 60;
 }
 
 void dp_profile_forget_choices(dp_profile_settings *s) {
@@ -952,6 +971,8 @@ static int parse_settings_line(dp_profile_settings *s, char *line) {
     s->auto_check_updates = atoi(val) ? 1 : 0;
   } else if (strcmp(key, "game_speed_default") == 0) {
     s->game_speed_default = clamp_int(atoi(val), 50, 300);
+  } else if (strcmp(key, "refresh_hz") == 0) {
+    s->refresh_hz = dp_profile_normalize_refresh_hz(atoi(val));
   } else if (strncmp(key, "extra.", 6) == 0) {
     const char *rest = key + 6;
     const char *dot = strchr(rest, '.');
@@ -1140,6 +1161,7 @@ int dp_profile_save_settings(const dp_profile *profile, char *err, size_t err_si
   fprintf(f, "touch_haptics\t%d\n", clamp_int(s->touch_haptics, 0, 2));
   fprintf(f, "auto_check_updates\t%d\n", s->auto_check_updates ? 1 : 0);
   fprintf(f, "game_speed_default\t%d\n", clamp_int(s->game_speed_default ? s->game_speed_default : 100, 50, 300));
+  fprintf(f, "refresh_hz\t%d\n", dp_profile_normalize_refresh_hz(s->refresh_hz));
 
   for (uint32_t i = 0; i < s->extra_count; i++) {
     fputs("extra.", f);
@@ -2285,6 +2307,7 @@ void dp_game_config_init(dp_game_config *cfg, const char *game_id) {
   cfg->volume = DP_GAME_CFG_INHERIT;
   cfg->touch_opacity = DP_GAME_CFG_INHERIT;
   cfg->touch_mode = DP_GAME_CFG_INHERIT;
+  cfg->refresh_hz = DP_GAME_CFG_INHERIT;
 }
 
 void dp_game_config_free(dp_game_config *cfg) {
@@ -2350,6 +2373,7 @@ int dp_profile_game_config_is_default(const dp_game_config *cfg) {
          cfg->volume == DP_GAME_CFG_INHERIT &&
          cfg->touch_opacity == DP_GAME_CFG_INHERIT &&
          cfg->touch_mode == DP_GAME_CFG_INHERIT &&
+         cfg->refresh_hz == DP_GAME_CFG_INHERIT &&
          cfg->extra_count == 0u;
 }
 
@@ -2425,6 +2449,9 @@ int dp_profile_load_game_config(
       else if (strcmp(val, "on") == 0) out->touch_mode = 1;
       else if (strcmp(val, "off") == 0) out->touch_mode = 2;
       else out->touch_mode = clamp_int(atoi(val), 0, 2);
+    } else if (strcmp(key, "refresh_hz") == 0) {
+      if (is_inherit_token(val)) out->refresh_hz = DP_GAME_CFG_INHERIT;
+      else out->refresh_hz = dp_profile_normalize_refresh_hz(atoi(val));
     } else if (strncmp(key, "extra.", 6) == 0 && key[6]) {
       (void)dp_game_config_set_extra(out, key + 6, atoi(val) ? 1 : 0);
     }
@@ -2482,6 +2509,9 @@ int dp_profile_save_game_config(
 
   if (cfg->touch_mode == DP_GAME_CFG_INHERIT) fputs("touch_mode\tinherit\n", f);
   else fprintf(f, "touch_mode\t%d\n", clamp_int(cfg->touch_mode, 0, 2));
+
+  if (cfg->refresh_hz == DP_GAME_CFG_INHERIT) fputs("refresh_hz\tinherit\n", f);
+  else fprintf(f, "refresh_hz\t%d\n", dp_profile_normalize_refresh_hz(cfg->refresh_hz));
 
   for (uint32_t i = 0u; i < cfg->extra_count; i++) {
     fputs("extra.", f);
