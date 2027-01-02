@@ -14,6 +14,11 @@ void gba_link_busy(void);
 /** The work in the blank lines is over, and the processor looks until they are: `cycles` from here to the frame's work
  *  when none is left. Without it, the interrupts in those lines never put the frame's work back. */
 void gba_link_blank_over(uint32_t cycles);
+/** And when they're over, for a console that did wait for them: it looks every `every` cycles, and its last look was
+ *  `after` ago. An interrupt of the cable's in those lines moves the looks along, and so the one that finds them over. */
+void gba_link_blank_waited(uint32_t every, uint32_t after);
+/** When the line the screen is on started. */
+uint64_t gba_link_line_start(void);
 /** The game switched timer 3 on, which paces the transfers. */
 void gba_link_timer(void);
 /** The cable's interrupt function, as it runs, takes `cycles` more than on its usual way, or fewer, below 0: the usual
@@ -34,8 +39,21 @@ void gba_link_beside_line(uint64_t asked, uint64_t taken);
 uint64_t gba_link_held(uint64_t from, uint64_t to);
 /** When the processor really is at work the clock has at `when`, by the cable's interrupts taken so far before it. */
 uint64_t gba_link_really(uint64_t when);
-/** An interrupt of the cable's, taken at `taken`, put the processor's work on to `until` back by `cycles`, and with it
- *  what that work wrote to the sound chip (sound.c). */
-void gba_link_sound_later(uint64_t taken, uint64_t until, uint32_t cycles);
+/** An interrupt of the cable's, taken at `taken`, put the processor's work on to `until` back by `cycles`, or sooner
+ *  below 0, and with it what that work wrote to the sound chip (sound.c). */
+void gba_link_sound_later(uint64_t taken, uint64_t until, int32_t cycles);
+
+/** A line's H-blank interrupt starts its function, which reads the line count, `line`, and sets the registers of the line
+ *  after it; and it's over. An interrupt of the cable's that comes first puts it back, and one that ends past the line's
+ *  end leaves it the next line's number, whose registers that line then has itself (video.c). */
+void gba_link_line(int line);
+void gba_link_line_over(void);
+/** When the next line starts, in a line's H-blank, or 0 out of it. */
+uint64_t gba_link_next_line(void);
+/** The lines drawn kept as they'd be with what their own interrupts set, which run between the two calls of
+ *  gba_line_interrupt; and line `y` of this frame is one that is. */
+void gba_late_lines(void);
+void gba_line_interrupt(int running);
+void gba_line_late(int y);
 
 #endif

@@ -1193,37 +1193,43 @@ void CgbOscOff(u8 chanNum)
 {
     switch (chanNum) {
         case 1:
-            M4A_SET(REG_NR12, 8);
-            M4A_SET(REG_NR14, 0x80);
             M4A_PLAY_TIME(CgbOscOff, 0x0, 0xE, M4A_AT(CgbOscOff, 0x10));
             M4A_PLAY_TIME(CgbOscOff, 0x10, 0x10, M4A_AT(CgbOscOff, 0x1A));
-            M4A_PLAY_TIME(CgbOscOff, 0x1A, 0x22, M4A_AT(CgbOscOff, 0x44), 0x04000063u);
-            M4A_PLAY_TIME(CgbOscOff, 0x44, 0x48, M4A_BACK, 0x04000065u);
+            M4A_PLAY_TIME(CgbOscOff, 0x1A, 0x1C, M4A_AT(CgbOscOff, 0x1E));
+            M4A_SET(REG_NR12, 8);
+            M4A_PLAY_TIME(CgbOscOff, 0x1E, 0x22, M4A_AT(CgbOscOff, 0x44), 0x04000063u);
+            M4A_PLAY_TIME(CgbOscOff, 0x44, 0x44, M4A_AT(CgbOscOff, 0x46));
+            M4A_SET(REG_NR14, 0x80);
+            M4A_PLAY_TIME(CgbOscOff, 0x46, 0x48, M4A_BACK, 0x04000065u);
             break;
         case 2:
-            M4A_SET(REG_NR22, 8);
-            M4A_SET(REG_NR24, 0x80);
             M4A_PLAY_TIME(CgbOscOff, 0x0, 0x8, M4A_AT(CgbOscOff, 0x28));
             M4A_PLAY_TIME(CgbOscOff, 0x28, 0x2A, M4A_AT(CgbOscOff, 0x3E));
-            M4A_PLAY_TIME(CgbOscOff, 0x3E, 0x48, M4A_BACK, 0x04000069u, 0x0400006Du);
+            M4A_PLAY_TIME(CgbOscOff, 0x3E, 0x3E, M4A_AT(CgbOscOff, 0x40));
+            M4A_SET(REG_NR22, 8);
+            M4A_PLAY_TIME(CgbOscOff, 0x40, 0x44, M4A_AT(CgbOscOff, 0x46), 0x04000069u);
+            M4A_SET(REG_NR24, 0x80);
+            M4A_PLAY_TIME(CgbOscOff, 0x46, 0x48, M4A_BACK, 0x0400006Du);
             break;
         case 3:
-            M4A_SET(REG_NR30, 0);
             M4A_PLAY_TIME(CgbOscOff, 0x0, 0xC, M4A_AT(CgbOscOff, 0x14));
             M4A_PLAY_TIME(CgbOscOff, 0x14, 0x16, M4A_AT(CgbOscOff, 0x30));
             M4A_PLAY_TIME(CgbOscOff, 0x30, 0x34, M4A_AT(CgbOscOff, 0x46));
+            M4A_SET(REG_NR30, 0);
             M4A_PLAY_TIME(CgbOscOff, 0x46, 0x48, M4A_BACK, 0x04000070u);
             break;
         default:
-            M4A_SET(REG_NR42, 8);
-            M4A_SET(REG_NR44, 0x80);
             if (chanNum > 2) {
                 M4A_PLAY_TIME(CgbOscOff, 0x0, 0xC, M4A_AT(CgbOscOff, 0x14));
                 M4A_PLAY_TIME(CgbOscOff, 0x14, 0x18, M4A_AT(CgbOscOff, 0x3C));
             } else {
                 M4A_PLAY_TIME(CgbOscOff, 0x0, 0x12, M4A_AT(CgbOscOff, 0x3C));
             }
-            M4A_PLAY_TIME(CgbOscOff, 0x3C, 0x48, M4A_BACK, 0x04000079u, 0x0400007Du);
+            M4A_PLAY_TIME(CgbOscOff, 0x3C, 0x3E, M4A_AT(CgbOscOff, 0x40));
+            M4A_SET(REG_NR42, 8);
+            M4A_PLAY_TIME(CgbOscOff, 0x40, 0x44, M4A_AT(CgbOscOff, 0x46), 0x04000079u);
+            M4A_SET(REG_NR44, 0x80);
+            M4A_PLAY_TIME(CgbOscOff, 0x46, 0x48, M4A_BACK, 0x0400007Du);
     }
 }
 
@@ -1397,36 +1403,38 @@ void CgbSound(void)
                 CgbModVol(channels);
                 switch (ch) {
                     case 1:
+                        M4A_PLAY_TIME(CgbSound, 0xFE, 0x10A, M4A_AT(CgbSound, 0x122));
+                        M4A_PLAY_TIME(CgbSound, 0x122, 0x124, M4A_AT(CgbSound, 0x126), M4A_REACH(channels));
                         M4A_SET(*nrx0ptr, channels->data.cgb.sweep);
 #ifdef MATCHING
                     case 2:
                         M4A_SET(*nrx1ptr, ((intptr_t)channels->wav << 6) + channels->data.cgb.length);
                         goto init_env_step_time_dir;
 #else
-                        M4A_PLAY_TIME(CgbSound, 0xFE, 0x10A, M4A_AT(CgbSound, 0x122));
+                        M4A_PLAY_TIME(CgbSound, 0x126, 0x12E, M4A_AT(CgbSound, 0x130),
+                                      M4A_REACH(nrx0ptr), M4A_REACH(channels), M4A_REACH(channels));
                         M4A_SET(*nrx1ptr, ((intptr_t)channels->wav << 6) + channels->data.cgb.length);
-                        M4A_PLAY_TIME(CgbSound, 0x122, 0x132, M4A_AT(CgbSound, 0x188),
-                                      M4A_REACH(channels), M4A_REACH(nrx0ptr),
-                                      M4A_REACH(channels), M4A_REACH(channels), M4A_REACH(nrx1ptr));
+                        M4A_PLAY_TIME(CgbSound, 0x130, 0x132, M4A_AT(CgbSound, 0x188), M4A_REACH(nrx1ptr));
                         goto init_env_step_time_dir;
                     case 2:
-                        M4A_SET(*nrx1ptr, ((intptr_t)channels->wav << 6) + channels->data.cgb.length);
                         M4A_PLAY_TIME(CgbSound, 0xFE, 0x102, M4A_AT(CgbSound, 0x128));
-                        M4A_PLAY_TIME(CgbSound, 0x128, 0x132, M4A_AT(CgbSound, 0x188),
-                                      M4A_REACH(channels), M4A_REACH(channels), M4A_REACH(nrx1ptr));
+                        M4A_PLAY_TIME(CgbSound, 0x128, 0x12E, M4A_AT(CgbSound, 0x130), M4A_REACH(channels), M4A_REACH(channels));
+                        M4A_SET(*nrx1ptr, ((intptr_t)channels->wav << 6) + channels->data.cgb.length);
+                        M4A_PLAY_TIME(CgbSound, 0x130, 0x132, M4A_AT(CgbSound, 0x188), M4A_REACH(nrx1ptr));
                         goto init_env_step_time_dir;
 #endif
                     case 3:
                         M4A_PLAY_TIME(CgbSound, 0xFE, 0x106, M4A_AT(CgbSound, 0x11C));
                         M4A_PLAY_TIME(CgbSound, 0x11C, 0x11E, M4A_AT(CgbSound, 0x134));
                         if (channels->wav != channels->current) {
+                            M4A_PLAY_TIME(CgbSound, 0x134, 0x13C, M4A_AT(CgbSound, 0x13E),
+                                          M4A_REACH(channels), M4A_REACH(channels));
                             M4A_SET(*nrx0ptr, 0x40);
                             M4A_SET(REG_WAVE_RAM0, ((u32 *)channels->wav)[0]);
                             M4A_SET(REG_WAVE_RAM1, ((u32 *)channels->wav)[1]);
                             M4A_SET(REG_WAVE_RAM2, ((u32 *)channels->wav)[2]);
                             M4A_SET(REG_WAVE_RAM3, ((u32 *)channels->wav)[3]);
-                            M4A_PLAY_TIME(CgbSound, 0x134, 0x15A, M4A_AT(CgbSound, 0x15C),
-                                          M4A_REACH(channels), M4A_REACH(channels), M4A_REACH(nrx0ptr),
+                            M4A_PLAY_TIME(CgbSound, 0x13E, 0x15A, M4A_AT(CgbSound, 0x15C), M4A_REACH(nrx0ptr),
                                           M4A_REACH(channels),
                                           M4A_REACH(&((u32 *)channels->wav)[0]), 0x04000090u,
                                           M4A_REACH(&((u32 *)channels->wav)[1]), 0x04000094u,
@@ -1438,15 +1446,15 @@ void CgbSound(void)
                             M4A_PLAY_TIME(CgbSound, 0x134, 0x13A, M4A_AT(CgbSound, 0x15C),
                                           M4A_REACH(channels), M4A_REACH(channels));
                         }
+                        M4A_PLAY_TIME(CgbSound, 0x15C, 0x15C, M4A_AT(CgbSound, 0x15E));
                         M4A_SET(*nrx0ptr, 0);
+                        M4A_PLAY_TIME(CgbSound, 0x15E, 0x160, M4A_AT(CgbSound, 0x162), M4A_REACH(nrx0ptr), M4A_REACH(channels));
                         M4A_SET(*nrx1ptr, channels->data.cgb.length);
                         if (channels->data.cgb.length) {
-                            M4A_PLAY_TIME(CgbSound, 0x15C, 0x16C, M4A_AT(CgbSound, 0x196),
-                                          M4A_REACH(nrx0ptr), M4A_REACH(channels), M4A_REACH(nrx1ptr), M4A_REACH(channels));
+                            M4A_PLAY_TIME(CgbSound, 0x162, 0x16C, M4A_AT(CgbSound, 0x196), M4A_REACH(nrx1ptr), M4A_REACH(channels));
                             channels->data.cgb.nrx4 = 0xC0;
                         } else {
-                            M4A_PLAY_TIME(CgbSound, 0x15C, 0x168, M4A_AT(CgbSound, 0x174),
-                                          M4A_REACH(nrx0ptr), M4A_REACH(channels), M4A_REACH(nrx1ptr), M4A_REACH(channels));
+                            M4A_PLAY_TIME(CgbSound, 0x162, 0x168, M4A_AT(CgbSound, 0x174), M4A_REACH(nrx1ptr), M4A_REACH(channels));
                             M4A_PLAY_TIME(CgbSound, 0x174, 0x17A, M4A_AT(CgbSound, 0x198), M4A_REACH(channels));
                             channels->data.cgb.nrx4 = 0x80;
                         }
@@ -1454,10 +1462,11 @@ void CgbSound(void)
                     default:
                         M4A_PLAY_TIME(CgbSound, 0xFE, 0x106, M4A_AT(CgbSound, 0x11C));
                         M4A_PLAY_TIME(CgbSound, 0x11C, 0x120, M4A_AT(CgbSound, 0x17C));
+                        M4A_PLAY_TIME(CgbSound, 0x17C, 0x17C, M4A_AT(CgbSound, 0x17E), M4A_REACH(channels));
                         M4A_SET(*nrx1ptr, channels->data.cgb.length);
+                        M4A_PLAY_TIME(CgbSound, 0x17E, 0x184, M4A_AT(CgbSound, 0x186), M4A_REACH(nrx1ptr), M4A_REACH(channels));
                         M4A_SET(*nrx3ptr, (intptr_t)channels->wav << 3);
-                        M4A_PLAY_TIME(CgbSound, 0x17C, 0x186, M4A_AT(CgbSound, 0x188),
-                                      M4A_REACH(channels), M4A_REACH(nrx1ptr), M4A_REACH(channels), M4A_REACH(nrx3ptr));
+                        M4A_PLAY_TIME(CgbSound, 0x186, 0x186, M4A_AT(CgbSound, 0x188), M4A_REACH(nrx3ptr));
                     init_env_step_time_dir:
                         envelopeStepTimeAndDir = channels->data.cgb.attack + CGB_NRx2_ENV_DIR_INC;
                         if (channels->data.cgb.length) {
@@ -1710,59 +1719,61 @@ void CgbSound(void)
                 M4A_PLAY_TIME(CgbSound, 0x32E, ch < 4 ? 0x344 : 0x33A, M4A_AT(CgbSound, 0x36E), M4A_REACH(channels));
             }
 
+            // each register is written when the original's store of it runs, as the chip goes on between two: a voice
+            // whose pitch is half written keeps the mixed one for the cycles to the other half
             if (ch != 4) {
+                M4A_PLAY_TIME(CgbSound, 0x36E, 0x374, M4A_AT(CgbSound, 0x376), M4A_REACH(channels));
                 M4A_SET(*nrx3ptr, channels->data.cgb.freq);
-                M4A_PLAY_TIME(CgbSound, 0x36E, 0x378, M4A_AT(CgbSound, 0x38E),
-                              M4A_REACH(channels), M4A_REACH(nrx3ptr));
+                M4A_PLAY_TIME(CgbSound, 0x376, 0x378, M4A_AT(CgbSound, 0x38E), M4A_REACH(nrx3ptr));
             } else {
-                M4A_SET(*nrx3ptr, (*nrx3ptr & 0x08) | channels->data.cgb.freq);
                 M4A_PLAY_TIME(CgbSound, 0x36E, 0x370, M4A_AT(CgbSound, 0x380));
-                M4A_PLAY_TIME(CgbSound, 0x380, 0x38C, M4A_AT(CgbSound, 0x38E),
-                              M4A_REACH(nrx3ptr), M4A_REACH(channels), M4A_REACH(nrx3ptr));
+                M4A_PLAY_TIME(CgbSound, 0x380, 0x38A, M4A_AT(CgbSound, 0x38C), M4A_REACH(nrx3ptr), M4A_REACH(channels));
+                M4A_SET(*nrx3ptr, (*nrx3ptr & 0x08) | channels->data.cgb.freq);
+                M4A_PLAY_TIME(CgbSound, 0x38C, 0x38C, M4A_AT(CgbSound, 0x38E), M4A_REACH(nrx3ptr));
             }
+            M4A_PLAY_TIME(CgbSound, 0x38E, 0x3A2, M4A_AT(CgbSound, 0x3A4),
+                          M4A_REACH(channels), M4A_REACH(channels), M4A_REACH(channels));
             channels->data.cgb.nrx4 = (channels->data.cgb.nrx4 & 0xC0) + (*((u8 *)(&channels->data.cgb.freq) + 1));
             M4A_SET(*nrx4ptr, (s8)(channels->data.cgb.nrx4 & mask));
-            M4A_PLAY_TIME(CgbSound, 0x38E, 0x3A4, M4A_AT(CgbSound, 0x3A6),
-                          M4A_REACH(channels), M4A_REACH(channels), M4A_REACH(channels), M4A_REACH(nrx4ptr));
+            M4A_PLAY_TIME(CgbSound, 0x3A4, 0x3A4, M4A_AT(CgbSound, 0x3A6), M4A_REACH(nrx4ptr));
         } else {
             M4A_PLAY_TIME(CgbSound, 0x32E, 0x336, M4A_AT(CgbSound, 0x3A6), M4A_REACH(channels));
         }
 
         /* 4. apply envelope & volume to HW registers */
         if (channels->data.cgb.cgbStatus & CGB_CHANNEL_MO_VOL) {
+            M4A_PLAY_TIME(CgbSound, 0x3A6, 0x3BA, M4A_AT(CgbSound, 0x3BC),
+                          M4A_REACH(channels), 0x04000081u, M4A_REACH(channels), M4A_REACH(channels));
             M4A_SET(REG_NR51, (REG_NR51 & ~channels->data.cgb.panMask) | channels->data.cgb.pan);
-            M4A_PLAY_TIME(CgbSound, 0x3A6, 0x3C0, M4A_AT(CgbSound, ch == 3 ? 0x3C2 : 0x3F8),
-                          M4A_REACH(channels), 0x04000081u, M4A_REACH(channels), M4A_REACH(channels), 0x04000081u);
+            M4A_PLAY_TIME(CgbSound, 0x3BC, 0x3C0, M4A_AT(CgbSound, ch == 3 ? 0x3C2 : 0x3F8), 0x04000081u);
             if (ch == 3) {
+                M4A_PLAY_TIME(CgbSound, 0x3C2, 0x3CA, M4A_AT(CgbSound, 0x3CC),
+                              M4A_REACH(channels), M4A_REACH(&gCgb3Vol[channels->data.cgb.envelopeVol]));
                 M4A_SET(*nrx2ptr, gCgb3Vol[channels->data.cgb.envelopeVol]);
                 if (channels->data.cgb.nrx4 & 0x80) {
+                    M4A_PLAY_TIME(CgbSound, 0x3CC, 0x3DA, M4A_AT(CgbSound, 0x3DC), M4A_REACH(nrx2ptr), M4A_REACH(channels));
                     M4A_SET(*nrx0ptr, 0x80);
+                    M4A_PLAY_TIME(CgbSound, 0x3DC, 0x3E0, M4A_AT(CgbSound, 0x3E2), M4A_REACH(nrx0ptr), M4A_REACH(channels));
                     M4A_SET(*nrx4ptr, channels->data.cgb.nrx4);
                     channels->data.cgb.nrx4 &= 0x7f;
-                    M4A_PLAY_TIME(CgbSound, 0x3C2, 0x3EC, M4A_AT(CgbSound, 0x42C),
-                                  M4A_REACH(channels), M4A_REACH(&gCgb3Vol[channels->data.cgb.envelopeVol]),
-                                  M4A_REACH(nrx2ptr), M4A_REACH(channels),
-                                  M4A_REACH(nrx0ptr), M4A_REACH(channels), M4A_REACH(nrx4ptr),
-                                  M4A_REACH(channels), M4A_REACH(channels));
+                    M4A_PLAY_TIME(CgbSound, 0x3E2, 0x3EC, M4A_AT(CgbSound, 0x42C),
+                                  M4A_REACH(nrx4ptr), M4A_REACH(channels), M4A_REACH(channels));
                 } else {
-                    M4A_PLAY_TIME(CgbSound, 0x3C2, 0x3D8, M4A_AT(CgbSound, 0x42C),
-                                  M4A_REACH(channels), M4A_REACH(&gCgb3Vol[channels->data.cgb.envelopeVol]),
-                                  M4A_REACH(nrx2ptr), M4A_REACH(channels));
+                    M4A_PLAY_TIME(CgbSound, 0x3CC, 0x3D8, M4A_AT(CgbSound, 0x42C), M4A_REACH(nrx2ptr), M4A_REACH(channels));
                 }
             } else {
                 u32 envMask = 0xF;
+                M4A_PLAY_TIME(CgbSound, 0x3F8, 0x406, M4A_AT(CgbSound, 0x408), M4A_REACH(channels));
                 M4A_SET(*nrx2ptr, (envelopeStepTimeAndDir & envMask) + (channels->data.cgb.envelopeVol << 4));
+                M4A_PLAY_TIME(CgbSound, 0x408, 0x410, M4A_AT(CgbSound, 0x412), M4A_REACH(nrx2ptr), M4A_REACH(channels));
                 M4A_SET(*nrx4ptr, channels->data.cgb.nrx4 | 0x80);
                 if (ch == 1 && !(*nrx0ptr & 0x08)) {
+                    M4A_PLAY_TIME(CgbSound, 0x412, 0x428, M4A_AT(CgbSound, 0x42A),
+                                  M4A_REACH(nrx4ptr), M4A_REACH(nrx0ptr), M4A_REACH(channels));
                     M4A_SET(*nrx4ptr, channels->data.cgb.nrx4 | 0x80);
-                    M4A_PLAY_TIME(CgbSound, 0x3F8, 0x42A, M4A_AT(CgbSound, 0x42C),
-                                  M4A_REACH(channels), M4A_REACH(nrx2ptr),
-                                  M4A_REACH(channels), M4A_REACH(nrx4ptr),
-                                  M4A_REACH(nrx0ptr), M4A_REACH(channels), M4A_REACH(nrx4ptr));
+                    M4A_PLAY_TIME(CgbSound, 0x42A, 0x42A, M4A_AT(CgbSound, 0x42C), M4A_REACH(nrx4ptr));
                 } else {
-                    M4A_PLAY_TIME(CgbSound, 0x3F8, ch == 1 ? 0x422 : 0x416, M4A_AT(CgbSound, 0x42C),
-                                  M4A_REACH(channels), M4A_REACH(nrx2ptr),
-                                  M4A_REACH(channels), M4A_REACH(nrx4ptr));
+                    M4A_PLAY_TIME(CgbSound, 0x412, ch == 1 ? 0x422 : 0x416, M4A_AT(CgbSound, 0x42C), M4A_REACH(nrx4ptr));
                 }
             }
         } else {

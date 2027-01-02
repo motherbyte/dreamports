@@ -7,6 +7,7 @@
 // isn't: a game that needs one adds it to both.
 
 #include "gba.h"
+#include "link.h"
 
 // where the console has them, in a build that keeps its memory there (gba.h)
 #ifndef GBA_CONSOLE_ADDRESSES
@@ -132,9 +133,28 @@ static void ensure_io_true(void) {
   io_true_ready = 1;
 }
 
+// On a link cable, a line's H-blank interrupt can come so late that what it sets is the next line's, once that line has
+// started (gba_link_line, link.c). The cable says so after the line is drawn, so each line whose own interrupt changed a
+// register is drawn again as it is then: with the registers it was drawn with, but those its interrupt set.
+static uint32_t *late_lines;          // those lines, MAX_W each; none until the console joins a cable
+static uint16_t kept_io[GBA_IO_HALFWORDS], set_io[GBA_IO_HALFWORDS];
+static int32_t kept_true[GBA_IO_HALFWORDS], kept_cur[2][2];
+static uint8_t set_by_line[GBA_IO_HALFWORDS], drawn_late[SCREEN_H], comes_late[SCREEN_H];
+static int kept_line = -1, in_line_interrupt;
+extern void *kit_alloc(size_t size) __attribute__((weak));
+void gba_late_lines(void) {
+  if (!late_lines && kit_alloc) late_lines = (uint32_t *)kit_alloc(SCREEN_H * MAX_W * sizeof *late_lines);
+}
+void gba_line_interrupt(int running) { in_line_interrupt = running; }
+void gba_line_late(int y) { if (y >= 0 && y < SCREEN_H) comes_late[y] = 1; }
+
 static void write_reg(unsigned reg, uint16_t value, int32_t true_value) {
   ensure_io_true();
   value &= mask_of(reg);
+  if (in_line_interrupt) {
+    set_by_line[reg >> 1] = 1;
+    set_io[reg >> 1] = value;
+  }
   gba_io[reg >> 1] = value;
   io_true[reg >> 1] = true_value;
   if (reg >= 0x28 && reg < 0x40 && (reg & 0xF) >= 8) {
@@ -921,6 +941,45 @@ void gba_set_wide(const GbaWideView *wide) {
 // the frame's lines drawn already, each when the console's time reached it (gba_draw_lines_to)
 static int lines_drawn;
 
+// line `y` about to be drawn: what it's drawn with, for when its own interrupt's registers turn out to be its own
+static void keep_line(int y) {
+  if (!late_lines) return;
+  __builtin_memcpy(kept_io, gba_io, sizeof kept_io);
+  __builtin_memcpy(kept_true, io_true, sizeof kept_true);
+  __builtin_memcpy(kept_cur, cur, sizeof kept_cur);
+  __builtin_memset(set_by_line, 0, sizeof set_by_line);
+  kept_line = y;
+}
+// the line kept last, whose interrupt is over, drawn as it is when that one came before it
+static void draw_kept_line(void) {
+  int y = kept_line, other = 0;
+  kept_line = -1;
+  if (!late_lines || y < 0) return;
+  for (int i = 0; i < GBA_IO_HALFWORDS; i++) other |= set_by_line[i] && set_io[i] != kept_io[i];
+  if (!other) return;
+  uint16_t now_io[GBA_IO_HALFWORDS];
+  int32_t now_true[GBA_IO_HALFWORDS], now_cur[2][2];
+  __builtin_memcpy(now_io, gba_io, sizeof now_io);
+  __builtin_memcpy(now_true, io_true, sizeof now_true);
+  __builtin_memcpy(now_cur, cur, sizeof now_cur);
+  for (int i = 0; i < GBA_IO_HALFWORDS; i++) gba_io[i] = set_by_line[i] ? set_io[i] : kept_io[i];
+  __builtin_memcpy(io_true, kept_true, sizeof kept_true);
+  __builtin_memcpy(cur, kept_cur, sizeof kept_cur);
+  draw_line(y, late_lines + y * MAX_W);
+  drawn_late[y] = 1;
+  __builtin_memcpy(gba_io, now_io, sizeof now_io);
+  __builtin_memcpy(io_true, now_true, sizeof now_true);
+  __builtin_memcpy(cur, now_cur, sizeof now_cur);
+}
+// the frame over: the lines the cable said came late, in their places
+static void put_late_lines(uint32_t *out, int width, int above) {
+  if (!late_lines) return;
+  for (int y = 0; y < SCREEN_H; y++) {
+    if (comes_late[y] && drawn_late[y]) __builtin_memcpy(out + (y + above) * width, late_lines + y * MAX_W, (size_t)width * sizeof *out);
+    comes_late[y] = drawn_late[y] = 0;
+  }
+}
+
 void gba_draw_lines_to(int y, uint32_t *out) {
   depth_base = out;
   ensure_io_true();
@@ -942,6 +1001,8 @@ void gba_draw_lines_to(int y, uint32_t *out) {
     for (; lines_drawn <= y; lines_drawn++) {
       __builtin_memcpy(line_io[lines_drawn], gba_io, sizeof gba_io);
       __builtin_memcpy(line_true[lines_drawn], io_true, sizeof io_true);
+      draw_kept_line();
+      keep_line(lines_drawn);
       draw_line(lines_drawn, out + (lines_drawn + oy) * line_w);
       if (hblank_fn) hblank_fn(lines_drawn);
     }
@@ -949,6 +1010,8 @@ void gba_draw_lines_to(int y, uint32_t *out) {
   } else {
     line_w = SCREEN_W; ox = 0; margin_line = 0; view = NULL;
     for (; lines_drawn <= y; lines_drawn++) {
+      draw_kept_line();
+      keep_line(lines_drawn);
       draw_line(lines_drawn, out + lines_drawn * SCREEN_W);
       if (hblank_fn) hblank_fn(lines_drawn);
     }
@@ -967,6 +1030,8 @@ void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide) {
   clean_oam();
   if (!is_wide_view(wide)) {
     view = NULL; line_w = SCREEN_W; ox = 0; margin_line = 0;
+    draw_kept_line();
+    put_late_lines(out, SCREEN_W, 0);
     // the lines not drawn already as the console's time reached them
     for (int y = lines_drawn; y < SCREEN_H; y++) {
       draw_line(y, out + y * SCREEN_W);
@@ -981,6 +1046,8 @@ void gba_draw_frame_wide(uint32_t *out, const GbaWideView *wide) {
     ox = view_left(wide);
     int oy = view_top(wide, vh);
     margin_line = 0;
+    draw_kept_line();
+    put_late_lines(out, line_w, oy);
     for (int y = lines_drawn; y < SCREEN_H; y++) {
       __builtin_memcpy(line_io[y], gba_io, sizeof gba_io);
       __builtin_memcpy(line_true[y], io_true, sizeof io_true);
