@@ -1,0 +1,9 @@
+{
+  "addresses": {
+    "PlayerFloorCollisionDown": "0804342C",
+    "PlayerFloorCollisionUp": "08043544",
+    "PlayerFloorCollisionRight": "08043654",
+    "PlayerFloorCollisionLeft": "08043764",
+    "PlayerCheckLedgeBalance": "08044E14"
+  }
+}

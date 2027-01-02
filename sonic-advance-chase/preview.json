@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3096-chase-story",
+  "commit": "bb24d60bfe860a98105af0645690f95f4842792a",
+  "made": "2027-01-02T02:52:52.880Z",
+  "about": "The two-player chase plays its story again"
+}
