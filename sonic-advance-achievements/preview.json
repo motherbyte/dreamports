@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3102-sonic-advance-c-achievements",
+  "commit": "a204ed1e065fe7b977d0c1e4aaf8735071905493",
+  "made": "2027-01-02T04:20:46.563Z",
+  "about": ""
+}

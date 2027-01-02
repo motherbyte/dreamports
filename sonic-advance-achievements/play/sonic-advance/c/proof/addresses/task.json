@@ -1,0 +1,10 @@
+{
+  "addresses": {
+    "gTasks": "030006B0",
+    "gTaskPtrs": "03001220",
+    "gEmptyTask": "030011C0",
+    "gNextTask": "03001B7C",
+    "gNumTasks": "03001B3C",
+    "gIwramHeap": "030023A0"
+  }
+}

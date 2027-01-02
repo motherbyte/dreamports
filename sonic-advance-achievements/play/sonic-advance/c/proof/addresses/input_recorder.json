@@ -1,0 +1,6 @@
+{
+  "addresses": {
+    "gInputRecorderHeads": "030060D0",
+    "gInputRecorderTapeBuffer": "030060DC"
+  }
+}

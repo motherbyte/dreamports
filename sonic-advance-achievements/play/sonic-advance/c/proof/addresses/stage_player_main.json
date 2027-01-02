@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "RecordInputHistory": "0804D108",
+    "PlayerUpdateMovementState": "08047378",
+    "PlayerWaterUpdate": "08044A38",
+    "PlayerTailsMove": "08047B6C"
+  }
+}

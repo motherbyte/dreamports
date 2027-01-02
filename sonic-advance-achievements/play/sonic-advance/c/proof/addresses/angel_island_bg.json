@@ -1,0 +1,11 @@
+{
+  "addresses": {
+    "gDispCnt": "030020E0",
+    "gBgCntRegs": "03001B70",
+    "gBgScrollRegs": "030020D0",
+    "gBldRegs": "030011A8",
+    "DrawBackground": "080019C0",
+    "gStageBackgrounds": "030058D0",
+    "UpdateBgAnimationTiles": "080025B0"
+  }
+}

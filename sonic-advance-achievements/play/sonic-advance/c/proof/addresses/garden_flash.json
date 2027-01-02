@@ -1,0 +1,19 @@
+{
+  "addresses": {
+    "gGardenDefaultFlash512K": "02017ECC",
+    "gGardenEraseFlashChip": "03005920",
+    "gGardenEraseFlashSector": "03005924",
+    "gGardenPollFlashStatus": "03002344",
+    "gGardenProgramFlashSector": "03005914",
+    "gGardenWaitForFlashWrite": "03005910",
+    "gGardenFlash": "03005918",
+    "gGardenFlashMaxTime": "03002340",
+    "gGardenFlashNumRemainingBytes": "0300591C",
+    "gGardenFlashTimeoutFlag": "0300234C",
+    "gGardenSavedIme": "03002354",
+    "gGardenSetup512KInfos": "02017E08",
+    "gGardenTimerReg": "03002350",
+    "gGardenTimerCount": "0300234A",
+    "gGardenTimerNum": "03002348"
+  }
+}
