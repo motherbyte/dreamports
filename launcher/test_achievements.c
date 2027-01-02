@@ -198,7 +198,7 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(dp_achievements_ui_is_animating(ui) == 1);
   ASSERT_TRUE(dp_achievements_ui_step_input(ui, cg, DP_UI_BACK, -1, -1, 0) == DP_ACHIEVEMENTS_ACT_NONE);
 
-  ASSERT_TRUE(DP_ACHIEVEMENT_TOAST_WIDTH == 320 && DP_ACHIEVEMENT_TOAST_HEIGHT == 56);
+  ASSERT_TRUE(DP_ACHIEVEMENT_TOAST_WIDTH == 320 && DP_ACHIEVEMENT_TOAST_HEIGHT == 40);
   uint32_t *toast_px = (uint32_t *)malloc((size_t)DP_ACHIEVEMENT_TOAST_WIDTH * (size_t)DP_ACHIEVEMENT_TOAST_HEIGHT * sizeof(uint32_t));
   ASSERT_TRUE(toast_px != NULL);
   dp_frame toast_frame;
@@ -213,18 +213,27 @@ static int run_tests(const char *dir) {
   ASSERT_TRUE(toast_px[2 * DP_ACHIEVEMENT_TOAST_WIDTH + (DP_ACHIEVEMENT_TOAST_WIDTH - 1)] != 0x00000000u);
   ASSERT_TRUE(toast_px[DP_ACHIEVEMENT_TOAST_WIDTH * 2 + 2] == dark->paper);
 
-  /* Light toast uses accessible #8a5b00 header text rather than low-contrast bright gold */
+  /* Light and dark trophy toasts draw the gold 12x10 kit trophy and title ink only. */
+  int dark_gold = 0, dark_ink = 0;
+  for (int i = 0; i < DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT; i++) {
+    if (toast_px[i] == 0xFF10C5FFu) dark_gold = 1;
+    if (toast_px[i] == dark->ink) dark_ink = 1;
+  }
+  ASSERT_TRUE(dark_gold && dark_ink);
+
   dp_achievements_render_toast("Stage Clear", DP_THEME_MODE_LIGHT, toast_px,
                                DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &toast_frame);
-  int saw_accessible_gold = 0;
+  int light_gold = 0, light_ink = 0;
   for (int i = 0; i < DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT; i++) {
-    if (toast_px[i] == (0xFF000000u | (0u << 16) | (91u << 8) | 138u)) saw_accessible_gold = 1;
+    if (toast_px[i] == 0xFF10C5FFu) light_gold = 1;
+    if (toast_px[i] == light->ink) light_ink = 1;
   }
-  ASSERT_TRUE(saw_accessible_gold);
+  ASSERT_TRUE(light_gold && light_ink);
 
-  /* Extended toast supports description line, Beaten emerald accent, Mastered gold accent, and +N overflow */
+  /* Extended trophy toast ignores kicker, description, and overflow count while keeping accent border. */
   dp_achievement_toast_opts topts;
   memset(&topts, 0, sizeof topts);
+  topts.kicker = "Achievement unlocked";
   topts.title = "Boss Down";
   topts.description = "Defeat the boss without taking damage";
   topts.accent = DP_TOAST_ACCENT_BEATEN;
@@ -233,11 +242,21 @@ static int run_tests(const char *dir) {
                                   DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &toast_frame);
   ASSERT_TRUE(toast_px[2] == dark->ok);
   ASSERT_TRUE(toast_px[DP_ACHIEVEMENT_TOAST_WIDTH * 2 + 2] == dark->paper);
+  for (int i = 0; i < DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT; i++) {
+    ASSERT_TRUE(toast_px[i] != dark->dim);
+    ASSERT_TRUE(toast_px[i] != dark->chip);
+  }
 
   topts.accent = DP_TOAST_ACCENT_MASTERED;
   dp_achievements_render_toast_ex(&topts, DP_THEME_MODE_LIGHT, toast_px,
                                   DP_ACHIEVEMENT_TOAST_WIDTH, DP_ACHIEVEMENT_TOAST_HEIGHT, &toast_frame);
   ASSERT_TRUE(toast_px[2] != light->ok && toast_px[2] != 0x00000000u);
+  const uint32_t accessible_gold = 0xFF000000u | (0u << 16) | (91u << 8) | 138u;
+  for (int i = 0; i < DP_ACHIEVEMENT_TOAST_WIDTH * DP_ACHIEVEMENT_TOAST_HEIGHT; i++) {
+    ASSERT_TRUE(toast_px[i] != accessible_gold);
+    ASSERT_TRUE(toast_px[i] != light->dim);
+    ASSERT_TRUE(toast_px[i] != light->chip);
+  }
   free(toast_px);
 
   /* 6. Generalized HUD Toast Queue (6 kinds, max 8, slide/dwell/fade, Calm instant, Light & Dark) */
@@ -270,7 +289,7 @@ static int run_tests(const char *dir) {
   }
   ASSERT_TRUE(dp_hud_toast_queue_active(tq) == 1 && tq->count == DP_HUD_TOAST_QUEUE_MAX);
 
-  /* Render all 6 kinds in Light & Dark and verify 4px left accent bar + transparent notched corners */
+  /* Render all 6 kinds in Light & Dark: compact trophy+title row for DP_TOAST_TROPHY, 320x56 for others */
   for (int k = 0; k < 6; k++) {
     dp_hud_toast_queue *one = (dp_hud_toast_queue *)calloc(1u, sizeof *one);
     ASSERT_TRUE(one != NULL);
@@ -282,11 +301,53 @@ static int run_tests(const char *dir) {
     snprintf(it.title, sizeof it.title, "Kind %d", k);
     ASSERT_TRUE(dp_hud_toast_queue_push(one, &it) == 1);
     ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_LIGHT, &hframe) == 1);
-    ASSERT_TRUE(hframe.width == 320 && hframe.height == 56);
-    ASSERT_TRUE(one->pixels[0] == 0x00000000u);
-    ASSERT_TRUE(one->pixels[10 * 320 + 5] != light->paper && one->pixels[10 * 320 + 5] != 0x00000000u);
-    ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_DARK, &hframe) == 1);
-    ASSERT_TRUE(one->pixels[10 * 320 + 5] != dark->paper && one->pixels[10 * 320 + 5] != 0x00000000u);
+    if (KINDS[k] == DP_TOAST_TROPHY) {
+      ASSERT_TRUE(hframe.height == DP_ACHIEVEMENT_TOAST_HEIGHT);
+      ASSERT_TRUE(hframe.width >= DP_ACHIEVEMENT_TOAST_MIN_WIDTH && hframe.width <= DP_ACHIEVEMENT_TOAST_WIDTH);
+      ASSERT_TRUE(hframe.stride_pixels == hframe.width);
+      ASSERT_TRUE(one->pixels[0] == 0x00000000u);
+      ASSERT_TRUE(one->pixels[2] != light->paper && one->pixels[2] != 0x00000000u);
+      ASSERT_TRUE(one->pixels[2 * hframe.width + 2] == light->paper);
+      ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_DARK, &hframe) == 1);
+      ASSERT_TRUE(one->pixels[2] != dark->paper && one->pixels[2] != 0x00000000u);
+      ASSERT_TRUE(one->pixels[2 * hframe.width + 2] == dark->paper);
+    } else {
+      ASSERT_TRUE(hframe.width == DP_HUD_TOAST_WIDTH && hframe.height == DP_HUD_TOAST_HEIGHT);
+      ASSERT_TRUE(one->pixels[0] == 0x00000000u);
+      ASSERT_TRUE(one->pixels[10 * 320 + 5] != light->paper && one->pixels[10 * 320 + 5] != 0x00000000u);
+      ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_DARK, &hframe) == 1);
+      ASSERT_TRUE(one->pixels[10 * 320 + 5] != dark->paper && one->pixels[10 * 320 + 5] != 0x00000000u);
+    }
+    free(one);
+  }
+
+  /* Trophy toast width hugs the title and ignores kicker and detail lines */
+  {
+    dp_hud_toast_queue *one = (dp_hud_toast_queue *)calloc(1u, sizeof *one);
+    ASSERT_TRUE(one != NULL);
+    dp_hud_toast_queue_init(one);
+    dp_hud_toast_item short_it, long_it;
+    memset(&short_it, 0, sizeof short_it);
+    short_it.kind = DP_TOAST_TROPHY;
+    snprintf(short_it.kicker, sizeof short_it.kicker, "Achievement unlocked");
+    snprintf(short_it.title, sizeof short_it.title, "Guardian");
+    snprintf(short_it.detail, sizeof short_it.detail, "Should not be drawn");
+    ASSERT_TRUE(dp_hud_toast_queue_push(one, &short_it) == 1);
+    dp_frame sf;
+    ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_LIGHT, &sf) == 1);
+    for (int i = 0; i < sf.width * sf.height; i++) {
+      ASSERT_TRUE(one->pixels[i] != accessible_gold);
+      ASSERT_TRUE(one->pixels[i] != light->dim);
+    }
+
+    dp_hud_toast_queue_init(one);
+    memset(&long_it, 0, sizeof long_it);
+    long_it.kind = DP_TOAST_TROPHY;
+    snprintf(long_it.title, sizeof long_it.title, "Flawless Mecha Knuckles");
+    ASSERT_TRUE(dp_hud_toast_queue_push(one, &long_it) == 1);
+    dp_frame lf;
+    ASSERT_TRUE(dp_hud_toast_queue_render(one, DP_THEME_MODE_LIGHT, &lf) == 1);
+    ASSERT_TRUE(sf.width < lf.width);
     free(one);
   }
 
