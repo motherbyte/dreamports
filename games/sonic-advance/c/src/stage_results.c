@@ -353,6 +353,12 @@ u32 CreateStageResults(u32 ringCount, u32 courseTime) {
     CreateTimeAttackResult(courseTime);
     return 0;
   }
+#ifndef MATCHING
+  {
+    extern void sa_ach_act_cleared(u32 raw_course_time);
+    sa_ach_act_cleared(gUnknown_03005034);
+  }
+#endif
 
   // Sonic, with every emerald, every act of the other characters cleared, and past the X zone
   isFinalStage = FALSE;

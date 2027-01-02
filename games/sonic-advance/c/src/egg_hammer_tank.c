@@ -198,7 +198,9 @@ void CreateEntity_EggHammerTank_Intro(struct MapEntity *me, u16 regionX, u16 reg
   // bottom the camera pans to (boss1.js)
   // (declared where it's called, so the file's other twins are built as they were)
   void sa_wide_arena(int min_x, int max_x, int min_y, int max_y);
+  void sa_ach_arena_enter(void);
   sa_wide_arena(s2->x + INTRO_CAMERA_RIGHT - DISPLAY_WIDTH, s2->x + INTRO_CAMERA_RIGHT, (s16)(s2->y - INTRO_CAMERA_ABOVE), tempY);
+  sa_ach_arena_enter();
 #endif
 }
 

@@ -331,6 +331,12 @@ void CreateSpecialStageResults(u8 showWin) {
       gLoadedSaveGame.btnConfig |= 1 << gUnknown_08480034[gCurrentLevel];
       had = 0;
     }
+#ifndef MATCHING
+    {
+      extern void sa_ach_emerald_won(u8 emeralds);
+      sa_ach_emerald_won(gLoadedSaveGame.btnConfig);
+    }
+#endif
   } else {
     m4aSongNumStart(46);
     had = 0;

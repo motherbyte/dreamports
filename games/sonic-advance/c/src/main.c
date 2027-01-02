@@ -14,6 +14,7 @@
 
 #ifndef MATCHING
 #include "console.h"
+#include "achievements.h"
 #include "extras.h"
 #include "save.h"
 #include "stage_init.h"
@@ -62,6 +63,7 @@ void game_start(void) {
   start_put_cam_y = (int)gba_start_number("put-camera-y", 0);
   console_power_on();
   sa_extras_init();
+  sa_ach_init(start_unlocked < 0 && start_put < 0 && start_emeralds < 0 && start_current < 0 && start_started < 0);
 }
 
 // every frame: the buttons held, then the game from where it last waited for the V-blank to its next wait
@@ -69,7 +71,10 @@ void game_step(uint16_t keys) {
   uint16_t raw_keys = keys;
   if (kit_frame_paused()) {
     // the frame stopped partway through, for the link cable, and goes on from there
-    if (kit_run(console_start)) sa_extras_after_step(raw_keys);
+    if (kit_run(console_start)) {
+      sa_extras_after_step(raw_keys);
+      sa_ach_after_step();
+    }
     return;
   }
   sa_extras_before_step(&keys);
@@ -89,6 +94,9 @@ void game_step(uint16_t keys) {
   }
   steps++;
   console_set_keys((u16)(keys & 0x3FFu));
-  if (kit_run(console_start)) sa_extras_after_step(raw_keys);
+  if (kit_run(console_start)) {
+    sa_extras_after_step(raw_keys);
+    sa_ach_after_step();
+  }
 }
 #endif

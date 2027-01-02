@@ -106,7 +106,9 @@ struct Task *Bosses_SetCamBounds(s16 top, s16 bottom, s16 left, s16 right) {
   // the arena's walls, which the widescreen view doesn't show past (bosses.js setBossCamBounds)
   // (declared where it's called, so the file's other twins are built as they were)
   void sa_wide_arena(int min_x, int max_x, int min_y, int max_y);
+  void sa_ach_arena_enter(void);
   sa_wide_arena(left, right, top, bottom);
+  sa_ach_arena_enter();
 #endif
   return t;
 }

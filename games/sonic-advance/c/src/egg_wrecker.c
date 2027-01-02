@@ -234,6 +234,12 @@ void Task_EggWreckerWaitCamera(void) {
       if (boss->baseX - 120 <= gStageCamera.x) {
         gStageCamera.minX = boss->baseX - 120;
         gStageCamera.maxX = boss->baseX + 120;
+#ifndef MATCHING
+        {
+          extern void sa_ach_arena_enter(void);
+          sa_ach_arena_enter();
+        }
+#endif
         boss->state = 1;
       }
       break;
@@ -648,6 +654,14 @@ void Task_EggWreckerDefeat(void) {
         gStageCamera.maxY = gRefCollision->pxHeight;
         gStageCamera.maxX = gRefCollision->pxWidth;
         gUnknown_03005040[1] = 52;
+#ifndef MATCHING
+        {
+          extern void sa_ach_boss_beaten(const char *boss);
+          extern void sa_ach_arena_clear(void);
+          sa_ach_boss_beaten("egg-wrecker");
+          sa_ach_arena_clear();
+        }
+#endif
         TaskDestroy(gCurTask);
       }
       break;

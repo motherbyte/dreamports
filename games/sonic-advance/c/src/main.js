@@ -26,6 +26,10 @@ import { createInput, playerPads, KEY } from '../../../../kit/gba/input.js';
 import { proof } from '../../../../kit/gba/proof.js';
 import { createSettings } from '../../../../kit/gba/ui/settings.js';
 import { createTouch } from '../../../../kit/gba/ui/touch.js';
+import { openAchievements } from '../../../../kit/gba/achievements/store.js';
+import { createUnlockPopup } from '../../../../kit/gba/achievements/popup.js';
+import { createAchievementsPanel } from '../../../../kit/gba/achievements/panel.js';
+import * as list from '../../src/achievements/list.js';
 
 // the game as its cartridge's header names it, and the version the Dreamport is built from
 const GAME = { name: 'Sonic Advance', title: 'SONICADVANCE', codes: { ASOE: 'USA' }, versions: [{ sha1: 'd842afa7dd1e84de08addb94a51506f1bcafd551' }] };
@@ -151,6 +155,51 @@ addEventListener('keydown', e => {
 });
 
 // The players (1 to 4): 2 to 4 start the game again as that many linked GBAs (?vs=N), whose main menus' VS joins them
+stage.querySelector('.sheet .rows').insertAdjacentHTML('beforebegin', `
+  <button type="button" class="ach-tile" id="achievements-open">
+    <canvas class="trophy" width="12" height="10" aria-hidden="true"></canvas>
+    <span class="ach-tile-text">
+      <span class="ach-tile-top"><span>Achievements</span><b class="count"></b></span>
+      <small class="ach-tile-status"></small>
+    </span>
+    <svg class="chev" viewBox="0 0 3 5" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h1v1h1v1h1v1H2v1H1v1H0z"/></svg>
+    <span class="cells" aria-hidden="true"></span>
+  </button>`);
+const achievements = openAchievements({ key: 'onsoku.achievements', list });
+const unlockPopup = createUnlockPopup(stage, screen, () => game?.sound);
+const achievementsButton = document.getElementById('achievements-open');
+const achievementsPanel = createAchievementsPanel(sheet, achievements, achievementsButton, { beaten: 'Clear every zone and the X Zone' });
+achievements.onUnlock(a => {
+  unlockPopup.show(a);
+  achievementsPanel.refresh();
+});
+achievements.onProfile(() => achievementsPanel.refresh());
+const STATUS_POPUPS = {
+  beaten: { title: 'Game Beaten', said: 'Sonic Advance beaten' },
+  mastered: { title: 'Game Mastered', said: 'Sonic Advance mastered' },
+};
+achievements.onStatus((status, fromProfile) => {
+  if (!fromProfile && STATUS_POPUPS[status]) queueMicrotask(() => unlockPopup.show(STATUS_POPUPS[status]));
+});
+achievementsButton.addEventListener('click', () => sheet.go('achievements'));
+if (!proof) {
+  const prev = globalThis.dreamports;
+  let syncing = false;
+  const origUnlock = prev?.unlock?.bind(prev);
+  globalThis.dreamports = {
+    ...(prev ?? {}),
+    unlock(id) {
+      if (syncing) return;
+      syncing = true;
+      try {
+        if (typeof id === 'string') achievements.unlock(id);
+        origUnlock?.(id);
+      } finally {
+        syncing = false;
+      }
+    },
+  };
+}
 stage.querySelector('.sheet .rows').insertAdjacentHTML('beforeend', `
   <li><button type="button" class="row" id="players" aria-label="Players">
     <svg viewBox="0 0 9 9" shape-rendering="crispEdges" aria-hidden="true"><path d="M1 0h2v2H1zM6 0h2v2H6zM0 3h4v1H0zM5 3h4v1H5zM1 5h2v4H1zM6 5h2v4H6z"/></svg>

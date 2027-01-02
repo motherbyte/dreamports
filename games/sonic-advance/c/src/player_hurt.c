@@ -80,6 +80,12 @@ u32 Coll_Player_Box(struct Hitbox hb, s16 x, s16 y, struct StagePlayer *p) {
 u32 Coll_DamagePlayer_Moon(struct StagePlayer *p) {
   if ((s16)p->unk1E > 0 || (s16)p->unk1C > 0) return 0;
 
+#ifndef MATCHING
+  {
+    extern void sa_ach_moon_hit(void);
+    sa_ach_moon_hit();
+  }
+#endif
   p->unk1C = MOON_SAFE_FRAMES;
   p->speedAirX = -0x300;
   p->speedGroundX = -0x300;
