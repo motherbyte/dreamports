@@ -1,0 +1,23 @@
+{
+  "addresses": {
+    "CreateMoonBossIntroText": "0804A5A4",
+    "MoonPlayer_UpdateAir": "08049BD8",
+    "CreateMoonSparkle": "0804A464",
+    "CreateMoonSuperSonicAura": "0804A820",
+    "CreateMoonZoneRing": "0804B288",
+    "SuperSonicCheckDash": "08049B78",
+    "SuperSonicFloorCollision": "0804A084",
+    "Task_MoonIceProjectileFly": "0804B33D",
+    "CreateSuperExplosion": "08040BE8",
+    "TaskDestructor_MoonBossPart": "0804CF55",
+    "Task_MoonSuperSonicAura": "0804A38D",
+    "Task_MoonSparkle": "0804A519",
+    "Task_MoonBossIntroText": "0804A6E9",
+    "TaskDestructor_MoonSparkle": "0804A7FD",
+    "Task_MoonIceProjectileSpawn": "0804AC19",
+    "Task_MoonIceProjectileHome": "0804ACD9",
+    "Task_MoonIceTrapGrab": "0804ADE1",
+    "Task_MoonIceTrapHold": "0804AECD",
+    "Task_MoonIceShard": "0804B0A5"
+  }
+}

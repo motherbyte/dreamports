@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "enh/3083-lobby-times",
+  "commit": "94d3fa9b0cce31acc927d9f71d47b24811829c5c",
+  "made": "2027-01-02T00:08:28.426Z",
+  "about": "The link lobby, menus and results of a round take the console's own time"
+}
