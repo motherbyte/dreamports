@@ -1,6 +1,7 @@
 // Player jump initiation, look-up/crouch handling, and underwater physics in C.
 #include "stage_init.h"
 #include "time.h"
+#include "time_told.h"
 
 void m4aSongNumStop(u16 n);
 
@@ -31,28 +32,53 @@ s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
     return 0;
   }
 
+  TIME(0x08044230, 0x0804423C, !(gStageFlags & 0x80) ? 0x08044251u : 0x0804423Fu, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x0804423E, 0x0804424E, 0x08044251u);
     rot += 64;
     rot = -rot;
     rot -= 64;
   }
 
-  if (PlayerCastCeilingSensor((u8)(rot + 128), p) <= 3) return 0;
+  TIME(0x08044250, 0x0804425C, 0x08043AA5u);
+  if (TOLD(PlayerCastCeilingSensor((u8)(rot + 128), p), TIME(0x0804425E, 0x08044260, (s32)told > 3 ? 0x08044271u :
+                                                             0x08044263u);) <= 3) {
+    TIME(0x08044262, 0x08044264, 0x080443F9u);
+    TIME(0x080443F8, 0x080443FC, BACK);
+    return 0;
+  }
 
   p->moveState |= 2;
   p->moveState &= ~0x1000020;
   p->moveState |= 0x100;
   p->moveState &= ~0x800;
 
+#ifndef MATCHING
+  TIME(0x08044270, 0x08044294, 0x08044297u, IW, IW, IW);
+  TIME(0x08044296, 0x08044298, p->character <= 2 ? 0x080442ADu : 0x0804429Bu);
+  if (p->character > 2) TIME(0x0804429A, 0x0804429C, p->character == 3 ? 0x080442B5u : 0x0804429Fu);
+  if (p->character > 3) TIME(0x0804429E, 0x0804429E, 0x08044387u);
+#endif
   switch (p->character) {
     case 0:
     case 1:
     case 2:
+#ifndef MATCHING
+      TIME(0x080442AC, 0x080442B2, 0x080442C5u);
+      TIME(0x080442C4, 0x080442D2, !(p->moveState & 0x40) ? 0x08044387u : 0x080442D5u, IW, IW);
+      if (p->moveState & 0x40) TIME(0x080442D4, 0x080442D8, 0x08044387u);
+#endif
       p->unk40 = 5;
       jumpForce = (p->moveState & 0x40) ? 0x2A0 : 0x4E0;
       break;
     case 3:
+      TIME(0x080442B4, 0x080442BC, p->unk38 & 0x80 ? 0x080442DBu : 0x080442BFu, IW);
       if (!(p->unk38 & 0x80)) {
+#ifndef MATCHING
+        TIME(0x080442BE, 0x080442C2, 0x080442C5u);
+        TIME(0x080442C4, 0x080442D2, !(p->moveState & 0x40) ? 0x08044387u : 0x080442D5u, IW, IW);
+        if (p->moveState & 0x40) TIME(0x080442D4, 0x080442D8, 0x08044387u);
+#endif
         p->unk40 = 85;
         jumpForce = (p->moveState & 0x40) ? 0x2A0 : 0x4E0;
       } else {
@@ -62,20 +88,29 @@ s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
         p->moveState |= 0x4000000;
         p->moveState &= ~0x100;
         p->charState.amy.unk80 = 2;
+        TIME(0x080442DA, 0x08044302, !(p->moveState & 0x40) ? 0x08044315u : 0x08044305u, IW, IW, IW, IW, IW);
         if (p->moveState & 0x40) {
+          TIME(0x08044304, 0x0804430A, 0x0804431Du);
           horiz = 0x280;
           jumpForce = 0xC0;
         } else {
+          TIME(0x08044314, 0x0804431A, 0x0804431Du);
           horiz = 0x400;
           jumpForce = 0x140;
         }
+        TIME(0x0804431C, 0x08044324, !(p->moveState & 1) ? 0x08044359u : 0x08044327u, IW);
         if (p->moveState & 1) {
+          TIME(0x08044326, 0x08044352, 0x08044381u, IW, ROM, (u32)(gSineTable[p->unk14 * 4 + 256] >> 6), IW, IW, ROM,
+               (u32)(gSineTable[p->unk14 * 4] >> 6));
           p->speedAirX = (-((gSineTable[p->unk14 * 4 + 256] >> 6) * horiz)) >> 8;
           p->speedAirY = (-((gSineTable[p->unk14 * 4] >> 6) * horiz)) >> 8;
         } else {
+          TIME(0x08044358, 0x0804437E, 0x08044381u, IW, ROM, (u32)(gSineTable[p->unk14 * 4 + 256] >> 6), IW, IW, ROM,
+               (u32)(gSineTable[p->unk14 * 4] >> 6));
           p->speedAirX = ((gSineTable[p->unk14 * 4 + 256] >> 6) * horiz) >> 8;
           p->speedAirY = ((gSineTable[p->unk14 * 4] >> 6) * horiz) >> 8;
         }
+        TIME(0x08044380, 0x08044384, 0x08044387u, IW);
       }
       break;
   }
@@ -84,19 +119,30 @@ s32 PlayerCheckCrouchOrRoll(struct StagePlayer *p) {
   p->speedAirX += ((gSineTable[rot * 4 + 256] >> 6) * jumpForce) >> 8;
   p->speedAirY += ((gSineTable[rot * 4] >> 6) * jumpForce) >> 8;
 
+  TIME(0x08044386, 0x080443C0, 0x080977E5u, IW, ROM, (u32)(gSineTable[rot * 4 + 256] >> 6), IW, IW, ROM,
+       (u32)(gSineTable[rot * 4] >> 6), IW, IW);
   m4aSongNumStart(116);
 
+  TIME(0x080443C2, 0x080443C8, p->character == 3 ? 0x080443F7u : 0x080443CBu, IW);
   if (p->character != 3) {
+    TIME(0x080443CA, 0x080443D4, p->moveState & 4 ? 0x080443F1u : 0x080443D7u, IW);
     if (!(p->moveState & 4)) {
       p->moveState |= 4;
+      TIME(0x080443D6, 0x080443E0, 0x08045139u, IW);
       PlayerSetHeight(p, 9);
       p->unkE = 6;
       p->unkF = 9;
+      TIME(0x080443E2, 0x080443EA, 0x080443F7u, IW, IW);
     } else {
+      TIME(0x080443F0, 0x080443F4, 0x080443F7u, IW);
       p->moveState |= 0x10;
     }
   }
 
+#ifndef MATCHING
+  if (p->character != 3) TIME(0x080443F6, 0x080443F6, 0x080443F9u);
+  TIME(0x080443F8, 0x080443FC, BACK);
+#endif
   return 1;
 }
 
@@ -230,37 +276,77 @@ void PlayerCrouchOrRoll(struct StagePlayer *p) {
 
   p->unk40 = 2;
 
+  TIME(0x080447A4, 0x080447B8, p->speedGroundX != 0 ? 0x08044835u : 0x080447BBu, IW, IW);
   if (p->speedGroundX == 0) {
+#ifndef MATCHING
+    TIME(0x080447BA, 0x080447BE, p->unk15 == 0 ? 0x080447CBu : 0x080447C1u, IW);
+    if (p->unk15 != 0) TIME(0x080447C0, 0x080447C8, p->unk15 != 1 ? 0x08044819u : 0x080447CBu, IW);
+#endif
     if (p->unk15 == 0 || --p->unk15 == 0) {
+      TIME(0x080447CA, 0x080447D6, p->playerId != 0 ? 0x08044897u : 0x080447D9u, IW);
       if (p->playerId == 0) {
+        TIME(0x080447D8, 0x080447E2, gStageFlags & 0x80 ? 0x08044801u : 0x080447E5u, IW);
         if (!(gStageFlags & 0x80)) {
+          TIME(0x080447E4, 0x080447F0, cam->unk22 + cam->unkE >= 60 ? 0x08044897u : 0x080447F3u, IW, IW);
           if (cam->unk22 + cam->unkE < 60) {
+            TIME(0x080447F2, 0x080447F4, 0x08044893u, IW);
+            TIME(0x08044892, 0x08044892, 0x08044895u);
+            TIME(0x08044894, 0x08044894, 0x08044897u, IW);
             cam->unk22 += 2;
           }
         } else {
+          TIME(0x08044800, 0x08044810, cam->unk22 + cam->unkE <= -60 ? 0x08044897u : 0x08044813u, IW, IW);
           if (cam->unk22 + cam->unkE > -60) {
+            TIME(0x08044812, 0x08044816, 0x08044895u, IW);
+            TIME(0x08044894, 0x08044894, 0x08044897u, IW);
             cam->unk22 -= 2;
           }
         }
       }
     } else if (p->playerId == 0) {
+#ifndef MATCHING
+      TIME(0x08044818, 0x08044824, 0x08044827u, IW);
+      TIME(0x08044826, 0x0804482E, cam->unk22 <= 0 ? 0x0804488Fu : 0x08044831u, IW, IW);
+      if (cam->unk22 > 0) TIME(0x08044830, 0x08044832, 0x08044895u);
+      else TIME(0x0804488E, 0x08044890, cam->unk22 >= 0 ? 0x08044897u : 0x08044893u);
+      if (cam->unk22 < 0) TIME(0x08044892, 0x08044892, 0x08044895u);
+      if (cam->unk22 != 0) TIME(0x08044894, 0x08044894, 0x08044897u, IW);
+#endif
       if (cam->unk22 > 0) {
         cam->unk22 -= 2;
       } else if (cam->unk22 < 0) {
         cam->unk22 += 2;
       }
+#ifndef MATCHING
+    } else {
+      TIME(0x08044818, 0x08044824, 0x08044897u, IW);
+#endif
     }
   } else if (p->character != 3) {
+    TIME(0x08044834, 0x08044840, 0x08044843u, IW);
+    TIME(0x08044842, 0x08044846, 0x080977E5u);
     m4aSongNumStart(109);
     p->moveState |= 4;
+    TIME(0x08044848, 0x08044856, 0x08045139u, IW, IW);
     PlayerSetHeight(p, 9);
     p->unkE = 6;
     p->unkF = 9;
     p->unk40 = 5;
 
+    TIME(0x08044858, 0x0804486E, p->playerId != 0 ? 0x08044897u : 0x08044871u, IW, IW, IW, IW);
     if (p->playerId == 0) {
       p->unk15 = 120;
+      TIME(0x08044870, 0x0804487A, p->playerId != 0 ? 0x08044897u : 0x0804487Du, IW, IW);
       if (p->playerId == 0) {
+#ifndef MATCHING
+        TIME(0x0804487C, 0x08044886, cam->unk22 <= 0 ? 0x0804488Fu : 0x08044889u, IW, IW);
+        if (cam->unk22 > 0) TIME(0x08044888, 0x0804488C, 0x08044897u, IW);
+        else TIME(0x0804488E, 0x08044890, cam->unk22 >= 0 ? 0x08044897u : 0x08044893u);
+        if (cam->unk22 < 0) {
+          TIME(0x08044892, 0x08044892, 0x08044895u);
+          TIME(0x08044894, 0x08044894, 0x08044897u, IW);
+        }
+#endif
         if (cam->unk22 > 0) {
           cam->unk22 -= 2;
         } else if (cam->unk22 < 0) {
@@ -268,7 +354,12 @@ void PlayerCrouchOrRoll(struct StagePlayer *p) {
         }
       }
     }
+#ifndef MATCHING
+  } else {
+    TIME(0x08044834, 0x08044840, 0x08044897u, IW);
+#endif
   }
+  TIME(0x08044896, 0x0804489A, BACK);
 }
 
 /** PlayerLookUpDown, 0x0804489C: handles standing look-up, crouching, and vertical camera shift return. */
@@ -650,28 +741,48 @@ s32 PlayerSensorPairLeft(struct StagePlayer *p, u8 *rot, s32 *out) {
   s32 first, second;
   s32 result;
 
+#ifndef MATCHING
+  TIME(0x08042590, 0x080425A4, rot != NULL ? 0x080425A9u : 0x080425A7u);
+  if (rot == NULL) TIME(0x080425A6, 0x080425A6, 0x080425A9u);
+  TIME(0x080425A8, 0x080425AA, out != NULL ? 0x080425AFu : 0x080425ADu);
+  if (out == NULL) TIME(0x080425AC, 0x080425AC, 0x080425AFu);
+#endif
   if (rot == NULL) rot = &rotLocal;
   if (out == NULL) out = &outLocal;
 
   pos = (p->x >> 8) - (2 + p->unkE);
   other = (p->y >> 8) - p->unkF;
   layer = p->unk27;
+#ifndef MATCHING
+  TIME(0x080425AE, 0x080425D4, p->speedAirY >= 0x300 ? 0x080425DBu : 0x080425D7u, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) TIME(0x080425D6, 0x080425D8, 0x080425DBu);
+#endif
   if (p->speedAirY < 0x300) layer |= 0x80;
+  TIME(0x080425DA, 0x080425F0, 0x0803FA41u);
   first = PlayerSensorCast(pos, other, layer, -8, &firstRot, CODE(GetTileWidthAndRotation));
   pos2 = (p->x >> 8) - (2 + p->unkE);
   other2 = (p->y >> 8) + p->unkF;
   layer = p->unk27;
+#ifndef MATCHING
+  TIME(0x080425F2, 0x08042618, p->speedAirY >= 0x300 ? 0x0804261Fu : 0x0804261Bu, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) TIME(0x0804261A, 0x0804261C, 0x0804261Fu);
+#endif
   if (p->speedAirY < 0x300) layer |= 0x80;
+  TIME(0x0804261E, 0x08042630, 0x0803FA41u);
   second = PlayerSensorCast(pos2, other2, layer, -8, &secondRot, CODE(GetTileWidthAndRotation));
+  TIME(0x08042632, 0x08042636, first >= second ? 0x0804264Du : 0x08042639u);
   if (first < second) {
+    TIME(0x08042638, 0x08042642, 0x08042655u, IW, IW, IW);
     result = first;
     *rot = firstRot;
     *out = second;
   } else {
+    TIME(0x0804264C, 0x08042652, 0x08042655u, IW, IW, IW);
     result = second;
     *rot = secondRot;
     *out = first;
   }
+  TIME(0x08042654, 0x08042664, BACK);
   return result;
 }
 
@@ -746,28 +857,48 @@ s32 PlayerSensorPairRight(struct StagePlayer *p, u8 *rot, s32 *out) {
   s32 first, second;
   s32 result;
 
+#ifndef MATCHING
+  TIME(0x08042668, 0x0804267C, rot != NULL ? 0x08042681u : 0x0804267Fu);
+  if (rot == NULL) TIME(0x0804267E, 0x0804267E, 0x08042681u);
+  TIME(0x08042680, 0x08042682, out != NULL ? 0x08042687u : 0x08042685u);
+  if (out == NULL) TIME(0x08042684, 0x08042684, 0x08042687u);
+#endif
   if (rot == NULL) rot = &rotLocal;
   if (out == NULL) out = &outLocal;
 
   pos = (p->x >> 8) + (2 + p->unkE);
   other = (p->y >> 8) - p->unkF;
   layer = p->unk27;
+#ifndef MATCHING
+  TIME(0x08042686, 0x080426AC, p->speedAirY >= 0x300 ? 0x080426B3u : 0x080426AFu, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) TIME(0x080426AE, 0x080426B0, 0x080426B3u);
+#endif
   if (p->speedAirY < 0x300) layer |= 0x80;
+  TIME(0x080426B2, 0x080426C6, 0x0803FA41u);
   first = PlayerSensorCast(pos, other, layer, 8, &firstRot, CODE(GetTileWidthAndRotation));
   pos2 = (p->x >> 8) + (2 + p->unkE);
   other2 = (p->y >> 8) + p->unkF;
   layer = p->unk27;
+#ifndef MATCHING
+  TIME(0x080426C8, 0x080426EE, p->speedAirY >= 0x300 ? 0x080426F5u : 0x080426F1u, IW, IW, IW, IW, IW, IW);
+  if (p->speedAirY < 0x300) TIME(0x080426F0, 0x080426F2, 0x080426F5u);
+#endif
   if (p->speedAirY < 0x300) layer |= 0x80;
+  TIME(0x080426F4, 0x08042704, 0x0803FA41u);
   second = PlayerSensorCast(pos2, other2, layer, 8, &secondRot, CODE(GetTileWidthAndRotation));
+  TIME(0x08042706, 0x0804270A, first >= second ? 0x08042721u : 0x0804270Du);
   if (first < second) {
+    TIME(0x0804270C, 0x08042716, 0x08042729u, IW, IW, IW);
     result = first;
     *rot = firstRot;
     *out = second;
   } else {
+    TIME(0x08042720, 0x08042726, 0x08042729u, IW, IW, IW);
     result = second;
     *rot = secondRot;
     *out = first;
   }
+  TIME(0x08042728, 0x08042738, BACK);
   return result;
 }
 
@@ -800,8 +931,20 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p) {
     case 0: {
       u8 *at = rot;
       u8 turn;
+      TIME(0x08043AA4, 0x08043ABE, 0x08043AC1u, IW, IW);
+      TIME(0x08043AC0, 0x08043AC2, 0x08043AC5u);
+      TIME(0x08043AC4, 0x08043AC6, 0x08043AD5u);
+      TIME(0x08043AD4, 0x08043ADE, 0x08046EADu);
       found = PlayerSensorPairDown(p, at, &outs[0]);
       turn = *at;
+#ifndef MATCHING
+      TIME(0x08043AE0, 0x08043AEA, turn & 1 ? 0x08043B4Bu : 0x08043AEDu, IW);
+      if (turn & 1) TIME(0x08043B4A, 0x08043B4C, 0x08043B63u, IW);
+      if (!(turn & 1)) TIME(0x08043AEC, 0x08043AEC, 0x08043B4Fu);
+      if (!(turn & 1)) TIME(0x08043B4E, 0x08043B58, !(gStageFlags & 0x80) ? 0x08043B63u : 0x08043B5Bu, IW);
+      if (!(turn & 1) && (gStageFlags & 0x80)) TIME(0x08043B5A, 0x08043B60, 0x08043B63u, IW);
+      TIME(0x08043B62, 0x08043B62, 0x08043B65u);
+#endif
       // the way the ceiling turns there, which nothing after reads
       if (rot[0] & 1) {
         *at = result;
@@ -814,8 +957,17 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p) {
     case 1: {
       u8 *at = rot;
       u8 turn;
+      TIME(0x08043AA4, 0x08043ABE, 0x08043AEFu, IW, IW);
+      TIME(0x08043AEE, 0x08043AF8, 0x08042591u);
       found = PlayerSensorPairLeft(p, at, &outs[1]);
       turn = *at;
+#ifndef MATCHING
+      TIME(0x08043AFA, 0x08043B02, !(turn & 1) ? 0x08043B09u : 0x08043B05u, IW);
+      if (turn & 1) TIME(0x08043B04, 0x08043B06, 0x08043B63u, IW);
+      if (!(turn & 1)) TIME(0x08043B08, 0x08043B12, !(gStageFlags & 0x80) ? 0x08043B63u : 0x08043B15u, IW);
+      if (!(turn & 1) && (gStageFlags & 0x80)) TIME(0x08043B14, 0x08043B1C, 0x08043B63u, IW);
+      TIME(0x08043B62, 0x08043B62, 0x08043B65u);
+#endif
       // the way the ceiling turns there, which nothing after reads
       if (turn & 1) {
         *at = result;
@@ -828,8 +980,21 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p) {
     case 2: {
       u8 *at = rot;
       u8 turn;
+      TIME(0x08043AA4, 0x08043ABE, 0x08043AC1u, IW, IW);
+      TIME(0x08043AC0, 0x08043AC2, 0x08043ACBu);
+      TIME(0x08043ACA, 0x08043ACC, 0x08043B25u);
+      TIME(0x08043B24, 0x08043B2E, 0x0804273Du);
       found = PlayerSensorPairUp(p, at, &outs[2]);
       turn = *at;
+#ifndef MATCHING
+      TIME(0x08043B30, 0x08043B30, 0x08043AE1u);
+      TIME(0x08043AE0, 0x08043AEA, turn & 1 ? 0x08043B4Bu : 0x08043AEDu, IW);
+      if (turn & 1) TIME(0x08043B4A, 0x08043B4C, 0x08043B63u, IW);
+      if (!(turn & 1)) TIME(0x08043AEC, 0x08043AEC, 0x08043B4Fu);
+      if (!(turn & 1)) TIME(0x08043B4E, 0x08043B58, !(gStageFlags & 0x80) ? 0x08043B63u : 0x08043B5Bu, IW);
+      if (!(turn & 1) && (gStageFlags & 0x80)) TIME(0x08043B5A, 0x08043B60, 0x08043B63u, IW);
+      TIME(0x08043B62, 0x08043B62, 0x08043B65u);
+#endif
       // the way the ceiling turns there, which nothing after reads
       if (turn & 1) {
         *at = result;
@@ -842,8 +1007,20 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p) {
     case 3: {
       u8 *at = rot;
       u8 turn;
+      TIME(0x08043AA4, 0x08043ABE, 0x08043AC1u, IW, IW);
+      TIME(0x08043AC0, 0x08043AC2, 0x08043ACBu);
+      TIME(0x08043ACA, 0x08043ACC, 0x08043ACFu);
+      TIME(0x08043ACE, 0x08043AD0, 0x08043B33u);
+      TIME(0x08043B32, 0x08043B3C, 0x08042669u);
       found = PlayerSensorPairRight(p, at, &outs[3]);
       turn = *at;
+#ifndef MATCHING
+      TIME(0x08043B3E, 0x08043B48, !(turn & 1) ? 0x08043B4Fu : 0x08043B4Bu, IW);
+      if (turn & 1) TIME(0x08043B4A, 0x08043B4C, 0x08043B63u, IW);
+      if (!(turn & 1)) TIME(0x08043B4E, 0x08043B58, !(gStageFlags & 0x80) ? 0x08043B63u : 0x08043B5Bu, IW);
+      if (!(turn & 1) && (gStageFlags & 0x80)) TIME(0x08043B5A, 0x08043B60, 0x08043B63u, IW);
+      TIME(0x08043B62, 0x08043B62, 0x08043B65u);
+#endif
       // the way the ceiling turns there, which nothing after reads
       if (turn & 1) {
         *at = result;
@@ -855,6 +1032,7 @@ s32 PlayerCastCeilingSensor(u8 angle, struct StagePlayer *p) {
     } break;
   }
 
+  TIME(0x08043B64, 0x08043B6C, BACK);
   return result;
 }
 

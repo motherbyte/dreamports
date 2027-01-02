@@ -3,6 +3,9 @@
 #include "core.h"
 #include "mp_player.h"
 #include "stage_init.h"
+#include "time_memcpy.h"
+#include "time_mp_player_touch.h"
+#include "time_told.h"
 
 #define CHARSTATE_IDLE 0
 #define CHARSTATE_SPRING_B 21
@@ -43,6 +46,35 @@ s32 sub_803FC64(s32 x, s32 y, s32 layer);
 s32 PlayerSensorCast(s32 pos, s32 other, s32 layer, s32 step, u8 *outRotation, s32 (*func)(s32, s32, u32, u8 *));
 void Task_HandleLaunchPlayer(void);
 
+// what the runs of this console's player meeting one who plays as Tails ask, as things are now, and then, held by them
+#define TAILS_TIME(fought, bumped, touch, room)                                                                        \
+  (TIME_IF(MP_TAILS_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)                                         \
+   | TIME_IF(MP_TAILS_ON_THIS, gStagePlayer.unk28 == (u32)s) | TIME_IF(MP_TAILS_TEAM_RACE, gGameMode == 3)             \
+   | TIME_IF(MP_TAILS_TEAM_HUNT, gGameMode == 5) | TIME_IF(MP_TAILS_OTHER_TEAM, IN_OTHER_TEAM(player))                 \
+   | TIME_IF(MP_TAILS_FOUGHT, fought) | TIME_IF(MP_TAILS_HELD, player->unk4C & 0x20)                                   \
+   | TIME_IF(MP_TAILS_READY, player->unk60 == 0) | TIME_IF(MP_TAILS_HOLDS, (touch) & 0x20)                             \
+   | TIME_IF(MP_TAILS_MOVES, (s8)gStagePlayer.unk3D != 0)                                                              \
+   | TIME_IF(MP_TAILS_KNUCKLES, gStagePlayer.character == CHARACTER_KNUCKLES)                                          \
+   | TIME_IF(MP_TAILS_CARRIED, player->unk5C & 4) | TIME_IF(MP_TAILS_FLYING, !NOT_FLYING(s))                           \
+   | TIME_IF(MP_TAILS_BUMPED, bumped) | TIME_IF(MP_TAILS_NO_OWN_BOX, playerSprite->hitboxes[1].index == -1)            \
+   | TIME_IF(MP_TAILS_NO_BOX, s->hitboxes[1].index == -1) | TIME_IF(MP_TAILS_STRIKES, (touch) & 0x200000)              \
+   | TIME_IF(MP_TAILS_WAS_IN_AIR, wasInAir) | TIME_IF(MP_TAILS_STOOD, someBool)                                        \
+   | TIME_IF(MP_TAILS_LANDS, (touch) & 0x10028)                                                                        \
+   | TIME_IF(MP_TAILS_TURNED_OVER, !GRAVITY_IS_INVERTED() != !(player->unk54 & 8))                                     \
+   | TIME_IF(MP_TAILS_INVERTED, GRAVITY_IS_INVERTED())                                                                 \
+   | TIME_IF(MP_TAILS_THEY_BELOW, player->y >= (gStagePlayer.y >> 8))                                                  \
+   | TIME_IF(MP_TAILS_THEY_ABOVE, player->y <= (gStagePlayer.y >> 8)) | TIME_IF(MP_TAILS_ROOM, room))
+#define TAILS_CARRIES_TIME(curls, inside, carried)                                                                     \
+  (TIME_IF(MP_TAILS_CARRIES_CURLS, curls) | TIME_IF(MP_TAILS_CARRIES_FLYING, !NOT_FLYING(s))                           \
+   | TIME_IF(MP_TAILS_CARRIES_PAST_LEFT, (gStagePlayer.x >> 8) > gStageCamera.minX)                                    \
+   | TIME_IF(MP_TAILS_CARRIES_BEFORE_RIGHT, (gStagePlayer.x >> 8) < gStageCamera.maxX)                                 \
+   | TIME_IF(MP_TAILS_CARRIES_TURNED_OVER, !GRAVITY_IS_INVERTED() != !(player->unk54 & 8))                             \
+   | TIME_IF(MP_TAILS_CARRIES_HELD_OVER, !(player->unk5C & 0x100) != !GRAVITY_IS_INVERTED())                           \
+   | TIME_IF(MP_TAILS_CARRIES_WAS_HELD, moveStateVal != 0)                                                             \
+   | TIME_IF(MP_TAILS_CARRIES_INVERTED, GRAVITY_IS_INVERTED()) | TIME_IF(MP_TAILS_CARRIES_INSIDE, inside)              \
+   | TIME_IF(MP_TAILS_CARRIES_CARRIED, carried)                                                                        \
+   | TIME_IF(MP_TAILS_CARRIES_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ))
+
 /** sa2__sub_801707C, 0x080140F8: has this console's player touch the linked player whose task it is, a Tails: one of
  * the same team hangs from Tails while they fly. */
 void sa2__sub_801707C(void) {
@@ -60,15 +92,24 @@ void sa2__sub_801707C(void) {
   player = TASK_DATA(gCurTask);
   s = &player->s;
   moveStateVal = (gStagePlayer.moveState >> 5) & 1;
+#ifndef MATCHING
+  bool32 wasInAir = (gStagePlayer.moveState >> 1) & 1;
+#endif
+  TIME_WALK_FROM(at, 0x080140F8);
+  TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, 0, FALSE));
 
   if (gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ && gStagePlayer.unk28 == (u32)s) {
     sa2__sub_8017F34();
     someBool = TRUE;
+#ifndef MATCHING
+    wasInAir = (gStagePlayer.moveState >> 1) & 1;
+#endif
+    TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, 0, FALSE));
   }
 
   if (((gGameMode == 3 || gGameMode == 5) && IN_OTHER_TEAM(player)) || (gGameMode != 3 && gGameMode != 5))
   {
-    if (sa2__sub_8018300() == 0) {
+    if (TOLD(sa2__sub_8018300(), TIME_WALK(mpTailsRuns, at, TAILS_TIME(told, FALSE, 0, FALSE))) == 0) {
       return;
     }
 
@@ -91,7 +132,7 @@ void sa2__sub_801707C(void) {
     player->unk60 = 0;
 
     if (NOT_FLYING(s)) {
-      if (sa2__sub_80181E0()) {
+      if (TOLD(sa2__sub_80181E0(), TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, told, 0, FALSE)))) {
         if (!(player->unk4C & 0x20)) {
           return;
         }
@@ -108,6 +149,7 @@ void sa2__sub_801707C(void) {
 
     someOtherBool = (gStagePlayer.moveState >> 1) & 1;
     val = sa2__sub_800D0A0(s, player->x, player->y, player->unk66, player->unk68, player->unk54 >> 7 & 1, 1);
+    TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, val, FALSE));
 
     if ((player->unk4C & 0x20) && !(val & 0x20)) {
       gStagePlayer.moveState &= ~MOVESTATE_20;
@@ -130,15 +172,18 @@ void sa2__sub_801707C(void) {
                           gStagePlayer.unk27, -8, &unusedByte, CODE(GetTileHeightAndRotation));
         }
 
+        TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, 0, result - gStagePlayer.unkF > 0));
         if (result - gStagePlayer.unkF > 0) {
           gStagePlayer.moveState |= MOVESTATE_IA_OVERRIDE;
           gStagePlayer.moveState &= ~MOVESTATE_STOOD_ON_OBJ;
 
           player->unk5C |= 4;
           STAND_UP(&gStagePlayer);
+          TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, 0, FALSE));
 
           {
             struct HoldEvent *event = CreateRoomEvent();
+            TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, 0, FALSE));
             event->type = ROOM_EVENT_8;
             event->player = player->unk56;
             event->held = 1;
@@ -162,7 +207,9 @@ void sa2__sub_801707C(void) {
     gStagePlayer.unk3D = 0;
     gStagePlayer.unk3E = 0;
 
-    if (PlayerCheckCrouchOrRoll(&gStagePlayer)) {
+    TIME_WALK(mpTailsCarriesRuns, at, 0);
+    if (TOLD(PlayerCheckCrouchOrRoll(&gStagePlayer),
+             TIME_WALK(mpTailsCarriesRuns, at, TAILS_CARRIES_TIME(told, FALSE, FALSE)))) {
       player->unk60 = 30;
       gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
       player->unk5C &= ~4;
@@ -191,6 +238,7 @@ void sa2__sub_801707C(void) {
             result = PlayerSensorCast((gStagePlayer.y >> 8) + gStagePlayer.unkF, (gStagePlayer.x >> 8), gStagePlayer.unk27, 8,
                             &unusedByte, CODE(GetTileHeightAndRotation));
 
+            TIME_WALK(mpTailsCarriesRuns, at, TAILS_CARRIES_TIME(FALSE, result < 0, result >= 0));
             if (result < 0) {
               y += (result) << 8;
               gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
@@ -203,6 +251,7 @@ void sa2__sub_801707C(void) {
             result = PlayerSensorCast((gStagePlayer.y >> 8) - gStagePlayer.unkF, (gStagePlayer.x >> 8), gStagePlayer.unk27, -8,
                             &unusedByte, CODE(GetTileHeightAndRotation));
 
+            TIME_WALK(mpTailsCarriesRuns, at, TAILS_CARRIES_TIME(FALSE, result < 0, result >= 0));
             if (result < 0) {
               y -= (result) << 8;
               gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
@@ -236,6 +285,7 @@ void sa2__sub_801707C(void) {
 
     if (!(player->unk5C & 4)) {
       struct HoldEvent *event = CreateRoomEvent();
+      TIME_WALK(mpTailsCarriesRuns, at, TAILS_CARRIES_TIME(FALSE, FALSE, FALSE));
       event->type = ROOM_EVENT_8;
       event->player = player->unk56;
       event->held = 0;
@@ -258,6 +308,7 @@ void sa2__sub_801707C(void) {
     }
 
     val = sa2__sub_800D0A0(s, player->x, player->y, player->unk66, player->unk68, player->unk54 >> 7 & 1, 0);
+    TIME_WALK(mpTailsRuns, at, TAILS_TIME(FALSE, FALSE, val, FALSE));
 
     if ((player->unk4C & MOVESTATE_20) && !(val & MOVESTATE_20)) {
       gStagePlayer.moveState &= ~MOVESTATE_20;
@@ -266,6 +317,36 @@ void sa2__sub_801707C(void) {
     player->unk4C = val;
   }
 }
+
+// and one who plays as Knuckles
+#define KNUCKLES_TIME(fought, bumped, touch, inside, carried)                                                          \
+  (TIME_IF(MP_KNUCKLES_STANDING, gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ)                                      \
+   | TIME_IF(MP_KNUCKLES_ON_THIS, gStagePlayer.unk28 == (u32)s) | TIME_IF(MP_KNUCKLES_TEAM_RACE, gGameMode == 3)       \
+   | TIME_IF(MP_KNUCKLES_TEAM_HUNT, gGameMode == 5) | TIME_IF(MP_KNUCKLES_OTHER_TEAM, IN_OTHER_TEAM(player))           \
+   | TIME_IF(MP_KNUCKLES_FOUGHT, fought) | TIME_IF(MP_KNUCKLES_HELD, player->unk4C & 0x20)                             \
+   | TIME_IF(MP_KNUCKLES_READY, player->unk60 == 0) | TIME_IF(MP_KNUCKLES_HOLDS, (touch) & 0x20)                       \
+   | TIME_IF(MP_KNUCKLES_MOVES, (s8)gStagePlayer.unk3D != 0)                                                           \
+   | TIME_IF(MP_KNUCKLES_TAILS, gStagePlayer.character == CHARACTER_TAILS)                                             \
+   | TIME_IF(MP_KNUCKLES_CARRIED, carried) | TIME_IF(MP_KNUCKLES_GLIDING, !NOT_GLIDING(s))                             \
+   | TIME_IF(MP_KNUCKLES_BUMPED, bumped) | TIME_IF(MP_KNUCKLES_NO_OWN_BOX, playerSprite->hitboxes[1].index == -1)      \
+   | TIME_IF(MP_KNUCKLES_NO_BOX, s->hitboxes[1].index == -1) | TIME_IF(MP_KNUCKLES_STRIKES, (touch) & 0x200000)        \
+   | TIME_IF(MP_KNUCKLES_INSIDE, inside)                                                                               \
+   | TIME_IF(MP_KNUCKLES_SAME_WAY, ((player->unk54 >> 7) & 1) == gStagePlayer.unk27)                                   \
+   | TIME_IF(MP_KNUCKLES_TURNED_OVER, !GRAVITY_IS_INVERTED() != !(player->unk54 & 8))                                  \
+   | TIME_IF(MP_KNUCKLES_INVERTED, GRAVITY_IS_INVERTED())                                                              \
+   | TIME_IF(MP_KNUCKLES_BELOW, (gStagePlayer.y >> 8) > player->y)                                                     \
+   | TIME_IF(MP_KNUCKLES_ABOVE, (gStagePlayer.y >> 8) < player->y)                                                     \
+   | TIME_IF(MP_KNUCKLES_FLIPPED, s->frameFlags & SPRITE_FLAG_X_FLIP))
+#define KNUCKLES_CARRIES_TIME(curls, inside, carried)                                                                  \
+  (TIME_IF(MP_KNUCKLES_CARRIES_CURLS, curls) | TIME_IF(MP_KNUCKLES_CARRIES_GLIDING, !NOT_GLIDING(s))                   \
+   | TIME_IF(MP_KNUCKLES_CARRIES_PAST_LEFT, (gStagePlayer.x >> 8) > gStageCamera.minX)                                 \
+   | TIME_IF(MP_KNUCKLES_CARRIES_BEFORE_RIGHT, (gStagePlayer.x >> 8) < gStageCamera.maxX)                              \
+   | TIME_IF(MP_KNUCKLES_CARRIES_TURNED_OVER, !GRAVITY_IS_INVERTED() != !(player->unk54 & 8))                          \
+   | TIME_IF(MP_KNUCKLES_CARRIES_HELD_OVER, !(player->unk5C & 0x100) != !GRAVITY_IS_INVERTED())                        \
+   | TIME_IF(MP_KNUCKLES_CARRIES_WAS_HELD, moveStateVal != 0)                                                          \
+   | TIME_IF(MP_KNUCKLES_CARRIES_INVERTED, GRAVITY_IS_INVERTED()) | TIME_IF(MP_KNUCKLES_CARRIES_INSIDE, inside)        \
+   | TIME_IF(MP_KNUCKLES_CARRIES_CARRIED, carried)                                                                     \
+   | TIME_IF(MP_KNUCKLES_CARRIES_FLIPPED, s->frameFlags & SPRITE_FLAG_X_FLIP))
 
 /** sa2__sub_8017670, 0x080146F0: has this console's player touch the linked player whose task it is, a Knuckles: one
  * of the same team rides on Knuckles while they glide. */
@@ -282,14 +363,17 @@ void sa2__sub_8017670(void) {
   player = TASK_DATA(gCurTask);
   s = &player->s;
   moveStateVal = (gStagePlayer.moveState >> 5) & 1;
+  TIME_WALK_FROM(at, 0x080146F0);
+  TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, 0, FALSE, player->unk5C & 4));
 
   if (gStagePlayer.moveState & MOVESTATE_STOOD_ON_OBJ && gStagePlayer.unk28 == (u32)s) {
     sa2__sub_8017F34();
+    TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, 0, FALSE, player->unk5C & 4));
   }
 
   if ((IS_TEAM_MODE() && IN_OTHER_TEAM(player)) || !IS_TEAM_MODE())
   {
-    if (!sa2__sub_8018300()) {
+    if (!TOLD(sa2__sub_8018300(), TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(told, FALSE, 0, FALSE, FALSE)))) {
       return;
     }
 
@@ -309,7 +393,7 @@ void sa2__sub_8017670(void) {
   if (player->unk60 == 0 || (player->unk5C & 4)) {
     player->unk60 = 0;
     if (NOT_GLIDING(s)) {
-      if (sa2__sub_80181E0()) {
+      if (TOLD(sa2__sub_80181E0(), TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, told, 0, FALSE, FALSE)))) {
         if (!(player->unk4C & 0x20)) {
           return;
         }
@@ -325,7 +409,10 @@ void sa2__sub_8017670(void) {
 
     {
       s8 rect[4] = { -gStagePlayer.unkE, -gStagePlayer.unkF, gStagePlayer.unkE, gStagePlayer.unkF };
+      TIME_MEMCPY(IW, IW, 4);
+      TIME_WALK(mpKnucklesRuns, at, 0);
       val = sa2__sub_800D0A0(s, player->x, player->y, player->unk66, player->unk68, player->unk54 >> 7 & 1, 1);
+      TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, val, FALSE, player->unk5C & 4));
 
       if (player->unk4C & 0x20 && !(val & 0x20)) {
         gStagePlayer.moveState &= ~MOVESTATE_20;
@@ -337,7 +424,8 @@ void sa2__sub_8017670(void) {
         player->unk60 = 30;
       }
 
-      if (Coll_Player_Entity_RectIntersection(s, player->x, player->y, &gStagePlayer, (struct CollisionBox *)rect)) {
+      if (TOLD(Coll_Player_Entity_RectIntersection(s, player->x, player->y, &gStagePlayer, (struct CollisionBox *)rect),
+               TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, 0, told, player->unk5C & 4)))) {
         u8 temp = ((player->unk54 >> 7) & 1);
         if ((temp == gStagePlayer.unk27) && !NOT_GLIDING(s) && !GRAVITY_IS_INVERTED() == !(player->unk54 & 8)) {
           if ((!GRAVITY_IS_INVERTED() && (gStagePlayer.y >> 8) > player->y)
@@ -346,6 +434,7 @@ void sa2__sub_8017670(void) {
             do {
               STAND_UP(&gStagePlayer);
             } while (0);
+            TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, 0, FALSE, player->unk5C & 4));
             gStagePlayer.speedGroundX = 0;
             gStagePlayer.speedAirX = 0;
             gStagePlayer.unk40 = CHARSTATE_IDLE;
@@ -359,6 +448,7 @@ void sa2__sub_8017670(void) {
             if (!(player->unk5C & 4)) {
               {
                 struct HoldEvent *event = CreateRoomEvent();
+                TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, 0, FALSE, TRUE));
                 event->type = ROOM_EVENT_8;
                 event->player = player->unk56;
                 event->held = 1;
@@ -378,7 +468,10 @@ void sa2__sub_8017670(void) {
         return;
       }
 
-      if (PlayerCheckCrouchOrRoll(&gStagePlayer) != 0) {
+      TIME_WALK(mpKnucklesCarriesRuns, at, 0);
+      if (TOLD(PlayerCheckCrouchOrRoll(&gStagePlayer),
+               TIME_WALK(mpKnucklesCarriesRuns, at, KNUCKLES_CARRIES_TIME(told, FALSE, FALSE)))
+          != 0) {
         player->unk60 = 30;
         gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
         player->unk5C &= ~0x4;
@@ -407,6 +500,7 @@ void sa2__sub_8017670(void) {
           result = sa2__sub_801F100((player->y + (s->hitboxes[0].top) - rect[3]) - playerUnk17, (x >> 8), gStagePlayer.unk27, -8,
                           CODE(sa2__sub_801EC3C));
 
+          TIME_WALK(mpKnucklesCarriesRuns, at, KNUCKLES_CARRIES_TIME(FALSE, result < 0, result >= 0));
           if (result < 0) {
             y -= (result) << 8;
             gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
@@ -418,6 +512,7 @@ void sa2__sub_8017670(void) {
           result = sa2__sub_801F100(((player->y + (s->hitboxes[0].bottom) + rect[3]) + playerUnk17), (x >> 8), gStagePlayer.unk27,
                           8, CODE(sa2__sub_801EC3C));
 
+          TIME_WALK(mpKnucklesCarriesRuns, at, KNUCKLES_CARRIES_TIME(FALSE, result < 0, result >= 0));
           if (result < 0) {
             y += (result) << 8;
             gStagePlayer.moveState &= ~MOVESTATE_IA_OVERRIDE;
@@ -446,6 +541,7 @@ void sa2__sub_8017670(void) {
 
       if (!(player->unk5C & 4)) {
         struct HoldEvent *event = CreateRoomEvent();
+        TIME_WALK(mpKnucklesCarriesRuns, at, KNUCKLES_CARRIES_TIME(FALSE, FALSE, FALSE));
         event->type = ROOM_EVENT_8;
         event->player = player->unk56;
         event->held = 0;
@@ -469,6 +565,7 @@ void sa2__sub_8017670(void) {
     }
 
     val = sa2__sub_800D0A0(s, player->x, player->y, player->unk66, player->unk68, player->unk54 >> 7 & 1, 0);
+    TIME_WALK(mpKnucklesRuns, at, KNUCKLES_TIME(FALSE, FALSE, val, FALSE, FALSE));
 
     if ((player->unk4C & MOVESTATE_20) && !(val & MOVESTATE_20)) {
       gStagePlayer.moveState &= ~MOVESTATE_20;

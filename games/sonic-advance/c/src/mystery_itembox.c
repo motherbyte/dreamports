@@ -5,6 +5,9 @@
 #include "task.h"
 #include "malloc.h"
 #include "stage_init.h"
+#include "time_mystery_itembox.h"
+#include "time_calls.h"
+#include "time.h"
 
 int Div(int num, int denom);
 
@@ -145,6 +148,13 @@ void CreateEntity_MysteryItemBox(struct MapEntity *me, u16 regionX, u16 regionY,
   struct MysteryItemBox *itembox;
   struct Sprite *s;
 
+#ifndef MATCHING
+  TIME(0x0801BA9C, 0x0801BAC8, PLACE_OPEN_NOW != PLACE(me) ? 0x0801BAE1u : 0x0801BACBu, IW, EW);
+  if (PLACE_OPEN_NOW == PLACE(me)) TIME(0x0801BACA, 0x0801BAD2, TURN(me) > TURN_NOW ? 0x0801BAE1u : 0x0801BAD5u, EW);
+  if (PLACE_OPEN_NOW == PLACE(me) && TURN(me) <= TURN_NOW) TIME(0x0801BAD4, 0x0801BAD6, 0x0801BAE3u);
+  else TIME(0x0801BAE0, 0x0801BAE0, 0x0801BAE3u);
+  TIME(0x0801BAE2, 0x0801BAF0, 0x08001589u);
+#endif
   if (PLACE_OPEN_NOW == PLACE(me) && TURN(me) <= TURN_NOW) {
     t = TaskCreate(CODE(Task_MysteryItemBox_Open), sizeof(struct MysteryItemBox), 0x2000, 0,
                    CODE(TaskDestructor_MysteryItemBox));
@@ -153,6 +163,10 @@ void CreateEntity_MysteryItemBox(struct MapEntity *me, u16 regionX, u16 regionY,
                    CODE(TaskDestructor_MysteryItemBox));
   }
 
+#ifndef MATCHING
+  TIME(0x0801BAF2, 0x0801BB00, TURN(me) > TURN_NOW ? 0x0801BB05u : 0x0801BB03u, EW, IW);
+  if (TURN(me) <= TURN_NOW) TIME(0x0801BB02, 0x0801BB02, 0x0801BB05u, EW);
+#endif
   if (TURN(me) <= TURN_NOW) {
     me->d[1] = TURN_NOW;
   }
@@ -173,6 +187,7 @@ void CreateEntity_MysteryItemBox(struct MapEntity *me, u16 regionX, u16 regionY,
   SET_MAP_ENTITY_INITIALIZED(me);
 
   s = &itembox->box;
+  TIME(0x0801BB04, 0x0801BB6C, 0x08006B55u, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW, IW, IW, EW, IW, EW, IW, EW);
   s->graphics.dest = VramMalloc(TILES_ITEMBOX);
   s->oamFlags = SPRITE_OAM_ORDER(18);
   s->graphics.size = 0;
@@ -184,9 +199,11 @@ void CreateEntity_MysteryItemBox(struct MapEntity *me, u16 regionX, u16 regionY,
   s->animSpeed = SPRITE_ANIM_SPEED_1;
   s->palId = 0;
   s->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0801BB6E, 0x0801BBB4, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s = &itembox->item;
+  TIME(0x0801BBB6, 0x0801BBC0, 0x08006B55u);
   s->graphics.dest = VramMalloc(TILES_ITEMBOX_TYPE);
   s->x = TO_WORLD_POS(me->x, regionX);
   s->y = TO_WORLD_POS(me->y, regionY);
@@ -201,12 +218,20 @@ void CreateEntity_MysteryItemBox(struct MapEntity *me, u16 regionX, u16 regionY,
   s->hitboxes[0].index = -1;
   s->frameFlags = SPRITE_PRIORITY(2);
   s->graphics.anim = ANIM_ITEMBOX_TYPE;
+#ifndef MATCHING
+  TIME(0x0801BBC2, 0x0801BC16, gGameMode == GAME_MODE_COLLECT_RINGS ? 0x0801BC65u : 0x0801BC19u, IW, EW, IW, EW, IW, IW,
+       IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
+  if (gGameMode != GAME_MODE_COLLECT_RINGS) TIME(0x0801BC18, 0x0801BC1A, 0x0801BC67u);
+  else TIME(0x0801BC64, 0x0801BC64, 0x0801BC67u);
+  TIME(0x0801BC66, 0x0801BC78, 0x080034CDu, IW, ROM, IW);
+#endif
   if (gGameMode != GAME_MODE_COLLECT_RINGS) {
     s->variant = gUnknown_080B84D8[itembox->kind];
   } else {
     s->variant = gUnknown_080B84DC[itembox->kind];
   }
   UpdateSpriteAnimation(s);
+  TIME(0x0801BC7A, 0x0801BC88, BACK);
 }
 
 /** Task_MysteryItemBox_Hidden, 0x0801BC94: a place with no box now. Its turn come, the box starts to appear. Far off
@@ -217,6 +242,13 @@ void Task_MysteryItemBox_Hidden(void) {
   s16 worldX = TO_WORLD_POS(itembox->base.meX, itembox->base.regionX);
   s16 worldY = TO_WORLD_POS(me->y, itembox->base.regionY);
 
+  TIME_WALK_FROM(at, 0x0801BC94);
+
+  TIME_WALK(boxHiddenRuns, at,
+            TIME_IF(BOX_HIDDEN_HERE, PLACE(me) == PLACE_OPEN_NOW) | TIME_IF(BOX_HIDDEN_LATER, TURN(me) > TURN_NOW)
+                | TIME_IF(TIME_OFF_ACROSS, (u32)(worldX - gStageCamera.x + 128) > 240 + 256)
+                | TIME_IF(TIME_OFF_UP, worldY - gStageCamera.y + 128 < 0)
+                | TIME_IF(TIME_OFF_DOWN, worldY - gStageCamera.y > 160 + 208));
   if (PLACE(me) == PLACE_OPEN_NOW) {
     if (TURN(me) <= TURN_NOW) {
       me->d[1] = TURN_NOW;
@@ -229,8 +261,29 @@ void Task_MysteryItemBox_Hidden(void) {
       || worldY - gStageCamera.y > 160 + 208) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, itembox->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(boxHiddenRuns, at, 0);
   }
 }
+
+#ifndef MATCHING
+// what the open box's runs ask, as it is now: what its touch with the player came to, and whether another console's
+// player is busy
+static u32 box_open_choices(struct MysteryItemBox *itembox, struct MapEntity *me, u32 res, u32 busy) {
+  s32 screenX = itembox->box.x, screenY = itembox->box.y + itembox->offsetY;
+
+  return TIME_IF(BOX_OPEN_HERE, PLACE(me) == PLACE_OPEN_NOW) | TIME_IF(BOX_OPEN_LATER, TURN(me) > TURN_NOW)
+      | TIME_IF(BOX_OPEN_STANDING, gStagePlayer.moveState & 8)
+      | TIME_IF(BOX_OPEN_ON_THIS, gStagePlayer.unk28 == (u32)&itembox->box) | TIME_IF(BOX_OPEN_TOUCHED, itembox->touch & 0x20)
+      | TIME_IF(BOX_OPEN_FALLING, itembox->falling != 0) | TIME_IF(BOX_OPEN_MULTI, gGameMode == GAME_MODE_MULTI_PLAYER)
+      | TIME_IF(BOX_OPEN_TEAM_PLAY, gGameMode == GAME_MODE_TEAM_PLAY)
+      | TIME_IF(BOX_OPEN_ANYONE, gMultiplayerPlayerTasks[0] != NULL)
+      | TIME_IF(BOX_OPEN_TELEPORTS, gStagePlayer.moveState & 0x400000) | TIME_IF(BOX_OPEN_BUSY, busy)
+      | TIME_IF(BOX_OPEN_BODY, gStagePlayer.bodySprite->s.hitboxes[1].index != -1)
+      | TIME_IF(BOX_OPEN_UNDER, res & 0x10000) | TIME_IF(BOX_OPEN_BREAKS, res & 0x28)
+      | TIME_IF(TIME_OFF_ACROSS, (u16)(screenX + 128) > 240 + 256) | TIME_IF(TIME_OFF_UP, screenY + 128 < 0)
+      | TIME_IF(TIME_OFF_DOWN, screenY > 160 + 128);
+}
+#endif
 
 /** Task_MysteryItemBox_Open, 0x0801BD34: a frame of the open box. Its place no longer the one drawn, it lets the
  *  player go and starts to close. Broken on another console, it breaks here too. Knocked from below it falls until
@@ -244,6 +297,9 @@ void Task_MysteryItemBox_Open(void) {
   s16 worldY = TO_WORLD_POS(me->y, itembox->base.regionY);
   u32 res;
 
+  TIME_WALK_FROM(at, 0x0801BD34);
+
+  TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, 0, otherBusy));
   if (PLACE(me) != PLACE_OPEN_NOW) {
     if ((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s) {
       gStagePlayer.moveState &= ~8;
@@ -254,13 +310,17 @@ void Task_MysteryItemBox_Open(void) {
       itembox->touch = 0;
     }
     gCurTask->main = CODE(sub_801C69C);
+    TIME(0x08099844, 0x08099844, 0x0801C66Du);
     sub_801C69C();
+    TIME_WALK(boxOpenRuns, at, 0);
     return;
   }
 
   if (TURN(me) > TURN_NOW) {
     m4aSongNumStart(SE_ITEM_BOX);
+    TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, 0, otherBusy));
     CreateDustCloud(worldX, worldY + itembox->offsetY);
+    TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, 0, otherBusy));
     gCurTask->main = CODE(Task_MysteryItemBox_ItemElsewhere);
     itembox->falling = otherBusy;
     if ((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s) {
@@ -281,6 +341,7 @@ void Task_MysteryItemBox_Open(void) {
     itembox->speedY += 40;
 
     ground = EntitySensorCast(worldY + itembox->offsetY, worldX, 1, 8, NULL, CODE(GetTileHeightAndRotation));
+    TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, 0, otherBusy) | TIME_IF(BOX_OPEN_LANDS, ground < 0));
     if (ground < 0) {
       itembox->offsetY += ground;
       itembox->falling = 0;
@@ -295,6 +356,16 @@ void Task_MysteryItemBox_Open(void) {
 
     for (i = 0; i < 4; i++) {
       struct Task **tasks = gMultiplayerPlayerTasks;
+#ifndef MATCHING
+      struct MultiplayerPlayerState *other = tasks[i] != NULL ? TASK_DATA(tasks[i]) : NULL;
+
+      if (other != NULL) {
+        TIME_WALK(boxOpenRuns, at,
+                  box_open_choices(itembox, me, 0, otherBusy) | TIME_IF(BOX_OPEN_OWN, i == SIO_ID)
+                      | TIME_IF(BOX_OPEN_HOLDS, other->unk5C & 4) | TIME_IF(BOX_OPEN_LAST, i + 1 > 3)
+                      | TIME_IF(BOX_OPEN_ANOTHER, i + 1 < 4 && tasks[i + 1] != NULL));
+      }
+#endif
       if (tasks[i] == NULL) {
         break;
       }
@@ -307,17 +378,21 @@ void Task_MysteryItemBox_Open(void) {
     }
   }
 
+  TIME_WALK_TO(0x0801BF50, boxOpenRuns, at, box_open_choices(itembox, me, 0, otherBusy));
+  TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, 0, otherBusy));
   if (!(gStagePlayer.moveState & 0x400000) || otherBusy) {
     if (((gStagePlayer.moveState & 8) && gStagePlayer.unk28 == (u32)s)
         || gStagePlayer.bodySprite->s.hitboxes[1].index == -1) {
       // a player who stands on it, or has no body to hit with, can only knock it from below
       res = sub_80096B0(s, worldX, worldY + itembox->offsetY, &gStagePlayer);
+      TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, res, otherBusy));
       if (res & 0x10000) {
         itembox->speedY = -0x100;
         itembox->falling = 0xFF;
       }
     } else {
       res = Coll_Player_Itembox(s, worldX, worldY + itembox->offsetY, &gStagePlayer);
+      TIME_WALK(boxOpenRuns, at, box_open_choices(itembox, me, res, otherBusy));
       if (res & 0x10000) {
         itembox->speedY = -0x100;
         itembox->falling = 0xFF;
@@ -330,12 +405,15 @@ void Task_MysteryItemBox_Open(void) {
           gStagePlayer.moveState |= 2;
         }
         m4aSongNumStart(SE_ITEM_BOX);
+        TIME_WALK(boxOpenRuns, at, 0);
         CreateDustCloud(worldX, worldY + itembox->offsetY);
         gCurTask->main = CODE(Task_MysteryItemBox_Item);
         itembox->falling = 0;
         me->d[1]++;
 
+        TIME_WALK(boxOpenRuns, at, 0);
         event = CreateRoomEvent();
+        TIME_WALK(boxOpenRuns, at, 0);
         event->type = ROOMEVENT_TYPE_MYSTERY_ITEMBOX_BREAK;
         event->x = itembox->base.regionX;
         event->y = itembox->base.regionY;
@@ -350,14 +428,17 @@ void Task_MysteryItemBox_Open(void) {
   if ((u16)(s->x + 128) > 240 + 256 || s->y + 128 + itembox->offsetY < 0 || s->y + itembox->offsetY > 160 + 128) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, itembox->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(boxOpenRuns, at, 0);
     return;
   }
 
   DisplaySprite(s);
+  TIME_WALK(boxOpenRuns, at, 0);
   s = &itembox->item;
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y + itembox->offsetY;
   DisplaySprite(s);
+  TIME_WALK(boxOpenRuns, at, 0);
 }
 
 /** Task_MysteryItemBox_Item, 0x0801C100: a frame of the item of a box this console's player broke: it rises a point a
@@ -374,29 +455,53 @@ void Task_MysteryItemBox_Item(void) {
   worldX = TO_WORLD_POS(itembox->base.meX, itembox->base.regionX);
   worldY = TO_WORLD_POS(me->y, itembox->base.regionY) + itembox->offsetY;
 
+#ifndef MATCHING
+  TIME(0x0801C100, 0x0801C150, itembox->falling > 59 ? 0x0801C155u : 0x0801C153u, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       EW, IW, IW);
+  if (itembox->falling <= 59) TIME(0x0801C152, 0x0801C152, 0x0801C297u);
+#endif
   if (itembox->falling > 59) {
+    TIME(0x0801C154, 0x0801C15A, gGameMode == GAME_MODE_COLLECT_RINGS ? 0x0801C1B5u : 0x0801C15Du, IW);
     if (gGameMode != GAME_MODE_COLLECT_RINGS) {
       u8 kind = itembox->kind;
+#ifndef MATCHING
+      TIME(0x0801C15C, 0x0801C164, kind == 1 ? 0x0801C18Du : 0x0801C167u, IW);
+      if (kind != 1) TIME(0x0801C166, 0x0801C168, kind < 1 ? 0x0801C16Fu : 0x0801C16Bu);
+      if (kind > 1) TIME(0x0801C16A, 0x0801C16C, kind == 2 ? 0x0801C19Bu : 0x0801C16Fu);
+#endif
       switch (kind) {
         default:
         case 0:
+          TIME(0x0801C16E, 0x0801C170, 0x080182B1u);
           event = CreateRoomEvent();
           event->type = ROOMEVENT_TYPE_ITEM_EFFECT;
           event->effect = 0;
+          TIME(0x0801C172, 0x0801C17A, 0x0801C285u, IW);
+          TIME(0x0801C284, 0x0801C284, 0x0801C287u, IW);
           break;
         case 1:
+          TIME(0x0801C18C, 0x0801C18E, 0x080182B1u);
           event = CreateRoomEvent();
           event->type = ROOMEVENT_TYPE_ITEM_EFFECT;
           event->effect = 1;
+          TIME(0x0801C190, 0x0801C198, 0x0801C287u, IW, IW);
           break;
         case 2:
           gStagePlayer.itemEffect |= 0x20;
           gStagePlayer.unk24 = 600;
+          TIME(0x0801C19A, 0x0801C1AE, 0x0801C287u, IW, IW, IW);
           break;
       }
     } else {
       u16 rings;
 
+#ifndef MATCHING
+      TIME(0x0801C1B4, 0x0801C1BC, itembox->kind == 1 ? 0x0801C279u : 0x0801C1BFu, IW);
+      if (itembox->kind != 1) TIME(0x0801C1BE, 0x0801C1C0, itembox->kind > 1 ? 0x0801C1CDu : 0x0801C1C3u);
+      if (itembox->kind == 0) TIME(0x0801C1C2, 0x0801C1C4, 0x0801C1D7u);
+      if (itembox->kind > 1) TIME(0x0801C1CC, 0x0801C1CE, itembox->kind == 2 ? 0x0801C1D7u : 0x0801C1D1u);
+      if (itembox->kind > 2) TIME(0x0801C1D0, 0x0801C1D2, itembox->kind == 3 ? 0x0801C279u : 0x0801C1D5u);
+#endif
       switch (itembox->kind) {
         case 2:
         case 0:
@@ -405,24 +510,32 @@ void Task_MysteryItemBox_Item(void) {
           if (gGameMode == GAME_MODE_COLLECT_RINGS && (u32)gUnknown_03004FEC > 0xFF) {
             gUnknown_03004FEC = 0xFF;
           }
+          TIME(0x0801C24C, 0x0801C250, 0x080977E5u);
           m4aSongNumStart(SE_RINGS);
+          TIME(0x0801C252, 0x0801C252, 0x0801C287u);
           break;
         case 1:
         case 3:
+          TIME(0x0801C278, 0x0801C27A, 0x080182B1u);
           event = CreateRoomEvent();
           event->type = ROOMEVENT_TYPE_ITEM_EFFECT;
           event->effect = 3;
+          TIME(0x0801C27C, 0x0801C282, 0x0801C285u, IW);
+          TIME(0x0801C284, 0x0801C284, 0x0801C287u, IW);
           break;
       }
     }
     gCurTask->main = CODE(Task_801C3A0);
     itembox->falling = 0;
+    TIME(0x0801C286, 0x0801C294, 0x0801C297u, IW, IW, IW);
   }
 
   s = &itembox->item;
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
+  TIME(0x0801C296, 0x0801C2B4, 0x08004159u, IW, IW, IW, IW);
   DisplaySprite(s);
+  TIME(0x0801C2B6, 0x0801C2BE, BACK);
 }
 
 /** Task_MysteryItemBox_ItemElsewhere, 0x0801C2CC: the same of a box another console's player broke, which does nothing
@@ -516,12 +629,16 @@ void Task_801C4EC(void) {
   transform->y = worldY - gStageCamera.y;
 
   transform->scaleY += SIZE_STEP;
+  TIME_WALK_FROM(at, 0x0801C4BC);
+  TIME_WALK(boxGrowsRuns, at, TIME_IF(BOX_GROWS_WHOLE, transform->scaleY >= FULL_SIZE));
   if (transform->scaleY >= FULL_SIZE) {
     itembox->box.frameFlags &= ~SPRITE_TRANSFORMED;
     itembox->item.frameFlags &= ~SPRITE_TRANSFORMED;
     transform->scaleY = FULL_SIZE;
     gCurTask->main = CODE(Task_MysteryItemBox_Open);
+    TIME(0x08099844, 0x08099844, 0x0801BD35u);
     Task_MysteryItemBox_Open();
+    TIME_WALK(boxGrowsRuns, at, 0);
   } else {
     struct Sprite *box, *item;
 
@@ -532,11 +649,15 @@ void Task_801C4EC(void) {
 
     box = &itembox->box;
     TransformSprite(box, transform);
+    TIME_WALK(boxGrowsRuns, at, 0);
     item = &itembox->item;
     TransformSprite(item, transform);
 
+    TIME_WALK(boxGrowsRuns, at, 0);
     DisplaySprite(box);
+    TIME_WALK(boxGrowsRuns, at, 0);
     DisplaySprite(item);
+    TIME_WALK(boxGrowsRuns, at, 0);
   }
 }
 
@@ -552,12 +673,16 @@ void sub_801C5C4(void) {
   transform->y = worldY - gStageCamera.y;
 
   transform->scaleY -= SIZE_STEP;
+  TIME(0x0801C594, 0x0801C5DC, transform->scaleY > 0 ? 0x0801C60Du : 0x0801C5DFu, IW, IW, IW, IW, IW, EW, IW, IW, IW,
+       IW, IW, IW, IW);
   if (transform->scaleY <= 0) {
     itembox->box.frameFlags &= ~SPRITE_TRANSFORMED;
     itembox->item.frameFlags &= ~SPRITE_TRANSFORMED;
     transform->scaleY = FULL_SIZE;
     gCurTask->main = CODE(Task_MysteryItemBox_Hidden);
+    TIME(0x0801C5DE, 0x0801C5FA, 0x08099845u, IW, IW, IW, IW, IW, IW);
     Task_MysteryItemBox_Hidden();
+    TIME(0x0801C5FC, 0x0801C5FC, 0x0801C659u);
   } else {
     struct Sprite *box, *item;
 
@@ -567,13 +692,18 @@ void sub_801C5C4(void) {
     itembox->item.frameFlags |= gOamMatrixIndex++;
 
     box = &itembox->box;
+    TIME(0x0801C60C, 0x0801C63E, 0x080037D1u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
     TransformSprite(box, transform);
     item = &itembox->item;
+    TIME(0x0801C640, 0x0801C64A, 0x080037D1u);
     TransformSprite(item, transform);
 
+    TIME(0x0801C64C, 0x0801C650, 0x08004159u);
     DisplaySprite(box);
+    TIME(0x0801C652, 0x0801C656, 0x08004159u);
     DisplaySprite(item);
   }
+  TIME(0x0801C658, 0x0801C65C, BACK);
 }
 
 /** sub_801C69C, 0x0801C66C: the box's first frame as it goes: the box and its item at their full size, to shrink from

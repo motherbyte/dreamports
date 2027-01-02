@@ -10,6 +10,10 @@
 #include "extra_hooks.h"
 #include "time_calls.h"
 #include "time_spring.h"
+#include "time_spring_slanted.h"
+#include "time_memcpy.h"
+#include "time.h"
+#include "time_told.h"
 
 u32 sub_80096B0(struct Sprite *s, s16 x, s16 y, struct StagePlayer *p);
 u32 Coll_AmyHammer_Spring(struct Sprite *s, s16 worldX, s16 worldY, struct StagePlayer *p);
@@ -116,6 +120,9 @@ struct MultiplayerPlayerState {
 /** CreateEntity_Spring_Normal_Up, 0x08021970: the task of a spring that points up, for its entity, and its sprite where
  *  it is in the stage, red when its entity's first number doesn't say yellow. */
 void CreateEntity_Spring_Normal_Up(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
+#ifndef MATCHING
+  TIME(0x08021970, 0x080219A0, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(Task_Spring_Normal_Up), sizeof(struct Spring), 0x2000, 0, CODE(TaskDestructor_Spring));
   struct Spring *spring = TASK_DATA(t);
   struct Sprite *s = &spring->s;
@@ -129,6 +136,7 @@ void CreateEntity_Spring_Normal_Up(struct MapEntity *me, u16 regionX, u16 region
   s->x = TO_WORLD_POS(me->x, regionX);
   s->y = TO_WORLD_POS(me->y, regionY);
 
+  TIME(0x080219A2, 0x080219E6, 0x08006B55u, IW, IW, IW, IW, EW, IW, IW, EW, IW, EW, IW, EW);
   SET_MAP_ENTITY_INITIALIZED(me);
 
   s->graphics.dest = VramMalloc(TILES_SPRING);
@@ -143,17 +151,23 @@ void CreateEntity_Spring_Normal_Up(struct MapEntity *me, u16 regionX, u16 region
   s->palId = 0;
   s->hitboxes[0].index = -1;
 
+  TIME(0x080219E8, 0x08021A32, me->d[0] & 0x2 ? 0x08021A99u : 0x08021A35u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+       EW);
   if (!(me->d[0] & 0x2)) {
+    TIME(0x08021A34, 0x08021A60, 0x08021A9Fu, IW, (u32)gRefSpriteTablesFull, DMA3, IW, IW, IW, IW);
     DMA3_COPY32(&gRefSpriteTablesFull->palettes[PALETTE_RED_SPRING * sizeof(u16)], &gObjPalette[PALETTE_SLOT_SPRING * 16],
                 16 * sizeof(u16));
     gFlags |= FLAGS_UPDATE_SPRITE_PALETTES;
     s->frameFlags = SPRITE_PRIORITY(2) | SPRITE_FLAG_MASK_18;
     s->palId = 1;
   } else {
+    TIME(0x08021A98, 0x08021A9C, 0x08021A9Fu, IW);
     s->frameFlags = SPRITE_PRIORITY(2);
   }
 
+  TIME(0x08021A9E, 0x08021AA2, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x08021AA4, 0x08021AB2, BACK);
 }
 
 /** Task_Spring_Normal_Up, 0x08021AB4: a frame of a spring that points up: each player checked against it, from above
@@ -226,33 +240,65 @@ void Task_8021BC0(void) {
   struct MapEntity *me = spring->base.me;
   s32 i;
 
+  TIME(0x08021B90, 0x08021BA4, 0x08021BA7u, IW, IW, IW);
   i = 0;
   do {
+    TIME(0x08021BA6, 0x08021BB0, GRAVITY_IS_INVERTED ? 0x08021BD9u : 0x08021BB3u, IW);
     if (!GRAVITY_IS_INVERTED) {
+#ifndef MATCHING
+      TIME(0x08021BB2, 0x08021BB6, i == 0 ? 0x08021BBBu : 0x08021BB9u);
+      if (i != 0) TIME(0x08021BB8, 0x08021BB8, 0x08021BBBu);
+      TIME(0x08021BBA, 0x08021BC2, 0x08022611u);
+#endif
       sub_8022640(s, me, spring, PLAYER(i));
+      TIME(0x08021BC4, 0x08021BC4, 0x08021BEBu);
     } else {
+#ifndef MATCHING
+      TIME(0x08021BD8, 0x08021BDC, i == 0 ? 0x08021BE1u : 0x08021BDFu);
+      if (i != 0) TIME(0x08021BDE, 0x08021BDE, 0x08021BE1u);
+      TIME(0x08021BE0, 0x08021BE8, 0x080227D5u);
+#endif
       sub_8022804(s, me, spring, PLAYER(i));
     }
+    TIME(0x08021BEA, 0x08021BF6, i + 1 < (s8)gUnknown_03005088 ? 0x08021BA7u : 0x08021BF9u, IW);
   } while (++i < (s8)gUnknown_03005088);
 
+#ifndef MATCHING
+  TIME(0x08021BF8, 0x08021C04, (u16)(s->x + 128) > 240 + 256 ? 0x08021C1Du : 0x08021C07u, IW);
+  if ((u16)(s->x + 128) <= 240 + 256) {
+    TIME(0x08021C06, 0x08021C0E, s->y + 128 < 0 ? 0x08021C1Du : 0x08021C11u, IW);
+    if (s->y + 128 >= 0) TIME(0x08021C10, 0x08021C1A, s->y <= 160 + 128 ? 0x08021C3Du : 0x08021C1Du, IW);
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x08021C1C, 0x08021C26, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08021C28, 0x08021C28, 0x08021C63u);
+    TIME(0x08021C62, 0x08021C66, BACK);
     return;
   }
 
-  if (UpdateSpriteAnimation(s) == 0) {
+  TIME(0x08021C3C, 0x08021C40, 0x080034CDu);
+  if (TOLD(UpdateSpriteAnimation(s), TIME(0x08021C42, 0x08021C46, told != 0 ? 0x08021C5Du : 0x08021C49u);) == 0) {
     s->variant = VARIANT_UP;
+    TIME(0x08021C48, 0x08021C52, 0x080034CDu, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08021C54, 0x08021C5A, 0x08021C5Du, IW, IW);
 
     gCurTask->main = CODE(Task_Spring_Normal_Up);
   }
+  TIME(0x08021C5C, 0x08021C60, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08021C62, 0x08021C66, BACK);
 }
 
 /** CreateEntity_Spring_Normal_Down, 0x08021C70: the task of a spring that points down, for its entity, and its sprite,
  *  flipped, where it is in the stage. */
 void CreateEntity_Spring_Normal_Down(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
+#ifndef MATCHING
+  TIME(0x08021C70, 0x08021CA4, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(Task_Spring_Normal_Down), sizeof(struct Spring), 0x2000, 0, CODE(TaskDestructor_Spring));
   struct Spring *spring = TASK_DATA(t);
   struct Sprite *s = &spring->s;
@@ -266,6 +312,7 @@ void CreateEntity_Spring_Normal_Down(struct MapEntity *me, u16 regionX, u16 regi
   s->x = TO_WORLD_POS(me->x, regionX);
   s->y = TO_WORLD_POS(me->y, regionY);
 
+  TIME(0x08021CA6, 0x08021CEC, 0x08006B55u, IW, IW, IW, IW, EW, IW, IW, EW, IW, EW, IW, EW);
   SET_MAP_ENTITY_INITIALIZED(me);
 
   s->graphics.dest = VramMalloc(TILES_SPRING);
@@ -282,7 +329,9 @@ void CreateEntity_Spring_Normal_Down(struct MapEntity *me, u16 regionX, u16 regi
 
   s->frameFlags = SPRITE_PRIORITY(2) | SPRITE_Y_FLIP;
 
+  TIME(0x08021CEE, 0x08021D32, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08021D34, 0x08021D42, BACK);
 }
 
 /** Task_Spring_Normal_Down, 0x08021D64: a frame of a spring that points down: each player checked against it, from
@@ -298,15 +347,20 @@ void Task_Spring_Normal_Down(void) {
   i = 0;
   t = &gCurTask;
   func = CODE(Task_8021E70);
+  TIME_WALK_FROM(at, 0x08021D64);
   do {
     bool32 res;
 
+    TIME_WALK(springDownRuns, at, TIME_IF(TIME_FIRST, i == 0) | TIME_IF(SPRING_DOWN_INVERTED, GRAVITY_IS_INVERTED));
     if (!GRAVITY_IS_INVERTED) {
       res = sub_8022804(s, me, spring, PLAYER(i));
     } else {
       res = sub_8022640(s, me, spring, PLAYER(i));
     }
 
+    TIME_WALK(springDownRuns, at,
+              TIME_IF(SPRING_DOWN_BOUNCED, res) | TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088)
+                  | TIME_PLACE(s->x, s->y, s->x, s->y));
     if (res) {
       (*t)->main = func;
     }
@@ -315,10 +369,12 @@ void Task_Spring_Normal_Down(void) {
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(springDownRuns, at, 0);
     return;
   }
 
   DisplaySprite(s);
+  TIME_WALK(springDownRuns, at, 0);
 }
 
 /** Task_8021E70, 0x08021E40: a frame of a spring that points down while it bounces, at rest again once it's over. */
@@ -328,28 +384,57 @@ void Task_8021E70(void) {
   struct MapEntity *me = spring->base.me;
   s32 i;
 
+  TIME(0x08021E40, 0x08021E54, 0x08021E57u, IW, IW, IW);
   i = 0;
   do {
+    TIME(0x08021E56, 0x08021E60, GRAVITY_IS_INVERTED ? 0x08021E89u : 0x08021E63u, IW);
     if (!GRAVITY_IS_INVERTED) {
+#ifndef MATCHING
+      TIME(0x08021E62, 0x08021E66, i == 0 ? 0x08021E6Bu : 0x08021E69u);
+      if (i != 0) TIME(0x08021E68, 0x08021E68, 0x08021E6Bu);
+      TIME(0x08021E6A, 0x08021E72, 0x080227D5u);
+#endif
       sub_8022804(s, me, spring, PLAYER(i));
+      TIME(0x08021E74, 0x08021E74, 0x08021E9Bu);
     } else {
+#ifndef MATCHING
+      TIME(0x08021E88, 0x08021E8C, i == 0 ? 0x08021E91u : 0x08021E8Fu);
+      if (i != 0) TIME(0x08021E8E, 0x08021E8E, 0x08021E91u);
+      TIME(0x08021E90, 0x08021E98, 0x08022611u);
+#endif
       sub_8022640(s, me, spring, PLAYER(i));
     }
+    TIME(0x08021E9A, 0x08021EA6, i + 1 < (s8)gUnknown_03005088 ? 0x08021E57u : 0x08021EA9u, IW);
   } while (++i < (s8)gUnknown_03005088);
 
+#ifndef MATCHING
+  TIME(0x08021EA8, 0x08021EB4, (u16)(s->x + 128) > 240 + 256 ? 0x08021ECDu : 0x08021EB7u, IW);
+  if ((u16)(s->x + 128) <= 240 + 256) {
+    TIME(0x08021EB6, 0x08021EBE, s->y + 128 < 0 ? 0x08021ECDu : 0x08021EC1u, IW);
+    if (s->y + 128 >= 0) TIME(0x08021EC0, 0x08021ECA, s->y <= 160 + 128 ? 0x08021EEDu : 0x08021ECDu, IW);
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x08021ECC, 0x08021ED6, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x08021ED8, 0x08021ED8, 0x08021F13u);
+    TIME(0x08021F12, 0x08021F16, BACK);
     return;
   }
 
-  if (UpdateSpriteAnimation(s) == 0) {
+  TIME(0x08021EEC, 0x08021EF0, 0x080034CDu);
+  if (TOLD(UpdateSpriteAnimation(s), TIME(0x08021EF2, 0x08021EF6, told != 0 ? 0x08021F0Du : 0x08021EF9u);) == 0) {
     s->variant = VARIANT_UP;
+    TIME(0x08021EF8, 0x08021F02, 0x080034CDu, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08021F04, 0x08021F0A, 0x08021F0Du, IW, IW);
 
     gCurTask->main = CODE(Task_Spring_Normal_Down);
   }
+  TIME(0x08021F0C, 0x08021F10, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08021F12, 0x08021F16, BACK);
 }
 
 /** CreateEntity_Spring_Horizontal, 0x08021F20: the task of a spring that points left or right, for its entity, and its
@@ -462,23 +547,30 @@ void Task_80220FC(void) {
   s32 i;
 
   i = 0;
+  TIME_WALK_FROM(at, 0x080220CC);
   do {
+    TIME_WALK(springSidewaysRuns, at, TIME_IF(TIME_FIRST, i == 0));
     sub_80228D0(s, me, spring, PLAYER(i));
+    TIME_WALK(springSidewaysRuns, at,
+              TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088) | TIME_PLACE(s->x, s->y, s->x, s->y));
   } while (++i < (s8)gUnknown_03005088);
 
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(springSidewaysRuns, at, 0);
     return;
   }
 
-  if (UpdateSpriteAnimation(s) == 0) {
+  if (TOLD(UpdateSpriteAnimation(s), TIME_WALK(springSidewaysRuns, at, TIME_IF(SPRING_SIDEWAYS_MOVING, told))) == 0) {
     s->variant = VARIANT_SIDEWAYS;
     UpdateSpriteAnimation(s);
+    TIME_WALK(springSidewaysRuns, at, 0);
 
     gCurTask->main = CODE(Task_Spring_Horizontal);
   }
   DisplaySprite(s);
+  TIME_WALK(springSidewaysRuns, at, 0);
 }
 
 /** CreateEntity_Spring_Big_Up, 0x08022178: the task of a big spring on a slope, for its entity, and its sprite where it
@@ -645,11 +737,16 @@ void Task_Spring_Small_Up(void) {
   s32 i;
 
   i = 0;
+  TIME_WALK_FROM(at, 0x080224D0);
   do {
     bool32 res;
 
+    TIME_WALK(springSlantedRuns, at, TIME_IF(TIME_FIRST, i == 0));
     res = sub_8022E14(s, me, spring, PLAYER(i));
 
+    TIME_WALK(springSlantedRuns, at,
+              TIME_IF(SPRING_SLANTED_BOUNCED, res) | TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088)
+                  | TIME_PLACE(s->x, s->y, s->x, s->y));
     if (res) {
       gCurTask->main = CODE(Task_8022594);
     }
@@ -658,10 +755,12 @@ void Task_Spring_Small_Up(void) {
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
     TaskDestroy(gCurTask);
+    TIME_WALK(springSlantedRuns, at, 0);
     return;
   }
 
   DisplaySprite(s);
+  TIME_WALK(springSlantedRuns, at, 0);
 }
 
 /** Task_8022594, 0x08022564: a frame of a small spring on a slope while it bounces, at rest again once it's over. */
@@ -671,24 +770,46 @@ void Task_8022594(void) {
   struct MapEntity *me = spring->base.me;
   s32 i;
 
+  TIME(0x08022564, 0x08022578, 0x0802257Bu, IW, IW, IW);
   i = 0;
   do {
+#ifndef MATCHING
+    TIME(0x0802257A, 0x0802257E, i == 0 ? 0x08022583u : 0x08022581u);
+    if (i != 0) TIME(0x08022580, 0x08022580, 0x08022583u);
+    TIME(0x08022582, 0x0802258A, 0x08022DE5u);
+#endif
     sub_8022E14(s, me, spring, PLAYER(i));
+    TIME(0x0802258C, 0x08022598, i + 1 < (s8)gUnknown_03005088 ? 0x0802257Bu : 0x0802259Bu, IW);
   } while (++i < (s8)gUnknown_03005088);
 
+#ifndef MATCHING
+  TIME(0x0802259A, 0x080225A6, (u16)(s->x + 128) > 240 + 256 ? 0x080225BFu : 0x080225A9u, IW);
+  if ((u16)(s->x + 128) <= 240 + 256) {
+    TIME(0x080225A8, 0x080225B0, s->y + 128 < 0 ? 0x080225BFu : 0x080225B3u, IW);
+    if (s->y + 128 >= 0) TIME(0x080225B2, 0x080225BC, s->y <= 160 + 128 ? 0x080225DDu : 0x080225BFu, IW);
+  }
+#endif
   if (IS_OUT_OF_CAM_RANGE(s->x, s->y)) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, spring->base.meX);
+    TIME(0x080225BE, 0x080225C8, 0x08001621u, IW, EW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x080225CA, 0x080225CA, 0x08022603u);
+    TIME(0x08022602, 0x08022606, BACK);
     return;
   }
 
-  if (UpdateSpriteAnimation(s) == 0) {
+  TIME(0x080225DC, 0x080225E0, 0x080034CDu);
+  if (TOLD(UpdateSpriteAnimation(s), TIME(0x080225E2, 0x080225E4, told != 0 ? 0x080225FDu : 0x080225E7u);) == 0) {
     s->variant = VARIANT_SMALL;
+    TIME(0x080225E6, 0x080225F2, 0x080034CDu, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x080225F4, 0x080225FA, 0x080225FDu, IW, IW);
 
     gCurTask->main = CODE(Task_Spring_Small_Up);
   }
+  TIME(0x080225FC, 0x08022600, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x08022602, 0x08022606, BACK);
 }
 
 /** sub_8022640, 0x08022610: a spring that points up against a player: one standing on it, or hit by Amy's hammer, sent
@@ -849,7 +970,14 @@ bool32 sub_8022804(struct Sprite *s, struct MapEntity *me, struct Spring *spring
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK_FROM(at, 0x080227D4);
+  TIME_WALK(springUnderRuns, at, 0);
   collRes = sub_80096B0(s, worldX, worldY, p);
+  TIME_WALK(springUnderRuns, at,
+            TIME_IF(SPRING_UNDER_UNDER, collRes & UNDER) | TIME_IF(SPRING_UNDER_MULTI, gGameMode == GAME_MODE_MULTI_PLAYER)
+                | TIME_IF(SPRING_UNDER_TEAM_PLAY, gGameMode == GAME_MODE_TEAM_PLAY)
+                | TIME_IF(SPRING_UNDER_OWN_SPEED, (s8)me->d[0] >= 4)
+                | TIME_IF(SPRING_UNDER_TOUCHED, collRes & (PUSHED | ON_TOP)));
   if (collRes & UNDER) {
     if (gGameMode == GAME_MODE_MULTI_PLAYER || gGameMode == GAME_MODE_TEAM_PLAY) {
       p->unk1C = 2;
@@ -874,10 +1002,12 @@ bool32 sub_8022804(struct Sprite *s, struct MapEntity *me, struct Spring *spring
     sa_trick_spring(p, me->d[0]);
 #endif
     m4aSongNumStart(SE_SPRING);
+    TIME_WALK(springUnderRuns, at, 0);
 
     return TRUE;
   } else if (collRes & (PUSHED | ON_TOP)) {
     PlayerLand(p);
+    TIME_WALK(springUnderRuns, at, 0);
   }
 
   return FALSE;
@@ -1075,6 +1205,23 @@ bool32 sub_80228D0(struct Sprite *s, struct MapEntity *me, struct Spring *spring
   return FALSE;
 }
 
+// what the two springs to one side ask of a player, for the clock: whether the boxes touch, where the player is, and the
+// game and the spring they're in
+#define SLANTED_TIME(N)                                                                                                \
+  TIME_IF(N##_DEAD, p->moveState & MOVESTATE_DEAD) | TIME_IF(N##_HAMMER, hitWithHammer)                                \
+      | TIME_IF(N##_AFTER, worldX + s->hitboxes[1].left > (p->x >> 8) + (s8)box[0])                                    \
+      | TIME_IF(N##_REACHES, worldX + s->hitboxes[1].right >= (p->x >> 8) + (s8)box[0])                                \
+      | TIME_IF(N##_LEVEL, worldX + s->hitboxes[1].left >= (p->x >> 8) + (s8)box[0])                                   \
+      | TIME_IF(N##_MEETS, (p->x >> 8) + (s8)box[2] >= worldX + s->hitboxes[1].left)                                   \
+      | TIME_IF(N##_BELOW, worldY + s->hitboxes[1].top > (p->y >> 8) + (s8)box[1])                                     \
+      | TIME_IF(N##_REACHES_DOWN, worldY + s->hitboxes[1].bottom >= (p->y >> 8) + (s8)box[1])                          \
+      | TIME_IF(N##_LEVEL_DOWN, worldY + s->hitboxes[1].top >= (p->y >> 8) + (s8)box[1])                               \
+      | TIME_IF(N##_MEETS_DOWN, (p->y >> 8) + (s8)box[3] >= worldY + s->hitboxes[1].top)                               \
+      | TIME_IF(N##_NOT_LEFT, worldX - ((p->x >> 8) + 20) <= 0) | TIME_IF(N##_NOT_RIGHT, worldX - (p->x >> 8) + 20 >= 0) \
+      | TIME_IF(N##_MULTI, gGameMode == GAME_MODE_MULTI_PLAYER) | TIME_IF(N##_TEAM_PLAY, gGameMode == GAME_MODE_TEAM_PLAY) \
+      | TIME_IF(N##_OWN_SPEED, (s8)me->d[0] >= 4) | TIME_IF(N##_INVERTED, GRAVITY_IS_INVERTED)                         \
+      | TIME_IF(N##_ODD, me->d[0] & 1)
+
 /** sub_8022AB4, 0x08022A84: a big spring on a slope against a player who is alive: one who touches its second box, or
  *  hits it with Amy's hammer, sent up and off the way it points as fast as the spring's entity says, half as fast again
  *  by the hammer and down with the stage upside down, curled into a spring's jump, with the spring's bounce and sound.
@@ -1086,17 +1233,25 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
   bool32 hitWithHammer;
   s32 iaIndex;
 
+  TIME_WALK_FROM(at, 0x08022A84);
+  TIME_WALK(springBigRuns, at, 0);
+  TIME_MEMCPY(IW, IW, 4);
   worldX = TO_WORLD_POS(spring->base.meX, spring->base.regionX);
   worldY = TO_WORLD_POS(me->y, spring->base.regionY);
 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK(springBigRuns, at, TIME_IF(SPRING_BIG_DEAD, p->moveState & MOVESTATE_DEAD));
   if (p->moveState & MOVESTATE_DEAD) {
     return FALSE;
   }
 
   hitWithHammer = Coll_AmyHammer_Spring(s, worldX, worldY, p);
+  TIME_WALK(springBigRuns, at,
+            SLANTED_TIME(SPRING_BIG) | TIME_IF(SPRING_BIG_HUNT, gGameMode == GAME_MODE_COLLECT_RINGS)
+                | TIME_IF(SPRING_BIG_OTHER,
+                          me->index != (gGameMode == GAME_MODE_COLLECT_RINGS ? IA_MP_SPRING_BIG_UPLEFT : IA_SPRING_BIG_UPLEFT)));
 
   // the sprite's second box is the one its task keeps just after it
   if (hitWithHammer
@@ -1140,15 +1295,18 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
 
       if ((s8)me->d[0] & 0x1) {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springBigRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING_B;
       } else {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springBigRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING;
       }
 
       p->bodySprite->s.prevVariant = 0xFF;
       s->variant = VARIANT_BIG + 1;
       PlayerSetHeight(p, 14);
+      TIME_WALK(springBigRuns, at, 0);
       p->unkE = 6;
       p->unkF = 14;
 #ifndef MATCHING
@@ -1157,6 +1315,7 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       sa_trick_spring(p, me->d[0]);
 #endif
       m4aSongNumStart(SE_SPRING);
+      TIME_WALK(springBigRuns, at, 0);
 
       return TRUE;
     } else if (hitWithHammer || worldX - (p->x >> 8) + 20 < 0) {
@@ -1189,15 +1348,18 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
 
       if ((s8)me->d[0] & 0x1) {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springBigRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING_B;
       } else {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springBigRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING;
       }
 
       p->bodySprite->s.prevVariant = 0xFF;
       s->variant = VARIANT_BIG + 1;
       PlayerSetHeight(p, 14);
+      TIME_WALK(springBigRuns, at, 0);
       p->unkE = 6;
       p->unkF = 14;
 #ifndef MATCHING
@@ -1206,13 +1368,16 @@ bool32 sub_8022AB4(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       sa_trick_spring(p, me->d[0]);
 #endif
       m4aSongNumStart(SE_SPRING);
+      TIME_WALK(springBigRuns, at, 0);
 
       return TRUE;
     } else {
       sub_80096B0(s, worldX, worldY, p);
+      TIME_WALK(springBigRuns, at, 0);
     }
   } else {
     sub_80096B0(s, worldX, worldY, p);
+    TIME_WALK(springBigRuns, at, 0);
   }
 
   return FALSE;
@@ -1226,17 +1391,23 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
   bool32 hitWithHammer;
   s32 iaIndex;
 
+  TIME_WALK_FROM(at, 0x08022DE4);
+  TIME_WALK(springSmallRuns, at, 0);
+  TIME_MEMCPY(IW, IW, 4);
   worldX = TO_WORLD_POS(spring->base.meX, spring->base.regionX);
   worldY = TO_WORLD_POS(me->y, spring->base.regionY);
 
   s->x = worldX - gStageCamera.x;
   s->y = worldY - gStageCamera.y;
 
+  TIME_WALK(springSmallRuns, at, TIME_IF(SPRING_SMALL_DEAD, p->moveState & MOVESTATE_DEAD));
   if (p->moveState & MOVESTATE_DEAD) {
     return FALSE;
   }
 
   hitWithHammer = Coll_AmyHammer_Spring(s, worldX, worldY, p);
+  TIME_WALK(springSmallRuns, at,
+            SLANTED_TIME(SPRING_SMALL) | TIME_IF(SPRING_SMALL_OTHER, me->index != IA_SPRING_SMALL_UPLEFT));
 
   // the sprite's second box is the one its task keeps just after it
   if (hitWithHammer
@@ -1276,15 +1447,18 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
 
       if ((s8)me->d[0] & 0x1) {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springSmallRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING_B;
       } else {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springSmallRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING;
       }
 
       p->bodySprite->s.prevVariant = 0xFF;
       s->variant = VARIANT_SMALL + 1;
       PlayerSetHeight(p, 14);
+      TIME_WALK(springSmallRuns, at, 0);
       p->unkE = 6;
       p->unkF = 14;
 #ifndef MATCHING
@@ -1293,6 +1467,7 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       sa_trick_spring(p, me->d[0]);
 #endif
       m4aSongNumStart(SE_SPRING);
+      TIME_WALK(springSmallRuns, at, 0);
 
       return TRUE;
     } else if (hitWithHammer || worldX - (p->x >> 8) + 20 < 0) {
@@ -1325,15 +1500,18 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
 
       if ((s8)me->d[0] & 0x1) {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springSmallRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING_B;
       } else {
         Player_TransitionCancelFlyingAndBoost(p);
+        TIME_WALK(springSmallRuns, at, 0);
         p->unk40 = CHARSTATE_SPRING;
       }
 
       p->bodySprite->s.prevVariant = 0xFF;
       s->variant = VARIANT_SMALL + 1;
       PlayerSetHeight(p, 14);
+      TIME_WALK(springSmallRuns, at, 0);
       p->unkE = 6;
       p->unkF = 14;
 #ifndef MATCHING
@@ -1342,13 +1520,16 @@ bool32 sub_8022E14(struct Sprite *s, struct MapEntity *me, struct SpringDiagonal
       sa_trick_spring(p, me->d[0]);
 #endif
       m4aSongNumStart(SE_SPRING);
+      TIME_WALK(springSmallRuns, at, 0);
 
       return TRUE;
     } else {
       sub_80096B0(s, worldX, worldY, p);
+      TIME_WALK(springSmallRuns, at, 0);
     }
   } else {
     sub_80096B0(s, worldX, worldY, p);
+    TIME_WALK(springSmallRuns, at, 0);
   }
 
   return FALSE;

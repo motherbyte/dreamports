@@ -10,6 +10,9 @@
 #include "multiplayer.h"
 #include "task.h"
 #include "ui.h"
+#include "time.h"
+#include "time_link.h"
+#include "time_told.h"
 
 void m4aSongNumStop(u16 n);
 void LinkCommunicationError(void);
@@ -201,8 +204,11 @@ void Task_MultiplayerContinueScreen(void) {
   union SioPacket *packet;
 
   fade = &screen->fade;
+  TIME(0x0806AF94, 0x0806AFB4, screen->frames <= FRAMES_BEFORE_CHECKS ? 0x0806B05Du : 0x0806AFB7u, IW, IW, IW);
   if (screen->frames > FRAMES_BEFORE_CHECKS) {
+    TIME(0x0806AFB6, 0x0806AFBC, !IS_MULTI_PLAYER ? 0x0806B061u : 0x0806AFBFu, IW);
     if (IS_MULTI_PLAYER) {
+      TIME_LINK_BY(0x0806AFBE, 0x0806B044, 0x0806B058, 0x0806B05A, 0x0806B060);
       for (i = 0; i < MAX_PLAYERS && ((gMultiplayerConnections >> i) & 1); i++) {
         if (!(gMultiSioStatusFlags & SIO_RECEIVED(i))) {
           if (gMultiplayerMissingHeartbeats[i]++ > MAX_MISSING_HEARTBEATS) {
@@ -219,28 +225,45 @@ void Task_MultiplayerContinueScreen(void) {
       }
     }
   } else {
+    TIME(0x0806B05C, 0x0806B05E, 0x0806B061u, IW);
     screen->frames++;
   }
 
-  if (sub_805423C(fade)) {
+  TIME(0x0806B060, 0x0806B064, 0x08054209u);
+  if (TOLD(sub_805423C(fade), TIME(0x0806B066, 0x0806B070, told ? 0x0806B075u : 0x0806B073u);
+           if (!told) TIME(0x0806B072, 0x0806B072, 0x0806B1FFu))) {
     gDispCnt &= 0x9FFF;
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
 
     packet = &gSioRecv[0];
+#ifndef MATCHING
+    TIME(0x0806B074, 0x0806B08C, packet->menu.kind != PACKET_CHOOSING ? 0x0806B0C9u : 0x0806B08Fu, IW, IW, IW, IW, IW);
+    if (packet->menu.kind != PACKET_CHOOSING) TIME(0x0806B0C8, 0x0806B0CA, packet->menu.kind != PACKET_CHOSEN ?
+                                                   0x0806B0FBu : 0x0806B0CDu);
+#endif
     if (packet->menu.kind == PACKET_CHOOSING) {
+      TIME(0x0806B08E, 0x0806B09A, screen->choice == packet->menu.value ? 0x0806B0FBu : 0x0806B09Du, IW, IW);
       if (screen->choice != packet->menu.value) {
+        TIME(0x0806B09C, 0x0806B0A0, 0x080977E5u);
         m4aSongNumStart(SE_MENU_CURSOR_MOVE);
+        TIME(0x0806B0A2, 0x0806B0AC, gMultiSioStatusFlags & SIO_PARENT ? 0x0806B0FBu : 0x0806B0AFu, IW);
         if (!(gMultiSioStatusFlags & SIO_PARENT)) {
+          TIME(0x0806B0AE, 0x0806B0B2, 0x0806B0FBu, IW, IW);
           screen->choice = packet->menu.value;
         }
       }
     } else if (packet->menu.kind == PACKET_CHOSEN) {
+      TIME(0x0806B0CC, 0x0806B0D8, screen->choice == packet->menu.value ? 0x0806B0E5u : 0x0806B0DBu, IW, IW);
       if (screen->choice != packet->menu.value) {
+        TIME(0x0806B0DA, 0x0806B0DE, 0x080977E5u);
         m4aSongNumStart(SE_MENU_CURSOR_MOVE);
+        TIME(0x0806B0E0, 0x0806B0E2, 0x0806B0E5u, IW, IW);
         screen->choice = packet->menu.value;
       }
+      TIME(0x0806B0E4, 0x0806B0E8, 0x080977E5u);
       m4aSongNumStart(SE_SELECT);
+      TIME(0x0806B0EA, 0x0806B0F8, 0x0806B0FBu, IW, IW, IW, IW);
       fade->unk4 = 1;
       fade->unk6 = 0;
       gCurTask->main = CODE(sub_806B534);
@@ -249,72 +272,114 @@ void Task_MultiplayerContinueScreen(void) {
     packet = &gSioSend;
     packet->menu.kind = PACKET_CHOOSING;
     packet->menu.value = screen->choice;
+    TIME(0x0806B0FA, 0x0806B114, !(gMultiSioStatusFlags & SIO_PARENT) ? 0x0806B1E7u : 0x0806B117u, IW, IW, IW, IW);
     if (gMultiSioStatusFlags & SIO_PARENT) {
+      TIME(0x0806B116, 0x0806B11E, screen->chosen != 0 ? 0x0806B1DDu : 0x0806B121u, IW);
       if (screen->chosen == 0) {
+#ifndef MATCHING
+        TIME(0x0806B120, 0x0806B12A, !(gRepeatedKeys & DPAD_RIGHT) ? 0x0806B145u : 0x0806B12Du, IW);
+        if (!(gRepeatedKeys & DPAD_RIGHT)) TIME(0x0806B144, 0x0806B14A, !(gRepeatedKeys & DPAD_LEFT) ? 0x0806B151u :
+                                                0x0806B14Du);
+#endif
         if (gRepeatedKeys & DPAD_RIGHT) {
+          TIME(0x0806B12C, 0x0806B12E, 0x0806B14Fu);
+          TIME(0x0806B14E, 0x0806B14E, 0x0806B151u, IW);
           screen->choice = 1;
         } else if (gRepeatedKeys & DPAD_LEFT) {
+          TIME(0x0806B14C, 0x0806B14C, 0x0806B14Fu);
+          TIME(0x0806B14E, 0x0806B14E, 0x0806B151u, IW);
           screen->choice = 0;
         }
 
         packet->menu.value = screen->choice;
+        TIME(0x0806B150, 0x0806B16A, !(gPressedKeys & A_BUTTON) ? 0x0806B1FFu : 0x0806B16Du, IW, IW, IW);
         if (gPressedKeys & A_BUTTON) {
           allThere = TRUE;
           for (j = 0; j < MAX_PLAYERS; j++) {
+#ifndef MATCHING
+            if (j == 0) TIME(0x0806B16C, 0x0806B17A, j == SIO_ID() ? 0x0806B199u : 0x0806B17Du, 0x04000128u);
+            else TIME(0x0806B19E, 0x0806B1A8, j == SIO_ID() ? 0x0806B199u : 0x0806B1ABu, 0x04000128u);
+#endif
             if (j != SIO_ID()) {
+#ifndef MATCHING
+              if (j == 0) TIME(0x0806B17C, 0x0806B184, !((gMultiplayerConnections >> j) & 1) ? 0x0806B1B9u :
+                               0x0806B187u, IW);
+              else TIME(0x0806B1AA, 0x0806B1B6, (gMultiplayerConnections >> j) & 1 ? 0x0806B187u : 0x0806B1B9u, IW);
+#endif
               if (!((gMultiplayerConnections >> j) & 1)) {
                 break;
               }
               packet = &gSioRecv[j];
+              TIME(0x0806B186, 0x0806B194, packet->menu.kind == PACKET_CHOOSING ? 0x0806B199u : 0x0806B197u, IW);
               if (packet->menu.kind != PACKET_CHOOSING) {
+                TIME(0x0806B196, 0x0806B196, 0x0806B199u);
                 allThere = FALSE;
               }
             }
+            TIME(0x0806B198, 0x0806B19C, j + 1 >= MAX_PLAYERS ? 0x0806B1B9u : 0x0806B19Fu);
           }
 
+          TIME(0x0806B1B8, 0x0806B1BA, !allThere ? 0x0806B1FFu : 0x0806B1BDu);
           if (allThere) {
+            TIME(0x0806B1BC, 0x0806B1CA, 0x0806B1FFu, IW, IW);
             gSioSend.menu.kind = PACKET_CHOSEN;
             screen->chosen = 1;
           }
         }
       } else {
+        TIME(0x0806B1DC, 0x0806B1E4, 0x0806B1FFu, IW);
         packet->menu.kind = PACKET_CHOSEN;
       }
     } else {
       s = &screen->wait;
+      TIME(0x0806B1E6, 0x0806B1F0, 0x080034CDu);
       UpdateSpriteAnimation(s);
+      TIME(0x0806B1F2, 0x0806B1F6, 0x08004159u);
       DisplaySprite(s);
+      TIME(0x0806B1F8, 0x0806B1FC, 0x0806B1FFu);
     }
   }
 
   s = &screen->picture;
   s->graphics.anim = gUnknown_0868465E[screen->choice];
   s->variant = gUnknown_08684662[screen->choice];
+  TIME(0x0806B1FE, 0x0806B222, 0x0806B2A9u, IW, ROM, IW, IW, ROM, IW);
   sub_806B5A4();
+  TIME(0x0806B224, 0x0806B22C, BACK);
 }
 
 /** 0x0806B238, sub_806B534: the continue screen fading out, then another round, or the players' results. */
 void sub_806B534(void) {
   struct ContinueScreen *screen = TASK_DATA(gCurTask);
 
-  if (sub_805423C(&screen->fade)) {
+  TIME(0x0806B238, 0x0806B246, 0x08054209u, IW, IW);
+  if (TOLD(sub_805423C(&screen->fade), TIME(0x0806B248, 0x0806B24C, !told ? 0x0806B29Du : 0x0806B24Fu);)) {
     u8 choice;
 
     gDispCnt &= 0x1FFF;
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
     choice = screen->choice;
+    TIME(0x0806B24E, 0x0806B26A, 0x080978B1u, IW, IW, IW, IW, IW);
     m4aSongNumStop(SONG_CONTINUE);
+    TIME(0x0806B26C, 0x0806B270, 0x08001621u, IW);
     TaskDestroy(gCurTask);
 
+    TIME(0x0806B272, 0x0806B274, choice != 0 ? 0x0806B295u : 0x0806B277u);
     if (choice == 0) {
+      TIME(0x0806B276, 0x0806B278, 0x080184EDu);
       sub_8018538();
+      TIME(0x0806B27A, 0x0806B27A, 0x0806B2A1u);
     } else {
+      TIME(0x0806B294, 0x0806B298, 0x0803A921u);
       CreateMultiplayerResultsScreen(2);
+      TIME(0x0806B29A, 0x0806B29A, 0x0806B2A1u);
     }
   } else {
+    TIME(0x0806B29C, 0x0806B29E, 0x0806B2A9u);
     sub_806B5A4();
   }
+  TIME(0x0806B2A0, 0x0806B2A4, BACK);
 }
 
 /** 0x0806B2A8, sub_806B5A4: the continue screen drawn: its words, the cursor by the choice, and the choice's picture. */
@@ -325,21 +390,30 @@ void sub_806B5A4(void) {
   struct ContinueScreen *screen = TASK_DATA(gCurTask);
 
   choice = screen->choice;
+  TIME(0x0806B2A8, 0x0806B2BC, 0x0806B2BFu, IW, IW, IW);
   for (i = 0; i < NUM_CONTINUE_WORDS; i++) {
     s = &screen->words[i];
     s->prevVariant = -1;
+    TIME(0x0806B2BE, 0x0806B2D4, 0x080034CDu, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x0806B2D6, 0x0806B2DA, 0x08004159u);
     DisplaySprite(s);
+    TIME(0x0806B2DC, 0x0806B2E4, i + 1 < NUM_CONTINUE_WORDS ? 0x0806B2BFu : 0x0806B2E7u);
   }
 
+  TIME(0x0806B2E6, 0x0806B2F6, 0x080034CDu, ROM, IW);
   s = &screen->cursor;
   s->x = gUnknown_0868466C[choice];
   UpdateSpriteAnimation(s);
+  TIME(0x0806B2F8, 0x0806B2FC, 0x08004159u);
   DisplaySprite(s);
 
   s = &screen->picture;
+  TIME(0x0806B2FE, 0x0806B308, 0x080034CDu);
   UpdateSpriteAnimation(s);
+  TIME(0x0806B30A, 0x0806B30E, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0806B310, 0x0806B314, BACK);
 }
 
 /** TaskDestructor_MultiplayerContinueScreen, 0x0806B324: the continue screen's pictures freed. */

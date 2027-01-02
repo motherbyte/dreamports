@@ -3,6 +3,7 @@
 #include "sprite.h"
 #include "malloc.h"
 #include "time.h"
+#include "time_told.h"
 
 struct MP2KPlayerState;
 void m4aMPlayImmInit(struct MP2KPlayerState *mplayInfo);
@@ -65,13 +66,23 @@ void Task_SpindashDust(void) {
   s32 offsetY;
   u32 dashing;
 
+#ifndef MATCHING
+  TIME(0x08040698, 0x080406A0, p->spriteTask == NULL ? 0x080406B1u : 0x080406A3u, IW);
+  if (p->spriteTask != NULL) TIME(0x080406A2, 0x080406AE, (p->moveState & 0x480) == 0x400 ? 0x080406C5u : 0x080406B1u,
+                                  IW);
+#endif
   if (p->spriteTask == NULL || (dashing = p->moveState & 0x480) != 0x400) {
+    TIME(0x080406B0, 0x080406B6, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x080406B8, 0x080406B8, 0x0804077Du);
+    TIME(0x0804077C, 0x08040780, BACK);
     return;
   }
 
   s = TASK_DATA(gCurTask);
+  TIME(0x080406C4, 0x080406DA, (s16)p->unk16 <= 0x200 ? 0x080406F7u : 0x080406DDu, IW, IW, IW);
   if ((s16)p->unk16 > 0x200) {
+    TIME(0x080406DC, 0x080406F4, 0x080406F7u, IW, IW, IW, IW, IW);
     s->graphics.anim = 747;
     s->variant = 0;
     s->prevVariant = 0xFF;
@@ -80,24 +91,37 @@ void Task_SpindashDust(void) {
 
   cam = &gStageCamera;
   offsetY = p->unkF;
+#ifndef MATCHING
+  TIME(0x080406F6, 0x08040706, !(gStageFlags & 0x80) ? 0x0804070Bu : 0x08040709u, IW, IW);
+  if (gStageFlags & 0x80) TIME(0x08040708, 0x08040708, 0x0804070Bu);
+#endif
   if (gStageFlags & 0x80) offsetY = -offsetY;
   s->x = (p->x >> 8) - cam->x;
   s->y = (p->y >> 8) + offsetY - cam->y;
 
+  TIME(0x0804070A, 0x08040728, p->moveState & 1 ? 0x08040749u : 0x0804072Bu, IW, IW, IW, IW, IW, IW, IW);
   if (!(p->moveState & 1)) {
+    TIME(0x0804072A, 0x0804072E, 0x0804074Fu, IW);
     s->frameFlags |= 0x400;
   } else {
+    TIME(0x08040748, 0x0804074C, 0x0804074Fu, IW);
     s->frameFlags &= ~0x400;
   }
 
+  TIME(0x0804074E, 0x08040758, !(gStageFlags & 0x80) ? 0x08040769u : 0x0804075Bu, IW, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x0804075A, 0x08040762, 0x0804076Fu, IW);
     s->frameFlags |= 0x800;
   } else {
+    TIME(0x08040768, 0x0804076C, 0x0804076Fu, IW);
     s->frameFlags &= ~0x800;
   }
 
+  TIME(0x0804076E, 0x08040774, 0x080034CDu, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08040776, 0x0804077A, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0804077C, 0x08040780, BACK);
 }
 
 /** Task_SpindashDustRevved, 0x08040788: the same for the bigger dust of a dash revved past two, back to the small one when the rev
@@ -109,13 +133,23 @@ void Task_SpindashDustRevved(void) {
   s32 offsetY;
   u32 dashing;
 
+#ifndef MATCHING
+  TIME(0x08040788, 0x08040790, p->spriteTask == NULL ? 0x080407A1u : 0x08040793u, IW);
+  if (p->spriteTask != NULL) TIME(0x08040792, 0x0804079E, (p->moveState & 0x480) == 0x400 ? 0x080407B5u : 0x080407A1u,
+                                  IW);
+#endif
   if (p->spriteTask == NULL || (dashing = p->moveState & 0x480) != 0x400) {
+    TIME(0x080407A0, 0x080407A6, 0x08001621u, IW);
     TaskDestroy(gCurTask);
+    TIME(0x080407A8, 0x080407A8, 0x0804086Du);
+    TIME(0x0804086C, 0x08040870, BACK);
     return;
   }
 
   s = TASK_DATA(gCurTask);
+  TIME(0x080407B4, 0x080407CA, (s16)p->unk16 > 0x200 ? 0x080407E7u : 0x080407CDu, IW, IW, IW);
   if ((s16)p->unk16 <= 0x200) {
+    TIME(0x080407CC, 0x080407E4, 0x080407E7u, IW, IW, IW, IW, IW);
     s->graphics.anim = 746;
     s->variant = 0;
     s->prevVariant = 0xFF;
@@ -124,24 +158,37 @@ void Task_SpindashDustRevved(void) {
 
   cam = &gStageCamera;
   offsetY = p->unkF;
+#ifndef MATCHING
+  TIME(0x080407E6, 0x080407F6, !(gStageFlags & 0x80) ? 0x080407FBu : 0x080407F9u, IW, IW);
+  if (gStageFlags & 0x80) TIME(0x080407F8, 0x080407F8, 0x080407FBu);
+#endif
   if (gStageFlags & 0x80) offsetY = -offsetY;
   s->x = (p->x >> 8) - cam->x;
   s->y = (p->y >> 8) + offsetY - cam->y;
 
+  TIME(0x080407FA, 0x08040818, p->moveState & 1 ? 0x08040839u : 0x0804081Bu, IW, IW, IW, IW, IW, IW, IW);
   if (!(p->moveState & 1)) {
+    TIME(0x0804081A, 0x0804081E, 0x0804083Fu, IW);
     s->frameFlags |= 0x400;
   } else {
+    TIME(0x08040838, 0x0804083C, 0x0804083Fu, IW);
     s->frameFlags &= ~0x400;
   }
 
+  TIME(0x0804083E, 0x08040848, !(gStageFlags & 0x80) ? 0x08040859u : 0x0804084Bu, IW, IW);
   if (gStageFlags & 0x80) {
+    TIME(0x0804084A, 0x08040852, 0x0804085Fu, IW);
     s->frameFlags |= 0x800;
   } else {
+    TIME(0x08040858, 0x0804085C, 0x0804085Fu, IW);
     s->frameFlags &= ~0x800;
   }
 
+  TIME(0x0804085E, 0x08040864, 0x080034CDu, IW);
   UpdateSpriteAnimation(s);
+  TIME(0x08040866, 0x0804086A, 0x08004159u);
   DisplaySprite(s);
+  TIME(0x0804086C, 0x08040870, BACK);
 }
 
 /** TaskDestructor_SpindashDust, 0x08040878: the dust gone, its tiles given back. */
@@ -167,7 +214,9 @@ s32 PlayerCheckJump(struct StagePlayer *p) {
     }
 
     p->unk40 = 6;
+    TIME(0x080440A4, 0x080440AC, 0x080977E5u, IW);
     m4aSongNumStart(109);
+    TIME(0x080440AE, 0x080440B0, 0x08040615u);
     PlayerCreateSpindashDust();
     p->moveState |= 0x400;
 #ifdef MATCHING
@@ -181,14 +230,26 @@ s32 PlayerCheckJump(struct StagePlayer *p) {
 #else
     p->unk16 = 0;
 #endif
+    TIME(0x080440B2, 0x080440C2, 0x08045139u, IW, IW, IW);
     PlayerSetHeight(p, 9);
     p->unkE = 6;
     p->unkF = 9;
+    TIME(0x080440C4, 0x080440CA, 0x080441F1u, IW, IW);
   } else {
+    TIME(0x080440CC, 0x080440D4, p->unk38 & 0x80 ? 0x08044145u : 0x080440D7u, IW);
     if (!(p->unk38 & 0x80)) {
       s32 speed;
 
       p->moveState &= ~0x400;
+#ifndef MATCHING
+      TIME(0x080440D6, 0x080440E4, p->moveState & 0x2000 ? 0x080440F5u : 0x080440E7u, IW);
+      if (!(p->moveState & 0x2000)) TIME(0x080440E6, 0x080440E8, 0x080440F7u);
+      else TIME(0x080440F4, 0x080440F4, 0x080440F7u);
+      TIME(0x080440F6, 0x08044110, p->playerId != 0 ? 0x08044119u : 0x08044113u, IW, ROM, IW);
+      if (p->playerId == 0) TIME(0x08044112, 0x08044116, 0x08044119u, IW);
+      TIME(0x08044118, 0x08044120, !(p->moveState & 1) ? 0x08044125u : 0x08044123u, IW);
+      if (p->moveState & 1) TIME(0x08044122, 0x08044122, 0x08044125u);
+#endif
       speed = !(p->moveState & 0x2000) ? gUnknown_084A7084[(s16)p->unk16 >> 8] : gUnknown_084A7096[(s16)p->unk16 >> 8];
 
       if (p->playerId == 0) {
@@ -201,49 +262,78 @@ s32 PlayerCheckJump(struct StagePlayer *p) {
 
       p->speedGroundX = speed;
       p->moveState |= 4;
+      TIME(0x08044124, 0x08044130, 0x080977E5u, IW, IW);
       m4aSongNumStart(110);
       p->unk40 = 5;
+      TIME(0x08044132, 0x0804413A, 0x080441E5u, IW);
     } else {
       s16 rev = p->unk16;
       s16 before = rev;
 
+      TIME(0x08044144, 0x0804414C, before == 0 ? 0x0804415Du : 0x0804414Fu, IW);
       if (before != 0) {
         rev = before - ((rev << 3) >> 8);
+        TIME(0x0804414E, 0x08044158, rev > 0 ? 0x0804415Du : 0x0804415Bu);
         if (rev <= 0) {
+          TIME(0x0804415A, 0x0804415A, 0x0804415Du);
           rev = 0;
         }
       }
 
+      TIME(0x0804415C, 0x08044166, (s8)p->unk40 == 7 ? 0x0804416Du : 0x08044169u, IW);
       if ((s8)p->unk40 != 7) {
+        TIME(0x08044168, 0x0804416A, 0x0804416Du, IW);
         p->unk40 = 6;
       }
+      TIME(0x0804416C, 0x08044176, !(p->unk3A & gUnknown_030060E0[0]) ? 0x080441E3u : 0x08044179u, IW, IW);
 
       if (p->unk3A & gUnknown_030060E0[0]) {
         struct MP2KPlayerState *info;
 
+        TIME(0x08044178, 0x0804417C, 0x080977E5u);
         m4aSongNumStart(109);
         info = gStageMPlayTable[gStageSongTable[109].ms].info;
+        TIME(0x0804417E, 0x08044198, 0x080979D5u, ROM, ROM);
         m4aMPlayImmInit(info);
+        TIME(0x0804419A, 0x080441A8, 0x080987F5u);
         m4aMPlayPitchControl(info, 0xFFFF, rev & ~0x7F);
 
+        TIME(0x080441AA, 0x080441B0, gGameMode == 6 ? 0x080441C9u : 0x080441B3u, IW);
         if (gGameMode != 6) {
+#ifndef MATCHING
+          TIME(0x080441B2, 0x080441BE, p->character == 0 ? 0x080441C5u : 0x080441C1u, IW);
+          if (p->character != 0) TIME(0x080441C0, 0x080441C2, p->character != 2 ? 0x080441C9u : 0x080441C5u);
+#endif
           if (p->character == 0 || p->character == 2) {
+            TIME(0x080441C4, 0x080441C6, 0x080441C9u, IW);
             p->unk40 = 7;
           }
         }
 
         rev += 0x200;
+#ifndef MATCHING
+        TIME(0x080441C8, 0x080441DC, rev >= 0x800 ? 0x080441E1u : 0x080441DFu);
+        if (rev < 0x800) TIME(0x080441DE, 0x080441DE, 0x080441E1u);
+        TIME(0x080441E0, 0x080441E0, 0x080441E3u);
+#endif
         rev = rev > 0x800 ? rev : 0x800;
       }
+      TIME(0x080441E2, 0x080441E2, 0x080441E5u, IW);
       p->unk16 = rev;
     }
 
+    TIME(0x080441E4, 0x080441E8, 0x08047239u);
     PlayerUpdateAirInput(p);
+    TIME(0x080441EA, 0x080441EE, 0x0804724Du);
     PlayerUpdateAirTimer(p);
   }
 
+  TIME(0x080441F0, 0x080441F4, 0x08043E8Du);
   PlayerClampToStageBounds(p);
+  TIME(0x080441F6, 0x080441FA, 0x0804386Du);
   PlayerFloorCollision(p);
+  TIME(0x080441FC, 0x080441FC, 0x080441FFu);
+  TIME(0x080441FE, 0x08044202, BACK);
   return 1;
 }
 

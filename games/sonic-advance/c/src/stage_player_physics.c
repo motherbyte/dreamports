@@ -2,6 +2,7 @@
 #include "stage_init.h"
 #include "extra_hooks.h"
 #include "time.h"
+#include "time_told.h"
 
 extern const s16 gSineTable[];
 
@@ -187,6 +188,24 @@ void PlayerTrySpindash(struct StagePlayer *p) {
 void PlayerSpecialMove1(struct StagePlayer *p) {
   s32 speed = p->speedGroundX;
 
+#ifndef MATCHING
+  TIME(0x08047538, 0x08047542, speed <= 0 ? 0x0804754Du : 0x08047545u, IW);
+  if (speed > 0) {
+    TIME(0x08047544, 0x08047548, speed - ROLL_SLOWING >= 0 ? 0x08047559u : 0x0804754Bu);
+    if (speed - ROLL_SLOWING < 0) {
+      TIME(0x0804754A, 0x0804754A, 0x08047557u);
+      TIME(0x08047556, 0x08047556, 0x08047559u);
+    }
+    TIME(0x08047558, 0x08047558, 0x0804755Bu, IW);
+  } else {
+    TIME(0x0804754C, 0x0804754E, speed >= 0 ? 0x0804755Bu : 0x08047551u);
+    if (speed < 0) {
+      TIME(0x08047550, 0x08047554, speed + ROLL_SLOWING <= 0 ? 0x08047559u : 0x08047557u);
+      if (speed + ROLL_SLOWING > 0) TIME(0x08047556, 0x08047556, 0x08047559u);
+      TIME(0x08047558, 0x08047558, 0x0804755Bu, IW);
+    }
+  }
+#endif
   if (speed > 0) {
     if (speed - ROLL_SLOWING < 0) {
       speed = 0;
@@ -203,15 +222,24 @@ void PlayerSpecialMove1(struct StagePlayer *p) {
     p->speedGroundX = speed;
   }
 
+  TIME(0x0804755A, 0x0804755E, 0x08047079u);
   PlayerSetSpeedFromGround(p);
 
+  TIME(0x08047560, 0x08047566, p->speedGroundX != 0 ? 0x08047573u : 0x08047569u, IW);
   if (p->speedGroundX == 0) {
+    TIME(0x08047568, 0x08047570, 0x08047573u, IW, IW);
     p->unk40 = CHARSTATE_IDLE;
     p->unk3E = 0;
   }
 
   // the buttons pressed this frame
+  TIME(0x08047572, 0x0804757C, !(p->unk3A & gUnknown_030060E0[1]) ? 0x080475BBu : 0x0804757Fu, IW, IW);
   if (p->unk3A & gUnknown_030060E0[1]) {
+#ifndef MATCHING
+    TIME(0x0804757E, 0x08047586, !(p->moveState & MOVESTATE_FACING_LEFT) ? 0x08047595u : 0x08047589u, IW);
+    if (p->moveState & MOVESTATE_FACING_LEFT) TIME(0x08047588, 0x0804758C, 0x08047599u);
+    else TIME(0x08047594, 0x08047596, 0x08047599u);
+#endif
     if (p->moveState & MOVESTATE_FACING_LEFT) {
       p->speedGroundX = -SOMERSAULT_SPEED;
     } else {
@@ -222,10 +250,13 @@ void PlayerSpecialMove1(struct StagePlayer *p) {
     p->unk3F = 0;
     p->unk40 = CHARSTATE_SOMERSAULT;
 
+    TIME(0x08047598, 0x080475B8, 0x080977E5u, IW, IW, IW, IW, IW);
     m4aSongNumStart(SE_SOMERSAULT);
   }
 
+  TIME(0x080475BA, 0x080475BE, 0x08043D0Du);
   PlayerGroundCollisionWall(p);
+  TIME(0x080475C0, 0x080475C4, BACK);
 }
 
 // what follows the somersault, by the button pressed first during it: attack's, or jump's
@@ -609,11 +640,17 @@ void PlayerGroundCollisionWall(struct StagePlayer *p) {
   u8 angle;
   s32 dist;
 
+  TIME(0x08043D0C, 0x08043D16, p->speedGroundX == 0 ? 0x08043DA1u : 0x08043D19u, IW);
   if (p->speedGroundX == 0) {
+    TIME(0x08043DA0, 0x08043DA4, BACK);
     return;
   }
 
   turn = 64;
+#ifndef MATCHING
+  TIME(0x08043D18, 0x08043D1C, p->speedGroundX < 0 ? 0x08043D21u : 0x08043D1Fu);
+  if (p->speedGroundX >= 0) TIME(0x08043D1E, 0x08043D1E, 0x08043D21u);
+#endif
   if (p->speedGroundX >= 0) {
     turn = 192;
   }
@@ -622,35 +659,57 @@ void PlayerGroundCollisionWall(struct StagePlayer *p) {
   sum = p->unk14 + turn;
   angle = sum;
 
+  TIME(0x08043D20, 0x08043D2E, 0x08043B75u, IW);
   dist = PlayerCastWallSensor(angle, p) << 8;
 
+  TIME(0x08043D30, 0x08043D34, dist > 0 ? 0x08043DA1u : 0x08043D37u);
   if (dist <= 0) {
     switch (((angle + 32) & 0xC0) >> 6) {
       case 0:
+        TIME(0x08043D36, 0x08043D42, 0x08043D45u);
+        TIME(0x08043D44, 0x08043D46, 0x08043D49u);
+        TIME(0x08043D48, 0x08043D4A, 0x08043D59u);
+        TIME(0x08043D58, 0x08043D60, 0x08043DA1u, IW, IW, IW);
         p->y += dist;
         p->speedAirY = 0;
         break;
       case 1:
+        TIME(0x08043D36, 0x08043D42, 0x08043D63u);
+        TIME(0x08043D62, 0x08043D66, 0x08043D7Fu, IW);
         p->x -= dist;
         p->speedAirX = 0;
         p->moveState &= ~4;
+        TIME(0x08043D7E, 0x08043D94, 0x08045139u, IW, IW, IW, IW);
         STAND_UP(p);
+        TIME(0x08043D96, 0x08043D9E, 0x08043DA1u, IW, IW, IW);
         p->speedGroundX = 0;
         break;
       case 2:
+        TIME(0x08043D36, 0x08043D42, 0x08043D45u);
+        TIME(0x08043D44, 0x08043D46, 0x08043D4Fu);
+        TIME(0x08043D4E, 0x08043D50, 0x08043D69u);
+        TIME(0x08043D68, 0x08043D78, 0x08043DA1u, IW, IW, IW, IW, IW);
         p->y -= dist;
         p->speedAirY = 0;
         p->moveState |= 2;
         break;
       case 3:
+        TIME(0x08043D36, 0x08043D42, 0x08043D45u);
+        TIME(0x08043D44, 0x08043D46, 0x08043D4Fu);
+        TIME(0x08043D4E, 0x08043D50, 0x08043D53u);
+        TIME(0x08043D52, 0x08043D54, 0x08043D7Bu);
+        TIME(0x08043D7A, 0x08043D7C, 0x08043D7Fu, IW);
         p->x += dist;
         p->speedAirX = 0;
         p->moveState &= ~4;
+        TIME(0x08043D7E, 0x08043D94, 0x08045139u, IW, IW, IW, IW);
         STAND_UP(p);
+        TIME(0x08043D96, 0x08043D9E, 0x08043DA1u, IW, IW, IW);
         p->speedGroundX = 0;
         break;
     }
   }
+  TIME(0x08043DA0, 0x08043DA4, BACK);
 }
 
 /** PlayerRollDecel, 0x08043DA8: a rolling player, when its controls aren't locked, brakes by 24 a frame holding against

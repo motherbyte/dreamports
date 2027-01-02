@@ -7,6 +7,7 @@
 #include "task.h"
 #include "ferris_wheel.h"
 #include "time_objects.h"
+#include "time.h"
 
 // the platform's tiles, and where the hook's and the arm segment's are kept in the stage's sprite tiles
 #define TILES_PLATFORM 18
@@ -87,6 +88,9 @@ u32 Coll_Player_PlatformCrumbling(struct Sprite *s, s16 x, s16 y, struct StagePl
  *  fourth is its arm's length, the third for one way round and the fourth for the other. Its three sprites are the
  *  stage's platform, the hook and the arm's segment. */
 void CreateEntity_FerrisWheel(struct MapEntity *me, u16 regionX, u16 regionY, u8 id) {
+#ifndef MATCHING
+  TIME(0x0808F4AC, 0x0808F4DC, 0x08001589u);
+#endif
   struct Task *t = TaskCreate(CODE(Task_FerrisWheel), sizeof(struct FerrisWheel), 0x2000, 0,
                               CODE(TaskDestructor_FerrisWheel));
   struct FerrisWheel *wheel = TASK_DATA(t);
@@ -110,6 +114,12 @@ void CreateEntity_FerrisWheel(struct MapEntity *me, u16 regionX, u16 regionY, u8
   wheel->lastX = 0;
   wheel->riders = 0;
 
+#ifndef MATCHING
+  TIME(0x0808F4DE, 0x0808F546, me->d[2] <= me->d[3] ? 0x0808F575u : 0x0808F549u, IW, IW, IW, IW, EW, IW, IW, IW, IW, IW,
+       IW, EW, IW, EW, IW, IW, IW, IW, IW, EW, EW);
+  if (me->d[2] > me->d[3]) TIME(0x0808F548, 0x0808F556, 0x0808F581u, IW, IW);
+  else TIME(0x0808F574, 0x0808F57E, 0x0808F581u, IW, IW);
+#endif
   if (me->d[2] > me->d[3]) {
     wheel->arm = me->d[2];
     wheel->forward = 1;
@@ -124,6 +134,7 @@ void CreateEntity_FerrisWheel(struct MapEntity *me, u16 regionX, u16 regionY, u8
   s->x = TO_WORLD_POS(me->x, regionX);
   s->y = TO_WORLD_POS(me->y, regionY);
 
+  TIME(0x0808F580, 0x0808F5AE, 0x08006B55u, EW, IW, EW, IW, EW);
   SET_MAP_ENTITY_INITIALIZED(me);
 
   s->graphics.dest = VramMalloc(TILES_PLATFORM);
@@ -138,6 +149,7 @@ void CreateEntity_FerrisWheel(struct MapEntity *me, u16 regionX, u16 regionY, u8
   s->palId = 0;
   s->hitboxes[0].index = HITBOX_INACTIVE;
   s->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0808F5B0, 0x0808F600, 0x080034CDu, IW, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
   s3 = &wheel->s3;
@@ -153,6 +165,7 @@ void CreateEntity_FerrisWheel(struct MapEntity *me, u16 regionX, u16 regionY, u8
   s3->palId = 0;
   s3->hitboxes[0].index = HITBOX_INACTIVE;
   s3->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0808F602, 0x0808F640, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s3);
 
   s2 = &wheel->s2;
@@ -168,7 +181,9 @@ void CreateEntity_FerrisWheel(struct MapEntity *me, u16 regionX, u16 regionY, u8
   s2->palId = 0;
   s2->hitboxes[0].index = HITBOX_INACTIVE;
   s2->frameFlags = SPRITE_PRIORITY(2);
+  TIME(0x0808F642, 0x0808F680, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s2);
+  TIME(0x0808F682, 0x0808F690, BACK);
 }
 
 /** Task_FerrisWheel, 0x0808F6B4: the platform going round its hook as the stage's time goes on, as fast as its

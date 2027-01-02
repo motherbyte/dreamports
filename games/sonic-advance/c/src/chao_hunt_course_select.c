@@ -6,6 +6,9 @@
 #include "stage.h"
 #include "task.h"
 #include "ui.h"
+#include "time.h"
+#include "time_link.h"
+#include "time_objects.h"
 
 #define NUM_COURSES 4
 #define NUM_COURSE_SPRITES 5
@@ -124,6 +127,7 @@ void Task_8063914(void);
 void sub_8062EDC(void) {
   struct Strc_80528AC gfx;
 
+  TIME(0x08062EA8, 0x08062EB6, 0x08053641u);
   UiGfxStackInit();
 
   gfx.uiGfxID = 128;
@@ -139,6 +143,7 @@ void sub_8062EDC(void) {
   gfx.unk0.unk9 = 0;
   gfx.unk0.unkA = 0;
   gfx.unk0.unkB = 0;
+  TIME(0x08062EB8, 0x08062EFE, 0x08052879u, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_80528AC(&gfx);
 
   gfx.uiGfxID = 128;
@@ -152,7 +157,9 @@ void sub_8062EDC(void) {
   gfx.unk28 = 0;
   gfx.unk29 = 0;
   gfx.unk2A = 21;
+  TIME(0x08062F00, 0x08062F36, 0x08052879u, IW, IW, IW, IW, IW);
   sub_80528AC(&gfx);
+  TIME(0x08062F38, 0x08062F46, BACK);
 }
 
 /** sub_8062F90, 0x08062F5C: the screen made: its song, its backgrounds, its three tasks, the courses' pictures, the
@@ -171,8 +178,10 @@ void sub_8062F90(void) {
   gMultiplayerMissingHeartbeats[1] = 0;
   gMultiplayerMissingHeartbeats[0] = 0;
 
+  TIME(0x08062F5C, 0x08062F78, 0x080977E5u, IW, IW, IW, IW);
   m4aSongNumStart(MUS_COURSE_SELECTION);
   numCourses = NUM_COURSES;
+  TIME(0x08062F7A, 0x08062F80, 0x080535C9u);
   sub_80535FC();
   gDispCnt = 0x1340;
   gBgCntRegs[0] = 0x1D83;
@@ -181,8 +190,10 @@ void sub_8062F90(void) {
   gBgScrollRegs[0][1] = 0;
   gBgScrollRegs[1][0] = 0;
   gBgScrollRegs[1][1] = 0;
+  TIME(0x08062F82, 0x08062FA4, 0x08062EA9u, IW, IW, IW, IW, IW, IW, IW);
   sub_8062EDC();
 
+  TIME(0x08062FA6, 0x08062FB6, 0x08001589u);
   select = TASK_DATA(TaskCreate(CODE(Task_80631E8), sizeof(struct ChaoHuntCourseSelect), 0x2000, 0, CODE(TaskDestructor_8063910)));
   select->frame = 0;
   select->chosen = 0;
@@ -199,6 +210,7 @@ void sub_8062F90(void) {
   select->fade.unk8 = 0x200;
   select->fade.unkA = 1;
 
+  TIME(0x08062FB8, 0x08063010, 0x08001589u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   t = TaskCreate(CODE(Task_8063914), sizeof(struct ChaoHuntArrows), 0x2030, 0, NULL);
   arrows = TASK_DATA(t);
   arrows->frame = 0;
@@ -208,6 +220,7 @@ void sub_8062F90(void) {
   arrows->course = 0;
   select->arrowsTask = t;
 
+  TIME(0x08063012, 0x08063044, 0x08001589u, IW, IW, IW, IW, IW, IW, IW);
   t = TaskCreate(CODE(Task_8063824), sizeof(struct ChaoHuntCourses), 0x2030, 0, NULL);
   courses = TASK_DATA(t);
   courses->frame = 0;
@@ -217,6 +230,7 @@ void sub_8062F90(void) {
   courses->numCourses = numCourses;
   courses->chosen = 0;
 
+  TIME(0x08063046, 0x0806307A, 0x0806307Du, IW, IW, IW, IW, IW, IW, IW);
   for (i = 0; i < NUM_COURSE_SPRITES; i++) {
     s = &courses->sprites[i];
     s->graphics.dest = gUnknown_0868413C[i].vram;
@@ -231,7 +245,9 @@ void sub_8062F90(void) {
     s->palId = 0;
     s->hitboxes[0].index = -1;
     s->frameFlags = 0x2000;
+    TIME(0x0806307C, 0x080630E4, 0x080034CDu, ROM, IW, ROM, IW, ROM, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x080630E6, 0x080630F0, i + 1 < NUM_COURSE_SPRITES ? 0x0806307Du : 0x080630F3u);
   }
 
   select->coursesTask = t;
@@ -250,9 +266,12 @@ void sub_8062F90(void) {
   s->animSpeed = 0x10;
   s->palId = 0;
   s->frameFlags = 0x2000;
+  TIME(0x080630F2, 0x0806313A, 0x080034CDu, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   UpdateSpriteAnimation(s);
 
+  TIME(0x0806313C, 0x08063140, 0x08054209u);
   sub_805423C(&select->fade);
+  TIME(0x08063142, 0x08063150, BACK);
 }
 
 /** Task_80631E8, 0x080631B4: the screen fading in, for 64 frames or until A is pressed. */
@@ -269,8 +288,13 @@ void Task_80631E8(void) {
   arrows->course = select->course;
   courses->course = select->course;
   courses->chosen = select->chosen;
+  TIME(0x080631B4, 0x0806320E, 0x08054209u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_805423C(&select->fade);
 
+#ifndef MATCHING
+  TIME(0x08063210, 0x08063212, frame == 64 ? 0x08063221u : 0x08063215u);
+  if (frame != 64) TIME(0x08063214, 0x0806321E, !(A_BUTTON & gPressedKeys) ? 0x08063245u : 0x08063221u, IW);
+#endif
   if ((frame == 64) || (A_BUTTON & gPressedKeys)) {
     select->frame = 64;
     courses->frame = 64;
@@ -278,7 +302,9 @@ void Task_80631E8(void) {
     gBldRegs.bldCnt = 0;
     gBldRegs.bldY = 0;
     gCurTask->main = CODE(Task_80632B4);
+    TIME(0x08063220, 0x08063242, 0x08063245u, IW, IW, IW, IW, IW, IW, IW, IW);
   }
+  TIME(0x08063244, 0x08063250, BACK);
 }
 
 /** Task_80632B4, 0x08063280: the courses to choose from: the first player's Up, Down and A, which the others follow
@@ -291,7 +317,9 @@ void Task_80632B4(void) {
   struct ChaoHuntArrows *arrows = TASK_DATA(select->arrowsTask);
   struct ChaoHuntCourses *courses = TASK_DATA(select->coursesTask);
 
+  TIME(0x08063280, 0x080632B0, !IS_MULTI_PLAYER ? 0x08063347u : 0x080632B3u, IW, IW, IW, IW, IW, IW, IW);
   if (IS_MULTI_PLAYER) {
+    TIME_LINK_TO(0x080632B2, 0x080632BE, 0x08063330, 0x08063344, 0x08063346);
     for (i = 0; i < 4 && ((gMultiplayerConnections >> i) & 1); i++) {
       if (!(gMultiSioStatusFlags & (1 << i))) {
         if (gMultiplayerMissingHeartbeats[i]++ > MAX_SILENT_FRAMES) {
@@ -309,32 +337,68 @@ void Task_80632B4(void) {
   }
 
   packet = &gChaoHuntRecv[0];
+  TIME(0x08063346, 0x08063356, gMultiSioStatusFlags & SIO_PARENT ? 0x08063373u : 0x08063359u, IW);
   if (!(gMultiSioStatusFlags & SIO_PARENT)) {
     struct Sprite *s;
 
+    TIME(0x08063358, 0x0806335C, packet->kind < PACKET_CHOOSING ? 0x08063363u : 0x0806335Fu, IW);
     if (packet->kind >= PACKET_CHOOSING) {
+      TIME(0x0806335E, 0x08063360, 0x08063363u, IW, IW);
       select->course = packet->course;
     }
 
     s = &select->wait;
+    TIME(0x08063362, 0x0806336A, 0x080034CDu);
     UpdateSpriteAnimation(s);
+    TIME(0x0806336C, 0x08063370, 0x08004159u);
     DisplaySprite(s);
   }
 
   frame = select->frame;
   frame++;
 
+#ifndef MATCHING
+  TIME(0x08063372, 0x08063384, !(gMultiSioStatusFlags & SIO_PARENT) ? 0x080633C7u : 0x08063387u, IW, IW);
+  if (gMultiSioStatusFlags & SIO_PARENT) TIME(0x08063386, 0x0806338E, select->numCourses <= 1U ? 0x080633C7u :
+                                              0x08063391u, IW);
+#endif
   if ((gMultiSioStatusFlags & SIO_PARENT) && (select->numCourses > 1U)) {
+    TIME(0x08063390, 0x0806339A, !(DPAD_DOWN & gRepeatedKeys) ? 0x080633B5u : 0x0806339Du, IW);
     if (DPAD_DOWN & gRepeatedKeys) {
+      TIME(0x0806339C, 0x080633A0, select->course >= NUM_COURSES - 1 ? 0x080633C7u : 0x080633A3u, IW);
       if (select->course < NUM_COURSES - 1) {
         select->course++;
+        TIME(0x080633A2, 0x080633A4, 0x080633C5u);
+        TIME(0x080633C4, 0x080633C4, 0x080633C7u, IW);
       }
     } else if (DPAD_UP & gRepeatedKeys) {
+      TIME(0x080633B4, 0x080633BA, 0x080633BDu);
+      TIME(0x080633BC, 0x080633C0, select->course == 0 ? 0x080633C7u : 0x080633C3u, IW);
       if (select->course != 0) {
         select->course--;
+        TIME(0x080633C2, 0x080633C2, 0x080633C5u);
+        TIME(0x080633C4, 0x080633C4, 0x080633C7u, IW);
       }
     }
+#ifndef MATCHING
+    else TIME(0x080633B4, 0x080633BA, 0x080633C7u);
+#endif
   }
+#ifndef MATCHING
+
+  TIME(0x080633C6, 0x080633D4, 0x080997E5u, IW, IW);
+  TIME_DIV(select->scrollTo, 24);
+  TIME(0x080633D6, 0x080633DA, select->course <= select->scrollTo / 24 + 5 ? 0x080633E3u : 0x080633DDu);
+  if (select->course <= select->scrollTo / 24 + 5) {
+    TIME(0x080633E2, 0x080633EC, 0x080997E5u, IW, IW);
+    TIME_DIV(select->scrollTo, 24);
+    TIME(0x080633EE, 0x080633F0, select->course > select->scrollTo / 24 ? 0x080633FFu : 0x080633F3u);
+    if (select->course <= select->scrollTo / 24) TIME(0x080633F2, 0x080633F2, 0x080633F5u, IW);
+  } else TIME(0x080633DC, 0x080633E0, 0x080633F5u, IW);
+  if (select->course > select->scrollTo / 24 + 5 || select->course <= select->scrollTo / 24) TIME(0x080633F4,
+                                                                                                  0x080633FC,
+                                                                                                  0x080633FFu, IW);
+#endif
 
   if (select->course > (Div(select->scrollTo, 24) + 5)) {
     select->scrollTo = ((select->course - 5) * 24) - 8;
@@ -348,23 +412,35 @@ void Task_80632B4(void) {
   arrows->course = select->course;
   courses->course = select->course;
   courses->chosen = select->chosen;
+  TIME(0x080633FE, 0x08063430, 0x08054209u, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_805423C(&select->fade);
 
   gChaoHuntSend.kind = PACKET_CHOOSING;
   gChaoHuntSend.course = select->course;
+#ifndef MATCHING
+  TIME(0x08063432, 0x08063448, !(gMultiSioStatusFlags & SIO_PARENT) ? 0x0806345Bu : 0x0806344Bu, IW, IW, IW, IW);
+  if (gMultiSioStatusFlags & SIO_PARENT) TIME(0x0806344A, 0x08063454, !(A_BUTTON & gPressedKeys) ? 0x0806345Bu :
+                                              0x08063457u, IW);
+#endif
   if ((gMultiSioStatusFlags & SIO_PARENT) && (A_BUTTON & gPressedKeys)) {
+    TIME(0x08063456, 0x08063458, 0x0806345Bu, IW);
     gChaoHuntSend.kind = PACKET_CHOSEN;
   }
 
   packet = &gChaoHuntRecv[0];
+  TIME(0x0806345A, 0x08063460, packet->kind != PACKET_CHOSEN ? 0x08063489u : 0x08063463u, IW);
   if (packet->kind == PACKET_CHOSEN) {
     select->chosen = 1;
     gCurTask->main = CODE(Task_80634EC);
+    TIME(0x08063462, 0x08063472, 0x080977E5u, IW, IW, IW);
     m4aSongNumStart(SE_SELECT);
+    TIME(0x08063474, 0x08063478, 0x080978B1u);
     m4aSongNumStop(MUS_CHARACTER_SELECTION);
     select->fade.unk4 = 1;
     select->fade.unk6 = 0x2000 - (u16)select->fade.unk6;
+    TIME(0x0806347A, 0x08063486, 0x08063489u, IW, IW, IW);
   }
+  TIME(0x08063488, 0x08063494, BACK);
 }
 
 /** Task_80634EC, 0x080634B8: a course chosen: the screen fades out. */
@@ -376,7 +452,9 @@ void Task_80634EC(void) {
   struct ChaoHuntArrows *arrows = TASK_DATA(select->arrowsTask);
   struct ChaoHuntCourses *courses = TASK_DATA(select->coursesTask);
 
+  TIME(0x080634B8, 0x080634E4, !IS_MULTI_PLAYER ? 0x0806357Du : 0x080634E7u, IW, IW, IW, IW, IW, IW, IW);
   if (IS_MULTI_PLAYER) {
+    TIME_LINK(0x080634E6, 0x08063564, 0x0806357A, 0x0806357C);
     for (i = 0; i < 4 && ((gMultiplayerConnections >> i) & 1); i++) {
       if (!(gMultiSioStatusFlags & (1 << i))) {
         if (gMultiplayerMissingHeartbeats[i]++ > MAX_SILENT_FRAMES) {
@@ -394,8 +472,11 @@ void Task_80634EC(void) {
   }
 
   packet = &gChaoHuntRecv[0];
+  TIME(0x0806357C, 0x0806358C, gMultiSioStatusFlags & SIO_PARENT ? 0x08063599u : 0x0806358Fu, IW);
   if (!(gMultiSioStatusFlags & SIO_PARENT)) {
+    TIME(0x0806358E, 0x08063592, packet->kind < PACKET_CHOOSING ? 0x08063599u : 0x08063595u, IW);
     if (packet->kind >= PACKET_CHOOSING) {
+      TIME(0x08063594, 0x08063596, 0x08063599u, IW, IW);
       select->course = packet->course;
     }
   }
@@ -409,11 +490,19 @@ void Task_80634EC(void) {
   arrows->course = select->course;
   courses->course = select->course;
   courses->chosen = select->chosen;
+  TIME(0x08063598, 0x080635CA, 0x08054209u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW);
   sub_805423C(&select->fade);
+#ifndef MATCHING
+  TIME(0x080635CC, 0x080635D6, select->fade.unk6 <= 0x1800 ? 0x080635E9u : 0x080635D9u, IW);
+  if (select->fade.unk6 > 0x1800) TIME(0x080635D8, 0x080635DE, (s16)select->fade.unk4 != 1 ? 0x080635E9u : 0x080635E1u,
+                                       IW);
+#endif
 
   if ((select->fade.unk6 > 0x1800) && ((s16)select->fade.unk4 == 1)) {
+    TIME(0x080635E0, 0x080635E6, 0x080635E9u, IW, IW);
     gCurTask->main = CODE(Task_8063638);
   }
+  TIME(0x080635E8, 0x080635F2, BACK);
 }
 
 /** Task_8063638, 0x08063604: the screen faded out, waiting for every console to say it has the course: the first then
@@ -424,7 +513,9 @@ void Task_8063638(void) {
   u32 n;   // a console, a Chao, then a random number
   struct ChaoHuntCourseSelect *select = TASK_DATA(gCurTask);
 
+  TIME(0x08063604, 0x08063624, !IS_MULTI_PLAYER ? 0x080636BBu : 0x08063627u, IW, IW, IW);
   if (IS_MULTI_PLAYER) {
+    TIME_LINK(0x08063626, 0x080636A4, 0x080636B8, 0x080636BA);
     for (i = 0; i < 4 && ((gMultiplayerConnections >> i) & 1); i++) {
       if (!(gMultiSioStatusFlags & (1 << i))) {
         if (gMultiplayerMissingHeartbeats[i]++ > MAX_SILENT_FRAMES) {
@@ -442,23 +533,37 @@ void Task_8063638(void) {
   }
 
   packet = &gChaoHuntRecv[0];
+  TIME(0x080636BA, 0x080636CA, packet->kind != PACKET_CHAO ? 0x080636E7u : 0x080636CDu, IW);
   if (packet->kind == PACKET_CHAO) {
+    TIME(0x080636CC, 0x080636D8, 0x080636DBu, IW, IW);
     gCurTask->main = CODE(Task_80638B0);
     for (n = 0; n < NUM_CHAO; n++) {
       gUnknown_03004FF0[n] = packet->chao[n];
+      TIME(0x080636DA, 0x080636E4, n + 1 < NUM_CHAO ? 0x080636DBu : 0x080636E7u, IW, IW);
     }
   }
 
+  TIME(0x080636E6, 0x080636EE, !(gMultiSioStatusFlags & SIO_PARENT) ? 0x080637D9u : 0x080636F1u, IW);
   if (gMultiSioStatusFlags & SIO_PARENT) {
     for (n = 1; n < 4; n++) {
+#ifndef MATCHING
+      if (n == 1) TIME(0x080636F0, 0x080636FE, !((gMultiplayerConnections >> n) & 1) ? 0x08063707u : 0x08063701u, IW);
+      else TIME(0x0806370C, 0x08063716, !((gMultiplayerConnections >> n) & 1) ? 0x08063707u : 0x08063719u, IW);
+#endif
       if ((gMultiplayerConnections >> n) & 1) {
         packet = &gChaoHuntRecv[n];
+#ifndef MATCHING
+        if (n == 1) TIME(0x08063700, 0x08063704, packet->kind != PACKET_CHOSEN ? 0x08063727u : 0x08063707u, IW);
+        else TIME(0x08063718, 0x08063724, packet->kind == PACKET_CHOSEN ? 0x08063707u : 0x08063727u, IW);
+#endif
         if (packet->kind != PACKET_CHOSEN) {
           break;
         }
       }
+      TIME(0x08063706, 0x0806370A, n + 1 >= 4 ? 0x08063727u : 0x0806370Du);
     }
 
+    TIME(0x08063726, 0x08063728, n != 4 ? 0x080637D9u : 0x0806372Bu);
     if (n == 4) {
       packet = &gChaoHuntSend;
       packet->kind = PACKET_CHAO;
@@ -467,22 +572,44 @@ void Task_8063638(void) {
       n = PseudoRandom32();
       packet->chao[0] = n & 7;
       n >>= 8;
+#ifndef MATCHING
+      TIME(0x0806372A, 0x0806375E, packet->chao[0] != (n & 7) ? 0x0806377Bu : 0x08063761u, IW, IW, IW, IW, 0x00196225u,
+           IW, IW, IW);
+      if (packet->chao[0] == (n & 7)) TIME(0x08063760, 0x08063762, 0x08063765u);
+#endif
       while (packet->chao[0] == (n & 7)) {
         n = PseudoRandom32();
+        TIME(0x08063764, 0x08063778, packet->chao[0] == (n & 7) ? 0x08063765u : 0x0806377Bu, IW, 0x00196225u, IW, IW);
       }
       packet->chao[1] = n & 7;
       n >>= 8;
+#ifndef MATCHING
+      TIME(0x0806377A, 0x08063784, 0x080637B7u, IW);
+      TIME(0x080637B6, 0x080637BE, packet->chao[0] == (n & 7) ? 0x080637A9u : 0x080637C1u, IW);
+      if (packet->chao[0] != (n & 7)) TIME(0x080637C0, 0x080637C4, packet->chao[1] == (n & 7) ? 0x080637A9u :
+                                           0x080637C7u, IW);
+#endif
       while (packet->chao[0] == (n & 7) || packet->chao[1] == (n & 7)) {
         n = PseudoRandom32();
+#ifndef MATCHING
+        TIME(0x080637A8, 0x080637B4, 0x080637B7u, IW, 0x00196225u, IW);
+        TIME(0x080637B6, 0x080637BE, packet->chao[0] == (n & 7) ? 0x080637A9u : 0x080637C1u, IW);
+        if (packet->chao[0] != (n & 7)) TIME(0x080637C0, 0x080637C4, packet->chao[1] == (n & 7) ? 0x080637A9u :
+                                             0x080637C7u, IW);
+#endif
       }
       packet->chao[2] = n & 7;
+      TIME(0x080637C6, 0x080637CC, 0x080637E5u, IW);
+      TIME(0x080637E4, 0x080637EE, BACK);
       return;
     }
   }
 
+  TIME(0x080637D8, 0x080637E2, 0x080637E5u, IW, IW, IW);
   packet = &gChaoHuntSend;
   packet->kind = PACKET_CHOSEN;
   packet->course = select->course;
+  TIME(0x080637E4, 0x080637EE, BACK);
 }
 
 /** Task_8063824, 0x080637F0: the four courses drawn, the one picked further right and in its other colours, which
@@ -492,29 +619,44 @@ void Task_8063824(void) {
   u8 i;
   struct ChaoHuntCourses *courses = TASK_DATA(gCurTask);
 
+  TIME(0x080637F0, 0x08063800, 0x08063803u, IW, IW);
   for (i = 0; i < NUM_COURSES; i++) {
     s = &courses->sprites[i];
 
+    TIME(0x08063802, 0x08063812, i != courses->course ? 0x08063851u : 0x08063815u, IW);
     if (i == courses->course) {
+      TIME(0x08063814, 0x0806381C, courses->chosen == 0 ? 0x08063843u : 0x0806381Fu, IW);
       if (courses->chosen != 0) {
+        TIME(0x0806381E, 0x0806382A, !(courses->frame & 1) ? 0x0806383Du : 0x0806382Du, IW);
         if ((courses->frame & 1) != 0) {
+          TIME(0x0806382C, 0x08063832, 0x0806384Bu, IW);
           s->palId = 1;
         } else {
+          TIME(0x0806383C, 0x08063840, 0x08063849u);
+          TIME(0x08063848, 0x08063848, 0x0806384Bu, IW);
           s->palId = 0;
         }
       } else {
+        TIME(0x08063842, 0x08063846, 0x08063849u);
+        TIME(0x08063848, 0x08063848, 0x0806384Bu, IW);
         s->palId = 1;
       }
+      TIME(0x0806384A, 0x0806384E, 0x0806385Bu, IW);
       s->x = 104;
     } else {
+      TIME(0x08063850, 0x08063858, 0x0806385Bu, IW, IW);
       s->x = 100;
       s->palId = 0;
     }
     s->y = (i * 32) + 24;
 
+    TIME(0x0806385A, 0x08063864, 0x080034CDu, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08063866, 0x0806386A, 0x08004159u);
     DisplaySprite(s);
+    TIME(0x0806386C, 0x08063874, i + 1 < NUM_COURSES ? 0x08063803u : 0x08063877u);
   }
+  TIME(0x08063876, 0x0806387A, BACK);
 }
 
 /** Task_80638B0, 0x0806387C: the course chosen starts, and the screen's tasks go. */
@@ -528,10 +670,15 @@ void Task_80638B0(void) {
   course = select->course;
   gCurrentLevel = FIRST_CHAO_HUNT_LEVEL + course;
 
+  TIME(0x0806387C, 0x080638AA, 0x0803DBA1u, IW, IW, IW, IW, IW, IW, IW, IW);
   ApplyGameStageSettingsAndStart();
+  TIME(0x080638AC, 0x080638B0, 0x08001621u, IW);
   TaskDestroy(select->arrowsTask);
+  TIME(0x080638B2, 0x080638B6, 0x08001621u, IW);
   TaskDestroy(select->coursesTask);
+  TIME(0x080638B8, 0x080638BC, 0x08001621u, IW);
   TaskDestroy(gCurTask);
+  TIME(0x080638BE, 0x080638C2, BACK);
 }
 
 /** TaskDestructor_8063910, 0x080638DC: the screen gone, with nothing of its own to free. */
@@ -540,4 +687,5 @@ void TaskDestructor_8063910(struct Task *t) {
 
 /** Task_8063914, 0x080638E0: the screen's second task, which draws nothing. */
 void Task_8063914(void) {
+  TIME(0x080638E0, 0x080638E0, BACK);
 }

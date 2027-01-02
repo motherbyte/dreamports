@@ -51,6 +51,15 @@ void StageInitCounters(void) {
 /** CreateBrakingDustEffect, 0x0804046C: a puff of braking dust at a place, flipped at random, while the braking dust's
  *  task is there and puffs are left of the twenty it allows at a time. It gives the puff's task, or none. */
 struct Task *CreateBrakingDustEffect(s32 x, s32 y) {
+#ifndef MATCHING
+  TIME(0x0804046C, 0x0804047A, gStageBrakingDust.t == NULL ? 0x08040487u : 0x0804047Du, IW);
+  if (gStageBrakingDust.t != NULL) TIME(0x0804047C, 0x08040484, (s8)gStageBrakingDust.unk0 != 0 ? 0x08040491u :
+                                        0x08040487u, IW, IW);
+  if (gStageBrakingDust.t == NULL || (s8)gStageBrakingDust.unk0 == 0) {
+    TIME(0x08040486, 0x08040488, 0x08040509u);
+    TIME(0x08040508, 0x0804050E, BACK);
+  }
+#endif
   if (gStageBrakingDust.t == NULL || (s8)gStageBrakingDust.unk0 == 0) {
     return NULL;
   } else {
@@ -60,6 +69,7 @@ struct Task *CreateBrakingDustEffect(s32 x, s32 y) {
 
     gStageBrakingDust.unk0--;
 
+    TIME(0x08040490, 0x080404A2, 0x08001589u, IW);
     t = TaskCreate(CODE(Task_BrakingDustEffect), sizeof(struct BrakingDustPuff), 0x4001, 0, NULL);
 
     puff = TASK_DATA(t);
@@ -80,6 +90,9 @@ struct Task *CreateBrakingDustEffect(s32 x, s32 y) {
     s->palId = 0;
     s->frameFlags = SPRITE_PRIORITY(2);
     s->frameFlags |= (gPseudoRandom = gPseudoRandom * 0x196225 + 0x3C6EF35F) & SPRITE_FLIPS;
+    TIME(0x080404A4, 0x08040506, 0x08040509u, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW, IW,
+         0x00196225u, IW, IW);
+    TIME(0x08040508, 0x0804050E, BACK);
     return t;
   }
 }
@@ -91,19 +104,31 @@ void Task_BrakingDustEffect(void) {
   struct BrakingDustPuff *puff = TASK_DATA(gCurTask);
   struct Sprite *s = &puff->s;
 
+#ifndef MATCHING
+  TIME(0x0804053C, 0x08040554, dust->t == NULL ? 0x08040563u : 0x08040557u, IW, IW, IW);
+  if (dust->t != NULL) TIME(0x08040556, 0x08040560, !(s->frameFlags & SPRITE_FLAG_ANIM_OVER) ? 0x08040579u :
+                            0x08040563u, IW);
+#endif
   if (dust->t == NULL || (s->frameFlags & SPRITE_FLAG_ANIM_OVER)) {
     dust->unk0++;
+    TIME(0x08040562, 0x0804056C, 0x08001621u, IW, IW);
     TaskDestroy(gCurTask);
+    TIME(0x0804056E, 0x0804056E, 0x080405A7u);
+    TIME(0x080405A6, 0x080405AA, BACK);
     return;
   } else {
     s->x = puff->x - gStageCamera.x;
     s->y = puff->y - gStageCamera.y;
+    TIME(0x08040578, 0x0804058E, 0x080034CDu, IW, IW, IW, IW, IW, IW);
     UpdateSpriteAnimation(s);
+    TIME(0x08040590, 0x08040594, 0x08004159u);
     DisplaySprite(s);
 
     puff->x += puff->moveX;
     puff->y += puff->moveY;
+    TIME(0x08040596, 0x080405A4, 0x080405A7u, IW, IW, IW, IW, IW, IW);
   }
+  TIME(0x080405A6, 0x080405AA, BACK);
 }
 
 /** CreateBrakingDustTask, 0x080405B0: spawns the braking-dust placeholder task if not already present. */

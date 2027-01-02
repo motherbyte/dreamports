@@ -6,6 +6,7 @@
 #include "extra_hooks.h"
 #ifndef MATCHING
 #include "stack.h"
+#include "time.h"
 #endif
 
 /** sub_803FC64, 0x0803FC30: how wide the wall is in the row of the tile at a place, with the tile flipped as its
@@ -14,35 +15,72 @@ s32 sub_803FC64(s32 x, s32 y, s32 layer) {
   u32 tile, index;
   s32 row, width;
 
+#ifndef MATCHING
+  TIME(0x0803FC30, 0x0803FC3E, x < 0 ? 0x0803FC59u : 0x0803FC41u);
+  if (x < 0) {
+    TIME(0x0803FC58, 0x0803FC58, 0x0803FC5Bu);
+  } else {
+    TIME(0x0803FC40, 0x0803FC4C, x <= gRefCollision->pxWidth - 1 ? 0x0803FC5Bu : 0x0803FC4Fu, IW, (u32)gRefCollision);
+    if (x > gRefCollision->pxWidth - 1) TIME(0x0803FC4E, 0x0803FC50, 0x0803FC5Bu);
+  }
+  TIME(0x0803FC5A, 0x0803FC5E, y < 0 ? 0x0803FC79u : 0x0803FC61u);
+  if (y < 0) {
+    TIME(0x0803FC78, 0x0803FC78, 0x0803FC7Bu);
+  } else {
+    TIME(0x0803FC60, 0x0803FC6C, y <= gRefCollision->pxHeight - 1 ? 0x0803FC7Bu : 0x0803FC6Fu, IW, (u32)gRefCollision);
+    if (y > gRefCollision->pxHeight - 1) TIME(0x0803FC6E, 0x0803FC70, 0x0803FC7Bu);
+  }
+#endif
   x = (x < 0) ? 0 : ((x > gRefCollision->pxWidth - 1) ? gRefCollision->pxWidth - 1 : x);
   y = (y < 0) ? 0 : ((y > gRefCollision->pxHeight - 1) ? gRefCollision->pxHeight - 1 : y);
 
+  TIME(0x0803FC7A, 0x0803FC88, 0x08040081u);
   tile = GetMetatileId(x, y, layer & 1);
   index = tile & 0x3FF;
   row = y & 7;
+  TIME(0x0803FC8A, 0x0803FC9E, !(tile & 0x800) ? 0x0803FCA3u : 0x0803FCA1u);
   if (tile & 0x800) {
+    TIME(0x0803FCA0, 0x0803FCA0, 0x0803FCA3u);
     row = 7 - row;
   }
 
   // each row's width is the bottom half of a signed byte
   width = ((const s8 *)gRefCollision->heightMap)[(index << 3) + row];
   width &= 0xF;
+  TIME(0x0803FCA2, 0x0803FCBC, !(width & 8) ? 0x0803FCC5u : 0x0803FCBFu, IW, (u32)gRefCollision,
+       (u32)&gRefCollision->heightMap[(index << 3) + row]);
   if (width & 8) {
+    TIME(0x0803FCBE, 0x0803FCC2, 0x0803FCC5u);
     width |= -16;
   }
+  TIME(0x0803FCC4, 0x0803FCCA, width != -8 ? 0x0803FCCFu : 0x0803FCCDu);
   if (width == -8) {
+    TIME(0x0803FCCC, 0x0803FCCC, 0x0803FCCFu);
     width = 8;
   }
 
+  TIME(0x0803FCCE, 0x0803FCD4, !(layer & 0x80) ? 0x0803FCF1u : 0x0803FCD7u);
   if (layer & 0x80) {
+    TIME(0x0803FCD6, 0x0803FCEC, !((gRefCollision->flags[index >> 3] >> ((index & 7) * 2)) & 1) ? 0x0803FCF1u :
+         0x0803FCEFu, (u32)gRefCollision, (u32)&gRefCollision->flags[index >> 3]);
     if ((gRefCollision->flags[index >> 3] >> ((index & 7) * 2)) & 1) {
+      TIME(0x0803FCEE, 0x0803FCEE, 0x0803FCF1u);
       width = 0;
     }
   }
 
   // mirrored, a row's wall stands from the tile's other side
+  TIME(0x0803FCF0, 0x0803FCF8, !(tile & 0x400) ? 0x0803FD1Du : 0x0803FCFBu);
   if (tile & 0x400) {
     s32 flipped;
+#ifndef MATCHING
+    TIME(0x0803FCFA, 0x0803FCFC, width == 8 ? 0x0803FD19u : 0x0803FCFFu);
+    if (width != 8) TIME(0x0803FCFE, 0x0803FD00, width == 0 ? 0x0803FD19u : 0x0803FD03u);
+    if (width != 8 && width != 0) TIME(0x0803FD02, 0x0803FD08, width <= 0 ? 0x0803FD1Bu : 0x0803FD0Bu);
+    if (width != 8 && width > 0) TIME(0x0803FD0A, 0x0803FD0C, 0x0803FD1Bu);
+    if (width == 8 || width == 0) TIME(0x0803FD18, 0x0803FD18, 0x0803FD1Bu);
+    TIME(0x0803FD1A, 0x0803FD1A, 0x0803FD1Du);
+#endif
     if (width != 8 && width != 0) {
       flipped = width + 8;
       flipped = (width > 0) ? width - 8 : flipped;
@@ -51,6 +89,7 @@ s32 sub_803FC64(s32 x, s32 y, s32 layer) {
     }
     width = flipped;
   }
+  TIME(0x0803FD1C, 0x0803FD26, BACK);
   return width;
 }
 

@@ -5,6 +5,7 @@
 #include "stage_objects.h"
 #include "task.h"
 #include "conveyor_belt.h"
+#include "time_conveyor_belt.h"
 
 // how fast the belt carries a character, in 256ths of a pixel a frame
 #define BELT_SPEED 0xA0
@@ -41,7 +42,20 @@ void Task_ConveyorBeltMvt(void) {
   y = TO_WORLD_POS(me->y, mvt->base.regionY);
 
   i = 0;
+  TIME_WALK_FROM(at, 0x08083B7C);
   do {
+#ifndef MATCHING
+    s32 playerX = PLAYER_AT(i).x >> 8, playerY = PLAYER_AT(i).y >> 8;
+    s16 screenX = x - gStageCamera.x, screenY = y - gStageCamera.y;
+    u32 choices = TIME_IF(TIME_FIRST, i == 0) | TIME_IF(TIME_MORE, i + 1 < (s8)gUnknown_03005088)
+        | TIME_IF(BELT_ALIVE, !(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) | TIME_IF(BELT_PAST_LEFT, x <= playerX)
+        | TIME_IF(BELT_BEFORE_RIGHT, x + me->d[2] * TILE_WIDTH >= playerX) | TIME_IF(BELT_PAST_TOP, y <= playerY)
+        | TIME_IF(BELT_BEFORE_FOOT, y + me->d[3] * TILE_WIDTH >= playerY)
+        | TIME_IF(BELT_ON_GROUND, !(PLAYER_AT(i).moveState & MOVESTATE_IN_AIR)) | TIME_IF(BELT_RIGHTWARD, mvt->type != 0)
+        | TIME_PLACE(x, y, screenX, screenY);
+#endif
+
+    TIME_WALK(beltRuns, at, choices);
     if (!(PLAYER_AT(i).moveState & MOVESTATE_DEAD)) {
       if ((x <= (PLAYER_AT(i).x >> 8)) && (x + me->d[2] * TILE_WIDTH >= (PLAYER_AT(i).x >> 8))
           && (y <= (PLAYER_AT(i).y >> 8)) && (y + me->d[3] * TILE_WIDTH >= (PLAYER_AT(i).y >> 8))
@@ -52,10 +66,12 @@ void Task_ConveyorBeltMvt(void) {
           res = sa2__sub_801F100((PLAYER_AT(i).x >> 8) + 8, PLAYER_AT(i).y >> 8, PLAYER_AT(i).unk27, +8,
                                  CODE(sub_803FC64));
 
+          TIME_WALK(beltRuns, at, choices | TIME_IF(BELT_WALL, res < 0));
           if (res < 0) {
             qRes = sa2__sub_801F100((PLAYER_AT(i).x >> 8) + 8, PLAYER_AT(i).y >> 8, PLAYER_AT(i).unk27, +8,
                                     CODE(sub_803FC64))
                    << 8;
+            TIME_WALK(beltRuns, at, choices);
             PLAYER_AT(i).x += qRes;
           }
         } else {
@@ -65,11 +81,13 @@ void Task_ConveyorBeltMvt(void) {
         res = sa2__sub_801F100((PLAYER_AT(i).x >> 8) - 8, PLAYER_AT(i).y >> 8, PLAYER_AT(i).unk27, -8,
                                CODE(sub_803FC64));
 
+        TIME_WALK(beltRuns, at, choices | TIME_IF(BELT_WALL, res < 0));
         if (res < 0) {
           qRes = sa2__sub_801F100((PLAYER_AT(i).x >> 8) - 8, PLAYER_AT(i).y >> 8, PLAYER_AT(i).unk27, -8,
                                   CODE(sub_803FC64))
                  << 8;
 
+          TIME_WALK(beltRuns, at, choices);
           // the original has the same for the partner and the player
           if (i != 0) {
             PLAYER_AT(i).x -= qRes;
@@ -88,6 +106,7 @@ void Task_ConveyorBeltMvt(void) {
     SET_MAP_ENTITY_NOT_INITIALIZED(me, mvt->base.meX);
 
     TaskDestroy(gCurTask);
+    TIME_WALK(beltRuns, at, 0);
     return;
   }
 }

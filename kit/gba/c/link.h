@@ -11,6 +11,9 @@
 void gba_link_wait(uint32_t cycles);
 /** The processor starts its frame's work, after its last wait: the cable's interrupts from now on put the work back. */
 void gba_link_busy(void);
+/** The work in the blank lines is over, and the processor looks until they are: `cycles` from here to the frame's work
+ *  when none is left. Without it, the interrupts in those lines never put the frame's work back. */
+void gba_link_blank_over(uint32_t cycles);
 /** The game switched timer 3 on, which paces the transfers. */
 void gba_link_timer(void);
 /** The cable's interrupt function, as it runs, takes `cycles` more than on its usual way, or fewer, below 0: the usual
@@ -29,5 +32,10 @@ void gba_link_beside_line(uint64_t asked, uint64_t taken);
 /** When work of the processor's from `from` to `to` is over, with the copies in between that the console starts by itself,
  *  at a line's end or for the sound. */
 uint64_t gba_link_held(uint64_t from, uint64_t to);
+/** When the processor really is at work the clock has at `when`, by the cable's interrupts taken so far before it. */
+uint64_t gba_link_really(uint64_t when);
+/** An interrupt of the cable's, taken at `taken`, put the processor's work on to `until` back by `cycles`, and with it
+ *  what that work wrote to the sound chip (sound.c). */
+void gba_link_sound_later(uint64_t taken, uint64_t until, uint32_t cycles);
 
 #endif

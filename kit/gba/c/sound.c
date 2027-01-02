@@ -13,6 +13,7 @@
 
 #include "sound.h"
 #include "clock.h"
+#include "link.h"
 
 #define CALLS 256
 #define RENDER_MAX 4096
@@ -367,9 +368,17 @@ void gba_sound_console_write(int reg, int value) {
   if (!fifoClock) { apu_write(&apu, reg, value & 0xFF); return; }
   if (psgCount == PSG_WRITES) psg_take();
   struct psg_write *w = &psgWrites[(psgFirst + psgCount++) % PSG_WRITES];
-  w->when = gba_clock_now();
+  w->when = gba_link_really(gba_clock_now());
   w->reg = (uint8_t)reg;
   w->value = (uint8_t)value;
+}
+
+// the cable's interrupts are taken once a frame's work has run (link.c), so what that work wrote after one moves on then
+void gba_link_sound_later(uint64_t taken, uint64_t until, uint32_t cycles) {
+  for (int i = 0; i < psgCount; i++) {
+    struct psg_write *w = &psgWrites[(psgFirst + i) % PSG_WRITES];
+    if (w->when >= taken && w->when < until) w->when += cycles;
+  }
 }
 
 static uint64_t chipAt;      // the console's time the chip has run to

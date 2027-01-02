@@ -234,6 +234,14 @@ void StageInit_Zone7Act1(void) {
 void StageSetTimeLimit(u32 param0) {
   u16 *ptr = gUnknown_030060E0;
 
+#ifndef MATCHING
+  TIME(0x0804CFF8, 0x0804CFFE, param0 == 0 ? 0x0804D00Du : 0x0804D001u);
+  if (param0 != 0) TIME(0x0804D000, 0x0804D00A, !(gStageFlags & 0x40) ? 0x0804D021u : 0x0804D00Du, IW);
+  if (param0 == 0 || (gStageFlags & 0x40)) TIME(0x0804D00C, 0x0804D014, 0x0804D02Bu, IW, IW);
+  else TIME(0x0804D020, 0x0804D022, param0 != 1 ? 0x0804D02Bu : 0x0804D025u);
+  if (param0 == 1 && !(gStageFlags & 0x40)) TIME(0x0804D024, 0x0804D028, 0x0804D02Bu, IW, IW);
+  TIME(0x0804D02A, 0x0804D02A, BACK);
+#endif
   if (param0 == 0 || (gStageFlags & 0x40)) {
     ptr[0] = 1;
     ptr[1] = 2;
@@ -246,6 +254,13 @@ void StageSetTimeLimit(u32 param0) {
 /** ApplyGameStageSettingsAndStart, 0x0803DBA0: resets the rings and lives for a new stage, moves the difficulty aside
  *  where the mode plays without it, sets the time limit and starts the stage. */
 void ApplyGameStageSettingsAndStart(void) {
+#ifndef MATCHING
+  TIME(0x0803DBA0, 0x0803DBBC, gGameMode <= 1 ? 0x0803DBC3u : 0x0803DBBFu, IW, IW, IW, IW, IW);
+  if (gGameMode > 1) TIME(0x0803DBBE, 0x0803DBC0, 0x0803DBC3u, IW);
+  TIME(0x0803DBC2, 0x0803DBCA, (u8)(gGameMode - 1) <= 2 ? 0x0803DBDBu : 0x0803DBCDu);
+  if ((u8)(gGameMode - 1) > 2) TIME(0x0803DBCC, 0x0803DBD8, !(gStageFlags & 0x40) ? 0x0803DBE5u : 0x0803DBDBu, IW);
+  if ((u8)(gGameMode - 1) <= 2 || (gStageFlags & 0x40)) TIME(0x0803DBDA, 0x0803DBE2, 0x0803DBE5u, IW, IW, IW);
+#endif
   gUnknown_03005030 = 0;
   gUnknown_03005024 = 3;
   gUnknown_03005020 = gCurrentLevel;
@@ -256,8 +271,11 @@ void ApplyGameStageSettingsAndStart(void) {
     gUnknown_03005080 = gLoadedSaveGame.difficultyLevel;
     gLoadedSaveGame.difficultyLevel = 0;
   }
+  TIME(0x0803DBE4, 0x0803DBE8, 0x0804CFF9u, IW);
   StageSetTimeLimit(gLoadedSaveGame.timeLimitDisabled);
+  TIME(0x0803DBEA, 0x0803DBEC, 0x0803CE21u);
   CreateGameStage();
+  TIME(0x0803DBEE, 0x0803DBF0, BACK);
 }
 
 /** CreateGameStage, 0x0803CE20: initializes stage player slots, stage timers, and launches the stage setup. */

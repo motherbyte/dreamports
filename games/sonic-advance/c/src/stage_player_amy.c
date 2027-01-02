@@ -279,78 +279,149 @@ void PlayerAmyGroundMove(struct StagePlayer *p) {
 /** PlayerAmyHammerDive, 0x080495BC: Amy in the air with 0x4000000 set: B throws her forward, she slides on where she
  *  lands, slower by 24 a frame with dust behind her, and gets up once she has stopped or falls again off an edge. */
 void PlayerAmyHammerDive(struct StagePlayer *p) {
+  TIME(0x080495BC, 0x080495C4, 0x08047239u);
   PlayerUpdateAirInput(p);
+  TIME(0x080495C6, 0x080495CA, 0x0804724Du);
   PlayerUpdateAirTimer(p);
+  TIME(0x080495CC, 0x080495D0, 0x08043E8Du);
   PlayerClampToStageBounds(p);
+  TIME(0x080495D2, 0x080495D6, 0x080470B5u);
   PlayerUpdatePosition(p);
+  TIME(0x080495D8, 0x080495DC, 0x08047101u);
   PlayerApplyGravity(p);
+  TIME(0x080495DE, 0x080495E2, 0x080471F1u);
   PlayerUpdateAirRotation(p);
 
   switch ((s8)p->unk3E) {
     case 0:
+#ifndef MATCHING
+      TIME(0x080495E4, 0x080495EE, 0x080495F1u, IW);
+      TIME(0x080495F0, 0x080495F2, 0x080495F5u);
+      TIME(0x080495F4, 0x080495F6, 0x08049601u);
+      TIME(0x08049600, 0x0804960A, !(p->unk3A & gUnknown_030060E0[1]) ? 0x08049621u : 0x0804960Du, IW, IW);
+      if (p->unk3A & gUnknown_030060E0[1]) TIME(0x0804960C, 0x08049616, (s8)p->unk40 == 15 ? 0x08049621u : 0x08049619u,
+                                                IW);
+#endif
       if ((p->unk3A & gUnknown_030060E0[1]) && (s8)p->unk40 != 15) {
+        TIME(0x08049618, 0x0804961E, 0x08049621u, IW, IW);
         p->unk40 = 92;
         p->unk3E = 1;
       }
+      TIME(0x08049620, 0x08049624, 0x08042E09u);
       PlayerAirCollision(p);
+      TIME(0x08049626, 0x08049626, 0x0804976Fu);
       break;
     case 1:
+      TIME(0x080495E4, 0x080495EE, 0x0804962Du, IW);
+      TIME(0x0804962C, 0x08049630, 0x080433A9u);
       PlayerGlideCollision(p);
       if (!(p->charState.amy.unk80 & GLIDE_IN_AIR)) {
         s32 speed = (p->moveState & 0x40) ? 0x140 : 0x200;
+#ifndef MATCHING
+
+        TIME(0x08049632, 0x0804963E, 0x08049643u, IW);
+        TIME(0x08049642, 0x0804964E, !(p->moveState & 0x40) ? 0x08049653u : 0x08049651u, IW);
+        if (p->moveState & 0x40) TIME(0x08049650, 0x08049650, 0x08049653u);
+        TIME(0x08049652, 0x08049656, !(p->moveState & 1) ? 0x0804966Bu : 0x08049659u);
+#endif
 
         if (p->moveState & 1) {
           s32 now = -p->speedAirX;
           s32 most = speed;
 
+#ifndef MATCHING
+          TIME(0x08049658, 0x08049662, most >= now ? 0x08049667u : 0x08049665u, IW);
+          if (most < now) TIME(0x08049664, 0x08049664, 0x08049667u);
+          TIME(0x08049666, 0x08049668, 0x08049677u);
+#endif
           if (most < now) most = now;
           p->speedAirX = -most;
         } else {
           s32 now = p->speedAirX;
           s32 most = speed;
 
+#ifndef MATCHING
+          TIME(0x0804966A, 0x08049672, most >= now ? 0x08049677u : 0x08049675u, IW);
+          if (most < now) TIME(0x08049674, 0x08049674, 0x08049677u);
+#endif
           if (most < now) most = now;
           p->speedAirX = most;
         }
         p->speedGroundX = p->speedAirX;
         p->unk3E = 2;
+        TIME(0x08049676, 0x08049688, 0x080977E5u, IW, IW, IW, IW);
         m4aSongNumStart(111);
+#ifndef MATCHING
+        TIME(0x0804968A, 0x0804968A, 0x0804976Fu);
+      } else {
+        TIME(0x08049632, 0x0804963E, 0x08049641u, IW);
+        TIME(0x08049640, 0x08049640, 0x0804976Fu);
+#endif
       }
       break;
     case 2: {
       u8 rot;
       s32 dist;
 
+      TIME(0x080495E4, 0x080495EE, 0x080495F1u, IW);
+      TIME(0x080495F0, 0x080495F2, 0x080495FBu);
+      TIME(0x080495FA, 0x080495FC, 0x0804968Du);
+      TIME(0x0804968C, 0x08049690, 0x080433A9u);
       PlayerGlideCollision(p);
+      TIME(0x08049692, 0x0804969E, p->charState.amy.unk80 & GLIDE_IN_AIR ? 0x080496EDu : 0x080496A1u, IW);
       if (!(p->charState.amy.unk80 & GLIDE_IN_AIR)) {
+        TIME(0x080496A0, 0x080496A8, p->speedAirX > 0 ? 0x080496B9u : 0x080496ABu, IW, IW);
         if (p->speedAirX <= 0) {
           p->speedAirX += 24;
+          TIME(0x080496AA, 0x080496B4, p->speedAirX < 0 ? 0x080496EDu : 0x080496B7u, IW);
           if (p->speedAirX < 0) goto slide;
+          TIME(0x080496B6, 0x080496B6, 0x080496C5u);
         } else {
           p->speedAirX -= 24;
+          TIME(0x080496B8, 0x080496C2, p->speedAirX > 0 ? 0x080496EDu : 0x080496C5u, IW);
           if (p->speedAirX > 0) goto slide;
         }
 
         p->speedGroundX = 0;
         p->speedAirX = 0;
         p->speedAirY = 0;
+        TIME(0x080496C4, 0x080496D0, 0x08042E91u, IW, IW, IW);
         PlayerGlideLand(p);
         p->moveState &= ~0x4000000;
         p->unk1A = 15;
+        TIME(0x080496D2, 0x080496E6, 0x0804976Fu, IW, IW, IW, IW);
         p->unk40 = 93;
         break;
       }
 
     slide:
+      TIME(0x080496EC, 0x080496F6, (gStageTime & 3) != 0 ? 0x08049719u : 0x080496F9u, IW);
       if ((gStageTime & 3) == 0) {
         s32 feet = p->unkF;
 
+#ifndef MATCHING
+        TIME(0x080496F8, 0x08049706, !UPSIDE_DOWN ? 0x0804970Bu : 0x08049709u, IW, IW);
+        if (UPSIDE_DOWN) TIME(0x08049708, 0x08049708, 0x0804970Bu);
+#endif
         if (UPSIDE_DOWN) feet = -feet;
+        TIME(0x0804970A, 0x08049716, 0x0804046Du, IW, IW);
         CreateBrakingDustEffect(p->x >> 8, (p->y >> 8) + feet);
       }
+      TIME(0x08049718, 0x0804971C, 0x080433A9u);
       PlayerGlideCollision(p);
+      TIME(0x0804971E, 0x08049726, 0x08046E7Du);
       dist = PlayerSensorPairFeet(p, &rot, NULL);
+#ifndef MATCHING
+      TIME(0x08049728, 0x0804972C, dist > 6 ? 0x08049755u : 0x0804972Fu);
+      if (dist > 6) TIME(0x08049754, 0x0804975C, p->moveState & 8 ? 0x0804976Fu : 0x0804975Fu, IW);
+      if (dist > 6 && !(p->moveState & 8)) TIME(0x0804975E, 0x0804976C, 0x0804976Fu, IW, IW, IW);
+#endif
       if (dist <= 6) {
+#ifndef MATCHING
+        TIME(0x0804972E, 0x08049738, !UPSIDE_DOWN ? 0x0804973Du : 0x0804973Bu, IW);
+        if (UPSIDE_DOWN) TIME(0x0804973A, 0x0804973A, 0x0804973Du);
+        TIME(0x0804973C, 0x0804974A, 0x0804976Fu, IW, IW, IW, IW);
+#endif
         if (UPSIDE_DOWN) dist = -dist;
         p->y += dist << 8;
         p->unk14 = rot;
@@ -361,6 +432,7 @@ void PlayerAmyHammerDive(struct StagePlayer *p) {
       break;
     }
   }
+  TIME(0x0804976E, 0x08049774, BACK);
 }
 
 /** PlayerAmyMove, 0x08049778: dispatches Amy's ground, rail-grinding, airborne, hammer-jump, and hammer-spin physics. */

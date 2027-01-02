@@ -91,6 +91,7 @@ test('Vita, PSP, and 3DS hosts compile cleanly with desktop mock SDKs and pass 6
       join(REPO, 'kit', 'gba', 'c', 'memory.c'),
       join(REPO, 'kit', 'gba', 'c', 'clock.c'),
       join(REPO, 'kit', 'gba', 'c', 'stack.c'),
+      join(REPO, 'kit', 'gba', 'c', 'link.c'),
     ];
     const includes = [
       '-I', LAUNCHER_DIR,

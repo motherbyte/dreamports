@@ -2,6 +2,7 @@
 #include "core.h"
 #include "multiplayer.h"
 #include "stage_init.h"
+#include "time.h"
 
 #define MOVESTATE_FACING_LEFT 0x1
 #define MOVESTATE_IN_AIR 0x2
@@ -94,10 +95,23 @@ u32 Coll_DamagePlayer_Moon(struct StagePlayer *p) {
 /** sa2__sub_800DD54, 0x0800C760: this console's player hit by another's from the front: thrown back the way they
  *  came, and in the race for rings 10 of them lost. */
 bool32 sa2__sub_800DD54(struct StagePlayer *p) {
-  if ((s16)p->unk1E > 0 || (s16)p->unk1C > 0) return FALSE;
+  TIME(0x0800C760, 0x0800C76A, (s16)p->unk1E > 0 ? 0x0800C775u : 0x0800C76Du, IW);
+#ifndef MATCHING
+  if ((s16)p->unk1E <= 0) TIME(0x0800C76C, 0x0800C772, (s16)p->unk1C <= 0 ? 0x0800C779u : 0x0800C775u, IW);
+#endif
+  if ((s16)p->unk1E > 0 || (s16)p->unk1C > 0) {
+    TIME(0x0800C774, 0x0800C776, 0x0800C82Fu);
+    TIME(0x0800C82E, 0x0800C832, BACK);
+    return FALSE;
+  }
 
   p->unk1C = HURT_SAFE_FRAMES;
 
+#ifndef MATCHING
+  TIME(0x0800C778, 0x0800C784, !(p->moveState & MOVESTATE_FACING_LEFT) ? 0x0800C78Du : 0x0800C787u, IW, IW);
+  if (p->moveState & MOVESTATE_FACING_LEFT) TIME(0x0800C786, 0x0800C78A, 0x0800C78Fu);
+  else TIME(0x0800C78C, 0x0800C78C, 0x0800C78Fu);
+#endif
   if (p->moveState & MOVESTATE_FACING_LEFT) {
     p->speedAirX = +0x180;
   } else {
@@ -105,7 +119,9 @@ bool32 sa2__sub_800DD54(struct StagePlayer *p) {
   }
   p->speedAirY = -0x300;
 
+  TIME(0x0800C78E, 0x0800C79C, !(p->moveState & MOVESTATE_IN_WATER) ? 0x0800C7ADu : 0x0800C79Fu, IW, IW);
   if (p->moveState & MOVESTATE_IN_WATER) {
+    TIME(0x0800C79E, 0x0800C7AA, 0x0800C7ADu, IW, IW, IW);
     p->speedAirY = p->speedAirY >> 1;
     p->speedAirX = p->speedAirX >> 1;
   }
@@ -119,23 +135,35 @@ bool32 sa2__sub_800DD54(struct StagePlayer *p) {
   p->moveState &= ~MOVESTATE_100;
 
   p->unk40 = CHARSTATE_HURT;
+  TIME(0x0800C7AC, 0x0800C7E0, 0x08045139u, IW, IW);
   STAND_UP(p);
   CLEAR_MOVES(p);
 
+  TIME(0x0800C7E2, 0x0800C7FC, gGameMode != GAME_MODE_RING_RACE ? 0x0800C827u : 0x0800C7FFu, IW, IW, IW, IW, IW);
   if (gGameMode == GAME_MODE_RING_RACE) {
     struct RoomEventRings *event;
     RINGS_REGISTER = gRingCount;
 
+#ifndef MATCHING
+    TIME(0x0800C7FE, 0x0800C804, rings <= 10 ? 0x0800C809u : 0x0800C807u, IW);
+    if (rings > 10) TIME(0x0800C806, 0x0800C806, 0x0800C809u);
+#endif
     if (rings > 10) rings = 10;
+    TIME(0x0800C808, 0x0800C814, 0x08040ADDu, IW, IW);
     InitScatteringRings(p->x >> 8, p->y >> 8, rings);
     gRingCount -= rings;
 
+    TIME(0x0800C816, 0x0800C81E, 0x080182B1u, IW, IW);
     event = CreateRoomEvent();
     event->type = ROOM_EVENT_RING_LOSS;
     event->ringCount = rings;
+    TIME(0x0800C820, 0x0800C824, 0x0800C827u, IW, IW);
   }
 
+  TIME(0x0800C826, 0x0800C82A, 0x080977E5u);
   m4aSongNumStart(SE_LIFE_LOST);
+  TIME(0x0800C82C, 0x0800C82C, 0x0800C82Fu);
+  TIME(0x0800C82E, 0x0800C832, BACK);
   return TRUE;
 }
 

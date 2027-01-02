@@ -495,13 +495,19 @@ void PlayerSonicAirAction(struct StagePlayer *p) {
   struct PlayerEffect *e;
   struct Sprite *s;
 
+  TIME(0x080478AC, 0x080478BC, 0x080977E5u, IW);
   p->unk40 = 43;
   m4aSongNumStart(113);
+  TIME(0x080478BE, 0x080478C2, 0x080478F9u);
   e = TASK_DATA(PlayerCreateInstaShield(p));
   s = &e->s;
+  TIME(0x080478C4, 0x080478D2, (p->moveState & 1) ? 0x080478E5u : 0x080478D5u, IW, IW);
   if (!(p->moveState & 1)) {
     s->frameFlags |= 0x400;
+    TIME(0x080478D4, 0x080478DC, 0x080478EBu, IW);
   } else {
     s->frameFlags &= ~0x400;
+    TIME(0x080478E4, 0x080478E8, 0x080478EBu, IW);
   }
+  TIME(0x080478EA, 0x080478F0, BACK, IW);
 }
