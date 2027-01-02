@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "feat/3109-life-lost-and-knock",
+  "commit": "9ea22f7acba4f2af6b529531347ea05521bfce51",
+  "made": "2027-01-02T08:32:33.410Z",
+  "about": "A life lost in a race by cable, and a knock while both attack, play as the original"
+}

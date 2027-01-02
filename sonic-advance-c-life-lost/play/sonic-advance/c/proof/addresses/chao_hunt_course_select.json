@@ -1,0 +1,16 @@
+{
+  "addresses": {
+    "gMultiSioStatusFlags": "03001210",
+    "gMultiSioSend": "03002100",
+    "gMultiSioRecv": "03001150",
+    "gPressedKeys": "0300237C",
+    "gVramGraphicsCopyCursor": "030045F8",
+    "gMultiplayerMissingHeartbeats": "03005060",
+    "gRepeatedKeys": "03001B78",
+    "UiGfxStackInit": "08053641",
+    "gMultiplayerConnections": "03005150",
+    "LinkCommunicationError": "0801A6E4",
+    "ApplyGameStageSettingsAndStart": "0803DBA0",
+    "sub_8062F90": "08062F5C"
+  }
+}

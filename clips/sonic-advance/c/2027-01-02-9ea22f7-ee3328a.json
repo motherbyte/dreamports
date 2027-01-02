@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-2-players-knock",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-2-players-knock.json",
+  "recordingSha1": "0e53fc0e4706037072473037acf4df8013de8829",
+  "commit": "9ea22f7acba4f2af6b529531347ea05521bfce51",
+  "base": "8f527d5ebc1a9ce577efebba73c2f01c46a72e3e",
+  "sideBySide": true,
+  "video": "ee3328ab251be9b760c0462b8a22c46e88509fa9",
+  "measures": {
+    "from": 8880,
+    "to": 9179,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, and no code map says which of its code is new",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "8f527d5ebc1a9ce577efebba73c2f01c46a72e3e"
+  }
+}
