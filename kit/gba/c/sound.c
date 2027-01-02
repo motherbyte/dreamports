@@ -374,10 +374,10 @@ void gba_sound_console_write(int reg, int value) {
 }
 
 // the cable's interrupts are taken once a frame's work has run (link.c), so what that work wrote after one moves on then
-void gba_link_sound_later(uint64_t taken, uint64_t until, uint32_t cycles) {
+void gba_link_sound_later(uint64_t taken, uint64_t until, int32_t cycles) {
   for (int i = 0; i < psgCount; i++) {
     struct psg_write *w = &psgWrites[(psgFirst + i) % PSG_WRITES];
-    if (w->when >= taken && w->when < until) w->when += cycles;
+    if (w->when >= taken && w->when < until) w->when += (uint64_t)cycles;
   }
 }
 

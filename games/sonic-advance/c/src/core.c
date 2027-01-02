@@ -251,6 +251,7 @@ void EngineMainLoop(void) {
       TIME(0x08000960, 0x0800096A, 0x0800096D, 0x04000004);
       while (REG_READ16(REG_DISPSTAT) & DISPSTAT_VBLANK) TIME(0x0800096C, 0x08000974, 0x0800096D, 0x04000004);
       TIME(0x0800096C, 0x08000976, 0x080008A5, 0x04000004);
+      gba_link_blank_waited(16, 18);
     } else {
       TIME(0x08000960, 0x08000968, 0x080008A5, 0x04000004);
     }
@@ -349,6 +350,9 @@ void HBlankIntr(void) {
   u8 i;
   u8 vcount = REG_READ8(REG_VCOUNT);
 
+#ifndef MATCHING
+  gba_link_line(vcount);
+#endif
   // (timed on each path, and what the lines' callbacks do as far as their twins time it: each is called through the
   // compiler's `bx r1`)
   if (vcount < DISPLAY_HEIGHT) {
@@ -365,6 +369,9 @@ void HBlankIntr(void) {
   }
   REG_WRITE16(REG_IF, INTR_FLAG_HBLANK);
   TIME(0x08001346, 0x08001350, BIOS_BACK, 0x04000202);
+#ifndef MATCHING
+  gba_link_line_over();
+#endif
 }
 
 // The interrupts the game has nothing to do at, in its table from power-on: each only says it was seen to.

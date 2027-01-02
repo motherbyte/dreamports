@@ -38,6 +38,13 @@ export function createCable(games) {
     }
   }
 
+  // the transfers still to come in the last console's frame, which the parent starts in its next one
+  function foresee() {
+    for (let n = 0, starts; (starts = ports[0].dp_link_foretells(n)) >= 0 && starts + LAST < ports[last].dp_link_at(); n++) {
+      ports[last].dp_link_foreseen(starts + LAST, n);
+    }
+  }
+
   return {
     /** Every console has run its frame, or stopped partway through it at the cable's work: the transfers up to where
      *  they all are, and the rest of each frame. */
@@ -49,7 +56,7 @@ export function createCable(games) {
         const next = ports[0].dp_link_next();
         if (next >= 0 && next <= at(first)) carry(next);
         else if (waiting.length) games[first].goOn();
-        else return;
+        else return foresee();
       }
     },
   };

@@ -192,7 +192,7 @@ extern void *kit_alloc(size_t size) __attribute__((weak));
 // a cable: more than a frame's, as the cable asks of a frame once its work is done, and an interrupt waits for the
 // instruction under way, a copy that holds the processor, and a handler (gba_link_let_in, link.h). A halted processor
 // takes one at once, which the latest of its waits say.
-enum { STARTS = 1 << 17, FREE = 16 };
+enum { STARTS = 1 << 17, FREE = 512 };   // and as many waits as the lines of two frames, each of which can wake it
 static uint32_t *starts, starts_count;
 static uint8_t *ways_back, way_back;   // and the waits of going back to each after an interrupt, by the memory it's in
 static struct { int64_t from, to; } halts[FREE];
@@ -263,6 +263,8 @@ uint64_t gba_link_let_in(uint64_t when) {
   return (uint64_t)taken;
 }
 uint32_t gba_link_way_back(void) { return way_back; }
+uint64_t gba_link_next_line(void) { return video.hblank ? 0 : (uint64_t)video.when; }
+uint64_t gba_link_line_start(void) { return (uint64_t)(video.when - (video.hblank ? LINE - HBLANK : LINE)); }
 // In the emulator an interrupt the processor takes puts what comes after it in the same turn 2 cycles late, as `tick`
 // has it for the game's own: a line of the screen that comes while the cable's waits for the instruction under way, and
 // so each line after it. What comes while a copy or another handler holds the processor has turns of its own. The clock
