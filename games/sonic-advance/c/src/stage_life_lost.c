@@ -45,6 +45,12 @@ void HandleLifeLost(void) {
   } else {
     if (gGameMode <= 1 && (--gNumLives == 0)) {
       gStageFlags |= STAGE_FLAG_ACT_START;
+#ifndef MATCHING
+      {
+        extern void sa_ach_life_lost(int restarted);
+        sa_ach_life_lost(0);
+      }
+#endif
 
       if ((s8)gContinues > 0) {
         gContinues--;
@@ -53,6 +59,12 @@ void HandleLifeLost(void) {
         CreateGameOverScreen(OVER_CAUSE_TIME_UP);
       }
     } else {
+#ifndef MATCHING
+      {
+        extern void sa_ach_life_lost(int restarted);
+        sa_ach_life_lost(1);
+      }
+#endif
       LEAVE_THE_ACT();
       StageInit();
     }
@@ -69,6 +81,12 @@ void HandleDeath(void) {
     LEAVE_THE_ACT();
     CreateTimeAttackLobbyScreen();
   } else if (--gNumLives == 0) {
+#ifndef MATCHING
+    {
+      extern void sa_ach_life_lost(int restarted);
+      sa_ach_life_lost(0);
+    }
+#endif
     if ((s8)gContinues > 0) {
       gContinues--;
       CreateGameOverScreen(OVER_CAUSE_ZERO_LIVES);
@@ -78,6 +96,12 @@ void HandleDeath(void) {
       CreateGameOverScreen(OVER_CAUSE_TIME_UP);
     }
   } else {
+#ifndef MATCHING
+    {
+      extern void sa_ach_life_lost(int restarted);
+      sa_ach_life_lost(0);
+    }
+#endif
     CreateTimeOver();
   }
 }

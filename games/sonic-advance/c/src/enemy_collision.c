@@ -375,6 +375,10 @@ u32 Coll_DamagePlayer(struct StagePlayer *p) {
 #ifndef MATCHING
   if (sa_rush_protects(p)) return 0;
   sa_boost_hit(p);
+  if (p == &gStagePlayer) {
+    extern void sa_ach_player_hit(void);
+    sa_ach_player_hit();
+  }
 #endif
   p->unk1C = HURT_SAFE_FRAMES;
 

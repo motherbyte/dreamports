@@ -165,6 +165,10 @@ void Task_CreateSelectedTask(void) {
   struct LevelSelect *select = TASK_DATA(gCurTask);
   u8 level = select->level;
 
+#ifndef MATCHING
+  extern void sa_ach_from_debug_menu(void);
+  sa_ach_from_debug_menu();
+#endif
   TaskDestroy(gCurTask);
 
   if (level == 0) {

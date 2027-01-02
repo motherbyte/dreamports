@@ -274,6 +274,10 @@ void ApplyGameStageSettingsAndStart(void) {
   TIME(0x0803DBE4, 0x0803DBE8, 0x0804CFF9u, IW);
   StageSetTimeLimit(gLoadedSaveGame.timeLimitDisabled);
   TIME(0x0803DBEA, 0x0803DBEC, 0x0803CE21u);
+#ifndef MATCHING
+  extern void sa_ach_act_start(void);
+  sa_ach_act_start();
+#endif
   CreateGameStage();
   TIME(0x0803DBEE, 0x0803DBF0, BACK);
 }
@@ -595,7 +599,9 @@ void InitCamera(u32 level) {
   // no boss's arena, as an act starts (camera.js createCamera)
   // (declared where it's called, so the file's other twins are built as they were)
   void sa_wide_arena_none(void);
+  void sa_ach_arena_clear(void);
   sa_wide_arena_none();
+  sa_ach_arena_clear();
 #endif
 
   cam->x = cam->unk8 = (gStagePlayer.x >> 8) - 120;

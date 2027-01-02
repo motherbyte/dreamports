@@ -456,6 +456,12 @@ void Task_TransitionToResultsScreen(void) {
     if (gGameMode != GAME_MODE_COLLECT_RINGS) {
       DMA3_FILL32(0, gMultiSioSend, sizeof(union SioPacket));
       TIME(0x0801A2CC, 0x0801A2E4, 0x0803A921u, DMA3);
+#ifndef MATCHING
+      {
+        extern void sa_ach_chao_hunt_results(void);
+        sa_ach_chao_hunt_results();
+      }
+#endif
       CreateMultiplayerResultsScreen(1);
       TIME(0x0801A2E6, 0x0801A2E6, 0x0801A32Bu);
     } else {

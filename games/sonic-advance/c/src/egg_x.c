@@ -289,6 +289,12 @@ void Task_EggXWaitCamera(void) {
       if (boss->originX - 120 <= gStageCamera.x) {
         gStageCamera.minX = boss->originX - 144;
         gStageCamera.maxX = boss->originX + 144;
+#ifndef MATCHING
+        {
+          extern void sa_ach_arena_enter(void);
+          sa_ach_arena_enter();
+        }
+#endif
         boss->state = 1;
       }
       break;
@@ -865,6 +871,12 @@ void Task_EggXDefeat(void) {
           CreatePostBossEggMobile(worldX, worldY - 8);
         }
         gUnknown_03005040[1] = 54;
+#ifndef MATCHING
+        {
+          extern void sa_ach_boss_beaten(const char *boss);
+          sa_ach_boss_beaten("egg-x");
+        }
+#endif
         sub_8017540(worldX << 8, (worldY - 24) << 8);
         sub_8017540((worldX - 16) << 8, worldY << 8);
         sub_8017540((worldX + 16) << 8, worldY << 8);

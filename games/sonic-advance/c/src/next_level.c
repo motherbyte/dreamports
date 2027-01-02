@@ -71,6 +71,10 @@ void GoToNextLevel(void) {
   if (gGameMode != GAME_MODE_TIME_ATTACK) {
     if (++gCurrentLevel < NUM_LEVEL_IDS) {
       TIME(0x0803D7D0, 0x0803D7F6, 0x0803CE21, IW, IW, IW, IW, IW);
+#ifndef MATCHING
+      extern void sa_ach_act_start(void);
+      sa_ach_act_start();
+#endif
       CreateGameStage();
       TIME(0x0803D7F8, 0x0803D7F8, 0x0803D845);
     } else {

@@ -745,6 +745,12 @@ void Task_EggSnakeDefeatWait(void) {
     s2->hitboxes[0].index = -1;
     s2->frameFlags = 0x2000;
 
+#ifndef MATCHING
+    {
+      extern void sa_ach_boss_beaten(const char *boss);
+      sa_ach_boss_beaten("egg-snake");
+    }
+#endif
     gCurTask->main = CODE(Task_EggSnakeEscape);
     return;
   }

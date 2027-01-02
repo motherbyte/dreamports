@@ -272,6 +272,12 @@ void Task_SuperEggRoboMain(void) {
       gBgSpritesCount = 0;
       gVramGraphicsCopyCursor = gVramGraphicsCopyQueueIndex;
       ENDING_TIME(0x08050084, 0x0805009C, 0x080670C5, IW, IW, IW, IW, IW);
+#ifndef MATCHING
+      {
+        extern void sa_ach_moon_cleared(void);
+        sa_ach_moon_cleared();
+      }
+#endif
       CreateTrueEnding();
       ENDING_TIME(0x0805009E, 0x0805009E, 0x0805014F);
       ENDING_TIME(0x0805014E, 0x08050152, BACK);

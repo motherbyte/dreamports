@@ -889,6 +889,10 @@ void MKState0Init(struct MechaKnuckles *boss, struct StagePlayer *p) {
   gStageCamera.maxX = boss->originX + 240;
   gStageCamera.minY = gStageCamera.y;
   gStageCamera.maxY = gStageCamera.y + 160;
+#ifndef MATCHING
+  extern void sa_ach_arena_enter(void);
+  sa_ach_arena_enter();
+#endif
   boss->flags |= MK_FLAG_DRAW_BODY;
 }
 

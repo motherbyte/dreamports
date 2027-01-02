@@ -212,6 +212,10 @@ void CreateBossCapsule(s16 worldX, s16 worldY) {
   struct Sprite *s;
   struct CapsuleTransform *tf;
 
+#ifndef MATCHING
+  extern void sa_ach_capsule_boss_beaten(void);
+  sa_ach_capsule_boss_beaten();
+#endif
   t = TaskCreate(CODE(Task_BossCapsuleInit), sizeof(struct BossCapsule), 0x2000, 0,
                  CODE(TaskDestructor_BossCapsule));
   capsule = TASK_DATA(t);

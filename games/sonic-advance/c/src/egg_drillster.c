@@ -203,6 +203,12 @@ void Task_EggDrillsterWaitCamera(void) {
       if (boss->baseX - 120 <= gStageCamera.x) {
         gStageCamera.minX = boss->baseX - 152;
         gStageCamera.maxX = boss->baseX + 152;
+#ifndef MATCHING
+        {
+          extern void sa_ach_arena_enter(void);
+          sa_ach_arena_enter();
+        }
+#endif
         boss->state = 1;
       }
       break;
@@ -480,6 +486,12 @@ void Task_EggDrillsterDefeat(void) {
       if (--boss->timer == 0) {
         CreatePostBossEggMobile(x, y);
         gUnknown_03005040[1] = 53;
+#ifndef MATCHING
+        {
+          extern void sa_ach_boss_beaten(const char *boss);
+          sa_ach_boss_beaten("egg-drillster");
+        }
+#endif
         sub_8017540((x + 16) << 8, (y - 16) << 8);
         sub_8017540((x - 16) << 8, (y - 16) << 8);
         sub_8017540((x + 20) << 8, (y + 16) << 8);
@@ -494,6 +506,12 @@ void Task_EggDrillsterDefeat(void) {
         gStageCamera.minY = 0;
         gStageCamera.maxY = gRefCollision->pxHeight;
         gStageCamera.maxX = gRefCollision->pxWidth;
+#ifndef MATCHING
+        {
+          extern void sa_ach_arena_clear(void);
+          sa_ach_arena_clear();
+        }
+#endif
         TaskDestroy(gCurTask);
       }
       break;
