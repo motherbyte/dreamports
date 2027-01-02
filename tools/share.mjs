@@ -27,7 +27,7 @@ import { versionOf, versionTitle } from '../src/lib/languages.mjs';
 import { head, uncommitted, remotes, fileAt, fetchPreviews, pushPreviews, makePreview, BRANCH, CLIPS } from './lib/preview.mjs';
 import { clipProblems, staleness, mainBase, clipLinks, reportOf, gamesToShow, changedSince, clipsToShow, repeatedClips, SHOW_IT } from './lib/clips.mjs';
 import { RECORD_END, changesOf, readRecord, recordLines, recordLinks, recordProblems, stateAt } from './lib/same-proof.mjs';
-import { proofLines, recordingsAt, standProblems, stepProofs } from './lib/proven-step.mjs';
+import { compareBuildWithMain, proofLines, recordingsAt, standProblems, stepProofs } from './lib/proven-step.mjs';
 import { UPSTREAM, api, signedInAs, findFork, hasCommit, pagesOf, turnOnPages, lastBuild, buildPages } from './lib/github.mjs';
 import { createForge, loadForgeConfig, resolveLiveForge } from './lib/forge.mjs';
 import { creditProblems } from '../.github/credit/credit.mjs';
@@ -112,8 +112,8 @@ export async function run(args, { team = false } = {}) {
   const shared = chosen.map(clip => ({ clip, files: clipFiles(game, commit, clip, undefined, base) }));
   const stood = !chosen.length && stands && !stands.problems.length;
   const proof = stood && !stands.functions ? recordFile(game, commit, base, stands.record) : null;
-  // and a step that only proves functions, of a game with no recording yet, names each with its proof (lib/proven-step.mjs)
-  const proven = stood && stands.functions ? proofLines(title, stands.functions) : null;
+  // and a step that only proves functions (with no recording yet, or only adding twins with no frame changed) names each with its proof (lib/proven-step.mjs)
+  const proven = stood && stands.functions ? proofLines(title, stands.functions, { recordings: stands.recordings ?? 0 }) : null;
   const clips = [...shared.flatMap(s => s.files), ...(proof ? [proof] : [])];
 
   const tip = fetchPreviews(fork.remote);
@@ -124,7 +124,7 @@ export async function run(args, { team = false } = {}) {
   console.log(`Anyone with the link can open it, on ${fork.repository}'s GitHub Pages. It says it hasn't been reviewed, and the player gives it their own copy.`);
   if (shared.length) console.log(`${shared.length === 1 ? 'The clip' : `${shared.length} clips`} for the pull request ${shared.length === 1 ? 'goes' : 'go'} on the same site, apart from the preview, for only the pull request to show: ${shared.map(s => `${url}${s.files[0].path}`).join(', ')}.`);
   if (proof) console.log(`This step changes no frame: all ${stands.record.recordings} recordings came out as main has them. The record of that proof goes on the same site, where the step's clip would, for the pull request to show.`);
-  if (proven) console.log(`This step only proves functions, and ${title} has no recording yet, so nothing of it plays: ${stands.functions.length === 1 ? 'its function\'s proof goes' : `its ${stands.functions.length} functions\' proofs go`} in the pull request's text, where the step's clip would.`);
+  if (proven) console.log(stands.recordings ? `This step only adds proven functions, and ${title} changes no frame of its recordings: ${stands.functions.length === 1 ? 'its function\'s proof goes' : `its ${stands.functions.length} functions\' proofs go`} in the pull request's text, where the step's clip would.` : `This step only proves functions, and ${title} has no recording yet, so nothing of it plays: ${stands.functions.length === 1 ? 'its function\'s proof goes' : `its ${stands.functions.length} functions\' proofs go`} in the pull request's text, where the step's clip would.`);
   if (!linked) console.log(`Commit ${commit.slice(0, 7)} isn't on GitHub yet, so the preview names it without a link.`);
   const turnOn = !pages;
   if (!(await ask(turnOn
@@ -367,13 +367,18 @@ function standIn(game, commit, base) {
   const { recordings } = changesOf(changedSince(base, commit) ?? [], game.split('/')[0]);
   if (recordings) return { record: null, functions: null, problems: ['The step changes the game\'s recordings, which a clip always shows.'] };
   const record = readRecord(game);
-  const problems = recordProblems(record, game, stateAt(game, commit, base));
+  const state = stateAt(game, commit, base);
+  const problems = recordProblems(record, game, state);
   if (!problems.length || !base) return { record, functions: null, problems };
   const step = stepProofs(game, base, { committed: true });
   if (!step.keeps) return { record, functions: null, problems };
   const count = { main: recordingsAt(game, base), now: recordingsAt(game, commit) };
-  const stand = standProblems(game, step, count);
-  return count.main || count.now ? { record, functions: null, problems: [...problems, ...stand] } : { record: null, functions: step.functions, problems: stand };
+  const resultsChanged = state.mains !== null && (state.shown ?? state.progress) !== (state.mainsShown ?? state.mains);
+  const recorded = Boolean(count.main || count.now);
+  const buildProblems = recorded && !step.problems.length && !resultsChanged && !step.changedExisting?.length ? compareBuildWithMain(game, base) : [];
+  const stand = standProblems(game, step, count, null, { resultsChanged, buildProblems });
+  if (!stand.length) return { record: null, functions: step.functions, recordings: count.now, problems: [] };
+  return recorded ? { record, functions: null, problems: [...problems, ...stand] } : { record: null, functions: step.functions, recordings: 0, problems: stand };
 }
 
 // whether what was shared in a clip's place for a version still stands for the commit, by its record or by its proofs

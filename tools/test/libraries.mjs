@@ -78,7 +78,7 @@ const kept = game => keptLines(version(game));
 const writeLibrary = (text = TEXT) => writeFileSync(SOURCE, text);
 const tidy = () => {
   rmSync(FOLDER, { recursive: true, force: true });
-  for (const game of [...GAMES, THIRD]) for (const path of [gameFolder(game.name), join(LOCAL, 'match', version(game)), join(LOCAL, 'twin', version(game))]) rmSync(path, { recursive: true, force: true });
+  for (const game of [...GAMES, THIRD]) for (const path of [gameFolder(game.name), join(LOCAL, 'match', version(game)), join(LOCAL, 'twin', version(game)), join(LOCAL, 'proofs', 'built-marks', game.name), join(LOCAL, 'rebuilt', version(game))]) rmSync(path, { recursive: true, force: true });
   rmSync(join(LOCAL, 'libraries', 'gba', 'test-made-up'), { recursive: true, force: true });
 };
 const librariesJson = (game, functions = game.functions) => `${JSON.stringify({
@@ -215,6 +215,9 @@ try {
 
   console.log('One library, held to its C in every game at once:');
   writeLibrary(TEXT.replace('gLibCount++;', 'gLibCount += 1;'));
+  run = dp('proofs', version(GAMES[1]), '--check');
+  check(run.status === 0, 'a wording change in the library that builds to the same bytes keeps its proof');
+  writeLibrary(TEXT.replace('gLibCount++;', 'gLibCount += 2;'));
   run = dp('proofs', '--check');
   check(run.status === 1 && GAMES.every(game => run.out.includes(version(game))) && /LibAdd/.test(run.out), 'a change to the library\'s code makes its proofs stale in both games');
   run = dp('libraries');

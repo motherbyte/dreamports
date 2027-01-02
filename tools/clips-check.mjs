@@ -107,12 +107,13 @@ export async function checkClips(text, { fetched = download, read = path => read
         } catch { /* not a record */ }
         const own = !link ? [`It links no record of ${version}'s proof.`] : !record ? [`${link} can't be read as a record share made.`] : recordProblems(record, version, state);
         if (!own.length) continue;
-        // with no record either, a step that only proves functions shows their proofs, in a game made a function at a
-        // time that has no recording yet (lib/proven-step.mjs): held to what would merge, and to the text's own lines
+        // with no record either, a step that only proves functions shows their proofs (lib/proven-step.mjs): held to
+        // what would merge, and to the text's own lines
         const way = proofs?.() ?? null;
-        const stand = way?.step.keeps || showsProofs(text) ? standProblems(version, way?.step ?? { keeps: false }, way?.recordings ?? { main: 0, now: 0 }, text) : null;
+        const resultsChanged = Boolean(state && state.mains !== null && (state.shown ?? state.progress) !== (state.mainsShown ?? state.mains));
+        const stand = way?.step.keeps || showsProofs(text) ? standProblems(version, way?.step ?? { keeps: false }, way?.recordings ?? { main: 0, now: 0 }, text, { recordingsChanged: Boolean(step.recordings), resultsChanged }) : null;
         if (stand && !stand.length) continue;
-        cant.push(...(way?.step.keeps && !way.recordings.main && !way.recordings.now ? stand : [...own, ...(stand ?? [])]).map(problem => ` ${problem}`));
+        cant.push(...(way?.step.keeps && ((!way.recordings.main && !way.recordings.now) || showsProofs(text)) ? stand : [...own, ...(stand ?? [])]).map(problem => ` ${problem}`));
       }
     }
     if (cant.length) problems.push(`It changes ${game}'s code or recordings and links no clip of it: ${SHOW_IT}, and paste .dreamports/share/clips.md under Clips.${cant.join('')}`);
@@ -231,7 +232,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const count = clipLinks(text).filter(l => l.endsWith('.mp4')).length;
     const stoodIn = games.length && !count;
     console.log(count ? `All ${count} clip${count > 1 ? 's' : ''} keep the rules.`
-      : stoodIn && showsProofs(text) && !recordLinks(text).length ? 'The pull request only proves functions of a game with no recording yet, and their proofs stand in for a clip.'
+      : stoodIn && showsProofs(text) && !recordLinks(text).length ? 'The pull request only proves functions, and their proofs stand in for a clip.'
         : stoodIn ? 'The pull request changes no frame, and the record of its proof stands in for a clip.' : 'The pull request links no clip.');
   }
 }

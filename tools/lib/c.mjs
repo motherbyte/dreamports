@@ -565,9 +565,17 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
     throw new Error(`The C didn't build to WebAssembly:\n${said.trim() || String(error.message ?? error).trim()}`);
   }
   // the marked one is built beside the game's own, which says it all
-  if (said.trim() && as !== 'marked') console.log(said.trim());
+  if (said.trim() && as !== 'marked' && as !== 'relocs') console.log(said.trim());
   if (!made?.[name]) throw new Error('The C didn\'t build to WebAssembly, and the compiler didn\'t say why.');
-  const functions = as === 'game' ? null : await import('./wasm-functions.mjs');
+  const functions = as === 'game' || as === 'relocs' ? null : await import('./wasm-functions.mjs');
+  if (as === 'relocs') {
+    const bytes = Buffer.from(made[name]);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, bytes);
+    if (cached) writeKeptFile(MODULES, cached, bytes);
+    if (from) remember(key, { from, module: sha1(bytes) });
+    return out;
+  }
   if (as === 'functions') {
     const found = functions.functionsOf(made[name], { addressOf: addressOf ?? undefined, codeOf: codeOf ?? undefined, table: codeOf ? TWIN_FINDER : null });
     const said = Buffer.from(JSON.stringify({ ...found, ...table }));
@@ -609,7 +617,8 @@ async function build(sources, out, { folders, flags = [], addressOf = null, code
 // game's build too. A name with no address stops the build, as a linker would.
 // what a game's twins.h calls for an address with no twin, which the page gives (kit/c/game.js) and a computer's
 // program too (moduleNames): it stops the game, naming the address
-const NO_TWIN = 'kit_no_twin', TWIN_FINDER = 'kit_twin';
+const NO_TWIN = 'kit_no_twin';
+export const TWIN_FINDER = 'kit_twin';
 
 async function atAddresses(module, addressOf, codeOf = null) {
   const { placeAddresses } = await import('./wasm-addresses.mjs');

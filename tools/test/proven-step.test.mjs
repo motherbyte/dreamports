@@ -7,6 +7,8 @@ import { join, relative, sep } from 'node:path';
 import { parseCodeMap } from '../lib/proof-files.mjs';
 import { marksIn, parseProofs, withProofs } from '../lib/proofs.mjs';
 import { proofLines, provenStep, recordingsAt, showsProofs, standProblems, stepProofs } from '../lib/proven-step.mjs';
+import { compareBuilds } from '../lib/wasm-functions.mjs';
+import { loadClang } from '../lib/clang.mjs';
 import { recordLines } from '../lib/same-proof.mjs';
 import { twinsIn } from '../gba/match.mjs';
 import { checkClips } from '../clips-check.mjs';
@@ -166,23 +168,117 @@ test('the check passes a right step of a game with no recording by its proofs, n
   assert.match((await checkClips(text, { games: ['a-game'], stepOf: () => ({ ...checked(step, none)(), recordings: true }) }))[0], /links no clip of it/);
 });
 
-test('a game with recordings still shows them: a step that changes frames has a clip, and one that changes none its record', async () => {
+test('a game with recordings accepts new proven twins with unchanged results and build, and refuses edits or drift', async () => {
   const step = stepOf(STEPS);
-  const lines = proofLines('A Game in C', step.functions);
-  // proofs alone don't stand in once anything plays, on main or in the step
-  for (const recordings of [{ main: 3, now: 3 }, { main: 3, now: 0 }, { main: 0, now: 1 }]) {
-    const problems = await checkClips(`Clips:\n\n${lines}`, { games: ['a-game'], stepOf: checked(step, recordings, state({ progress: 'p1', mains: 'p1', recordings: recordings.now })) });
-    assert.match(problems[0], /links no clip of it.* It links no record of a-game\/c's proof\. a-game has recordings, so its functions' proofs don't stand in for a clip by themselves/);
+  const oldLines = proofLines('A Game in C', step.functions);
+  const newLines = proofLines('A Game in C', step.functions, { recordings: 3 });
+  assert.ok(showsProofs(newLines));
+  assert.match(newLines, /changes no frame of its recordings, and this step only adds proven functions\./);
+
+  // Valid function-only step adding a new proven twin passes when results and build are unchanged.
+  assert.deepEqual(await checkClips(`Clips:\n\n${newLines}`, { games: ['a-game'], stepOf: checked(step, { main: 3, now: 3 }, state({ progress: 'p1', mains: 'p1', recordings: 3 })) }), []);
+
+  // Using the unrecorded-game wording, changing recording count, or changing results is refused.
+  assert.match((await checkClips(`Clips:\n\n${oldLines}`, { games: ['a-game'], stepOf: checked(step, { main: 3, now: 3 }, state({ progress: 'p1', mains: 'p1', recordings: 3 })) }))[0], /The text doesn't name/);
+  for (const recordings of [{ main: 3, now: 0 }, { main: 0, now: 1 }]) {
+    const problems = await checkClips(`Clips:\n\n${newLines}`, { games: ['a-game'], stepOf: checked(step, recordings, state({ progress: 'p1', mains: 'p1', recordings: recordings.now })) });
+    assert.match(problems[0], /recordings changed, which a clip always shows/);
   }
-  // frames changed and no clip: the record doesn't stand, and neither do the proofs
-  const withRecord = `Clips:\n\n${recordLines('A Game in C', record(), LINK)}\n\n${lines}`;
+  const withRecord = `Clips:\n\n${recordLines('A Game in C', record(), LINK)}\n\n${newLines}`;
   const fetched = async url => (url === LINK ? Buffer.from(JSON.stringify(record({ progress: 'p2' }))) : null);
   const changed = await checkClips(withRecord, { fetched, games: ['a-game'], stepOf: checked(step, { main: 7, now: 7 }, state({ progress: 'p2', mains: 'p1', recordings: 7 })) });
-  assert.match(changed[0], /results\/ isn't main's, so the step changes what the proof shows, and a clip shows that\. a-game has recordings/);
-  // recordings that all still come out as main has them: the record of that whole proof stands, as for any game
+  assert.match(changed[0], /results\/ isn't main's, so the step changes what the proof shows, and a clip shows that/);
+
+  // Editing an existing twin or failing compareBuilds is refused on a recorded game.
+  const edited = files({ ...Object.fromEntries(MAINS), 'src/twins.c': MAINS.get('src/twins.c').replace('gY > FLOOR', 'gY >= FLOOR') });
+  const editedStep = stepOf(edited, provenBy(edited, [], ['08000200']));
+  assert.deepEqual(editedStep.changedExisting, ['Fall']);
+  assert.match(standProblems(V, { keeps: true, ...editedStep }, { main: 3, now: 3 })[0], /this step changes Fall, which main already had/);
+  assert.match(standProblems(V, { keeps: true, ...step }, { main: 3, now: 3 }, null, { buildProblems: ['Function Fall compiled differently than on main.'] })[0], /The built game isn't the same as main's outside the new twins/);
+
+  // Recordings that all still come out as main has them: the record of that whole proof stands, as for any game.
   const same = async url => (url === LINK ? Buffer.from(JSON.stringify(record())) : null);
   const unread = () => ({ recordings: false, versions: [{ version: V, state: state({ progress: 'p1', mains: 'p1', recordings: 7 }), proofs: () => assert.fail('the record stands, so the proofs aren\'t asked') }] });
   assert.deepEqual(await checkClips(withRecord, { fetched: same, games: ['a-game'], stepOf: unread }), []);
+});
+
+test('provenStep covers twins from shared libraries in kit/', () => {
+  const libMap = { ...parseCodeMap({ original: 'abc', functions: [['08000200', 40], ['08000240', 12], ['08000400', 16]] }), console: 'gba' };
+  const libText = 'int LibFn(int x) { return x + 1; }\n';
+  const libRel = 'kit/gba/c/lib/sample/sample.c';
+  const libraries = [{ files: new Map([[libRel, libText]]), functions: new Map([['LibFn', 0x08000400]]) }];
+  const libFull = join(process.cwd(), libRel);
+  const sources = [...STEPS.keys()].filter(path => path.endsWith('.c')).map(path => join('/version', path));
+  const read = path => (path === libFull ? libText : STEPS.get(relative('/version', path).split(sep).join('/')) ?? null);
+  const marks = marksIn(libMap, {
+    folder: '/version',
+    files: [...sources, libFull],
+    twinsOf: new Map([
+      ...sources.map(file => [file, twinsIn(read(file))]),
+      [libFull, twinsIn(libText, [], libraries[0].functions)],
+    ]),
+    givenOf: file => (file === libFull ? libraries[0].functions : null),
+    read,
+  });
+  const given = { functions: libMap.functions, marks, stopped: new Set(), mark: f => `0123456789${f.key.slice(2)}`.toLowerCase() };
+  const proofs = { original: 'abc', functions: withProofs(new Map(), { kind: 'bytes', proven: [{ key: '08000200' }, { key: '08000240' }, { key: '08000400' }], ...given }).functions };
+  const step = provenStep({ codeMap: libMap, before: MAINS, after: STEPS, proofs, libraries });
+  assert.deepEqual(step.problems, []);
+  assert.deepEqual(names(step), ['Step']);
+});
+
+test('compareBuilds allows adding new twins and catches changed functions, data, owners, and memory limits', async () => {
+  const { runClang } = await loadClang();
+  const build = async (src, maxPages = 16, initialPages = 1) => {
+    const res = await runClang([
+      'clang', '--target=wasm32', '-O2', '-nostdlib', '-Wl,--no-entry', '-Wl,--export-all', '-Wl,--emit-relocs', '-Wl,--allow-undefined',
+      '-Wl,-z,stack-size=16384', `-Wl,--initial-memory=${initialPages * 65536}`, `-Wl,--max-memory=${maxPages * 65536}`, '-o', 'out.wasm', 'game.c',
+    ], { 'game.c': src });
+    return res['out.wasm'];
+  };
+  const baseSrc = [
+    'int gTable[2] = { 1, 2 };',
+    'int OldTwin(int x) { return x + gTable[0]; }',
+    'void *kit_twin(unsigned a) { return a == 0x08000100u ? (void *)&OldTwin : 0; }',
+    '',
+  ].join('\n');
+  const addedSrc = [
+    'int gTable[2] = { 1, 2 };',
+    'int OldTwin(int x) { return x + gTable[0]; }',
+    'int NewTwin(int x) { return x * 3; }',
+    'void *kit_twin(unsigned a) { return a == 0x08000100u ? (void *)&OldTwin : a == 0x08000200u ? (void *)&NewTwin : 0; }',
+    '',
+  ].join('\n');
+  const baseMod = await build(baseSrc);
+  const addedMod = await build(addedSrc);
+  const baseCode = new Map([['OldTwin', 0x08000101]]);
+  const addedCode = new Map([['OldTwin', 0x08000101], ['NewTwin', 0x08000201]]);
+  const ok = compareBuilds(baseMod, addedMod, { codeOfBefore: n => baseCode.get(n) ?? null, codeOfAfter: n => addedCode.get(n) ?? null, table: 'kit_twin' });
+  assert.deepEqual(ok, { ok: true, problems: [] });
+
+  // Changing an old function fails.
+  const changedFn = await build(baseSrc.replace('x + gTable[0]', 'x + gTable[1]'));
+  const badFn = compareBuilds(baseMod, changedFn, { codeOfBefore: n => baseCode.get(n) ?? null, codeOfAfter: n => baseCode.get(n) ?? null, table: 'kit_twin' });
+  assert.equal(badFn.ok, false);
+  assert.match(badFn.problems.join(' '), /OldTwin/);
+
+  // Changing old data fails.
+  const changedData = await build(baseSrc.replace('{ 1, 2 }', '{ 9, 2 }'));
+  const badData = compareBuilds(baseMod, changedData, { codeOfBefore: n => baseCode.get(n) ?? null, codeOfAfter: n => baseCode.get(n) ?? null, table: 'kit_twin' });
+  assert.equal(badData.ok, false);
+  assert.match(badData.problems.join(' '), /gTable/);
+
+  // Reassigning an existing address to a new owner fails.
+  const badOwner = compareBuilds(baseMod, addedMod, { codeOfBefore: n => baseCode.get(n) ?? null, codeOfAfter: n => (n === 'NewTwin' ? 0x08000101 : baseCode.get(n) ?? null), table: 'kit_twin' });
+  assert.equal(badOwner.ok, false);
+  assert.match(badOwner.problems.join(' '), /new owner|no longer owns/);
+
+  // Exceeding main's memory limit fails.
+  const smallBase = await build(baseSrc, 1);
+  const biggerAfter = await build(`${addedSrc}int gHuge[32768] = { 1 };\n`, 4, 3);
+  const badMem = compareBuilds(smallBase, biggerAfter, { codeOfBefore: n => baseCode.get(n) ?? null, codeOfAfter: n => addedCode.get(n) ?? null, table: 'kit_twin' });
+  assert.equal(badMem.ok, false);
+  assert.match(badMem.problems.join(' '), /exceeds main's limit/);
 });
 
 test('share keeps the proofs\' lines for the pull request as it keeps a record\'s', () => {
