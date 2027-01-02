@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { codeOf, twinsIn } from '../gba/match.mjs';
 import { parseCodeMap } from '../lib/proof-files.mjs';
 import { beyondProof, countsOf, formatProofs, groupNamed, groupsOf, markOf, marksIn, parseProofs, stateOf, stateText, withProofs } from '../lib/proofs.mjs';
+import { twinBuiltMarks } from '../lib/wasm-functions.mjs';
+import { loadClang } from '../lib/clang.mjs';
 import { functionTaskText, functionTasks } from '../tasks.mjs';
 import { whatToTake } from '../lib/take.mjs';
 import { whatCanStart } from '../../src/lib/pieces.mjs';
@@ -381,4 +383,90 @@ test('a task of functions is free as soon as it\'s open and nobody\'s, with no p
   const took = whatToTake({ pieces, free, waiting, reviewing: new Map(), login: 'sam', language: 'c', has: () => true, missing: () => 2 });
   assert.deepEqual([took.do, took.piece.number], ['take', 10]);
   assert.equal(whatToTake({ pieces, free: [], waiting, reviewing: new Map(), login: 'sam', language: 'c', has: () => true, missing: () => 2 }).do, 'open-tasks');
+});
+
+test('a memory proof keeps an optional built mark and holds across harmless text edits', () => {
+  const marks = marksOf(), builtHex = '1122334455667788', otherHex = '8877665544332211';
+  const given = { functions: codeMap.functions, marks, stopped: new Set(), mark: mark(), console: 'gba' };
+  const built = { built: new Map([['08000260', builtHex], ['08000200', otherHex]]), bytesOriginal: new Map([['08000240', markOf('bytes of 08000240')]]) };
+  const { functions } = withProofs(new Map(), {
+    ...given,
+    kind: 'memory',
+    built,
+    proven: [
+      { key: '08000260', calls: 30000, runs: [[1, 20000], [2, 10000]] },
+      { key: '08000200', calls: 2000 },
+    ],
+  });
+  assert.equal(functions.get('08000260').built, builtHex);
+  assert.equal(functions.get('08000200').built, otherHex);
+  const text = formatProofs({ original: 'abc', functions });
+  assert.match(text, /"08000260","memory","[0-9a-f]{16}","[0-9a-f]{16}",30000,\[\[1,20000\],\[2,10000\]\],"1122334455667788"\]/);
+  assert.match(text, /"08000200","memory","[0-9a-f]{16}","[0-9a-f]{16}",2000,"8877665544332211"\]/);
+  assert.deepEqual(parseProofs(JSON.parse(text)), { original: 'abc', functions });
+
+  // Malformed built marks are rejected.
+  for (const bad of [
+    ['08000200', 'memory', 'a'.repeat(16), 'b'.repeat(16), 2000, 'not-hex'],
+    ['08000200', 'memory', 'a'.repeat(16), 'b'.repeat(16), 2000, [[1, 1000], [2, 1000]], 'short'],
+    ['08000200', 'memory', 'a'.repeat(16), 'b'.repeat(16), 2000, [[1, 1000], [2, 1000]], builtHex, 'extra'],
+  ]) assert.throws(() => parseProofs({ original: 'abc', functions: [bad] }), /npm run dp -- match and npm run dp -- twin write it/);
+
+  // Simulate an unused header edit changing every text mark.
+  const drifted = marksOf(PROGRAM, `${HEADER}extern int gUnused;\n`);
+  const withByte = withProofs(functions, { ...given, kind: 'bytes', proven: [{ key: '08000240' }] }).functions;
+  const checked = new Map(stateOf('made-up/c', { codeMap, proofs: { functions: withByte }, marks: drifted, built, stopped: new Set(), mark: mark() }).map(st => [st.key, st]));
+  assert.equal(checked.get('08000200').why, null);
+  assert.equal(checked.get('08000260').why, null);
+  assert.equal(checked.get('08000240').why, null);
+
+  // If the compiled output differs, both memory and byte proofs go stale.
+  const changedBuilt = { built: new Map([['08000260', 'aaaaaaaaaaaaaaaa'], ['08000200', otherHex]]), bytesOriginal: new Map([['08000240', markOf('other bytes')]]) };
+  const stale = new Map(stateOf('made-up/c', { codeMap, proofs: { functions: withByte }, marks: drifted, built: changedBuilt, stopped: new Set(), mark: mark() }).map(st => [st.key, st]));
+  assert.equal(stale.get('08000200').why, null);
+  assert.equal(stale.get('08000260').why, 'twin changed');
+  assert.equal(stale.get('08000240').why, 'twin changed');
+});
+
+test('twinBuiltMarks ignores unrelated edits and callee twins while tracking helpers, data, and addresses', async () => {
+  const { runClang } = await loadClang();
+  const buildMod = async (src, calleeSrc, header) => {
+    const res = await runClang([
+      'clang', '--target=wasm32', '-O2', '-nostdlib', '-Wl,--no-entry', '-Wl,--export-all', '-Wl,--emit-relocs', '-Wl,--allow-undefined', '-o', 'out.wasm', 'test.c', 'callee.c',
+    ], { 'test.h': header, 'test.c': src, 'callee.c': calleeSrc });
+    return res['out.wasm'];
+  };
+  const baseHeader = 'extern int extVal;\nint CalleeTwin(int x);\n#define STEP_A 1\n';
+  const baseCallee = 'int CalleeTwin(int x) { return x + 10; }\n';
+  const baseSrc = [
+    '#include "test.h"',
+    'static const int kTable[2] = { 3, 7 };',
+    'static int helper(int x) { return x + kTable[0]; }',
+    'int RootTwin(int x) { return helper(x + STEP_A) + CalleeTwin(x) + extVal; }',
+    'int UnrelatedTwin(int x) { return x * 5; }',
+    '',
+  ].join('\n');
+  const codes = new Map([['RootTwin', 0x08000101], ['CalleeTwin', 0x08000201], ['UnrelatedTwin', 0x08000301]]);
+  const addrs = new Map([['extVal', 0x03000100]]);
+  const opts = (a = addrs, c = codes) => ({ addressOf: name => a.get(name) ?? null, codeOf: name => c.get(name) ?? null, table: 'kit_twin' });
+  const baseMod = await buildMod(baseSrc, baseCallee, baseHeader);
+  const baseMarks = twinBuiltMarks(baseMod, opts());
+  assert.match(baseMarks.get('RootTwin'), /^[0-9a-f]{16}$/);
+
+  // Adding an unused header line, macro, or unrelated function leaves RootTwin unchanged.
+  const harmless = await buildMod(`${baseSrc}\nint ExtraTwin(int x) { return x - 1; }\n`, baseCallee, `${baseHeader}extern int gNeverUsed;\n#define UNUSED_X 42\n`);
+  assert.equal(twinBuiltMarks(harmless, opts()).get('RootTwin'), baseMarks.get('RootTwin'));
+
+  // Changing a called twin's body in another file does not change RootTwin (the callee answers for itself).
+  const calleeBody = await buildMod(baseSrc, baseCallee.replace('x + 10', 'x + 20'), baseHeader);
+  assert.equal(twinBuiltMarks(calleeBody, opts()).get('RootTwin'), baseMarks.get('RootTwin'));
+  assert.notEqual(twinBuiltMarks(calleeBody, opts()).get('CalleeTwin'), baseMarks.get('CalleeTwin'));
+
+  // Changing a private non-twin helper, referenced table, external address, or callee twin address changes RootTwin.
+  const helperEdit = await buildMod(baseSrc.replace('x + kTable[0]', 'x + kTable[1]'), baseCallee, baseHeader);
+  assert.notEqual(twinBuiltMarks(helperEdit, opts()).get('RootTwin'), baseMarks.get('RootTwin'));
+  const tableEdit = await buildMod(baseSrc.replace('{ 3, 7 }', '{ 4, 7 }'), baseCallee, baseHeader);
+  assert.notEqual(twinBuiltMarks(tableEdit, opts()).get('RootTwin'), baseMarks.get('RootTwin'));
+  assert.notEqual(twinBuiltMarks(baseMod, opts(new Map([['extVal', 0x03000200]]), codes)).get('RootTwin'), baseMarks.get('RootTwin'));
+  assert.notEqual(twinBuiltMarks(baseMod, opts(addrs, new Map([...codes, ['CalleeTwin', 0x08000221]]))).get('RootTwin'), baseMarks.get('RootTwin'));
 });

@@ -20,6 +20,7 @@ import { cartridgeOf, readParts } from './proof-files.mjs';
 import { startSavesOf } from './recording.mjs';
 import { toldAs } from './run-reference.mjs';
 import { fileServed } from './server.mjs';
+import { mainRepoOf } from './workspace.mjs';
 
 // how many plays of a recording are kept, the newest, as steps going on at the same time have it run different code, and
 // for how many days after a step last asked for one
@@ -119,7 +120,8 @@ export async function openPlays(game, { original, reference, copy }) {
     base, readFileSync(recording.file, 'utf8').replaceAll('\r\n', '\n'), Object.entries(startSavesOf(recording) ?? {}).map(([key, { bytes }]) => [key, sha1(bytes)]), parts.filter(part => part.recording === recording.name),
   ]));
 
-  const kept = join(LOCAL, 'proofs', 'recording-cache', ...game.split('/'), 'played'), recordings = join(kept, 'recordings'), modules = join(kept, 'modules');
+  const cacheRoot = existsSync(join(LOCAL, 'proofs', 'recording-cache')) ? join(LOCAL, 'proofs', 'recording-cache') : join(mainRepoOf(REPO), '.dreamports', 'proofs', 'recording-cache');
+  const kept = join(cacheRoot, ...game.split('/'), 'played'), recordings = join(kept, 'recordings'), modules = join(kept, 'modules');
   const files = new Map();
   const heldAt = async path => {
     if (!files.has(path)) {

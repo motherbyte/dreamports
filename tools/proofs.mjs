@@ -41,9 +41,11 @@
 // tools' own: nothing writes it in a proof file, and the site doesn't show it.
 
 import { cartridgeOf, hex, namedByAddress, keptVersions, prepareCopy, readCodeMap, readOriginal } from './lib/proof-files.mjs';
-import { asksForProofs, changingProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
+import { asksForProofs, builtMarksOf, changingProofs, countsOf, groupNamed, KEEPS_PROOFS, KINDS, outOfPlace, place, PROOFS, readProofs, startProofs, stateOf, stateText, twinMarks, withRemoved, writeProofs } from './lib/proofs.mjs';
 import { lostProofs, lostText, proofsOnMain } from './lib/lost-proofs.mjs';
-import { mainBase } from './lib/clips.mjs';
+import { mainBase, changedSince } from './lib/clips.mjs';
+import { compareBuildWithMain, stepProofs } from './lib/proven-step.mjs';
+import { changesOf, stateAt } from './lib/same-proof.mjs';
 import { cutByCalls, filesOnMain, newWithoutAddress } from './lib/new-files.mjs';
 import { planCallWaves } from './lib/call-waves.mjs';
 import { accountOf, ACCOUNTED, KINDS as BYTES } from './lib/rebuild.mjs';
@@ -348,15 +350,45 @@ function takeOutNow(version, named) {
   return 0;
 }
 
+function stampBuiltMarks(version, base) {
+  if (!base || !asksForProofs(version) || ['nes', 'gb', 'gbc'].includes(readOriginal(version).console)) return 0;
+  return changingProofs(version, () => {
+    const kept = readProofs(version), marks = twinMarks(version), mainProofs = proofsOnMain(version, base);
+    if (!kept || !mainProofs) return 0;
+    const need = [...kept.functions].filter(([key, line]) => {
+      if (line.kind !== 'memory' || line.built || !marks.has(key) || line.twin === marks.get(key).mark) return false;
+      const old = mainProofs.functions.get(key);
+      return old && old.kind === 'memory' && old.twin === line.twin && old.original === line.original && old.calls === line.calls;
+    }).map(([key]) => key);
+    if (!need.length) return 0;
+    const nowBuilt = builtMarksOf(version), baseBuilt = builtMarksOf(version, { at: base });
+    if (!nowBuilt || !baseBuilt) return 0;
+    let stamped = 0;
+    const functions = new Map(kept.functions);
+    for (const key of need) {
+      const markNow = nowBuilt.built.get(key), markBase = baseBuilt.built.get(key);
+      if (markNow && markBase && markNow === markBase) {
+        functions.set(key, { ...functions.get(key), built: markNow });
+        stamped++;
+      }
+    }
+    if (stamped) writeProofs(version, { ...kept, functions }, marks);
+    return stamped;
+  });
+}
+
 // --place: each version's proofs and names in the files that are theirs, where a branch from before #2776 or someone by
-// hand put them in proofs.json and addresses.json themselves
+// hand put them in proofs.json and addresses.json themselves, plus finished-build marks on memory proofs matching main
 function putInPlace(versions) {
+  const base = mainBase();
   let moved = false;
   for (const version of versions) {
     const { proofs, names } = place(version);
+    const stamped = stampBuiltMarks(version, base);
     if (proofs.length) console.log(`${version}: put the proofs of ${plural(proofs.length, 'function')} in proof/proofs/, a file for each file of C.`);
     if (names.size) console.log(`${version}: put ${plural(names.size, 'name')} in proof/addresses/, each in the file for the first file of C that says it.`);
-    moved ||= proofs.length + names.size > 0;
+    if (stamped) console.log(`${version}: kept the built mark of ${plural(stamped, 'memory proof')} whose compiled code matches main.`);
+    moved ||= proofs.length + names.size + stamped > 0;
   }
   if (!moved) console.log('Every proof and name is in its place.');
   return 0;
@@ -366,19 +398,38 @@ function putInPlace(versions) {
 // functions is proven
 function checkAll(versions, task) {
   const wrong = [], misnamed = [], base = mainBase();
+  let unstampedHint = false;
   for (const version of versions) {
     if (!asksForProofs(version)) throw new Error(`${version} keeps no proofs: it's made a part at a time.`);
     const { states, groups } = read(version), kept = readProofs(version);
     if (kept.original !== readOriginal(version).sha1) wrong.push(`games/${version}/proof/${PROOFS} is of another copy than original.json names.`);
-    for (const key of kept.functions.keys()) {
+    for (const [key, line] of kept.functions) {
       const state = states.get(key);
       if (!state) wrong.push(`${version}: ${key} has a proof and isn't a function of the code map.`);
-      else if (state.why) wrong.push(`${version}: ${key}${state.twin ? `, ${state.twin.name} in ${state.twin.file},` : ''} is kept as proven and ${state.why === 'no twin' ? 'has no twin any more' : state.why === 'stop' ? 'has a stop in its twin' : state.why === 'twin changed' ? 'its twin, or a header or another line of its file, changed since, or a helper it relies on did' : 'the copy has other bytes there'}.`);
+      else if (state.why) {
+        if (state.why === 'twin changed' && line.kind === 'memory' && !line.built && base && !['nes', 'gb', 'gbc'].includes(readOriginal(version).console)) unstampedHint = true;
+        wrong.push(`${version}: ${key}${state.twin ? `, ${state.twin.name} in ${state.twin.file},` : ''} is kept as proven and ${state.why === 'no twin' ? 'has no twin any more' : state.why === 'stop' ? 'has a stop in its twin' : state.why === 'twin changed' ? 'its twin, or a header or another line of its file, changed since, or a helper it relies on did' : 'the copy has other bytes there'}.`);
+      }
     }
     const { proofs: loose, names } = outOfPlace(version);
     if (loose.length || names.size) wrong.push(`${version}: ${[...(loose.length ? [`the proofs of ${plural(loose.length, 'function')}, such as ${loose[0]},`] : []), ...(names.size ? [`${plural(names.size, 'name')} in proof/addresses.json, such as ${[...names.keys()][0]},`] : [])].join(' and ')} aren't in the files for their files of C, which keep two steps from clashing. npm run dp -- proofs ${version} --place puts them there.`);
     const recorded = readRecordings(version).length > 0;
     for (const lost of lostProofs({ main: proofsOnMain(version, base), kept, states })) wrong.push(lostText(version, readOriginal(version).console, lost, { recorded }));
+    if (base && recorded && !task) {
+      const changed = changedSince(base) ?? [];
+      const game = versionOf(version).game;
+      const { versions: changedVersions, recordings: recsChanged } = changesOf(changed, game);
+      if (changedVersions.includes(version) && !recsChanged) {
+        const st = stateAt(version, 'HEAD', base);
+        const resultsSame = st.mains !== null && (st.shown ?? st.progress) === (st.mainsShown ?? st.mains);
+        if (resultsSame) {
+          const step = stepProofs(version, base);
+          if (!step.problems.length && !step.changedExisting?.length) {
+            for (const problem of compareBuildWithMain(version, base)) wrong.push(`${version}: ${problem}`);
+          }
+        }
+      }
+    }
     const had = cutByCalls(groups) ? filesOnMain(version, base) : null;
     if (had) for (const { file, name } of newWithoutAddress(states.values(), had)) misnamed.push(`games/${version}/${file} is new, and another task may give a file the same name. Call it ${name.split('/').at(-1)}, with the address of a function in it, and run npm run dp -- proofs ${version} --place, which moves its proofs.`);
     if (task) {
@@ -394,7 +445,8 @@ function checkAll(versions, task) {
   // a name is put right by renaming, so nothing is said of proving again
   if (misnamed.length && !wrong.length) throw new Error(misnamed.join('\n'));
   if (wrong.length) {
-    throw new Error(`${[...misnamed, ...wrong].join('\n')}\nOnly npm run dp -- match <version> <function> and npm run dp -- twin <version> <function> write a proof: run them again on what changed.`);
+    const hint = unstampedHint ? '\nFor memory proofs that have no built mark yet and compiled the same as on main, run npm run dp -- proofs <version> --place.' : '';
+    throw new Error(`${[...misnamed, ...wrong].join('\n')}${hint}\nOnly npm run dp -- match <version> <function> and npm run dp -- twin <version> <function> write a proof: run them again on what changed.`);
   }
   if (!task) console.log(versions.length ? `Every proof kept still holds, in ${plural(versions.length, 'version')}${base ? ', and none that main has was lost' : '. This folder has no main to compare with, so a proof main has that was lost here wouldn\'t show'}.` : 'No version keeps its proofs yet.');
   return 0;

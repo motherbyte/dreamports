@@ -43,13 +43,14 @@
 // isn't done while a function has none. `npm run dp -- proofs <version> --start` writes an empty one, and a version
 // without the file is made a part at a time, as before, and nothing here touches it.
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { HERE } from './files.mjs';
 import { gameFolder, LOCAL, REPO } from './paths.mjs';
 import { oneAtATime } from './shared.mjs';
-import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pieceOf, placesIn, proofFiles, PROOFS, proofsText, writeKept } from './proof-pieces.mjs';
+import { aboutNames, ADDRESSES, FROM, keptNames, keptProofs, nameFiles, pathsOf, pieceOf, placesIn, proofFiles, PROOFS, proofsText, writeKept } from './proof-pieces.mjs';
 import { originalReader } from '../gba/unpack.mjs';
 import { cartridgeOf, functionKey, hex, inBootProgram, namedByAddress, readCodeMap, readOriginal } from './proof-files.mjs';
 import { copyWith } from './copies.mjs';
@@ -141,17 +142,29 @@ const folderOf = version => `games/${version}/proof`;
 export const asksForProofs = version => HERE.read(`${folderOf(version)}/${PROOFS}`) !== null;
 
 /** A version's proofs read, from its pieces as one (keptProofs, proof-pieces.mjs): { original, functions }, `functions`
- *  a Map of each key to { kind, twin, original, calls, runs }, `runs` for a proof over several runs, each [seed, calls],
- *  and with `starts`, a Map, and `removed`, a Set of keys, when it has any. Throws, saying what's wrong `where`, when
- *  it isn't one. */
+ *  a Map of each key to { kind, twin, original, calls, runs, built }, `runs` for a proof over several runs, each
+ *  [seed, calls], `built` the optional 16-hex finished-build mark of a memory proof, and with `starts`, a Map, and
+ *  `removed`, a Set of keys, when it has any. Throws, saying what's wrong `where`, when it isn't one. */
 export function parseProofs(found, where = PROOFS) {
   const lines = found?.functions;
+  const goodMemory = line => {
+    if (!Number.isInteger(line[4]) || line[4] <= 0) return false;
+    if (line.length === 5) return true;
+    if (line.length === 6) return (typeof line[5] === 'string' && MARK.test(line[5])) || (Array.isArray(line[5]) && goodRuns(line[5], line[4]));
+    if (line.length === 7) return Array.isArray(line[5]) && goodRuns(line[5], line[4]) && typeof line[6] === 'string' && MARK.test(line[6]);
+    return false;
+  };
   const good = line => Array.isArray(line) && KEY.test(line[0]) && Object.hasOwn(KINDS, line[1]) && MARK.test(line[2]) && MARK.test(line[3])
-    && (line[1] === 'memory' ? (line.length === 5 || (line.length === 6 && goodRuns(line[5], line[4]))) && Number.isInteger(line[4]) && line[4] > 0 : line.length === 4);
+    && (line[1] === 'memory' ? goodMemory(line) : line.length === 4);
   if (!found || typeof found.original !== 'string' || !Array.isArray(lines) || !lines.every(good)) {
     throw new Error(`${where} isn't as npm run dp -- match and npm run dp -- twin write it: only they write a function's proof, so take your changes to it back and run them again.`);
   }
-  const functions = new Map(lines.map(([key, kind, twin, original, calls, runs]) => [key, { kind, twin, original, ...(calls ? { calls } : {}), ...(runs ? { runs } : {}) }]));
+  const functions = new Map(lines.map(([key, kind, twin, original, calls, fifth, sixth]) => {
+    if (kind !== 'memory') return [key, { kind, twin, original }];
+    const runs = Array.isArray(fifth) ? fifth : null;
+    const built = typeof fifth === 'string' ? fifth : typeof sixth === 'string' ? sixth : null;
+    return [key, { kind, twin, original, calls, ...(runs ? { runs } : {}), ...(built ? { built } : {}) }];
+  }));
   if (functions.size !== lines.length) throw new Error(`${where} lists a function twice: only npm run dp -- match and npm run dp -- twin write it.`);
   const started = found.starts ?? [];
   const goodStart = line => Array.isArray(line) && line.length === 4 && KEY.test(line[0]) && MARK.test(line[1]) && MARK.test(line[2]) && Number.isInteger(line[3]) && line[3] > 0;
@@ -179,7 +192,7 @@ export function readProofs(version) {
 // a version's proofs, as readProofs gives them, with its lines as JSON has them
 const linesOf = ({ original, functions, starts = new Map(), removed = new Set() }) => ({
   original,
-  functions: [...functions].map(([key, { kind, twin, original: theirs, calls, runs }]) => [key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : [])] : [])]),
+  functions: [...functions].map(([key, { kind, twin, original: theirs, calls, runs, built }]) => [key, kind, twin, theirs, ...(kind === 'memory' ? [calls, ...(runs ? [runs] : []), ...(built ? [built] : [])] : [])]),
   starts: [...starts].map(([key, { twin, original: theirs, bytes }]) => [key, twin, theirs, bytes]),
   removed: [...removed],
 });
@@ -293,6 +306,123 @@ function codeText(version) {
   const shared = ['code-map.json', 'names.json'].map(name => join(gameFolder(game), 'proof', name));
   for (const file of [...codeFiles(gameFolder(version), 'c'), ...libraries.flatMap(library => library.files), librariesFile(version), ...shared]) text.update(`${file}\0${onDisk(file) ?? ''}\0`);
   return text.digest('hex');
+}
+
+function listCHFiles(folder, out = []) {
+  if (!existsSync(folder)) return out;
+  for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (entry.name.startsWith('.')) continue;
+    const full = join(folder, entry.name);
+    if (entry.isDirectory()) listCHFiles(full, out);
+    else if (/\.[ch]$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function builtMarksRoot(version) {
+  let root = REPO;
+  const run = spawnSync('git', ['rev-parse', '--git-common-dir'], { cwd: REPO, encoding: 'utf8' });
+  if (run.status === 0 && run.stdout.trim()) {
+    const common = resolve(REPO, run.stdout.trim());
+    if (common.endsWith(`${sep}.git`)) root = dirname(common);
+  }
+  return join(root, '.dreamports', 'proofs', 'built-marks', ...version.split('/'));
+}
+
+function builtInputHash(version) {
+  const { game } = versionOf(version), original = readOriginal(version);
+  const consoleDir = original.console === 'gb' ? 'gbc' : original.console;
+  const hash = createHash('sha1').update('built-marks-v1\0').update(codeText(version)).update('\0');
+  for (const each of new Set([game, version])) {
+    for (const path of pathsOf(HERE, `games/${each}/proof`, ADDRESSES)) {
+      hash.update(`${path}\0${HERE.read(path) ?? ''}\0`);
+    }
+  }
+  for (const kitDir of [join(REPO, 'kit', 'c'), join(REPO, 'kit', consoleDir, 'c')]) {
+    for (const file of listCHFiles(kitDir)) hash.update(`${relative(REPO, file)}\0${onDisk(file) ?? ''}\0`);
+  }
+  for (const toolFile of [join(REPO, 'tools', 'lib', 'wasm-functions.mjs'), join(REPO, 'tools', 'rebuilt-proofs.mjs')]) {
+    hash.update(`${relative(REPO, toolFile)}\0${onDisk(toolFile) ?? ''}\0`);
+  }
+  return hash.digest('hex').slice(0, 20);
+}
+
+const parseBuiltMarks = text => {
+  const data = JSON.parse(text);
+  return {
+    built: new Map(Object.entries(data.built ?? {})),
+    bytesOriginal: new Map(Object.entries(data.bytesOriginal ?? {})),
+  };
+};
+
+/**
+ * Finished-build marks of `version`, computed once by `tools/rebuilt-proofs.mjs --marks` and cached under
+ * `.dreamports/proofs/built-marks/<version>/`, or null when the WebAssembly compiler isn't installed or the build fails.
+ * With `at`, computes the marks of that git commit without reading the working tree cache.
+ */
+export function builtMarksOf(version, { at = null } = {}) {
+  if (!version || typeof version !== 'string') return null;
+  if (!existsSync(join(REPO, 'node_modules', '@yowasp', 'clang'))) return null;
+  if (!existsSync(join(gameFolder(versionOf(version).game), 'proof', 'original.json')) && !existsSync(join(gameFolder(version), 'proof', 'original.json'))) return null;
+  const helper = join(REPO, 'tools', 'rebuilt-proofs.mjs');
+  if (!existsSync(helper)) return null;
+  const tmpDir = join(LOCAL, 'tmp');
+  mkdirSync(tmpDir, { recursive: true });
+  const tmpFile = join(tmpDir, `built-marks-${process.pid}-${Date.now()}.json`);
+  if (at) {
+    try {
+      const run = spawnSync(process.execPath, [helper, '--marks', version, '--at', at, '--out', tmpFile], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 26 });
+      if (run.status !== 0 || !existsSync(tmpFile)) return null;
+      return parseBuiltMarks(readFileSync(tmpFile, 'utf8'));
+    } catch {
+      return null;
+    } finally {
+      rmSync(tmpFile, { force: true });
+    }
+  }
+  let cacheFile;
+  try {
+    cacheFile = join(builtMarksRoot(version), `${builtInputHash(version)}.json`);
+  } catch {
+    return null;
+  }
+  const cacheDir = dirname(cacheFile);
+  if (existsSync(cacheFile)) {
+    try {
+      return parseBuiltMarks(readFileSync(cacheFile, 'utf8'));
+    } catch { /* corrupt cache entry: rebuild */ }
+  }
+  try {
+    const run = spawnSync(process.execPath, [helper, '--marks', version, '--out', tmpFile], { cwd: REPO, encoding: 'utf8', maxBuffer: 2 ** 26 });
+    if (run.status !== 0 || !existsSync(tmpFile)) return null;
+    const text = readFileSync(tmpFile, 'utf8');
+    const parsed = parseBuiltMarks(text);
+    try {
+      mkdirSync(cacheDir, { recursive: true });
+      const part = `${cacheFile}.${process.pid}.part`;
+      writeFileSync(part, text);
+      renameSync(part, cacheFile);
+      const entries = readdirSync(cacheDir).filter(name => name.endsWith('.json'))
+        .map(name => ({ file: join(cacheDir, name), mtime: statSync(join(cacheDir, name), { throwIfNoEntry: false })?.mtimeMs ?? 0 }))
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const old of entries.slice(16)) rmSync(old.file, { force: true });
+    } catch { /* best-effort cache write */ }
+    return parsed;
+  } catch {
+    return null;
+  } finally {
+    rmSync(tmpFile, { force: true });
+  }
+}
+
+const BUILT_SKIP_CONSOLES = new Set(['nes', 'gb', 'gbc']);
+
+function twinMatchesMark(key, line, twinMark, consoleName, built) {
+  if (line.twin === twinMark) return true;
+  if (!built) return false;
+  if (line.kind === 'bytes' && consoleName === 'gba') return built.bytesOriginal?.get(key) === line.original;
+  if (line.kind === 'memory' && !BUILT_SKIP_CONSOLES.has(consoleName) && line.built) return built.built?.get(key) === line.built;
+  return false;
 }
 
 /**
@@ -472,11 +602,18 @@ export function originalMarks(version, codeMap = readCodeMap(version)) {
  * yet, as beyondProof gives it, for one that none does. With `mark`, what originalMarks gives, the original's side is
  * looked at too, and without it only the twin's, as on a computer with no copy of the game.
  */
-export function stateOf(version, { codeMap = readCodeMap(version), proofs = readProofs(version), marks = twinMarks(version, codeMap), stopped = stoppedFunctions(portMap(version)), mark = originalMarks(version, codeMap) } = {}) {
+export function stateOf(version, { codeMap = readCodeMap(version), proofs = readProofs(version), marks = twinMarks(version, codeMap), built = undefined, stopped = stoppedFunctions(portMap(version)), mark = originalMarks(version, codeMap) } = {}) {
   const kept = proofs?.functions ?? new Map();
+  let builtMarks = built;
+  if (builtMarks === undefined && version && codeMap.functions.some(f => {
+    const twin = marks.get(f.key), line = kept.get(f.key);
+    return twin && !stopped.has(f.key) && line && line.twin !== twin.mark;
+  })) {
+    builtMarks = builtMarksOf(version);
+  }
   return codeMap.functions.map(f => {
     const twin = marks.get(f.key) ?? null, line = kept.get(f.key);
-    let why = !twin ? 'no twin' : stopped.has(f.key) ? 'stop' : !line ? 'unproven' : line.twin !== twin.mark ? 'twin changed' : null;
+    let why = !twin ? 'no twin' : stopped.has(f.key) ? 'stop' : !line ? 'unproven' : twinMatchesMark(f.key, line, twin.mark, codeMap.console, builtMarks) ? null : 'twin changed';
     if (!why && mark) {
       const originalMark = mark(f);
       if (originalMark !== null && line.original !== originalMark) why = 'original changed';
@@ -539,8 +676,9 @@ function keepNow(version, was, { kind, proven: right = [], failed: wrong = [], s
   if (!mark) throw new Error(`A proof is of ${original.name} as your copy has it. Show the tools your copy first: npm run dp -- rom <file>.`);
   const { marks, changed } = codeSince(version, was);
   const proven = right.filter(({ key }) => !changed(key)), failed = wrong.filter(key => !changed(key)), starts = begun?.filter(({ key }) => !changed(key));
+  const built = kind === 'memory' && !BUILT_SKIP_CONSOLES.has(codeMap.console) ? builtMarksOf(version) : null;
   const { functions, result } = withProofs(proofs.functions, {
-    kind, proven, failed, functions: codeMap.functions, marks, stopped: stoppedFunctions(portMap(version)), mark,
+    kind, proven, failed, functions: codeMap.functions, marks, stopped: stoppedFunctions(portMap(version)), mark, built, console: codeMap.console,
   });
   // which functions start as the original's do: `match` says so of each one it found different (`starts`, each
   // { key, bytes }), and one lasts while its twin and the original are as they were and no proof by bytes has it
@@ -567,7 +705,7 @@ export function withRemoved({ original, functions, starts = new Map(), removed =
  * `functions` the code map's, `marks` each twin's as twinMarks gives them, `stopped` the keys of the functions with a
  * stop, and `mark(f)` the original's. Answers { functions, result }, the lines to keep and what was done.
  */
-export function withProofs(kept, { kind, proven = [], failed = [], functions: all, marks, stopped, mark }) {
+export function withProofs(kept, { kind, proven = [], failed = [], functions: all, marks, stopped, mark, built = null, console: consoleName = null }) {
   const byKey = new Map(all.map(f => [f.key, f]));
   const functions = new Map([...kept].filter(([key]) => byKey.has(key) && marks.has(key)));
   const markCache = new Map();
@@ -575,7 +713,7 @@ export function withProofs(kept, { kind, proven = [], failed = [], functions: al
     if (!markCache.has(key)) markCache.set(key, mark(byKey.get(key)));
     return markCache.get(key);
   };
-  const holds = key => functions.has(key) && functions.get(key).twin === marks.get(key).mark && [null, functions.get(key).original].includes(markOfKey(key));
+  const holds = key => functions.has(key) && twinMatchesMark(key, functions.get(key), marks.get(key).mark, consoleName, built) && [null, functions.get(key).original].includes(markOfKey(key));
   const result = { kept: [], stopped: [], already: [] };
   for (const { key, calls, runs } of proven) {
     if (!byKey.has(key) || !marks.has(key)) continue;
@@ -586,7 +724,8 @@ export function withProofs(kept, { kind, proven = [], failed = [], functions: al
       functions.delete(key);
     } else if (kind === 'memory' && functions.get(key)?.kind === 'bytes' && holds(key)) result.already.push(key);
     else {
-      functions.set(key, { kind, twin: marks.get(key).mark, original: orig, ...(kind === 'memory' ? { calls, ...(runs ? { runs } : {}) } : {}) });
+      const builtMark = kind === 'memory' && built?.built?.get(key) ? built.built.get(key) : null;
+      functions.set(key, { kind, twin: marks.get(key).mark, original: orig, ...(kind === 'memory' ? { calls, ...(runs ? { runs } : {}), ...(builtMark ? { built: builtMark } : {}) } : {}) });
       result.kept.push(key);
     }
   }
