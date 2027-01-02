@@ -1,0 +1,5 @@
+{
+  "about": "The console's hardware for a game made a function at a time: its registers, DMA channels, interrupts, save chip and start, and its BIOS's work, which the kit is in a Dreamport, so it has no twins",
+  "twins": false,
+  "functions": []
+}

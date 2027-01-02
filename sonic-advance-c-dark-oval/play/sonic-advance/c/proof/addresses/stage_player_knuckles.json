@@ -1,0 +1,31 @@
+{
+  "addresses": {
+    "PlayerRollDecel": "08043DA8",
+    "PlayerCheckJump": "08044070",
+    "PlayerKnucklesAirAction": "08048114",
+    "PlayerLookUp": "0804471C",
+    "CreateSwimmingBubbles": "0804C0F8",
+    "PlayerKnucklesMove": "08048FCC",
+    "PlayerGlideCollideDown": "08042F38",
+    "PlayerGlideCollideUp": "08043054",
+    "PlayerGlideCollideLeft": "08043160",
+    "PlayerGlideCollideRight": "08043284",
+    "PlayerSensorPairLeftTurned": "08046D1C",
+    "PlayerSensorPairRightTurned": "08046D68",
+    "PlayerKnucklesGlidePose": "08048184",
+    "PlayerKnucklesGlide": "080481FC",
+    "PlayerKnucklesGlideFall": "08048498",
+    "PlayerKnucklesSlideOn": "080484F0",
+    "PlayerKnucklesSlide": "08048598",
+    "PlayerKnucklesWallSensor": "0804861C",
+    "PlayerKnucklesClimb": "080486B4",
+    "PlayerKnucklesGlideSpeed": "0804894C",
+    "PlayerKnucklesPunch": "08048AA8",
+    "PlayerKnucklesUppercut": "08048B04",
+    "PlayerKnucklesAttack": "08048C08",
+    "PlayerKnucklesGroundMove": "08048C7C",
+    "PlayerKnucklesFloat": "08048D40",
+    "PlayerKnucklesAirMove": "08048E00",
+    "gKnucklesGlideTurnPoses": "084A70A8"
+  }
+}

@@ -1,0 +1,26 @@
+// The console's time for the mark over a confused or slowed player in a race (item_confusion.c): the runs of the
+// original's instructions, each with the choice that takes it somewhere else. time_walk.h says how they are read.
+#ifndef SONIC_ADVANCE_TIME_ITEM_CONFUSION_H
+#define SONIC_ADVANCE_TIME_ITEM_CONFUSION_H
+
+#include "time_walk.h"
+
+#ifndef MATCHING
+// Task_Item_Confusion, 0x0804BD3C
+enum { CONFUSION_ALONE = 1, CONFUSION_CONFUSED, CONFUSION_INVERTED, CONFUSION_EVEN_TIME, CONFUSION_ONE };
+static const struct TimeRun confusionRuns[] = {
+  { 0x0804BD3C, 0x0804BD5A, 0x0804BE28, CONFUSION_ALONE, "IIII" },
+  { 0x0804BD5C, 0x0804BD7C, 0x0804BD9C, CONFUSION_CONFUSED, ".III" },
+  { 0x0804BD7E, 0x0804BD82, 0x08001621, TIME_CALL, "" }, { 0x0804BD84, 0x0804BD84, 0x0804BE2E, 0, "" },
+  { 0x0804BD9C, 0x0804BDD4, 0x0804BDF0, -CONFUSION_INVERTED, "IIIIIIIIIII" },
+  { 0x0804BDD6, 0x0804BDDC, 0x0804BDF4, 0, "" }, { 0x0804BDF0, 0x0804BDF2, 0x0804BDF4, 0, "" },
+  { 0x0804BDF4, 0x0804BDFA, 0x080034CD, TIME_CALL, "I" },
+  { 0x0804BDFC, 0x0804BE0C, 0x0804BE1C, -CONFUSION_EVEN_TIME, "I" },
+  { 0x0804BE0E, 0x0804BE10, 0x0804BE20, -CONFUSION_ONE, "" }, { 0x0804BE12, 0x0804BE12, 0x0804BE2E, 0, "" },
+  { 0x0804BE1C, 0x0804BE1E, 0x0804BE2E, -CONFUSION_ONE, "" }, { 0x0804BE20, 0x0804BE24, 0x08004159, TIME_CALL, "" },
+  { 0x0804BE26, 0x0804BE26, 0x0804BE2E, 0, "" }, { 0x0804BE28, 0x0804BE2C, 0x08001621, TIME_CALL, "" },
+  { 0x0804BE2E, 0x0804BE32, 0x00000000, TIME_LEAVE, "" },
+};
+
+#endif
+#endif

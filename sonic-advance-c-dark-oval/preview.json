@@ -1,0 +1,10 @@
+{
+  "game": "sonic-advance/c",
+  "title": "Sonic Advance Dreamport in C",
+  "author": "NahuelGenchi",
+  "repository": "motherbyte/dreamports",
+  "branch": "fix/3099-dark-oval",
+  "commit": "5deeb85ffceaf36a9d1814142e366d39a29b7774",
+  "made": "2027-01-02T07:39:56.472Z",
+  "about": ""
+}

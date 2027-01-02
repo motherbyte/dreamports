@@ -1,0 +1,27 @@
+{
+  "clip": "dreamports",
+  "recording": "vs-2-players-dark",
+  "recordingFile": "games/sonic-advance/proof/recordings/vs-2-players-dark.json",
+  "recordingSha1": "7d5efbf8c48b8ebe2cf258dd8f4297bcd2c63154",
+  "commit": "5deeb85ffceaf36a9d1814142e366d39a29b7774",
+  "base": "a4fc96f3c3206ae3af4522f056b4e2503c186c89",
+  "sideBySide": true,
+  "video": "18c4ac3d3e0269912a5e7ce6a0992ad69fb089cf",
+  "measures": {
+    "from": 8549,
+    "to": 8848,
+    "frames": 300,
+    "seconds": 5.02,
+    "apart": 0,
+    "differing": 0,
+    "oneColour": 0,
+    "same": 0,
+    "changed": {
+      "frame": 0,
+      "why": "as main didn't prove this recording as it is, and no code map says which of its code is new",
+      "whole": true
+    },
+    "newFrames": 300,
+    "base": "a4fc96f3c3206ae3af4522f056b4e2503c186c89"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "addresses": {
+    "gBgAffineRegs": "030011E0",
+    "CpuFastSet": "080997DD",
+    "Mod": "080997E9",
+    "gAnimCmdTable_BG": "0809B3C0"
+  }
+}

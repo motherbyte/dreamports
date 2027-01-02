@@ -1,0 +1,17 @@
+{
+  "functions": [
+    ["080096B0","bytes","3671e8ad39d19c4c","775197c7c93077b6"],
+    ["0800A6A4","bytes","8d78ce19fe971393","c04c40f282c842d8"],
+    ["0800A768","bytes","340f1d5560b6994c","67a4d98773ab591d"],
+    ["0800A850","bytes","d80e117dc7b600c7","c3b760887eae5469"],
+    ["0800ABEC","bytes","9b95e8ece8a8530b","ee38c0143bbe8329"],
+    ["0800AFDC","bytes","6410c8b7420d4f17","c4cbf2e0ff6fb235"],
+    ["0800B1D4","bytes","52d3028ee09f2e7b","51b959644359abea"],
+    ["0800B2BC","bytes","3d29a33416a3473f","0c798f73e657be7e"],
+    ["0800C394","bytes","002ff4515de012b6","42092e636f1981ad"],
+    ["0800C934","bytes","719ec25c80854fa3","e92ea39aa0b38e82"],
+    ["0800CBBC","bytes","dfc6e187b78dac99","2c473745eb893538"],
+    ["0800CE34","bytes","d2efc70b150e0b7f","346f8743e6410e48"],
+    ["0803FC30","bytes","be32c1bdc864eadc","3f8076775ea264ec"]
+  ]
+}
